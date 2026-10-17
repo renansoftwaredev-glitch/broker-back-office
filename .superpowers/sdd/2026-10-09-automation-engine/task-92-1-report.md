@@ -418,3 +418,35 @@ No other function is re-created. `gen:types` updated the two RPCs.
 - **Calendly Disconnect waits behind the daily check.** It now shares the lease with the daily check, so pressing Disconnect while that check runs (a few seconds once a day) is refused with "Try again in a minute."
 - **Request count is not equal timing.** The tests make the two paths' PostgREST request counts equal (1 and 1). Query plans still differ slightly: an index hit against a miss, and the embedded join only when a row exists. That difference is far below one network round trip; I did not measure it.
 - **Carried from the re-review's observation:** scope `health_problems` and Mark done by agency if a second real agency is ever created.
+
+## Fix round 4 (re-review 2: R2-m1)
+
+**Status:** DONE. **Commit:** `a508cf63` fix(security): Task 92-1 fix round 4 (re-review 2 R2-m1): connection_secret_drop takes only a Calendly token name. Not pushed.
+
+**The problem.** `public.connection_secret_drop` (from `20261016033709_webhook_alert_kinds.sql`) accepted any name that `private.connection_secret_name_check` accepts. That includes `conn_hook_<id>`, the secret of a "Webhooks in" endpoint. No connection row ever names that secret, so the function's "only when no connection names it" guard did not protect it: a live endpoint's secret could be deleted.
+
+**The fix.** New migration `20261016043443_connection_secret_drop_calendly_only.sql`, made with `npx supabase migration new`.
+- It re-creates the function from its newest body. The only change is a new check after `connection_secret_name_check`: the name must be exactly `'conn_calendly_' || p_client_id`, otherwise 22023 ("not a connection secret this function drops").
+- The grants are restated as they were: revoked from public, anon and authenticated; granted to service_role.
+- No other function is touched. `gen:types` gave no change: the signature is the same.
+
+**Test.** `supabase/tests/connection_secret_drop.test.sql` now has 9 tests (3 new):
+- a "Webhooks in" endpoint of the same client has its secret stored as `conn_hook_<id>`;
+- `connection_secret_drop` with that name gets 22023;
+- the secret still reads back ("survives");
+- another provider's name (`conn_twilio_<client>`) also gets 22023.
+
+**Failed against the old body: yes.** Before the migration, 3 of the 9 failed:
+- #6 "a webhook endpoint's secret is refused": no exception was raised.
+- #7 "... and survives": have NULL, the secret was deleted.
+- #8 "so is another provider's secret": no exception.
+
+After the migration: PASS.
+
+**Gate (lane-2 stack, each once):**
+- typecheck: clean;
+- lint: 0 errors, 2 warnings (the same untracked `.superpowers/.../mock-src/*.mjs` files);
+- unit: 5328/5328 (229 files);
+- `npm run test:db`: PASS, 126 files, 6117 tests.
+
+The app code did not change: the Calendly connect only ever passes `conn_calendly_<client>`.

@@ -1,0 +1,2572 @@
+diff --git a/src/app/(app)/clients/[clientId]/contacts/page.tsx b/src/app/(app)/clients/[clientId]/contacts/page.tsx
+index 88aaaba8..dc86e028 100644
+--- a/src/app/(app)/clients/[clientId]/contacts/page.tsx
++++ b/src/app/(app)/clients/[clientId]/contacts/page.tsx
+@@ -9,10 +9,11 @@ import { SelectField } from "@/components/text-field";
+ import { Button, buttonVariants } from "@/components/ui/button";
+ import { searchContacts } from "@/lib/actions/contacts";
+ import { listSegmentContacts } from "@/lib/actions/segments";
+-import { type ContactListRow, NO_OWNER, TAG_FILTER, toListRow } from "@/lib/contacts/search";
++import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+ import { getClient, getUserId, param, parseId, rows } from "@/lib/data/load";
+ import { getClientTeam } from "@/lib/data/team";
+ import { positiveInt } from "@/lib/ids";
++import { monthPeriod, monthWords, shownMonth } from "@/lib/results/month";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ export const metadata = { title: "Contacts" };
+@@ -31,6 +32,17 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+   // The owner filter (Task 86): "mine", "none" or a person's user id in the URL; "mine" is the signed-in member's own id here.
+   const ownerParam = param(query.owner);
+   const owner = ownerParam === "mine" ? await getUserId() : ownerParam;
++  // The leads of a month (engine Task 91, from the Results page): `leads` is the month, `source` a source's key (never its words) or
++  // `nosource=1`. A segment carries its own filter, so the leads filter does not apply with one.
++  const { timezone } = await getClient(clientId);
++  const leadsMonth = segmentId ? null : shownMonth(param(query.leads), new Date(), timezone);
++  const sourceParam = param(query.source);
++  const leads: LeadsFilter | null = leadsMonth
++    ? (() => {
++        const { start, end } = monthPeriod(leadsMonth, timezone);
++        return { from: start, to: end, sourceKey: SOURCE_KEY.test(sourceParam) ? sourceParam : null, noSource: param(query.nosource) === "1" };
++      })()
++    : null;
+ 
+   // A page of contacts: a segment's (it carries its own filter, so the tag is not applied), or the client's, by tag.
+   async function loadContacts(): Promise<{ contacts: ContactListRow[]; hasMore: boolean; problem: string | null }> {
+@@ -39,7 +51,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+       if (!result.ok) return { contacts: [], hasMore: false, problem: result.error };
+       return { contacts: result.data.contacts.map(toListRow), hasMore: result.data.hasMore, problem: null };
+     }
+-    const result = await searchContacts(clientId, "", tag, page, owner);
++    const result = await searchContacts(clientId, "", tag, page, owner, leads);
+     if (!result.ok) return { contacts: [], hasMore: false, problem: result.error };
+     return { ...result.data, problem: null };
+   }
+@@ -53,7 +65,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+   ]);
+   const segments = rows(segmentRows, "load the segments");
+   const owners = Object.fromEntries(team.map((m) => [m.userId, m.email]));
+-  const filtered = Boolean(tag || segmentId || ownerParam);
++  const filtered = Boolean(tag || segmentId || ownerParam || leads);
+   const tagChoices = [...new Set([...client.tag_options, ...(tag ? [tag] : [])])];
+   const pageLink = (to: number) => {
+     const next = new URLSearchParams();
+@@ -61,6 +73,9 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+     else {
+       if (tag) next.set("tag", tag);
+       if (ownerParam) next.set("owner", ownerParam);
++      if (leadsMonth) next.set("leads", leadsMonth);
++      if (leads?.sourceKey) next.set("source", leads.sourceKey);
++      if (leads?.noSource) next.set("nosource", "1");
+     }
+     next.set("page", String(to + 1));
+     return `${base}?${next}`;
+@@ -69,6 +84,9 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+   // Tag and segment are not personal data, so they live in the URL: the filtered list can be bookmarked and paged.
+   const filterForm = (
+     <form aria-label="Filter contacts" action={base} method="get" className="flex flex-wrap items-end gap-3">
++      {leadsMonth && <input type="hidden" name="leads" value={leadsMonth} />}
++      {leads?.sourceKey && <input type="hidden" name="source" value={leads.sourceKey} />}
++      {leads?.noSource && <input type="hidden" name="nosource" value="1" />}
+       <SelectField label="Tag" id="tag" defaultValue={tag}>
+         <option value="">Any tag</option>
+         {tagChoices.map((t) => (
+@@ -102,6 +120,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+     <div className="flex flex-col gap-6">
+       <PageHeader
+         title="Contacts"
++        back={leadsMonth ? { href: `/clients/${clientId}/results?month=${leadsMonth}`, label: "Results" } : undefined}
+         intro="Everyone this business talks to: leads, customers and past customers."
+         actions={
+           <>
+@@ -115,10 +134,17 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+         }
+       />
+ 
++      {leadsMonth && leads && (
++        <p className="text-sm">
++          Leads that came in during {monthWords(leadsMonth)}
++          {leads.noSource ? " with no source" : leads.sourceKey ? (contacts[0]?.source?.trim() ? ` from ${contacts[0].source.trim()}` : " from one source") : ""}.{" "}
++          <AppLink href={base}>Show all contacts</AppLink>
++        </p>
++      )}
+       {segmentId && (tag || ownerParam) && <p role="status" className="text-sm">The tag and owner do not apply while a segment is chosen.</p>}
+       {problem && <p role="alert" className="text-destructive">{problem}</p>}
+ 
+-      <ContactList clientId={clientId} tag={segmentId ? "" : tag} owner={segmentId ? "" : owner} owners={owners} canSearch={!segmentId} focusSearch={param(query.search) === "1"} filters={filterForm}>
++      <ContactList clientId={clientId} tag={segmentId ? "" : tag} owner={segmentId ? "" : owner} leads={leads} owners={owners} canSearch={!segmentId} focusSearch={param(query.search) === "1"} filters={filterForm}>
+         {contacts.length === 0 ? (
+           problem ? null : filtered ? (
+             <EmptyState icon={SearchX} title="No contacts match these filters">Change the tag, owner or segment, or clear the filters.</EmptyState>
+diff --git a/src/app/(app)/clients/[clientId]/page.tsx b/src/app/(app)/clients/[clientId]/page.tsx
+index 487e9530..91d40c5c 100644
+--- a/src/app/(app)/clients/[clientId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/page.tsx
+@@ -1,4 +1,5 @@
+-import { Search } from "lucide-react";
++import { ChartNoAxesColumn, Search } from "lucide-react";
++import Link from "next/link";
+ import { OpenPaletteButton } from "@/components/command-palette";
+ import { DuePanel, KeyNumbers, StagePanel } from "@/components/dashboard-panels";
+ import { GettingStarted, ShowGettingStarted } from "@/components/getting-started";
+@@ -46,6 +47,11 @@ export default async function ClientHomePage({ params }: PageProps<"/clients/[cl
+           <>
+             {/* a hidden checklist that is not done yet can come back (review M8) */}
+             {home.hidden && !home.checklist.complete && <ShowGettingStarted clientId={client.id} />}
++            {/* what the CRM did for the client last month (engine Task 91) */}
++            <Link href={`/clients/${client.id}/results`} className={buttonVariants({ variant: "outline" })}>
++              <ChartNoAxesColumn aria-hidden="true" />
++              Last month&apos;s results
++            </Link>
+             <OpenPaletteButton kbd className={`${buttonVariants({ variant: "outline" })} max-md:hidden`}>
+               <Search aria-hidden="true" />
+               Find anything
+diff --git a/src/app/(app)/clients/[clientId]/results/page.tsx b/src/app/(app)/clients/[clientId]/results/page.tsx
+new file mode 100644
+index 00000000..457d373b
+--- /dev/null
++++ b/src/app/(app)/clients/[clientId]/results/page.tsx
+@@ -0,0 +1,74 @@
++import { Info } from "lucide-react";
++import { PageHeader } from "@/components/page-header";
++import { DonePanel, EmailCard, RecoveredPanel, ResultsBand, type ResultLinks, SourcesPanel, TimePanel } from "@/components/results-panels";
++import { SelectField } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { getClient, param, parseId } from "@/lib/data/load";
++import { loadResults } from "@/lib/results/load";
++import { addMonths, monthChoices, monthName, monthWords, readMonth, sourceKey } from "@/lib/results/month";
++import { addDays, cityOf } from "@/lib/time";
++
++export const metadata = { title: "Results" };
++
++// Monthly results (engine Task 91, EN224): what the CRM did for the client in a month, from its own records, beside the month before:
++// leads by first-touch source and (money) the revenue their paid invoices brought, money recovered, what was done for it, and the time
++// given back as a labelled [A] estimate. The month is the client's own calendar month; the last full one shows first. Every member who
++// reaches the client sees it; the money lines only with the money power (EN10: results_month leaves them null otherwise).
++export default async function ResultsPage({ params, searchParams }: PageProps<"/clients/[clientId]/results">) {
++  const client = await getClient(parseId((await params).clientId));
++  const now = new Date(); // read when the page is rendered, which is on every request
++  const month = readMonth(param((await searchParams).month), now, client.timezone);
++  const { now: results, before, email } = await loadResults(client.id, month);
++  const base = `/clients/${client.id}`;
++  const first = `${month}-01`;
++  const last = addDays(`${addMonths(month, 1)}-01`, -1);
++  const links: ResultLinks = {
++    leads: (source) => {
++      const q = new URLSearchParams({ leads: month });
++      if (source === null) q.set("nosource", "1");
++      else if (source !== undefined) q.set("source", sourceKey(source)); // the words never go into an address
++      return `${base}/contacts?${q}`;
++    },
++    payments: `${base}/invoices?from=${first}&to=${last}#transactions-title`,
++    funding: `${base}/funding`,
++  };
++  const choices = monthChoices(now, client.timezone);
++
++  return (
++    <div className="flex flex-col gap-6">
++      <PageHeader
++        title="Results"
++        intro={`What Trifecta did for ${client.name} in ${monthWords(month)}, counted from your own records.`}
++        meta={`${monthName(month)} 1 to ${Number(last.slice(8))}, ${cityOf(client.timezone)} time, beside ${monthName(addMonths(month, -1))}.${month === choices[0]!.value ? " This month so far." : ""}`}
++        actions={
++          <form method="get" aria-label="Choose a month" className="flex items-end gap-2 max-md:w-full">
++            <div className="w-52 max-md:flex-1">
++              <SelectField label="Month" id="month" name="month" defaultValue={month}>
++                {choices.map((c) => (
++                  <option key={c.value} value={c.value}>{c.label}</option>
++                ))}
++              </SelectField>
++            </div>
++            <Button type="submit" variant="outline">Show</Button>
++          </form>
++        }
++      />
++      <ResultsBand results={results} before={before} month={month} links={links} />
++      {!results.money && (
++        <p className="flex items-start gap-2 text-[0.8125rem] leading-5 text-muted-foreground">
++          <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
++          Money lines are shown to owners, admins and staff with the money permission.
++        </p>
++      )}
++      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
++        <div className="flex min-w-0 flex-col gap-6">
++          <SourcesPanel results={results} before={before} month={month} links={links} />
++          <RecoveredPanel results={results} before={before} month={month} links={links} />
++        </div>
++        <DonePanel results={results} before={before} month={month} />
++      </div>
++      <TimePanel results={results} month={month} />
++      <EmailCard clientId={client.id} email={email} timeZone={client.timezone} connectHref={`${base}/settings/connections`} />
++    </div>
++  );
++}
+diff --git a/src/components/contact-list.tsx b/src/components/contact-list.tsx
+index e2f79de6..a58fa5d6 100644
+--- a/src/components/contact-list.tsx
++++ b/src/components/contact-list.tsx
+@@ -6,7 +6,7 @@ import { FormError, TextField } from "@/components/text-field";
+ import { useSubmit } from "@/components/use-submit";
+ import { Button } from "@/components/ui/button";
+ import { searchContacts } from "@/lib/actions/contacts";
+-import type { ContactListRow } from "@/lib/contacts/search";
++import type { ContactListRow, LeadsFilter } from "@/lib/contacts/search";
+ 
+ type Shown = { q: string; page: number; contacts: ContactListRow[]; hasMore: boolean };
+ 
+@@ -21,6 +21,7 @@ export function ContactList({
+   clientId,
+   tag,
+   owner = "",
++  leads = null,
+   owners,
+   canSearch,
+   focusSearch = false,
+@@ -30,6 +31,7 @@ export function ContactList({
+   clientId: number;
+   tag: string;
+   owner?: string; // the owner filter the search applies too: blank, NO_OWNER or a user id (Task 86)
++  leads?: LeadsFilter | null; // the leads filter the search applies too (engine Task 91)
+   owners: Record<string, string>; // each owner's email by user id, for the Owner column
+   canSearch: boolean;
+   focusSearch?: boolean; // the search field takes focus when the page opens
+@@ -40,7 +42,7 @@ export function ContactList({
+   const [shown, setShown] = useState<Shown | null>(null);
+ 
+   async function run(q: string, page: number) {
+-    const data = await submit(() => searchContacts(clientId, q, tag, page, owner));
++    const data = await submit(() => searchContacts(clientId, q, tag, page, owner, leads));
+     if (data) setShown({ q, page, ...data });
+   }
+ 
+diff --git a/src/components/results-email-toggle.tsx b/src/components/results-email-toggle.tsx
+new file mode 100644
+index 00000000..e5d17956
+--- /dev/null
++++ b/src/components/results-email-toggle.tsx
+@@ -0,0 +1,44 @@
++"use client";
++
++import { MailCheck, MailX } from "lucide-react";
++import { useRouter } from "next/navigation";
++import { type FormEvent, useState } from "react";
++import { FormError } from "@/components/text-field";
++import { useSubmit } from "@/components/use-submit";
++import { Button } from "@/components/ui/button";
++import { setResultsEmail } from "@/lib/actions/results";
++
++// An owner's own switch for the monthly results email on this client (engine Task 91): one button that says what it does, a status line
++// that says what is so now (a live region, so the change is announced), and the error in words.
++export function ResultsEmailToggle({ clientId, on, when, lastSent }: { clientId: number; on: boolean; when: string; lastSent: string | null }) {
++  const router = useRouter();
++  const { formRef, busy, error, submit } = useSubmit();
++  const [done, setDone] = useState<string | null>(null);
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const data = await submit(() => setResultsEmail(clientId, !on));
++    if (!data) return;
++    setDone(data.on ? "You will get this email each month again." : "You will not get this email any more.");
++    router.refresh();
++  }
++
++  return (
++    <div className="flex flex-col gap-2">
++      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
++        <p className="max-w-[62ch] text-sm">
++          {on ? `You get these numbers by email ${when}.` : "You do not get these numbers by email."}
++          {on && lastSent && ` Last sent to you ${lastSent}.`}
++        </p>
++        <form ref={formRef} method="post" onSubmit={onSubmit} aria-label="Monthly email">
++          <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? "results-email-error" : undefined}>
++            {on ? <MailX aria-hidden="true" /> : <MailCheck aria-hidden="true" />}
++            {on ? "Stop emailing me this" : "Email me this each month"}
++          </Button>
++        </form>
++      </div>
++      <FormError id="results-email-error" message={error} />
++      <p role="status" className="meta empty:hidden">{done}</p>
++    </div>
++  );
++}
+diff --git a/src/components/results-panels.tsx b/src/components/results-panels.tsx
+new file mode 100644
+index 00000000..c7e132ad
+--- /dev/null
++++ b/src/components/results-panels.tsx
+@@ -0,0 +1,311 @@
++import { ArrowUpRight, CalendarCheck, CircleCheck, Info, type LucideIcon, Mail, MessageCircleReply, PhoneMissed, Send } from "lucide-react";
++import Link from "next/link";
++import type { ReactNode } from "react";
++import { AppLink } from "@/components/app-link";
++import { ResultsEmailToggle } from "@/components/results-email-toggle";
++import { buttonVariants } from "@/components/ui/button";
++import { Chip } from "@/components/ui/chip";
++import { formatCount, formatDateTime, formatMoney } from "@/lib/format";
++import { timeGivenBack, timeWords } from "@/lib/results/minutes";
++import type { EmailStatus } from "@/lib/results/load";
++import { cityOf } from "@/lib/time";
++import { addMonths, bySize, change, DONE_LINES, type MonthResults, monthName, sourceLabel } from "@/lib/results/month";
++
++// The Results page's parts (engine Task 91, EN224; mock design/mock-results*.html). Every number is the database's (results_month) or
++// the [A] estimate of time given back, which says so. Each number links to the list behind it where the app has one; money lines exist only
++// for members with the money power (EN10), the database leaves them null for anyone else.
++
++export type ResultLinks = {
++  leads: (source?: string | null) => string; // the contacts that came in as leads in the month (one source's, when given)
++  payments: string; // the month's payments on the Payments page
++  funding: string; // Funding HQ
++};
++
++const Estimate = () => <Chip tone="brand" className="font-sans tracking-normal">[A] estimate</Chip>; // Geist, also inside a Petrona title
++
++type Cell = { label: string; value: string; context: ReactNode; context_text: string; href?: string; action?: string; extra?: ReactNode };
++
++/** The month in numbers: one card split by hairlines (the dashboard's Key numbers), each cell a link to its list when it has one. */
++export function ResultsBand({ results: r, before: b, month, links }: { results: MonthResults; before: MonthResults; month: string; links: ResultLinks }) {
++  const was = monthName(addMonths(month, -1));
++  const vs = (now: number, then: number, words = formatCount(then)) => `${was} ${words} · ${change(now, then)}`;
++  const time = timeGivenBack(r.done).minutes;
++  const timeBefore = timeGivenBack(b.done).minutes;
++  const cells: Cell[] = [
++    { label: "Leads in", value: formatCount(r.leads.total), context: vs(r.leads.total, b.leads.total), context_text: vs(r.leads.total, b.leads.total), href: links.leads(), action: "Open these contacts" },
++  ];
++  if (r.funding && b.funding) {
++    const f = r.funding;
++    cells.push(
++      { label: "Applications in", value: formatCount(f.applications), context: `${vs(f.applications, b.funding.applications)}`, context_text: vs(f.applications, b.funding.applications), href: links.funding, action: "Open Funding HQ" },
++      { label: "Funded deals", value: formatCount(f.funded), context: `${vs(f.funded, b.funding.funded)} · by funding date`, context_text: `${vs(f.funded, b.funding.funded)} · by funding date`, href: links.funding, action: "Open Funding HQ" },
++    );
++    if (f.fees_cents !== null && b.funding.fees_cents !== null) {
++      const text = `${was} ${formatMoney(b.funding.fees_cents)} · by last payment date`;
++      cells.push({ label: "Fees collected", value: formatMoney(f.fees_cents), context: text, context_text: text }); // fees are not a list of their own
++    }
++  }
++  if (r.revenue && b.revenue) {
++    const text = `${formatCount(r.revenue.invoices)} invoice${r.revenue.invoices === 1 ? "" : "s"} · ${was} ${formatMoney(b.revenue.cents)}`;
++    cells.push({ label: "Revenue from paid invoices", value: formatMoney(r.revenue.cents), context: text, context_text: text, href: links.payments, action: `See ${monthName(month)}'s payments` });
++  }
++  if (r.recovered && b.recovered) {
++    const text = `After reminders, plus installments · ${was} ${formatMoney(b.recovered.cents)}`;
++    cells.push({ label: "Money recovered", value: formatMoney(r.recovered.cents), context: text, context_text: text, href: links.payments, action: `See ${monthName(month)}'s payments` });
++  }
++  const timeText = `${was} ${timeWords(timeBefore)} · how we count is below`;
++  cells.push({ label: "Time given back", value: timeWords(time), context: timeText, context_text: `${timeText}. An [A] estimate`, href: "#time-title", action: "See how we count", extra: <Estimate /> });
++
++  // one row from 1280 px whatever the count (2 to 5 cells), so no empty slot shows the hairline colour
++  const columns = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-2 xl:grid-cols-4", 5: "sm:grid-cols-2 xl:grid-cols-5" }[cells.length] ?? "sm:grid-cols-2";
++  return (
++    <section aria-label="The month in numbers" className="card overflow-hidden">
++      <ul className={`grid gap-px bg-border ${columns}`}>
++        {cells.map(({ label, value, context, context_text, href, action, extra }) => {
++          const body = (
++            <>
++              <span className="meta flex items-start justify-between gap-2">
++                {label}
++                {href && <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />}
++              </span>
++              <span className="mt-1 text-3xl leading-none font-semibold tracking-[-0.02em]">{value}</span>
++              <span className="meta mt-1">{context}</span>
++              {extra && <span className="mt-1">{extra}</span>}
++            </>
++          );
++          return (
++            <li key={label} className="bg-card sm:max-xl:odd:last:col-span-2">
++              {href ? (
++                <Link href={href} aria-label={`${label} ${value}, ${context_text}. ${action}`} className="flex h-full flex-col gap-1 p-5 hover:bg-accent focus-visible:outline-offset-[-4px]">
++                  {body}
++                </Link>
++              ) : (
++                <div className="flex h-full flex-col gap-1 p-5">{body}</div>
++              )}
++            </li>
++          );
++        })}
++      </ul>
++    </section>
++  );
++}
++
++const Note = ({ children, id }: { children: ReactNode; id?: string }) => (
++  <p id={id} className="flex max-w-[72ch] items-start gap-2 text-[0.8125rem] leading-5 text-muted-foreground">
++    <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
++    <span>{children}</span>
++  </p>
++);
++
++/** Where the leads came from: each source's leads this month and last, and (money) the revenue its contacts' paid invoices brought. */
++export function SourcesPanel({ results: r, before: b, month, links }: { results: MonthResults; before: MonthResults; month: string; links: ResultLinks }) {
++  const was = monthName(addMonths(month, -1));
++  const revenue = new Map((r.revenue?.sources ?? []).map((s) => [s.source, s.cents]));
++  const earlier = new Map(b.leads.sources.map((s) => [s.source, s.leads]));
++  const leads = new Map(r.leads.sources.map((s) => [s.source, s.leads]));
++  // every source with a lead this month, then any that only earned revenue (an earlier lead paid this month)
++  const names = [...bySize(r.leads.sources, (s) => s.leads).map((s) => s.source), ...bySize(r.revenue?.sources ?? [], (s) => s.cents).map((s) => s.source)];
++  const rows = [...new Set(names)];
++  const most = Math.max(1, ...r.leads.sources.map((s) => s.leads));
++  const money = r.revenue !== null;
++  return (
++    <section aria-labelledby="sources-title" className="card flex flex-col gap-3 p-5">
++      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
++        <h2 id="sources-title" className="section-title">Where your leads came from</h2>
++        <span className="meta">The source saved on each new contact</span>
++      </div>
++      {rows.length === 0 ? (
++        <p className="text-sm">No leads came in during {monthName(month)}. A lead is a contact added by hand, by a form or by a lead tool; imports are not counted.</p>
++      ) : (
++        <div className="-mx-5 overflow-x-auto">
++          <table className="data-table [&_td:last-child]:pr-5 [&_th:first-child]:pl-5 [&_th:last-child]:pr-5">
++            <caption className="sr-only">Leads in {monthName(month)} by source{money ? ", with revenue from paid invoices" : ""}</caption>
++            <thead>
++              <tr>
++                <th scope="col">Source</th>
++                <th scope="col" className="num">Leads</th>
++                <th scope="col" className="num max-sm:hidden">{was}</th>
++                {money && <th scope="col" className="num">Revenue<span className="max-sm:hidden"> from paid invoices</span></th>}
++              </tr>
++            </thead>
++            <tbody>
++              {rows.map((source) => {
++                const n = leads.get(source) ?? 0;
++                return (
++                  <tr key={source ?? ""}>
++                    <th scope="row">
++                      {n > 0 ? (
++                        <AppLink href={links.leads(source)} aria-label={`${sourceLabel(source)}: open the ${formatCount(n)} lead${n === 1 ? "" : "s"}`}>{sourceLabel(source)}</AppLink>
++                      ) : (
++                        sourceLabel(source)
++                      )}
++                      <span aria-hidden="true" className="mt-1.5 block h-2 w-full max-w-40 overflow-hidden rounded-full bg-secondary">
++                        <span className="block h-full rounded-full bg-chart-2" style={{ width: `${(n / most) * 100}%` }} />
++                      </span>
++                    </th>
++                    <td className="num">{formatCount(n)}</td>
++                    <td className="num max-sm:hidden">{formatCount(earlier.get(source) ?? 0)}</td>
++                    {money && <td className="num">{formatMoney(revenue.get(source) ?? 0)}</td>}
++                  </tr>
++                );
++              })}
++            </tbody>
++          </table>
++        </div>
++      )}
++      {money && (
++        <Note>Revenue is the invoices paid in the month, by the source of the deal&apos;s contact. A source can earn revenue in a month it brought no lead.</Note>
++      )}
++    </section>
++  );
++}
++
++/** Money recovered (money only): paid after a reminder or follow-up, and deposits and installments collected. */
++export function RecoveredPanel({ results: r, before: b, month, links }: { results: MonthResults; before: MonthResults; month: string; links: ResultLinks }) {
++  if (!r.recovered || !b.recovered) return null;
++  const was = monthName(addMonths(month, -1));
++  const parts = [
++    { label: "Paid after a reminder or follow-up", cents: r.recovered.after_reminder_cents, n: r.recovered.after_reminder_payments, then: b.recovered.after_reminder_cents },
++    { label: "Deposits and installments collected", cents: r.recovered.installments_cents, n: r.recovered.installments_payments, then: b.recovered.installments_cents },
++  ];
++  return (
++    <section aria-labelledby="recovered-title" className="card flex flex-col gap-3 p-5">
++      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
++        <h2 id="recovered-title" className="section-title">Money recovered</h2>
++        <AppLink href={links.payments} className="text-sm">See {monthName(month)}&apos;s payments</AppLink>
++      </div>
++      <dl className="grid gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2">
++        {parts.map((p) => (
++          <div key={p.label} className="flex flex-col gap-0.5 bg-card px-4 py-3.5">
++            <dt className="meta">{p.label}</dt>
++            <dd className="text-xl font-semibold tabular-nums">{formatMoney(p.cents)}</dd>
++            <dd className="meta">
++              {formatCount(p.n)} payment{p.n === 1 ? "" : "s"} · {was} {formatMoney(p.then)}
++            </dd>
++          </div>
++        ))}
++      </dl>
++      <Note>A payment counts as recovered when a workflow was running for its invoice when it came in. One that is both is counted once in the total.</Note>
++    </section>
++  );
++}
++
++const DONE_ICONS: Record<(typeof DONE_LINES)[number]["key"], { icon: LucideIcon; why: string }> = {
++  text_back: { icon: PhoneMissed, why: "The missed-call reply went out" },
++  review_replies: { icon: MessageCircleReply, why: "On Google, by you or a workflow" },
++  approvals: { icon: CircleCheck, why: "A person approved, the workflow sent it" },
++  appointments: { icon: CalendarCheck, why: "Booked through Calendly or Cal.com" },
++  messages: { icon: Send, why: "To customers; test runs not counted" },
++};
++
++/** Done for you: what the CRM did in the month, with last month beside each. */
++export function DonePanel({ results: r, before: b, month }: { results: MonthResults; before: MonthResults; month: string }) {
++  const was = monthName(addMonths(month, -1));
++  return (
++    <section aria-labelledby="done-title" className="card flex flex-col gap-1 p-5">
++      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
++        <h2 id="done-title" className="section-title">Done for you</h2>
++        <span className="meta">In {monthName(month)}</span>
++      </div>
++      <ul className="flex flex-col">
++        {DONE_LINES.map(({ key, label }) => {
++          const { icon: Icon, why } = DONE_ICONS[key];
++          return (
++            <li key={key} className="grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-3 border-b py-3 last:border-b-0">
++              <span className="flex size-9 items-center justify-center rounded-md bg-secondary">
++                <Icon aria-hidden="true" className="size-4" />
++              </span>
++              <span className="flex flex-col">
++                <span className="text-sm font-medium">{label}</span>
++                <span className="meta">{why}</span>
++              </span>
++              <span className="flex flex-col text-right tabular-nums">
++                <span className="text-lg leading-6 font-semibold">{formatCount(r.done[key])}</span>
++                <span className="meta">
++                  {was} {formatCount(b.done[key])}
++                </span>
++              </span>
++            </li>
++          );
++        })}
++      </ul>
++    </section>
++  );
++}
++
++/** Time given back, an [A] estimate: each counted action, its minutes each, and how we count. */
++export function TimePanel({ results: r, month }: { results: MonthResults; month: string }) {
++  const time = timeGivenBack(r.done);
++  return (
++    <section aria-labelledby="time-title" className="card flex scroll-mt-24 flex-col gap-3 p-5" id="time">
++      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
++        <h2 id="time-title" className="section-title flex flex-wrap items-center gap-2">
++          Time given back <Estimate />
++        </h2>
++        <span className="meta">
++          About {timeWords(time.minutes)} in {monthName(month)}
++        </span>
++      </div>
++      <div className="-mx-5 overflow-x-auto">
++        <table className="data-table [&_td:last-child]:pr-5 [&_th:first-child]:pl-5 [&_th:last-child]:pr-5">
++          <caption className="sr-only">How the time given back is counted</caption>
++          <thead>
++            <tr>
++              <th scope="col">What was done</th>
++              <th scope="col" className="num">Count</th>
++              <th scope="col" className="num max-sm:hidden">Minutes each</th>
++              <th scope="col" className="num">Minutes</th>
++            </tr>
++          </thead>
++          <tbody>
++            {time.rows.map((row) => (
++              <tr key={row.key}>
++                <th scope="row">
++                  {row.label}
++                  <span className="meta block sm:hidden">{row.minutes} min each</span>
++                </th>
++                <td className="num">{formatCount(row.count)}</td>
++                <td className="num max-sm:hidden">{row.minutes}</td>
++                <td className="num">{formatCount(row.total)}</td>
++              </tr>
++            ))}
++          </tbody>
++        </table>
++      </div>
++      <Note id="how-we-count">
++        <b className="font-medium text-foreground">How we count.</b> Each action is counted at the minutes shown: our assumption of how long it
++        takes a person by hand, not a measurement. Missed-call replies and approved messages are already in the texts and emails. Nothing a
++        person did in the app is counted.
++      </Note>
++    </section>
++  );
++}
++
++/** The monthly email card: when it goes and to whom, this member's switch (owners), or why it cannot go. */
++export function EmailCard({ clientId, email, timeZone, connectHref }: { clientId: number; email: EmailStatus; timeZone: string; connectHref: string | null }) {
++  const when = `on the 2nd of each month at 9:00 AM ${cityOf(timeZone)} time`;
++  let body: ReactNode;
++  if (email.demo) body = <p className="text-sm">This is a demo agency: no email is sent. Owners of a real agency get these numbers by email {when}.</p>;
++  else if (!email.sender)
++    body = (
++      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
++        <p className="text-sm">Connect an email account to get this by email.</p>
++        {connectHref && (
++          <Link href={connectHref} className={buttonVariants({ variant: "outline" })}>
++            Connect email
++          </Link>
++        )}
++      </div>
++    );
++  else if (!email.owner) body = <p className="text-sm">The agency&apos;s owners get these numbers by email {when}.</p>;
++  else body = <ResultsEmailToggle clientId={clientId} on={email.emailed} when={when} lastSent={email.lastSentAt ? formatDateTime(email.lastSentAt, timeZone) : null} />;
++  return (
++    <section aria-labelledby="email-title" className="card flex flex-col gap-3 p-5">
++      <h2 id="email-title" className="section-title flex items-center gap-2">
++        <Mail aria-hidden="true" className="size-4" />
++        Monthly email
++      </h2>
++      {body}
++    </section>
++  );
++}
+diff --git a/src/lib/actions/contacts.ts b/src/lib/actions/contacts.ts
+index 623898a6..cc6a5236 100644
+--- a/src/lib/actions/contacts.ts
++++ b/src/lib/actions/contacts.ts
+@@ -1,7 +1,7 @@
+ "use server";
+ 
+ import { z } from "zod";
+-import { type ContactListRow, NO_OWNER, TAG_FILTER, toListRow } from "@/lib/contacts/search";
++import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+ import {
+   attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, tagList, teamMember, writtenId,
+ } from "./common";
+@@ -91,6 +91,9 @@ const searchSchema = z.object({
+   tag: z.string().refine((tag) => tag === "" || TAG_FILTER.test(tag), "Tag not valid"),
+   page: z.int().min(0),
+   owner: z.union([z.literal(""), z.literal(NO_OWNER), z.guid({ error: "Choose an owner from the list" })]),
++  leads: z
++    .object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), sourceKey: z.string().regex(SOURCE_KEY).nullable(), noSource: z.boolean() })
++    .nullable(),
+ });
+ 
+ // One page (50 contacts, `page` counts from 0) of a client's contacts in id order: those matching the search text
+@@ -104,9 +107,10 @@ export async function searchContacts(
+   tag: string,
+   page: number,
+   owner = "",
++  leads: LeadsFilter | null = null, // engine Task 91: the leads of a month (and one source), from the Results page
+ ): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean }>> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page, owner });
++    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page, owner, leads });
+     // The function returns one row more than the page: it tells whether another page follows.
+     const { data: rows, error } = await supabase.rpc("search_contacts", {
+       p_client_id: data.clientId,
+@@ -115,6 +119,12 @@ export async function searchContacts(
+       p_page: data.page,
+       p_owner: data.owner === "" || data.owner === NO_OWNER ? undefined : data.owner,
+       p_no_owner: data.owner === NO_OWNER,
++      ...(data.leads && {
++        p_leads_from: data.leads.from,
++        p_leads_to: data.leads.to,
++        ...(data.leads.sourceKey && { p_source_key: data.leads.sourceKey }),
++        p_no_source: data.leads.noSource,
++      }),
+     });
+     // Code only: an error message can echo the arguments, which hold the search text, and that must not reach the log.
+     if (error) throw dbFailure({ code: error.code }, "search the contacts");
+diff --git a/src/lib/actions/results.ts b/src/lib/actions/results.ts
+new file mode 100644
+index 00000000..e14225c5
+--- /dev/null
++++ b/src/lib/actions/results.ts
+@@ -0,0 +1,18 @@
++"use server";
++
++import { z } from "zod";
++import { attempt, begin, dbFailure, recordId } from "./common";
++import type { ActionResult } from "./result";
++
++// The monthly results email (engine Task 91): the signed-in member turns it on or off for themselves on one client. The database checks
++// that they reach the client (42501 otherwise) and audits a change (results.email_on / results.email_off).
++const schema = z.object({ clientId: recordId(), on: z.boolean() });
++
++export async function setResultsEmail(clientId: number, on: boolean): Promise<ActionResult<{ on: boolean }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(schema, { clientId, on });
++    const { error } = await supabase.rpc("results_email_set", { p_client_id: data.clientId, p_on: data.on });
++    if (error) throw dbFailure(error, "change the monthly email");
++    return { ok: true, data: { on: data.on } };
++  });
++}
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 86114e51..9a0d9a63 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -225,6 +225,10 @@ export const REASON_TEXT: Record<string, string> = {
+   RESEND_SUPPRESSED: "Resend has this address on its own block list",
+   RESEND_COMPLAINED: "the contact marked the email as spam, so marketing email to them stopped",
+   EMAIL_BOUNCED: "email to this address bounced before, so it is not emailed again until the address changes",
++  // the monthly results email (Task 91): why one was not sent to an owner
++  NOT_OWNER: "this person is no longer an owner of the agency",
++  UNSUBSCRIBED: "this person turned the email off",
++  CLIENT_CLOSED: "the client is deleted or not active",
+   // appointments and Google Calendar (Task 22)
+   NO_APPOINTMENT: "there is no upcoming appointment to work from",
+   APPOINTMENT_CLOSED: "the appointment was cancelled or is already over",
+diff --git a/src/lib/automation/run.ts b/src/lib/automation/run.ts
+index 31f83bfe..b26ab408 100644
+--- a/src/lib/automation/run.ts
++++ b/src/lib/automation/run.ts
+@@ -4,7 +4,7 @@
+ // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
+ // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
+ // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
+-// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim) and the read of the run's
++// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim, results_email_claim) and the read of the run's
+ // client's own row by its id
+ // (tests/unit/admin-client-guard.test.ts pins this list).
+ import type Anthropic from "@anthropic-ai/sdk";
+@@ -23,6 +23,7 @@ import { emailSenderFor } from "@/lib/connectors/email";
+ import { remindSigner, sendBulkItem } from "@/lib/signing/mail";
+ import { sendClientMessage } from "@/lib/connectors/client-messages";
+ import { sendIssuedInvoice } from "@/lib/payments/send";
++import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
+ import { type SafePost, safePost } from "./net";
+ import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
+ import { publishErrors, RUN_CHECKS } from "./publish-check";
+@@ -42,6 +43,7 @@ export const BULK_BATCH = 20; // bulk-send items claimed per tick [A] (Task 87)
+ const BULK_MS = 1_000; // the budget one bulk-send item is given [A]
+ export const INVOICE_SEND_BATCH = 10; // repeating invoices sent per tick [A] (Task 35)
+ const INVOICE_SEND_TRIES = 3; // [A] claims of one invoice that end with no outcome before its owners are told to send it
++export const RESULTS_EMAIL_BATCH = 10; // monthly results emails claimed per tick [A] (Task 91)
+ 
+ // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
+ // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
+@@ -83,10 +85,11 @@ async function readVersion(db: ScopedDb, id: number): Promise<Version | null> {
+   return { def: parsed.def, number: data.version };
+ }
+ 
+-async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ClientFacts & { demo: boolean }> {
++type ReadClient = ClientFacts & { demo: boolean; agencyName: string; alertClientId: number | null };
++async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ReadClient> {
+   // clients has no client_id column for scopedDb to filter on: this reads the run's own client by its id, and nothing else
+   const [client, location, settings] = await Promise.all([
+-    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).single(),
++    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(name, is_demo, alert_client_id)").eq("id", clientId).single(),
+     db.select("locations", "phone, address").order("id").limit(1).maybeSingle(),
+     db.select("messaging_settings", "*").maybeSingle(),
+   ]);
+@@ -103,6 +106,8 @@ async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientI
+     location: location.data ?? null,
+     settings: (settings.data as Tables<"messaging_settings"> | null) ?? null,
+     demo: row.agencies?.is_demo === true,
++    agencyName: row.agencies?.name ?? "",
++    alertClientId: row.agencies?.alert_client_id ?? null, // the client whose email account sends the agency's own mail (Task 21)
+   };
+ }
+ 
+@@ -117,7 +122,7 @@ const once = <K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>):
+ export async function runEngine(deps: EngineDeps): Promise<{ events: number; started: number; steps: number; stalled: number }> {
+   const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = safePost, log = console, alertEmails } = deps;
+   const deadline = Date.now() + budgetMs; // wall time, whatever `now` says
+-  const clients = new Map<number, Promise<ClientFacts & { demo: boolean }>>(); // read once per client per tick
++  const clients = new Map<number, Promise<ReadClient>>(); // read once per client per tick
+   const versions = new Map<number, Promise<Version | null>>(); // parsed once per version per tick
+   const totals = { events: 0, started: 0, steps: 0, stalled: 0 };
+ 
+@@ -198,6 +203,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
+   if (Date.now() < deadline) await bulkSends();
+   if (Date.now() < deadline) await invoiceSends();
+   if (alertEmails) await alerts(alertEmails);
++  if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
+   return totals;
+ 
+   // Funding and credit-repair client messages (Task 72): the due ones claimed across clients (a 120 s lease each), then each sent through
+@@ -364,4 +370,47 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
+       }
+     }
+   }
++  // The monthly results email (Task 91, EN224): the rows private.results_email_sweep queued (one per owner, client and month) claimed across
++  // clients with a 5-minute lease each (results_email_claim), then each sent through the email account of the client its agency chose for
++  // its alerts (none, or a demo agency: skipped NO_SENDER, the page says so) to the owner's address from the auth admin API (never logged).
++  // Sent, or skipped with why; a failure is tried again in 15 minutes and fails after 3 tries (results_email_done). A row past the deadline
++  // waits for its lease to run out. One email never fails the tick; logs are codes and ids.
++  async function resultsEmails(emailsOf: (userIds: string[]) => Promise<string[]>) {
++    let due: { client_id: number; user_id: string; month: string; tries: number }[];
++    try {
++      due = await rows(admin.rpc("results_email_claim", { p_limit: RESULTS_EMAIL_BATCH }), "claim the results emails");
++    } catch (error) {
++      return log.error("engine: results emails could not be claimed", { code: failureCode(error) });
++    }
++    for (const row of due) {
++      if (Date.now() >= deadline) break; // the rest wait for their lease to run out
++      const db = scopedDb(admin, row.client_id);
++      const ids = { clientId: row.client_id, month: row.month };
++      const done = async (outcome: "sent" | "skipped" | "retry", code?: string) => {
++        const { error } = await db.rpc("results_email_done", { p_user_id: row.user_id, p_month: row.month, p_outcome: outcome, ...(code && { p_code: outcomeCode(code) }) });
++        if (error) log.error("engine: a results email outcome was not recorded", { code: `DB_${error.code}`, ...ids });
++      };
++      try {
++        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
++        const from = client.demo || client.alertClientId === null ? null : client.alertClientId;
++        const sending = from === null ? null : scopedDb(admin, from);
++        const facts = sending && from !== null ? await once(clients, from, () => readClient(admin, sending, from)) : null;
++        const sender = sending && facts && !facts.demo ? (providers.email ?? emailSenderFor(sending, facts.settings)) : null;
++        const [to = null] = sender ? await emailsOf([row.user_id]) : [];
++        const sent = await sendResultsEmail({
++          db,
++          sender,
++          senderClientId: from,
++          to,
++          userId: row.user_id,
++          month: row.month,
++          client: { id: row.client_id, name: client.name, packKey: client.packKey, agencyName: client.agencyName },
++        });
++        await done(sent.outcome, sent.code);
++      } catch (error) {
++        log.error("engine: a results email was not sent", { code: failureCode(error), ...ids });
++        await done("retry", failureCode(error));
++      }
++    }
++  }
+ }
+diff --git a/src/lib/contacts/search.ts b/src/lib/contacts/search.ts
+index f027fc9e..596e4755 100644
+--- a/src/lib/contacts/search.ts
++++ b/src/lib/contacts/search.ts
+@@ -8,6 +8,11 @@ export const TAG_FILTER = /^[^,{}"\\]{1,50}$/;
+ // ownerId: the owner's user id (Task 86), named from the client's team by the table.
+ export type ContactListRow = { id: number; name: string; email: string | null; phone: string; source: string | null; tags: string[]; ownerId: string | null };
+ 
++// The leads filter of the contacts list (engine Task 91, from the Results page): the contacts that came in as leads in [from, to), of one
++// source (its key: the first 16 hex of the SHA-256 of the trimmed source, never the words) or with none.
++export type LeadsFilter = { from: string; to: string; sourceKey: string | null; noSource: boolean };
++export const SOURCE_KEY = /^[0-9a-f]{16}$/;
++
+ // The owner filter of the contacts list (Task 86): blank is anyone's, "none" no owner, else one person's user id.
+ export const NO_OWNER = "none";
+ 
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 261228ba..3cc3494f 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3714,6 +3714,28 @@ isOneToOne: false
+ "resend_event":
+ { Args: { "p_bounce_type": string,"p_client_id": number,"p_email_id": string,"p_event_id": string,"p_to": string,"p_type": string }; Returns: string
+                            },
++"results_email_claim":
++{ Args: { "p_limit": number }; Returns: {
++              "client_id": number,"month": string,"tries": number,"user_id": string
++            }[]
++                           },
++"results_email_done":
++{ Args: { "p_client_id": number,"p_code"?: string,"p_month": string,"p_outcome": string,"p_user_id": string }; Returns: undefined
++                           },
++"results_email_gate":
++{ Args: { "p_client_id": number,"p_email": string,"p_sender_client_id": number,"p_user_id": string }; Returns: string
++                           },
++"results_email_set":
++{ Args: { "p_client_id": number,"p_on": boolean }; Returns: undefined
++                           },
++"results_email_status":
++{ Args: { "p_client_id": number }; Returns: {
++              "demo": boolean,"emailed": boolean,"last_sent_at": string,"owner": boolean,"sender": boolean
++            }[]
++                           },
++"results_month":
++{ Args: { "p_client_id": number,"p_month": string }; Returns: Json
++                           },
+ "review_auto_reply_set":
+ { Args: { "p_client_id": number,"p_on": boolean }; Returns: undefined
+                            },
+@@ -3733,7 +3755,7 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_contact_id": number,"p_inputs": Json }; Returns: number
+                            },
+ "search_contacts":
+-{ Args: { "p_client_id": number,"p_no_owner"?: boolean,"p_owner"?: string,"p_page": number,"p_q": string,"p_tag": string }; Returns: {
++{ Args: { "p_client_id": number,"p_leads_from"?: string,"p_leads_to"?: string,"p_no_owner"?: boolean,"p_no_source"?: boolean,"p_owner"?: string,"p_page": number,"p_q": string,"p_source_key"?: string,"p_tag": string }; Returns: {
+               "email": string,"first_name": string,"id": number,"last_name": string,"owner_user_id": string,"phone": string,"source": string,"tags": (string)[]
+             }[]
+                            },
+diff --git a/src/lib/nav.ts b/src/lib/nav.ts
+index ec922270..313c9646 100644
+--- a/src/lib/nav.ts
++++ b/src/lib/nav.ts
+@@ -1,5 +1,5 @@
+ import {
+-  BadgeCheck, Building2, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
++  BadgeCheck, Building2, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
+   Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
+ } from "lucide-react";
+ import type { ModuleKey } from "@/lib/proposals/modules";
+@@ -26,7 +26,14 @@ export type NavGroup = { label: string | null; items: NavItem[] };
+ export function clientMenu(clientId: number, { funding }: { funding: boolean }): NavGroup[] {
+   const base = `/clients/${clientId}`;
+   return [
+-    { label: null, items: [{ href: base, label: "Home", icon: House }] },
++    {
++      label: null,
++      items: [
++        { href: base, label: "Home", icon: House },
++        // what the CRM did for the client each month (engine Task 91)
++        { href: `${base}/results`, label: "Results", icon: ChartNoAxesColumn },
++      ],
++    },
+     // a funding client's own group comes first: it is that business's day (Funding Task 29, spec §9.3)
+     ...(funding
+       ? [
+diff --git a/src/lib/results/email.ts b/src/lib/results/email.ts
+new file mode 100644
+index 00000000..d84c0677
+--- /dev/null
++++ b/src/lib/results/email.ts
+@@ -0,0 +1,62 @@
++// The monthly results email (engine Task 91, EN224), one claimed row: an owner of the client's agency, the client, the month. run.ts claims
++// the rows across clients and hands each one here with the client's own scoped client (`db`) and the agency's sender (the email account of
++// the client the agency chose for its alerts, the existing transactional path; Task 21). Checked against the transactional email rules
++// (results_email_gate) just before it goes, then the page's numbers for the month and the one before (results_month, read as the service
++// role: every line; only owners are sent it, and they hold the money power) as plain text, with a link to the page. Logs and stored codes
++// carry no address and no number.
++import { appUrl } from "@/lib/app-url";
++import { DbError } from "@/lib/automation/errors";
++import type { EmailSender } from "@/lib/connectors/email";
++import type { ScopedDb } from "@/lib/sync/scoped-db";
++import { addMonths, parseResults, resultsEmail } from "./month";
++
++export type ResultsOutcome = { outcome: "sent" | "skipped"; code?: string };
++
++/** A stored outcome code: capitals, digits and underscores, starting with a letter, at most 40 (results_email_done's check). */
++export const outcomeCode = (code: string) => {
++  const clean = code.toUpperCase().replace(/[^A-Z0-9_]/g, "_").slice(0, 40);
++  return /^[A-Z]/.test(clean) ? clean : `E_${clean}`.slice(0, 40);
++};
++
++export async function sendResultsEmail({
++  db,
++  sender,
++  senderClientId,
++  to,
++  userId,
++  month,
++  client,
++}: {
++  db: ScopedDb;
++  sender: EmailSender | null;
++  senderClientId: number | null;
++  to: string | null;
++  userId: string;
++  month: string; // the claimed row's month, "YYYY-MM-01"
++  client: { id: number; name: string; packKey: string | null; agencyName: string };
++}): Promise<ResultsOutcome> {
++  if (!sender || senderClientId === null) return { outcome: "skipped", code: "NO_SENDER" };
++  if (!to) return { outcome: "skipped", code: "NO_ADDRESS" };
++  const gate = await db.rpc("results_email_gate", { p_user_id: userId, p_sender_client_id: senderClientId, p_email: to });
++  if (gate.error) throw new DbError("check the email rules", gate.error.code);
++  if (gate.data) return { outcome: "skipped", code: gate.data };
++
++  const m = month.slice(0, 7);
++  const [now, before] = await Promise.all([
++    db.rpc("results_month", { p_month: `${m}-01` }),
++    db.rpc("results_month", { p_month: `${addMonths(m, -1)}-01` }),
++  ]);
++  if (now.error || before.error) throw new DbError("read the results", (now.error ?? before.error)!.code);
++  const { subject, body } = resultsEmail({
++    clientName: client.name,
++    agencyName: client.agencyName,
++    packKey: client.packKey,
++    month: m,
++    results: parseResults(now.data),
++    previous: parseResults(before.data),
++    link: appUrl(`/clients/${client.id}/results?month=${m}`),
++  });
++  // one key per owner, client and month: a sender that takes one (Resend) sends it once whatever the retries
++  await sender.send({ clientId: senderClientId, to, subject, body, idempotencyKey: `results:${client.id}:${userId}:${m}` });
++  return { outcome: "sent" };
++}
+diff --git a/src/lib/results/load.ts b/src/lib/results/load.ts
+new file mode 100644
+index 00000000..bf9f4260
+--- /dev/null
++++ b/src/lib/results/load.ts
+@@ -0,0 +1,23 @@
++import "server-only";
++import { row, rows } from "@/lib/data/load";
++import { createServerSupabase } from "@/lib/supabase/server";
++import { addMonths, type MonthResults, parseResults } from "./month";
++
++export type EmailStatus = { sender: boolean; demo: boolean; owner: boolean; emailed: boolean; lastSentAt: string | null };
++
++// The Results page's reads (engine Task 91), through the member's own session: the month and the one before it (results_month leaves the
++// money lines null for a member without the money power, EN10), and the email card's facts.
++export async function loadResults(clientId: number, month: string): Promise<{ now: MonthResults; before: MonthResults; email: EmailStatus }> {
++  const supabase = await createServerSupabase();
++  const [now, before, status] = await Promise.all([
++    supabase.rpc("results_month", { p_client_id: clientId, p_month: `${month}-01` }),
++    supabase.rpc("results_month", { p_client_id: clientId, p_month: `${addMonths(month, -1)}-01` }),
++    supabase.rpc("results_email_status", { p_client_id: clientId }),
++  ]);
++  const s = rows(status, "load the monthly email")[0];
++  return {
++    now: parseResults(row(now, "load the results")),
++    before: parseResults(row(before, "load the month before")),
++    email: { sender: s?.sender ?? false, demo: s?.demo ?? false, owner: s?.owner ?? false, emailed: s?.emailed ?? false, lastSentAt: s?.last_sent_at ?? null },
++  };
++}
+diff --git a/src/lib/results/minutes.ts b/src/lib/results/minutes.ts
+new file mode 100644
+index 00000000..05d95192
+--- /dev/null
++++ b/src/lib/results/minutes.ts
+@@ -0,0 +1,42 @@
++// Time given back (engine Task 91, EN224): an [A] ESTIMATE, never a measurement. Each thing the CRM did on its own is counted at the
++// minutes a person would take to do it by hand. These minutes are our assumptions, written here once so they can be changed in one place;
++// the Results page shows them under "How we count" and the email says it is an estimate. No outside benchmark is claimed.
++// Only actions no person did are counted: a missed-call reply and an approved message are already inside "messages" (counted once), and a
++// review reply a person wrote is not counted (review_replies_auto is the workflow's own).
++
++export type DoneCounts = { messages: number; review_replies_auto: number; appointments: number };
++
++export const MINUTES = [
++  {
++    key: "messages",
++    label: "Texts and emails sent by workflows",
++    minutes: 2,
++    why: "[A] Looking up the customer, writing one short text or email and sending it by hand.",
++  },
++  {
++    key: "review_replies_auto",
++    label: "Review replies posted by a workflow",
++    minutes: 5,
++    why: "[A] Reading a Google review, writing a reply and posting it on Google by hand.",
++  },
++  {
++    key: "appointments",
++    label: "Appointments booked online",
++    minutes: 3,
++    why: "[A] Agreeing a time with the customer by phone or text and entering it in the calendar.",
++  },
++] as const satisfies readonly { key: keyof DoneCounts; label: string; minutes: number; why: string }[];
++
++/** Each counted action, its count, its minutes each and its total minutes; and the sum. */
++export function timeGivenBack(done: DoneCounts) {
++  const rows = MINUTES.map((m) => ({ key: m.key, label: m.label, count: done[m.key], minutes: m.minutes, total: done[m.key] * m.minutes }));
++  return { rows, minutes: rows.reduce((sum, r) => sum + r.total, 0) };
++}
++
++/** "7 h 49 min", "2 h", "45 min". */
++export function timeWords(minutes: number): string {
++  const h = Math.floor(minutes / 60);
++  const m = minutes % 60;
++  if (h === 0) return `${m} min`;
++  return m === 0 ? `${h} h` : `${h} h ${m} min`;
++}
+diff --git a/src/lib/results/month.ts b/src/lib/results/month.ts
+new file mode 100644
+index 00000000..c80c1df9
+--- /dev/null
++++ b/src/lib/results/month.ts
+@@ -0,0 +1,173 @@
++// Monthly results (engine Task 91, EN224): the month the Results page and the email show, the numbers public.results_month returns, and
++// the email's words. Pure: the page, the engine's email phase and the tests read the same functions. Every number is a database count or
++// sum (definitions beside results_month in 20261015125258_monthly_results.sql), except the time given back, an [A] estimate (minutes.ts).
++import { createHash } from "node:crypto";
++import { z } from "zod";
++import { formatCount, formatMoney } from "@/lib/format";
++import { localDate, wallClockToIso } from "@/lib/time";
++import { timeGivenBack, timeWords } from "./minutes";
++
++/** How far back the page goes: this month (so far) and the 24 before it. */
++export const MONTHS_BACK = 24;
++
++const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
++const monthFormat = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
++const nameFormat = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
++const asDate = (month: string) => new Date(`${month}-01T00:00:00Z`);
++
++/** "2026-09" `n` months later (earlier when negative). */
++export function addMonths(month: string, n: number): string {
++  const d = asDate(month);
++  d.setUTCMonth(d.getUTCMonth() + n);
++  return d.toISOString().slice(0, 7);
++}
++
++/** The client's month at `now`, on its own calendar. */
++export const currentMonth = (now: Date, timeZone: string) => localDate(now, timeZone).slice(0, 7);
++/** The last full month on the client's calendar: what the page shows first and the email reports. */
++export const defaultMonth = (now: Date, timeZone: string) => addMonths(currentMonth(now, timeZone), -1);
++
++/** The month in the address when it is one the page shows (this one, or one of the 24 before it), else null. */
++export function shownMonth(raw: string, now: Date, timeZone: string): string | null {
++  const current = currentMonth(now, timeZone);
++  return MONTH.test(raw) && raw <= current && raw >= addMonths(current, -MONTHS_BACK) ? raw : null;
++}
++/** The month in the address when the page shows it, else the default. */
++export const readMonth = (raw: string, now: Date, timeZone: string): string => shownMonth(raw, now, timeZone) ?? defaultMonth(now, timeZone);
++
++/** The month's first instant and the next month's, in the client's zone ([start, end)), as results_month counts it. */
++export function monthPeriod(month: string, timeZone: string): { start: string; end: string } {
++  const at = (m: string) => {
++    const iso = wallClockToIso(`${m}-01T00:00`, timeZone);
++    if (!iso) throw new Error(`Could not read the start of ${m} in ${timeZone}`);
++    return iso;
++  };
++  return { start: at(month), end: at(addMonths(month, 1)) };
++}
++
++/** A source in an address: the first 16 hex characters of the SHA-256 of the source as results_month returns it (trimmed). The words
++ * never go into a URL (search_contacts matches the same key). */
++export const sourceKey = (source: string) => createHash("sha256").update(source, "utf8").digest("hex").slice(0, 16);
++
++/** "September 2026". */
++export const monthWords = (month: string) => monthFormat.format(asDate(month));
++/** "September". */
++export const monthName = (month: string) => nameFormat.format(asDate(month));
++
++/** The month picker's choices, newest first; this month reads "(so far)". */
++export function monthChoices(now: Date, timeZone: string): { value: string; label: string }[] {
++  const current = currentMonth(now, timeZone);
++  return Array.from({ length: MONTHS_BACK + 1 }, (_, i) => {
++    const value = addMonths(current, -i);
++    return { value, label: i === 0 ? `${monthWords(value)} (so far)` : monthWords(value) };
++  });
++}
++
++// ---------------------------------------------------------------- the numbers
++
++const count = z.number().int().min(0);
++const cents = z.number().int(); // net of refunds: a sum can be below zero in a month of refunds
++const source = z.string().nullable();
++const schema = z.object({
++  month: z.string(),
++  money: z.boolean(),
++  leads: z.object({ total: count, sources: z.array(z.object({ source, leads: count })) }),
++  revenue: z.object({ cents, invoices: count, sources: z.array(z.object({ source, cents, invoices: count })) }).nullable(),
++  recovered: z
++    .object({ cents, after_reminder_cents: cents, after_reminder_payments: count, installments_cents: cents, installments_payments: count })
++    .nullable(),
++  done: z.object({ messages: count, texts: count, text_back: count, review_replies: count, review_replies_auto: count, approvals: count, appointments: count }),
++  funding: z.object({ applications: count, funded: count, fees_cents: cents.nullable() }).nullable(),
++});
++export type MonthResults = z.infer<typeof schema>;
++
++/** results_month's answer, checked. */
++export const parseResults = (raw: unknown): MonthResults => schema.parse(raw);
++
++export const NO_SOURCE = "No source";
++export const sourceLabel = (s: string | null) => s ?? NO_SOURCE;
++
++/** How a number moved since the month before, in words. */
++export function change(now: number, before: number): string {
++  if (now === before) return "no change";
++  return now > before ? `up ${formatCount(now - before)}` : `down ${formatCount(before - now)}`;
++}
++
++/** Sources by leads, most first; "No source" after a named one with as many. */
++export const bySize = <T extends { source: string | null }>(rows: T[], size: (row: T) => number) =>
++  [...rows].sort((a, b) => size(b) - size(a) || Number(a.source === null) - Number(b.source === null));
++
++/** What "Done for you" lists, in its order (the page and the email). */
++export const DONE_LINES = [
++  { key: "text_back", label: "Missed calls answered by text" },
++  { key: "review_replies", label: "Review replies posted" },
++  { key: "approvals", label: "Messages approved and sent" },
++  { key: "appointments", label: "Appointments booked online" },
++  { key: "messages", label: "Texts and emails sent by workflows" },
++] as const satisfies readonly { key: keyof MonthResults["done"]; label: string }[];
++
++// ---------------------------------------------------------------- the email
++
++/**
++ * The monthly email, as plain text (the transactional senders send text). Its numbers are the page's headline numbers, last month in
++ * brackets, and the link to the page. A funding or credit-repair client's email names no source (a lead tool's free text) and has no
++ * revenue or recovery lines; a funding client's says applications, funded deals and fees. No contact, no lender, no AI wording.
++ */
++export function resultsEmail({
++  clientName,
++  agencyName,
++  packKey,
++  month,
++  results: r,
++  previous: p,
++  link,
++}: {
++  clientName: string;
++  agencyName: string;
++  packKey: string | null;
++  month: string;
++  results: MonthResults;
++  previous: MonthResults;
++  link: string;
++}): { subject: string; body: string } {
++  const statusOnly = packKey === "funding" || packKey === "credit-repair";
++  const n = (v: number, was: number) => `${formatCount(v)} (${formatCount(was)})`;
++  const money = (v: number, was: number) => `${formatMoney(v)} (${formatMoney(was)})`;
++  const lines: string[] = [
++    `Here is what Trifecta did for ${clientName} in ${monthWords(month)}, counted from your records. ${monthName(addMonths(month, -1))} is in brackets.`,
++    "",
++    `Leads in: ${n(r.leads.total, p.leads.total)}`,
++  ];
++  if (!statusOnly && r.leads.sources.length > 0) {
++    const top = bySize(r.leads.sources, (s) => s.leads);
++    const more = top.length > 3 ? `, and ${top.length - 3} more` : "";
++    lines.push(`Top sources: ${top.slice(0, 3).map((s) => `${sourceLabel(s.source)} ${formatCount(s.leads)}`).join(", ")}${more}`);
++  }
++  if (r.funding && p.funding) {
++    lines.push(`Applications in: ${n(r.funding.applications, p.funding.applications)}`, `Funded deals: ${n(r.funding.funded, p.funding.funded)}`);
++    if (r.funding.fees_cents !== null && p.funding.fees_cents !== null) lines.push(`Fees collected: ${money(r.funding.fees_cents, p.funding.fees_cents)}`);
++  }
++  if (!statusOnly && r.revenue && p.revenue) {
++    lines.push("", `Revenue from paid invoices: ${money(r.revenue.cents, p.revenue.cents)}`);
++  }
++  if (!statusOnly && r.recovered && p.recovered) {
++    lines.push(
++      `Money recovered: ${money(r.recovered.cents, p.recovered.cents)}`,
++      `- Paid after a reminder or follow-up: ${formatMoney(r.recovered.after_reminder_cents)}`,
++      `- Deposits and installments collected: ${formatMoney(r.recovered.installments_cents)}`,
++    );
++  }
++  lines.push("", "Done for you:", ...DONE_LINES.map((d) => `- ${d.label}: ${n(r.done[d.key], p.done[d.key])}`));
++  const now = timeGivenBack(r.done).minutes;
++  const was = timeGivenBack(p.done).minutes;
++  lines.push(
++    "",
++    `Time given back: about ${timeWords(now)} (${timeWords(was)}). This is an [A] estimate: each action is counted at a set number of minutes, shown under "How we count" on the page.`,
++    "",
++    "See every number and the lists behind them:",
++    link,
++    "",
++    `You get this email because you are an owner at ${agencyName}. To stop it, open the page above and choose "Stop emailing me this".`,
++  );
++  return { subject: `${clientName}: your ${monthWords(month)} results`, body: `${lines.join("\n")}\n` };
++}
+diff --git a/supabase/migrations/20261015125258_monthly_results.sql b/supabase/migrations/20261015125258_monthly_results.sql
+new file mode 100644
+index 00000000..501b9132
+--- /dev/null
++++ b/supabase/migrations/20261015125258_monthly_results.sql
+@@ -0,0 +1,349 @@
++-- Engine Task 91, "Monthly results: page and email" (Ruling EN224; task-91-brief.md).
++--  * public.results_month(client, month): one month's numbers for the Results page and the email, from the client's own rows, on the
++--    client's local month. A member reads it after require_client_access (42501 otherwise); the money lines (revenue by source, money
++--    recovered, a funding client's fees) are null unless the caller holds the money power (money_client_ids: owners, admins, staff with the
++--    money grant; EN10). The service role (the email) reads every line. Each number's definition is beside it below.
++--  * The monthly email: on the 2nd of each month from 9:00 in the client's own time zone (until the month ends, so a missed hour catches
++--    up), private.results_email_sweep (hourly) claims the clients due (EN190's CTE claim with a batch cap), marks the client's month done
++--    once (private.results_months) and queues one row per owner of the client's agency who has not turned it off: the row's key
++--    (client, owner, month) is the dedupe key, so an owner gets one email per client per month. The engine claims the rows
++--    (public.results_email_claim), checks the transactional email rules (public.results_email_gate) and records each outcome
++--    (public.results_email_done). A client in Deleted, not active, made this month, or in a demo agency is not swept.
++--  * Per-user unsubscribe: public.results_email_set (any member, for themselves, on one client), audited results.email_on /
++--    results.email_off; public.results_email_status tells the page whether there is a sender, whether the caller is an owner, gets the
++--    email, and when it was last sent to them.
++-- New functions only (no overloads); send_gate, call_record and health_check are not touched.
++
++-- ---------------------------------------------------------------- the numbers
++
++-- Workflow messages of a client in a period: the Results page's "Texts and emails sent by workflows" read.
++create index messages_results_idx on public.messages (client_id, created_at) where enrollment_id is not null and direction = 'out';
++
++create function public.results_month(p_client_id bigint, p_month date) returns jsonb
++language plpgsql stable security definer set search_path = ''
++as $$
++declare
++  c public.clients;
++  v_money boolean;
++  v_status_only boolean;
++  v_from timestamptz;
++  v_to timestamptz;
++  v_last date;
++  v_leads jsonb;
++  v_revenue jsonb;
++  v_recovered jsonb;
++  v_done jsonb;
++  v_funding jsonb;
++begin
++  if p_client_id is null or p_month is null or p_month <> date_trunc('month', p_month)::date then
++    raise exception 'a month is given by its first day' using errcode = '22023';
++  end if;
++  if (select auth.role()) = 'service_role' then
++    v_money := true;
++  else
++    perform private.require_client_access(p_client_id);
++    v_money := p_client_id in (select private.money_client_ids());
++  end if;
++  select * into c from public.clients x where x.id = p_client_id;
++  if not found then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  v_status_only := coalesce(c.pack_key in ('funding', 'credit-repair'), false);
++  -- the client's local month, as instants
++  v_from := p_month::timestamp at time zone c.timezone;
++  v_to := (p_month + interval '1 month')::timestamp at time zone c.timezone;
++  v_last := (p_month + interval '1 month' - interval '1 day')::date;
++
++  -- Leads in: contacts made in the month that came in as leads, by the source saved on the contact (its first touch: Tasks 45/47 fill it
++  -- from the UTM when no source was sent). As the dashboard counts new leads: an import is not a lead; nor is a lead tool's test lead.
++  select jsonb_build_object('total', coalesce(sum(s.n), 0),
++                            'sources', coalesce(jsonb_agg(jsonb_build_object('source', s.source, 'leads', s.n) order by s.n desc, s.source nulls last), '[]'))
++  into v_leads
++  from (select nullif(btrim(k.source), '') as source, count(*)::int as n
++        from public.contacts k
++        where k.client_id = p_client_id and k.imported_at is null and not ('test_lead' = any (k.tags))
++          and k.created_at >= v_from and k.created_at < v_to
++        group by 1) s;
++
++  -- Revenue by source (money; not for a funding or credit-repair client, whose deal values stay off the board, EN159): the totals of the
++  -- invoices paid in the month, by the source of the deal's contact (an installment takes its parent's deal; no deal, the invoice's own
++  -- contact). A parent split into installments is left out: its installments are counted as each is paid (invoice_totals' rule).
++  if v_money and not v_status_only then
++    select jsonb_build_object('cents', coalesce(sum(r.cents), 0), 'invoices', coalesce(sum(r.n), 0),
++                              'sources', coalesce(jsonb_agg(jsonb_build_object('source', r.source, 'cents', r.cents, 'invoices', r.n) order by r.cents desc, r.source nulls last), '[]'))
++    into v_revenue
++    from (select nullif(btrim(k.source), '') as source, sum(i.total_cents)::bigint as cents, count(*)::int as n
++          from public.invoices i
++          left join public.invoices par on par.id = i.installment_of
++          left join public.opportunities o on o.id = coalesce(i.opportunity_id, par.opportunity_id)
++          left join public.contacts k on k.id = coalesce(o.contact_id, i.contact_id, par.contact_id)
++          where i.client_id = p_client_id and i.status = 'paid' and i.kind in ('invoice', 'payment_link')
++            and i.paid_at >= v_from and i.paid_at < v_to
++            and not exists (select 1 from public.invoices x where x.installment_of = i.id)
++          group by 1) r;
++
++    -- Money recovered (money): payment_summary's recovered_cents for the month (Task 24: a payment whose invoice had a workflow run when
++    -- it came in), plus deposits and installments collected (payments on an installment invoice, Task 35). Net of refunds, the payments
++    -- that counted (succeeded or refunded in part or whole), by payment time; a payment that is both is counted once in the total.
++    select jsonb_build_object(
++             'after_reminder_cents', (select s.recovered_cents from public.payment_summary(p_client_id, p_month, v_last) s),
++             'after_reminder_payments', count(*) filter (where p.recovered_by_enrollment_id is not null),
++             'installments_cents', coalesce(sum(p.amount_cents - p.refunded_cents) filter (where i.installment_of is not null), 0),
++             'installments_payments', count(*) filter (where i.installment_of is not null),
++             'cents', coalesce(sum(p.amount_cents - p.refunded_cents) filter (where p.recovered_by_enrollment_id is not null or i.installment_of is not null), 0))
++    into v_recovered
++    from public.payments p
++    left join public.invoices i on i.id = p.invoice_id
++    where p.client_id = p_client_id and p.status in ('succeeded', 'partially_refunded', 'refunded')
++      and p.paid_at >= v_from and p.paid_at < v_to;
++  end if;
++
++  -- Done for you: what the CRM did in the month without a person doing it.
++  select jsonb_build_object(
++           -- texts and emails to customers that workflows sent (accepted by the provider, or recorded for a demo client), test runs left out
++           'messages', count(*),
++           'texts', count(*) filter (where m.channel = 'sms'),
++           -- missed calls answered: the runs of a workflow only a missed call starts (Task 93's text-back) that sent a text
++           'text_back', count(distinct m.enrollment_id) filter (where m.channel = 'sms' and cardinality(w.trigger_kinds) > 0
++                                                               and w.trigger_kinds <@ array['call.missed'])
++         )
++  into v_done
++  from public.messages m
++  join public.enrollments e on e.id = m.enrollment_id and not e.test
++  join public.workflows w on w.id = e.workflow_id
++  where m.client_id = p_client_id and m.enrollment_id is not null and m.direction = 'out' and m.contact_id is not null
++    and m.purpose in ('marketing', 'transactional') and m.status in ('sent', 'delivered', 'demo')
++    and m.created_at >= v_from and m.created_at < v_to;
++
++  v_done := v_done || jsonb_build_object(
++    -- review replies posted on Google through Trifecta (Task 31 audits each one; actor null when a workflow posted it)
++    'review_replies', (select count(*) from public.audit_log a
++                       where a.client_id = p_client_id and a.action = 'review.replied' and a.created_at >= v_from and a.created_at < v_to),
++    'review_replies_auto', (select count(*) from public.audit_log a
++                            where a.client_id = p_client_id and a.action = 'review.replied' and a.actor_user_id is null
++                              and a.created_at >= v_from and a.created_at < v_to),
++    -- messages a person approved at an approval step (Task 32), test runs left out
++    'approvals', (select count(*) from public.enrollment_events v
++                  where v.client_id = p_client_id and v.kind = 'approved' and not v.test and v.created_at >= v_from and v.created_at < v_to),
++    -- appointments customers booked online (Calendly, Cal.com; Task 48), made in the month and not cancelled
++    'appointments', (select count(*) from public.appointments a
++                     where a.client_id = p_client_id and a.source in ('calendly', 'calcom') and a.status <> 'cancelled'
++                       and a.created_at >= v_from and a.created_at < v_to));
++
++  -- A funding client's results in its own words (Funding HQ's rules): applications in = deals made in the funding pipelines; funded =
++  -- won funding deals by their funding date; fees collected (money) = funding_money_stats, by each fee's last payment date.
++  if c.pack_key = 'funding' then
++    select jsonb_build_object(
++             'applications', count(*) filter (where o.created_at >= v_from and o.created_at < v_to),
++             'funded', count(*) filter (where s.kind = 'won' and o.custom ->> 'funded_on' ~ '^\d{4}-\d{2}-\d{2}$'
++                                          and pg_input_is_valid(o.custom ->> 'funded_on', 'date')
++                                          and (o.custom ->> 'funded_on')::date between p_month and v_last),
++             'fees_cents', case when v_money then (select f.fees_collected_cents from public.funding_money_stats(p_client_id, p_month, v_last) f) end)
++    into v_funding
++    from public.opportunities o
++    join public.pipelines p on p.id = o.pipeline_id and p.key in ('business_funding', 'personal_funding')
++    join public.pipeline_stages s on s.id = o.stage_id
++    where o.client_id = p_client_id;
++  end if;
++
++  return jsonb_build_object('month', p_month, 'money', v_money, 'leads', v_leads, 'revenue', v_revenue, 'recovered', v_recovered,
++                            'done', v_done, 'funding', v_funding);
++end;
++$$;
++revoke execute on function public.results_month(bigint, date) from public, anon;
++grant execute on function public.results_month(bigint, date) to authenticated, service_role;
++
++-- ---------------------------------------------------------------- the monthly email
++
++-- An owner who turned the email off for a client (no row: it is on).
++create table private.results_email_optouts (
++  client_id bigint not null references public.clients (id) on delete cascade,
++  user_id uuid not null references auth.users (id) on delete cascade,
++  created_at timestamptz not null default now(),
++  primary key (client_id, user_id)
++);
++create index results_email_optouts_user_idx on private.results_email_optouts (user_id);
++revoke all on private.results_email_optouts from public, anon, authenticated, service_role;
++
++-- A client's month swept (its emails queued), once.
++create table private.results_months (
++  client_id bigint not null references public.clients (id) on delete cascade,
++  month date not null check (month = date_trunc('month', month)::date),
++  created_at timestamptz not null default now(),
++  primary key (client_id, month)
++);
++revoke all on private.results_months from public, anon, authenticated, service_role;
++
++-- One email per owner per client per month (the key is the dedupe key).
++-- ponytail: rows are kept (one per owner per client per month); add a trim with the alerts' trim if the table ever grows large.
++create table private.results_emails (
++  client_id bigint not null references public.clients (id) on delete cascade,
++  user_id uuid not null references auth.users (id) on delete cascade,
++  month date not null check (month = date_trunc('month', month)::date),
++  status text not null default 'queued' check (status in ('queued', 'sent', 'skipped', 'failed')),
++  code text check (code ~ '^[A-Z][A-Z0-9_]{0,39}$'),
++  tries int not null default 0,
++  lease_until timestamptz,
++  sent_at timestamptz,
++  created_at timestamptz not null default now(),
++  primary key (client_id, user_id, month)
++);
++create index results_emails_queued_idx on private.results_emails (created_at) where status = 'queued';
++create index results_emails_user_idx on private.results_emails (user_id);
++revoke all on private.results_emails from public, anon, authenticated, service_role;
++
++-- The clients due (from 9:00 on the 2nd of their own month until it ends, made before that month, active, not in Deleted, not a demo
++-- agency's), at most p_limit of them in id order (EN190: one claim, locked and skipped by a second sweep); each one's last month marked
++-- swept, then one queued email per owner of its agency who has not turned it off. Returns the emails queued. p_now: the tests' clock.
++create function private.results_email_sweep(p_limit int default 50, p_now timestamptz default now()) returns int
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_n int;
++begin
++  with claimed as materialized (
++    select c.id, (date_trunc('month', p_now at time zone c.timezone) - interval '1 month')::date as month
++    from public.clients c
++    join public.agencies a on a.id = c.agency_id
++    where c.status = 'active' and c.deleted_at is null and not a.is_demo
++      and (p_now at time zone c.timezone) >= date_trunc('month', p_now at time zone c.timezone) + interval '1 day 9 hours'
++      and c.created_at < (date_trunc('month', p_now at time zone c.timezone) at time zone c.timezone)
++      and not exists (select 1 from private.results_months m
++                      where m.client_id = c.id and m.month = (date_trunc('month', p_now at time zone c.timezone) - interval '1 month')::date)
++    order by c.id
++    limit greatest(coalesce(p_limit, 0), 0)
++    for no key update of c skip locked
++  ), marked as (
++    insert into private.results_months (client_id, month)
++    select k.id, k.month from claimed k
++    on conflict do nothing
++    returning client_id, month
++  )
++  insert into private.results_emails (client_id, user_id, month)
++  select k.client_id, m.user_id, k.month
++  from marked k
++  join public.clients c on c.id = k.client_id
++  join public.agency_members m on m.agency_id = c.agency_id and m.role = 'owner'
++  where not exists (select 1 from private.results_email_optouts o where o.client_id = k.client_id and o.user_id = m.user_id)
++  on conflict do nothing;
++  get diagnostics v_n = row_count;
++  return v_n;
++end;
++$$;
++revoke execute on function private.results_email_sweep(int, timestamptz) from public, anon, authenticated, service_role;
++
++select cron.schedule('results-emails', '7 * * * *', 'select private.results_email_sweep()');
++
++-- The engine's claim on the queued emails (service role): at most p_limit whose lease ran out, each leased for 5 minutes and counted as a
++-- try (EN190's claim pattern).
++create function public.results_email_claim(p_limit int) returns table (client_id bigint, user_id uuid, month date, tries int)
++language sql security definer set search_path = ''
++as $$
++  with claimed as materialized (
++    select e.client_id, e.user_id, e.month from private.results_emails e
++    where e.status = 'queued' and (e.lease_until is null or e.lease_until < now())
++    order by e.created_at, e.client_id, e.user_id
++    limit greatest(coalesce(p_limit, 0), 0)
++    for update skip locked
++  )
++  update private.results_emails e set lease_until = now() + interval '5 minutes', tries = e.tries + 1
++  from claimed k
++  where e.client_id = k.client_id and e.user_id = k.user_id and e.month = k.month
++  returning e.client_id, e.user_id, e.month, e.tries;
++$$;
++revoke execute on function public.results_email_claim(int) from public, anon, authenticated;
++grant execute on function public.results_email_claim(int) to service_role;
++
++-- The transactional email rules that apply to an email to the team (service role), before it goes; null when it may go, else why not:
++-- NOT_OWNER (no longer an owner of the client's agency), UNSUBSCRIBED (turned it off since it was queued), CLIENT_CLOSED (in Deleted or not
++-- active), COUNSEL_HOLD (the sending client holds every message, send_gate's gate 2), EMAIL_BOUNCED (the address bounced for good from the
++-- sending client, gate 4b). The send_gate itself is for customers (a contact); this applies its email rules to a member's address.
++create function public.results_email_gate(p_client_id bigint, p_user_id uuid, p_sender_client_id bigint, p_email text) returns text
++language sql stable security definer set search_path = ''
++as $$
++  select case
++    when not exists (select 1 from public.clients c join public.agency_members m on m.agency_id = c.agency_id
++                     where c.id = p_client_id and m.user_id = p_user_id and m.role = 'owner') then 'NOT_OWNER'
++    when exists (select 1 from private.results_email_optouts o where o.client_id = p_client_id and o.user_id = p_user_id) then 'UNSUBSCRIBED'
++    when not exists (select 1 from public.clients c where c.id = p_client_id and c.status = 'active' and c.deleted_at is null) then 'CLIENT_CLOSED'
++    when coalesce((select (s.holds ->> 'all')::boolean from public.messaging_settings s where s.client_id = p_sender_client_id), false) then 'COUNSEL_HOLD'
++    when p_email is null or exists (select 1 from private.email_suppressions x
++                                    where x.client_id = p_sender_client_id and x.email_sha256 = private.email_hash(p_email)) then 'EMAIL_BOUNCED'
++  end;
++$$;
++revoke execute on function public.results_email_gate(bigint, uuid, bigint, text) from public, anon, authenticated;
++grant execute on function public.results_email_gate(bigint, uuid, bigint, text) to service_role;
++
++-- What happened to a claimed email (service role): sent; skipped (with why); or retry (tried again in 15 minutes, failed after 3 tries).
++-- Only a queued row changes.
++create function public.results_email_done(p_client_id bigint, p_user_id uuid, p_month date, p_outcome text, p_code text default null) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if p_outcome is null or p_outcome not in ('sent', 'skipped', 'retry') or (p_code is not null and p_code !~ '^[A-Z][A-Z0-9_]{0,39}$') then
++    raise exception 'an outcome is sent, skipped or retry, with a code in capitals' using errcode = '22023';
++  end if;
++  update private.results_emails e
++  set status = case p_outcome when 'sent' then 'sent' when 'skipped' then 'skipped' else case when e.tries >= 3 then 'failed' else 'queued' end end,
++      code = case when p_outcome = 'sent' then null else p_code end,
++      sent_at = case when p_outcome = 'sent' then now() end,
++      lease_until = case when p_outcome = 'retry' and e.tries < 3 then now() + interval '15 minutes' end
++  where e.client_id = p_client_id and e.user_id = p_user_id and e.month = p_month and e.status = 'queued';
++end;
++$$;
++revoke execute on function public.results_email_done(bigint, uuid, date, text, text) from public, anon, authenticated;
++grant execute on function public.results_email_done(bigint, uuid, date, text, text) to service_role;
++
++-- The page's email card (a member of the client, 42501 otherwise): whether the agency has a sender (its alert client's email provider,
++-- that client outside Deleted), whether it is a demo agency (nothing is sent), whether the caller is an owner (owners get it), whether
++-- they get it for this client, and when it was last sent to them.
++create function public.results_email_status(p_client_id bigint)
++returns table (sender boolean, demo boolean, owner boolean, emailed boolean, last_sent_at timestamptz)
++language plpgsql stable security definer set search_path = ''
++as $$
++begin
++  perform private.require_client_access(p_client_id);
++  return query
++  select exists (select 1 from public.messaging_settings s join public.clients x on x.id = s.client_id
++                 where s.client_id = a.alert_client_id and s.email_provider is not null and x.deleted_at is null),
++         a.is_demo,
++         exists (select 1 from public.agency_members m where m.agency_id = a.id and m.user_id = (select auth.uid()) and m.role = 'owner'),
++         not exists (select 1 from private.results_email_optouts o where o.client_id = p_client_id and o.user_id = (select auth.uid())),
++         (select max(e.sent_at) from private.results_emails e
++          where e.client_id = p_client_id and e.user_id = (select auth.uid()) and e.status = 'sent')
++  from public.clients c
++  join public.agencies a on a.id = c.agency_id
++  where c.id = p_client_id;
++end;
++$$;
++revoke execute on function public.results_email_status(bigint) from public, anon;
++grant execute on function public.results_email_status(bigint) to authenticated;
++
++-- Turn the monthly email on or off for the caller on one client (any member who reaches it; only owners are sent it). Audited
++-- results.email_on / results.email_off when it changes; asking for what is already so changes nothing.
++create function public.results_email_set(p_client_id bigint, p_on boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_agency bigint;
++  v_changed int;
++begin
++  perform private.require_client_access(p_client_id);
++  if p_on is null then
++    raise exception 'on or off' using errcode = '22023';
++  end if;
++  select c.agency_id into v_agency from public.clients c where c.id = p_client_id;
++  if p_on then
++    delete from private.results_email_optouts o where o.client_id = p_client_id and o.user_id = (select auth.uid());
++  else
++    insert into private.results_email_optouts (client_id, user_id) values (p_client_id, (select auth.uid())) on conflict do nothing;
++  end if;
++  get diagnostics v_changed = row_count;
++  if v_changed > 0 then
++    perform private.audit(v_agency, p_client_id, case when p_on then 'results.email_on' else 'results.email_off' end, 'client',
++                          p_client_id::text, null, null, (select auth.uid()));
++  end if;
++end;
++$$;
++revoke execute on function public.results_email_set(bigint, boolean) from public, anon;
++grant execute on function public.results_email_set(bigint, boolean) to authenticated;
+diff --git a/supabase/migrations/20261015130447_contacts_leads_filter.sql b/supabase/migrations/20261015130447_contacts_leads_filter.sql
+new file mode 100644
+index 00000000..1bfb99fa
+--- /dev/null
++++ b/supabase/migrations/20261015130447_contacts_leads_filter.sql
+@@ -0,0 +1,55 @@
++-- Engine Task 91: the Results page's lead counts open the contacts behind them. search_contacts (newest body
++-- 20261014001528_owners_and_task_edit.sql) gains the leads filter: the contacts that came in as leads between p_leads_from and p_leads_to
++-- (results_month's rule: made in the period, not by import, not a lead tool's test lead), optionally of one source. The source never goes
++-- into an address: the link carries the first 16 hex characters of the SHA-256 of the trimmed source (p_source_key), or "no source"
++-- (p_no_source). Same body otherwise. The old signature is dropped (no overload); grants restated.
++
++drop function public.search_contacts(bigint, text, text, int, uuid, boolean);
++create function public.search_contacts(p_client_id bigint, p_q text, p_tag text, p_page int, p_owner uuid default null, p_no_owner boolean default false,
++                                       p_leads_from timestamptz default null, p_leads_to timestamptz default null, p_source_key text default null,
++                                       p_no_source boolean default false)
++returns table (id bigint, first_name text, last_name text, email text, phone text, source text, tags text[], owner_user_id uuid)
++language sql
++stable
++security invoker
++set search_path = ''
++as $$
++  with q as (
++    select t.q,
++           replace(replace(replace(t.q, '\', '\\'), '%', '\%'), '_', '\_') as e, -- the text as a LIKE pattern of itself
++           regexp_replace(t.q, '[^0-9]', '', 'g') as digits
++    from (select left(btrim(regexp_replace(coalesce(p_q, ''), '\s+', ' ', 'g')), 100) as q) t
++  ), terms as (
++    select q.q, q.e, q.digits,
++           split_part(q.e, ' ', 1) as first_term,
++           nullif(substr(q.e, length(split_part(q.e, ' ', 1)) + 2), '') as rest_term
++    from q
++  )
++  select c.id, c.first_name, c.last_name, c.email, c.phone, c.source, c.tags, c.owner_user_id
++  from public.contacts c
++  cross join terms t
++  where c.client_id = p_client_id
++    and (coalesce(p_tag, '') = '' or c.tags @> array[p_tag])
++    and (p_owner is null or c.owner_user_id = p_owner)
++    and (not coalesce(p_no_owner, false) or c.owner_user_id is null)
++    and (p_leads_from is null and p_leads_to is null
++         or c.imported_at is null and not ('test_lead' = any (c.tags))
++            and (p_leads_from is null or c.created_at >= p_leads_from) and (p_leads_to is null or c.created_at < p_leads_to))
++    and (p_source_key is null or left(encode(sha256(convert_to(nullif(btrim(c.source), ''), 'UTF8')), 'hex'), 16) = p_source_key)
++    and (not coalesce(p_no_source, false) or nullif(btrim(c.source), '') is null)
++    and (
++      t.q = ''
++      or c.first_name ilike '%' || t.e || '%'
++      or c.last_name ilike '%' || t.e || '%'
++      or c.email ilike '%' || t.e || '%'
++      or c.phone ilike '%' || t.e || '%'
++      or (length(t.digits) >= 3 and t.digits <> t.q and c.phone like '%' || t.digits || '%')
++      or (t.rest_term is not null and c.first_name ilike '%' || t.first_term || '%' and c.last_name ilike '%' || t.rest_term || '%')
++    )
++  order by c.id
++  offset p_page * 50
++  limit 51;
++$$;
++
++revoke execute on function public.search_contacts(bigint, text, text, int, uuid, boolean, timestamptz, timestamptz, text, boolean) from public, anon;
++grant execute on function public.search_contacts(bigint, text, text, int, uuid, boolean, timestamptz, timestamptz, text, boolean) to authenticated;
+diff --git a/supabase/tests/monthly_results.test.sql b/supabase/tests/monthly_results.test.sql
+new file mode 100644
+index 00000000..675c3cf8
+--- /dev/null
++++ b/supabase/tests/monthly_results.test.sql
+@@ -0,0 +1,293 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(65);
++
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 91 (EN224): the Results page's numbers (results_month) and the monthly email's queue (sweep, claim, gate, done) and setting.
++-- Fixtures (superuser; rolled back at the end). Every client is in America/Chicago (June 2025 is UTC-5) unless named, made 2025-01-01.
++-- M = owner of agency 1   D = admin of agency 1   S = staff of agency 1 on A and FD, no money grant   G = staff on A with A's money grant
++-- M2 = owner of agency 2   Z = owner of agency 3 (a demo agency)
++-- Agency 1: A (HVAC-like, no pack), FD (funding). Agency 2: C, T (Asia/Tokyo). Agency 3 (demo): Y. N (agency 2) is made in November 2026.
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('44444444-4444-4444-4444-444444444444'),
++  ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666'), ('77777777-7777-7777-7777-777777777777');
++insert into agencies (name, is_demo) values ('agency-1', false), ('agency-2', false), ('agency-3', true);
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
++               ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'), ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
++               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner'), ('agency-3', '77777777-7777-7777-7777-777777777777', 'owner')) v (n, u, r)
++    on v.n = a.name;
++insert into clients (agency_id, name, pack_key, timezone, created_at)
++  select a.id, v.c, v.p, v.tz, v.made from agencies a
++  join (values ('agency-1', 'A', null, 'America/Chicago', timestamptz '2025-01-01'), ('agency-1', 'FD', 'funding', 'America/Chicago', '2025-01-01'),
++               ('agency-2', 'C', null, 'America/Chicago', '2025-01-01'), ('agency-2', 'T', null, 'Asia/Tokyo', '2025-01-01'),
++               ('agency-3', 'Y', null, 'America/Chicago', '2025-01-01'), ('agency-2', 'N', null, 'America/Chicago', '2026-11-01 15:00Z')) v (n, c, p, tz, made)
++    on v.n = a.name
++  order by v.c = 'N', v.c = 'Y', v.c = 'T', v.c = 'C', v.c = 'FD'; -- ids in the order A, FD, C, T, Y, N
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, v.u::uuid from clients c
++  join (values ('A', '44444444-4444-4444-4444-444444444444'), ('FD', '44444444-4444-4444-4444-444444444444'), ('A', '66666666-6666-6666-6666-666666666666')) v (n, u)
++    on v.n = c.name;
++insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
++
++-- A's contacts: k5 came in just before June in Chicago, k6 by import, k7 is a lead tool's test lead, k8 in May
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, source, tags, imported_at, created_at)
++  select c.id, v.n, v.s, v.t, v.imp, v.at from clients c
++  join (values ('k1', 'Google Ads', '{}'::text[], null::timestamptz, timestamptz '2025-06-03 15:00Z'), ('k2', 'Google Ads ', '{}', null, '2025-06-10 15:00Z'),
++               ('k3', 'Website form', '{}', null, '2025-07-01 04:00Z'), ('k4', null, '{}', null, '2025-06-15 15:00Z'),
++               ('k5', 'Google Ads', '{}', null, '2025-06-01 04:30Z'), ('k6', 'Import', '{}', '2025-06-05 15:00Z', '2025-06-05 15:00Z'),
++               ('k7', 'Zapier', '{test_lead}', null, '2025-06-06 15:00Z'), ('k8', 'Facebook ad', '{}', null, '2025-05-20 15:00Z')) v (n, s, t, imp, at)
++    on c.name = 'A';
++insert into contacts (client_id, first_name, created_at) select id, 'f1', '2025-06-02 15:00Z' from clients where name = 'FD';
++insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients where name = 'A';
++insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'FD';
++insert into pipeline_stages (client_id, pipeline_id, key, name, kind, position)
++  select p.client_id, p.id, v.k, v.n, v.kind, v.pos from pipelines p cross join (values ('new', 'New', 'open', 1), ('won', 'Won', 'won', 2)) v (k, n, kind, pos);
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, value_cents)
++  select k.client_id, p.id, s.id, k.id, 'Deal ' || k.first_name, 1000
++  from contacts k join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id and s.key = 'new'
++  where k.first_name in ('k1', 'k8');
++-- FD: two files made in June, one funded on June 20; one made in May and funded on May 30
++select set_config('trifecta.marking_funded', 'on', true);
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status, closed_at, custom, created_at)
++  select p.client_id, p.id, s.id, k.id, v.n, v.st, v.closed, v.custom, v.made
++  from (values ('fd1', 'new', 'open', null::timestamptz, '{}'::jsonb, timestamptz '2025-06-03 15:00Z'),
++               ('fd2', 'won', 'won', '2025-06-20 15:00Z', '{"funded_on": "2025-06-20", "funded_amount": 5000000}', '2025-06-04 15:00Z'),
++               ('fd3', 'won', 'won', '2025-05-30 15:00Z', '{"funded_on": "2025-05-30", "funded_amount": 2000000}', '2025-05-01 15:00Z')) v (n, sk, st, closed, custom, made)
++  join pipelines p on p.key = 'business_funding'
++  join pipeline_stages s on s.pipeline_id = p.id and s.key = v.sk
++  join contacts k on k.first_name = 'f1';
++select set_config('trifecta.marking_funded', '', true);
++insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp, status, paid_on, paid_cents)
++  select client_id, id, 1500000, 1000, 'paid', '2025-06-21', 150000 from opportunities where name = 'fd2';
++set local engine.bulk = off;
++
++-- workflows: one only a missed call starts (text-back), one a new contact starts
++insert into workflows (client_id, name, draft, trigger_kinds)
++  select c.id, v.n, '{}', v.k from clients c join (values ('Text back', array['call.missed']), ('Follow up', array['contact.created'])) v (n, k) on c.name = 'A';
++insert into workflow_versions (client_id, workflow_id, version, definition)
++  select w.client_id, w.id, 1, jsonb_build_object('schema', 1, 'triggers', '[{"id": "t_manual01", "kind": "manual", "params": {}}]'::jsonb,
++                                                  'settings', '{"subject": "contact"}'::jsonb, 'goals', '[]'::jsonb, 'nodes', '[]'::jsonb)
++  from workflows w;
++create function pg_temp.run(p_workflow text, p_contact text, p_subject text default 'contact', p_test boolean default false) returns bigint language sql as $$
++  insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, test)
++  select w.client_id, w.id, (select v.id from workflow_versions v where v.workflow_id = w.id), k.id, p_subject, case when p_subject = 'invoice' then (select i.id from invoices i where i.contact_id = k.id order by i.id limit 1) else k.id end, p_test
++  from workflows w join contacts k on k.client_id = w.client_id and k.first_name = p_contact
++  where w.name = p_workflow
++  returning id;
++$$;
++
++-- A's invoices: i1 on k1's deal, i8 on k8's deal (a workflow runs for it before it is paid), i9 for k3 (paid in July), ip for k4 split
++-- into ia (paid in June) and ib (open)
++insert into payment_settings (client_id) select id from clients where name = 'A';
++insert into invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, description)
++  select k.client_id, k.id, o.id, 'manual', 'open', v.cents, 'Job ' || k.first_name
++  from (values ('k1', 30000), ('k8', 20000), ('k3', 5000), ('k4', 10000)) v (n, cents)
++  join contacts k on k.first_name = v.n left join opportunities o on o.contact_id = k.id
++  order by v.n;
++insert into invoices (client_id, contact_id, provider, status, total_cents, description, installment_of, installment_seq)
++  select i.client_id, i.contact_id, 'manual', 'open', v.cents, 'Payment ' || v.seq, i.id, v.seq
++  from invoices i join contacts k on k.id = i.contact_id and k.first_name = 'k4' cross join (values (1, 4000), (2, 6000)) v (seq, cents);
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'FD') as fd, (select id from clients where name = 'C') as c,
++       (select id from clients where name = 'T') as t, (select id from clients where name = 'Y') as y, (select id from clients where name = 'N') as n,
++       pg_temp.run('Follow up', 'k8', 'invoice') as e_inv, pg_temp.run('Text back', 'k1') as e_tb, pg_temp.run('Follow up', 'k2') as e_gen,
++       pg_temp.run('Follow up', 'k4', 'contact', true) as e_test;
++grant select on fx to authenticated, service_role;
++insert into payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at)
++  select i.client_id, i.id, 'manual', 'm' || i.id, i.total_cents, 'succeeded', v.at
++  from (values ('Job k1', timestamptz '2025-06-12 15:00Z'), ('Job k8', '2025-06-20 15:00Z'), ('Job k3', '2025-07-02 15:00Z'), ('Payment 1', '2025-06-10 15:00Z')) v (d, at)
++  join invoices i on i.description = v.d;
++select private.payment_effects(id, null, 0, null) from payments order by id; -- as payment_record does: the invoice paid, recovered_by set
++
++-- messages of the runs: counted are the text-back text, the follow-up email (delivered) and the demo text; not the failed text, May's email,
++-- a staff notice (no contact, internal), or the test run's text
++insert into messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at)
++  select a, k.id, v.run, v.ch, 'out', v.p, v.st, v.at
++  from fx, (values ('k1', (select e_tb from fx), 'sms', 'transactional', 'sent', timestamptz '2025-06-05 15:00Z'),
++                   ('k2', (select e_gen from fx), 'email', 'marketing', 'delivered', '2025-06-06 15:00Z'),
++                   ('k2', (select e_gen from fx), 'sms', 'marketing', 'failed', '2025-06-06 16:00Z'),
++                   ('k2', (select e_gen from fx), 'sms', 'transactional', 'demo', '2025-06-07 15:00Z'),
++                   ('k2', (select e_gen from fx), 'email', 'transactional', 'sent', '2025-06-01 04:00Z'),
++                   ('k4', (select e_test from fx), 'sms', 'transactional', 'sent', '2025-06-08 15:00Z')) v (n, run, ch, p, st, at)
++  join contacts k on k.first_name = v.n;
++insert into messages (client_id, enrollment_id, channel, direction, purpose, status, created_at)
++  select a, e_gen, 'email', 'out', 'internal', 'sent', '2025-06-09 15:00Z' from fx;
++-- review replies (one by a workflow, one by M, one in July), approvals (one in a test run), appointments booked online and otherwise
++insert into audit_log (agency_id, client_id, action, actor_user_id, created_at)
++  select c.agency_id, c.id, 'review.replied', v.who::uuid, v.at from clients c
++  cross join (values (null, timestamptz '2025-06-09 15:00Z'), ('11111111-1111-1111-1111-111111111111', '2025-06-10 15:00Z'), (null, '2025-07-03 15:00Z')) v (who, at)
++  where c.name = 'A';
++insert into enrollment_events (client_id, enrollment_id, workflow_id, kind, test, created_at)
++  select e.client_id, e.id, e.workflow_id, 'approved', e.test, '2025-06-11 15:00Z' from enrollments e where e.id in ((select e_gen from fx), (select e_test from fx));
++insert into appointments (client_id, contact_id, title, starts_at, ends_at, source, status, created_at)
++  select k.client_id, k.id, 'Visit', '2025-06-20 15:00Z', '2025-06-20 16:00Z', v.src, v.st, '2025-06-12 15:00Z'
++  from contacts k cross join (values ('calendly', 'booked'), ('calcom', 'cancelled'), ('google', 'booked'), ('manual', 'booked')) v (src, st)
++  where k.first_name = 'k1';
++
++create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns void language sql as $$
++  select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'aal', p_aal, 'role', 'authenticated')::text, true);
++$$;
++grant execute on function pg_temp.as_user(text, text) to authenticated;
++create function pg_temp.r(p_client bigint) returns jsonb language sql as $$ select public.results_month(p_client, '2025-06-01'); $$;
++grant execute on function pg_temp.r(bigint) to authenticated, service_role;
++
++-- ---------------------------------------------------------------- the numbers, as an owner
++
++set local role authenticated;
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++select is(pg_temp.r((select a from fx)) -> 'leads',
++  '{"total": 4, "sources": [{"leads": 2, "source": "Google Ads"}, {"leads": 1, "source": "Website form"}, {"leads": 1, "source": null}]}'::jsonb,
++  'leads in: made in the Chicago month, by trimmed source; not an import, a test lead or one from May 31 in Chicago');
++select is((pg_temp.r((select a from fx)) -> 'revenue' ->> 'cents')::bigint, 54000::bigint, 'revenue: the invoices paid in June');
++select is(pg_temp.r((select a from fx)) -> 'revenue' -> 'sources',
++  '[{"cents": 30000, "source": "Google Ads", "invoices": 1}, {"cents": 20000, "source": "Facebook ad", "invoices": 1}, {"cents": 4000, "source": null, "invoices": 1}]'::jsonb,
++  'by the source of the deal''s contact (an earlier lead earns in June); an installment counted, its parent not, July''s invoice not');
++select is(pg_temp.r((select a from fx)) -> 'recovered',
++  '{"cents": 24000, "installments_cents": 4000, "after_reminder_cents": 20000, "installments_payments": 1, "after_reminder_payments": 1}'::jsonb,
++  'money recovered: the payment made while a workflow ran for its invoice, plus the installment collected');
++select is((pg_temp.r((select a from fx)) -> 'recovered' ->> 'after_reminder_cents')::bigint,
++  (select recovered_cents from payment_summary((select a from fx), '2025-06-01', '2025-06-30')), 'the recovered part is payment_summary''s');
++select is(pg_temp.r((select a from fx)) -> 'done',
++  '{"texts": 2, "messages": 3, "approvals": 1, "text_back": 1, "appointments": 1, "review_replies": 2, "review_replies_auto": 1}'::jsonb,
++  'done for you: workflow messages sent (no failed, internal, test or May one), the text-back run, approvals, replies, online bookings');
++select is(pg_temp.r((select a from fx)) -> 'funding', 'null'::jsonb, 'no funding results for a client off the funding pack');
++select is((pg_temp.r((select a from fx)) ->> 'money')::boolean, true, 'an owner holds the money power');
++select is(results_month((select a from fx), '2025-07-01') -> 'leads' ->> 'total', '0', 'July 1 04:00Z is June 30 in Chicago: July has no lead');
++select is((results_month((select a from fx), '2025-07-01') -> 'revenue' ->> 'cents')::bigint, 5000::bigint, 'July''s revenue is July''s invoice');
++select throws_ok($$select results_month((select a from fx), '2025-06-02')$$, '22023', null, 'a month is given by its first day');
++
++-- ---------------------------------------------------------------- who reads what
++
++select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
++select is(pg_temp.r((select a from fx)) -> 'leads' ->> 'total', '4', 'staff read the leads');
++select is(pg_temp.r((select a from fx)) -> 'revenue', 'null'::jsonb, 'staff without the money grant read no revenue');
++select is(pg_temp.r((select a from fx)) -> 'recovered', 'null'::jsonb, 'nor money recovered');
++select is(pg_temp.r((select a from fx)) -> 'done' ->> 'messages', '3', 'but what was done for the client');
++select is((pg_temp.r((select a from fx)) ->> 'money')::boolean, false, 'and are told they have no money power');
++select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
++select is((pg_temp.r((select a from fx)) -> 'revenue' ->> 'cents')::bigint, 54000::bigint, 'staff with the money grant read the revenue');
++select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
++select throws_ok($$select pg_temp.r((select a from fx))$$, '42501', null, 'another agency cannot read them');
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
++select throws_ok($$select pg_temp.r((select a from fx))$$, '42501', null, 'nor a session without MFA');
++reset role;
++set local role anon;
++select throws_ok($$select results_month(1, '2025-06-01')$$, '42501', null, 'anon cannot call it');
++reset role;
++
++-- ---------------------------------------------------------------- a funding client, in its own words
++
++set local role authenticated;
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++select is(pg_temp.r((select fd from fx)) -> 'funding', '{"funded": 1, "fees_cents": 150000, "applications": 2}'::jsonb,
++  'applications in (files made in June), funded deals (by funding date), fees collected (by last payment date)');
++select is(pg_temp.r((select fd from fx)) -> 'revenue', 'null'::jsonb, 'a funding client has no revenue by source, even for an owner (EN159)');
++select is(pg_temp.r((select fd from fx)) -> 'recovered', 'null'::jsonb, 'nor money recovered');
++select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
++select is(pg_temp.r((select fd from fx)) -> 'funding', '{"funded": 1, "fees_cents": null, "applications": 2}'::jsonb, 'staff without the grant: no fees (EN10)');
++reset role;
++
++-- ---------------------------------------------------------------- the service role (the email)
++
++set local role service_role;
++select set_config('request.jwt.claims', '{"role": "service_role"}', true);
++select is((pg_temp.r((select a from fx)) -> 'revenue' ->> 'cents')::bigint, 54000::bigint, 'the email reads every line');
++reset role;
++
++-- ---------------------------------------------------------------- the setting and the page's email card
++
++set local role authenticated;
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++select is((select row(sender, demo, owner, emailed, last_sent_at is null)::text from results_email_status((select a from fx))), '(f,f,t,t,t)',
++  'no sender yet; an owner who gets it, never sent');
++select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
++select is((select owner::text || emailed::text from results_email_status((select a from fx))), 'falsetrue', 'staff are not owners');
++select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
++select throws_ok($$select * from results_email_status((select a from fx))$$, '42501', null, 'another agency cannot read the card');
++select throws_ok($$select results_email_set((select a from fx), false)$$, '42501', null, 'nor turn it off');
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++select lives_ok($$select results_email_set((select fd from fx), false)$$, 'an owner turns it off for FD');
++select lives_ok($$select results_email_set((select fd from fx), false)$$, 'twice');
++select is((select emailed from results_email_status((select fd from fx))), false, 'it is off');
++select throws_ok($$select results_email_set((select fd from fx), null)$$, '22023', null, 'on or off');
++reset role;
++select is((select count(*)::int from audit_log where action = 'results.email_off' and client_id = (select fd from fx) and actor_user_id = '11111111-1111-1111-1111-111111111111'),
++  1, 'audited once: the second ask changed nothing');
++update agencies set alert_client_id = (select a from fx) where name = 'agency-1';
++insert into messaging_settings (client_id, email_provider) select a, 'gmail' from fx
++  on conflict (client_id) do update set email_provider = 'gmail';
++set local role authenticated;
++select is((select sender from results_email_status((select a from fx))), true, 'the agency''s alert client has an email sender');
++reset role;
++
++-- ---------------------------------------------------------------- the sweep
++
++select is(private.results_email_sweep(50, '2026-11-02 01:00Z'), 1,
++  'at 10 AM on Nov 2 in Tokyo (8 PM Nov 1 in Chicago) only T is due: one email, for its owner');
++select is((select string_agg(c.name || ':' || m.month, ',') from private.results_months m join clients c on c.id = m.client_id), 'T:2026-10-01',
++  'T''s October is swept');
++select is(private.results_email_sweep(50, '2026-11-02 14:30Z'), 0, 'at 8:30 AM on Nov 2 in Chicago nothing more is due');
++select is(private.results_email_sweep(1, '2026-11-02 15:30Z'), 1, 'at 9:30 AM: the batch takes one client (A, one owner)');
++select is(private.results_email_sweep(1, '2026-11-02 15:30Z'), 0, 'then FD, whose owner turned it off');
++select is(private.results_email_sweep(1, '2026-11-02 15:30Z'), 1, 'then C');
++select is(private.results_email_sweep(50, '2026-11-02 15:30Z'), 0, 'then none: the demo agency''s Y and N (made in November) are not due');
++select is(private.results_email_sweep(50, '2026-11-20 15:30Z'), 0, 'later in the month nothing is queued again');
++select is((select string_agg(c.name, ',' order by c.id) from private.results_months m join clients c on c.id = m.client_id), 'A,FD,C,T', 'each client''s month once');
++select is((select string_agg(c.name || ':' || e.user_id || ':' || e.month || ':' || e.status, ',' order by c.id) from private.results_emails e join clients c on c.id = e.client_id),
++  'A:11111111-1111-1111-1111-111111111111:2026-10-01:queued,C:22222222-2222-2222-2222-222222222222:2026-10-01:queued,T:22222222-2222-2222-2222-222222222222:2026-10-01:queued',
++  'one queued email per owner per client per month; none for an admin, for staff, or for an owner who turned it off');
++select is((select count(*)::int from cron.job where jobname = 'results-emails' and schedule = '7 * * * *'), 1, 'the sweep runs every hour');
++
++-- ---------------------------------------------------------------- claim, gate, done
++
++set local role authenticated;
++select throws_ok($$select * from results_email_claim(5)$$, '42501', null, 'a member cannot claim emails');
++select throws_ok($$select results_email_gate(1, gen_random_uuid(), 1, 'a@example.com')$$, '42501', null, 'nor read the gate');
++select throws_ok($$select results_email_done(1, gen_random_uuid(), '2026-10-01', 'sent')$$, '42501', null, 'nor record an outcome');
++reset role;
++set local role service_role;
++select is((select count(*)::int from results_email_claim(1)), 1, 'the claim takes at most its batch');
++select is((select count(*)::int from results_email_claim(10)), 2, 'a second claim skips the leased one');
++select is((select count(*)::int from results_email_claim(10)), 0, 'and nothing is claimed twice while leased');
++select is(results_email_gate((select a from fx), '11111111-1111-1111-1111-111111111111', (select a from fx), 'Owner@Example.com'), null, 'an owner may be sent it');
++select is(results_email_gate((select a from fx), '44444444-4444-4444-4444-444444444444', (select a from fx), 's@example.com'), 'NOT_OWNER', 'staff may not');
++select is(results_email_gate((select fd from fx), '11111111-1111-1111-1111-111111111111', (select a from fx), 'owner@example.com'), 'UNSUBSCRIBED', 'nor an owner who turned it off');
++reset role;
++insert into private.email_suppressions (client_id, email_sha256, source) select a, private.email_hash('owner@example.com'), 'bounce' from fx;
++update messaging_settings set holds = '{"all": false, "workflows": []}' where client_id = (select a from fx);
++set local role service_role;
++select is(results_email_gate((select a from fx), '11111111-1111-1111-1111-111111111111', (select a from fx), ' OWNER@example.com'), 'EMAIL_BOUNCED', 'nor an address that bounced from the sender');
++reset role;
++update messaging_settings set holds = '{"all": true, "workflows": []}' where client_id = (select a from fx);
++set local role service_role;
++select is(results_email_gate((select a from fx), '11111111-1111-1111-1111-111111111111', (select a from fx), 'other@example.com'), 'COUNSEL_HOLD', 'nor while the sender holds every message');
++select lives_ok($$select results_email_done((select a from fx), '11111111-1111-1111-1111-111111111111', '2026-10-01', 'sent')$$, 'A''s email is sent');
++select throws_ok($$select results_email_done((select a from fx), '11111111-1111-1111-1111-111111111111', '2026-10-01', 'lost')$$, '22023', null, 'an outcome is sent, skipped or retry');
++select lives_ok($$select results_email_done((select c from fx), '22222222-2222-2222-2222-222222222222', '2026-10-01', 'retry', 'GMAIL_HTTP_500')$$, 'C''s failed once');
++reset role;
++select is((select status || ':' || code || ':' || (lease_until > now() + interval '14 minutes') from private.results_emails where client_id = (select c from fx)),
++  'queued:GMAIL_HTTP_500:true', 'a retry waits 15 minutes');
++update private.results_emails set tries = 3 where client_id = (select c from fx);
++set local role service_role;
++select lives_ok($$select results_email_done((select c from fx), '22222222-2222-2222-2222-222222222222', '2026-10-01', 'retry', 'GMAIL_HTTP_500')$$, 'and again');
++select lives_ok($$select results_email_done((select a from fx), '11111111-1111-1111-1111-111111111111', '2026-10-01', 'skipped', 'NO_SENDER')$$, 'a later outcome for a sent email');
++reset role;
++select is((select string_agg(c.name || ':' || e.status || ':' || coalesce(e.code, '-') || ':' || (e.sent_at is not null), ',' order by c.id)
++           from private.results_emails e join clients c on c.id = e.client_id where c.name in ('A', 'C')),
++  'A:sent:-:true,C:failed:GMAIL_HTTP_500:false', 'sent is kept (a later outcome changes nothing); the third failed try fails it');
++set local role authenticated;
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++select isnt((select last_sent_at from results_email_status((select a from fx))), null, 'the card says when it was last sent');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/search_contacts.test.sql b/supabase/tests/search_contacts.test.sql
+index bac95575..e40a8797 100644
+--- a/supabase/tests/search_contacts.test.sql
++++ b/supabase/tests/search_contacts.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(24);
++select plan(27);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -84,6 +84,25 @@ select is((select array_agg(id) from search_contacts((select a from fx), '', '',
+ select is((select count(*) from search_contacts((select c from fx), '', '', 0)), 0::bigint, 'another agency''s client finds nothing');
+ select is((select count(*) from search_contacts((select a from fx), 'pat@other', '', 0)), 0::bigint, 'nor its contacts through client A');
+ 
++-- Task 91: the Results page's leads filter. Leads made in June 2025 (Chicago: 05:00Z to 05:00Z), by source key (the first 16 hex of the
++-- SHA-256 of the trimmed source, the link's only trace of it) or with no source; never an import, a test lead or one from May.
++reset role;
++insert into contacts (client_id, first_name, source, tags, imported_at, created_at)
++  select c.id, v.f, v.s, v.t, v.imp, v.at from clients c,
++  (values ('Lead1', 'Google Ads', array[]::text[], null::timestamptz, timestamptz '2025-06-03 15:00Z'),
++          ('Lead2', ' Google Ads ', array[]::text[], null, '2025-06-04 15:00Z'), ('Lead3', ' ', array[]::text[], null, '2025-06-05 15:00Z'),
++          ('Lead4', 'Google Ads', array[]::text[], '2025-06-05 15:00Z', '2025-06-05 15:00Z'), ('Lead5', 'Google Ads', array['test_lead'], null, '2025-06-06 15:00Z'),
++          ('Lead6', 'Google Ads', array[]::text[], null, '2025-06-01 04:00Z')) v (f, s, t, imp, at)
++  where c.name = 'A';
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++set local role authenticated;
++select is((select string_agg(first_name, ',' order by id) from search_contacts((select a from fx), '', '', 0, null, false, '2025-06-01 05:00Z', '2025-07-01 05:00Z')),
++  'Lead1,Lead2,Lead3', 'the leads of the month: not an import, a test lead or one from May 31 in Chicago');
++select is((select string_agg(first_name, ',' order by id) from search_contacts((select a from fx), '', '', 0, null, false, '2025-06-01 05:00Z', '2025-07-01 05:00Z', '746b549f50629a50')),
++  'Lead1,Lead2', 'one source by its key, matched on the trimmed source');
++select is((select string_agg(first_name, ',' order by id) from search_contacts((select a from fx), '', '', 0, null, false, '2025-06-01 05:00Z', '2025-07-01 05:00Z', null, true)),
++  'Lead3', 'or the leads with no source');
++
+ -- no MFA
+ reset role;
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+@@ -93,12 +112,12 @@ select is((select count(*) from search_contacts((select a from fx), '', '', 0)),
+ -- ---------------------------------------------------------------- catalog
+ reset role;
+ select is(
+-  (select array_agg(has_function_privilege(r.role, 'public.search_contacts(bigint, text, text, int, uuid, boolean)', 'execute') order by r.role)
++  (select array_agg(has_function_privilege(r.role, 'public.search_contacts(bigint, text, text, int, uuid, boolean, timestamptz, timestamptz, text, boolean)', 'execute') order by r.role)
+    from (values ('anon'), ('authenticated')) r (role)),
+   array[false, true], 'search_contacts is executable by authenticated, not anon');
+ select is(
+   (select count(*) from pg_proc
+-   where oid = 'public.search_contacts(bigint, text, text, int, uuid, boolean)'::regprocedure
++   where oid = 'public.search_contacts(bigint, text, text, int, uuid, boolean, timestamptz, timestamptz, text, boolean)'::regprocedure
+      and not prosecdef and proconfig @> array['search_path=""']),
+   1::bigint, 'search_contacts is security invoker with an empty search_path');
+ 
+diff --git a/tests/e2e/design.spec.ts b/tests/e2e/design.spec.ts
+index e80843c7..d4172598 100644
+--- a/tests/e2e/design.spec.ts
++++ b/tests/e2e/design.spec.ts
+@@ -81,7 +81,7 @@ test("a form error names the problem with an icon", async ({ page }) => {
+ 
+ // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
+ // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
+-const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals", "reviews", "connections", "templates"]); // Home links to the last three (Task 96)
++const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals", "reviews", "connections", "templates", "results"]); // Home links to connections, templates (Task 96) and results (Task 91)
+ const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client", "status", "mine"]);
+ function hrefProblem(href: string): string | null {
+   const [path = "", query, ...more] = href.split("?");
+@@ -431,7 +431,7 @@ test.describe.serial("design pass", () => {
+     const nav = page.getByRole("navigation", { name: "Main" });
+     // Task 96: inside a client the menu holds the client's jobs, grouped, with Settings and Agency HQ pinned; no agency item
+     // Workflows' name carries its needs-attention count once there is one (Task 96 review M11)
+-    for (const name of ["Home", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents", "Settings", "Agency HQ"])
++    for (const name of ["Home", "Results", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents", "Settings", "Agency HQ"])
+       await expect(nav.getByRole("link", name === "Workflows" ? { name: /^Workflows/ } : { name, exact: true })).toBeVisible();
+     for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Plans and prices", "Team", "Audit log", "State rules", "Incidents"])
+       await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
+diff --git a/tests/e2e/funding-hq.spec.ts b/tests/e2e/funding-hq.spec.ts
+index 30623d41..e0f1520c 100644
+--- a/tests/e2e/funding-hq.spec.ts
++++ b/tests/e2e/funding-hq.spec.ts
+@@ -289,9 +289,10 @@ test.describe.serial("Funding HQ", () => {
+       `select (o.custom ->> 'funded_amount')::bigint as cents, f.amount_cents as fee, s.status from public.opportunities o join public.deal_fees f on f.opportunity_id = o.id join public.submissions s on s.opportunity_id = o.id where o.id = ${dealId}`,
+     )).toEqual([{ cents: 5_000_000, fee: 500_000, status: "funded" }]);
+ 
+-    // Funding HQ, first in the funding client's sidebar after Home (Task 96: the funding group comes before Customers)
++    // Funding HQ, first in the funding client's sidebar after Home and its Results (Task 96: the funding group comes before Customers;
++    // Task 91: Results sits with Home)
+     const nav = page.getByRole("navigation", { name: "Main" });
+-    await expect(nav.getByRole("link").nth(1)).toHaveText("Funding HQ");
++    await expect(nav.getByRole("link").nth(2)).toHaveText("Funding HQ");
+     await nav.getByRole("link", { name: "Funding HQ", exact: true }).click();
+     await expect(page).toHaveURL(new RegExp(`${hqPath()}$`));
+     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
+diff --git a/tests/e2e/results.spec.ts b/tests/e2e/results.spec.ts
+new file mode 100644
+index 00000000..07de2c80
+--- /dev/null
++++ b/tests/e2e/results.spec.ts
+@@ -0,0 +1,161 @@
++import { expect, type Page, test } from "@playwright/test";
++import { addMonths, defaultMonth, monthName, monthWords } from "../../src/lib/results/month";
++import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
++import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedMonthlyResults, setAlertClient } from "./users";
++
++// Monthly results (engine Task 91, EN224). Usability acceptance: from Home, an owner opens last month's results in one click and reads
++// leads by source, revenue from paid invoices, money recovered, what was done for the client and the time given back (labelled an [A]
++// estimate, its minutes shown); each number opens the list behind it (the leads of a source open the contacts, never with the source's
++// words in the address); staff without the money permission see no money line; an owner turns the monthly email off and on (audited);
++// with no sender the page says how to get it by email; a funding client reads its own words. 390 px: nothing scrolls sideways.
++const ownerEmail = "e2e-results-owner@example.com";
++const staffEmail = "e2e-results-staff@example.com";
++const CLIENT = "E2E Results";
++const FUNDING = "E2E Results Funding";
++const ZONE = "America/Chicago";
++let owner: Credentials;
++let staff: Credentials;
++let clientId = 0;
++let fundingId = 0;
++let alertBefore: number | null = null;
++const month = defaultMonth(new Date(), ZONE);
++const before = addMonths(month, -1);
++
++async function open(page: Page, path: string) {
++  await page.goto(path);
++  await hydrated(page);
++}
++const band = (page: Page) => page.getByRole("region", { name: "The month in numbers" });
++
++test.describe.serial("monthly results", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteClientsNamed(FUNDING);
++    const made = await createMember(ownerEmail, { role: "owner" });
++    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
++    clientId = await createPackClient(owner, CLIENT, "hvac");
++    fundingId = await createPackClient(owner, FUNDING, "funding");
++    const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
++    staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
++    await seedMonthlyResults(clientId, month, before);
++    alertBefore = await setAlertClient(clientId);
++  });
++  test.afterAll(async () => {
++    await setAlertClient(alertBefore, false);
++    await deleteClientsNamed(CLIENT);
++    await deleteClientsNamed(FUNDING);
++    await deleteUserByEmail(staffEmail);
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  test("an owner opens last month's results from Home and every number has its meaning and its list", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}`);
++    await page.getByRole("link", { name: "Last month's results" }).click();
++    // the dev server builds the page on its first visit: give that one load the time a cold build takes
++    await expect(page.getByRole("heading", { level: 1, name: "Results" })).toBeVisible({ timeout: 30_000 });
++    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Results", exact: true })).toHaveAttribute("aria-current", "page");
++    await expect(page.getByText(`What Trifecta did for ${CLIENT} in ${monthWords(month)}, counted from your own records.`)).toBeVisible();
++    await expect(page.getByLabel("Month", { exact: true })).toHaveValue(month);
++
++    const was = monthName(before);
++    const cells = band(page);
++    await expect(cells.getByRole("link", { name: `Leads in 6, ${was} 2 · up 4. Open these contacts` })).toBeVisible();
++    await expect(cells.getByRole("link", { name: new RegExp(`^Revenue from paid invoices \\$1,650\\.00, 2 invoices · ${was} \\$0\\.00\\.`) })).toBeVisible();
++    await expect(cells.getByRole("link", { name: new RegExp(`^Money recovered \\$1,650\\.00, After reminders, plus installments · ${was} \\$0\\.00\\.`) })).toBeVisible();
++    await expect(cells.getByRole("link", { name: new RegExp(`^Time given back 25 min, ${was} 2 min .*An \\[A\\] estimate\\. See how we count$`) })).toBeVisible();
++    await expect(cells.getByText("[A] estimate")).toBeVisible();
++
++    const sources = page.getByRole("table", { name: /^Leads in .* by source, with revenue from paid invoices$/ });
++    await expect(sources.getByRole("row")).toHaveCount(4); // the header and three sources
++    await expect(sources.getByRole("row", { name: /Google Ads/ })).toContainText("3");
++    await expect(sources.getByRole("row", { name: /Google Ads/ })).toContainText("$1,250.00");
++    await expect(sources.getByRole("row", { name: /Website form/ })).toContainText("$400.00");
++    await expect(sources.getByRole("row", { name: /No source/ })).toContainText("1");
++
++    const recovered = page.getByRole("region", { name: "Money recovered" });
++    await expect(recovered).toContainText("Paid after a reminder or follow-up$1,250.00");
++    await expect(recovered).toContainText("Deposits and installments collected$400.00");
++    const done = page.getByRole("region", { name: "Done for you" });
++    for (const [label, n] of [["Missed calls answered by text", "1"], ["Review replies posted", "2"], ["Messages approved and sent", "1"], ["Appointments booked online", "2"], ["Texts and emails sent by workflows", "7"]] as const)
++      await expect(done.getByRole("listitem").filter({ hasText: label })).toContainText(n);
++    const time = page.getByRole("region", { name: /Time given back/ });
++    await expect(time.getByRole("row", { name: /Texts and emails sent by workflows/ })).toContainText("14");
++    await expect(time.getByText("How we count.")).toBeVisible();
++    await axe(page);
++
++    // every link carries ids and plain words only: no source words, no contact data
++    const hrefs = (await page.locator("main a[href]").evaluateAll((links) => links.map((l) => l.getAttribute("href")))) as string[];
++    for (const href of hrefs) {
++      expect(href).not.toMatch(/Google|Website|Lead|Number|@/);
++      expect(href).toMatch(/^(#[a-z-]+|(\/[a-z0-9-]*)+(\?([a-z]+=[A-Za-z0-9-]+)(&[a-z]+=[A-Za-z0-9-]+)*)?(#[a-z-]+)?)$/);
++    }
++    await expect(page.getByRole("link", { name: `See ${monthName(month)}'s payments`, exact: true })).toHaveAttribute("href", new RegExp(`/clients/${clientId}/invoices\\?from=${month}-01&to=${month}-\\d{2}#transactions-title$`));
++
++    // a source's leads open the contacts behind the number
++    await sources.getByRole("link", { name: "Google Ads: open the 3 leads" }).click();
++    await expect(page.getByRole("heading", { level: 1, name: "Contacts" })).toBeVisible();
++    await expect(page).toHaveURL(new RegExp(`/contacts\\?leads=${month}&source=[0-9a-f]{16}$`));
++    await expect(page.getByText(`Leads that came in during ${monthWords(month)} from Google Ads.`)).toBeVisible();
++    await expect(page.getByRole("link", { name: /^Lead Number [123]$/ })).toHaveCount(3);
++    await expect(page.getByRole("link", { name: /Earlier Lead/ })).toHaveCount(0);
++    await page.getByRole("link", { name: "Back to Results" }).click();
++    await expect(page).toHaveURL(new RegExp(`/results\\?month=${month}$`));
++
++    // the month before, from the picker
++    await page.getByLabel("Month", { exact: true }).selectOption(before);
++    await page.getByRole("button", { name: "Show" }).click();
++    await expect(page).toHaveURL(new RegExp(`month=${before}$`));
++    await expect(band(page).getByRole("link", { name: new RegExp(`^Leads in 2,`) })).toBeVisible();
++  });
++
++  test("an owner turns the monthly email off and on, and each change is audited", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}/results`);
++    const card = page.getByRole("region", { name: "Monthly email" });
++    await expect(card).toContainText("You get these numbers by email on the 2nd of each month at 9:00 AM Chicago time.");
++    await card.getByRole("button", { name: "Stop emailing me this" }).click();
++    await expect(card.getByRole("status")).toHaveText("You will not get this email any more.");
++    await expect(card.getByRole("button", { name: "Email me this each month" })).toBeVisible();
++    await expect(card).toContainText("You do not get these numbers by email.");
++    await card.getByRole("button", { name: "Email me this each month" }).click();
++    await expect(card.getByRole("status")).toHaveText("You will get this email each month again.");
++    await expect(card.getByRole("button", { name: "Stop emailing me this" })).toBeVisible();
++    const audited = localQuery<{ action: string }>(`select action from public.audit_log where client_id = ${clientId} and action like 'results.%' order by id`);
++    expect(audited.map((a) => a.action)).toEqual(["results.email_off", "results.email_on"]);
++    await axe(page);
++  });
++
++  test("staff without the money permission see no money line and no switch", async ({ page }) => {
++    await loginWithMfa(page, staff);
++    await open(page, `/clients/${clientId}/results`);
++    await expect(band(page).getByRole("link", { name: /^Leads in 6,/ })).toBeVisible();
++    await expect(page.getByText(/Revenue|Money recovered|\$1,650/)).toHaveCount(0);
++    await expect(page.getByText("Money lines are shown to owners, admins and staff with the money permission.")).toBeVisible();
++    await expect(page.getByRole("region", { name: "Monthly email" })).toContainText("The agency's owners get these numbers by email on the 2nd of each month");
++    await expect(page.getByRole("button", { name: /email/i })).toHaveCount(0);
++    await axe(page);
++  });
++
++  test("a funding client reads its own words; with no sender the page says how to get the email", async ({ page }) => {
++    await setAlertClient(null);
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${fundingId}/results`);
++    const cells = band(page);
++    for (const label of ["Leads in", "Applications in", "Funded deals", "Fees collected", "Time given back"]) await expect(cells.getByText(label, { exact: true })).toBeVisible();
++    await expect(page.getByText(/Revenue from paid invoices|Money recovered/)).toHaveCount(0);
++    await expect(page.getByRole("region", { name: "Monthly email" })).toContainText("Connect an email account to get this by email.");
++    await expect(page.getByRole("link", { name: "Connect email" })).toHaveAttribute("href", `/clients/${fundingId}/settings/connections`);
++    await axe(page);
++    await setAlertClient(clientId);
++  });
++
++  test("on a phone nothing scrolls sideways", async ({ page }) => {
++    await page.setViewportSize({ width: 390, height: 844 });
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}/results`);
++    await expect(page.getByRole("heading", { level: 1, name: "Results" })).toBeVisible();
++    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
++    await axe(page);
++  });
++});
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index 62aebae0..858bb8f0 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -1641,3 +1641,79 @@ export async function seedPaidReferralFee(clientId: number, partnerName: string,
+   must(await db.from("deal_fees").update({ status: "paid", paid_on: today, paid_cents: fee.amount_cents }).eq("id", fee.id).select("id"), "pay the fee");
+   return deal.id;
+ }
++
++// Task 91: a month of results for a client (one superuser statement, rows no API role writes: payments with their effects, messages of
++// runs, audit lines). `month` and `before` are "YYYY-MM"; every row is made on the 10th at 10 AM Chicago time (15:00Z). In `month`:
++// leads Google Ads ×3, Website form ×2, no source ×1; a paid invoice of $1,250 on a Google Ads lead's deal while a workflow ran for it
++// (recovered), an installment of $400 paid on a split invoice of a Website form lead; four texts and two emails sent by a workflow,
++// one text by a missed-call workflow; two review replies (one by a workflow); one approval; two bookings through Calendly. In `before`:
++// Google Ads ×2 and one text.
++export async function seedMonthlyResults(clientId: number, month: string, before: string): Promise<void> {
++  const at = (m: string) => `'${m}-10 15:00Z'::timestamptz`;
++  superuser(`do $$
++declare
++  c bigint := ${Number(clientId)};
++  v_agency bigint;
++  v_pipe bigint;
++  v_stage bigint;
++  v_wf bigint;
++  v_tb bigint;
++  v_ver bigint;
++  v_tbver bigint;
++  k bigint;
++  d bigint;
++  i bigint;
++  r bigint;
++begin
++  select agency_id into v_agency from public.clients where id = c;
++  select p.id, s.id into v_pipe, v_stage from public.pipelines p join public.pipeline_stages s on s.pipeline_id = p.id and s.kind = 'open'
++    where p.client_id = c order by p.position, p.id, s.position limit 1;
++  insert into public.workflows (client_id, name, draft, trigger_kinds) values (c, 'E2E results follow-up', '{}', array['contact.created']) returning id into v_wf;
++  insert into public.workflows (client_id, name, draft, trigger_kinds) values (c, 'E2E results text back', '{}', array['call.missed']) returning id into v_tb;
++  insert into public.workflow_versions (client_id, workflow_id, version, definition) values (c, v_wf, 1, '{"schema": 1, "triggers": [], "settings": {}, "goals": [], "nodes": []}') returning id into v_ver;
++  insert into public.workflow_versions (client_id, workflow_id, version, definition) values (c, v_tb, 1, '{"schema": 1, "triggers": [], "settings": {}, "goals": [], "nodes": []}') returning id into v_tbver;
++  insert into public.contacts (client_id, first_name, last_name, source, created_at)
++    select c, 'Lead', 'Number ' || g, case when g <= 3 then 'Google Ads' when g <= 5 then 'Website form' end, ${at(month)} from generate_series(1, 6) g;
++  insert into public.contacts (client_id, first_name, last_name, source, created_at) select c, 'Earlier', 'Lead ' || g, 'Google Ads', ${at(before)} from generate_series(1, 2) g;
++  -- a paid invoice on a Google Ads lead's deal, while a workflow ran for it
++  select id into k from public.contacts where client_id = c and last_name = 'Number 1';
++  insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, name, value_cents) values (c, v_pipe, v_stage, k, 'E2E results job', 125000) returning id into d;
++  insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, description) values (c, k, d, 'manual', 'open', 125000, 'Furnace repair') returning id into i;
++  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_wf, v_ver, k, 'invoice', i);
++  insert into public.payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at) values (c, i, 'manual', 'e2e-results-' || i, 125000, 'succeeded', ${at(month)}) returning id into r;
++  perform private.payment_effects(r, null, 0, null);
++  -- a split invoice of a Website form lead: its first installment paid
++  select id into k from public.contacts where client_id = c and last_name = 'Number 4';
++  insert into public.invoices (client_id, contact_id, provider, status, total_cents, description) values (c, k, 'manual', 'open', 100000, 'New system') returning id into i;
++  insert into public.invoices (client_id, contact_id, provider, status, total_cents, description, installment_of, installment_seq)
++    values (c, k, 'manual', 'open', 40000, 'Deposit', i, 1), (c, k, 'manual', 'open', 60000, 'Payment 2 of 2', i, 2);
++  select id into i from public.invoices where client_id = c and description = 'Deposit';
++  insert into public.payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at) values (c, i, 'manual', 'e2e-results-' || i, 40000, 'succeeded', ${at(month)}) returning id into r;
++  perform private.payment_effects(r, null, 0, null);
++  -- what workflows sent
++  select id into k from public.contacts where client_id = c and last_name = 'Number 2';
++  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_wf, v_ver, k, 'contact', k) returning id into r;
++  insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at)
++    select c, k, r, ch, 'out', 'transactional', st, ${at(month)} from (values ('sms', 'sent'), ('sms', 'sent'), ('sms', 'delivered'), ('sms', 'sent'), ('email', 'sent'), ('email', 'delivered')) v (ch, st);
++  insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at) values (c, k, r, 'sms', 'out', 'transactional', 'sent', ${at(before)});
++  insert into public.enrollment_events (client_id, enrollment_id, workflow_id, kind, created_at) values (c, r, v_wf, 'approved', ${at(month)});
++  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_tb, v_tbver, k, 'contact', k) returning id into r;
++  insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at) values (c, k, r, 'sms', 'out', 'transactional', 'sent', ${at(month)});
++  insert into public.audit_log (agency_id, client_id, action, actor_user_id, created_at)
++    values (v_agency, c, 'review.replied', null, ${at(month)}),
++           (v_agency, c, 'review.replied', (select m.user_id from public.agency_members m where m.agency_id = v_agency and m.role = 'owner' limit 1), ${at(month)});
++  insert into public.appointments (client_id, contact_id, title, starts_at, ends_at, source, created_at)
++    values (c, k, 'Tune-up', ${at(month)} + interval '3 days', ${at(month)} + interval '3 days 1 hour', 'calendly', ${at(month)}),
++           (c, k, 'Repair', ${at(month)} + interval '4 days', ${at(month)} + interval '4 days 1 hour', 'calendly', ${at(month)});
++end $$`);
++}
++
++// Task 91: the agency's alert client (whose email account sends the agency's own mail, the monthly results among it). Returns the one it
++// replaced, for the spec to put back. `withSender`: the client gets Gmail as its email provider.
++export async function setAlertClient(clientId: number | null, withSender = true): Promise<number | null> {
++  const db = adminClient();
++  const agency = must(await db.from("agencies").select("id, alert_client_id").eq("is_demo", false).limit(1).single(), "find the agency");
++  if (clientId !== null && withSender) must(await db.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "give it a sender");
++  must(await db.from("agencies").update({ alert_client_id: clientId }).eq("id", agency.id).select("id"), "set the alert client");
++  return agency.alert_client_id;
++}
+diff --git a/tests/integration/results-email.test.ts b/tests/integration/results-email.test.ts
+new file mode 100644
+index 00000000..0c56c832
+--- /dev/null
++++ b/tests/integration/results-email.test.ts
+@@ -0,0 +1,140 @@
++// The monthly results email (engine Task 91, EN224), end to end against the local Supabase: a queued row (the sweep's, made here as the
++// superuser) is claimed by the engine tick and sent once to the owner through the agency's alert client's sender, with the month's numbers
++// and the page's link; nothing goes without a sender, to an owner who turned it off, or twice. A failed send is tried again later. The
++// sender is a fake that records what it was given.
++import { randomUUID } from "node:crypto";
++import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
++import { ProviderError } from "@/lib/automation/errors";
++import type { EmailSender } from "@/lib/connectors/email";
++import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
++import { tick } from "./engine-fixture";
++
++const admin = localAdmin();
++const APP = process.env.APP_URL!.replace(/\/+$/, "");
++let fx: Fixture;
++let owner: Member;
++
++type Sent = Parameters<EmailSender["send"]>[0];
++function email(failures = 0): { sender: EmailSender; sent: Sent[] } {
++  const sent: Sent[] = [];
++  let left = failures;
++  return {
++    sent,
++    sender: {
++      async send(input) {
++        if (left-- > 0) throw new ProviderError("EMAIL_NETWORK", null, false, null);
++        sent.push(input);
++        return { providerId: `fake-${randomUUID()}` };
++      },
++    },
++  };
++}
++
++const addressOf = (id: string) => `owner-${id.slice(0, 8)}@example.test`;
++const emailsOf = async (ids: string[]) => ids.map(addressOf);
++
++async function client(name: string, pack: string | null = null): Promise<number> {
++  return ok(
++    await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: "America/Chicago", pack_key: pack }).select("id").single(),
++    "make a client",
++  ).id;
++}
++// the agency's alert client, with an email sender
++async function alertClient(): Promise<number> {
++  const c = await client("Agency desk");
++  ok(await admin.from("messaging_settings").upsert({ client_id: c, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "give it a sender");
++  ok(await admin.from("agencies").update({ alert_client_id: c }).eq("id", fx.agencyId).select("id"), "choose it for the agency's mail");
++  return c;
++}
++const queue = (clientId: number, userId: string, month = "2026-09-01") =>
++  superuserExec(`insert into private.results_emails (client_id, user_id, month) values (${clientId}, '${userId}', '${month}')`);
++const rowOf = (clientId: number) =>
++  superuserQuery(`select status, code, tries, sent_at is not null as sent from private.results_emails where client_id = ${Number(clientId)}`)[0];
++
++beforeAll(async () => {
++  fx = await Fixture.create(admin);
++  owner = await fx.owner();
++});
++
++afterEach(async () => {
++  ok(await admin.from("agencies").update({ alert_client_id: null }).eq("id", fx.agencyId).select("id"), "clear the alert client");
++  await fx.resetClients();
++});
++
++afterAll(async () => {
++  await fx?.cleanup();
++});
++
++test("an owner gets the month's results once, through the agency's sender, with the page's link", async () => {
++  const from = await alertClient();
++  const c = await client("Northside");
++  ok(await admin.from("contacts").insert({ client_id: c, first_name: "Zed", email: "zed@example.test", source: "Google Ads", created_at: "2026-09-10T15:00:00Z" }).select("id"), "a lead");
++  queue(c, owner.id);
++  const mail = email();
++
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(1);
++  const [sent] = mail.sent;
++  expect(sent!.clientId).toBe(from);
++  expect(sent!.to).toBe(addressOf(owner.id));
++  expect(sent!.subject).toMatch(/^Northside [0-9a-f]{6}: your September 2026 results$/);
++  expect(sent!.body).toContain("Leads in: 1 (0)");
++  expect(sent!.body).toContain("Top sources: Google Ads 1");
++  expect(sent!.body).toContain("Revenue from paid invoices: $0.00 ($0.00)");
++  expect(sent!.body).toContain(`${APP}/clients/${c}/results?month=2026-09`);
++  expect(sent!.body).not.toMatch(/Zed|zed@/); // no contact data
++  expect(sent!.idempotencyKey).toBe(`results:${c}:${owner.id}:2026-09`);
++  expect(rowOf(c)).toEqual({ status: "sent", code: null, tries: 1, sent: true });
++
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(1); // one email per owner per month
++});
++
++test("no sender, or an owner who turned it off, gets nothing; the row says why", async () => {
++  const c = await client("No sender");
++  queue(c, owner.id);
++  const mail = email();
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(0);
++  expect(rowOf(c)).toMatchObject({ status: "skipped", code: "NO_SENDER" });
++
++  await alertClient();
++  const d = await client("Turned off");
++  queue(d, owner.id);
++  expect((await owner.client.rpc("results_email_set", { p_client_id: d, p_on: false })).error).toBeNull();
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(0);
++  expect(rowOf(d)).toMatchObject({ status: "skipped", code: "UNSUBSCRIBED" });
++});
++
++test("a failed send is tried again after its wait, then sent once", async () => {
++  await alertClient();
++  const c = await client("Flaky");
++  queue(c, owner.id);
++  const mail = email(1);
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(0);
++  expect(rowOf(c)).toMatchObject({ status: "queued", code: "EMAIL_NETWORK", tries: 1 });
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(0); // still waiting its 15 minutes
++  superuserExec(`update private.results_emails set lease_until = now() - interval '1 second' where client_id = ${c}`);
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(1);
++  expect(rowOf(c)).toMatchObject({ status: "sent", tries: 2 });
++});
++
++test("a funding client's email is in its own words: no sources, no revenue, nothing about lenders or AI", async () => {
++  await alertClient();
++  const c = await client("Summit", "funding");
++  ok(await admin.from("contacts").insert({ client_id: c, first_name: "Zed", source: "Referral from Big Lender", created_at: "2026-09-10T15:00:00Z" }).select("id"), "a lead");
++  queue(c, owner.id);
++  const mail = email();
++  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
++  expect(mail.sent).toHaveLength(1);
++  const body = mail.sent[0]!.body;
++  expect(body).toContain("Leads in: 1 (0)");
++  expect(body).toContain("Applications in: 0 (0)");
++  expect(body).toContain("Funded deals: 0 (0)");
++  expect(body).toContain("Fees collected: $0.00 ($0.00)");
++  expect(body).not.toMatch(/sources|Revenue|recovered|lender|\bAI\b|Zed/i);
++});
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index 78f0a511..f2e560eb 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -234,6 +234,7 @@ const ENGINE_DIRECT_CALLS = [
+   "src/lib/automation/run.ts: rpc engine_fire_schedules",
+   "src/lib/automation/run.ts: rpc engine_match_round",
+   "src/lib/automation/run.ts: rpc invoice_send_claim", // repeating invoices to send across clients (Task 35; the CTE claim, a lease each)
++  "src/lib/automation/run.ts: rpc results_email_claim", // the monthly results emails queued across clients (Task 91; the CTE claim, a lease each)
+   "src/lib/automation/run.ts: rpc signing_bulk_claim", // the bulk sends' items due across clients (Task 87; the CTE claim, a lease each)
+   "src/lib/automation/run.ts: rpc signing_due_reminders", // the signing reminders due across clients (Task 84b; claimed once each)
+   "src/lib/connectors/stripe/platform.ts: from proposals", // the proposal by the id on Trifecta's own payment link (Task 25)
+diff --git a/tests/unit/nav.test.ts b/tests/unit/nav.test.ts
+index a5a93758..5f687e47 100644
+--- a/tests/unit/nav.test.ts
++++ b/tests/unit/nav.test.ts
+@@ -9,7 +9,7 @@ describe("clientMenu", () => {
+   it("holds only the client's jobs, grouped by job, in the order of the day", () => {
+     const groups = clientMenu(7, { funding: false });
+     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Automate", "Get paid"]);
+-    expect(labels(groups)).toEqual(["Home", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
++    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
+     expect(clientFooter(7).map((i) => i.label)).toEqual(["Settings", "Agency HQ"]);
+   });
+   it("adds the funding group on a funding client, its hub items gated by the plan", () => {
+diff --git a/tests/unit/results/month.test.ts b/tests/unit/results/month.test.ts
+new file mode 100644
+index 00000000..22e79ff5
+--- /dev/null
++++ b/tests/unit/results/month.test.ts
+@@ -0,0 +1,116 @@
++import { describe, expect, it } from "vitest";
++import { MINUTES, timeGivenBack, timeWords } from "@/lib/results/minutes";
++import { addMonths, change, defaultMonth, type MonthResults, monthChoices, monthPeriod, monthWords, parseResults, readMonth, resultsEmail, shownMonth, sourceKey, sourceLabel } from "@/lib/results/month";
++
++const NOW = new Date("2026-10-15T15:00:00Z");
++const CHICAGO = "America/Chicago";
++
++const results = (over: Partial<MonthResults> = {}): MonthResults => ({
++  month: "2026-09-01",
++  money: true,
++  leads: { total: 42, sources: [{ source: "Google Ads", leads: 14 }, { source: "Website form", leads: 11 }, { source: "Facebook ad", leads: 8 }, { source: null, leads: 9 }] },
++  revenue: { cents: 1_843_000, invoices: 11, sources: [{ source: "Google Ads", cents: 794_000, invoices: 4 }] },
++  recovered: { cents: 235_000, after_reminder_cents: 185_000, after_reminder_payments: 3, installments_cents: 50_000, installments_payments: 2 },
++  done: { messages: 214, texts: 120, text_back: 6, review_replies: 9, review_replies_auto: 4, approvals: 3, appointments: 7 },
++  funding: null,
++  ...over,
++});
++
++describe("months", () => {
++  it("defaults to the last full month on the client's own calendar", () => {
++    expect(defaultMonth(NOW, CHICAGO)).toBe("2026-09");
++    // 1 AM on November 1 UTC is still October 31 in Chicago
++    expect(defaultMonth(new Date("2026-11-01T01:00:00Z"), CHICAGO)).toBe("2026-09");
++    expect(defaultMonth(new Date("2026-11-01T01:00:00Z"), "Asia/Tokyo")).toBe("2026-10");
++  });
++  it("reads a month from the address only within the last 24 months and this one", () => {
++    expect(readMonth("2026-10", NOW, CHICAGO)).toBe("2026-10");
++    expect(readMonth("2024-10", NOW, CHICAGO)).toBe("2024-10");
++    for (const bad of ["2024-09", "2026-11", "2026-13", "2026-1", "x", ""]) expect(readMonth(bad, NOW, CHICAGO)).toBe("2026-09");
++  });
++  it("steps months across years and names them", () => {
++    expect(addMonths("2026-01", -1)).toBe("2025-12");
++    expect(addMonths("2025-12", 1)).toBe("2026-01");
++    expect(monthWords("2026-09")).toBe("September 2026");
++    const choices = monthChoices(NOW, CHICAGO);
++    expect(choices[0]).toEqual({ value: "2026-10", label: "October 2026 (so far)" });
++    expect(choices[1]).toEqual({ value: "2026-09", label: "September 2026" });
++    expect(choices).toHaveLength(25);
++  });
++});
++
++describe("the leads link", () => {
++  it("names a month only when the page shows it, and its instants in the client's zone", () => {
++    expect(shownMonth("2026-09", NOW, CHICAGO)).toBe("2026-09");
++    expect(shownMonth("2026-11", NOW, CHICAGO)).toBeNull();
++    expect(monthPeriod("2025-06", CHICAGO)).toEqual({ start: "2025-06-01T05:00:00.000Z", end: "2025-07-01T05:00:00.000Z" });
++  });
++  it("carries a source as the key search_contacts matches (pgTAP search_contacts uses the same value)", () => {
++    expect(sourceKey("Google Ads")).toBe("746b549f50629a50");
++  });
++});
++
++describe("parseResults", () => {
++  it("takes the database's shape and refuses another", () => {
++    expect(parseResults(results())).toEqual(results());
++    expect(() => parseResults({ ...results(), leads: { total: -1, sources: [] } })).toThrow();
++  });
++});
++
++describe("change and source words", () => {
++  it("says how a number moved, in words", () => {
++    expect(change(42, 35)).toBe("up 7");
++    expect(change(3, 5)).toBe("down 2");
++    expect(change(4, 4)).toBe("no change");
++    expect(sourceLabel(null)).toBe("No source");
++  });
++});
++
++describe("time given back [A]", () => {
++  it("is each automated action times its minutes, in one place", () => {
++    expect(MINUTES.map((m) => [m.key, m.minutes])).toEqual([["messages", 2], ["review_replies_auto", 5], ["appointments", 3]]);
++    const time = timeGivenBack(results().done);
++    expect(time.rows.map((r) => r.total)).toEqual([428, 20, 21]);
++    expect(time.minutes).toBe(469);
++    expect(timeWords(469)).toBe("7 h 49 min");
++    expect(timeWords(45)).toBe("45 min");
++    expect(timeWords(120)).toBe("2 h");
++  });
++  it("every assumption says why", () => {
++    for (const m of MINUTES) expect(m.why.length).toBeGreaterThan(20);
++  });
++});
++
++describe("resultsEmail", () => {
++  const base = { clientName: "Northside Heating & Air", agencyName: "Trifecta Demo", month: "2026-09", link: "https://app.example/clients/12/results?month=2026-09" };
++
++  it("gives the headline numbers with last month in brackets and the page's link", () => {
++    const { subject, body } = resultsEmail({ ...base, packKey: "hvac", results: results(), previous: results({ leads: { total: 35, sources: [] } }) });
++    expect(subject).toBe("Northside Heating & Air: your September 2026 results");
++    expect(body).toContain("Here is what Trifecta did for Northside Heating & Air in September 2026, counted from your records. August is in brackets.");
++    expect(body).toContain("Leads in: 42 (35)");
++    expect(body).toContain("Top sources: Google Ads 14, Website form 11, No source 9, and 1 more");
++    expect(body).toContain("Revenue from paid invoices: $18,430.00 ($18,430.00)");
++    expect(body).toContain("Money recovered: $2,350.00 ($2,350.00)");
++    expect(body).toContain("- Missed calls answered by text: 6 (6)");
++    expect(body).toContain("Time given back: about 7 h 49 min (7 h 49 min). This is an [A] estimate");
++    expect(body).toContain(base.link);
++    expect(body).toContain('You get this email because you are an owner at Trifecta Demo. To stop it, open the page above and choose "Stop emailing me this".');
++  });
++
++  it("for a funding client: its own words, no sources, no revenue or recovery lines, nothing about AI or lenders", () => {
++    const funding = results({ revenue: null, recovered: null, funding: { applications: 9, funded: 3, fees_cents: 750_000 } });
++    const { body } = resultsEmail({ ...base, clientName: "Summit Business Capital", packKey: "funding", results: funding, previous: funding });
++    expect(body).toContain("Applications in: 9 (9)");
++    expect(body).toContain("Funded deals: 3 (3)");
++    expect(body).toContain("Fees collected: $7,500.00 ($7,500.00)");
++    expect(body).not.toMatch(/sources|Revenue|recovered/i);
++    expect(body).not.toMatch(/\bAI\b|artificial|lender/i);
++  });
++
++  it("leaves out a money line the reader may not see", () => {
++    const { body } = resultsEmail({ ...base, packKey: "hvac", results: results({ revenue: null, recovered: null }), previous: results({ revenue: null, recovered: null }) });
++    expect(body).not.toContain("Revenue");
++    expect(body).not.toContain("Money recovered");
++  });
++});

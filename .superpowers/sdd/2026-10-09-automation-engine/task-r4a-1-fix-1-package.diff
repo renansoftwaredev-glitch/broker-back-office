@@ -1,0 +1,1087 @@
+9f489a23 test(design): Task R4a-1 fix round 1: conversations is a route word of the menu's links
+f124b603 fix(conversations): Task R4a-1 fix round 1: a linear backfill, a read that clears only what was seen (EN261), per-conversation thread state, phone focus, refresh-safe Load more, links on the asked filters, busy buttons keep focus, the pgTAP gaps
+ scripts/seed-demo.ts                               |  5 ++-
+ .../clients/[clientId]/conversations/page.tsx      |  4 +-
+ src/components/conversations/inbox-list.tsx        | 36 +++++++++++----
+ src/components/conversations/thread-actions.tsx    | 16 ++++---
+ src/components/conversations/thread-focus.tsx      | 43 ++++++++++++++++++
+ src/components/conversations/thread.tsx            | 12 ++---
+ src/lib/actions/conversations.ts                   | 26 +++++++----
+ src/lib/conversations/inbox.ts                     |  2 +-
+ src/lib/database.types.ts                          |  2 +-
+ .../migrations/20261016222251_conversations.sql    | 26 ++++++++---
+ .../20261016235507_conversation_list_peek.sql      |  4 ++
+ supabase/tests/conversations.test.sql              | 51 ++++++++++++++++------
+ tests/e2e/conversations.spec.ts                    | 26 +++++++++++
+ tests/e2e/design.spec.ts                           |  2 +-
+ 14 files changed, 199 insertions(+), 56 deletions(-)
+diff --git a/scripts/seed-demo.ts b/scripts/seed-demo.ts
+index cb0fbd50..0917a086 100644
+--- a/scripts/seed-demo.ts
++++ b/scripts/seed-demo.ts
+@@ -670,22 +670,23 @@ async function seedConversations(db: Db, owner: DemoUser, plan: DemoClient, ids:
+           .from("messages")
+           .insert({ client_id: clientId, contact_id: contactOf(e.contact), channel: "sms", direction: "out", purpose: "transactional", status: "demo", provider: "demo", body: e.body, sent_by: owner.userId, sent_at: e.at, request_id: crypto.randomUUID(), ...at })
+           .select("id")
+           .single(),
+         "record a demo text out",
+       );
+       must(await db.from("activities").insert({ client_id: clientId, contact_id: contactOf(e.contact), type: "sms", body: { message_id: sent.id }, ...at }).select("id"), "add the text to the timeline");
+     }
+   }
+   const read = [...new Set(entries.filter((e) => e.read).map((e) => contactOf(e.contact)))];
+-  const opened = must(await db.from("conversations").select("id").eq("client_id", clientId).in("contact_id", read), "read the demo conversations");
+-  for (const { id } of opened) done(await owner.session.rpc("conversation_read", { p_id: id }), "mark a demo conversation read");
++  const opened = must(await db.from("conversations").select("id, last_inbound_at").eq("client_id", clientId).in("contact_id", read), "read the demo conversations");
++  // as the inbox does: up to the newest inbound the owner saw (Ruling EN261)
++  for (const { id, last_inbound_at } of opened) done(await owner.session.rpc("conversation_read", { p_id: id, p_seen: last_inbound_at as string }), "mark a demo conversation read");
+   const unread = must(await db.from("conversations").select("id").eq("client_id", clientId).gt("unread", 0), "count the unread conversations");
+   return `${new Set(entries.map((e) => e.contact)).size} with texts and calls, ${unread.length} unread`;
+ }
+ 
+ // The client's folders (demoFolders), made and filled by the owner as the Workflows page does: a folder insert, then the workflows' folder.
+ async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
+   const folders = demoFolders(plan);
+   if (folders.length === 0) return "none";
+   const ids = new Map<string, number>();
+   for (const f of folders) {
+diff --git a/src/app/(app)/clients/[clientId]/conversations/page.tsx b/src/app/(app)/clients/[clientId]/conversations/page.tsx
+index 60f47c64..b97a58ec 100644
+--- a/src/app/(app)/clients/[clientId]/conversations/page.tsx
++++ b/src/app/(app)/clients/[clientId]/conversations/page.tsx
+@@ -80,21 +80,23 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
+               filters={filters}
+               rows={list.rows}
+               more={list.more}
+               counts={counts}
+               selected={selected}
+               tags={client.tag_options}
+             />
+           </section>
+           <section aria-labelledby={thread ? "thread-name" : undefined} aria-label={thread ? undefined : "Conversation"} className={cn("flex min-h-0 min-w-0 flex-col md:border-l", !selected && "max-md:hidden")}>
+             {thread ? (
++              // keyed by conversation: nothing (the Star, a message, the reply form) carries over to the next one (review M3)
+               <ConversationThread
++                key={thread.conversation.id}
+                 clientId={client.id}
+                 userId={userId}
+                 timeZone={client.timezone}
+                 now={now}
+                 thread={thread}
+                 team={teamOptions}
+                 listHref={listHref}
+                 statusOnly={isStatusOnly(client.pack_key)}
+               />
+             ) : (
+@@ -107,21 +109,21 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
+                 <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                   <MessageSquareText className="size-5" />
+                 </span>
+                 <p className="font-medium">{selected ? "This conversation was not found" : "Choose a conversation"}</p>
+                 <p className="meta max-w-xs">{selected ? "It may have been removed with its contact. Choose another from the list." : "Its texts, emails and calls show here, with a reply box under them."}</p>
+               </div>
+             )}
+           </section>
+           {thread && (
+             <DetailsPane label={`About ${contactName(thread.contact)}`}>
+-              <ContactPane clientId={client.id} thread={thread} team={teamOptions} timeZone={client.timezone} now={now} />
++              <ContactPane key={thread.conversation.id} clientId={client.id} thread={thread} team={teamOptions} timeZone={client.timezone} now={now} />
+             </DetailsPane>
+           )}
+         </div>
+       </InboxDetails>
+     </div>
+   );
+ }
+ 
+ // The contact (GHL's right pane): phone, email, tags, the owner (the contact page's OwnerForm, which is how a conversation is assigned), the
+ // open deals with their stages, the open tasks, and the way to the contact page.
+diff --git a/src/components/conversations/inbox-list.tsx b/src/components/conversations/inbox-list.tsx
+index 132de62f..c2755bb0 100644
+--- a/src/components/conversations/inbox-list.tsx
++++ b/src/components/conversations/inbox-list.tsx
+@@ -1,17 +1,18 @@
+ "use client";
+ 
+ import { Check, ChevronDown, Inbox, Mail, MessageSquare, Phone, PhoneMissed, SearchX, Star, Voicemail } from "lucide-react";
+ import Link from "next/link";
+ import { useRouter } from "next/navigation";
+-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
++import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+ import { cn } from "cn";
++import { takeCameFrom } from "@/components/conversations/thread-focus";
+ import { EmptyState } from "@/components/empty-state";
+ import { Button } from "@/components/ui/button";
+ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+ import { loadConversations } from "@/lib/actions/conversations";
+ import type { InboxCounts, InboxRow } from "@/lib/conversations/inbox";
+ import { CHANNELS, CONVERSATIONS_CHANGED, EMPTY_WORDS, type InboxFilters, inboxHref, isFiltered, TABS } from "@/lib/conversations/words";
+ import { humanize } from "@/lib/format";
+ 
+ // The inbox's list (Task R4a-1, GHL's left pane): the tabs Mine / Unassigned / All with their unread counts, the chips (Unread, Starred,
+ // Awaiting reply, a channel, a tag), a search, and the conversations newest first, 50 at a time. The tabs, chips and menus live in the
+@@ -111,25 +112,45 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+     setSeen(filterKey);
+     setUi(filters);
+     setExtra(null);
+     setStatus("");
+   }
+   useEffect(() => {
+     asked.current = filters;
+     if (query.current) search(query.current, 0);
+     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per change of filters (filterKey holds them all); search reads this render's
+   }, [filterKey]);
++  // A refresh whose first page ends on another row (a conversation moved up into it) drops the pages loaded after it, which were cut at the
++  // old end: one row would fall between the two and be lost (review L1). Load more then goes on from the new end.
++  const pageEnd = `${rows.at(-1)?.id ?? ""} ${rows.at(-1)?.lastAt ?? ""}`;
++  const [seenEnd, setSeenEnd] = useState(pageEnd);
++  if (seenEnd !== pageEnd) {
++    setSeenEnd(pageEnd);
++    setExtra(null);
++  }
++  // back from a thread on a phone: focus the row it came from (review M4)
++  useEffect(() => {
++    if (selected !== null) return;
++    const from = takeCameFrom();
++    if (from !== null) document.querySelector<HTMLElement>(`[data-conversation="${from}"]`)?.focus();
++  }, [selected]);
+   function go(change: Partial<InboxFilters>) {
+     asked.current = { ...asked.current, ...change };
+     setUi(asked.current);
+     router.replace(inboxHref(base, asked.current, { c: selected }), { scroll: false });
+   }
++  // a link that changes the filters goes through `go` too, unless it is opened in a new tab or window
++  function through(event: MouseEvent<HTMLAnchorElement>, change: Partial<InboxFilters>) {
++    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
++    event.preventDefault();
++    go(change);
++  }
+   const channelWords = CHANNELS.find((c) => c.key === ui.channel)?.words ?? "All channels";
+   const tabIds = (key: string) => `inbox-tab-${key}`;
+   const current = ui.tab === "archived" ? null : ui.tab;
+   const empty = found
+     ? EMPTY_WORDS.search
+     : isFiltered(filters)
+       ? filters.unread && !filters.starred && !filters.awaiting && !filters.channel && !filters.tag
+         ? EMPTY_WORDS.unread
+         : EMPTY_WORDS.filtered
+       : filters.tab === "archived"
+@@ -148,25 +169,21 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+             <Link
+               key={tab.key}
+               id={tabIds(tab.key)}
+               role="tab"
+               aria-selected={on}
+               aria-controls="inbox-rows"
+               aria-label={n > 0 ? `${tab.words}, ${n} unread` : undefined}
+               tabIndex={on || (current === null && tab.key === "all") ? 0 : -1}
+               href={inboxHref(base, ui, { tab: tab.key })}
+               scroll={false}
+-              onClick={(event) => {
+-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return; // a new tab or window opens the address
+-                event.preventDefault();
+-                go({ tab: tab.key });
+-              }}
++              onClick={(event) => through(event, { tab: tab.key })}
+               className={cn(
+                 "inline-flex min-h-11 items-center gap-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
+                 on && "text-foreground shadow-[inset_0_-2px_0_var(--foreground)]",
+               )}
+             >
+               {tab.words}
+               {n > 0 && (
+                 <span aria-hidden="true" className="min-w-4.5 rounded-full bg-brand-soft px-1.5 text-center text-[0.6875rem] leading-[1.125rem] font-bold text-brand-strong tabular-nums">
+                   {n}
+                 </span>
+@@ -233,21 +250,21 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+                   {t ? humanize(t) : "Any tag"}
+                   {t === ui.tag && <Check aria-hidden="true" className="ml-auto" />}
+                 </DropdownMenuItem>
+               ))}
+             </DropdownMenuContent>
+           </DropdownMenu>
+         </div>
+         {filters.tab === "archived" && (
+           <p className="text-sm">
+             Archived conversations.{" "}
+-            <Link href={inboxHref(base, filters, { tab: "all" })} className="underline underline-offset-4 hover:no-underline">
++            <Link href={inboxHref(base, ui, { tab: "all" })} onClick={(event) => through(event, { tab: "all" })} className="underline underline-offset-4 hover:no-underline">
+               Back to all
+             </Link>
+           </p>
+         )}
+       </div>
+ 
+       <p role="status" className="meta px-4 empty:sr-only not-empty:pt-2">
+         {status}
+       </p>
+       {problem && (
+@@ -260,35 +277,35 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+         {shown.length === 0 ? (
+           <div className="p-4 [&>[data-slot=empty-state]]:border-0 [&>[data-slot=empty-state]]:shadow-none">
+             <EmptyState icon={found || isFiltered(filters) ? SearchX : Inbox} title={empty.title}>
+               {empty.text}
+             </EmptyState>
+           </div>
+         ) : (
+           <ul aria-label="Conversations" className="flex flex-col">
+             {shown.map((row) => (
+               <li key={row.id}>
+-                <InboxRowLink row={row} href={inboxHref(base, filters, { c: row.id })} current={row.id === selected} />
++                <InboxRowLink row={row} href={inboxHref(base, ui, { c: row.id })} current={row.id === selected} />
+               </li>
+             ))}
+           </ul>
+         )}
+         {hasMore && shown.length > 0 && (
+           <div className="flex justify-center border-t p-3">
+             <Button variant="outline" size="sm" disabled={busy} onClick={loadMore}>
+               {busy ? "Loading…" : "Load more"}
+             </Button>
+           </div>
+         )}
+         {filters.tab !== "archived" && !found && (
+           <p className="border-t px-4 py-3 text-sm">
+-            <Link href={inboxHref(base, filters, { tab: "archived" })} className="text-muted-foreground underline underline-offset-4 hover:text-foreground hover:no-underline">
++            <Link href={inboxHref(base, ui, { tab: "archived" })} onClick={(event) => through(event, { tab: "archived" })} className="text-muted-foreground underline underline-offset-4 hover:text-foreground hover:no-underline">
+               Show archived
+             </Link>
+           </p>
+         )}
+       </div>
+     </div>
+   );
+ }
+ 
+ // The tabs follow the arrow keys (the ARIA tabs pattern): left and right move between them, Home and End go to the ends.
+@@ -322,20 +339,21 @@ function InboxRowLink({ row, href, current }: { row: InboxRow; href: string; cur
+   const unread = row.unread > 0;
+   const Icon = row.channel === "call" && row.preview === "Missed call" ? PhoneMissed : row.channel === "call" && row.preview.startsWith("Voicemail") ? Voicemail : CHANNEL_ICON[row.channel];
+   const name = [row.name, unread ? "unread" : null, row.starred ? "starred" : null, `${CHANNEL_WORDS[row.channel]}, ${row.when}`].filter(Boolean).join(", ");
+   return (
+     <Link
+       href={href}
+       scroll={false}
+       aria-current={current ? "page" : undefined}
+       aria-label={`${name}: ${row.preview}`}
+       data-unread={unread || undefined}
++      data-conversation={row.id}
+       className={cn(
+         "grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b px-4 py-3 transition-colors hover:bg-accent",
+         current && "bg-secondary",
+       )}
+     >
+       <span
+         aria-hidden="true"
+         className={cn("row-span-2 flex size-9 items-center justify-center rounded-full text-xs font-semibold", unread ? "bg-brand-soft text-brand-strong" : "bg-muted text-muted-foreground")}
+       >
+         {initials(row.name)}
+diff --git a/src/components/conversations/thread-actions.tsx b/src/components/conversations/thread-actions.tsx
+index 3e3859b6..f5a44ac6 100644
+--- a/src/components/conversations/thread-actions.tsx
++++ b/src/components/conversations/thread-actions.tsx
+@@ -6,93 +6,97 @@ import { useRouter } from "next/navigation";
+ import { type ReactElement, useEffect, useState } from "react";
+ import { cn } from "cn";
+ import { DetailsButton } from "@/components/conversations/details";
+ import { buttonVariants } from "@/components/ui/button";
+ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+ import { archiveConversation, markConversationRead, markConversationUnread, starConversation } from "@/lib/actions/conversations";
+ import type { ActionResult } from "@/lib/actions/result";
+ import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
+ 
+ // The thread's header actions (Task R4a-1): Star (each person's own), Mark unread, Archive (or Bring back), Open contact, and Details below
+-// 1280 px. Opening a thread marks it read once (GHL: one shared count); Mark unread and Archive then close it, back to the list.
++// 1280 px. Opening a thread marks it read once (GHL: one shared count), up to the newest inbound the page showed (`seen`, Ruling EN261);
++// Mark unread and Archive then close it, back to the list. The page keys this by conversation, so nothing carries over from the last one.
++// While a change is on its way the buttons stay where they are, focusable, marked aria-disabled, and ignore presses (review L5).
+ // Each change tells the list and the sidebar's badge ("conversations:changed"); the page refreshes itself (the actions call refresh).
+ const told = (id: number, unread: number) => window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED, { detail: { id, unread } }));
+ 
+-export function ThreadActions({ id, unread, starred, archived, contactHref, listHref }: {
++export function ThreadActions({ id, unread, seen, starred, archived, contactHref, listHref }: {
+   id: number;
+   unread: number;
++  seen: string | null;
+   starred: boolean;
+   archived: boolean;
+   contactHref: string;
+   listHref: string;
+ }) {
+   const router = useRouter();
+   const [busy, setBusy] = useState(false);
+   const [problem, setProblem] = useState("");
+   const [star, setStar] = useState(starred);
+ 
+   // once per opened conversation (not again when the page refreshes): only an unread one is written to
+   useEffect(() => {
+     if (unread === 0) return;
+-    void markConversationRead({ id }).then((result) => result.ok && told(id, 0));
++    void markConversationRead({ id, seen }).then((result) => result.ok && told(id, result.data.unread));
+     // eslint-disable-next-line react-hooks/exhaustive-deps -- a refresh with a new unread count is not a new opening
+   }, [id]);
+ 
+   async function run(action: () => Promise<ActionResult<null>>, after?: () => void) {
++    if (busy) return;
+     setBusy(true);
+     setProblem("");
+     const result = await action();
+     setBusy(false);
+     if (!result.ok) return setProblem(result.error);
+     after?.();
+   }
+ 
+   const icon = cn(buttonVariants({ variant: "ghost", size: "icon" }));
+   return (
+     <div className="flex flex-wrap items-center justify-end gap-1">
+       <Tip words={star ? "Starred" : "Star"}>
+         <button
+           type="button"
+           className={cn(icon, star && "text-brand-strong [&_svg]:fill-current")}
+           aria-pressed={star}
+           aria-label="Star"
+-          disabled={busy}
++          aria-disabled={busy || undefined}
+           onClick={() => run(() => starConversation({ id, on: !star }), () => setStar(!star))}
+         >
+           <Star aria-hidden="true" />
+         </button>
+       </Tip>
+       <Tip words="Mark unread">
+         <button
+           type="button"
+           className={icon}
+           aria-label="Mark unread"
+-          disabled={busy}
++          aria-disabled={busy || undefined}
+           onClick={() =>
+             run(
+               () => markConversationUnread({ id }),
+               () => {
+                 told(id, 1);
+                 router.push(listHref);
+               },
+             )
+           }
+         >
+           <MailOpen aria-hidden="true" />
+         </button>
+       </Tip>
+       <Tip words={archived ? "Bring back" : "Archive"}>
+         <button
+           type="button"
+           className={icon}
+           aria-label={archived ? "Bring back" : "Archive"}
+-          disabled={busy}
++          aria-disabled={busy || undefined}
+           onClick={() => run(() => archiveConversation({ id, on: !archived }), () => router.push(listHref))}
+         >
+           {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
+         </button>
+       </Tip>
+       <Tip words="Open contact">
+         <Link href={contactHref} className={icon} aria-label="Open contact">
+           <UserRound aria-hidden="true" />
+         </Link>
+       </Tip>
+diff --git a/src/components/conversations/thread-focus.tsx b/src/components/conversations/thread-focus.tsx
+new file mode 100644
+index 00000000..61f8866e
+--- /dev/null
++++ b/src/components/conversations/thread-focus.tsx
+@@ -0,0 +1,43 @@
++"use client";
++
++import { ArrowLeft } from "lucide-react";
++import Link from "next/link";
++import { useEffect } from "react";
++
++// Focus on a phone (review M4, WCAG 2.4.3): below 768 px the list and the thread take turns on the screen, so the focused row or back link
++// disappears as the other opens. Opening a thread puts focus on its heading; its back link puts focus back on the row it came from.
++const NARROW = "(max-width: 767px)";
++let cameFrom: number | null = null;
++
++/** The conversation the back link just left, once: the list focuses its row. */
++export function takeCameFrom(): number | null {
++  const id = cameFrom;
++  cameFrom = null;
++  return id;
++}
++
++/** On a phone, focus the element with this id when the thread opens (the page keys the thread by conversation, so once per opening). */
++export function FocusOnOpen({ target }: { target: string }) {
++  useEffect(() => {
++    if (window.matchMedia(NARROW).matches) document.getElementById(target)?.focus();
++  }, [target]);
++  return null;
++}
++
++/** "← Conversations" above a thread on a phone. */
++export function BackToList({ href, from }: { href: string; from: number }) {
++  return (
++    <Link
++      href={href}
++      scroll={false}
++      onClick={() => {
++        cameFrom = from;
++      }}
++      className="inline-flex min-h-6 basis-full items-center gap-1 text-sm text-muted-foreground hover:text-foreground md:hidden"
++      aria-label="Back to Conversations"
++    >
++      <ArrowLeft aria-hidden="true" className="size-4" />
++      Conversations
++    </Link>
++  );
++}
+diff --git a/src/components/conversations/thread.tsx b/src/components/conversations/thread.tsx
+index ec14117a..be4cdc2a 100644
+--- a/src/components/conversations/thread.tsx
++++ b/src/components/conversations/thread.tsx
+@@ -1,15 +1,16 @@
+-import { ArrowLeft, Mail, MessageSquare, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
++import { Mail, MessageSquare, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
+ import Link from "next/link";
+ import { Fragment } from "react";
+ import { cn } from "cn";
+ import { ThreadActions } from "@/components/conversations/thread-actions";
++import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
+ import { type TeamOption } from "@/components/owner-form";
+ import { SendMessageForm } from "@/components/request-payment";
+ import { Chip } from "@/components/ui/chip";
+ import { contactName, formatPhone } from "@/lib/contacts/phone";
+ import type { Thread } from "@/lib/conversations/inbox";
+ import { deliveryWords } from "@/lib/conversations/status";
+ import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/words";
+ 
+ // One conversation (Task R4a-1, GHL's middle pane): the header (name, phone, owner, then Star, Mark unread, Archive, Open contact and, below
+ // 1280 px, Details), every text, email and call with the contact oldest first under a heading per day, and the contact page's "Send a
+@@ -36,36 +37,35 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
+   const owner = !contact.owner_user_id ? null : contact.owner_user_id === userId ? "you" : (emails.get(contact.owner_user_id) ?? "someone no longer on this client");
+   const entries: Entry[] = [
+     ...thread.messages.map((m): Entry => ({ kind: "message", at: m.created_at, m })),
+     ...thread.calls.map((c): Entry => ({ kind: "call", at: c.created_at, c })),
+   ].sort((a, b) => a.at.localeCompare(b.at));
+   const contactHref = `/clients/${clientId}/contacts/${contact.id}`;
+ 
+   return (
+     <>
+       <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-4 py-3 md:px-5">
+-        <Link href={listHref} scroll={false} className="inline-flex min-h-6 basis-full items-center gap-1 text-sm text-muted-foreground hover:text-foreground md:hidden" aria-label="Back to Conversations">
+-          <ArrowLeft aria-hidden="true" className="size-4" />
+-          Conversations
+-        </Link>
++        <BackToList href={listHref} from={conversation.id} />
++        <FocusOnOpen target="thread-name" />
+         {/* at least 12 rem for the name: on a phone the buttons go to their own row instead of breaking it mid-word */}
+         <div className="min-w-48 flex-1">
+-          <h2 id="thread-name" className="font-heading text-xl leading-7 font-semibold [overflow-wrap:anywhere]">
++          <h2 id="thread-name" tabIndex={-1} className="font-heading text-xl leading-7 font-semibold [overflow-wrap:anywhere]">
+             {name}
+           </h2>
+           <p className="meta">
+             {[formatPhone(contact.phone) || "No phone", owner ? `Owner: ${owner}` : "No owner", conversation.archived_at ? "Archived" : null].filter(Boolean).join(" · ")}
+           </p>
+         </div>
+         <ThreadActions
+           id={conversation.id}
+           unread={conversation.unread}
++          seen={conversation.last_inbound_at}
+           starred={thread.starred}
+           archived={conversation.archived_at !== null}
+           contactHref={contactHref}
+           listHref={listHref}
+         />
+       </header>
+ 
+       {/* focusable, so the keyboard scrolls it (WCAG 2.1.1) */}
+       <div role="region" aria-label={`Messages and calls with ${name}, oldest first`} tabIndex={0} className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto max-md:h-[60dvh] max-md:flex-none">
+         <div className="flex flex-col gap-4 p-4 md:p-5">
+diff --git a/src/lib/actions/conversations.ts b/src/lib/actions/conversations.ts
+index 88fe351b..2fd18024 100644
+--- a/src/lib/actions/conversations.ts
++++ b/src/lib/actions/conversations.ts
+@@ -36,35 +36,45 @@ export async function loadConversations(input: z.input<typeof listSchema>): Prom
+     try {
+       return { ok: true, data: await readInbox(supabase, client.id, data.filters, { q: data.q, before: data.before, timeZone: client.timezone, now: new Date() }) };
+     } catch {
+       // the code only: the arguments hold the search text (readInbox's error names no row value)
+       throw dbFailure({ code: "LIST" }, "load the conversations");
+     }
+   });
+ }
+ 
+ const idSchema = z.object({ id: recordId() });
++const readSchema = z.object({ id: recordId(), seen: z.iso.datetime({ offset: true }).nullable() });
+ 
+-async function change(input: unknown, call: "conversation_read" | "conversation_unread", what: string): Promise<ActionResult<null>> {
++/** Opening a thread marks it read (GHL: one shared count), up to the newest inbound the page showed (`seen`): a text that came in after the
++ *  page was drawn stays unread (Ruling EN261). */
++export async function markConversationRead(input: { id: number; seen: string | null }): Promise<ActionResult<{ unread: number }>> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(idSchema, input);
+-    const { error } = await supabase.rpc(call, { p_id: data.id });
+-    if (error) throw dbFailure(error, what);
++    const { data, supabase } = await begin(readSchema, input);
++    // the generated types call every argument non-null; null means the page showed no inbound
++    const { data: unread, error } = await supabase.rpc("conversation_read", { p_id: data.id, p_seen: data.seen as string });
++    if (error) throw dbFailure(error, "mark the conversation read");
+     refresh();
+-    return { ok: true, data: null };
++    return { ok: true, data: { unread: unread ?? 0 } };
+   });
+ }
+ 
+-/** Opening a thread marks it read (GHL: one shared count). */
+-export const markConversationRead = async (input: { id: number }) => change(input, "conversation_read", "mark the conversation read");
+ /** "Mark unread". */
+-export const markConversationUnread = async (input: { id: number }) => change(input, "conversation_unread", "mark the conversation unread");
++export async function markConversationUnread(input: { id: number }): Promise<ActionResult<null>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(idSchema, input);
++    const { error } = await supabase.rpc("conversation_unread", { p_id: data.id });
++    if (error) throw dbFailure(error, "mark the conversation unread");
++    refresh();
++    return { ok: true, data: null };
++  });
++}
+ 
+ const archiveSchema = z.object({ id: recordId(), on: z.boolean() });
+ /** Archive (on) or bring back (off). A new text or missed call from the customer brings it back too. */
+ export async function archiveConversation(input: { id: number; on: boolean }): Promise<ActionResult<null>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(archiveSchema, input);
+     const { error } = await supabase.rpc("conversation_archive", { p_id: data.id, p_on: data.on });
+     if (error) throw dbFailure(error, "archive the conversation");
+     refresh();
+     return { ok: true, data: null };
+diff --git a/src/lib/conversations/inbox.ts b/src/lib/conversations/inbox.ts
+index 7d0ad90d..c654dfb2 100644
+--- a/src/lib/conversations/inbox.ts
++++ b/src/lib/conversations/inbox.ts
+@@ -72,21 +72,21 @@ export async function readCounts(supabase: Supabase, clientId: number): Promise<
+   const counts = (data ?? {}) as Partial<InboxCounts>;
+   return { mine: counts.mine ?? 0, unassigned: counts.unassigned ?? 0, all: counts.all ?? 0 };
+ }
+ 
+ const THREAD_LIMIT = 200;
+ 
+ /** One conversation's thread: the conversation, its contact, their messages and calls (the newest 200 of each), and what the contact pane
+  *  shows. null when the member cannot read it or it does not exist (the same answer). */
+ export async function readThread(supabase: Supabase, clientId: number, conversationId: number) {
+   const conversation = rows(
+-    await supabase.from("conversations").select("id, contact_id, unread, archived_at").eq("client_id", clientId).eq("id", conversationId).limit(1),
++    await supabase.from("conversations").select("id, contact_id, unread, archived_at, last_inbound_at").eq("client_id", clientId).eq("id", conversationId).limit(1),
+     "load the conversation",
+   )[0];
+   if (!conversation) return null;
+   const mine = { client_id: clientId, contact_id: conversation.contact_id };
+   const [contact, messages, calls, star, deals, tasks] = await Promise.all([
+     supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).single(),
+     supabase
+       .from("messages")
+       .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by")
+       .match(mine)
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 0a3ddc03..e13f521a 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3319,21 +3319,21 @@ isOneToOne: false
+                            },
+ "conversation_counts":
+ { Args: { "p_client": number }; Returns: Json
+                            },
+ "conversation_list":
+ { Args: { "p_awaiting"?: boolean,"p_before"?: string,"p_before_id"?: number,"p_channel"?: string,"p_client": number,"p_limit"?: number,"p_q"?: string,"p_starred"?: boolean,"p_tab"?: string,"p_tag"?: string,"p_unread"?: boolean }; Returns: {
+               "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number
+             }[]
+                            },
+ "conversation_read":
+-{ Args: { "p_id": number }; Returns: undefined
++{ Args: { "p_id": number,"p_seen": string }; Returns: number
+                            },
+ "conversation_unread":
+ { Args: { "p_id": number }; Returns: undefined
+                            },
+ "coupon_redeem":
+ { Args: { "p_contact_id": number,"p_coupon_id": number,"p_invoice_id": number }; Returns: boolean
+                            },
+ "coupon_uses":
+ { Args: { "p_client_id": number }; Returns: {
+               "coupon_id": number,"used": number
+diff --git a/supabase/migrations/20261016222251_conversations.sql b/supabase/migrations/20261016222251_conversations.sql
+index d24fb761..f60c0d00 100644
+--- a/supabase/migrations/20261016222251_conversations.sql
++++ b/supabase/migrations/20261016222251_conversations.sql
+@@ -7,24 +7,28 @@
+ --  * private.conversation_touch (definer): the upsert both triggers use. An entry at or after the conversation's newest moves last_* and the
+ --    preview; an older one (a call's later callback after a text came in) changes nothing there. A new inbound entry adds 1 to unread, sets
+ --    last_inbound_at and clears archived_at.
+ --  * messages, after insert: every message with a contact (a staff notice has none, purpose internal). Inbound adds to unread; outbound
+ --    moves last_* only.
+ --  * calls, after insert or update: call_record inserts a call with its direction only and sets the contact, the answer and the voicemail
+ --    in later writes (one per Twilio callback, in any order), so the trigger follows those columns. The first write that makes a call an
+ --    unanswered inbound call with a contact (a missed call or a voicemail) adds 1 to unread, once per call; every write refreshes the
+ --    preview while the call is still the conversation's newest entry.
+ --  * private.conversations_backfill: every conversation from the stored messages and calls, unread 0 (nothing old shows as unread on day
+---    one); run below, and again it adds nothing and changes nothing.
++--    one); run below, and again it adds nothing and changes nothing. One set-based statement (a window for the newest inbound): it runs while
++--    this migration holds the triggers' lock on messages and calls, so it must stay linear (20k conversations, 60k messages: 1.2 s; the
++--    first, correlated version took 255 s, review M2).
+ --  * public.conversation_stars (user_id, conversation_id): each person's own, on conversations they can see.
+ --  * conversation_read / conversation_unread / conversation_archive (definers): a conversation of a client the caller reaches; any other id,
+---    and one that does not exist, is the same CV001 (no oracle).
++--    and one that does not exist, is the same CV001 (no oracle). conversation_read(p_id, p_seen) clears only what the reader saw: p_seen is
++--    the newest inbound time the page showed, and a conversation with a newer inbound keeps its count (Ruling EN261: an unread message is
++--    never lost).
+ --  * conversation_list / conversation_counts (invoker, under RLS): the list by tab (mine: I own the contact; unassigned: nobody does; all;
+ --    archived), chips, channel, tag, a search on name, phone or email, newest first, 50 at most, then (p_before, p_before_id) for the next 50;
+ --    and each tab's count of unread conversations, for the tab badges and the menu badge.
+ 
+ -- ---------------------------------------------------------------- tables
+ 
+ create table public.conversations (
+   id bigint generated always as identity primary key,
+   client_id bigint not null references public.clients (id) on delete cascade,
+   contact_id bigint not null,
+@@ -88,20 +92,22 @@ as $$
+     when c.answered is not true and c.voicemail_ref is not null
+       then 'Voicemail, ' || (coalesce(c.voicemail_seconds, 0) / 60) || ':' || lpad((coalesce(c.voicemail_seconds, 0) % 60)::text, 2, '0')
+     when c.answered is null then 'Call in progress'
+     when not c.answered then case when c.direction = 'in' then 'Missed call' else 'Call, no answer' end
+     when c.duration_seconds is null then 'Call, answered'
+     when c.duration_seconds < 60 then 'Call, ' || c.duration_seconds || ' sec'
+     else 'Call, ' || ceil(c.duration_seconds / 60.0)::int || ' min'
+   end;
+ $$;
+ 
++revoke execute on function private.conversation_preview(text, text), private.call_preview(public.calls) from public, anon, authenticated, service_role;
++
+ -- ---------------------------------------------------------------- the triggers
+ 
+ create function private.conversation_touch(p_client_id bigint, p_contact_id bigint, p_at timestamptz, p_direction text, p_channel text,
+                                            p_preview text, p_new_inbound boolean) returns void
+ language plpgsql security definer set search_path = ''
+ as $$
+ begin
+   insert into public.conversations as c (client_id, contact_id, last_at, last_direction, last_channel, preview, unread, last_inbound_at)
+   values (p_client_id, p_contact_id, p_at, p_direction, p_channel, coalesce(p_preview, ''), p_new_inbound::int, case when p_new_inbound then p_at end)
+   on conflict (client_id, contact_id) do update set
+@@ -164,21 +170,21 @@ as $$
+            m.direction = 'in' as inbound, m.id as tie
+     from public.messages m
+     where m.contact_id is not null and m.purpose is distinct from 'internal'
+     union all
+     select c.client_id, c.contact_id, c.created_at, c.direction, 'call', private.call_preview(c), c.direction = 'in' and c.answered is false, c.id
+     from public.calls c
+     where c.contact_id is not null
+   ), added as (
+     insert into public.conversations (client_id, contact_id, last_at, last_direction, last_channel, preview, unread, last_inbound_at)
+     select distinct on (e.client_id, e.contact_id) e.client_id, e.contact_id, e.at, e.direction, e.channel, e.preview, 0,
+-           (select max(i.at) from entries i where i.client_id = e.client_id and i.contact_id = e.contact_id and i.inbound)
++           max(e.at) filter (where e.inbound) over (partition by e.client_id, e.contact_id)
+     from entries e
+     order by e.client_id, e.contact_id, e.at desc, e.tie desc
+     on conflict (client_id, contact_id) do nothing
+     returning 1
+   )
+   select count(*)::integer from added;
+ $$;
+ revoke execute on function private.conversations_backfill() from public, anon, authenticated, service_role;
+ 
+ select private.conversations_backfill();
+@@ -196,27 +202,33 @@ begin
+   where c.id = p_id and c.client_id = any (array(select private.accessible_client_ids()))
+   for update;
+   if v_id is null then
+     raise exception 'conversation not found' using errcode = 'CV001';
+   end if;
+   return v_id;
+ end;
+ $$;
+ revoke execute on function private.conversation_mine(bigint) from public, anon, authenticated, service_role;
+ 
+-create function public.conversation_read(p_id bigint) returns void
++-- p_seen: the newest inbound time the reader's page showed (its conversation's last_inbound_at); null when it showed none. Returns the
++-- unread count after: 0, or what came in after the page (Ruling EN261).
++create function public.conversation_read(p_id bigint, p_seen timestamptz) returns integer
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   v_id bigint := private.conversation_mine(p_id);
++  v_unread integer;
+ begin
+-  update public.conversations c set unread = 0 where c.id = v_id and c.unread <> 0;
++  update public.conversations c set unread = 0
++  where c.id = v_id and c.unread <> 0 and (c.last_inbound_at is null or c.last_inbound_at <= p_seen);
++  select c.unread into v_unread from public.conversations c where c.id = v_id;
++  return v_unread;
+ end;
+ $$;
+ 
+ -- "Mark unread": at least one, so a count that is already higher stays
+ create function public.conversation_unread(p_id bigint) returns void
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   v_id bigint := private.conversation_mine(p_id);
+ begin
+@@ -230,23 +242,23 @@ as $$
+ declare
+   v_id bigint := private.conversation_mine(p_id);
+ begin
+   if p_on is null then
+     raise exception 'p_on is required' using errcode = '22023';
+   end if;
+   update public.conversations c set archived_at = case when p_on then coalesce(c.archived_at, now()) end where c.id = v_id;
+ end;
+ $$;
+ 
+-revoke execute on function public.conversation_read(bigint), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
++revoke execute on function public.conversation_read(bigint, timestamptz), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
+   from public, anon;
+-grant execute on function public.conversation_read(bigint), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
++grant execute on function public.conversation_read(bigint, timestamptz), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
+   to authenticated;
+ 
+ -- ---------------------------------------------------------------- the list and its counts
+ 
+ create function public.conversation_list(p_client bigint, p_tab text default 'all', p_unread boolean default false, p_starred boolean default false,
+                                          p_awaiting boolean default false, p_channel text default null, p_tag text default null, p_q text default null,
+                                          p_before timestamptz default null, p_before_id bigint default null, p_limit int default 50)
+ returns table (id bigint, contact_id bigint, last_at timestamptz, last_direction text, last_channel text, preview text, unread int,
+                last_inbound_at timestamptz, archived_at timestamptz, first_name text, last_name text, phone text, email text,
+                owner_user_id uuid, tags text[], starred boolean)
+diff --git a/supabase/migrations/20261016235507_conversation_list_peek.sql b/supabase/migrations/20261016235507_conversation_list_peek.sql
+index b380f313..d9bfa1b2 100644
+--- a/supabase/migrations/20261016235507_conversation_list_peek.sql
++++ b/supabase/migrations/20261016235507_conversation_list_peek.sql
+@@ -1,13 +1,17 @@
+ -- Task R4a-1 pre-review: Load more shows only when another conversation follows. The list asks for one row more than a page (51 for 50) and
+ -- shows 50; the extra row only says that more follow. public.conversation_list re-created from its body in 20261016222251_conversations.sql
+ -- with the cap at 51 (the default stays 50); grants restated.
++-- ponytail: one generic plan for every filter (a SQL function with search_path is not inlined), so each page reads all of the client's
++-- conversations with their contacts and sorts them: 41 ms for the first page at 10k conversations, linear (about 0.4 s at 100k). Upgrade
++-- when a client nears that: plpgsql `return query execute` with only the active filters (values through `using`), so the
++-- (client_id, last_at desc, id desc) index serves the order, plus an index on unread and the owner join for the chips (review L4).
+ 
+ create or replace function public.conversation_list(p_client bigint, p_tab text default 'all', p_unread boolean default false, p_starred boolean default false,
+                                          p_awaiting boolean default false, p_channel text default null, p_tag text default null, p_q text default null,
+                                          p_before timestamptz default null, p_before_id bigint default null, p_limit int default 50)
+ returns table (id bigint, contact_id bigint, last_at timestamptz, last_direction text, last_channel text, preview text, unread int,
+                last_inbound_at timestamptz, archived_at timestamptz, first_name text, last_name text, phone text, email text,
+                owner_user_id uuid, tags text[], starred boolean)
+ language sql stable security invoker set search_path = ''
+ as $$
+   with q as (
+diff --git a/supabase/tests/conversations.test.sql b/supabase/tests/conversations.test.sql
+index c1642493..3d3e03ff 100644
+--- a/supabase/tests/conversations.test.sql
++++ b/supabase/tests/conversations.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(63);
++select plan(69);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -67,30 +67,37 @@ reset role;
+ select results_eq($$select last_direction, unread, last_inbound_at = now() - interval '2 hours', archived_at is null, char_length(preview) from pg_temp.conv((select ann from fx))$$,
+   $$values ('in', 1, true, true, 140)$$, 'an inbound text adds 1 to unread, sets last_inbound_at and clears archived_at; the preview is 140 characters at most');
+ select is((select left(preview, 32) from pg_temp.conv((select ann from fx))), 'Yes, my SSN is [number removed] ', 'the preview is the stored, masked body');
+ 
+ set local role service_role;
+ insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, subject, body, created_at)
+   select a, ann, 'email', 'out', 'transactional', 'sent', 'resend', 'Your visit', '', now() - interval '1 hour' from fx;
+ insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body, created_at)
+   select a, ann, 'sms', 'in', 'received', 'twilio', 'SM0', 'an older one', now() - interval '5 hours' from fx;
+ reset role;
+-select results_eq($$select last_direction, last_channel, preview, unread, last_at = now() - interval '1 hour' from pg_temp.conv((select ann from fx))$$,
+-  $$values ('out', 'email', 'Your visit', 2, true)$$,
+-  'an outbound email moves last_* only (an empty body shows the subject); an older inbound text still adds to unread but leaves last_* alone');
++select results_eq($$select last_direction, last_channel, preview, unread, last_at = now() - interval '1 hour', last_inbound_at = now() - interval '2 hours'
++                    from pg_temp.conv((select ann from fx))$$,
++  $$values ('out', 'email', 'Your visit', 2, true, true)$$,
++  'an outbound email moves last_* only (an empty body shows the subject); an older inbound text still adds to unread but leaves last_* and last_inbound_at alone');
+ 
+ set local role service_role;
+ insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body) select a, null, 'sms', 'in', 'received', 'twilio', 'SMx', 'Hi' from fx;
+ insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, body)
+   select a, null, 'email', 'out', 'internal', 'sent', 'resend', 'Daily summary' from fx;
+ reset role;
+ select is((select count(*) from conversations), 1::bigint, 'a message with no contact (a stranger''s text, a staff notice) makes no conversation');
++-- a staff notice that names a contact is not part of the contact's conversation either
++set local role service_role;
++insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, body) select a, ann, 'email', 'out', 'internal', 'sent', 'resend', 'Note about Ann' from fx;
++reset role;
++select results_eq($$select preview, unread, last_at = now() - interval '1 hour' from pg_temp.conv((select ann from fx))$$, $$values ('Your visit', 2, true)$$,
++  'an internal message with a contact changes nothing in the conversation');
+ 
+ -- ---------------------------------------------------------------- calls
+ 
+ set local role service_role;
+ select pg_temp.rec('CA1', jsonb_build_object('direction', 'in', 'contact_id', (select bo from fx), 'started_at', now()));
+ reset role;
+ select results_eq($$select last_channel, last_direction, preview, unread from pg_temp.conv((select bo from fx))$$, $$values ('call', 'in', 'Call in progress', 0)$$,
+   'a ringing call starts the conversation, with nothing unread yet');
+ set local role service_role;
+ select pg_temp.rec('CA1', '{"answered": false}');
+@@ -129,26 +136,30 @@ select is((select preview from pg_temp.conv((select cy from fx))), 'Thanks for t
+ 
+ -- ---------------------------------------------------------------- backfill
+ 
+ -- the trigger off, as before R4a-1: Dee's text and missed call are stored with no conversation
+ alter table messages disable trigger conversation_message;
+ alter table calls disable trigger conversation_call_insert;
+ insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body, created_at)
+   select c, dee, 'sms', 'in', 'received', 'twilio', 'SMd', 'Are you open Saturday?', now() - interval '2 days' from fx;
+ insert into calls (client_id, contact_id, provider, provider_call_id, direction, answered, created_at)
+   select c, dee, 'twilio', 'CAd', 'in', false, now() - interval '1 day' from fx;
++insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, body, created_at)
++  select c, dee, 'sms', 'out', 'transactional', 'sent', 'twilio', 'Yes, 9 to 1 on Saturday.', now() - interval '12 hours' from fx;
+ alter table messages enable trigger conversation_message;
+ alter table calls enable trigger conversation_call_insert;
+ select is((select count(*) from conversations where contact_id = (select dee from fx)), 0::bigint, 'before the backfill Dee has no conversation');
+ select is(private.conversations_backfill(), 1, 'the backfill adds the one missing conversation');
+-select results_eq($$select last_channel, preview, unread, last_inbound_at = now() - interval '1 day', last_at = now() - interval '1 day' from pg_temp.conv((select dee from fx))$$,
+-  $$values ('call', 'Missed call', 0, true, true)$$, 'from the newest entry, with unread 0 and the newest inbound time');
++select results_eq($$select last_channel, last_direction, preview, unread, last_inbound_at = now() - interval '1 day', last_at = now() - interval '12 hours'
++                    from pg_temp.conv((select dee from fx))$$,
++  $$values ('sms', 'out', 'Yes, 9 to 1 on Saturday.', 0, true, true)$$,
++  'from the newest entry (our reply), with unread 0 and the newest inbound time (the missed call), not the newest entry''s');
+ select is(private.conversations_backfill(), 0, 'run again, it adds nothing');
+ select is(array(select (pg_temp.conv(k)).unread from fx, unnest(array[ann, bo, cy, dee]) with ordinality u (k, n) order by n), array[2, 1, 0, 0],
+   'and changes no count');
+ 
+ -- ---------------------------------------------------------------- who reads, who writes
+ 
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+ set local role authenticated;
+ select is((select count(*) from conversations), 3::bigint, 'the agency owner reads client A''s conversations');
+ select throws_ok($$update conversations set unread = 0$$, '42501', null, 'members never update conversations directly');
+@@ -161,54 +172,65 @@ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","a
+ set local role authenticated;
+ select is((select count(*) from conversations), 3::bigint, 'staff assigned to A read its conversations');
+ reset role;
+ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+ set local role authenticated;
+ select is((select count(*) from conversations), 0::bigint, 'without MFA, none');
+ reset role;
+ set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+ set local role authenticated;
+ select is((select count(*) from conversations), 0::bigint, 'staff not assigned to A read none');
+-select throws_ok($$select conversation_read((select id from conversations where contact_id = (select ann from fx)))$$, 'CV001', null,
++select throws_ok($$select conversation_read((select id from conversations where contact_id = (select ann from fx)), now())$$, 'CV001', null,
+   'and cannot mark one read');
+ reset role;
+ set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+ set local role authenticated;
+ select is((select count(*) from conversations), 1::bigint, 'another agency reads only its own client''s');
+ reset role;
+ 
+ -- ---------------------------------------------------------------- read, unread, archive (no oracle)
+ 
+ create temp table ids as select (select id from conversations where contact_id = (select ann from fx)) as ann_c,
+   (select id from conversations where contact_id = (select bo from fx)) as bo_c, (select id from conversations where contact_id = (select cy from fx)) as cy_c,
+   (select id from conversations where contact_id = (select dee from fx)) as dee_c, (select max(id) + 1000 from conversations) as none;
+ grant select on ids to authenticated;
+ 
+ set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+ set local role authenticated;
+-select throws_ok($$select conversation_read((select ann_c from ids))$$, 'CV001', 'conversation not found', 'another client''s conversation: CV001');
+-select throws_ok($$select conversation_read((select none from ids))$$, 'CV001', 'conversation not found', 'an id that does not exist: the same CV001');
++select throws_ok($$select conversation_read((select ann_c from ids), now())$$, 'CV001', 'conversation not found', 'another client''s conversation: CV001');
++select throws_ok($$select conversation_read((select none from ids), now())$$, 'CV001', 'conversation not found', 'an id that does not exist: the same CV001');
+ select throws_ok($$select conversation_unread((select ann_c from ids))$$, 'CV001', 'conversation not found', 'mark unread refuses it the same way');
+ select throws_ok($$select conversation_unread((select none from ids))$$, 'CV001', 'conversation not found', '... an unknown id too');
+ select throws_ok($$select conversation_archive((select ann_c from ids), true)$$, 'CV001', 'conversation not found', 'archive refuses it the same way');
+ select throws_ok($$select conversation_archive((select none from ids), true)$$, 'CV001', 'conversation not found', '... an unknown id too');
+ reset role;
+ select is((select unread from conversations where id = (select ann_c from ids)), 2, 'and nothing changed');
+ 
+ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+ set local role authenticated;
+-select lives_ok($$select conversation_read((select ann_c from ids))$$, 'staff on the client mark a conversation read');
++-- Ruling EN261: a read clears only what the page showed; a text newer than the page's newest inbound stays unread
++select lives_ok($$select conversation_read((select ann_c from ids), (select last_inbound_at - interval '1 minute' from conversations where id = (select ann_c from ids)))$$,
++  'a read from a page that showed an older inbound');
++select is((select unread from conversations where id = (select ann_c from ids)), 2, '... keeps the count: the newer text was never seen');
++select lives_ok($$select conversation_read((select ann_c from ids), (select last_inbound_at from conversations where id = (select ann_c from ids)))$$,
++  'staff on the client mark a conversation read, having seen its newest inbound');
+ select is((select unread from conversations where id = (select ann_c from ids)), 0, '... unread is 0');
+ select lives_ok($$select conversation_unread((select ann_c from ids))$$, 'and mark it unread');
+ select is((select unread from conversations where id = (select ann_c from ids)), 1, '... unread is 1');
++reset role;
++update conversations set unread = 2 where id = (select bo_c from ids);
++set local role authenticated;
+ select lives_ok($$select conversation_unread((select bo_c from ids))$$, 'mark unread on one already unread');
+-select is((select unread from conversations where id = (select bo_c from ids)), 1, '... keeps its count');
++select is((select unread from conversations where id = (select bo_c from ids)), 2, '... keeps its count (2, not 1)');
++select lives_ok($$select conversation_archive((select cy_c from ids), true)$$, 'archive Cy');
++select lives_ok($$select conversation_archive((select cy_c from ids), false)$$, 'and bring Cy back');
++select is((select archived_at from conversations where id = (select cy_c from ids)), null, '... not archived');
+ 
+ -- ---------------------------------------------------------------- stars
+ 
+ select lives_ok($$insert into conversation_stars (conversation_id) select bo_c from ids$$, 'a member stars a conversation they see');
+ select throws_ok($$insert into conversation_stars (user_id, conversation_id) select m, cy_c from fx, ids$$, '42501', null,
+   'never for someone else');
+ select throws_ok($$insert into conversation_stars (conversation_id) select dee_c from ids$$, '42501', null,
+   'never on a conversation they cannot see');
+ reset role;
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+@@ -261,27 +283,28 @@ select is(conversation_counts((select a from fx)), '{"mine": 1, "unassigned": 0,
+ reset role;
+ 
+ -- ---------------------------------------------------------------- the functions' security
+ 
+ -- the definers and the invokers, each postgres-owned with an empty search_path; read, unread, archive, the list and the counts for members
+ -- only (never anon); the private ones closed to every API role
+ select ok(
+   (select count(*) filter (where p.prosecdef = (p.proname not in ('conversation_list', 'conversation_counts', 'conversation_preview', 'call_preview', 'conversations_backfill'))
+                              and coalesce(p.proconfig @> array['search_path=""'], false) and pg_get_userbyid(p.proowner) = 'postgres') = 12
+    from pg_proc p
+-   where p.oid in ('public.conversation_read(bigint)'::regprocedure, 'public.conversation_unread(bigint)'::regprocedure,
++   where p.oid in ('public.conversation_read(bigint,timestamptz)'::regprocedure, 'public.conversation_unread(bigint)'::regprocedure,
+                    'public.conversation_archive(bigint,boolean)'::regprocedure, 'public.conversation_counts(bigint)'::regprocedure,
+                    'public.conversation_list(bigint,text,boolean,boolean,boolean,text,text,text,timestamptz,bigint,int)'::regprocedure,
+                    'private.conversation_touch(bigint,bigint,timestamptz,text,text,text,boolean)'::regprocedure, 'private.conversation_message()'::regprocedure,
+                    'private.conversation_call()'::regprocedure, 'private.conversation_mine(bigint)'::regprocedure, 'private.conversations_backfill()'::regprocedure,
+                    'private.conversation_preview(text,text)'::regprocedure, 'private.call_preview(public.calls)'::regprocedure))
+-  and not exists (select 1 from unnest(array['public.conversation_read(bigint)', 'public.conversation_unread(bigint)', 'public.conversation_archive(bigint,boolean)',
++  and not exists (select 1 from unnest(array['public.conversation_read(bigint,timestamptz)', 'public.conversation_unread(bigint)', 'public.conversation_archive(bigint,boolean)',
+                                              'public.conversation_counts(bigint)', 'public.conversation_list(bigint,text,boolean,boolean,boolean,text,text,text,timestamptz,bigint,int)']) f (fn)
+                   where not has_function_privilege('authenticated', f.fn, 'execute') or has_function_privilege('anon', f.fn, 'execute'))
+   and not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) r (role),
+                                 unnest(array['private.conversation_touch(bigint,bigint,timestamptz,text,text,text,boolean)', 'private.conversation_message()', 'private.conversation_call()',
+-                                             'private.conversation_mine(bigint)', 'private.conversations_backfill()']) f (fn)
++                                             'private.conversation_mine(bigint)', 'private.conversations_backfill()', 'private.conversation_preview(text,text)',
++                                             'private.call_preview(public.calls)']) f (fn)
+                   where has_function_privilege(r.role, f.fn, 'execute')),
+   'the conversations functions: definers and invokers as meant, each postgres-owned with an empty search_path; members run the public ones, anon none, and no API role the private ones');
+ 
+ select * from finish();
+ rollback;
+diff --git a/tests/e2e/conversations.spec.ts b/tests/e2e/conversations.spec.ts
+index 8a2277a0..177da9c5 100644
+--- a/tests/e2e/conversations.spec.ts
++++ b/tests/e2e/conversations.spec.ts
+@@ -133,37 +133,54 @@ test.describe.serial("conversations", () => {
+ 
+     // two chips pressed at once, before the first has applied: both apply (pre-review fix 2)
+     await chips.getByRole("button", { name: "Unread" }).click();
+     await chips.getByRole("button", { name: "Awaiting reply" }).click();
+     await expect(page).toHaveURL(/\?unread=1&awaiting=1$/);
+     await expect.poll(() => shownNames(page)).toEqual(["Rosa Inbound", "Theo Missed"]);
+     await page.reload();
+     await hydrated(page);
+     await expect(chips.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "true");
+     await expect(chips.getByRole("button", { name: "Awaiting reply" })).toHaveAttribute("aria-pressed", "true");
++    // a chip then a row at once: the row opens with the chip applied (review L2)
++    await chips.getByRole("button", { name: "Unread" }).click();
++    await row(page, "Rosa Inbound").click();
++    await expect(page).toHaveURL(/\?awaiting=1&c=\d+$/);
++    await expect(chips.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "false");
++    await expect.poll(() => shownNames(page)).toEqual(["Rosa Inbound", "Theo Missed"]);
++    await page.goto(`${inbox()}?unread=1&awaiting=1`);
++    await hydrated(page);
+     // and a chip then a menu choice at once
+     await chips.getByRole("button", { name: "Unread" }).click();
+     await page.getByRole("button", { name: "Channel: All channels" }).click();
+     await page.getByRole("menuitem", { name: "Calls" }).click();
+     await expect(page).toHaveURL(/\?awaiting=1&channel=call$/);
+     await expect.poll(() => shownNames(page)).toEqual(["Theo Missed"]);
+     await chips.getByRole("button", { name: "Awaiting reply" }).click();
+     await page.getByRole("button", { name: "Channel: Calls" }).click();
+     await page.getByRole("menuitem", { name: "All channels" }).click();
+     await expect(page).toHaveURL(new RegExp(`${inbox()}$`));
+     await expect.poll(() => shownNames(page)).toHaveLength(3);
+     await row(page, "Theo Missed").click();
+     await expect(page.getByRole("region", { name: /^Messages and calls with Theo Missed/ })).toContainText("Missed call");
+     await expect(page.getByRole("region", { name: /^Messages and calls with Theo Missed/ })).toContainText("Incoming call, not answered");
+     await page.getByRole("button", { name: "Star", exact: true }).click();
+     await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "true");
++    await expect(page.getByRole("button", { name: "Star", exact: true })).toBeFocused(); // kept while the star is saved (review L5)
+     await expect(row(page, "Theo Missed, starred")).toBeVisible();
++    // another conversation shows its own star, not Theo's (review M3)
++    await row(page, "Uma Emailed").click();
++    await expect(page.getByRole("region", { name: /^Messages and calls with Uma Emailed/ })).toBeVisible();
++    await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
++    await row(page, "Theo Missed").click();
++    await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "true");
++    await page.goto(inbox());
++    await hydrated(page);
+     await toggle("Starred", true);
+     await expect.poll(() => shownNames(page)).toEqual(["Theo Missed"]);
+     await toggle("Starred", false);
+ 
+     // the channel and tag menus: a choice is applied once the menu's button names it
+     const choose = async (menu: "Channel" | "Tag", from: string, item: string, to: string) => {
+       await page.getByRole("button", { name: `${menu}: ${from}` }).click();
+       await page.getByRole("menuitem", { name: item }).click();
+       await expect(page.getByRole("button", { name: `${menu}: ${to}` })).toBeVisible();
+     };
+@@ -252,20 +269,29 @@ test.describe.serial("conversations", () => {
+     expect(await fits(page)).toBe(true);
+     await axe(page);
+     await page.keyboard.press("Escape");
+     await expect(details).toBeHidden();
+     await expect(page.getByRole("button", { name: "Details" })).toBeFocused();
+     expect(await fits(page)).toBe(true);
+ 
+     await page.getByRole("link", { name: "Back to Conversations" }).click();
+     await expect(list(page)).toBeVisible();
+     await expect(thread).toBeHidden();
++
++    // by keyboard (review M4): Enter on a row puts focus on the thread's heading; Enter on the back link puts it back on that row
++    await row(page, "Rosa Inbound").focus();
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("heading", { level: 2, name: "Rosa Inbound" }).first()).toBeFocused();
++    await page.getByRole("link", { name: "Back to Conversations" }).focus();
++    await page.keyboard.press("Enter");
++    await expect(list(page)).toBeVisible();
++    await expect(row(page, "Rosa Inbound")).toBeFocused();
+   });
+ });
+ 
+ // The id of a contact's conversation, from its row's link.
+ async function conversationOf(page: Page, name: string): Promise<string> {
+   await page.goto(inbox());
+   await hydrated(page);
+   const href = await row(page, name).getAttribute("href");
+   return /c=(\d+)/.exec(href ?? "")![1]!;
+ }
+diff --git a/tests/e2e/design.spec.ts b/tests/e2e/design.spec.ts
+index 5717d97a..1b723985 100644
+--- a/tests/e2e/design.spec.ts
++++ b/tests/e2e/design.spec.ts
+@@ -74,21 +74,21 @@ test("a form error names the problem with an icon", async ({ page }) => {
+   await page.getByRole("button", { name: "Forgot password?" }).click();
+   const alert = page.getByRole("alert").first();
+   await expect(alert).toContainText("Enter your email address");
+   await expect(alert.locator("svg")).toHaveCount(1);
+   await expect(alert.locator("svg")).toHaveAttribute("aria-hidden", "true");
+   await expect(page.getByLabel("Email")).toHaveAttribute("aria-invalid", "true");
+ });
+ 
+ // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
+ // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
+-const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals", "reviews", "connections", "templates", "results"]); // Home links to connections, templates (Task 96) and results (Task 91)
++const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals", "reviews", "connections", "templates", "results", "conversations"]); // Home links to connections, templates (Task 96) and results (Task 91); the menu to conversations (R4a-1)
+ const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client", "status", "mine"]);
+ function hrefProblem(href: string): string | null {
+   const [path = "", query, ...more] = href.split("?");
+   if (more.length > 0 || !path.startsWith("/")) return "not a path with at most one query";
+   for (const segment of path.split("/").slice(1).filter(Boolean)) {
+     if (!/^\d+$/.test(segment) && !ROUTE_WORDS.has(segment)) return `segment "${segment}" is neither a number nor a route word`;
+   }
+   for (const pair of query === undefined ? [] : query.split("&")) {
+     const [key = "", value = "", ...rest] = pair.split("=");
+     if (rest.length > 0 || !QUERY_KEYS.has(key)) return `query key "${key}" is not allowed`;

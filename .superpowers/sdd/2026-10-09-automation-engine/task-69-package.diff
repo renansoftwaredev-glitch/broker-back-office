@@ -1,0 +1,2134 @@
+diff --git a/docs/go-live.md b/docs/go-live.md
+index 7df7181c..9400a29a 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -193,7 +193,7 @@ Environment variables (Production), from `.env.example`, plus the optional Googl
+ | `WORKER_SECRET` | A long random value (for example `openssl rand -hex 32`); the same value as the Vault secret `worker_secret` |
+ | `GHL_BASE_URL` | **Not set.** Empty means GoHighLevel itself; the tests point it at a mock |
+ | `APP_URL` | `https://<app>` (no trailing slash): every link the app sends or registers (unsubscribe and review links, webhook and OAuth addresses) is built from it (EF14); a step that needs it fails while it is missing |
+-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: an OAuth client (Web) of the Google Cloud project, with the redirect `https://<app>/api/oauth/google/callback`. Without them the Google card's **Connect Google** says "Google is not set up yet, so it cannot be connected." and nothing else changes. Server only; never a `NEXT_PUBLIC_` variable |
++| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: an OAuth client (Web) of the Google Cloud project, with the redirects `https://<app>/api/oauth/google/callback` and `https://<app>/c/callback/google` (the client's invite link, Task 69). Without them the Google card's **Connect Google** says "Google is not set up yet, so it cannot be connected." and nothing else changes. Server only; never a `NEXT_PUBLIC_` variable |
+ | `GOOGLE_BASE_URL` | **Not set.** Empty means Google itself; the tests point it at a mock |
+ | `VAULT_KEK_V1` | Vercel → Settings → Environment Variables: `VAULT_KEK_V1`, 32 random bytes in base64 (for example `openssl rand -base64 32`), Production only; keep a copy offline; losing it loses every vault item. Never a `NEXT_PUBLIC_` variable |
+ 
+@@ -207,7 +207,9 @@ Proposal links (`/p/*`): if the Vercel plan offers Firewall rate limiting, add a
+ 
+ Document links (`/d/*`, Funding Task 12): the same Firewall rule on `/d/*`, and the same `curl -I https://<app>/d/<any 43 letters>` check (404, the same five headers, no `X-Powered-By`). Then, on a test client of the hosted project, upload one PDF through a real link and check the page says "We received your file.": the page sends the sealed file straight to Storage's signed upload URL with no key, which the local stack accepts and the hosted gateway must too. The rule on `/d/*` is also the only limit on disclosure downloads: each click on an offer's disclosure writes a download row in the vault access log, and the app sets no per-link limit.
+ 
+-The host's request log records `/d/` and `/p/` paths, and with them each link's token. This is accepted (ruling FR57) while access to the Vercel logs is limited to the owner (Renan); turning a link off takes one click. **If anyone else gets log access**, first move the token out of the path: the token in the URL fragment (never sent to the server, so never logged), read by the page and sent in a POST body. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
++Connect invite links (`/c/*`, engine Task 69): the same Firewall rule on `/c/*` (for example 60 requests a minute per IP); the app also answers "Too many tries" after 120 dead links a minute from one address (per server instance). Then check that `curl -I https://<app>/c/<any 43 letters>` answers 404 with the same five headers, and `curl -i -X POST https://<app>/c/<any 43 letters>/start` answers 404 with "This link is no longer active. Ask for a new one." The redirects `https://<app>/c/callback/google` and `https://<app>/c/callback/stripe` must be listed with Google and Stripe (the variables above, and section 11 (d)), or the provider refuses the invite's sign-in.
++
++The host's request log records `/d/`, `/p/` and `/c/` paths, and with them each link's token. This is accepted (ruling FR57) while access to the Vercel logs is limited to the owner (Renan); turning a link off takes one click. **If anyone else gets log access**, first move the token out of the path: the token in the URL fragment (never sent to the server, so never logged), read by the page and sent in a POST body. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
+ 
+ ## 7. GoHighLevel
+ 
+@@ -251,7 +253,7 @@ The commands are typed in Windows PowerShell. There, `curl` is typed `curl.exe`,
+    - `APP_URL` = `https://trifecta-crm.vercel.app` (no trailing slash). Webhook addresses and the Google sign-in's return address are built from it. Without it the Connections page shows "Not available: this app's web address is not set up yet." for every inbound webhook, and a new inbound webhook is refused.
+    - `WORKER_SECRET`: already there for the sync worker. The engine uses the same value, which must equal the Vault secret `worker_secret` (section 3).
+    - `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: already there; confirm they are the staging project's. The engine, the webhook route and the short run after each webhook use them; without them `/api/engine` answers `500` "Engine failed".
+-   - Optional, Google: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of an OAuth client (Web) in the Google Cloud project, with the redirect `https://trifecta-crm.vercel.app/api/oauth/google/callback`. The project needs the Gmail API and the Google Calendar API turned on and its OAuth consent screen filled in (the live domain, the privacy policy and terms, the scopes `gmail.send` and `calendar.events`); while the app is in Testing, only its listed test users (at most 100) can connect. Without the two variables nothing breaks: Google stays "not set up yet", and the card's **Connect Google** says "Google is not set up yet, so it cannot be connected." Leave `GOOGLE_BASE_URL` unset.
++   - Optional, Google: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of an OAuth client (Web) in the Google Cloud project, with the redirects `https://trifecta-crm.vercel.app/api/oauth/google/callback` and `https://trifecta-crm.vercel.app/c/callback/google` (invite links, Task 69). The project needs the Gmail API and the Google Calendar API turned on and its OAuth consent screen filled in (the live domain, the privacy policy and terms, the scopes `gmail.send` and `calendar.events`); while the app is in Testing, only its listed test users (at most 100) can connect. Without the two variables nothing breaks: Google stays "not set up yet", and the card's **Connect Google** says "Google is not set up yet, so it cannot be connected." Leave `GOOGLE_BASE_URL` unset.
+    - A variable reaches only deployments made after it is saved. The release deploys in step 5, so saving now is enough; a variable added later needs a redeploy.
+ 
+    Two settings of the Vercel project itself:
+@@ -428,12 +430,12 @@ Done once per mode (test, then live) and checked at each release that touches th
+ - **Stripe** (Trifecta's own account; Tasks 25 and 26, `task-25-report.md` and `task-26-report.md`, "Release notes"):
+   1. Developers → API keys → **Create restricted key**: write Customers, Prices, Products, Payment Links, Invoices, Invoice items, Subscriptions, Refunds; read Checkout Sessions, Charges, Disputes. Put it in `STRIPE_SECRET_KEY`.
+   2. Developers → Webhooks → **Add destination**, "Your account", payload **Snapshot**, API version **2026-09-30.endive**, address `https://<app>/api/hooks/stripe/platform`, the events in Task 25's notes. Its `whsec_…` into `STRIPE_WEBHOOK_SECRET`.
+-  3. Connect → enable, platform profile, **OAuth** on, redirect `https://<app>/api/oauth/stripe/callback`, the `ca_…` into `STRIPE_CONNECT_CLIENT_ID`.
++  3. Connect → enable, platform profile, **OAuth** on, redirects `https://<app>/api/oauth/stripe/callback` and `https://<app>/c/callback/stripe` (invite links, Task 69), the `ca_…` into `STRIPE_CONNECT_CLIENT_ID`.
+   4. Webhooks → **Add destination**, "Connected accounts", Snapshot, the same API version, `https://<app>/api/hooks/stripe/connect`, the events in Task 26's notes. Its `whsec_…` into `STRIPE_CONNECT_WEBHOOK_SECRET`.
+   5. Billing → Revenue recovery → customer emails: **failed-payment emails off** (the app sends its own). No application fee anywhere.
+ - **Twilio** (each client's own account; Tasks 27 to 29 and 83): nothing to set in a Trifecta dashboard. The app sets the Messaging Service's inbound address and each text's status address when the client connects, and each number's voice addresses when calls are switched on (it puts them back if someone edits them in the Console). A2P registration is filed by the client in Twilio's Console with the app's guided steps. Trifecta's own number needs Trifecta's own A2P registration (Renan's account step).
+ - **Resend** (each client's own account; Task 58): the app adds the domain and the webhook in the client's Resend account when the client connects; the client adds the DNS records the card lists. Nothing in a Trifecta dashboard.
+-- **Google** (one Google Cloud project for the app; Tasks 20, 30, 31, `task-31-report.md` "Release notes"): **APIs & Services** → enable the Gmail API and the Google Calendar API (and, after Google approves Business Profile access, the Business Profile APIs). **OAuth consent screen**: the live domain, privacy policy and terms, scopes `gmail.send`, `calendar.events`, `openid`, `email` (and `business.manage` once approved). **Credentials** → OAuth client (Web) with the redirect `https://<app>/api/oauth/google/callback`. While the app is in Testing at most 100 test users can connect and their sign-ins expire after 7 days; production needs Google's verification.
++- **Google** (one Google Cloud project for the app; Tasks 20, 30, 31, `task-31-report.md` "Release notes"): **APIs & Services** → enable the Gmail API and the Google Calendar API (and, after Google approves Business Profile access, the Business Profile APIs). **OAuth consent screen**: the live domain, privacy policy and terms, scopes `gmail.send`, `calendar.events`, `openid`, `email` (and `business.manage` once approved). **Credentials** → OAuth client (Web) with the redirects `https://<app>/api/oauth/google/callback` and `https://<app>/c/callback/google` (invite links, Task 69). While the app is in Testing at most 100 test users can connect and their sign-ins expire after 7 days; production needs Google's verification.
+ 
+ When a signature check keeps failing, the health check (h) raises "… failed their signature check 5 times in a row" for that account only, with its own fix: **Stripe**: a signing secret changed in Stripe's dashboard was not copied into Vercel (copy it, redeploy; if Stripe's dashboard shows its deliveries succeeding, the refused posts did not come from Stripe); **Twilio**: the client's Auth Token was changed in Twilio (connect again on the client's Twilio card); **Resend**: connect again on the client's Resend card (the app manages that secret); **Authorize.net**: the client's Signature Key was changed in Authorize.net (connect again on the client's Authorize.net card with the current keys). Posts without a signature, or naming an account the app does not hold, are never counted, so Twilio's and Resend's alert cannot be raised from outside. Stripe's can (any post with a made-up `stripe-signature` header counts), and so can Authorize.net's (a made-up `X-ANET-Signature` posted to a client's webhook address, which carries only the connection's number); each what-to-do says how to tell: if the provider's dashboard shows its own deliveries succeeding, ignore it.
+ 
+diff --git a/next.config.ts b/next.config.ts
+index 582bbc4b..f9e87c70 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -38,6 +38,7 @@ const nextConfig: NextConfig = {
+       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
+       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
+       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
++      { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
+     ];
+   },
+   // No "X-Powered-By: Next.js": a client's page says nothing about how it is built (spec §7).
+diff --git a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+index c5dfa5b0..f0ca7c4a 100644
+--- a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+@@ -1,4 +1,5 @@
+ import { BusinessProfile } from "@/components/business-profile";
++import type { InviteView } from "@/components/connect-invite";
+ import { ConnectionsPanel } from "@/components/connections-panel";
+ import { type LeadSourceRow, LeadSources } from "@/components/lead-sources";
+ import { MessageLinksForm, PauseWorkflowsForm, type SendingRules, SendingRulesForm } from "@/components/sending-rules-form";
+@@ -27,6 +28,21 @@ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as read
+ // here with ?connected=google or ?error=<kind> (Task 20), Stripe with ?connected=stripe or ?error=stripe_<kind> (Task 26): the words for it
+ // are shown at the top, and any other value shows nothing.
+ 
++// The newest invite link of a provider (Task 69) in words, in the client's zone; a cancelled one says nothing (the card then offers a new one).
++type InviteRow = { id: number; created_at: string; expires_at: string; used_at: string | null; revoked_at: string | null; account_ref: string | null };
++function inviteView(row: InviteRow | undefined, timeZone: string): InviteView | undefined {
++  if (!row || row.revoked_at) return undefined;
++  const day = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone }).format(new Date(iso));
++  if (row.used_at) {
++    const line = row.account_ref
++      ? `Connected through the invite on ${day(row.used_at)} (${row.account_ref}).`
++      : `The invite was opened on ${day(row.used_at)} but did not connect. Send a new one.`;
++    return { id: row.id, line, open: false };
++  }
++  if (Date.parse(row.expires_at) <= Date.now()) return { id: row.id, line: `The invite sent on ${day(row.created_at)} ran out without being used.`, open: false };
++  return { id: row.id, line: `Invite sent on ${day(row.created_at)}, not used yet. It works until ${day(row.expires_at)}.`, open: true };
++}
++
+ // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
+ const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio", email_provider: null, ai_cap_cents: 2_000 };
+ 
+@@ -44,7 +60,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+   const query = await searchParams;
+   const returned = googleReturnNotice(query) ?? stripeReturnNotice(query); // Google (Task 20) or Stripe (Task 26) sent the owner back
+   const supabase = await createServerSupabase();
+-  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl, locations, booking] = await Promise.all([
++  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl, locations, booking, invites] = await Promise.all([
+     getClient(clientId),
+     getClientPowers(clientId),
+     getUserId(),
+@@ -72,6 +88,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+     supabase.from("review_locations").select("location_ref, title, polled_at, note_code").eq("client_id", clientId).order("title").order("id"),
+     // the newest booking Calendly brought in (Task 48), for the card's "Last booking received"
+     supabase.from("appointments").select("created_at").eq("client_id", clientId).eq("source", "calendly").order("created_at", { ascending: false }).limit(1).maybeSingle(),
++    // the invite links (Task 69): owners and admins read them, anyone else reads none
++    supabase.from("connect_invites").select("id, provider, created_at, expires_at, used_at, revoked_at, account_ref").eq("client_id", clientId).order("id", { ascending: false }).limit(20),
+   ]);
+   const admin = powers.admin;
+   const numberRows = rows(numbers, "load the numbers");
+@@ -155,6 +173,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+   const alerts = { chosen: one(business?.agencies)?.alert_client_id === clientId, owner: role?.role === "owner" };
+   const google = connectionRows.find((c) => c.provider === "google");
+   const lastBooking = row(booking, "load the last Calendly booking")?.created_at;
++  const inviteRows = rows(invites, "load the invite links");
++  const latestInvite = (provider: string) => inviteView(inviteRows.find((i) => i.provider === provider), client.timezone);
+   const chosen = rows(locations, "load the Business Profile locations").map((l) => ({
+     ref: l.location_ref,
+     title: l.title,
+@@ -176,6 +196,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+           calls: numberRows,
+           business: client.name,
+           lastBooking: lastBooking ? formatDateTime(lastBooking, client.timezone) : null,
++          invites: { google: latestInvite("google"), stripe: latestInvite("stripe") },
+           packKey: client.pack_key,
+           // the A2P status through Twilio (Task 29), in words for every member
+           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",
+diff --git a/src/app/(public)/c/[token]/page.tsx b/src/app/(public)/c/[token]/page.tsx
+new file mode 100644
+index 00000000..67afe3fc
+--- /dev/null
++++ b/src/app/(public)/c/[token]/page.tsx
+@@ -0,0 +1,34 @@
++import { headers } from "next/headers";
++import { notFound } from "next/navigation";
++import { InviteFacts, InviteHeading } from "@/components/connect-invite-page";
++import { buttonVariants } from "@/components/ui/button";
++import { INVITE_STARTERS, inviteBlocked, inviteMissed, invitePath, resolveInvite } from "@/lib/connectors/invites";
++import { createAdminSupabase } from "@/lib/supabase/admin";
++
++// /c/<token> (engine Task 69): the connect invite link. No account, no sign-in: the token is the only check (connect_invite_resolve). The
++// page names the business and the provider and says what the connection is for; nothing else of the client. Reading it records nothing (a
++// link scanner GETs it): the one button posts to /c/<token>/start, which works without JavaScript. A dead link, of any kind, is the same 404.
++export default async function ConnectInvitePage({ params }: PageProps<"/c/[token]">) {
++  const { token } = await params;
++  const asked = await headers();
++  if (inviteBlocked(asked)) {
++    return <InviteHeading title="Too many tries" text="Wait a minute, then open the link again." />;
++  }
++  const invite = await resolveInvite(createAdminSupabase(), token);
++  if (!invite) {
++    inviteMissed(asked);
++    notFound();
++  }
++  const starter = INVITE_STARTERS[invite.provider];
++  return (
++    <>
++      <InviteHeading title={`Connect ${invite.business}'s ${starter.label}`} text={`This lets Trifecta ${starter.uses}.`} />
++      <form method="post" action={`${invitePath(token)}/start`}>
++        <button type="submit" className={buttonVariants({ size: "lg" }) + " min-h-11 w-full px-5 text-base"}>
++          Continue to {starter.label}
++        </button>
++      </form>
++      <InviteFacts provider={starter.label} business={invite.business} />
++    </>
++  );
++}
+diff --git a/src/app/(public)/c/[token]/start/route.ts b/src/app/(public)/c/[token]/start/route.ts
+new file mode 100644
+index 00000000..027dde64
+--- /dev/null
++++ b/src/app/(public)/c/[token]/start/route.ts
+@@ -0,0 +1,54 @@
++import { appUrl } from "@/lib/app-url";
++import {
++  failureCode,
++  INVITE_GONE,
++  INVITE_STARTERS,
++  inviteBlocked,
++  inviteCallbackPath,
++  inviteFailed,
++  inviteMissed,
++  inviteRedirect,
++  inviteText,
++  inviteTooMany,
++  resolveInvite,
++} from "@/lib/connectors/invites";
++import { createAdminSupabase } from "@/lib/supabase/admin";
++
++// POST /c/<token>/start (engine Task 69): the connect invite page's one button. Outside the proxy (src/proxy.ts): no sign-in, no cookie;
++// the token is the only check. In order:
++//   1. a caller with too many dead links this minute → 429 (only misses count);
++//   2. the open invite for the token (connect_invite_resolve: unused, not cancelled, not expired, its client live) → else 404, counted;
++//   3. a fresh 10-minute state bound to the invite (connect_invite_state; it replaces the invite's earlier one);
++//   4. 303 to the provider's own page, its redirect /c/callback/<provider> on APP_URL (EF14).
++// Every answer is no-store and noindex. Logs carry a code and the client id: never the token or the state.
++export async function POST(request: Request, { params }: RouteContext<"/c/[token]/start">) {
++  if (inviteBlocked(request.headers)) return inviteTooMany();
++  const admin = createAdminSupabase();
++  let invite;
++  try {
++    invite = await resolveInvite(admin, (await params).token);
++  } catch (error) {
++    console.error("connect invite: not resolved", { code: failureCode(error) });
++    return inviteFailed();
++  }
++  if (!invite) {
++    inviteMissed(request.headers);
++    return inviteText(404, INVITE_GONE);
++  }
++
++  const { data: state, error } = await admin.rpc("connect_invite_state", { p_invite_id: invite.id });
++  if (error) {
++    console.error("connect invite: no state", { code: `DB_${error.code ?? "unknown"}`, clientId: invite.client_id });
++    return inviteFailed();
++  }
++  if (!state) return inviteText(404, INVITE_GONE); // used, cancelled or expired since the lookup
++
++  const starter = INVITE_STARTERS[invite.provider];
++  try {
++    return inviteRedirect(await starter.start({ scopes: invite.scopes, state, redirectUri: appUrl(inviteCallbackPath(invite.provider)) }));
++  } catch (error) {
++    // the provider is not set up here (no OAuth client, no APP_URL): the link stays open for when it is
++    console.error("connect invite: not started", { code: failureCode(error), clientId: invite.client_id });
++    return inviteText(503, `${starter.label} cannot be connected right now. Please try again later.`);
++  }
++}
+diff --git a/src/app/(public)/c/callback/[provider]/route.ts b/src/app/(public)/c/callback/[provider]/route.ts
+new file mode 100644
+index 00000000..a4995ba0
+--- /dev/null
++++ b/src/app/(public)/c/callback/[provider]/route.ts
+@@ -0,0 +1,76 @@
++import { appUrl } from "@/lib/app-url";
++import {
++  failureCode,
++  INVITE_GONE,
++  INVITE_STARTERS,
++  inviteBlocked,
++  inviteCallbackPath,
++  inviteFailed,
++  inviteMissed,
++  inviteRedirect,
++  inviteText,
++  inviteTooMany,
++  isInviteProvider,
++} from "@/lib/connectors/invites";
++import { createAdminSupabase } from "@/lib/supabase/admin";
++import { scopedDb } from "@/lib/sync/scoped-db";
++
++// GET /c/callback/<provider> (engine Task 69): where Google or Stripe sends the client back after its own page, for an invite. Outside the
++// proxy: no sign-in, no cookie; the state is the only check. In order:
++//   1. a caller with too many dead links this minute → 429;
++//   2. a provider that takes invites and a state of the right shape → else 404, counted;
++//   3. the provider's own refusal (Cancel, or no code): nothing is taken and the invite stays open → /c/done?result=cancelled, so the
++//      client can open the link again;
++//   4. the state, once (connect_invite_finish: an invite's state, under 10 minutes, its invite still open, which it marks used: the first
++//      callback wins) for this provider → else 404, nothing stored, counted;
++//   5. the code for the connection, stored for the invite's client only (scopedDb) by the same code as the owner's own callback; a failure
++//      → /c/done?result=failed (the invite is spent; the owner sends a new one);
++//   6. the account the provider named noted on the invite and audited (connect_invite_connected) → /c/done?result=connected.
++// The redirect to /c/done also takes the code out of the address bar. Every answer is no-store and noindex; logs carry a code and the
++// client id, never the state, the code or a token.
++const STATE = /^[A-Za-z0-9_-]{43}$/;
++
++export async function GET(request: Request, { params }: RouteContext<"/c/callback/[provider]">) {
++  if (inviteBlocked(request.headers)) return inviteTooMany();
++  const { provider } = await params;
++  const query = new URL(request.url).searchParams;
++  const state = query.get("state") ?? "";
++  if (!isInviteProvider(provider) || !STATE.test(state)) {
++    inviteMissed(request.headers);
++    return inviteText(404, INVITE_GONE);
++  }
++  const done = (result: "connected" | "cancelled" | "failed") => inviteRedirect(new URL(`/c/done?result=${result}&provider=${provider}`, request.url));
++  const code = query.get("code");
++  if (query.has("error") || !code) return done("cancelled");
++
++  const admin = createAdminSupabase();
++  const { data, error } = await admin.rpc("connect_invite_finish", { p_state: state });
++  if (error) {
++    console.error("connect invite: not finished", { code: `DB_${error.code ?? "unknown"}` });
++    return inviteFailed();
++  }
++  const invite = data?.[0];
++  if (!invite || invite.provider !== provider) {
++    inviteMissed(request.headers);
++    return inviteText(404, INVITE_GONE);
++  }
++
++  const clientId = invite.client_id;
++  const client = await admin.from("clients").select("pack_key").eq("id", clientId).maybeSingle();
++  if (client.error || !client.data) {
++    console.error("connect invite: client not read", { code: `DB_${client.error?.code ?? "none"}`, clientId });
++    return done("failed");
++  }
++  const db = scopedDb(admin, clientId);
++  let accountRef: string;
++  try {
++    const redirectUri = appUrl(inviteCallbackPath(provider));
++    ({ accountRef } = await INVITE_STARTERS[provider].finish({ db, client: { id: clientId, packKey: client.data.pack_key }, code, redirectUri, scopes: invite.scopes }));
++  } catch (failure) {
++    console.error("connect invite: not connected", { code: failureCode(failure), clientId });
++    return done("failed");
++  }
++  const noted = await db.rpc("connect_invite_connected", { p_invite_id: invite.id, p_account_ref: accountRef.slice(0, 320) });
++  if (noted.error) console.error("connect invite: account not noted", { code: `DB_${noted.error.code ?? "unknown"}`, clientId }); // connected anyway
++  return done("connected");
++}
+diff --git a/src/app/(public)/c/done/page.tsx b/src/app/(public)/c/done/page.tsx
+new file mode 100644
+index 00000000..bb03ada1
+--- /dev/null
++++ b/src/app/(public)/c/done/page.tsx
+@@ -0,0 +1,19 @@
++import { notFound } from "next/navigation";
++import { InviteHeading } from "@/components/connect-invite-page";
++import { INVITE_STARTERS, isInviteProvider } from "@/lib/connectors/invites";
++
++// /c/done (engine Task 69): where an invite's callback sends the client, so the provider's code leaves the address bar. It says only what
++// the address says (anyone can type it, and it reads nothing): connected, not connected (Cancel on the provider's page; the link still
++// works), or could not connect (the link is spent; a new one is needed). Anything else is the dead link's 404.
++const WORDS = {
++  connected: (label: string) => ({ title: `${label} is connected`, text: "Thank you. You can close this page." }),
++  cancelled: (label: string) => ({ title: `${label} is not connected`, text: "Nothing was connected. To try again, open the link you were sent once more." }),
++  failed: (label: string) => ({ title: `${label} could not be connected`, text: "Something went wrong on our side. Ask for a new link to try again." }),
++} as const;
++
++export default async function ConnectInviteDone({ searchParams }: PageProps<"/c/done">) {
++  const { result, provider } = await searchParams;
++  if (typeof result !== "string" || !Object.hasOwn(WORDS, result) || !isInviteProvider(provider)) notFound();
++  const { title, text } = WORDS[result as keyof typeof WORDS](INVITE_STARTERS[provider].label);
++  return <InviteHeading title={title} text={text} />;
++}
+diff --git a/src/app/(public)/c/layout.tsx b/src/app/(public)/c/layout.tsx
+new file mode 100644
+index 00000000..fd08bdd1
+--- /dev/null
++++ b/src/app/(public)/c/layout.tsx
+@@ -0,0 +1,23 @@
++import type { Metadata } from "next";
++import Image from "next/image";
++
++// The connect invite pages (engine Task 69): a client of an agency connects its own account from a link, with no sign-in. A centered
++// column on the light page background, Trifecta's horizontal logo, then one card. Their own metadata, never indexed, and nothing in the
++// title that names the business (a messaging app shows it in the link preview).
++export const metadata: Metadata = {
++  title: { absolute: "Connect your account" },
++  description: "Connect your account without sharing a password.",
++  robots: { index: false, follow: false },
++};
++
++export default function InviteLayout({ children }: LayoutProps<"/c">) {
++  return (
++    <main className="flex min-h-dvh flex-col px-4 py-10 sm:justify-center sm:py-16">
++      <div className="mx-auto flex w-full max-w-[440px] flex-col gap-6">
++        {/* sizes: the drawn width (32 px high), so the browser fetches a 128 or 256 px copy, not the 1153 px source */}
++        <Image src="/brand/logo-horizontal-dark.png" alt="Trifecta" width={1153} height={288} sizes="128px" loading="eager" className="h-8 w-auto self-center" />
++        <div className="card flex flex-col gap-5 p-6 [overflow-wrap:anywhere] sm:p-8">{children}</div>
++      </div>
++    </main>
++  );
++}
+diff --git a/src/app/(public)/c/not-found.tsx b/src/app/(public)/c/not-found.tsx
+new file mode 100644
+index 00000000..1b3cdf7e
+--- /dev/null
++++ b/src/app/(public)/c/not-found.tsx
+@@ -0,0 +1,9 @@
++import { InviteHeading } from "@/components/connect-invite-page";
++import { INVITE_GONE } from "@/lib/connectors/invites";
++
++// Every dead invite link reads the same (unknown, used, cancelled, expired, or a callback that does not finish), so the page tells nobody
++// which it was.
++export default function ConnectInviteNotFound() {
++  const [title, text] = INVITE_GONE.split(". ");
++  return <InviteHeading title={title!} text={text!} />;
++}
+diff --git a/src/app/api/oauth/google/callback/route.ts b/src/app/api/oauth/google/callback/route.ts
+index 092dbd2e..bc1bffbd 100644
+--- a/src/app/api/oauth/google/callback/route.ts
++++ b/src/app/api/oauth/google/callback/route.ts
+@@ -1,8 +1,8 @@
+ import { type NextRequest, NextResponse } from "next/server";
+ import { ProviderError } from "@/lib/automation/errors";
+-import { firstPollAt } from "@/lib/automation/polls";
+ import { exchangeGoogleCode, googleRedirectUri, parseStateParam } from "@/lib/connectors/google/oauth";
+-import { GOOGLE_SCOPES, type GoogleReturnError, knownScopes } from "@/lib/connectors/google/spec";
++import type { GoogleReturnError } from "@/lib/connectors/google/spec";
++import { storeGoogleConnection } from "@/lib/connectors/invites";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+@@ -67,44 +67,13 @@ export async function GET(request: NextRequest) {
+     return back(request, clientId, why === "GOOGLE_NO_REFRESH_TOKEN" ? "error=no_refresh_token" : why === "GOOGLE_ADMIN_BLOCKED" ? "error=admin" : "error=google");
+   }
+ 
+-  // 4. what Google granted of what was asked for
+-  const scopes = knownScopes(exchanged.scopes);
+-  const wanted = asked.scopes.flatMap((key) => (Object.hasOwn(GOOGLE_SCOPES, key) ? [GOOGLE_SCOPES[key as keyof typeof GOOGLE_SCOPES]] : []));
+-  if (!wanted.some((scope) => scopes.includes(scope))) return back(request, clientId, "error=scopes");
+-
+-  // 5. the row (with the secret's name), the token into Vault, then the row connected; for this client only. An existing row keeps its
+-  // status until the last write; a new one starts 'pending' (never used by a step, and its delete removes the secret).
++  // 4-5. what Google granted of what was asked for, then the row, the token and the email sender, for this client only (shared with the
++  // invite's callback, Task 69)
+   const db = scopedDb(createAdminSupabase(), clientId);
+-  const secretName = `conn_${PROVIDER}_${clientId}`;
+-  const named = await db.upsert("connections", { provider: PROVIDER, vault_secret_name: secretName }, { onConflict: "client_id,provider" });
+-  if (named.error) return failed(request, clientId, named.error.code);
+-  const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: exchanged.refreshToken });
+-  if (stored.error) return failed(request, clientId, stored.error.code);
+-  const saved = await db
+-    .update("connections", {
+-      status: "connected",
+-      scopes,
+-      account_ref: exchanged.email,
+-      last_error_code: null,
+-      connected_by: auth.user.id, // the audit trigger's actor (connection.connected)
+-      next_poll_at: firstPollAt(PROVIDER, Date.now()),
+-    })
+-    .eq("provider", PROVIDER);
+-  if (saved.error) return failed(request, clientId, saved.error.code);
+-  if (scopes.includes(GOOGLE_SCOPES.gmail)) {
+-    // a new settings row, or the email sender of one that has none; an owner's own choice is never changed
+-    const chosen = await db.upsert("messaging_settings", { email_provider: "gmail" }, { onConflict: "client_id", ignoreDuplicates: true });
+-    const unset = chosen.error ? chosen : await db.update("messaging_settings", { email_provider: "gmail" }).is("email_provider", null);
+-    if (unset.error) console.error("google callback: email sender not chosen", { code: `DB_${unset.error.code}`, clientId }); // the owner can choose it
+-  }
+-  const woken = await db.rpc("engine_connection_restored", { p_provider: PROVIDER });
+-  if (woken.error) console.error("google callback: held runs not woken", { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
++  const outcome = await storeGoogleConnection(db, clientId, exchanged, asked.scopes, auth.user.id, "google callback");
++  if (outcome === "scopes") return back(request, clientId, "error=scopes");
++  if (outcome !== "saved") return back(request, clientId, "error=google");
+ 
+   // 6. back to the page
+   return back(request, clientId, "connected=google");
+ }
+-
+-function failed(request: NextRequest, clientId: number, code: string | undefined) {
+-  console.error("google callback: not saved", { code: `DB_${code ?? "unknown"}`, clientId });
+-  return back(request, clientId, "error=google");
+-}
+diff --git a/src/app/api/oauth/stripe/callback/route.ts b/src/app/api/oauth/stripe/callback/route.ts
+index 390651c1..3176b9a9 100644
+--- a/src/app/api/oauth/stripe/callback/route.ts
++++ b/src/app/api/oauth/stripe/callback/route.ts
+@@ -2,7 +2,8 @@ import { type NextRequest, NextResponse } from "next/server";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { isStatusOnly } from "@/lib/automation/content";
+ import { parseStateParam } from "@/lib/connectors/google/oauth";
+-import { deauthorizeStripe, exchangeStripeCode } from "@/lib/connectors/stripe/connect";
++import { exchangeStripeCode } from "@/lib/connectors/stripe/connect";
++import { storeStripeConnection } from "@/lib/connectors/invites";
+ import type { StripeReturnError } from "@/lib/connectors/stripe/spec";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { createServerSupabase } from "@/lib/supabase/server";
+@@ -70,28 +71,11 @@ export async function GET(request: NextRequest) {
+     return back(request, clientId, "error=stripe_failed");
+   }
+ 
+-  // 5. the row, for this client only
+-  const db = scopedDb(createAdminSupabase(), clientId);
+-  const before = await db.select("connections", "account_ref").eq("provider", PROVIDER).maybeSingle();
+-  if (before.error) return failed(request, clientId, before.error.code);
+-  const replaced = (before.data as { account_ref: string | null } | null)?.account_ref ?? null;
+-  const saved = await db.upsert(
+-    "connections",
+-    { provider: PROVIDER, status: "connected", account_ref: account, scopes: ["read_write"], last_error_code: null, connected_by: auth.user.id, vault_secret_name: null },
+-    { onConflict: "client_id,provider" },
+-  );
+-  if (saved.error?.code === "PY001") return back(request, clientId, "error=stripe_not_allowed");
+-  if (saved.error?.code === "23505") return back(request, clientId, "error=stripe_in_use");
+-  if (saved.error) return failed(request, clientId, saved.error.code);
+-  // review M4: another account replaced the client's earlier one, so Trifecta lets go of the earlier one at Stripe (best effort, a code in
+-  // the log; the unique index means no other client holds it)
+-  if (replaced && replaced !== account) {
+-    await deauthorizeStripe(replaced).catch((error: unknown) =>
+-      console.error("stripe callback: earlier account not deauthorized", { code: error instanceof ProviderError ? error.code : "UNEXPECTED", clientId }),
+-    );
+-  }
+-  const woken = await db.rpc("engine_connection_restored", { p_provider: PROVIDER });
+-  if (woken.error) console.error("stripe callback: held runs not woken", { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
++  // 5. the row, for this client only (shared with the invite's callback, Task 69)
++  const outcome = await storeStripeConnection(scopedDb(createAdminSupabase(), clientId), clientId, account, auth.user.id, "stripe callback");
++  if (outcome === "not_allowed") return back(request, clientId, "error=stripe_not_allowed");
++  if (outcome === "in_use") return back(request, clientId, "error=stripe_in_use");
++  if (outcome !== "saved") return back(request, clientId, "error=stripe_failed");
+ 
+   // 6. back to the page
+   return back(request, clientId, "connected=stripe");
+diff --git a/src/components/connect-invite-page.tsx b/src/components/connect-invite-page.tsx
+new file mode 100644
+index 00000000..a1b8979f
+--- /dev/null
++++ b/src/components/connect-invite-page.tsx
+@@ -0,0 +1,27 @@
++import { LockKeyhole, Link2 } from "lucide-react";
++
++// The connect invite pages' parts (engine Task 69): the one heading and its sentence, and the two facts under the button.
++
++export function InviteHeading({ title, text }: { title: string; text: string }) {
++  return (
++    <div className="flex flex-col gap-2">
++      <h1 className="font-heading text-2xl leading-8 font-medium tracking-[-0.01em] text-balance">{title}</h1>
++      <p className="text-[0.9375rem] leading-6">{text}</p>
++    </div>
++  );
++}
++
++export function InviteFacts({ provider, business }: { provider: string; business: string }) {
++  return (
++    <ul className="flex flex-col gap-2 border-t pt-4 text-[0.8125rem] leading-5 text-muted-foreground">
++      <li className="flex gap-2">
++        <LockKeyhole aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
++        {`You sign in on ${provider}'s own page. Trifecta never sees your password.`}
++      </li>
++      <li className="flex gap-2">
++        <Link2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
++        {`This link works once, and only for ${business}.`}
++      </li>
++    </ul>
++  );
++}
+diff --git a/src/components/connect-invite.tsx b/src/components/connect-invite.tsx
+new file mode 100644
+index 00000000..478af1e1
+--- /dev/null
++++ b/src/components/connect-invite.tsx
+@@ -0,0 +1,93 @@
++"use client";
++
++import { useRouter } from "next/navigation";
++import { useEffect, useId, useRef, useState } from "react";
++import { control, FormError } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { createConnectInvite, revokeConnectInvite } from "@/lib/actions/connections";
++
++// "Send an invite link" on the Google and Stripe cards (engine Task 69), for owners and admins: a link the client opens to connect its own
++// account, with no sign-in and no password shared. Two clicks: "Send an invite link", then Copy. The link is shown this once (only its hash
++// is kept); after a refresh the card says where the invite stands, in words, with "Cancel the invite" while it is open.
++export type InviteView = { id: number; line: string; open: boolean };
++
++export function ConnectInvite({ clientId, provider, label, invite }: { clientId: number; provider: "google" | "stripe"; label: string; invite: InviteView | null }) {
++  const router = useRouter();
++  const id = useId();
++  const { formRef, busy, error, submit } = useSubmit();
++  const [link, setLink] = useState<string | null>(null);
++  const [status, setStatus] = useState("");
++  const inputRef = useRef<HTMLInputElement>(null);
++  useEffect(() => {
++    if (link) inputRef.current?.focus(); // the new link, ready to copy (WCAG 2.4.3)
++  }, [link]);
++
++  async function send() {
++    setStatus("");
++    const made = await submit(() => createConnectInvite({ client_id: clientId, provider }));
++    if (!made) return;
++    setLink(made.link);
++    router.refresh();
++  }
++  async function cancel() {
++    if (!invite) return;
++    setStatus("");
++    if (!(await submit(() => revokeConnectInvite({ id: invite.id })))) return;
++    setLink(null);
++    setStatus("The invite is cancelled. Its link no longer works.");
++    router.refresh();
++  }
++  async function copy() {
++    if (!link) return;
++    try {
++      await navigator.clipboard.writeText(link);
++      setStatus("Link copied.");
++    } catch {
++      inputRef.current?.select();
++      setStatus("Could not copy. The link is selected: copy it with your keyboard.");
++    }
++  }
++
++  return (
++    <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate aria-label={`${label} invite link`} className="mt-1 flex flex-col gap-2 border-t pt-3">
++      {!link && <p className={invite ? "text-sm" : "meta"}>{invite?.line ?? `Or send the client a link to connect their own ${label} account. No password is shared.`}</p>}
++      {link ? (
++        <div className="flex flex-col gap-2">
++          <label htmlFor={`${id}-link`} className="text-sm font-medium">
++            Invite link for the client: works once, for 7 days
++          </label>
++          <div className="flex flex-wrap items-center gap-2">
++            <input
++              ref={inputRef}
++              id={`${id}-link`}
++              readOnly
++              value={link}
++              onFocus={(event) => event.currentTarget.select()}
++              className={`h-9 min-w-0 flex-1 basis-72 ${control}`}
++            />
++            <Button type="button" variant="outline" onClick={copy}>
++              Copy
++            </Button>
++          </div>
++          <p className="meta">Shown only this once. Send it to the client from your own email or phone. A new link cancels this one.</p>
++        </div>
++      ) : (
++        <div className="flex flex-wrap gap-2">
++          <Button type="button" variant="outline" disabled={busy} onClick={send}>
++            {invite?.open ? "Send a new invite link" : "Send an invite link"}
++          </Button>
++          {invite?.open && (
++            <Button type="button" variant="ghost" disabled={busy} onClick={cancel}>
++              Cancel the invite
++            </Button>
++          )}
++        </div>
++      )}
++      <FormError id={`${id}-error`} message={error} />
++      <p role="status" className="min-h-5 text-sm">
++        {status}
++      </p>
++    </form>
++  );
++}
+diff --git a/src/components/connections-panel.tsx b/src/components/connections-panel.tsx
+index 9c194631..6112b479 100644
+--- a/src/components/connections-panel.tsx
++++ b/src/components/connections-panel.tsx
+@@ -1,5 +1,6 @@
+ import { ChevronDown } from "lucide-react";
+ import { AuthorizeNetConnect, CalendlyConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
++import { ConnectInvite, type InviteView } from "@/components/connect-invite";
+ import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
+ import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
+ import { GhlTextingControls } from "@/components/ghl-texting-card";
+@@ -18,7 +19,7 @@ import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } fr
+ 
+ // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
+ // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
+-// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; Authorize.net's three keys, Task 41; Calendly's token, Task 48). What can be changed for webhooks lives in the cards below them. A card whose
++// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; "Send an invite link" on Google and Stripe, Task 69; Authorize.net's three keys, Task 41; Calendly's token, Task 48). What can be changed for webhooks lives in the cards below them. A card whose
+ // hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
+ 
+ type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
+@@ -26,7 +27,8 @@ type Connection = { provider: string; status: string; last_error_code?: string |
+ // Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
+ // GoHighLevel campaign is confirmed (Task 70); calls: each Twilio number's call settings (Task 83), for every member in words and for
+ // owners and admins as a form while Twilio is connected; business: the client's name, which the usual voicemail greeting says;
+-// lastBooking: when the newest Calendly booking came in, in words in the client's zone, or null for none yet (Task 48)
++// lastBooking: when the newest Calendly booking came in, in words in the client's zone, or null for none yet (Task 48); invites: the
++// newest invite link per provider, in words, for owners and admins (Task 69)
+ type Facts = {
+   connections: Connection[];
+   endpoints: { direction: string; enabled: boolean }[];
+@@ -37,6 +39,7 @@ type Facts = {
+   calls?: NumberCalls[];
+   business?: string;
+   lastBooking?: string | null;
++  invites?: Partial<Record<"google" | "stripe", InviteView>>;
+ };
+ const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS, ...STRIPE_INVALID_WORDS, ...ANET_INVALID_WORDS, ...CALENDLY_INVALID_WORDS };
+ 
+@@ -149,6 +152,9 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
+             {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
+             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
+             {card.key === "stripe" && admin && <StripeConnect clientId={clientId} again={!!connection} />}
++            {(card.key === "google" || card.key === "stripe") && admin && (
++              <ConnectInvite clientId={clientId} provider={card.key} label={card.label} invite={facts.invites?.[card.key] ?? null} />
++            )}
+             {card.key === "authorize_net" && admin && (
+               <Controls label={card.label} connected={!!connection}>
+                 <AuthorizeNetConnect clientId={clientId} again={!!connection} />
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index 454d1f6b..55fda0d9 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -51,6 +51,8 @@ import { resendKey } from "@/lib/connectors/resend/client";
+ import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
+ import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } from "@/lib/connectors/resend/spec";
+ import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
++import { INVITE_STARTERS, type InviteProvider, invitePath } from "@/lib/connectors/invites";
++import { newLinkToken } from "@/lib/proposals/token";
+ import { API_LOGIN_ID, SIGNATURE_KEY, TRANSACTION_KEY } from "@/lib/connectors/authorizenet/spec";
+ import { anetConnection, anetCredentials, anetHookUrl, checkKeys, ensureAnetWebhook, removeAnetWebhook, storedKeys } from "@/lib/payments/providers/authorizenet";
+ import { addCalendlyWebhook, calendlyHookUrl, calendlyMe, calendlySecret, calendlySecretName, calendlyWebhookPoll, removeCalendlyWebhook } from "@/lib/connectors/calendly/client";
+@@ -368,6 +370,61 @@ export async function startStripeConnect(input: { client_id: number }): Promise<
+   redirect(started.data.url);
+ }
+ 
++// ---------------------------------------------------------------- Connect invite links (engine Task 69)
++
++const inviteSchema = z.object({ client_id: clientId, provider: z.enum(Object.keys(INVITE_STARTERS) as [InviteProvider, ...InviteProvider[]], "Choose a connection that takes an invite") });
++const NO_LINK = "The invite link could not be made, so none was sent. Please try again.";
++
++/**
++ * "Send an invite link" on the Google and Stripe cards, for owners and admins: a link the client opens to connect its own account (no
++ * sign-in, no password shared), for 7 days, once. connect_invite_create (the member's own session: owners and admins, after MFA, never a
++ * demo client) makes the invite and cancels the open one; then the server issues its token through scopedDb (connect_invite_issue_token,
++ * EN153), so no member chooses one. The raw token leaves only here, once, in the link shown to the member; it is never stored or logged.
++ * When the token cannot be issued, the invite is cancelled. The same refusals as the owner's own Connect come first, in words.
++ */
++export async function createConnectInvite(input: { client_id: number; provider: InviteProvider }): Promise<ActionResult<{ link: string }>> {
++  return attempt(async () => {
++    const { data, supabase, userId } = await begin(inviteSchema, input);
++    await requireClientAdmin(supabase, userId, data.client_id);
++    if (data.provider === "stripe") {
++      const { data: client, error: clientError } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
++      if (clientError) throw dbFailure(clientError, "read the client");
++      if (isStatusOnly(client?.pack_key ?? null)) throw fail(CODE_MESSAGES.PY001!);
++      if (!stripeConnectConfigured()) throw fail(STRIPE_NOT_SET_UP);
++    } else if (!googleConfigured()) throw fail(GOOGLE_NOT_SET_UP);
++    let link: (token: string) => string;
++    try {
++      appUrl("/");
++      link = (token) => appUrl(invitePath(token));
++    } catch {
++      throw fail("This app's web address is not set up yet, so an invite link cannot be made. Ask whoever runs the app.");
++    }
++    const starter = INVITE_STARTERS[data.provider];
++    const { data: id, error } = await supabase.rpc("connect_invite_create", { p_client_id: data.client_id, p_provider: data.provider, p_scopes: starter.scopes });
++    if (error) throw dbFailure(error, "make the invite link");
++    if (!id) throw fail(NO_LINK);
++    const { token, hash } = newLinkToken();
++    const issued = await clientDb(data.client_id).rpc("connect_invite_issue_token", { p_invite_id: id, p_token_sha256: hash });
++    if (issued.error) {
++      console.error("connect invite: token not issued", { code: `DB_${issued.error.code ?? "unknown"}`, clientId: data.client_id });
++      const { error: offError } = await supabase.rpc("connect_invite_revoke", { p_id: id });
++      if (offError) throw dbFailure(offError, "cancel the unfinished invite");
++      throw fail(NO_LINK);
++    }
++    return { ok: true, data: { link: link(token) } };
++  });
++}
++
++/** "Cancel the invite": the link stops working at once (connect_invite_revoke: owners and admins, after MFA; audited). */
++export async function revokeConnectInvite(input: { id: number }): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(idOnly, input);
++    const { error } = await supabase.rpc("connect_invite_revoke", { p_id: data.id });
++    if (error) throw dbFailure(error, "cancel the invite");
++    return { ok: true, data: { id: data.id } };
++  });
++}
++
+ // ---------------------------------------------------------------- Business Profile: the location choice (engine Task 31)
+ 
+ // Owners and admins only (requireClientAdmin first); then the client's Google token through the service role, scoped to the client (EF13),
+diff --git a/src/lib/automation/webhooks.ts b/src/lib/automation/webhooks.ts
+index bc8b4fdf..8b627f02 100644
+--- a/src/lib/automation/webhooks.ts
++++ b/src/lib/automation/webhooks.ts
+@@ -330,6 +330,8 @@ const live = (address: string, now: number) => {
+ export const hookBlocked = (address: string, now = Date.now()): boolean => (live(address, now)?.count ?? 0) >= HOOK_LIMIT;
+ /** Counts one refused post to an endpoint's address. */
+ export function hookRefused(address: string, now = Date.now()): void {
++  // Task 69: the /c/ links count by the caller's address, which anyone can vary; past 10,000 entries the minute-old ones are dropped
++  if (refusals.size >= 10_000) for (const [key, hit] of refusals) if (now - hit.start >= 60_000) refusals.delete(key);
+   const hit = live(address, now);
+   if (hit) hit.count += 1;
+   else refusals.set(address, { start: now, count: 1 });
+diff --git a/src/lib/connectors/google/oauth.ts b/src/lib/connectors/google/oauth.ts
+index 6aa2f42f..8ce326a8 100644
+--- a/src/lib/connectors/google/oauth.ts
++++ b/src/lib/connectors/google/oauth.ts
+@@ -38,12 +38,13 @@ export const googleRedirectUri = (): string => appUrl(GOOGLE_CALLBACK_PATH);
+ /**
+  * Google's sign-in and consent page for these scopes. Every connect asks for offline access (a refresh token), the consent screen and the
+  * scopes already granted (EN87), so a reconnect gets a fresh refresh token where Google gives one and keeps what was allowed before.
++ * `redirectUri`: the owner's own callback, or an invite's (/c/callback/google, Task 69); the code exchange must name the same one.
+  */
+-export function googleAuthUrl(state: string, scopes: string[]): string {
++export function googleAuthUrl(state: string, scopes: string[], redirectUri: string = googleRedirectUri()): string {
+   const { id } = credentials();
+   const params: Record<string, string> = {
+     client_id: id,
+-    redirect_uri: googleRedirectUri(),
++    redirect_uri: redirectUri,
+     response_type: "code",
+     // EN96: "openid email" (not sensitive) so the token answer names the account; gmail.send cannot read it later
+     scope: [...scopes, "openid", "email"].join(" "),
+diff --git a/src/lib/connectors/invites.ts b/src/lib/connectors/invites.ts
+new file mode 100644
+index 00000000..0b43f941
+--- /dev/null
++++ b/src/lib/connectors/invites.ts
+@@ -0,0 +1,190 @@
++import "server-only";
++import type { SupabaseClient } from "@supabase/supabase-js";
++import { isStatusOnly } from "@/lib/automation/content";
++import { DbError, ProviderError } from "@/lib/automation/errors";
++import { firstPollAt } from "@/lib/automation/polls";
++import { hookBlocked, hookRefused } from "@/lib/automation/webhooks";
++import type { Database } from "@/lib/database.types";
++import { isLinkToken, tokenHash } from "@/lib/proposals/token";
++import { exchangeGoogleCode, googleAuthUrl } from "@/lib/connectors/google/oauth";
++import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, knownScopes } from "@/lib/connectors/google/spec";
++import { deauthorizeStripe, exchangeStripeCode, stripeAuthorizeUrl } from "@/lib/connectors/stripe/connect";
++import type { ScopedDb } from "@/lib/sync/scoped-db";
++
++// Connect invite links (engine Task 69): a client connects its own Google or Stripe account from a link an owner or admin sent, with no
++// sign-in, no account and no password shared. The link is /c/<token> (32 random bytes, only its SHA-256 in connect_invites); its page's one
++// button posts to /c/<token>/start, which makes a 10-minute state bound to the invite and sends the browser to the provider's own page with
++// the redirect /c/callback/<provider>. The callback takes the state once (connect_invite_finish), then `finish` stores the connection
++// exactly as the owner's own callback does: both call storeGoogleConnection or storeStripeConnection below. A later OAuth connector adds
++// its entry to INVITE_STARTERS and its redirect to its provider's settings.
++
++/** The words every dead link shows: unknown, used, cancelled, expired, or a state that does not finish. */
++export const INVITE_GONE = "This link is no longer active. Ask for a new one.";
++export const invitePath = (token: string): string => `/c/${token}`;
++export const inviteCallbackPath = (provider: string): string => `/c/callback/${provider}`;
++
++// Every answer of the /c/ routes: never kept by a cache, never indexed (next.config.ts adds the private-link headers in production).
++export const INVITE_HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } as const;
++export const inviteText = (status: number, words: string, extra: Record<string, string> = {}): Response =>
++  new Response(words, { status, headers: { ...INVITE_HEADERS, ...extra, "Content-Type": "text/plain; charset=utf-8" } });
++export const inviteTooMany = (): Response => inviteText(429, "Too many tries. Wait a minute, then open the link again.", { "Retry-After": "60" });
++export const inviteFailed = (): Response => inviteText(500, "Something went wrong. Please try again.");
++export function inviteRedirect(to: string | URL): Response {
++  const response = Response.redirect(to, 303);
++  const headers = new Headers(response.headers);
++  for (const [name, value] of Object.entries(INVITE_HEADERS)) headers.set(name, value);
++  return new Response(null, { status: 303, headers });
++}
++/** A code for a log line: a provider's or the database's code, APP_URL_MISSING, or UNEXPECTED; never a message with data in it. */
++export const failureCode = (error: unknown): string =>
++  error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "unknown"}` : error instanceof Error && error.message === "APP_URL_MISSING" ? error.message : "UNEXPECTED";
++
++export type InviteClient = { id: number; packKey: string | null };
++export type InviteStarter = {
++  /** The provider's name on the page and the card ("Google"). */
++  label: string;
++  /** What the connection is for, after "This lets Trifecta ", ending without a full stop. */
++  uses: string;
++  /** The app's own scope keys the invite asks for (connect_invites.scopes). */
++  scopes: string[];
++  /** The provider's own page for this state, with the invite's redirect. */
++  start(ctx: { scopes: string[]; state: string; redirectUri: string }): Promise<string>;
++  /** The provider's code for the connection, stored for the invite's client; the account the provider named. Throws a ProviderError. */
++  finish(ctx: { db: ScopedDb; client: InviteClient; code: string; redirectUri: string; scopes: string[] }): Promise<{ accountRef: string }>;
++};
++
++export const INVITE_STARTERS = {
++  google: {
++    label: "Google",
++    uses: "send email from your Gmail, add events to your Google Calendar and manage your Google Business Profile",
++    // everything the Google connectors use today: Gmail and Calendar (the card's Connect) and the Business Profile (Task 31)
++    scopes: [...GOOGLE_SCOPE_KEYS],
++    start: async ({ scopes, state, redirectUri }) =>
++      googleAuthUrl(state, scopes.flatMap((key) => (Object.hasOwn(GOOGLE_SCOPES, key) ? [GOOGLE_SCOPES[key as keyof typeof GOOGLE_SCOPES]] : [])), redirectUri),
++    async finish({ db, client, code, redirectUri, scopes }) {
++      const exchanged = await exchangeGoogleCode(code, redirectUri);
++      const outcome = await storeGoogleConnection(db, client.id, exchanged, scopes, null, "google invite");
++      if (outcome !== "saved") throw new ProviderError(outcome === "scopes" ? "GOOGLE_SCOPES_REFUSED" : "GOOGLE_NOT_SAVED", null, true, null);
++      // a Google answer without a verified address still connected; the card then names the provider only
++      return { accountRef: exchanged.email ?? "Google account" };
++    },
++  },
++  stripe: {
++    label: "Stripe",
++    uses: "take card payments into your own Stripe account",
++    scopes: ["read_write"],
++    start: async ({ state, redirectUri }) => stripeAuthorizeUrl(state, redirectUri),
++    async finish({ db, client, code }) {
++      // never for a funding or credit-repair client (EN3), checked before the code is used; the connections trigger (PY001) refuses it too
++      if (isStatusOnly(client.packKey)) throw new ProviderError("STRIPE_NOT_ALLOWED", null, false, null);
++      const account = await exchangeStripeCode(code);
++      const outcome = await storeStripeConnection(db, client.id, account, null, "stripe invite");
++      if (outcome !== "saved") throw new ProviderError(`STRIPE_${outcome.toUpperCase()}`, null, true, null);
++      return { accountRef: account };
++    },
++  },
++} as const satisfies Record<string, InviteStarter>;
++export type InviteProvider = keyof typeof INVITE_STARTERS;
++export const isInviteProvider = (value: unknown): value is InviteProvider => typeof value === "string" && Object.hasOwn(INVITE_STARTERS, value);
++
++/** The open invite a link's token names (connect_invite_resolve: unused, not cancelled, not expired, its client live), or null. */
++export async function resolveInvite(admin: SupabaseClient<Database>, token: string) {
++  if (!isLinkToken(token)) return null;
++  const { data, error } = await admin.rpc("connect_invite_resolve", { p_token_sha256: tokenHash(token) });
++  if (error) throw new DbError("resolve the invite", error.code);
++  const row = data?.[0];
++  return row && isInviteProvider(row.provider) ? { ...row, provider: row.provider as InviteProvider } : null;
++}
++
++// Dead links a minute one caller may open before the /c/ pages answer "Too many tries" (the webhooks' counter, Task 45/47). Only misses
++// count, so the client with a live link is never slowed. ponytail: in memory, per server instance; the Vercel Firewall rule on /c/*
++// (docs/go-live.md section 6) is the shared guard.
++const callerOf = (headers: Headers): string => `c:${headers.get("x-forwarded-for")?.split(",")[0]?.trim() || headers.get("x-real-ip") || "unknown"}`;
++export const inviteBlocked = (headers: Headers): boolean => hookBlocked(callerOf(headers));
++export const inviteMissed = (headers: Headers): void => hookRefused(callerOf(headers));
++
++export type StoreOutcome = "saved" | "scopes" | "not_allowed" | "in_use" | "failed";
++
++function notSaved(where: string, clientId: number, code: string | undefined): StoreOutcome {
++  console.error(`${where}: not saved`, { code: `DB_${code ?? "unknown"}`, clientId });
++  return "failed";
++}
++
++/**
++ * The client's Google connection from Google's answer (engine Task 20, shared with Task 69's invite): at least one asked-for scope granted
++ * (else "scopes", nothing stored); the row first, holding the secret's name (a new row is 'pending'), so a secret is never stored without a
++ * row whose delete removes it; the refresh token into Vault as conn_google_<client id>; the row connected with the scopes granted, the
++ * account's address and `connectedBy` (the member, whose connect the audit trigger records; null for an invite, audited by
++ * connect_invite_connected); Gmail as the email sender when none is chosen; the runs held for Google woken. Logs carry codes and the id.
++ */
++export async function storeGoogleConnection(
++  db: ScopedDb,
++  clientId: number,
++  exchanged: { refreshToken: string; scopes: string[]; email: string | null },
++  askedKeys: readonly string[],
++  connectedBy: string | null,
++  where: string,
++): Promise<StoreOutcome> {
++  const provider = "google";
++  const scopes = knownScopes(exchanged.scopes);
++  const wanted = askedKeys.flatMap((key) => (Object.hasOwn(GOOGLE_SCOPES, key) ? [GOOGLE_SCOPES[key as keyof typeof GOOGLE_SCOPES]] : []));
++  if (!wanted.some((scope) => scopes.includes(scope))) return "scopes";
++  const secretName = `conn_${provider}_${clientId}`;
++  const named = await db.upsert("connections", { provider, vault_secret_name: secretName }, { onConflict: "client_id,provider" });
++  if (named.error) return notSaved(where, clientId, named.error.code);
++  const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: exchanged.refreshToken });
++  if (stored.error) return notSaved(where, clientId, stored.error.code);
++  const saved = await db
++    .update("connections", {
++      status: "connected",
++      scopes,
++      account_ref: exchanged.email,
++      last_error_code: null,
++      connected_by: connectedBy, // the audit trigger's actor (connection.connected); null writes no member's connect
++      next_poll_at: firstPollAt(provider, Date.now()),
++    })
++    .eq("provider", provider);
++  if (saved.error) return notSaved(where, clientId, saved.error.code);
++  if (scopes.includes(GOOGLE_SCOPES.gmail)) {
++    // a new settings row, or the email sender of one that has none; an owner's own choice is never changed
++    const chosen = await db.upsert("messaging_settings", { email_provider: "gmail" }, { onConflict: "client_id", ignoreDuplicates: true });
++    const unset = chosen.error ? chosen : await db.update("messaging_settings", { email_provider: "gmail" }).is("email_provider", null);
++    if (unset.error) console.error(`${where}: email sender not chosen`, { code: `DB_${unset.error.code}`, clientId }); // the owner can choose it
++  }
++  const woken = await db.rpc("engine_connection_restored", { p_provider: provider });
++  if (woken.error) console.error(`${where}: held runs not woken`, { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
++  return "saved";
++}
++
++/**
++ * The client's Stripe connection from the account id (engine Task 26, shared with Task 69's invite): connected, holding only stripe_user_id
++ * as account_ref (no token is stored), `connectedBy` as the audit trigger's actor (null for an invite). An account already connected to
++ * another client is "in_use"; a funding or credit-repair client "not_allowed" (PY001; the account is let go at Stripe then, best effort). An
++ * earlier account of this client that another replaced is deauthorized at Stripe (review M4, best effort); then the runs held for Stripe
++ * are woken.
++ */
++export async function storeStripeConnection(db: ScopedDb, clientId: number, account: string, connectedBy: string | null, where: string): Promise<StoreOutcome> {
++  const provider = "stripe";
++  const letGo = (acct: string, what: string) =>
++    deauthorizeStripe(acct).catch((error: unknown) =>
++      console.error(`${where}: ${what} not deauthorized`, { code: error instanceof ProviderError ? error.code : "UNEXPECTED", clientId }),
++    );
++  const before = await db.select("connections", "account_ref").eq("provider", provider).maybeSingle();
++  if (before.error) return notSaved(where, clientId, before.error.code);
++  const replaced = (before.data as { account_ref: string | null } | null)?.account_ref ?? null;
++  const saved = await db.upsert(
++    "connections",
++    { provider, status: "connected", account_ref: account, scopes: ["read_write"], last_error_code: null, connected_by: connectedBy, vault_secret_name: null },
++    { onConflict: "client_id,provider" },
++  );
++  if (saved.error?.code === "PY001") {
++    await letGo(account, "refused account"); // the code was used, so Stripe connected it: let it go
++    return "not_allowed";
++  }
++  if (saved.error?.code === "23505") return "in_use";
++  if (saved.error) return notSaved(where, clientId, saved.error.code);
++  if (replaced && replaced !== account) await letGo(replaced, "earlier account");
++  const woken = await db.rpc("engine_connection_restored", { p_provider: provider });
++  if (woken.error) console.error(`${where}: held runs not woken`, { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
++  return "saved";
++}
+diff --git a/src/lib/connectors/stripe/connect.ts b/src/lib/connectors/stripe/connect.ts
+index fe3ac4bc..ee2ab7e7 100644
+--- a/src/lib/connectors/stripe/connect.ts
++++ b/src/lib/connectors/stripe/connect.ts
+@@ -19,11 +19,12 @@ export const stripeConnectConfigured = (): boolean => Boolean(process.env.STRIPE
+ /** Where Stripe sends the owner back (EF14: APP_URL plus the path; throws APP_URL_MISSING without one). */
+ export const stripeRedirectUri = (): string => appUrl(STRIPE_CALLBACK_PATH);
+ 
+-/** Stripe's own sign-in page: read_write (row 12; read_only is for extensions), the single-use state, and the listed redirect. */
+-export function stripeAuthorizeUrl(state: string): string {
++/** Stripe's own sign-in page: read_write (row 12; read_only is for extensions), the single-use state, and the listed redirect (the owner's
++ *  own callback, or an invite's: /c/callback/stripe, Task 69). */
++export function stripeAuthorizeUrl(state: string, redirectUri: string = stripeRedirectUri()): string {
+   const id = clientId();
+   if (!id) throw new ProviderError("STRIPE_NOT_SET_UP", null, false, null);
+-  const query = new URLSearchParams({ response_type: "code", client_id: id, scope: "read_write", state, redirect_uri: stripeRedirectUri() });
++  const query = new URLSearchParams({ response_type: "code", client_id: id, scope: "read_write", state, redirect_uri: redirectUri });
+   return `https://connect.stripe.com/oauth/authorize?${query}`;
+ }
+ 
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index faa67c36..4ea30795 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -700,6 +700,26 @@ isOneToOne: false
+                     {
+       foreignKeyName: "companies_client_id_fkey"
+       columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    }
++                  ]
++                },"connect_invites": {
++                  Row: {
++                    "account_ref": string | null,"client_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"provider": string,"revoked_at": string | null,"scopes": (string)[],"token_sha256": string,"updated_at": string,"used_at": string | null
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "account_ref"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"provider": string,"revoked_at"?: string | null,"scopes"?: (string)[],"token_sha256": string,"updated_at"?: string,"used_at"?: string | null
++                  }
++                  Update: {
++                    "account_ref"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"provider"?: string,"revoked_at"?: string | null,"scopes"?: (string)[],"token_sha256"?: string,"updated_at"?: string,"used_at"?: string | null
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "connect_invites_client_id_fkey"
++      columns: ["client_id"]
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
+@@ -2975,6 +2995,31 @@ isOneToOne: false
+ "commission_rule_save":
+ { Args: { "p_client_id": number,"p_flat_cents": number,"p_kind": string,"p_partner_id": number,"p_rate_bp": number }; Returns: undefined
+                            },
++"connect_invite_connected":
++{ Args: { "p_account_ref": string,"p_client_id": number,"p_invite_id": number }; Returns: undefined
++                           },
++"connect_invite_create":
++{ Args: { "p_client_id": number,"p_provider": string,"p_scopes": (string)[] }; Returns: number
++                           },
++"connect_invite_finish":
++{ Args: { "p_state": string }; Returns: {
++              "client_id": number,"id": number,"provider": string,"scopes": (string)[]
++            }[]
++                           },
++"connect_invite_issue_token":
++{ Args: { "p_client_id": number,"p_invite_id": number,"p_token_sha256": string }; Returns: undefined
++                           },
++"connect_invite_resolve":
++{ Args: { "p_token_sha256": string }; Returns: {
++              "business": string,"client_id": number,"id": number,"provider": string,"scopes": (string)[]
++            }[]
++                           },
++"connect_invite_revoke":
++{ Args: { "p_id": number }; Returns: undefined
++                           },
++"connect_invite_state":
++{ Args: { "p_invite_id": number }; Returns: string
++                           },
+ "connection_disconnect":
+ { Args: { "p_client_id": number,"p_provider": string }; Returns: boolean
+                            },
+diff --git a/src/proxy.ts b/src/proxy.ts
+index 2e4e46f3..318b27b9 100644
+--- a/src/proxy.ts
++++ b/src/proxy.ts
+@@ -57,9 +57,9 @@ export const config = {
+   // `/p/` pages and their view action (it posts to the page's own path) run as anon, with no session: the proxy never reads or refreshes
+   // a cookie there, and a prospect is never sent to /login. `/d/` (the client's document link and its routes) and `/s/` (the signer link
+   // and its routes, Task 84a) the same: the token is the only check. `/i/` (the customer's invoice and its view action, Task 34a) too, and `/pay/` (the customer's pay page,
+-  // Task 41: its signed token is the only check). `/partners/` (the partner portal, Task 94a: partners have no CRM login; its own session cookie, checked in SQL, is the only check). The web app manifest too (Task 90): browsers fetch it without cookies, and it holds no data.
++  // Task 41: its signed token is the only check). `/partners/` (the partner portal, Task 94a: partners have no CRM login; its own session cookie, checked in SQL, is the only check). `/c/` (the connect invite link, its start and the providers' callbacks for it, Task 69: the token, then the invite's state, is the only check). The web app manifest too (Task 90): browsers fetch it without cookies, and it holds no data.
+   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
+   matcher: [
+-    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/errors$|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|pay(?:/|$)|partners(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
++    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/errors$|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|pay(?:/|$)|partners(?:/|$)|c(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+   ],
+ };
+diff --git a/supabase/migrations/20261015091446_connect_invites.sql b/supabase/migrations/20261015091446_connect_invites.sql
+new file mode 100644
+index 00000000..b67b7b66
+--- /dev/null
++++ b/supabase/migrations/20261015091446_connect_invites.sql
+@@ -0,0 +1,231 @@
++-- Automation engine Task 69: connect invite links. An owner or admin sends the client a link (/c/<token>) that lets the client connect its
++-- own Google or Stripe account without signing in, making an account or sharing a password. EN13: re-stamped before the engine merges.
++--  * public.connect_invites: one row per invite, bound to one client and one provider, for 7 days [A], used once. Only the SHA-256 of the
++--    token is kept. connect_invite_create (owners and admins, after MFA) stores a hash nobody holds; the server then issues the token's hash
++--    with the service role (connect_invite_issue_token), so no member ever chooses a token (EN153, EN154). A new invite for the same client
++--    and provider cancels the open one: one open invite per client and provider (a partial unique index holds it too).
++--  * private.oauth_states gains invite_id: a state belongs to a member (Task 20's Connect) or to an invite, never both and never neither.
++--    oauth_state_consume (Task 20) is unchanged: its user_id = auth.uid() never matches an invite's state (user_id is null).
++--  * Service role only, called by the public /c/ routes: connect_invite_resolve (an open invite by its hash, with the business name),
++--    connect_invite_state (a fresh 10-minute state bound to the invite; it replaces the invite's earlier one, so a link holder cannot pile
++--    states up), connect_invite_finish (takes the state once and marks the invite used: the first callback wins), and
++--    connect_invite_connected (the account the provider named, once, audited as connection.connected_by_invite).
++--  * Audit: connection.invite_created, connection.invite_revoked, connection.connected_by_invite: ids and the provider only.
++
++-- ---------------------------------------------------------------- the invites
++
++create table public.connect_invites (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  provider text not null check (provider ~ '^[a-z0-9_]{2,32}$'),
++  scopes text[] not null default '{}' check (cardinality(scopes) <= 10),
++  token_sha256 bytea not null unique check (octet_length(token_sha256) = 32),
++  expires_at timestamptz not null,
++  used_at timestamptz,
++  revoked_at timestamptz,
++  -- the account the provider named when the invite connected (a Google address or a Stripe account id); never a secret
++  account_ref text check (account_ref is null or char_length(account_ref) between 1 and 320),
++  created_by uuid default auth.uid() references auth.users on delete set null,
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now()
++);
++create index connect_invites_client_id_idx on public.connect_invites (client_id);
++create index connect_invites_created_by_idx on public.connect_invites (created_by);
++-- one open invite per client and provider
++create unique index connect_invites_open_idx on public.connect_invites (client_id, provider) where used_at is null and revoked_at is null;
++create trigger set_updated_at before update on public.connect_invites for each row execute function private.set_updated_at();
++
++alter table public.connect_invites enable row level security;
++revoke all on public.connect_invites from anon, authenticated, service_role;
++grant select on public.connect_invites to authenticated;
++grant select, insert, update, delete on public.connect_invites to service_role;
++-- owners and admins of the client only; staff see the connection itself through connections
++create policy connect_invites_select on public.connect_invites for select to authenticated
++  using (client_id = any (array(select private.admin_client_ids())));
++
++-- ---------------------------------------------------------------- states bound to an invite
++
++alter table private.oauth_states
++  add column invite_id bigint references public.connect_invites (id) on delete cascade,
++  alter column user_id drop not null,
++  add constraint oauth_states_owner_check check ((user_id is null) <> (invite_id is null));
++create index oauth_states_invite_id_idx on private.oauth_states (invite_id);
++
++-- ---------------------------------------------------------------- members: create and cancel
++
++-- A new invite for the client and provider, 7 days [A], with a hash nobody holds (the server issues the token next). The open invite for
++-- the same client and provider, if any, is cancelled. Owners and admins after MFA; never a demo client (EN004).
++create function public.connect_invite_create(p_client_id bigint, p_provider text, p_scopes text[]) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_id bigint;
++begin
++  perform private.require_client_admin(p_client_id);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  if p_provider is null or p_provider !~ '^[a-z0-9_]{2,32}$' then
++    raise exception 'p_provider must be a provider key' using errcode = '22023';
++  end if;
++  if p_scopes is null or cardinality(p_scopes) not between 1 and 10
++     or exists (select 1 from unnest(p_scopes) s (scope) where s.scope is null or s.scope !~ '^[a-z][a-z0-9_]{0,39}$') then
++    raise exception 'p_scopes must be 1 to 10 scope keys' using errcode = '22023';
++  end if;
++  if exists (select 1 from public.clients c join public.agencies a on a.id = c.agency_id where c.id = p_client_id and a.is_demo) then
++    raise exception 'A demo client never connects to an outside account.' using errcode = 'EN004';
++  end if;
++  update public.connect_invites i set revoked_at = now()
++  where i.client_id = p_client_id and i.provider = p_provider and i.used_at is null and i.revoked_at is null;
++  insert into public.connect_invites (client_id, provider, scopes, token_sha256, expires_at, created_by)
++  values (p_client_id, p_provider, p_scopes, sha256(extensions.gen_random_bytes(32)), now() + interval '7 days', (select auth.uid()))
++  returning id into v_id;
++  perform private.audit(c.agency_id, c.id, 'connection.invite_created', 'connect_invite', v_id::text, null,
++                        jsonb_build_object('provider', p_provider), (select auth.uid()))
++  from public.clients c where c.id = p_client_id;
++  return v_id;
++end;
++$$;
++
++-- Cancels an open invite ("Cancel the invite"). A used or already cancelled one stays as it is. Owners and admins after MFA.
++create function public.connect_invite_revoke(p_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client bigint := (select i.client_id from public.connect_invites i where i.id = p_id);
++  v_provider text;
++begin
++  perform private.require_client_admin(v_client);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  update public.connect_invites i set revoked_at = now()
++  where i.id = p_id and i.used_at is null and i.revoked_at is null
++  returning i.provider into v_provider;
++  if v_provider is not null then
++    perform private.audit(c.agency_id, c.id, 'connection.invite_revoked', 'connect_invite', p_id::text, null,
++                          jsonb_build_object('provider', v_provider), (select auth.uid()))
++    from public.clients c where c.id = v_client;
++  end if;
++end;
++$$;
++
++revoke execute on function public.connect_invite_create(bigint, text, text[]), public.connect_invite_revoke(bigint) from public, anon;
++grant execute on function public.connect_invite_create(bigint, text, text[]), public.connect_invite_revoke(bigint) to authenticated;
++
++-- ---------------------------------------------------------------- the service role: issue, resolve, state, finish, connected
++
++-- The SHA-256 of a token only the server saw becomes the invite's (EN153). The invite must be the client's and open.
++create function public.connect_invite_issue_token(p_client_id bigint, p_invite_id bigint, p_token_sha256 bytea) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if octet_length(p_token_sha256) is distinct from 32 then
++    raise exception 'not a token hash' using errcode = '22023';
++  end if;
++  update public.connect_invites i set token_sha256 = p_token_sha256
++  where i.client_id = p_client_id and i.id = p_invite_id and i.used_at is null and i.revoked_at is null and i.expires_at > now();
++  if not found then
++    raise exception 'not an open invite of this client' using errcode = '22023';
++  end if;
++end;
++$$;
++
++-- The open invite with this hash (unused, not cancelled, not expired, its client not in Deleted and not a demo client), with the
++-- business's name: all the public page shows. Nothing for anything else.
++create function public.connect_invite_resolve(p_token_sha256 bytea)
++returns table (id bigint, client_id bigint, provider text, scopes text[], business text)
++language sql stable security definer set search_path = ''
++as $$
++  select i.id, i.client_id, i.provider, i.scopes, c.name
++  from public.connect_invites i
++  join public.clients c on c.id = i.client_id
++  join public.agencies a on a.id = c.agency_id
++  where i.token_sha256 = p_token_sha256
++    and i.used_at is null and i.revoked_at is null and i.expires_at > now()
++    and c.deleted_at is null and not a.is_demo;
++$$;
++
++-- A fresh state for an open invite: 32 random bytes in base64url, for 10 minutes; only its SHA-256 is kept. It replaces the invite's
++-- earlier state (one live state per invite), and expired states are cleared on the way. Null for an invite that is not open.
++create function public.connect_invite_state(p_invite_id bigint) returns text
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_state text := rtrim(translate(encode(extensions.gen_random_bytes(32), 'base64'), '+/', '-_'), '=');
++  r public.connect_invites;
++begin
++  select i.* into r
++  from public.connect_invites i
++  join public.clients c on c.id = i.client_id
++  join public.agencies a on a.id = c.agency_id
++  where i.id = p_invite_id and i.used_at is null and i.revoked_at is null and i.expires_at > now()
++    and c.deleted_at is null and not a.is_demo;
++  if r.id is null or cardinality(r.scopes) = 0 then
++    return null;
++  end if;
++  delete from private.oauth_states s where s.invite_id = r.id or s.expires_at < now();
++  insert into private.oauth_states (state_sha256, invite_id, client_id, provider, scopes, expires_at)
++  values (sha256(convert_to(v_state, 'UTF8')), r.id, r.client_id, r.provider, r.scopes, now() + interval '10 minutes');
++  return v_state;
++end;
++$$;
++
++-- The invite's state, once: taken whatever happens next, then the invite is marked used if it is still open (the first callback wins).
++-- Nothing for a malformed, unknown, member-bound or expired state, nor for an invite used, cancelled or expired meanwhile.
++create function public.connect_invite_finish(p_state text) returns table (id bigint, client_id bigint, provider text, scopes text[])
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s private.oauth_states;
++begin
++  if p_state is null or p_state !~ '^[A-Za-z0-9_-]{43}$' then
++    return;
++  end if;
++  delete from private.oauth_states x
++  where x.state_sha256 = sha256(convert_to(p_state, 'UTF8')) and x.invite_id is not null
++  returning x.* into s;
++  if s.state_sha256 is null or s.expires_at <= now() then
++    return;
++  end if;
++  return query
++  update public.connect_invites i set used_at = now()
++  where i.id = s.invite_id and i.used_at is null and i.revoked_at is null and i.expires_at > now()
++    and exists (select 1 from public.clients c join public.agencies a on a.id = c.agency_id
++                where c.id = i.client_id and c.deleted_at is null and not a.is_demo)
++  returning i.id, i.client_id, i.provider, i.scopes;
++end;
++$$;
++
++-- The account the provider named, noted on the used invite once and audited (no member is the actor: the client connected it). A second
++-- call changes nothing; an invite not used yet is refused.
++create function public.connect_invite_connected(p_client_id bigint, p_invite_id bigint, p_account_ref text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_provider text;
++begin
++  if p_account_ref is null or char_length(p_account_ref) not between 1 and 320 then
++    raise exception 'p_account_ref must be 1 to 320 characters' using errcode = '22023';
++  end if;
++  update public.connect_invites i set account_ref = p_account_ref
++  where i.client_id = p_client_id and i.id = p_invite_id and i.used_at is not null and i.account_ref is null
++  returning i.provider into v_provider;
++  if v_provider is null then
++    if exists (select 1 from public.connect_invites i where i.client_id = p_client_id and i.id = p_invite_id and i.used_at is not null) then
++      return;
++    end if;
++    raise exception 'not a used invite of this client' using errcode = '22023';
++  end if;
++  perform private.audit(c.agency_id, c.id, 'connection.connected_by_invite', 'connect_invite', p_invite_id::text, null,
++                        jsonb_build_object('provider', v_provider), null)
++  from public.clients c where c.id = p_client_id;
++end;
++$$;
++
++revoke execute on function public.connect_invite_issue_token(bigint, bigint, bytea), public.connect_invite_resolve(bytea),
++  public.connect_invite_state(bigint), public.connect_invite_finish(text), public.connect_invite_connected(bigint, bigint, text)
++  from public, anon, authenticated;
++grant execute on function public.connect_invite_issue_token(bigint, bigint, bytea), public.connect_invite_resolve(bytea),
++  public.connect_invite_state(bigint), public.connect_invite_finish(text), public.connect_invite_connected(bigint, bigint, text)
++  to service_role;
+diff --git a/supabase/tests/access.test.sql b/supabase/tests/access.test.sql
+index f0b62bcf..9a61303f 100644
+--- a/supabase/tests/access.test.sql
++++ b/supabase/tests/access.test.sql
+@@ -129,6 +129,8 @@ insert into calls (client_id, phone_number_id, provider, provider_call_id, direc
+ insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
+ insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
+ insert into review_settings (client_id) select id from clients;
++-- connect invite links (Task 69; written by connect_invite_create and the service role): one per client
++insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at) select id, 'google', '{gmail}', sha256(('inv' || id)::bytea), now() + interval '7 days' from clients;
+ -- lead scoring (Task 71; owners and admins write the rules, the scoring trigger writes the scores): a rule per client, a score and its
+ -- event per contact
+ insert into scoring_rules (client_id, event_kind, points) select id, 'payment.received', 20 from clients;
+@@ -270,7 +272,7 @@ $$;
+ -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
+ create function pg_temp.admin_only() returns text[] language sql as $$
+   select coalesce(array_agg(t order by t collate "C"), '{}')
+-  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
++  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
+                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log']) t
+   where to_regclass('public.' || t) is not null
+ $$;
+diff --git a/supabase/tests/connect_invites.test.sql b/supabase/tests/connect_invites.test.sql
+new file mode 100644
+index 00000000..1ce1d0a5
+--- /dev/null
++++ b/supabase/tests/connect_invites.test.sql
+@@ -0,0 +1,238 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(61);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Connect invite links (engine Task 69). Fixtures (superuser; rolled back at the end):
++-- M = owner of agency 1   D = admin of agency 1   S = staff of agency 1, assigned to A   M2 = owner of agency 2   X = owner of agency 3 (demo)
++-- Clients A and A2 (agency 1), C (agency 2) and Z (agency 3, a demo client), back-dated one day (EF10).
++delete from private.oauth_states;
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'),
++  ('22222222-2222-2222-2222-222222222222'),
++  ('33333333-3333-3333-3333-333333333333'),
++  ('44444444-4444-4444-4444-444444444444'),
++  ('55555555-5555-5555-5555-555555555555');
++insert into agencies (name, is_demo) values ('agency-1', false), ('agency-2', false), ('agency-3', true);
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r
++  from agencies a
++  join (values
++    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
++    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
++    ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
++    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner'),
++    ('agency-3', '33333333-3333-3333-3333-333333333333', 'owner')) v (n, u, r) on v.n = a.name;
++insert into clients (agency_id, name, created_at)
++  select a.id, v.c, now() - interval '1 day'
++  from agencies a join (values ('agency-1', 'A'), ('agency-1', 'A2'), ('agency-2', 'C'), ('agency-3', 'Z')) v (n, c) on v.n = a.name;
++insert into client_assignments (agency_id, client_id, user_id)
++  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'A2') as a2,
++       (select id from clients where name = 'C') as c, (select id from clients where name = 'Z') as z,
++       null::bigint as i1, null::bigint as i2, null::bigint as i3, null::text as st, null::text as st2, null::text as st3;
++grant select, update on fx to authenticated, service_role;
++
++-- ---------------------------------------------------------------- connect_invite_create: owners and admins, after MFA, never a demo client
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++select throws_ok($$select connect_invite_create((select a from fx), 'google', '{gmail}')$$, 'CR007', null, 'staff cannot create an invite');
++set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
++select throws_ok($$select connect_invite_create((select a from fx), 'google', '{gmail}')$$, '42501', null,
++  'a member who cannot reach the client cannot create one');
++set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
++select throws_ok($$select connect_invite_create((select z from fx), 'google', '{gmail}')$$, 'EN004', null,
++  'a demo client never connects to an outside account');
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
++select throws_ok($$select connect_invite_create((select a from fx), 'google', '{gmail}')$$, '42501', null, 'an owner without MFA cannot create one');
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select throws_ok($$select connect_invite_create((select a from fx), 'Google!', '{gmail}')$$, '22023', null, 'the provider is a key');
++select throws_ok($$select connect_invite_create((select a from fx), 'google', '{}')$$, '22023', null, 'at least one scope is asked for');
++select throws_ok($$select connect_invite_create((select a from fx), 'google', '{"https://www.googleapis.com/auth/gmail.send"}')$$, '22023', null,
++  'scopes are the app''s own keys, never a provider''s address');
++reset role;
++select is((select count(*) from connect_invites), 0::bigint, 'nothing is stored for a refused invite');
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
++update fx set i1 = connect_invite_create(fx.a, 'google', '{gmail,calendar}');
++select ok((select i1 from fx) is not null, 'an admin creates one');
++reset role;
++select ok(not exists (select 1 from information_schema.columns where table_name = 'connect_invites' and column_name ~ '^token$|^link'),
++  'only the hash is stored');
++select is((select array[provider, scopes::text, (octet_length(token_sha256) = 32)::text, (expires_at = now() + interval '7 days')::text,
++                        (used_at is null and revoked_at is null and account_ref is null)::text, created_by::text]
++           from connect_invites where id = (select i1 from fx)),
++  array['google', '{gmail,calendar}', 'true', 'true', 'true', '55555555-5555-5555-5555-555555555555'],
++  'the invite is for the client and provider, 7 days, open, made by the member, with a hash nobody holds');
++select is((select array[action, object_type, object_id, coalesce(after::text, ''), actor_user_id::text] from audit_log where action = 'connection.invite_created'),
++  array['connection.invite_created', 'connect_invite', (select i1 from fx)::text, '{"provider": "google"}', '55555555-5555-5555-5555-555555555555'],
++  'creating one is audited with ids and the provider only');
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++update fx set i2 = connect_invite_create(fx.a, 'google', '{gmail}');
++select is((select count(*) from connect_invites where used_at is null and revoked_at is null), 1::bigint,
++  'a second invite for the same provider revokes the first');
++select ok((select revoked_at is not null from connect_invites where id = (select i1 from fx)), 'the first invite is the revoked one');
++update fx set i3 = connect_invite_create(fx.a, 'stripe', '{read_write}');
++select is((select count(*) from connect_invites where used_at is null and revoked_at is null), 2::bigint,
++  'an invite for another provider stands beside it');
++select throws_ok($$insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at)
++                   values ((select a from fx), 'google', '{gmail}', sha256('x'::bytea), now() + interval '1 day')$$, '42501', null,
++  'a member cannot write an invite directly');
++select throws_ok($$update connect_invites set token_sha256 = sha256('mine'::bytea)$$, '42501', null, 'a member cannot set an invite''s hash');
++reset role;
++select throws_ok($$insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at)
++                   values ((select a from fx), 'google', '{gmail}', sha256('x'::bytea), now() + interval '1 day')$$, '23505', null,
++  'one open invite per client and provider, held by the database too');
++
++-- ---------------------------------------------------------------- who reads invites: owners and admins of the client only
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select is((select count(*) from connect_invites), 3::bigint, 'the owner reads the client''s invites');
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++select is((select count(*) from connect_invites), 0::bigint, 'assigned staff read no invites');
++set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
++select is((select count(*) from connect_invites), 0::bigint, 'another agency sees no invites');
++reset role;
++
++-- ---------------------------------------------------------------- the service role's steps: never a member's or anon's
++
++select is(
++  (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
++   from unnest(array['public.connect_invite_issue_token(bigint, bigint, bytea)', 'public.connect_invite_resolve(bytea)',
++                     'public.connect_invite_state(bigint)', 'public.connect_invite_finish(text)',
++                     'public.connect_invite_connected(bigint, bigint, text)']) f,
++        unnest(array['anon', 'authenticated']) r),
++  array_fill(false, array[10]), 'issue, resolve, state, finish and connected are never a member''s or anon''s');
++select is(
++  (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
++   from unnest(array['public.connect_invite_issue_token(bigint, bigint, bytea)', 'public.connect_invite_resolve(bytea)',
++                     'public.connect_invite_state(bigint)', 'public.connect_invite_finish(text)',
++                     'public.connect_invite_connected(bigint, bigint, text)']) f),
++  array_fill(true, array[5]), 'the service role runs them');
++select is(
++  (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
++   from unnest(array['public.connect_invite_create(bigint, text, text[])', 'public.connect_invite_revoke(bigint)']) f,
++        unnest(array['anon', 'authenticated']) r),
++  array[false, true, false, true], 'members create and revoke invites; anon never');
++select is((select count(*) from pg_proc where proname like 'connect\_invite\_%'), 7::bigint, 'one body per invite function (no overloads)');
++
++-- ---------------------------------------------------------------- connect_invite_issue_token (service role): the server's token
++
++set local role service_role;
++select throws_ok($$select connect_invite_issue_token((select a from fx), (select i2 from fx), '\x00'::bytea)$$, '22023', null, 'a hash is 32 bytes');
++select throws_ok($$select connect_invite_issue_token((select a2 from fx), (select i2 from fx), sha256('t2'::bytea))$$, '22023', null,
++  'the invite must be the client''s');
++select throws_ok($$select connect_invite_issue_token((select a from fx), (select i1 from fx), sha256('t1'::bytea))$$, '22023', null,
++  'a revoked invite is never issued');
++select lives_ok($$select connect_invite_issue_token((select a from fx), (select i2 from fx), sha256('t2'::bytea))$$, 'an open invite is issued');
++select lives_ok($$select connect_invite_issue_token((select a from fx), (select i3 from fx), sha256('t3'::bytea))$$, 'the Stripe invite too');
++
++-- ---------------------------------------------------------------- connect_invite_resolve (service role): open invites only
++
++select is((select array[id::text, client_id::text, provider, scopes::text, business] from connect_invite_resolve(sha256('t2'::bytea))),
++  array[(select i2 from fx)::text, (select a from fx)::text, 'google', '{gmail}', 'A'], 'an open invite resolves to its client, provider and business');
++select is((select count(*) from connect_invite_resolve(sha256('t1'::bytea))), 0::bigint, 'a hash that was never issued finds nothing');
++select is((select count(*) from connect_invite_resolve(sha256('nope'::bytea))), 0::bigint, 'an unknown hash finds nothing');
++select is((select count(*) from connect_invite_resolve(null)), 0::bigint, 'no hash finds nothing');
++
++-- ---------------------------------------------------------------- connect_invite_state (service role): one live state per invite
++
++update fx set st = connect_invite_state(fx.i2);
++select ok((select st ~ '^[A-Za-z0-9_-]{43}$' from fx), 'the state is 32 random bytes in base64url, no padding');
++reset role;
++select is((select array[(user_id is null)::text, invite_id::text, client_id::text, provider, scopes::text, (expires_at = now() + interval '10 minutes')::text]
++           from private.oauth_states where state_sha256 = sha256(convert_to((select st from fx), 'UTF8'))),
++  array['true', (select i2 from fx)::text, (select a from fx)::text, 'google', '{gmail}', 'true'],
++  'the state is bound to the invite (no member), its client, provider and scopes, for 10 minutes');
++select throws_ok($$insert into private.oauth_states (state_sha256, client_id, provider, scopes, expires_at)
++                   values (sha256('both-null'::bytea), (select a from fx), 'google', '{gmail}', now())$$, '23514', null,
++  'a state belongs to a member or to an invite, never neither');
++set local role service_role;
++update fx set st2 = connect_invite_state(fx.i2);
++reset role;
++select is((select count(*) from private.oauth_states where invite_id = (select i2 from fx)), 1::bigint, 'a new state for the invite replaces the old one');
++set local role service_role;
++select is(connect_invite_state((select i1 from fx)), null, 'a revoked invite gets no state');
++
++-- ---------------------------------------------------------------- a signed-in member cannot use an invite's state
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
++select is((select count(*) from oauth_state_consume((select st2 from fx))), 0::bigint, 'a signed-in user cannot consume an invite state');
++reset role;
++select is((select count(*) from private.oauth_states where invite_id = (select i2 from fx)), 1::bigint, 'and the state is still there');
++
++-- ---------------------------------------------------------------- connect_invite_finish (service role): once, while the invite is open
++
++set local role service_role;
++select is((select count(*) from connect_invite_finish((select st from fx))), 0::bigint, 'a replaced state finishes nothing');
++select is((select array[id::text, client_id::text, provider, scopes::text] from connect_invite_finish((select st2 from fx))),
++  array[(select i2 from fx)::text, (select a from fx)::text, 'google', '{gmail}'], 'an invite state finishes once');
++select is((select count(*) from connect_invite_finish((select st2 from fx))), 0::bigint, 'the same state cannot finish again');
++select ok((select used_at is not null from connect_invites where id = (select i2 from fx)), 'the invite is used');
++select is((select count(*) from connect_invite_resolve(sha256('t2'::bytea))), 0::bigint, 'a used invite no longer resolves');
++select is(connect_invite_state((select i2 from fx)), null, 'a used invite cannot connect again');
++select is((select count(*) from connect_invite_finish('not a state')), 0::bigint, 'a malformed state finishes nothing, without an error');
++
++-- an expired state finishes nothing and leaves the invite open
++update fx set st3 = connect_invite_state(fx.i3);
++reset role;
++update private.oauth_states set expires_at = now() - interval '1 second' where invite_id = (select i3 from fx);
++set local role service_role;
++select is((select count(*) from connect_invite_finish((select st3 from fx))), 0::bigint, 'a state past its 10 minutes finishes nothing');
++select ok((select used_at is null from connect_invites where id = (select i3 from fx)), 'and the invite stays open');
++
++-- ---------------------------------------------------------------- connect_invite_connected (service role): the account, once, audited
++
++select lives_ok($$select connect_invite_connected((select a from fx), (select i2 from fx), 'owner@client.example')$$, 'the connected account is noted');
++select lives_ok($$select connect_invite_connected((select a from fx), (select i2 from fx), 'other@client.example')$$, 'a second note changes nothing');
++reset role;
++select is((select account_ref from connect_invites where id = (select i2 from fx)), 'owner@client.example', 'the first account stays');
++select is((select array[action, object_id, coalesce(after::text, ''), coalesce(actor_user_id::text, 'none')] from audit_log where action = 'connection.connected_by_invite'),
++  array['connection.connected_by_invite', (select i2 from fx)::text, '{"provider": "google"}', 'none'],
++  'the connection through the invite is audited once, with ids and the provider only (no account, no member)');
++set local role service_role;
++select throws_ok($$select connect_invite_connected((select a from fx), (select i3 from fx), 'acct_1')$$, '22023', null, 'an unused invite is not connected');
++
++-- ---------------------------------------------------------------- connect_invite_revoke: owners and admins, audited
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++select throws_ok($$select connect_invite_revoke((select i3 from fx))$$, 'CR007', null, 'staff cannot cancel an invite');
++set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
++select throws_ok($$select connect_invite_revoke((select i3 from fx))$$, '42501', null, 'another agency cannot cancel one');
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select lives_ok($$select connect_invite_revoke((select i3 from fx))$$, 'the owner cancels the invite');
++reset role;
++select is((select count(*) from audit_log where action = 'connection.invite_revoked' and object_id = (select i3::text from fx)), 1::bigint,
++  'cancelling it is audited');
++set local role service_role;
++select is((select count(*) from connect_invite_resolve(sha256('t3'::bytea))), 0::bigint, 'a cancelled invite no longer resolves');
++
++-- a client in Deleted: its invites resolve no more
++reset role;
++update connect_invites set revoked_at = null where id = (select i3 from fx);
++update clients set deleted_at = now(), deleted_from_status = status, status = 'archived' where id = (select a from fx);
++set local role service_role;
++select is((select count(*) from connect_invite_resolve(sha256('t3'::bytea))), 0::bigint, 'an invite of a client in Deleted resolves to nothing');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/rls.test.sql b/supabase/tests/rls.test.sql
+index bba47d78..df55fe9d 100644
+--- a/supabase/tests/rls.test.sql
++++ b/supabase/tests/rls.test.sql
+@@ -140,6 +140,8 @@ insert into calls (client_id, phone_number_id, provider, provider_call_id, direc
+ insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
+ insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
+ insert into review_settings (client_id) select id from clients;
++-- connect invite links (Task 69; written by connect_invite_create and the service role): one per client
++insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at) select id, 'google', '{gmail}', sha256(('inv' || id)::bytea), now() + interval '7 days' from clients;
+ -- lead scoring (Task 71; owners and admins write the rules, the scoring trigger writes the scores): a rule per client, a score and its
+ -- event per contact
+ insert into scoring_rules (client_id, event_kind, points) select id, 'payment.received', 20 from clients;
+@@ -506,7 +508,7 @@ select is(
+                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
+                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
+                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
+-                                 'contact_scores', 'score_events') then 'SELECT'
++                                 'contact_scores', 'score_events', 'connect_invites') then 'SELECT'
+               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
+               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
+               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
+diff --git a/supabase/tests/schema.test.sql b/supabase/tests/schema.test.sql
+index 3424066e..f1550a92 100644
+--- a/supabase/tests/schema.test.sql
++++ b/supabase/tests/schema.test.sql
+@@ -162,7 +162,8 @@ select is(
+                                  'messaging_settings', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'a2p_registrations', 'notifications', 'calls',
+                                  'payment_settings', 'invoices', 'payments', 'review_locations', 'reviews', 'review_settings', 'ai_usage',
+                                  'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners', 'partner_users', 'referrals',
+-                                 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items', 'contact_scores', 'score_events')
++                                 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items', 'contact_scores', 'score_events',
++                                 'connect_invites')
+                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')
+                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+@@ -179,7 +180,7 @@ select is(
+                 then 'authenticated:DELETE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+             end),
+-  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, connections, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores and score_events (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications and payment_settings (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; anon nothing');
++  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, connections, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores, score_events and connect_invites (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications and payment_settings (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; anon nothing');
+ select is(
+   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
+   false, 'private schema is closed to API roles');
+diff --git a/tests/e2e/connect-invites.spec.ts b/tests/e2e/connect-invites.spec.ts
+new file mode 100644
+index 00000000..43550c98
+--- /dev/null
++++ b/tests/e2e/connect-invites.spec.ts
+@@ -0,0 +1,146 @@
++import { mkdirSync } from "node:fs";
++import AxeBuilder from "@axe-core/playwright";
++import { expect, type Locator, type Page, test } from "@playwright/test";
++import { startGoogleMock } from "../integration/mocks/google";
++import { APP_URL, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
++import { type Credentials, hydrated, loginWithMfa } from "./helpers";
++import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
++
++// Connect invite links (engine Task 69): an owner sends an invite link in two clicks ("Send an invite link", Copy); a signed-out browser
++// opens it, sees the business and the provider and one button, and connects Google on Google's own page (the Google mock on
++// GOOGLE_MOCK_PORT, with its Allow button); the owner's card then says it connected through the invite; the link works once.
++const ownerEmail = "e2e-invites-owner@example.com";
++const CLIENT = "E2E Invite Dental";
++const SHOTS_DIR = "docs/screenshots/connect-invites"; // untracked: never staged
++let owner: Credentials;
++let clientId = 0;
++
++async function axe(page: Page) {
++  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
++  expect(violations.map((v) => v.id)).toEqual([]);
++}
++async function shot(page: Page, name: string) {
++  mkdirSync(SHOTS_DIR, { recursive: true });
++  await page.evaluate(() => document.fonts.ready.then(() => undefined));
++  await page.screenshot({ path: `${SHOTS_DIR}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
++// one card, as the owner sees it at this width
++async function cardShot(card: Locator, name: string) {
++  mkdirSync(SHOTS_DIR, { recursive: true });
++  await card.scrollIntoViewIfNeeded();
++  await card.screenshot({ path: `${SHOTS_DIR}/${name}.png`, animations: "disabled" });
++}
++const googleCard = (page: Page) =>
++  page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
++
++test.describe.serial("connect invites", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    const made = await createMember(ownerEmail, { role: "owner" });
++    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
++    clientId = await createPackClient(owner, CLIENT, "hvac");
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  test("an owner creates an invite, a signed-out browser opens it, sees the business name and one button, and the URL holds only the token", async ({ page, browser, context }) => {
++    const google = await startGoogleMock({ port: GOOGLE_MOCK_PORT, clientId: GOOGLE_TEST_CLIENT.id, clientSecret: GOOGLE_TEST_CLIENT.secret });
++    google.consent = "page"; // Google's own page, with its Allow button
++    try {
++      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
++      await page.setViewportSize({ width: 1440, height: 1000 });
++      await loginWithMfa(page, owner);
++      await page.goto(`/clients/${clientId}/settings/connections`);
++      await hydrated(page);
++      const card = googleCard(page);
++      await expect(card).toContainText("Or send the client a link to connect their own Google account. No password is shared.");
++      await cardShot(card, "connections-invite-before-1440");
++      await card.getByRole("button", { name: "Send an invite link", exact: true }).click(); // click 1
++      const field = card.getByLabel("Invite link for the client: works once, for 7 days");
++      await expect(field).toBeFocused();
++      await card.getByRole("button", { name: "Copy", exact: true }).click(); // click 2
++      await expect(card.getByRole("form", { name: /invite link$/ }).getByRole("status")).toHaveText("Link copied.");
++      const link = await field.inputValue();
++      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
++      // the app's own address and the token only: no client id, no name, nothing else
++      expect(link).toMatch(new RegExp(`^${APP_URL}/c/[A-Za-z0-9_-]{43}$`));
++      await axe(page);
++      await cardShot(card, "connections-invite-link-1440");
++      await page.setViewportSize({ width: 390, height: 844 });
++      await cardShot(card, "connections-invite-link-390");
++
++      // the client: another browser, never signed in, on a phone
++      const client = await browser.newContext({ viewport: { width: 375, height: 812 } });
++      const phone = await client.newPage();
++      try {
++        const opened = await phone.goto(link);
++        expect(opened!.status()).toBe(200);
++        expect(opened!.headers()["x-robots-tag"]).toContain("noindex");
++        await expect(phone.getByRole("heading", { level: 1 })).toHaveText(`Connect ${CLIENT}'s Google`);
++        await expect(phone.getByText("This lets Trifecta send email from your Gmail, add events to your Google Calendar and manage your Google Business Profile.")).toBeVisible();
++        await expect(phone.getByRole("main").getByRole("button")).toHaveCount(1); // the dev overlay's own button sits outside main
++        await expect(phone.getByText(ownerEmail)).toHaveCount(0);
++        await expect(phone).toHaveTitle("Connect your account");
++        await axe(phone);
++        await shot(phone, "invite-page-375");
++        await phone.setViewportSize({ width: 390, height: 844 });
++        await shot(phone, "invite-page-390");
++        await phone.setViewportSize({ width: 1440, height: 1000 });
++        await shot(phone, "invite-page-1440");
++        await phone.setViewportSize({ width: 375, height: 812 });
++
++        await phone.getByRole("button", { name: "Continue to Google", exact: true }).click(); // the client's one click
++        await expect(phone).toHaveURL(new RegExp(`^${GOOGLE_MOCK_URL}/o/oauth2/v2/auth\\?`));
++        expect(google.authorizations.at(-1)).toMatchObject({ redirect_uri: `${APP_URL}/c/callback/google`, access_type: "offline", prompt: "consent" });
++        await phone.getByRole("button", { name: "Allow", exact: true }).click(); // Google's own Allow
++        await expect(phone).toHaveURL(`${APP_URL}/c/done?result=connected&provider=google`);
++        await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Google is connected");
++        await expect(phone.getByText("Thank you. You can close this page.")).toBeVisible();
++        await axe(phone);
++        await shot(phone, "invite-connected-375");
++
++        // the link works once
++        const again = await phone.goto(link);
++        expect(again!.status()).toBe(404);
++        await expect(phone.getByRole("heading", { level: 1 })).toHaveText("This link is no longer active");
++        await expect(phone.getByText("Ask for a new one.")).toBeVisible();
++        await axe(phone);
++        await shot(phone, "invite-gone-375");
++      } finally {
++        await client.close();
++      }
++
++      // the owner's card says it connected through the invite
++      await page.setViewportSize({ width: 1440, height: 1000 });
++      await page.reload();
++      await hydrated(page);
++      await expect(card).toContainText("Connected");
++      await expect(card).toContainText(new RegExp(`Connected through the invite on [A-Z][a-z]{2} \\d{1,2} \\(${google.accountEmail.replace(".", "\\.")}\\)\\.`));
++      await expect(card.getByRole("button", { name: "Send an invite link", exact: true })).toBeVisible();
++      await cardShot(card, "connections-invite-used-1440");
++    } finally {
++      await google.close();
++    }
++  });
++
++  test("an open invite says so on the card and can be cancelled, and the cancelled link is dead", async ({ page }) => {
++    await page.setViewportSize({ width: 390, height: 844 });
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/settings/connections`);
++    await hydrated(page);
++    const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stripe", exact: true }) });
++    await card.getByRole("button", { name: "Send an invite link", exact: true }).click();
++    const link = await card.getByLabel("Invite link for the client: works once, for 7 days").inputValue();
++    await page.reload();
++    await hydrated(page);
++    await expect(card).toContainText(/Invite sent on [A-Z][a-z]{2} \d{1,2}, not used yet\. It works until [A-Z][a-z]{2} \d{1,2}\./);
++    await cardShot(card, "connections-invite-open-390");
++    await card.getByRole("button", { name: "Cancel the invite", exact: true }).click();
++    await expect(card.getByRole("form", { name: /invite link$/ }).getByRole("status")).toHaveText("The invite is cancelled. Its link no longer works.");
++    await expect(card.getByRole("button", { name: "Send an invite link", exact: true })).toBeVisible();
++    await axe(page);
++    expect((await page.request.get(link)).status()).toBe(404);
++  });
++});
+diff --git a/tests/integration/connect-invites.test.ts b/tests/integration/connect-invites.test.ts
+new file mode 100644
+index 00000000..d39d8c0f
+--- /dev/null
++++ b/tests/integration/connect-invites.test.ts
+@@ -0,0 +1,261 @@
++// Connect invite links (engine Task 69), end to end against the local Supabase and the Google and Stripe mocks (nothing reaches Google or
++// Stripe): an owner makes an invite (createConnectInvite: the member's own session makes it, the server issues the token), the client's
++// browser posts the link's one button (POST /c/<token>/start: a fresh state bound to the invite, then the provider's page), and the
++// provider sends the browser back to GET /c/callback/<provider> (the state taken once, the invite used, the connection stored for the
++// invite's client by the same code as the owner's own connect). No session anywhere on the client's side.
++import { randomBytes, randomUUID } from "node:crypto";
++import { NextRequest } from "next/server";
++import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
++
++const session = vi.hoisted(() => ({ client: null as unknown }));
++vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
++
++import { GET as callbackGet } from "@/app/(public)/c/callback/[provider]/route";
++import { POST as startPost } from "@/app/(public)/c/[token]/start/route";
++import { CODE_MESSAGES } from "@/lib/actions/common";
++import { createConnectInvite, revokeConnectInvite } from "@/lib/actions/connections";
++import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
++import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
++import { type GoogleMock, startGoogleMock } from "./mocks/google";
++import { startStripeMock, type StripeMock } from "./mocks/stripe";
++
++const admin = localAdmin();
++const APP = "http://app.example.test";
++const GOOGLE_ID = "integration-invite-google";
++const GOOGLE_SECRET = "integration-invite-google-secret";
++const CONNECT_CLIENT = "ca_integration_invite_client";
++let fx: Fixture;
++let owner: Member;
++let staff: Member;
++let google: GoogleMock;
++let stripe: StripeMock;
++let logged: unknown[][] = [];
++const tokens: string[] = [];
++
++async function client(name: string, packKey: string | null = null): Promise<number> {
++  const id = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, pack_key: packKey }).select("id").single(), "make a client").id;
++  ok(await admin.from("client_assignments").insert({ agency_id: fx.agencyId, client_id: id, user_id: staff.id }).select("client_id"), "assign the staff member");
++  return id;
++}
++
++// "Send an invite link" as the member: the link, shown once.
++async function invite(member: Member, clientId: number, provider: "google" | "stripe") {
++  session.client = member.client;
++  return createConnectInvite({ client_id: clientId, provider });
++}
++async function inviteLink(clientId: number, provider: "google" | "stripe" = "google"): Promise<string> {
++  const made = await invite(owner, clientId, provider);
++  if (!made.ok) throw new Error(`the invite was refused: ${made.error}`);
++  const token = new URL(made.data.link).pathname.split("/")[2]!;
++  tokens.push(token);
++  return token;
++}
++// The link page's one button, from a browser with no session.
++async function start(token: string) {
++  session.client = null;
++  return startPost(new NextRequest(`${APP}/c/${token}/start`, { method: "POST" }), { params: Promise.resolve({ token }) });
++}
++async function back(provider: string, query: string) {
++  session.client = null;
++  return callbackGet(new NextRequest(`${APP}/c/callback/${provider}?${query}`), { params: Promise.resolve({ provider }) });
++}
++const whereTo = (response: Response) => {
++  expect(response.status).toBe(303);
++  const to = new URL(response.headers.get("location")!);
++  return to.origin === new URL(APP).origin ? to.pathname + to.search : to.href;
++};
++function privateHeaders(response: Response) {
++  expect(response.headers.get("cache-control")).toBe("no-store");
++  expect(response.headers.get("x-robots-tag")).toBe("noindex");
++}
++// Google's page: the person clicks Allow (or Cancel), and Google redirects the browser back.
++async function onGooglesPage(authUrl: string): Promise<string> {
++  expect(authUrl.startsWith(`${google.url}/o/oauth2/v2/auth?`)).toBe(true);
++  const page = await fetch(authUrl, { redirect: "manual" });
++  expect(page.status).toBe(302);
++  return new URL(page.headers.get("location")!).search.slice(1);
++}
++const inviteRow = async (clientId: number, provider = "google") =>
++  ok(await admin.from("connect_invites").select("id, used_at, revoked_at, account_ref, expires_at").eq("client_id", clientId).eq("provider", provider).order("id"), "read the invites");
++const connectionOf = async (clientId: number, provider = "google") =>
++  (await admin.from("connections").select("status, account_ref, scopes, connected_by, vault_secret_name").eq("client_id", clientId).eq("provider", provider).maybeSingle()).data;
++const inviteStates = (clientId: number) =>
++  (superuserQuery(`select count(*)::int as n from private.oauth_states where client_id = ${Number(clientId)} and invite_id is not null`)[0] as { n: number }).n;
++const GONE = "This link is no longer active. Ask for a new one.";
++async function expectGone(response: Response) {
++  expect(response.status).toBe(404);
++  privateHeaders(response);
++  expect(await response.text()).toBe(GONE);
++}
++
++beforeAll(async () => {
++  vi.stubEnv("APP_URL", APP);
++  vi.stubEnv("GOOGLE_CLIENT_ID", GOOGLE_ID);
++  vi.stubEnv("GOOGLE_CLIENT_SECRET", GOOGLE_SECRET);
++  vi.stubEnv("STRIPE_CONNECT_CLIENT_ID", CONNECT_CLIENT);
++  google = await startGoogleMock({ clientId: GOOGLE_ID, clientSecret: GOOGLE_SECRET });
++  vi.stubEnv("GOOGLE_BASE_URL", google.url);
++  stripe = await startStripeMock();
++  fx = await Fixture.create(admin);
++  owner = await fx.owner();
++  staff = await fx.member("staff");
++});
++beforeEach(() => {
++  google.consent = "allow";
++  google.grant = null;
++  logged = [];
++  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
++});
++afterEach(async () => {
++  vi.restoreAllMocks();
++  // logs carry codes and ids only: never a link token, a code, a refresh token or the client secret
++  const text = JSON.stringify(logged);
++  for (const secret of [...tokens, ...google.refreshTokens, GOOGLE_SECRET]) expect(text).not.toContain(secret);
++  expect(text).not.toMatch(/4\/[A-Za-z0-9_-]{20,}|ac_[0-9a-f]{16}/);
++  await fx.resetClients();
++});
++afterAll(async () => {
++  await fx?.cleanup();
++  await google?.close();
++  await stripe?.close();
++  vi.unstubAllEnvs();
++});
++
++test("the invite flow stores the refresh token for the invite's client and marks the connection connected", async () => {
++  const c = await client("Invite dental");
++  const made = await invite(owner, c, "google");
++  if (!made.ok) throw new Error(made.error);
++  // the link is the app's own address and the token only (32 random bytes); the database keeps only its hash
++  expect(made.data.link).toMatch(new RegExp(`^${APP}/c/[A-Za-z0-9_-]{43}$`));
++  const token = new URL(made.data.link).pathname.split("/")[2]!;
++  tokens.push(token);
++  expect(JSON.stringify(await inviteRow(c))).not.toContain(token);
++
++  const started = await start(token);
++  privateHeaders(started);
++  const authUrl = whereTo(started);
++  const asked = Object.fromEntries(new URL(authUrl).searchParams);
++  expect(asked).toMatchObject({
++    client_id: GOOGLE_ID,
++    redirect_uri: `${APP}/c/callback/google`,
++    response_type: "code",
++    scope: `${GOOGLE_SCOPES.gmail} ${GOOGLE_SCOPES.calendar} ${GOOGLE_SCOPES.gbp} openid email`,
++    access_type: "offline",
++    prompt: "consent",
++  });
++  expect(asked.state).toMatch(/^[A-Za-z0-9_-]{43}$/);
++  expect(inviteStates(c)).toBe(1);
++
++  const done = await back("google", await onGooglesPage(authUrl));
++  privateHeaders(done);
++  expect(whereTo(done)).toBe("/c/done?result=connected&provider=google");
++  expect(await connectionOf(c)).toEqual({
++    status: "connected",
++    account_ref: google.accountEmail,
++    scopes: [GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar, GOOGLE_SCOPES.gbp],
++    connected_by: null, // no member connected it: the client did, through the invite
++    vault_secret_name: `conn_google_${c}`,
++  });
++  const { data: secret } = await admin.rpc("connection_secret_read", { p_client_id: c, p_name: `conn_google_${c}` });
++  expect(secret).toBe(google.refreshTokens.at(-1));
++  const [row] = await inviteRow(c);
++  expect(row!.used_at).not.toBeNull();
++  expect(row!.account_ref).toBe(google.accountEmail);
++  expect(inviteStates(c)).toBe(0);
++  const audit = ok(await admin.from("audit_log").select("action, after").eq("client_id", c).like("action", "connection.%").order("id"), "read the audit");
++  expect(audit).toEqual([
++    { action: "connection.invite_created", after: { provider: "google" } },
++    { action: "connection.connected_by_invite", after: { provider: "google" } },
++  ]);
++
++  // the link works once: its page's button now answers 404, and a reload of the callback stores nothing more
++  await expectGone(await start(token));
++  await expectGone(await back("google", `code=again&state=${asked.state}`));
++  expect(google.tokenRequests.filter((r) => r.grant_type === "authorization_code")).toHaveLength(1);
++});
++
++test("an expired, used or revoked invite answers 404 and stores nothing", async () => {
++  const c = await client("Invite gone");
++  // revoked: "Cancel the invite"
++  const revoked = await inviteLink(c);
++  const [first] = await inviteRow(c);
++  session.client = owner.client;
++  expect(await revokeConnectInvite({ id: first!.id })).toEqual({ ok: true, data: { id: first!.id } });
++  await expectGone(await start(revoked));
++  // replaced: a second invite cancels the first link
++  const older = await inviteLink(c);
++  const newer = await inviteLink(c);
++  await expectGone(await start(older));
++  // expired: past its 7 days
++  superuserExec(`update public.connect_invites set expires_at = now() - interval '1 second' where client_id = ${c}`);
++  await expectGone(await start(newer));
++  // never made, or not a token at all
++  await expectGone(await start(randomBytes(32).toString("base64url")));
++  await expectGone(await start("not-a-token"));
++  expect(inviteStates(c)).toBe(0);
++  expect(await connectionOf(c)).toBeNull();
++});
++
++test("the callback refuses a state made for another invite, a member's state, or another provider's state", async () => {
++  const c = await client("Invite states");
++  const token = await inviteLink(c);
++  const authUrl = whereTo(await start(token));
++  const query = await onGooglesPage(authUrl);
++  // a state that no invite made
++  await expectGone(await back("google", `code=x&state=${randomBytes(32).toString("base64url")}`));
++  // the state of a member's own Connect Google (Task 20): never usable without that member's session
++  session.client = owner.client;
++  const { data: memberState } = await owner.client.rpc("oauth_state_create", { p_client_id: c, p_provider: "google", p_scopes: ["gmail"] });
++  await expectGone(await back("google", `code=x&state=${memberState}`));
++  expect(fx.oauthStates(owner.id)).toBe(1); // the member's state is left as it was
++  // the Google invite's state brought to Stripe's callback: nothing is stored
++  await expectGone(await back("stripe", query));
++  expect(await connectionOf(c)).toBeNull();
++  expect(await connectionOf(c, "stripe")).toBeNull();
++  // an unknown provider
++  await expectGone(await back("twilio", query));
++});
++
++test("a Cancel on Google's page connects nothing and leaves the invite open for another try", async () => {
++  const c = await client("Invite cancel");
++  const token = await inviteLink(c);
++  google.consent = "deny";
++  const cancelled = await back("google", await onGooglesPage(whereTo(await start(token))));
++  expect(whereTo(cancelled)).toBe("/c/done?result=cancelled&provider=google");
++  expect(await connectionOf(c)).toBeNull();
++  expect((await inviteRow(c))[0]!.used_at).toBeNull();
++  google.consent = "allow";
++  expect(whereTo(await back("google", await onGooglesPage(whereTo(await start(token)))))).toBe("/c/done?result=connected&provider=google");
++});
++
++test("a Stripe invite keeps only the account id, and is refused for a funding or credit-repair client", async () => {
++  const c = await client("Invite shop");
++  const token = await inviteLink(c, "stripe");
++  const authUrl = whereTo(await start(token));
++  expect(authUrl.startsWith("https://connect.stripe.com/oauth/authorize?")).toBe(true);
++  const asked = Object.fromEntries(new URL(authUrl).searchParams);
++  expect(asked).toMatchObject({ response_type: "code", client_id: CONNECT_CLIENT, scope: "read_write", redirect_uri: `${APP}/c/callback/stripe` });
++  const code = `ac_${randomBytes(8).toString("hex")}`;
++  const account = `acct_${randomBytes(8).toString("hex")}`;
++  stripe.codes.set(code, account);
++  expect(whereTo(await back("stripe", `code=${code}&scope=read_write&state=${asked.state}`))).toBe("/c/done?result=connected&provider=stripe");
++  expect(await connectionOf(c, "stripe")).toEqual({ status: "connected", account_ref: account, scopes: ["read_write"], connected_by: null, vault_secret_name: null });
++  expect((await inviteRow(c, "stripe"))[0]!.account_ref).toBe(account);
++
++  for (const pack of ["funding", "credit-repair"]) {
++    const refused = await invite(owner, await client(`Invite ${pack}`, pack), "stripe");
++    expect(refused).toEqual({ ok: false, error: CODE_MESSAGES.PY001 });
++  }
++});
++
++test("only owners and admins make or cancel an invite, and only for a provider that takes one", async () => {
++  const c = await client("Invite staff");
++  expect(await invite(staff, c, "google")).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
++  session.client = staff.client;
++  expect((await createConnectInvite({ client_id: c, provider: "calendly" as "google" })).ok).toBe(false);
++  await inviteLink(c);
++  const [row] = await inviteRow(c);
++  session.client = staff.client;
++  expect(await revokeConnectInvite({ id: row!.id })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
++  expect((await inviteRow(c))[0]!.revoked_at).toBeNull();
++});
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index bd3636de..cec55bc5 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -74,6 +74,10 @@ const ALLOWED = [
+   "src/lib/partners/**",
+   "src/lib/actions/partners.ts",
+   "src/app/(app)/clients/*/funding/partners/page.tsx", // [clientId] reads as a glob class, so *: whether an email sender is connected
++  // Task 69: the connect invite link has no user, like /s/; its page, start and callback call the connect_invite_* steps (service role
++  // only), which take a token's hash or an invite's state and decide everything; the connection is then written for that client only,
++  // through scopedDb, by the same code as the owner's own connect
++  "src/app/(public)/c/**",
+ ];
+ const ADMIN_MODULE = "src/lib/supabase/admin.ts";
+ 
+@@ -149,6 +153,17 @@ test("GoHighLevel texting (Task 70) has no route of its own and its connector co
+   for (const file of globSync("src/lib/connectors/ghl-sms/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+ });
+ 
++test("connect invites (Task 69): the /c/ page and routes are on the allow-list, and the invite and connector code never reach the service role", () => {
++  for (const route of ["src/app/(public)/c/[token]/page.tsx", "src/app/(public)/c/[token]/start/route.ts", "src/app/(public)/c/callback/[provider]/route.ts"]) {
++    expect(existsSync(route), route).toBe(true);
++    expect(ALLOWED.some((g) => matchesGlob(route, g)), route).toBe(true);
++  }
++  expect(ALLOWED.some((g) => matchesGlob("src/app/(public)/cx/page.tsx", g))).toBe(false);
++  for (const file of ["src/lib/connectors/invites.ts", "src/lib/connectors/google/oauth.ts", "src/lib/connectors/stripe/connect.ts"]) {
++    expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
++  }
++});
++
+ test("the admin module stays server-only", () => {
+   expect(readFileSync(ADMIN_MODULE, "utf8")).toMatch(/^import "server-only";$/m);
+ });
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index 6fc6b41b..86a9fc82 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -100,6 +100,10 @@ const NOT_REASONS: Record<string, string> = {
+   // Task 48 fix round 1 (I2): the daily check's connection codes; the Calendly card words them (CALENDLY_INVALID_WORDS) and no step waits on Calendly
+   CALENDLY_WEBHOOK_DISABLED: "connections.last_error_code from calendlyWebhookPoll; never a run's reason",
+   CALENDLY_TOKEN_REVOKED: "as above",
++  // Task 69: the invite callback's log codes (src/lib/connectors/invites.ts); the client sees "could not be connected", never a run's reason
++  GOOGLE_SCOPES_REFUSED: "the invite callback's log code",
++  GOOGLE_NOT_SAVED: "as above",
++  STRIPE_NOT_ALLOWED: "as above",
+   // Task 47: Google Ads' column ids in the preset's sample lead (user_column_data); never a run's reason
+   FULL_NAME: "a Google Ads column id",
+   EMAIL: "as above",
+diff --git a/tests/unit/next-config.test.ts b/tests/unit/next-config.test.ts
+index 67d5efa9..8e72921d 100644
+--- a/tests/unit/next-config.test.ts
++++ b/tests/unit/next-config.test.ts
+@@ -21,7 +21,7 @@ const SIGNING_DOCUMENT = [
+   { key: "X-Content-Type-Options", value: "nosniff" },
+ ];
+ 
+-test("the /p/, /d/, /s/, /i/ and /partners/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
++test("the /p/, /d/, /s/, /i/, /partners/ and /c/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
+   expect(await nextConfig.headers!()).toEqual([
+     { source: "/p/:token", headers: PRIVATE },
+     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
+@@ -31,6 +31,7 @@ test("the /p/, /d/, /s/, /i/ and /partners/ routes send the privacy and no-frami
+     { source: "/i/:token", headers: PRIVATE }, // the customer's invoice (Task 34a)
+     // the partner portal (Task 94a): same-origin, so its form posts keep their Origin header (no-referrer sends "Origin: null")
+     { source: "/partners/:path*", headers: [...PRIVATE.filter((h) => h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }] },
++    { source: "/c/:path*", headers: PRIVATE }, // the connect invite link, its start, callbacks and result (Task 69)
+   ]);
+   expect(nextConfig.poweredByHeader).toBe(false);
+   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token
+diff --git a/tests/unit/proxy-matcher.test.ts b/tests/unit/proxy-matcher.test.ts
+index e7671a7d..af1f0723 100644
+--- a/tests/unit/proxy-matcher.test.ts
++++ b/tests/unit/proxy-matcher.test.ts
+@@ -28,6 +28,8 @@ test.each([
+   "/docs",
+   "/d-x",
+   "/sx",
++  "/cx", // only /c/ itself skips the proxy (Task 69)
++  "/c-x",
+   "/ix",
+   "/invoices",
+   "/payx", // only /pay/ itself skips the proxy (Task 41)
+@@ -80,6 +82,10 @@ test.each([
+   "/api/hooks/twilio/status",
+   "/u/tok", // unsubscribe and review links: the signed token is the only check
+   "/r/tok",
++  "/c/tok", // a connect invite link, its start and the providers' callbacks: the token or the invite's state is the only check (Task 69)
++  "/c/tok/start",
++  "/c/callback/google",
++  "/c/callback/stripe",
+ ])("%s skips the proxy", (path) => {
+   expect(gated(path)).toBe(false);
+ });

@@ -302,3 +302,90 @@ Timing differs everywhere (one lookup vs. a Vault read and an HMAC), but only wh
 | M25 | Authorize.net failure without its notification id | killed |
 | D1 | DB: `health_problems_keep_manual` disabled | killed (7 pgTAP tests); re-enabled |
 | D2 | DB: table-wide `select` on `connections` granted back | killed (4 pgTAP tests); grants restored and checked |
+
+---
+
+## Re-review 2 (fix round 3: `eee65a8a..0ba813a6`, commit `0ba813a6`)
+
+**Verdict: Open findings.** R1-I1 and R1-m1 to R1-m4 are all fixed and tested. This round adds one new Minor finding (R2-m1), which is not reachable today. The checkout is as I found it: every mutation was reverted with `git checkout`, and one database probe ran inside a block that raised an exception, so it was rolled back (checked afterwards). Leftovers at the end: 0 `public.test_*` functions, 0 open problems, 0 orphan `conn_` secrets.
+
+### Scope items
+
+| Item | Status | Evidence |
+|---|---|---|
+| R1-I1: Twilio voice timing | **Fixed** | See the first note below the table. |
+| R1-m1: Twilio status timing | **Fixed** | `messages` lookup embeds the account (`status/route.ts:203-211`). Unknown message, Deleted, no AccountSid, no account and mismatch all answer `ok()` after it. Request-count test 1 against 1; with the order put back (N2) the test fails. |
+| R1-m2: Calendly Connect/Disconnect race | **Fixed** (new latent issue R2-m1) | See the second note below the table. |
+| R1-m3: polling helper and cleanup | **Fixed** | See the third note below the table. |
+| R1-m4: Stripe words by kind | **Fixed** | See the fourth note below the table. |
+
+- **R1-I1 (Twilio voice timing):**
+  - **The code.** `phone_numbers` and `calls` now embed `clients(name, deleted_at, messaging_settings(twilio_account_sid))` (`voice/[step]/route.ts:308-323`). Unknown, calls-off (`:326`), Deleted, no-account and mismatched requests are all answered at `:332`, after that one request. The token's name is read only after a match.
+  - **The test.** It counts PostgREST requests through a `fetch` spy: 1 against 1 for `in`, `status`, `after` and `recording`. With the old order put back (mutation N1) it fails.
+  - **The timing, re-measured locally** with my probe (80 interleaved unsigned `in` requests): median 2.33 ms against 2.32 ms, minimum 2.06 against 2.07. Before this round it was 5.56 against 2.49. The gap is gone.
+  - **Calls-off and Deleted** are not in the count test. The code answers them at `:326`/`:332`, after the same single query.
+- **R1-m2 (Calendly Connect/Disconnect race):**
+  - **One lease for both.** `calendlyLease` is shared by Connect and Disconnect.
+  - **Disconnect.** It is refused with the busy words while a connect or the daily check holds the lease. Its `finally` releases only its own lease. Test passes; with the lease removed (N4) it fails.
+  - **Connect after the Calendly call.** `connected` now has `.select("id")`. When no row comes back, the connect:
+    - drops the stored token through `connection_secret_drop`;
+    - removes the new webhook;
+    - answers "Calendly was disconnected while it was being connected. Press Connect again."
+
+    The race test uses a trigger on the `hook_key` update, as I asked. Without the cleanup branch (N3) it fails, and so it does without the drop (N5).
+  - **Interleavings checked:** a Disconnect before the store, between the store and `connected` (its delete trigger removes the secret first), and after `connected`. None leaves a secret.
+- **R1-m3 (polling helper and cleanup):**
+  - `webhookFailures` and `webhookFailureProblems` now poll against a `Date.now()+5000` deadline (`db.ts:1610`, `:1649`).
+  - Every Task 92 test trigger is registered with `trackTestTrigger`, and its file runs `dropTestTriggers()` in `afterEach`, which runs after a timeout too. I counted per file: `create trigger` equals `trackTestTrigger` in all 9 Task 92 files.
+- **R1-m4 (Stripe words by kind):**
+  - **The migration.** `20261016033709` drops the four-argument `webhook_failure_record` and re-creates it from its newest body. Only the `p_kind` argument and the words change, and the grants are restated. It adds the new `connection_secret_drop` and re-creates no other existing function. No SQL caller of the old signature exists.
+  - **The mapping.** `stripeNoticeKind` maps checkout, payment intent, invoice paid/payment and refund events to payment; `customer.subscription.*` to subscription; `charge.dispute.*` to dispute; deauthorization to deauthorize; anything else to other.
+  - **Tests:**
+    - Unit test: always "payment" (N6) fails it.
+    - pgTAP: 35/35 with the words of each kind.
+    - Integration "Stripe disconnect notice": dropping the kind on the connect route (N7) fails it.
+
+### Open finding
+
+**Minor**
+
+- **R2-m1. `supabase/migrations/20261016033709_webhook_alert_kinds.sql:781-790`: `connection_secret_drop` also accepts `conn_hook_<id>` names, so it can delete a live "Webhooks in" endpoint's secret.**
+  - **Why:**
+    - It uses `private.connection_secret_name_check`. That check accepts `conn_hook_<id>` for any endpoint of the client.
+    - It deletes when "no connection names it", but endpoint secrets are named by `webhook_endpoints`, never by `connections`.
+  - **Evidence:** a probe (as superuser, inside a DO block that raises at the end, so it rolled back) ran `connection_secret_drop(<client>, 'conn_hook_938')` on a demo endpoint. It returned `true` and left 0 secrets of that name. After the rollback the secret was still there.
+  - **Why it is not reachable today:** the function is for the service role only, and its one caller passes `calendlySecretName(client)`.
+  - **Why it still matters:** a later caller that passes another name would silently break a client's lead form, and the endpoint would then answer 404 (the "secret gone" one-answer path).
+  - **Fix:** in `connection_secret_drop`, refuse `^conn_hook_` names with 22023, or narrow it to `'^conn_calendly_' || p_client_id || '$'`. Add one pgTAP line: `conn_hook_<id>` of the client's own endpoint is refused and the secret stays.
+
+**Observation (outside Task 92, for 92-12).** `tests/integration/connectors-gbp.test.ts` and `tests/integration/invoices-run.test.ts` each create a `public.test_*` trigger that is not registered with `trackTestTrigger`. A timeout there can still leave one behind and fail `rls.test.sql` #75.
+
+### No new oracle
+
+- Voice and status now answer every non-live target after one identical lookup, and the measured gap is gone.
+- Inbound was already a single query.
+- The Calendly Disconnect busy answer is shown only to signed-in owners and admins, so it is not an outside oracle.
+- I found no other route change.
+
+### Tests run (lane-2 stack)
+
+- Unit `tests/unit/monitoring/webhooks.test.ts`: 4/4.
+- pgTAP:
+  - `webhook_failure_alerts`, `connection_secret_drop`, `connections_hook_key`, `rls`, `schema`, `send_gate`: 284/284.
+- Integration (NODE_OPTIONS=--max-old-space-size=4096):
+  - `connectors-calendly`, `connectors-twilio-voice`, `connectors-twilio`, `connectors-twilio-inbound`, `connectors-stripe-connect`: 117/117.
+  - `connectors-stripe-platform`, `payments-authorizenet`, `connectors-resend`, `hooks`, `release-safety`, `payments-subscriptions`: 90/90.
+- e2e `tests/e2e/connections.spec.ts`: 13/13 (Calendly connect and Disconnect through the UI), then `npm run demo:reset`.
+- Timing probe: a temporary test appended to `connectors-twilio-voice.test.ts`, run once, then reverted.
+
+### Mutation spot-check
+
+| # | Mutation | Result |
+|---|---|---|
+| N1 | voice: an extra query before the mismatch answer (old order) | killed (request-count test) |
+| N2 | status: the same | killed |
+| N3 | Calendly connect: no clean-up when `connected` returns no row | killed |
+| N4 | Calendly Disconnect takes no lease | killed |
+| N5 | Calendly connect: no `connection_secret_drop` | killed |
+| N6 | `stripeNoticeKind` fallback returns "payment" | killed (unit) |
+| N7 | Stripe connect route drops the kind | killed (integration "Stripe disconnect notice") |

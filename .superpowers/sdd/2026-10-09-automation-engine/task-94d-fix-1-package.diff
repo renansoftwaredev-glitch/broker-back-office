@@ -1,0 +1,1368 @@
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+index 0e61cc1e..d94f1d76 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+@@ -1,14 +1,14 @@
+ import { notFound } from "next/navigation";
+ import { Collapsible } from "@/components/collapsible";
+ import { Details, Section } from "@/components/contact-sections";
+-import { ClearRuleButton, RuleForm } from "@/components/funding/commission-forms";
++import { AdjustForm, ClearRuleButton, RuleForm } from "@/components/funding/commission-forms";
+ import { CommissionForm, PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
+ import { PartnerStatus } from "@/components/funding/partner-list";
+ import { AppLink } from "@/components/app-link";
+ import { CopyLink } from "@/components/partners/copy-link";
+ import { LineWord } from "@/components/partners/line-word";
+ import { formatMoney } from "@/lib/money";
+-import { onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
++import { lineName, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+ import { localDate } from "@/lib/time";
+ import { appUrl } from "@/lib/app-url";
+ import { partnerPath } from "@/lib/partners/auth";
+@@ -291,18 +291,20 @@ function documentLine(
+ }
+ 
+ // The partner's commission (Task 94d; mockup mock-staff-partner-commission), for money holders: its rate (its own or the program's), what a
+-// payout still needs, what it is owed and was paid this year, and its newest lines.
++// payout still needs, what it is owed (every open line: fix round 1, m1) and was paid this year (voided payouts left out, I1), its newest
++// lines with their staff-only reasons, and an adjustment form.
+ async function loadCommission(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, partnerId: number, year: string) {
+-  const [rules, lines, paid, onFile] = await Promise.all([
++  const [rules, lines, open, paid, onFile] = await Promise.all([
+     supabase.from("commission_rules").select("partner_id, kind, rate_bp, flat_cents").eq("client_id", clientId).or(`partner_id.is.null,partner_id.eq.${partnerId}`),
+     supabase
+       .from("commission_lines")
+-      .select("id, created_at, kind, amount_cents, status, opportunity_id, referrals(business_name)")
++      .select("id, created_at, kind, amount_cents, status, note, void_reason, opportunity_id, referrals(business_name)")
+       .eq("client_id", clientId)
+       .eq("partner_id", partnerId)
+       .order("created_at", { ascending: false })
+       .limit(50),
+-    supabase.from("payouts").select("total_cents").eq("client_id", clientId).eq("partner_id", partnerId).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
++    supabase.from("commission_lines").select("amount_cents").eq("client_id", clientId).eq("partner_id", partnerId).in("status", ["pending", "approved"]).limit(10000),
++    supabase.from("payouts").select("total_cents").eq("client_id", clientId).eq("partner_id", partnerId).is("voided_at", null).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
+     supabase.rpc("partner_documents_on_file", { p_client_id: clientId }),
+   ]);
+   const ruleList = rows(rules, "load the rates");
+@@ -310,6 +312,7 @@ async function loadCommission(supabase: Awaited<ReturnType<typeof createServerSu
+     own: ruleList.find((r) => r.partner_id === partnerId) ?? null,
+     program: ruleList.find((r) => r.partner_id === null) ?? null,
+     lines: rows(lines, "load the partner's commission"),
++    owed: rows(open, "load the partner's open lines").reduce((s, l) => s + l.amount_cents, 0),
+     paidYear: rows(paid, "load the partner's payouts").reduce((s, p) => s + p.total_cents, 0),
+     year,
+     onFile: rows(onFile, "load the partner's documents").find((f) => f.partner_id === partnerId) as OnFile | undefined,
+@@ -320,17 +323,16 @@ function CommissionSection({
+   clientId,
+   partner,
+   earns,
+-
+   timeZone,
+   own,
+   program,
+   lines,
++  owed,
+   paidYear,
+   year,
+   onFile,
+ }: Awaited<ReturnType<typeof loadCommission>> & { clientId: number; partner: { id: number; name: string }; earns: boolean; timeZone: string }) {
+   const docs = onFileWords(onFile, earns);
+-  const owed = lines.filter((l) => l.status === "pending" || l.status === "approved").reduce((s, l) => s + l.amount_cents, 0);
+   return (
+     <Section id="commission" title="Commission">
+       {!earns ? (
+@@ -351,6 +353,9 @@ function CommissionSection({
+               <RuleForm clientId={clientId} partnerId={partner.id} rule={own} />
+             </Collapsible>
+             {own && <ClearRuleButton clientId={clientId} partnerId={partner.id} />}
++            <Collapsible title="Add an adjustment" flat>
++              <AdjustForm clientId={clientId} partnerId={partner.id} />
++            </Collapsible>
+           </div>
+         </>
+       )}
+@@ -361,12 +366,14 @@ function CommissionSection({
+               <div className="flex min-w-0 flex-col gap-0.5">
+                 {l.opportunity_id ? (
+                   <AppLink href={`/clients/${clientId}/opportunities/${l.opportunity_id}`} className="font-medium">
+-                    {l.referrals?.business_name ?? "A referral"}
++                    {lineName({ kind: l.kind, business: l.referrals?.business_name ?? null })}
+                   </AppLink>
+                 ) : (
+-                  <span className="font-medium">{l.referrals?.business_name ?? "A referral"}</span>
++                  <span className="font-medium">{lineName({ kind: l.kind, business: l.referrals?.business_name ?? null })}</span>
+                 )}
+                 <span className="meta tabular-nums">{added(l.created_at, timeZone)}</span>
++                {l.note && <span className="meta">{`Why: ${l.note}`}</span>}
++                {l.status === "void" && l.void_reason && <span className="meta">{`Cancelled: ${l.void_reason}`}</span>}
+               </div>
+               <div className="flex items-center gap-3">
+                 <LineWord line={l} who="staff" />
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
+index 7ec5fe07..10e63a36 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
+@@ -2,7 +2,7 @@ import { CircleCheck, Download, TriangleAlert } from "lucide-react";
+ import Link from "next/link";
+ import { notFound } from "next/navigation";
+ import { AppLink } from "@/components/app-link";
+-import { LineButtons, PayoutForm, RuleForm } from "@/components/funding/commission-forms";
++import { CatchUpButton, LineButtons, PayoutForm, RuleForm, VoidPayoutButton } from "@/components/funding/commission-forms";
+ import { LineWord } from "@/components/partners/line-word";
+ import { PageHeader } from "@/components/page-header";
+ import { buttonVariants } from "@/components/ui/button";
+@@ -10,7 +10,7 @@ import { control } from "@/components/text-field";
+ import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+ import { plural } from "@/lib/format";
+ import { formatMoney } from "@/lib/money";
+-import { methodWord, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
++import { lineName, methodWord, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { localDate } from "@/lib/time";
+ 
+@@ -39,19 +39,30 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+   const supabase = await createServerSupabase();
+   const today = localDate(new Date(), client.timezone);
+   const year = today.slice(0, 4);
+-  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows] = await Promise.all([
++  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows, referralRows, feeRows, liveRows] = await Promise.all([
+     supabase.from("commission_rules").select("kind, rate_bp, flat_cents").eq("client_id", client.id).is("partner_id", null).maybeSingle(),
+     supabase
+       .from("commission_lines")
+-      .select("id, created_at, kind, amount_cents, status, partner_id, opportunity_id, partners(name), referrals(business_name)")
++      .select("id, created_at, kind, amount_cents, status, note, partner_id, opportunity_id, partners(name), referrals(business_name)")
+       .eq("client_id", client.id)
+       .in("status", ["pending", "approved"])
+       .order("created_at")
+       .limit(500),
+     supabase.from("partners").select("id, name, earns_commission, partner_users(email)").eq("client_id", client.id).order("name"),
+     supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
+-    supabase.from("payouts").select("id, paid_on, method, reference, total_cents, partners(name), commission_lines(count)").eq("client_id", client.id).order("paid_on", { ascending: false }).order("id", { ascending: false }).limit(50),
+-    supabase.from("payouts").select("total_cents").eq("client_id", client.id).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
++    supabase
++      .from("payouts")
++      .select("id, paid_on, method, reference, total_cents, voided_at, void_reason, partners(name), commission_lines(count)")
++      .eq("client_id", client.id)
++      .order("paid_on", { ascending: false })
++      .order("id", { ascending: false })
++      .limit(50),
++    // a voided payout counts in no paid total (fix round 1, I1)
++    supabase.from("payouts").select("total_cents").eq("client_id", client.id).is("voided_at", null).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
++    // fix round 1 (I2): referrals that gave credit for a deal whose fee is paid, and the referrals that already have a live earned line
++    supabase.from("referrals").select("id, business_name, partner_id, opportunity_id").eq("client_id", client.id).in("outcome", ["created", "claim_approved"]).not("opportunity_id", "is", null).limit(1000),
++    supabase.from("deal_fees").select("opportunity_id").eq("client_id", client.id).eq("status", "paid").limit(1000),
++    supabase.from("commission_lines").select("referral_id").eq("client_id", client.id).eq("kind", "earned").neq("status", "void").limit(5000),
+   ]);
+   const rule = row(ruleRow, "load the program rate");
+   const lines = rows(lineRows, "load the commission lines");
+@@ -64,8 +75,14 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+     .map((p) => ({ ...p, lines: lines.filter((l) => l.status === "approved" && l.partner_id === p.id) }))
+     .filter((p) => p.lines.length > 0);
+   const sum = (ls: { amount_cents: number }[]) => ls.reduce((s, l) => s + l.amount_cents, 0);
+-  const business = (l: (typeof lines)[number]) => l.referrals?.business_name ?? "A referral";
++  const business = (l: (typeof lines)[number]) => lineName({ kind: l.kind, business: l.referrals?.business_name ?? null });
+   const justPaid = payouts.find((p) => p.id === paidId);
++  // paid fees of an earning partner's referral with no live line: a claim credited later, Earns commission switched on later, or a line
++  // cancelled by mistake (catch-up, fix round 1)
++  const earning = new Map(partners.filter((p) => p.earns_commission).map((p) => [p.id, p.name]));
++  const paidDeals = new Set(rows(feeRows, "load the paid fees").map((f) => f.opportunity_id));
++  const live = new Set(rows(liveRows, "load the lines").map((l) => l.referral_id));
++  const missing = rows(referralRows, "load the referrals").filter((r) => earning.has(r.partner_id) && r.opportunity_id && paidDeals.has(r.opportunity_id) && !live.has(r.id));
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+@@ -106,6 +123,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+                     ) : (
+                       <span className="font-medium">{business(l)}</span>
+                     )}
++                    {l.note && <span className="meta">{`Why: ${l.note}`}</span>}
+                     <span className="meta">
+                       <Link href={`/clients/${client.id}/funding/partners/${l.partner_id}`} className="underline-offset-4 hover:underline">
+                         {l.partners.name}
+@@ -117,13 +135,47 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+                     <LineWord line={l} who="staff" />
+                     <span className={`font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
+                   </div>
+-                  <LineButtons clientId={client.id} lineId={l.id} label={`${l.partners.name}'s line for ${business(l)}`} />
++                  <LineButtons
++                    clientId={client.id}
++                    lineId={l.id}
++                    label={l.kind === "adjustment" ? `${l.partners.name}'s adjustment` : `${l.partners.name}'s line for ${business(l)}`}
++                    amount={formatMoney(l.amount_cents)}
++                  />
+                 </li>
+               ))}
+             </ul>
+           )}
++          <p className="meta">
++            If a fee changes after it is paid, or is partly refunded, add an adjustment on the partner&apos;s page. If it is refunded in full, void the fee on the deal: a paid line then gets a reversal.
++          </p>
+         </section>
+ 
++        {missing.length > 0 && (
++          <section aria-labelledby="missing-heading" className="card flex flex-col gap-4 p-5">
++            <div className="flex flex-col gap-1">
++              <h2 id="missing-heading" className="section-title">
++                Paid fees with no commission line
++              </h2>
++              <p className="meta max-w-[70ch]">
++                The fee was paid before the partner got credit or before Earns commission was switched to Yes, or the line was cancelled. Add the line at today&apos;s rate if they should earn it.
++              </p>
++            </div>
++            <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">
++              {missing.map((r) => (
++                <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
++                  <div className="flex min-w-0 flex-col gap-0.5">
++                    <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
++                      {r.business_name}
++                    </AppLink>
++                    <span className="meta">{earning.get(r.partner_id)}</span>
++                  </div>
++                  <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
++                </li>
++              ))}
++            </ul>
++          </section>
++        )}
++
+         <section aria-labelledby="pay-heading" className="card flex flex-col gap-4 p-5">
+           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+             <h2 id="pay-heading" className="section-title">
+@@ -197,9 +249,19 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+                 <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
+                   <div className="flex min-w-0 flex-col gap-0.5">
+                     <span className="font-medium">{p.partners.name}</span>
+-                    <span className="meta tabular-nums">{[day(p.paid_on), methodWord(p.method), p.reference, plural(p.commission_lines[0]?.count ?? 0, "line")].filter(Boolean).join(" · ")}</span>
++                    <span className="meta tabular-nums">
++                      {[day(p.paid_on), methodWord(p.method), p.reference, p.voided_at ? null : plural(p.commission_lines[0]?.count ?? 0, "line")].filter(Boolean).join(" · ")}
++                    </span>
++                    {p.voided_at && <span className="meta">{`Voided ${day(localDate(new Date(p.voided_at), client.timezone))}: ${p.void_reason}`}</span>}
++                  </div>
++                  <div className="flex flex-wrap items-center gap-3">
++                    {p.voided_at ? (
++                      <span className="inline-flex h-6 items-center gap-1 rounded-full bg-secondary px-2 text-xs font-medium text-muted-foreground">Voided</span>
++                    ) : (
++                      <VoidPayoutButton clientId={client.id} payoutId={p.id} label={`${formatMoney(p.total_cents)} payout to ${p.partners.name}`} />
++                    )}
++                    <span className={`font-medium tabular-nums ${p.voided_at ? "text-muted-foreground line-through" : ""}`}>{formatMoney(p.total_cents)}</span>
+                   </div>
+-                  <span className="font-medium tabular-nums">{formatMoney(p.total_cents)}</span>
+                 </li>
+               ))}
+             </ul>
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/commissions/year-end/route.ts b/src/app/(app)/clients/[clientId]/funding/partners/commissions/year-end/route.ts
+index e91ac0ef..84095ad5 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/commissions/year-end/route.ts
++++ b/src/app/(app)/clients/[clientId]/funding/partners/commissions/year-end/route.ts
+@@ -2,7 +2,7 @@ import { positiveInt } from "@/lib/ids";
+ import { yearEndCsv } from "@/lib/partners/commissions";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+-// The year-end payout report (Task 94d; spec §11.4): the total paid to each partner in ?year=YYYY (paid_on), the number of payouts, and
++// The year-end payout report (Task 94d; spec §11.4): the total paid to each partner in ?year=YYYY (paid_on; voided payouts left out), the number of payouts, and
+ // whether a taxpayer ID is on file for the person who signs in now (never a digit of it). The member's own session: money holders only
+ // (the payouts' policy; anyone else gets 403), never cached.
+ const reply = (status: number, text: string) => new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+@@ -18,7 +18,7 @@ export async function GET(request: Request, { params }: RouteContext<"/clients/[
+   if (powersError) return reply(500, "Could not make the report. Please try again.");
+   if (!powers?.[0]?.money) return reply(403, "Only owners, admins and staff with the money permission see partner payouts.");
+   const [payoutRows, partnerRows, onFileRows] = await Promise.all([
+-    supabase.from("payouts").select("partner_id, total_cents").eq("client_id", clientId).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`).limit(10000),
++    supabase.from("payouts").select("partner_id, total_cents").eq("client_id", clientId).is("voided_at", null).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`).limit(10000),
+     supabase.from("partners").select("id, name, code").eq("client_id", clientId),
+     supabase.rpc("partner_documents_on_file", { p_client_id: clientId }),
+   ]);
+diff --git a/src/app/(public)/partners/[code]/earnings/page.tsx b/src/app/(public)/partners/[code]/earnings/page.tsx
+index 643fd136..05061d01 100644
+--- a/src/app/(public)/partners/[code]/earnings/page.tsx
++++ b/src/app/(public)/partners/[code]/earnings/page.tsx
+@@ -8,7 +8,7 @@ import { control } from "@/components/text-field";
+ import { buttonVariants } from "@/components/ui/button";
+ import { formatMoney } from "@/lib/money";
+ import { partnerPath } from "@/lib/partners/auth";
+-import { methodWord } from "@/lib/partners/commissions";
++import { lineName, methodWord } from "@/lib/partners/commissions";
+ import { partnerEarnings, statementMonth } from "@/lib/partners/earnings";
+ import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
+ import { localDate } from "@/lib/time";
+@@ -129,7 +129,7 @@ export default async function EarningsPage({ params, searchParams }: PageProps<"
+                   <tr key={i}>
+                     <td className="whitespace-nowrap text-muted-foreground tabular-nums">{day(l.date)}</td>
+                     <th scope="row" className="font-medium">
+-                      {l.business}
++                      {lineName(l)}
+                     </th>
+                     <td>
+                       <span className="inline-flex flex-wrap items-center gap-2">
+@@ -146,7 +146,7 @@ export default async function EarningsPage({ params, searchParams }: PageProps<"
+               {earnings.lines.map((l, i) => (
+                 <li key={i} className="flex flex-col gap-1.5 px-4 py-3">
+                   <div className="flex items-start justify-between gap-3">
+-                    <span className="min-w-0 font-medium">{l.business}</span>
++                    <span className="min-w-0 font-medium">{lineName(l)}</span>
+                     <span className={`font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
+                   </div>
+                   <div className="flex flex-wrap items-center justify-between gap-2">
+diff --git a/src/components/funding/commission-forms.tsx b/src/components/funding/commission-forms.tsx
+index 9016275a..d38a7072 100644
+--- a/src/components/funding/commission-forms.tsx
++++ b/src/components/funding/commission-forms.tsx
+@@ -2,12 +2,22 @@
+ 
+ import { CircleCheck, CircleX, Wallet } from "lucide-react";
+ import { useRouter } from "next/navigation";
+-import { type FormEvent, useState } from "react";
++import { type FormEvent, type ReactNode, useRef, useState } from "react";
+ import { useCloseCollapsible } from "@/components/collapsible";
+ import { FormError, SelectField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+-import { clearCommissionRule, decideCommissionLine, recordPayout, saveCommissionRule } from "@/lib/actions/commissions";
++import {
++  adjustCommission,
++  approveCommissionLine,
++  cancelCommissionLine,
++  catchUpCommissionLine,
++  clearCommissionRule,
++  recordPayout,
++  saveCommissionRule,
++  voidPayout,
++} from "@/lib/actions/commissions";
++import type { ActionResult } from "@/lib/actions/result";
+ import { dollarsText, formatMoney } from "@/lib/money";
+ import { PAYOUT_METHODS } from "@/lib/partners/commissions";
+ 
+@@ -25,31 +35,185 @@ function Status({ message }: { message: string }) {
+   );
+ }
+ 
+-/** Approve or cancel one line. `label`: what the line is, for the buttons' accessible names. */
+-export function LineButtons({ clientId, lineId, label }: { clientId: number; lineId: number; label: string }) {
++/**
++ * A permanent step behind a reason (fix round 1, I3): the button opens a short form that says what changes and asks why (staff only, never
++ * shown to the partner); "Keep it" closes it and puts focus back on the button. No modal: it opens in place.
++ */
++export function ReasonConfirm({
++  id,
++  trigger,
++  triggerName,
++  question,
++  confirm,
++  run,
++  variant = "ghost",
++  icon,
++}: {
++  id: string;
++  trigger: string;
++  triggerName: string; // the button's accessible name (starts with `trigger`, WCAG 2.5.3)
++  question: string;
++  confirm: string;
++  run: (reason: string) => Promise<ActionResult<{ id: number }>>;
++  variant?: "ghost" | "outline";
++  icon?: ReactNode;
++}) {
++  const router = useRouter();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  const [open, setOpen] = useState(false);
++  const button = useRef<HTMLButtonElement>(null);
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    if (!(await submit(() => run(text(event.currentTarget, `${id}-reason`))))) return;
++    setOpen(false);
++    router.refresh();
++  }
++  if (!open)
++    return (
++      <Button ref={button} type="button" variant={variant} size="sm" onClick={() => setOpen(true)} aria-label={triggerName}>
++        {icon}
++        {trigger}
++      </Button>
++    );
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex w-full max-w-md flex-col gap-3 rounded-lg border bg-card p-3 text-left">
++      <p className="text-sm font-medium">{question}</p>
++      <TextField label="Why (only your team sees this)" id={`${id}-reason`} required maxLength={500} autoFocus error={fieldErrors.reason} />
++      <FormError id={`${id}-error`} message={error} />
++      <div className="flex flex-wrap gap-2">
++        <Button type="submit" size="sm" disabled={busy}>
++          {confirm}
++        </Button>
++        <Button
++          type="button"
++          variant="outline"
++          size="sm"
++          disabled={busy}
++          onClick={() => {
++            setOpen(false);
++            requestAnimationFrame(() => button.current?.focus());
++          }}
++        >
++          Keep it
++        </Button>
++      </div>
++    </form>
++  );
++}
++
++/** Approve or cancel one line. `label`: what the line is, for the buttons' accessible names; `amount`: its amount in words. */
++export function LineButtons({ clientId, lineId, label, amount }: { clientId: number; lineId: number; label: string; amount: string }) {
+   const router = useRouter();
+   const { busy, error, submit } = useSubmit();
+-  async function decide(approve: boolean) {
+-    if (!(await submit(() => decideCommissionLine({ client_id: clientId, id: lineId, approve })))) return;
++  async function approve() {
++    if (!(await submit(() => approveCommissionLine({ client_id: clientId, id: lineId })))) return;
+     router.refresh();
+   }
+   return (
+     <div className="flex flex-col items-end gap-1">
+       <div className="flex flex-wrap justify-end gap-2">
+-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => decide(true)} aria-label={`Approve ${label}`}>
++        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={approve} aria-label={`Approve ${label}`}>
+           <CircleCheck aria-hidden="true" />
+           Approve
+         </Button>
+-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => decide(false)} aria-label={`Cancel ${label}`}>
+-          <CircleX aria-hidden="true" />
+-          Cancel line
+-        </Button>
++        <ReasonConfirm
++          id={`cancel-${lineId}`}
++          trigger="Cancel line"
++          triggerName={`Cancel line: ${label}`}
++          question={`Cancel ${label} of ${amount}? The partner sees it as Cancelled, and it cannot be approved again.`}
++          confirm="Cancel the line"
++          icon={<CircleX aria-hidden="true" />}
++          run={(reason) => cancelCommissionLine({ client_id: clientId, id: lineId, reason })}
++        />
+       </div>
+       <FormError id={`line-${lineId}-error`} message={error} />
+     </div>
+   );
+ }
+ 
++/** A plus or minus adjustment to what the partner earns, with the reason (fix round 1, I2). */
++export function AdjustForm({ clientId, partnerId }: { clientId: number; partnerId: number }) {
++  const router = useRouter();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  const [status, setStatus] = useState("");
++  const id = `adjust-${partnerId}`;
++  const radio = "flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg border bg-card px-4 text-sm has-[:checked]:border-primary has-[:checked]:ring-1 has-[:checked]:ring-primary";
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const form = event.currentTarget;
++    setStatus("");
++    const direction = text(form, `${id}-direction`) === "take" ? "take" : "add";
++    if (!(await submit(() => adjustCommission({ client_id: clientId, partner_id: partnerId, direction, amount: text(form, `${id}-amount`), reason: text(form, `${id}-reason`) })))) return;
++    form.reset();
++    setStatus("Adjustment added. Approve it on Commissions.");
++    router.refresh();
++  }
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
++      <fieldset className="flex flex-col gap-2">
++        <legend className="mb-1 text-sm font-medium">The adjustment</legend>
++        <div className="flex flex-wrap gap-2">
++          <label className={radio}>
++            <input type="radio" name={`${id}-direction`} value="add" defaultChecked className="size-4 accent-primary" />
++            Add to what they earn
++          </label>
++          <label className={radio}>
++            <input type="radio" name={`${id}-direction`} value="take" className="size-4 accent-primary" />
++            Take off what they earn
++          </label>
++        </div>
++      </fieldset>
++      <div className="w-40">
++        <TextField label="Amount in dollars" id={`${id}-amount`} inputMode="decimal" required maxLength={20} error={fieldErrors.amount} />
++      </div>
++      <TextField
++        label="Why (only your team sees this)"
++        id={`${id}-reason`}
++        required
++        maxLength={500}
++        hint="For example, the fee was corrected after it was paid. The partner sees only Adjustment and the amount."
++        error={fieldErrors.reason}
++      />
++      <FormError id={`${id}-error`} message={error} />
++      <div>
++        <Button type="submit" disabled={busy}>
++          Add the adjustment
++        </Button>
++      </div>
++      <Status message={status} />
++    </form>
++  );
++}
++
++/** The earned line of a referral whose fee is already paid, at today's rate (fix round 1, I2). */
++export function CatchUpButton({ clientId, referralId, label }: { clientId: number; referralId: number; label: string }) {
++  return (
++    <ReasonConfirm
++      id={`catch-up-${referralId}`}
++      trigger="Add the line"
++      triggerName={`Add the line: ${label}`}
++      question={`Add ${label} at today's rate? It waits in To approve.`}
++      confirm="Add the line"
++      variant="outline"
++      run={(reason) => catchUpCommissionLine({ client_id: clientId, referral_id: referralId, reason })}
++    />
++  );
++}
++
++/** Void a recorded payout (fix round 1, I1). */
++export function VoidPayoutButton({ clientId, payoutId, label }: { clientId: number; payoutId: number; label: string }) {
++  return (
++    <ReasonConfirm
++      id={`void-payout-${payoutId}`}
++      trigger="Void payout"
++      triggerName={`Void payout: ${label}`}
++      question={`Void the ${label}? Its lines go back to Ready to pay, and the partner no longer sees it.`}
++      confirm="Void the payout"
++      run={(reason) => voidPayout({ client_id: clientId, id: payoutId, reason })}
++    />
++  );
++}
++
+ /** Record a payout of the partner's approved lines shown above it, at their total. */
+ export function PayoutForm({ clientId, partnerId, partner, lineIds, totalCents, today }: { clientId: number; partnerId: number; partner: string; lineIds: number[]; totalCents: number; today: string }) {
+   const router = useRouter();
+diff --git a/src/lib/actions/commissions.ts b/src/lib/actions/commissions.ts
+index 63b0a6eb..474cf1bf 100644
+--- a/src/lib/actions/commissions.ts
++++ b/src/lib/actions/commissions.ts
+@@ -61,14 +61,77 @@ export async function clearCommissionRule(input: z.input<typeof partnerSchema>):
+   });
+ }
+ 
+-const lineSchema = z.object({ client_id: recordId(), id: recordId(), approve: z.boolean() });
++// A staff-only reason (fix round 1): never shown to the partner; the database refuses a sensitive number (CR020)
++const reason = (message: string) =>
++  z
++    .string()
++    .trim()
++    .min(1, message)
++    .max(500, "Use at most 500 characters")
++    .refine((t) => !/[\u0000-\u001f\u007f]/.test(t), "Use letters, numbers and punctuation only");
+ 
+-/** Approves a line waiting for approval, or cancels one not yet paid. */
+-export async function decideCommissionLine(input: z.input<typeof lineSchema>): Promise<ActionResult<{ id: number }>> {
++const lineSchema = z.object({ client_id: recordId(), id: recordId() });
++
++/** Approves a line waiting for approval. */
++export async function approveCommissionLine(input: z.input<typeof lineSchema>): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(lineSchema, input);
+-    const { error } = await supabase.rpc(data.approve ? "commission_line_approve" : "commission_line_void", { p_client_id: data.client_id, p_line_id: data.id });
+-    if (error) throw failure(error, data.approve ? "approve the line" : "cancel the line");
++    const { error } = await supabase.rpc("commission_line_approve", { p_client_id: data.client_id, p_line_id: data.id });
++    if (error) throw failure(error, "approve the line");
++    return { ok: true, data: { id: data.id } };
++  });
++}
++
++const cancelSchema = lineSchema.extend({ reason: reason("Say why the line is cancelled") });
++
++/** Cancels a line not yet paid, with the reason (I3). */
++export async function cancelCommissionLine(input: z.input<typeof cancelSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(cancelSchema, input);
++    const { error } = await supabase.rpc("commission_line_void", { p_client_id: data.client_id, p_line_id: data.id, p_reason: data.reason });
++    if (error) throw failure(error, "cancel the line");
++    return { ok: true, data: { id: data.id } };
++  });
++}
++
++const catchUpSchema = z.object({ client_id: recordId(), referral_id: recordId(), reason: reason("Say why the line is added") });
++
++/** The earned line of a referral whose fee is already paid (a claim credited later, or Earns commission switched on later). */
++export async function catchUpCommissionLine(input: z.input<typeof catchUpSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(catchUpSchema, input);
++    const { data: id, error } = await supabase.rpc("commission_line_catch_up", { p_client_id: data.client_id, p_referral_id: data.referral_id, p_reason: data.reason });
++    if (error) throw failure(error, "add the line");
++    return { ok: true, data: { id: id as number } };
++  });
++}
++
++const adjustSchema = z
++  .object({ client_id: recordId(), partner_id: recordId(), direction: z.enum(["add", "take"], { error: "Choose add or take off" }), amount: z.string().trim(), reason: reason("Say why") })
++  .transform((v, ctx) => {
++    const cents = typedCents(v.amount);
++    if (cents === null || cents < 1 || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", path: ["amount"], message: "Enter an amount above zero, like 50 or 50.00", input: v.amount });
++    return { ...v, cents: (v.direction === "take" ? -1 : 1) * (cents ?? 0) };
++  });
++
++/** A plus or minus adjustment to what a partner earns, with its reason (pending approval). */
++export async function adjustCommission(input: z.input<typeof adjustSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(adjustSchema, input);
++    const { data: id, error } = await supabase.rpc("commission_line_adjust", { p_client_id: data.client_id, p_partner_id: data.partner_id, p_amount_cents: data.cents, p_reason: data.reason });
++    if (error) throw failure(error, "add the adjustment");
++    return { ok: true, data: { id: id as number } };
++  });
++}
++
++const voidPayoutSchema = z.object({ client_id: recordId(), id: recordId(), reason: reason("Say why the payout is voided") });
++
++/** Voids a recorded payout (I1): it stays, marked voided, and its lines are approved again. */
++export async function voidPayout(input: z.input<typeof voidPayoutSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(voidPayoutSchema, input);
++    const { error } = await supabase.rpc("payout_void", { p_client_id: data.client_id, p_payout_id: data.id, p_reason: data.reason });
++    if (error) throw failure(error, "void the payout");
+     return { ok: true, data: { id: data.id } };
+   });
+ }
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 1efb9d16..03c51a01 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -541,14 +541,14 @@ isOneToOne: false
+                   ]
+                 },"commission_lines": {
+                   Row: {
+-                    "amount_cents": number,"approved_at": string | null,"approved_by": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"opportunity_id": number | null,"partner_id": number,"payout_id": number | null,"referral_id": number,"rule_id": number | null,"status": string,"updated_at": string
++                    "amount_cents": number,"approved_at": string | null,"approved_by": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"note": string | null,"opportunity_id": number | null,"partner_id": number,"payout_id": number | null,"referral_id": number | null,"rule_id": number | null,"status": string,"updated_at": string,"void_reason": string | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "amount_cents": number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"opportunity_id"?: number | null,"partner_id": number,"payout_id"?: number | null,"referral_id": number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
++                    "amount_cents": number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"note"?: string | null,"opportunity_id"?: number | null,"partner_id": number,"payout_id"?: number | null,"referral_id"?: number | null,"rule_id"?: number | null,"status"?: string,"updated_at"?: string,"void_reason"?: string | null
+                   }
+                   Update: {
+-                    "amount_cents"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"opportunity_id"?: number | null,"partner_id"?: number,"payout_id"?: number | null,"referral_id"?: number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
++                    "amount_cents"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"note"?: string | null,"opportunity_id"?: number | null,"partner_id"?: number,"payout_id"?: number | null,"referral_id"?: number | null,"rule_id"?: number | null,"status"?: string,"updated_at"?: string,"void_reason"?: string | null
+                   }
+                   Relationships: [
+                     {
+@@ -1643,14 +1643,14 @@ isOneToOne: false
+                   ]
+                 },"payouts": {
+                   Row: {
+-                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"method": string,"paid_on": string,"partner_id": number,"reference": string | null,"total_cents": number,"updated_at": string
++                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"method": string,"paid_on": string,"partner_id": number,"reference": string | null,"total_cents": number,"updated_at": string,"void_reason": string | null,"voided_at": string | null,"voided_by": string | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method": string,"paid_on": string,"partner_id": number,"reference"?: string | null,"total_cents": number,"updated_at"?: string
++                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method": string,"paid_on": string,"partner_id": number,"reference"?: string | null,"total_cents": number,"updated_at"?: string,"void_reason"?: string | null,"voided_at"?: string | null,"voided_by"?: string | null
+                   }
+                   Update: {
+-                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method"?: string,"paid_on"?: string,"partner_id"?: number,"reference"?: string | null,"total_cents"?: number,"updated_at"?: string
++                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method"?: string,"paid_on"?: string,"partner_id"?: number,"reference"?: string | null,"total_cents"?: number,"updated_at"?: string,"void_reason"?: string | null,"voided_at"?: string | null,"voided_by"?: string | null
+                   }
+                   Relationships: [
+                     {
+@@ -2740,11 +2740,17 @@ isOneToOne: false
+ "commission_clawback":
+ { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
+                            },
++"commission_line_adjust":
++{ Args: { "p_amount_cents": number,"p_client_id": number,"p_partner_id": number,"p_reason": string }; Returns: number
++                           },
+ "commission_line_approve":
+ { Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
+                            },
++"commission_line_catch_up":
++{ Args: { "p_client_id": number,"p_reason": string,"p_referral_id": number }; Returns: number
++                           },
+ "commission_line_void":
+-{ Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
++{ Args: { "p_client_id": number,"p_line_id": number,"p_reason": string }; Returns: undefined
+                            },
+ "commission_record":
+ { Args: { "p_commission_id": number,"p_received_cents": number,"p_received_on": string }; Returns: undefined
+@@ -3261,6 +3267,9 @@ isOneToOne: false
+ "payout_record":
+ { Args: { "p_client_id": number,"p_line_ids": (number)[],"p_method": string,"p_paid_on": string,"p_partner_id": number,"p_reference": string,"p_total_cents": number }; Returns: number
+                            },
++"payout_void":
++{ Args: { "p_client_id": number,"p_payout_id": number,"p_reason": string }; Returns: undefined
++                           },
+ "program_mark_submitted":
+ { Args: { "p_program_id": number }; Returns: number
+                            },
+diff --git a/src/lib/partners/commissions.ts b/src/lib/partners/commissions.ts
+index 1d5da6ef..44f92a48 100644
+--- a/src/lib/partners/commissions.ts
++++ b/src/lib/partners/commissions.ts
+@@ -4,7 +4,7 @@ import { csvCell } from "@/lib/payments/invoice-list";
+ // Partner commissions and payouts (Task 94d; spec §11): the words staff and partners read, and the two spreadsheets. Partners read amounts
+ // and words only (EN182): never a rate, a fee, a base, a deal value or a payout's reference. Client-safe (no server imports).
+ 
+-export type LineKind = "earned" | "reversal";
++export type LineKind = "earned" | "reversal" | "adjustment";
+ export type LineStatus = "pending" | "approved" | "paid" | "void";
+ export type OnFile = { agreement: boolean; w9: boolean; tin: boolean };
+ 
+@@ -29,6 +29,9 @@ export function lineWord(line: { kind: string; status: string }, who: "partner"
+   return (who === "partner" ? PARTNER_WORDS : STAFF_WORDS)[status] ?? line.status;
+ }
+ 
++/** What a line is about: the business the partner typed, or "Adjustment" (fix round 1, I2: never its reason). */
++export const lineName = (line: { kind: string; business: string | null }): string => (line.kind === "adjustment" || !line.business ? "Adjustment" : line.business);
++
+ /** A rate in words, for staff (partners never see it). */
+ export function rateWords(rule: { kind: string; rate_bp: number | null; flat_cents: number | null } | null): string {
+   if (!rule) return "No rate set";
+@@ -50,14 +53,14 @@ const amount = (cents: number) => ({ raw: (cents < 0 ? "-" : "") + (Math.abs(cen
+ const csv = (rows: (string | number | null | { raw: string })[][]) =>
+   rows.map((row) => row.map((v) => (v !== null && typeof v === "object" ? v.raw : csvCell(v))).join(",")).join("\r\n") + "\r\n";
+ 
+-export type EarningsLine = { date: string; business: string; kind: string; amount_cents: number; status: string; paid_on: string | null };
++export type EarningsLine = { date: string; business: string | null; kind: string; amount_cents: number; status: string; paid_on: string | null };
+ 
+ /** The partner's statement: one row per line and a total of the lines not cancelled. */
+ export function earningsCsv(lines: EarningsLine[]): string {
+   const total = lines.filter((l) => l.status !== "void").reduce((sum, l) => sum + l.amount_cents, 0);
+   return csv([
+     ["Date", "Business", "Amount", "Status", "Paid on"],
+-    ...lines.map((l) => [l.date, l.business, amount(l.amount_cents), lineWord(l, "partner"), l.paid_on ?? ""]),
++    ...lines.map((l) => [l.date, lineName(l), amount(l.amount_cents), lineWord(l, "partner"), l.paid_on ?? ""]),
+     ["Total", "", amount(total), "", ""],
+   ]);
+ }
+diff --git a/supabase/migrations/20261015002441_partner_commissions_fixes.sql b/supabase/migrations/20261015002441_partner_commissions_fixes.sql
+new file mode 100644
+index 00000000..f53cb624
+--- /dev/null
++++ b/supabase/migrations/20261015002441_partner_commissions_fixes.sql
+@@ -0,0 +1,297 @@
++-- Task 94d fix round 1 (task-94d-review.md; Ruling EN215). 20261014233331_partner_commissions.sql stays as committed; every changed function is
++-- re-created from its newest body there (named above each), grants restated, no overloads (a changed signature is dropped first).
++--  * I1: payout_void (money holders, a reason): the payout is kept, marked voided (who, when, why), and its lines go back to approved for a
++--    new payout. A voided payout counts in no "paid" total and the partner never sees it. Invariant: a payout not voided has a total equal
++--    to its lines.
++--  * I2: commission_line_catch_up makes the earned line of a referral whose fee is already paid (a claim credited later, or Earns commission
++--    switched to Yes later), with the trigger's own amount (private.commission_amount, shared so the two cannot drift).
++--    commission_line_adjust adds a plus or minus adjustment for a partner (kind 'adjustment', no referral), e.g. a fee corrected after it was
++--    paid or partly refunded. Both need a reason (note, staff only, reject_sensitive), refuse a partner who earns no commission (PD010), and
++--    start pending.
++--  * I3: cancelling a line needs a reason (void_reason, staff only), and a cancelled earned line no longer blocks a new one for its referral
++--    (the unique index leaves void lines out).
++--  * Partners read an adjustment as its amount and status only (business null): never a note, a void reason, a rate, a fee or a reference.
++
++-- ---------------------------------------------------------------- columns
++
++alter table public.commission_lines
++  add column note text check (char_length(btrim(note)) between 1 and 500 and note !~ '[[:cntrl:]]'),
++  add column void_reason text check (char_length(btrim(void_reason)) between 1 and 500 and void_reason !~ '[[:cntrl:]]'),
++  alter column referral_id drop not null,
++  drop constraint commission_lines_kind_check,
++  add constraint commission_lines_kind_check check (kind in ('earned', 'reversal', 'adjustment')),
++  drop constraint commission_lines_amount_check,
++  add constraint commission_lines_amount_check check (case kind when 'earned' then amount_cents between 1 and 100000000000
++                                                                 when 'reversal' then amount_cents between -100000000000 and -1
++                                                                 else amount_cents between -100000000000 and 100000000000 and amount_cents <> 0 end),
++  add constraint commission_lines_referral_check check ((kind = 'adjustment') = (referral_id is null)),
++  add constraint commission_lines_adjustment_note_check check (kind <> 'adjustment' or note is not null);
++
++-- a cancelled earned line does not block a new one for its referral (I3)
++drop index public.commission_lines_earned_key;
++create unique index commission_lines_earned_key on public.commission_lines (client_id, referral_id) where kind = 'earned' and status <> 'void';
++
++alter table public.payouts
++  add column voided_at timestamptz,
++  add column voided_by uuid, -- no foreign key, as created_by
++  add column void_reason text check (char_length(btrim(void_reason)) between 1 and 500 and void_reason !~ '[[:cntrl:]]'),
++  add constraint payouts_void_check check ((voided_at is null) = (void_reason is null));
++
++create trigger reject_sensitive_note before insert or update of note on public.commission_lines
++  for each row execute function private.reject_sensitive('note');
++create trigger reject_sensitive_void_reason before insert or update of void_reason on public.commission_lines
++  for each row execute function private.reject_sensitive('void_reason');
++create trigger reject_sensitive_void_reason before insert or update of void_reason on public.payouts
++  for each row execute function private.reject_sensitive('void_reason');
++
++drop trigger audit_money on public.commission_lines;
++create trigger audit_money after insert or update or delete on public.commission_lines
++  for each row execute function private.audit_money('partner_id', 'kind', 'amount_cents', 'status', 'payout_id', '~note', '~void_reason');
++drop trigger audit_money on public.payouts;
++create trigger audit_money after insert or update or delete on public.payouts
++  for each row execute function private.audit_money('partner_id', 'total_cents', 'paid_on', 'method', '~reference', 'voided_at', '~void_reason');
++
++-- ---------------------------------------------------------------- the amount, shared
++
++-- What a partner earns on a fee paid: its own rate, else the program rate; a percent of the fee paid, half up to the cent, or a flat amount.
++-- Null (no rule) when none applies. Used by the fee trigger and the catch-up line.
++create function private.commission_amount(p_client_id bigint, p_partner_id bigint, p_fee_cents bigint, out rule_id bigint, out amount_cents bigint)
++language sql stable set search_path = ''
++as $$
++  select c.id, case c.kind when 'percent' then (p_fee_cents * c.rate_bp + 5000) / 10000 else c.flat_cents end
++  from public.commission_rules c
++  where c.client_id = p_client_id and (c.partner_id = p_partner_id or c.partner_id is null)
++  order by c.partner_id nulls last limit 1;
++$$;
++revoke execute on function private.commission_amount(bigint, bigint, bigint) from public, anon, authenticated, service_role;
++
++-- As in 20261014233331_partner_commissions.sql, with the shared amount, the earned key that leaves void lines out, and a void fee that
++-- looks only at a live earned line.
++create or replace function private.commission_from_fee() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_ref record;
++  v_amount record;
++  v_line bigint;
++  v_earned public.commission_lines;
++begin
++  if new.status = 'paid' and (tg_op = 'INSERT' or old.status <> 'paid') then
++    select r.id, r.partner_id, x.name, x.code into v_ref
++    from public.referrals r join public.partners x on x.client_id = r.client_id and x.id = r.partner_id
++    where r.client_id = new.client_id and r.opportunity_id = new.opportunity_id and r.outcome in ('created', 'claim_approved') and x.earns_commission;
++    if not found then
++      return null;
++    end if;
++    select * into v_amount from private.commission_amount(new.client_id, v_ref.partner_id, coalesce(new.paid_cents, new.amount_cents));
++    if v_amount.rule_id is null or v_amount.amount_cents < 1 then
++      return null;
++    end if;
++    insert into public.commission_lines (client_id, partner_id, referral_id, opportunity_id, rule_id, kind, amount_cents)
++    values (new.client_id, v_ref.partner_id, v_ref.id, new.opportunity_id, v_amount.rule_id, 'earned', v_amount.amount_cents)
++    on conflict (client_id, referral_id) where kind = 'earned' and status <> 'void' do nothing
++    returning id into v_line;
++    if v_line is not null then
++      perform private.engine_emit(new.client_id, 'partner.commission_earned', 'opportunity', new.opportunity_id,
++                                  (select o.contact_id from public.opportunities o where o.id = new.opportunity_id),
++                                  jsonb_build_object('match', '{}'::jsonb, 'vars', jsonb_build_object('partner', v_ref.name, 'partner_code', v_ref.code)));
++    end if;
++  elsif new.status = 'void' and tg_op = 'UPDATE' and old.status <> 'void' then
++    select l.* into v_earned from public.commission_lines l
++    where l.client_id = new.client_id and l.opportunity_id = new.opportunity_id and l.kind = 'earned' and l.status <> 'void'
++    order by l.id desc limit 1 for update;
++    if v_earned.status in ('pending', 'approved') then
++      update public.commission_lines l set status = 'void', void_reason = 'The fee was voided.' where l.id = v_earned.id;
++    elsif v_earned.status = 'paid' then
++      insert into public.commission_lines (client_id, partner_id, referral_id, opportunity_id, rule_id, kind, amount_cents)
++      values (v_earned.client_id, v_earned.partner_id, v_earned.referral_id, v_earned.opportunity_id, v_earned.rule_id, 'reversal', -v_earned.amount_cents)
++      on conflict (client_id, referral_id) where kind = 'reversal' do nothing;
++    end if;
++  end if;
++  return null;
++end;
++$$;
++
++-- ---------------------------------------------------------------- staff: cancel a line (I3)
++
++-- As in 20261014233331_partner_commissions.sql, with the reason (required, staff only).
++drop function public.commission_line_void(bigint, bigint);
++create function public.commission_line_void(p_client_id bigint, p_line_id bigint, p_reason text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_status text;
++begin
++  perform private.require_money(p_client_id);
++  select l.status into v_status from public.commission_lines l where l.client_id = p_client_id and l.id = p_line_id for update;
++  if not found then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  if char_length(btrim(coalesce(p_reason, ''))) not between 1 and 500 then
++    raise exception 'Say why the line is cancelled.' using errcode = '22023';
++  end if;
++  if v_status not in ('pending', 'approved') then
++    raise exception 'A paid or cancelled line cannot be cancelled.' using errcode = '22023';
++  end if;
++  update public.commission_lines l set status = 'void', void_reason = btrim(p_reason) where l.id = p_line_id;
++end;
++$$;
++
++-- ---------------------------------------------------------------- staff: catch-up line and adjustment (I2)
++
++-- The earned line of a referral whose fee is already paid, at the amount the fee trigger would have made (today's rate). The referral must
++-- have given its partner credit, the partner must earn commission (PD010), and no live earned line may exist for it.
++create function public.commission_line_catch_up(p_client_id bigint, p_referral_id bigint, p_reason text) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_ref record;
++  v_fee public.deal_fees;
++  v_amount record;
++  v_line bigint;
++begin
++  perform private.require_money(p_client_id);
++  select r.id, r.partner_id, r.opportunity_id, r.outcome, x.earns_commission into v_ref
++  from public.referrals r join public.partners x on x.client_id = r.client_id and x.id = r.partner_id
++  where r.client_id = p_client_id and r.id = p_referral_id
++  for update of x;
++  if not found then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  if not v_ref.earns_commission then
++    raise exception 'This partner earns no commission. Switch Earns commission to Yes first.' using errcode = 'PD010';
++  end if;
++  if char_length(btrim(coalesce(p_reason, ''))) not between 1 and 500 then
++    raise exception 'Say why the line is added.' using errcode = '22023';
++  end if;
++  if v_ref.outcome not in ('created', 'claim_approved') or v_ref.opportunity_id is null then
++    raise exception 'Only a referral that gave the partner credit for a deal earns a commission.' using errcode = '22023';
++  end if;
++  select f.* into v_fee from public.deal_fees f where f.client_id = p_client_id and f.opportunity_id = v_ref.opportunity_id and f.status = 'paid';
++  if not found then
++    raise exception 'This referral''s fee is not paid.' using errcode = '22023';
++  end if;
++  select * into v_amount from private.commission_amount(p_client_id, v_ref.partner_id, coalesce(v_fee.paid_cents, v_fee.amount_cents));
++  if v_amount.rule_id is null or v_amount.amount_cents < 1 then
++    raise exception 'Set the program rate first.' using errcode = '22023';
++  end if;
++  insert into public.commission_lines (client_id, partner_id, referral_id, opportunity_id, rule_id, kind, amount_cents, note)
++  values (p_client_id, v_ref.partner_id, v_ref.id, v_ref.opportunity_id, v_amount.rule_id, 'earned', v_amount.amount_cents, btrim(p_reason))
++  on conflict (client_id, referral_id) where kind = 'earned' and status <> 'void' do nothing
++  returning id into v_line;
++  if v_line is null then
++    raise exception 'This referral already has a commission line.' using errcode = '22023';
++  end if;
++  return v_line;
++end;
++$$;
++
++-- A plus or minus adjustment to what a partner earns (no referral), pending approval, with its reason.
++create function public.commission_line_adjust(p_client_id bigint, p_partner_id bigint, p_amount_cents bigint, p_reason text) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_earns boolean;
++  v_line bigint;
++begin
++  perform private.require_money(p_client_id);
++  select x.earns_commission into v_earns from public.partners x where x.client_id = p_client_id and x.id = p_partner_id for update;
++  if not found then
++    raise exception 'partner not found' using errcode = 'P0002';
++  end if;
++  if not v_earns then
++    raise exception 'This partner earns no commission. Switch Earns commission to Yes first.' using errcode = 'PD010';
++  end if;
++  if p_amount_cents is null or p_amount_cents = 0 or abs(p_amount_cents) > 100000000000 or char_length(btrim(coalesce(p_reason, ''))) not between 1 and 500 then
++    raise exception 'Enter an amount other than zero and the reason.' using errcode = '22023';
++  end if;
++  insert into public.commission_lines (client_id, partner_id, kind, amount_cents, note)
++  values (p_client_id, p_partner_id, 'adjustment', p_amount_cents, btrim(p_reason))
++  returning id into v_line;
++  return v_line;
++end;
++$$;
++
++-- ---------------------------------------------------------------- staff: void a payout (I1)
++
++-- Voids a recorded payout (recorded by mistake, or a check that bounced): the payout stays, marked voided with the reason, and its lines go
++-- back to approved, under the partner's lock (as payout_record).
++create function public.payout_void(p_client_id bigint, p_payout_id bigint, p_reason text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_payout public.payouts;
++begin
++  perform private.require_money(p_client_id);
++  select y.* into v_payout from public.payouts y where y.client_id = p_client_id and y.id = p_payout_id;
++  if not found then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  perform 1 from public.partners x where x.client_id = p_client_id and x.id = v_payout.partner_id for update;
++  select y.* into v_payout from public.payouts y where y.id = p_payout_id for update;
++  if char_length(btrim(coalesce(p_reason, ''))) not between 1 and 500 then
++    raise exception 'Say why the payout is voided.' using errcode = '22023';
++  end if;
++  if v_payout.voided_at is not null then
++    raise exception 'This payout is already voided.' using errcode = '22023';
++  end if;
++  update public.commission_lines l set status = 'approved', payout_id = null where l.client_id = p_client_id and l.payout_id = p_payout_id;
++  update public.payouts y set voided_at = now(), voided_by = (select auth.uid()), void_reason = btrim(p_reason) where y.id = p_payout_id;
++end;
++$$;
++
++-- ---------------------------------------------------------------- the partner side
++
++-- As in 20261014233331_partner_commissions.sql, leaving voided payouts out (I1); an adjustment's business is null (the portal names it).
++create or replace function public.partner_earnings_read(p_code text, p_session_hash bytea, p_month text) returns jsonb
++language sql stable security definer set search_path = ''
++as $$
++  with me as (
++    select x.client_id, x.id as partner_id, x.earns_commission, coalesce(c.timezone, 'America/New_York') as zone,
++           case when p_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' then p_month end as month
++    from public.partner_sessions s
++    join public.partner_programs p on p.client_id = s.client_id
++    join public.clients c on c.id = s.client_id
++    join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++    join public.partners x on x.client_id = u.client_id and x.id = u.partner_id
++    where s.id_hash = p_session_hash and p.code = p_code and s.expires_at > now() and x.status = 'active' and c.deleted_at is null
++  ), mine as (
++    select l.id, l.created_at, l.kind, l.amount_cents, l.status, r.business_name, py.paid_on, me.zone, me.month
++    from public.commission_lines l
++    join me on l.client_id = me.client_id and l.partner_id = me.partner_id
++    left join public.referrals r on r.client_id = l.client_id and r.id = l.referral_id
++    left join public.payouts py on py.client_id = l.client_id and py.id = l.payout_id
++  ), paid as (
++    select y.* from public.payouts y join me on y.client_id = me.client_id and y.partner_id = me.partner_id where y.voided_at is null
++  )
++  select jsonb_build_object(
++    'earns', me.earns_commission,
++    'ready', me.earns_commission and f.agreement and f.w9 and f.tin,
++    'owed_cents', (select coalesce(sum(m.amount_cents), 0) from mine m where m.status in ('pending', 'approved')),
++    'paid_year_cents', (select coalesce(sum(y.total_cents), 0) from paid y where extract(year from y.paid_on) = extract(year from now() at time zone me.zone)),
++    'lines', coalesce((
++      select jsonb_agg(jsonb_build_object('date', (m.created_at at time zone m.zone)::date, 'business', m.business_name, 'kind', m.kind,
++                                          'amount_cents', m.amount_cents, 'status', m.status, 'paid_on', m.paid_on) order by m.created_at desc, m.id desc)
++      from (select * from mine m where m.month is null or to_char(m.created_at at time zone m.zone, 'YYYY-MM') = m.month
++            order by m.created_at desc, m.id desc limit 1000) m), '[]'::jsonb),
++    'payouts', coalesce((
++      select jsonb_agg(jsonb_build_object('paid_on', y.paid_on, 'total_cents', y.total_cents, 'method', y.method) order by y.paid_on desc, y.id desc)
++      from (select * from paid y where me.month is null or to_char(y.paid_on, 'YYYY-MM') = me.month
++            order by y.paid_on desc, y.id desc limit 200) y), '[]'::jsonb))
++  from me cross join lateral private.partner_on_file(me.client_id, me.partner_id) f;
++$$;
++
++-- ---------------------------------------------------------------- function grants
++
++revoke execute on function public.commission_line_void(bigint, bigint, text) from public, anon, service_role;
++revoke execute on function public.commission_line_catch_up(bigint, bigint, text) from public, anon, service_role;
++revoke execute on function public.commission_line_adjust(bigint, bigint, bigint, text) from public, anon, service_role;
++revoke execute on function public.payout_void(bigint, bigint, text) from public, anon, service_role;
++grant execute on function public.commission_line_void(bigint, bigint, text) to authenticated;
++grant execute on function public.commission_line_catch_up(bigint, bigint, text) to authenticated;
++grant execute on function public.commission_line_adjust(bigint, bigint, bigint, text) to authenticated;
++grant execute on function public.payout_void(bigint, bigint, text) to authenticated;
++
++revoke execute on function public.partner_earnings_read(text, bytea, text) from public, anon, authenticated;
++grant execute on function public.partner_earnings_read(text, bytea, text) to service_role;
++revoke execute on function private.commission_from_fee() from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/partner_commissions.test.sql b/supabase/tests/partner_commissions.test.sql
+index 4a7fa025..894652fc 100644
+--- a/supabase/tests/partner_commissions.test.sql
++++ b/supabase/tests/partner_commissions.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(81);
++select plan(124);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -140,10 +140,12 @@ reset role;
+ select is(
+   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
+    from unnest(array['public.commission_rule_save(bigint, bigint, text, integer, bigint)', 'public.commission_rule_clear(bigint, bigint)',
+-                     'public.commission_line_approve(bigint, bigint)', 'public.commission_line_void(bigint, bigint)',
+-                     'public.payout_record(bigint, bigint, bigint[], bigint, date, text, text)', 'public.partner_documents_on_file(bigint)']) f,
++                     'public.commission_line_approve(bigint, bigint)', 'public.commission_line_void(bigint, bigint, text)',
++                     'public.payout_record(bigint, bigint, bigint[], bigint, date, text, text)', 'public.partner_documents_on_file(bigint)',
++                     'public.commission_line_catch_up(bigint, bigint, text)', 'public.commission_line_adjust(bigint, bigint, bigint, text)',
++                     'public.payout_void(bigint, bigint, text)']) f,
+         unnest(array['anon', 'authenticated', 'service_role']) rl),
+-  array[false, true, false, false, true, false, false, true, false, false, true, false, false, true, false, false, true, false],
++  (select array_agg(v order by g, o) from generate_series(1, 9) g, unnest(array[false, true, false]) with ordinality u (v, o)),
+   'members call the staff functions; anon and the service role cannot');
+ select is(
+   (select array_agg(has_function_privilege(rl, 'public.partner_earnings_read(text, bytea, text)', 'execute') order by rl)
+@@ -158,8 +160,9 @@ select is(
+   'members only read the money tables; anon has nothing');
+ select is((select count(*) from pg_proc where proname in ('commission_rule_save', 'commission_rule_clear', 'commission_line_approve', 'commission_line_void',
+                                                          'payout_record', 'partner_documents_on_file', 'partner_earnings_read', 'partner_session_read',
+-                                                         'partner_on_file', 'commission_from_fee')),
+-  10::bigint, 'one of each (no overloads)');
++                                                         'partner_on_file', 'commission_from_fee', 'commission_line_catch_up', 'commission_line_adjust',
++                                                         'payout_void', 'commission_amount')),
++  14::bigint, 'one of each (no overloads)');
+ select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
+            where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosrc ~ 'errcode = ''PT[0-9]{3}'''), null,
+   'no function raises a PT code');
+@@ -317,7 +320,7 @@ select is((select array_agg(status order by id) from commission_lines where payo
+ select is((select array[method, reference, (created_by = (select g from fx))::text] from payouts), array['check', 'Check 1042', 'true'], 'how, the reference and who');
+ select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000, current_date, 'check', null)$$,
+   '22023', null, 'a line is in one payout only (acceptance 5)');
+-select throws_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 1'))$$, '22023', null, 'a paid line is not cancelled');
++select throws_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 1'), 'Paid already')$$, '22023', null, 'a paid line is not cancelled');
+ select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[]::bigint[], 0, current_date, 'check', null)$$,
+   '22023', null, 'a payout needs lines');
+ 
+@@ -334,7 +337,7 @@ select pg_temp.as((select g from fx));
+ select lives_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 4', 'reversal'))$$, 'the reversal is approved');
+ select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 4', 'reversal')], -30000, current_date, 'check', null)$$,
+   '22023', null, 'a payout is above zero');
+-select lives_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4', 'reversal'))$$, 'an approved line can be cancelled');
++select lives_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4', 'reversal'), 'We forgive the amount')$$, 'an approved line can be cancelled');
+ select is((select status from commission_lines where id = pg_temp.line('Deal 4', 'reversal')), 'void', 'and reads cancelled');
+ 
+ -- the rate changes and the partner's own rate is cleared
+@@ -376,6 +379,116 @@ select is(public.partner_earnings_read((select code from fx), pg_temp.h('nobody'
+ select is((select public.partner_session_read((select code from fx), pg_temp.h('s1')) ->> 'earns'), 'true', 'the session says whether the partner earns commission');
+ reset role;
+ 
++-- ---------------------------------------------------------------- fix round 1 (EN215): every money definer, cancel with a reason, void a payout
++
++select pg_temp.as((select s from fx));
++select throws_ok($$select public.commission_rule_clear((select a from fx), null)$$, '42501', 'client not found', 'staff without the grant cannot clear a rate (m3)');
++select throws_ok($$select public.commission_line_void((select a from fx), (select min(id) from commission_lines), 'x')$$, '42501', 'client not found', 'nor cancel a line (m3)');
++select throws_ok($$select public.commission_line_catch_up((select a from fx), (select min(id) from referrals), 'x')$$, '42501', 'client not found', 'nor add a catch-up line');
++select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), 100, 'x')$$, '42501', 'client not found', 'nor an adjustment');
++select throws_ok($$select public.payout_void((select a from fx), (select min(id) from payouts), 'x')$$, '42501', 'client not found', 'nor void a payout');
++select pg_temp.as((select m2 from fx));
++select throws_ok($$select public.commission_rule_clear((select a from fx), null)$$, '42501', 'client not found', 'another agency''s owner cannot clear a rate (m3)');
++select throws_ok($$select public.commission_line_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'nor cancel a line (m3)');
++select throws_ok($$select public.commission_line_catch_up((select a from fx), -1, 'x')$$, '42501', 'client not found', 'nor add a catch-up line');
++select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), 100, 'x')$$, '42501', 'client not found', 'nor an adjustment');
++select throws_ok($$select public.payout_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'nor void a payout');
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.commission_line_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'an unknown line answers the same (m3)');
++select throws_ok($$select public.commission_line_catch_up((select a from fx), -1, 'x')$$, '42501', 'client not found', 'an unknown referral too');
++select throws_ok($$select public.payout_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'an unknown payout too');
++select throws_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4', 'reversal'), '  ')$$, '22023', 'Say why the line is cancelled.',
++  'cancelling a line needs a reason (I3)');
++
++-- I1: a payout is voided with a reason; it stays, and its lines go back to approved
++reset role;
++create temp table py as select id from payouts;
++grant select on py to authenticated;
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.payout_void((select a from fx), (select id from py), '')$$, '22023', 'Say why the payout is voided.', 'voiding needs a reason');
++select lives_ok($$select public.payout_void((select a from fx), (select id from py), 'The check bounced')$$, 'a money holder voids the payout');
++reset role;
++select is((select array[(voided_at is not null)::text, (voided_by = (select g from fx))::text, void_reason, total_cents::text] from payouts),
++  array['true', 'true', 'The check bounced', '55000'], 'the payout stays, voided, with who and why');
++select is((select array_agg(status || ':' || coalesce(payout_id::text, 'none') order by id) from commission_lines where id in (pg_temp.line('Deal 1'), pg_temp.line('Deal 4'))),
++  array['approved:none', 'approved:none'], 'its lines are approved again, in no payout');
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.payout_void((select a from fx), (select id from py), 'Again')$$, '22023', 'This payout is already voided.', 'a payout is voided once');
++reset role;
++set local role service_role;
++select is((select array[e ->> 'paid_year_cents', jsonb_array_length(e -> 'payouts')::text, e ->> 'owed_cents']
++           from (select public.partner_earnings_read((select code from fx), pg_temp.h('s1'), null) as e) x),
++  array['0', '0', '55000'], 'the partner reads no voided payout and nothing paid; the lines are owed again');
++reset role;
++select pg_temp.as((select g from fx));
++select lives_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000, current_date, 'ach', null)$$,
++  'a new payout takes a line again');
++reset role;
++select is((select count(*) from payouts y where y.voided_at is null
++           and y.total_cents <> (select coalesce(sum(l.amount_cents), 0) from commission_lines l where l.payout_id = y.id)), 0::bigint,
++  'a payout not voided has a total equal to its lines');
++select is((select count(*) from audit_log where action = 'money.payouts.update' and after ->> 'void_reason' = 'changed' and after ? 'voided_at'), 1::bigint,
++  'the void is audited, its reason as changed');
++
++-- the Deal 4 line, approved again but its fee voided: cancelled with a reason (I3)
++select pg_temp.as((select g from fx));
++select lives_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4'), 'The fee was refunded before we paid')$$, 'a line is cancelled with a reason');
++reset role;
++select is((select void_reason from commission_lines where id = pg_temp.line('Deal 4')), 'The fee was refunded before we paid', 'the reason is kept for staff');
++
++-- I2: a catch-up line for a fee already paid; never for a partner who earns no commission
++create temp table rr as
++select (select r.id from referrals r join deal_fees f on f.opportunity_id = r.opportunity_id where f.id = pg_temp.fee('Deal 2')) as r2,
++       (select r.id from referrals r join deal_fees f on f.opportunity_id = r.opportunity_id where f.id = pg_temp.fee('Deal 5')) as r5;
++grant select on rr to authenticated;
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Credit given late')$$, 'PD010', null,
++  'no catch-up for a partner who earns no commission');
++select throws_ok($$select public.commission_line_adjust((select a from fx), (select p2 from fx), 1000, 'Bonus')$$, 'PD010', null, 'nor an adjustment');
++select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r5 from rr), 'Late')$$, '22023', 'This referral''s fee is not paid.',
++  'a voided fee earns nothing');
++reset role;
++select pg_temp.as((select m from fx));
++select public.partner_set_commission((select a from fx), (select p2 from fx), true);
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), '')$$, '22023', 'Say why the line is added.', 'a catch-up needs a reason');
++select lives_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Switched to commission after the fee was paid')$$,
++  'switched to Yes later: the catch-up line is made');
++reset role;
++select is((select array[kind, status, amount_cents::text, (rule_id = (select id from commission_rules where partner_id is null))::text]
++           from commission_lines where referral_id = (select r2 from rr)),
++  array['earned', 'pending', '30000', 'true'], 'at the fee trigger''s own amount: 12% of the $2,500.00 fee');
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Again')$$, '22023', 'This referral already has a commission line.',
++  'one live line per referral');
++select lives_ok($$select public.commission_line_void((select a from fx), (select id from commission_lines where referral_id = (select r2 from rr)), 'Wrong partner')$$,
++  'cancelled by mistake');
++select lives_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Cancelled by mistake')$$,
++  'a cancelled line no longer blocks a new one (I3)');
++reset role;
++select is((select array_agg(status order by id) from commission_lines where referral_id = (select r2 from rr)), array['void', 'pending'],
++  'the cancelled line stays, the new one waits for approval');
++
++-- I2: a plus or minus adjustment with its reason; the partner reads "Adjustment" and the amount only
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), 0, 'Nothing')$$, '22023', null, 'an adjustment is not zero');
++select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), -5000, 'SSN 123-45-6789')$$, 'CR020', null,
++  'its reason refuses a sensitive number');
++select lives_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), -5000, 'Fee corrected to $2,000 after a partial refund')$$,
++  'a minus adjustment with its reason');
++reset role;
++select is((select array[status, amount_cents::text, coalesce(referral_id::text, 'none')] from commission_lines where kind = 'adjustment'),
++  array['pending', '-5000', 'none'], 'it waits for approval, with no referral');
++set local role service_role;
++create temp table e3 as select public.partner_earnings_read((select code from fx), pg_temp.h('s1'), null) as e;
++reset role;
++select is((select array_agg(distinct k order by k) from e3, jsonb_array_elements(e -> 'lines') l, jsonb_object_keys(l) k),
++  array['amount_cents', 'business', 'date', 'kind', 'paid_on', 'status'], 'an adjustment adds no key');
++select is((select l ->> 'business' from e3, jsonb_array_elements(e -> 'lines') l where l ->> 'kind' = 'adjustment'), null, 'an adjustment names no business');
++select is((select e::text ~* 'refund|corrected|mistake|bounced|reason|note|Check 1042|rate|fee' from e3), false, 'the partner never reads a reason, a reference, a rate or a fee');
++select is((select count(*) from audit_log where action = 'money.commission_lines.insert' and after ->> 'note' = 'changed'), 3::bigint,
++  'catch-ups and adjustments are audited, their reason as changed');
++
+ -- ---------------------------------------------------------------- after a change of person
+ 
+ select pg_temp.as((select m from fx));
+diff --git a/tests/e2e/partners.spec.ts b/tests/e2e/partners.spec.ts
+index 88372661..0617f4e7 100644
+--- a/tests/e2e/partners.spec.ts
++++ b/tests/e2e/partners.spec.ts
+@@ -543,6 +543,13 @@ test.describe.serial("partner portal", () => {
+     await rate.getByRole("textbox", { name: "Percent" }).fill("10");
+     await rate.getByRole("button", { name: "Save rate" }).click();
+     await expect(rate).toContainText("Now: 10% of the fee");
++    // fix round 1 (m2): the partner's Earnings before anything is earned
++    await phone.setViewportSize({ width: 390, height: 844 });
++    await phone.goto(`/partners/${code}/earnings`);
++    await expect(phone.getByText("No earnings yet")).toBeVisible();
++    await axe(phone);
++    await fits(phone, 390);
++    await shot94d(phone, "partner-earnings-empty-390");
+     await seedPaidReferralFee(clientId, "Northgate Growth", "Harbor Street Bakery", 2_500_000, 98_765_432); // a $2,500.00 fee
+     await page.reload();
+     await hydrated(page);
+@@ -556,12 +563,46 @@ test.describe.serial("partner portal", () => {
+     await fits(page, 390);
+     await shot94d(page, "staff-commissions-to-approve-390");
+     await page.setViewportSize({ width: 1440, height: 900 });
++    // fix round 1 (I3): cancelling asks why and says what changes; Keep it changes nothing
++    await line.getByRole("button", { name: "Cancel line: Northgate Growth's line for Harbor Street Bakery" }).click();
++    await expect(line).toContainText("Cancel Northgate Growth's line for Harbor Street Bakery of $250.00? The partner sees it as Cancelled");
++    await expect(line.getByLabel("Why (only your team sees this)")).toBeFocused();
++    await line.getByRole("button", { name: "Keep it" }).click();
++    await expect(line.getByRole("button", { name: "Cancel line: Northgate Growth's line for Harbor Street Bakery" })).toBeFocused();
++    await line.getByRole("button", { name: "Cancel line: Northgate Growth's line for Harbor Street Bakery" }).click();
++    await line.getByLabel("Why (only your team sees this)").fill("Entered by mistake");
++    await axe(page);
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94d(page, "staff-commissions-cancel-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await shot94d(page, "staff-commissions-cancel-1440");
++    await line.getByRole("button", { name: "Cancel the line" }).click();
++    await expect(toApprove).toContainText("Nothing to approve.");
++    // fix round 1 (I2): the paid fee with no live line can be caught up, with a reason
++    const missing = page.getByRole("region", { name: "Paid fees with no commission line" });
++    await expect(missing).toContainText("Harbor Street Bakery");
++    await missing.getByRole("button", { name: "Add the line: Northgate Growth's line for Harbor Street Bakery" }).click();
++    await missing.getByLabel("Why (only your team sees this)").fill("Cancelled by mistake");
++    await shot94d(page, "staff-commissions-catch-up-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94d(page, "staff-commissions-catch-up-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await missing.getByRole("button", { name: "Add the line", exact: true }).click();
++    await expect(missing).toHaveCount(0);
++    await expect(line).toContainText("Why: Cancelled by mistake");
++    await expect(line).toContainText("$250.00");
+     await line.getByRole("button", { name: "Approve Northgate Growth's line for Harbor Street Bakery" }).click();
+     await expect(toApprove).toContainText("Nothing to approve.");
+     const ready = page.getByRole("region", { name: "Ready to pay" });
+     await expect(ready).toContainText("Ready for payouts");
+     await axe(page);
+     await shot94d(page, "staff-commissions-ready-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94d(page, "staff-commissions-ready-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
+     const payout = ready.getByRole("form", { name: "Record a payout to Northgate Growth" });
+     await payout.getByLabel("How").selectOption({ label: "Check" });
+     await payout.getByLabel("Reference (optional)").fill("Check 1042");
+@@ -571,6 +612,24 @@ test.describe.serial("partner portal", () => {
+     const payouts = page.getByRole("region", { name: "Payouts" });
+     await expect(payouts.getByRole("listitem").filter({ hasText: "Northgate Growth" })).toContainText("Check 1042");
+     await expect(payouts).toContainText("$250.00");
++    // fix round 1 (I1): a payout recorded by mistake is voided with a reason; its line is ready to pay again
++    const recorded = payouts.getByRole("listitem").filter({ hasText: "Check 1042" });
++    await recorded.getByRole("button", { name: "Void payout: $250.00 payout to Northgate Growth" }).click();
++    await recorded.getByLabel("Why (only your team sees this)").fill("The check bounced");
++    await shot94d(page, "staff-commissions-void-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94d(page, "staff-commissions-void-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await recorded.getByRole("button", { name: "Void the payout" }).click();
++    await expect(recorded).toContainText("Voided");
++    await expect(recorded).toContainText("The check bounced");
++    await expect(payouts).toContainText(`Paid in ${new Date().getFullYear()}: $0.00`);
++    await expect(ready).toContainText("Ready for payouts");
++    await ready.getByRole("form", { name: "Record a payout to Northgate Growth" }).getByLabel("Reference (optional)").fill("Check 1043");
++    await ready.getByRole("button", { name: "Record payout of $250.00" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "Payout of" })).toHaveText("Payout of $250.00 to Northgate Growth recorded.");
++    await expect(payouts).toContainText(`Paid in ${new Date().getFullYear()}: $250.00`);
+     await axe(page);
+     await shot94d(page, "staff-commissions-paid-1440");
+     await page.setViewportSize({ width: 390, height: 844 });
+@@ -591,9 +650,10 @@ test.describe.serial("partner portal", () => {
+     await expect(statement).toContainText("Harbor Street Bakery");
+     await expect(statement).toContainText("$250.00");
+     await expect(statement).toContainText("Paid");
+-    await expect(phone.getByRole("region", { name: "Payments to you" })).toContainText("Check");
++    await expect(phone.getByRole("region", { name: "Payments to you" }).getByRole("listitem")).toHaveCount(1); // the voided payout is not shown
++    await expect(statement).toContainText("Cancelled");
+     const earningsText = await phone.locator("main").innerText();
+-    expect(earningsText).not.toMatch(/%|\bfees?\b|\brates?\b|\bbase\b|2,500|25,000|987,654|Check 1042/i); // EN182: never the rate, the fee, its base, the deal value or the reference
++    expect(earningsText).not.toMatch(/%|\bfees?\b|\brates?\b|\bbase\b|2,500|25,000|987,654|Check 104|bounced|mistake/i); // EN182: never the rate, the fee, its base, the deal value or the reference
+     await axe(phone);
+     await fits(phone, 390);
+     await shot94d(phone, "partner-earnings-390");
+@@ -603,7 +663,7 @@ test.describe.serial("partner portal", () => {
+     expect(csv.headers()["content-type"]).toContain("text/csv");
+     const csvText = await csv.text();
+     expect(csvText).toContain("Harbor Street Bakery,250.00,Paid,");
+-    expect(csvText).not.toMatch(/fee|rate|base|2500|25000|98765432|Check 1042/i);
++    expect(csvText).not.toMatch(/fee|rate|base|2500|25000|98765432|Check 104|bounced|mistake/i);
+     await context.close();
+ 
+     // staff: the partner's Commission card, and the Documents column on Partners
+@@ -612,7 +672,15 @@ test.describe.serial("partner portal", () => {
+     const card = page.getByRole("region", { name: "Commission" });
+     await expect(card).toContainText("Rate: 10% of the fee (the program rate)");
+     await expect(card).toContainText("Payouts can be recorded.");
+-    await expect(card.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" })).toContainText("Paid");
++    await expect(card.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" }).first()).toContainText("Paid");
++    // fix round 1 (I2): a plus or minus adjustment with a reason only staff see
++    await card.getByText("Add an adjustment").click();
++    await card.getByRole("textbox", { name: "Amount in dollars" }).fill("50");
++    await card.getByRole("textbox", { name: "Why (only your team sees this)" }).fill("Bonus for the first referral");
++    await card.getByRole("button", { name: "Add the adjustment" }).click();
++    await expect(card.getByRole("status")).toHaveText("Adjustment added. Approve it on Commissions.");
++    await expect(card).toContainText("Waiting to be paid: $50.00");
++    await expect(card.getByRole("listitem").filter({ hasText: "Adjustment" })).toContainText("Why: Bonus for the first referral");
+     await axe(page);
+     await shot94d(page, "staff-partner-commission-1440");
+     await page.setViewportSize({ width: 390, height: 844 });
+diff --git a/tests/unit/partners/commissions.test.ts b/tests/unit/partners/commissions.test.ts
+index 8f406854..7e2b3620 100644
+--- a/tests/unit/partners/commissions.test.ts
++++ b/tests/unit/partners/commissions.test.ts
+@@ -1,5 +1,5 @@
+ import { expect, test } from "vitest";
+-import { earningsCsv, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
++import { earningsCsv, lineName, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
+ 
+ // Task 94d: the words and spreadsheets of partner commissions. Partners read amounts and words only (EN182): never a rate, a fee, a base,
+ // a deal value or a payout's reference.
+@@ -13,6 +13,10 @@ test("a line reads one word, for the partner and for staff", () => {
+   expect(lineWord({ kind: "reversal", status: "pending" }, "partner")).toBe("Reversed");
+   expect(lineWord({ kind: "reversal", status: "pending" }, "staff")).toBe("Reversal to approve");
+   expect(lineWord({ kind: "reversal", status: "void" }, "partner")).toBe("Cancelled");
++  // fix round 1 (I2): an adjustment reads its status like any line; its name is "Adjustment" (lineName)
++  expect(lineWord({ kind: "adjustment", status: "pending" }, "partner")).toBe("In review");
++  expect(lineName({ kind: "adjustment", business: null })).toBe("Adjustment");
++  expect(lineName({ kind: "earned", business: "Harbor Street Bakery" })).toBe("Harbor Street Bakery");
+ });
+ 
+ test("a rate in words, for staff only", () => {
+@@ -40,10 +44,11 @@ test("the partner's statement is dates, businesses, amounts and words, with a to
+     { date: "2026-10-12", business: "=Ridgeline, Auto", kind: "earned", amount_cents: 30000, status: "pending", paid_on: null },
+     { date: "2026-10-01", business: "Bayview", kind: "reversal", amount_cents: -30000, status: "approved", paid_on: null },
+     { date: "2026-09-20", business: "Westfield", kind: "earned", amount_cents: 42000, status: "paid", paid_on: "2026-10-01" },
++    { date: "2026-09-18", business: null, kind: "adjustment", amount_cents: -2000, status: "approved", paid_on: null },
+   ]);
+   expect(csv).toBe(
+-    'Date,Business,Amount,Status,Paid on\r\n2026-10-12,"\'=Ridgeline, Auto",300.00,In review,\r\n2026-10-01,Bayview,-300.00,Reversed,\r\n2026-09-20,Westfield,420.00,Paid,2026-10-01\r\n' +
+-      "Total,,420.00,,\r\n",
++    'Date,Business,Amount,Status,Paid on\r\n2026-10-12,"\'=Ridgeline, Auto",300.00,In review,\r\n2026-10-01,Bayview,-300.00,Reversed,\r\n2026-09-20,Westfield,420.00,Paid,2026-10-01\r\n2026-09-18,Adjustment,-20.00,Approved,\r\n' +
++      "Total,,400.00,,\r\n",
+   );
+   expect(csv).not.toMatch(/rate|fee|base|value/i);
+ });

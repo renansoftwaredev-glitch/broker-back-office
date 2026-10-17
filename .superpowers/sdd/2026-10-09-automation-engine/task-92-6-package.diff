@@ -1,0 +1,1165 @@
+diff --git a/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts b/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
+index e8b3a91a..1ad322eb 100644
+--- a/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
++++ b/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
+@@ -1,5 +1,5 @@
+ import { cookieFrom, csrfMatches, isProgramCode, partnerPath, sameOrigin, SESSION_COOKIE } from "@/lib/partners/auth";
+-import { partnerDocuments } from "@/lib/partners/documents-portal";
++import { partnerDocuments, portalTry } from "@/lib/partners/documents-portal";
+ import { appOrigin, forbidden, seeOther, signInPath } from "@/lib/partners/portal";
+ import { issueSigningLink, signingLinkPath } from "@/lib/signing/link";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+@@ -19,6 +19,8 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
+   const token = cookieFrom(request, SESSION_COOKIE) ?? "";
+   const form = smallBody(request, 4096) ? await request.formData().catch(() => null) : null;
+   if (!csrfMatches(token, form?.get("csrf"))) return forbidden();
++  // Task 92 C43: each post issues a new link, so a session gets 10 in 15 minutes (with the taxpayer ID's)
++  if ((await portalTry(code, token)) === false) return seeOther(partnerPath(code, "/documents?error=busy"));
+   const docs = await partnerDocuments(code, token);
+   if (!docs) return seeOther(signInPath(code));
+   const doc = docs[kind];
+diff --git a/src/app/(public)/partners/[code]/documents/page.tsx b/src/app/(public)/partners/[code]/documents/page.tsx
+index 542587d6..c6643b66 100644
+--- a/src/app/(public)/partners/[code]/documents/page.tsx
++++ b/src/app/(public)/partners/[code]/documents/page.tsx
+@@ -18,6 +18,7 @@ const day = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US",
+ const NOTES: Record<string, string> = {
+   closed: "That document is not ready to sign. Reload the page to see where it stands.",
+   retry: "Something went wrong. Please try again.",
++  busy: "Too many tries. Wait 15 minutes and try again.",
+ };
+ 
+ // "Your documents" (Task 94c; spec §10.3; mockups mock-partner-documents and mock-partner-documents-done): the partner agreement and, for a
+diff --git a/src/lib/actions/signing.ts b/src/lib/actions/signing.ts
+index 3fc5532e..26c96a20 100644
+--- a/src/lib/actions/signing.ts
++++ b/src/lib/actions/signing.ts
+@@ -673,18 +673,34 @@ const starterSchema = z.object({ client_id: recordId() });
+ 
+ /**
+  * "Add the starter documents" (owners and admins): Trifecta's starter partner agreement, its version without pay (EN212) and W-9 (placeholders for the client's lawyer to
+- * review) become two of the client's templates, through the same path as a typed document and a saved template, and the program's choice.
++ * review) become the client's templates, through the same path as a typed document and a saved template, and the program's choice.
++ * Task 92 C46: only a slot with no live template gets a starter, and each is chosen as soon as it is made, so a second press adds nothing
++ * and a failure part way leaves no template unchosen (the next press fills the rest).
++ * ponytail: two presses at the same moment can both fill an empty slot; the button is disabled while it works.
+  */
+ export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number>>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(starterSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
+-    const { data: program, error: programError } = await supabase.from("partner_programs").select("name").eq("client_id", data.client_id).maybeSingle();
++    const { data: program, error: programError } = await supabase
++      .from("partner_programs")
++      .select("name, agreement_template_id, w9_template_id, unpaid_agreement_template_id")
++      .eq("client_id", data.client_id)
++      .maybeSingle();
+     if (programError) throw dbFailure(programError, "read the partner program");
+     if (!program) throw fail(message("PD001"));
++    const chosen = [program.agreement_template_id, program.unpaid_agreement_template_id, program.w9_template_id].filter((id): id is number => id !== null);
++    const { data: live, error: liveError } = await supabase.from("signing_templates").select("id").eq("client_id", data.client_id).in("id", chosen).is("archived_at", null);
++    if (liveError) throw dbFailure(liveError, "read the templates");
++    const isLive = (id: number | null) => (id !== null && live.some((t) => t.id === id) ? id : null);
++    const ids: Record<StarterKind, number | null> = {
++      agreement: isLive(program.agreement_template_id),
++      unpaid_agreement: isLive(program.unpaid_agreement_template_id),
++      w9: isLive(program.w9_template_id),
++    };
+     const admin = createAdminSupabase();
+-    const ids: Partial<Record<StarterKind, number>> = {};
+     for (const kind of STARTER_KINDS) {
++      if (ids[kind] !== null) continue;
+       const doc = await starterDocument(kind, program.name);
+       // a template's file belongs to no contact or deal (the generated type cannot say a bigint argument may be null)
+       const documentId = await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, doc.bytes);
+@@ -702,14 +718,14 @@ export async function addPartnerStarterDocuments(input: { client_id: number }):
+       });
+       if (!saved.ok) return saved;
+       ids[kind] = saved.data.template_id;
++      const { error } = await supabase.rpc("partner_documents_save", {
++        p_client_id: data.client_id,
++        p_agreement_template_id: ids.agreement as number,
++        p_w9_template_id: ids.w9 as number,
++        p_unpaid_agreement_template_id: ids.unpaid_agreement as number,
++      });
++      if (error) throw dbFailure(error, "choose the partner documents");
+     }
+-    const { error } = await supabase.rpc("partner_documents_save", {
+-      p_client_id: data.client_id,
+-      p_agreement_template_id: ids.agreement!,
+-      p_w9_template_id: ids.w9!,
+-      p_unpaid_agreement_template_id: ids.unpaid_agreement!,
+-    });
+-    if (error) throw dbFailure(error, "choose the partner documents");
+     return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9! } };
+   });
+ }
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index e51f04f0..c7c950f0 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1661,14 +1661,14 @@ isOneToOne: false
+                   ]
+                 },"partner_sessions": {
+                   Row: {
+-                    "client_id": number,"created_at": string,"expires_at": string,"id_hash": string,"partner_user_id": number,"updated_at": string
++                    "client_id": number,"created_at": string,"expires_at": string,"id_hash": string,"partner_user_id": number,"tries": number,"tries_from": string | null,"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "client_id": number,"created_at"?: string,"expires_at": string,"id_hash": string,"partner_user_id": number,"updated_at"?: string
++                    "client_id": number,"created_at"?: string,"expires_at": string,"id_hash": string,"partner_user_id": number,"tries"?: number,"tries_from"?: string | null,"updated_at"?: string
+                   }
+                   Update: {
+-                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id_hash"?: string,"partner_user_id"?: number,"updated_at"?: string
++                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id_hash"?: string,"partner_user_id"?: number,"tries"?: number,"tries_from"?: string | null,"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+@@ -1721,14 +1721,14 @@ isOneToOne: false
+                   ]
+                 },"partners": {
+                   Row: {
+-                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"earns_commission": boolean,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string,"w9_request_id": number | null
++                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"earns_commission": boolean,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"tin_value_id": number | null,"updated_at": string,"w9_request_id": number | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
++                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"tin_value_id"?: number | null,"updated_at"?: string,"w9_request_id"?: number | null
+                   }
+                   Update: {
+-                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
++                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"tin_value_id"?: number | null,"updated_at"?: string,"w9_request_id"?: number | null
+                   }
+                   Relationships: [
+                     {
+@@ -1749,6 +1749,12 @@ isOneToOne: false
+ isOneToOne: false
+       referencedRelation: "contacts"
+       referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "partners_tin_value_fkey"
++      columns: ["client_id","tin_value_id"]
++isOneToOne: false
++      referencedRelation: "vault_values"
++      referencedColumns: ["client_id","id"]
+     },{
+       foreignKeyName: "partners_w9_request_fkey"
+       columns: ["client_id","w9_request_id"]
+@@ -2025,14 +2031,14 @@ isOneToOne: false
+                   ]
+                 },"referrals": {
+                   Row: {
+-                    "business_name": string,"client_id": number,"confirm_expires_at": string | null,"confirm_hash": string | null,"confirm_sent_at": string | null,"consent_sha256": string,"consent_version": string,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"first_name": string,"funded_at": string | null,"id": number,"last_name": string,"notes": string | null,"opportunity_id": number | null,"outcome": string,"owner_consent_at": string | null,"owner_ip": string | null,"owner_user_agent": string | null,"partner_id": number,"partner_user_id": number | null,"purpose": string,"source": string,"updated_at": string
++                    "business_name": string,"client_id": number,"confirm_expires_at": string | null,"confirm_hash": string | null,"confirm_sent_at": string | null,"consent_sha256": string,"consent_version": string,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"first_name": string,"funded_at": string | null,"id": number,"last_name": string,"notes": string | null,"opportunity_id": number | null,"outcome": string,"owner_consent_at": string | null,"owner_ip": string | null,"owner_user_agent": string | null,"partner_id": number,"partner_user_id": number | null,"purpose": string,"source": string,"submit_ip": string | null,"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "business_name": string,"client_id": number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256": string,"consent_version": string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name": string,"funded_at"?: string | null,"id"?: never,"last_name": string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome": string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id": number,"partner_user_id"?: number | null,"purpose": string,"source": string,"updated_at"?: string
++                    "business_name": string,"client_id": number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256": string,"consent_version": string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name": string,"funded_at"?: string | null,"id"?: never,"last_name": string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome": string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id": number,"partner_user_id"?: number | null,"purpose": string,"source": string,"submit_ip"?: string | null,"updated_at"?: string
+                   }
+                   Update: {
+-                    "business_name"?: string,"client_id"?: number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256"?: string,"consent_version"?: string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name"?: string,"funded_at"?: string | null,"id"?: never,"last_name"?: string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome"?: string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id"?: number,"partner_user_id"?: number | null,"purpose"?: string,"source"?: string,"updated_at"?: string
++                    "business_name"?: string,"client_id"?: number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256"?: string,"consent_version"?: string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name"?: string,"funded_at"?: string | null,"id"?: never,"last_name"?: string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome"?: string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id"?: number,"partner_user_id"?: number | null,"purpose"?: string,"source"?: string,"submit_ip"?: string | null,"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+@@ -2821,14 +2827,14 @@ isOneToOne: false
+                   ]
+                 },"vault_access_log": {
+                   Row: {
+-                    "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"updated_at": string,"user_id": string | null
++                    "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"source": string | null,"updated_at": string,"user_id": string | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "action": string,"client_id": number,"created_at"?: string,"id"?: never,"item_id": number,"item_kind": string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"updated_at"?: string,"user_id"?: string | null
++                    "action": string,"client_id": number,"created_at"?: string,"id"?: never,"item_id": number,"item_kind": string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"source"?: string | null,"updated_at"?: string,"user_id"?: string | null
+                   }
+                   Update: {
+-                    "action"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"item_id"?: number,"item_kind"?: string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"updated_at"?: string,"user_id"?: string | null
++                    "action"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"item_id"?: number,"item_kind"?: string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"source"?: string | null,"updated_at"?: string,"user_id"?: string | null
+                   }
+                   Relationships: [
+                     
+@@ -3625,6 +3631,9 @@ isOneToOne: false
+ "partner_link_issue":
+ { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
+                            },
++"partner_portal_try":
++{ Args: { "p_code": string,"p_session_hash": string }; Returns: boolean
++                           },
+ "partner_program_save":
+ { Args: { "p_client_id": number,"p_kind": string,"p_name": string }; Returns: number
+                            },
+@@ -3950,7 +3959,7 @@ isOneToOne: false
+                            },
+ "vault_access_page":
+ { Args: { "p_client_id": number,"p_limit": number,"p_offset": number }; Returns: {
+-              "action": string,"contact_name": string,"created_at": string,"deal_name": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"user_id": string
++              "action": string,"contact_name": string,"created_at": string,"deal_name": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"source": string,"user_id": string
+             }[]
+                            },
+ "vault_dispose_claim":
+diff --git a/src/lib/partners/document-actions.ts b/src/lib/partners/document-actions.ts
+index f56295b9..dc651804 100644
+--- a/src/lib/partners/document-actions.ts
++++ b/src/lib/partners/document-actions.ts
+@@ -9,7 +9,7 @@ import { seal } from "@/lib/vault/crypto";
+ import { normalizeVaultValue, valueContext } from "@/lib/vault/files";
+ import { newWrappedKey } from "@/lib/vault/server";
+ import { csrfMatches, partnerPath, SESSION_COOKIE } from "./auth";
+-import { partnerDocuments } from "./documents-portal";
++import { partnerDocuments, portalTry } from "./documents-portal";
+ import { appOrigin, programByCode } from "./portal";
+ 
+ // The W-9's taxpayer ID from the partner portal (Task 94c; spec §10). A server action, so it works without JavaScript. The number is sealed
+@@ -28,6 +28,8 @@ export async function saveTaxpayerId(code: string, _previous: TinState, form: Fo
+   if (!origin || !csrfMatches(sessionToken, form.get("csrf"))) return REFUSED;
+   const program = await programByCode(code);
+   if (!program) return REFUSED;
++  // Task 92 C43: every post counts, with the Sign posts: 10 per session in 15 minutes
++  if ((await portalTry(code, sessionToken)) === false) return { error: "Too many tries. Wait 15 minutes and try again." };
+   const kind = form.get("tin_kind");
+   if (kind !== "ssn" && kind !== "ein") return { error: "Choose whether it is an SSN or an EIN.", field: "tin_kind" };
+   const normal = normalizeVaultValue(kind, String(form.get("tin") ?? "").slice(0, 40));
+diff --git a/src/lib/partners/documents-portal.ts b/src/lib/partners/documents-portal.ts
+index b839a45a..e460a26c 100644
+--- a/src/lib/partners/documents-portal.ts
++++ b/src/lib/partners/documents-portal.ts
+@@ -26,6 +26,17 @@ export async function partnerDocuments(code: string, sessionToken: string): Prom
+   return data as PartnerDocuments | null;
+ }
+ 
++/**
++ * Counts a Sign or taxpayer ID post from the portal (Task 92 C43): false after the session's 10th in 15 minutes, null for no live session
++ * (the caller then sends the partner to sign in, as for any post).
++ */
++export async function portalTry(code: string, sessionToken: string): Promise<boolean | null> {
++  if (!isProgramCode(code) || !isLinkToken(sessionToken)) return null;
++  const { data, error } = await createAdminSupabase().rpc("partner_portal_try", { p_code: code, p_session_hash: tokenHash(sessionToken) });
++  if (error) throw Object.assign(new Error("Could not count the portal post"), { code: error.code });
++  return data as boolean | null;
++}
++
+ /** Documents waiting for the partner: to sign, or (the W-9) a taxpayer ID still to give. */
+ export const documentsToDo = (d: PartnerDocuments): number =>
+   (d.agreement.state === "to_sign" ? 1 : 0) + (d.w9 && (d.w9.state === "to_sign" || (d.w9.state !== "not_sent" && d.w9.state !== "closed" && d.tin === null)) ? 1 : 0);
+diff --git a/src/lib/partners/referral-form.ts b/src/lib/partners/referral-form.ts
+index 4ed473a9..977b64ca 100644
+--- a/src/lib/partners/referral-form.ts
++++ b/src/lib/partners/referral-form.ts
+@@ -50,7 +50,9 @@ const name = (what: string, max: number) =>
+     .trim()
+     .min(1, `Enter ${what}`)
+     .max(max, `Use ${max} characters or fewer`)
+-    .refine((t) => !/[\u0000-\u001f\u007f<>]/.test(t), "Use letters, numbers and punctuation only");
++    .refine((t) => !/[\u0000-\u001f\u007f<>]/.test(t), "Use letters, numbers and punctuation only")
++    // Task 92 C37: a name becomes a contact, company and deal name, so it never carries an SSN or a card number (the database refuses it too)
++    .refine((t) => !findSensitive(t), "Take out the Social Security, card or account number.");
+ 
+ const ticked = (message: string) => z.literal("on", { error: message });
+ 
+diff --git a/src/lib/vault/access-log.ts b/src/lib/vault/access-log.ts
+index 6bb8e328..6eceb2fe 100644
+--- a/src/lib/vault/access-log.ts
++++ b/src/lib/vault/access-log.ts
+@@ -18,6 +18,7 @@ export type AccessLogRow = {
+   item_number: number | null;
+   deal_name: string | null; // the document's deal
+   contact_name: string | null; // the item's contact
++  source: string | null; // 'partner_portal': a partner's taxpayer ID from their portal (Task 92 C48); null: as user_id says
+ };
+ 
+ export const ACCESS_WORDS = {
+@@ -30,6 +31,7 @@ export const ACCESS_WORDS = {
+   document: "Document",
+   value: "Stored number",
+   system: "System",
++  partnerPortal: "Partner portal",
+   noReason: "None given",
+   ownRecords: "The business's own records",
+   notOnFile: "No longer on file",
+@@ -82,12 +84,17 @@ function reason(row: AccessLogRow): string {
+   return row.reason_text ? `${label}: ${row.reason_text}` : label;
+ }
+ 
+-// The rows as the screen shows them. A disposal with no user is the retention schedule's, not the client link's.
++// The rows as the screen shows them. A disposal with no user is the retention schedule's, not the client link's; a partner portal save says so.
+ export function accessLogRows(rows: AccessLogRow[], emails: Map<string, string>, timeZone: string) {
+   return rows.map((row) => ({
+     key: row.id,
+     when: formatDateTime(row.created_at, timeZone),
+-    who: row.user_id === null && row.action === "dispose" ? ACCESS_WORDS.system : vaultActor(row.user_id, emails),
++    who:
++      row.source === "partner_portal"
++        ? ACCESS_WORDS.partnerPortal
++        : row.user_id === null && row.action === "dispose"
++          ? ACCESS_WORDS.system
++          : vaultActor(row.user_id, emails),
+     what: what(row),
+     where: where(row),
+     action: action(row),
+diff --git a/src/lib/vault/files.ts b/src/lib/vault/files.ts
+index 4ce8c5e5..63cef142 100644
+--- a/src/lib/vault/files.ts
++++ b/src/lib/vault/files.ts
+@@ -68,7 +68,8 @@ export type ValueKind = (typeof VALUE_KINDS)[number];
+ // What each kind of number is called (the vault panel, the lender packages).
+ export const VALUE_LABELS: Record<ValueKind, string> = { ssn: "SSN", itin: "ITIN", ein: "EIN", dob: "Date of birth", account_number: "Account number" };
+ 
+-// Who uploaded or opened a vault item, in words: a team member's email; "Client link" for no user (the document link); "Former team
++// Who uploaded or opened a vault item, in words: a team member's email; "Client link" for no user (the document link; the access log
++// names the partner portal from its source); "Former team
+ // member" for a user no longer on the team, or one whose email could not be read (`||`: an empty email is no name). Never blank.
+ export const vaultActor = (userId: string | null, emails: Map<string, string>): string =>
+   userId === null ? "Client link" : emails.get(userId) || "Former team member";
+@@ -143,6 +144,9 @@ function pastDate(raw: string) {
+   }
+ }
+ 
++// Nine digits SSA could have issued: never area 000, 666 or 900-999, group 00 or serial 0000 (Task 92 C44; as sensitive_kind in SQL).
++const SSN = /^(?!000|666|9)[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}$/;
++
+ // The value to seal and what shows masked: the last four digits ("•••• 6789"), "" for a number under 8 digits, the year for
+ // a date of birth. null = not valid.
+ export function normalizeVaultValue(kind: ValueKind, raw: string): { value: string; last4: string } | null {
+@@ -150,6 +154,7 @@ export function normalizeVaultValue(kind: ValueKind, raw: string): { value: stri
+     case "itin":
+       return digits(raw, 9, 9, ITIN);
+     case "ssn":
++      return digits(raw, 9, 9, SSN);
+     case "ein":
+       return digits(raw, 9, 9);
+     case "account_number":
+diff --git a/supabase/migrations/20261015180740_partner_carries.sql b/supabase/migrations/20261015180740_partner_carries.sql
+new file mode 100644
+index 00000000..ac28781d
+--- /dev/null
++++ b/supabase/migrations/20261015180740_partner_carries.sql
+@@ -0,0 +1,421 @@
++-- Task 92-6, partner data and abuse carries (task-92-plan.md; reviews task-94b-review.md, task-94b-re-review-1.md, task-94c-review.md,
++-- task-94c-re-review-1.md). Every changed function is re-created from its newest body (named above each), grants restated, no overloads.
++--  * C36: a partner's public link and their own form count apart (20 an hour each), so link spam never blocks the partner's form.
++--  * C37: a referral's first, last and business names refuse an SSN or a card number (CR020), as the notes do.
++--  * C39: private.referral_consent's opt-out guard reads the newest MARKETING row per channel, as the send gate does.
++--  * C40: referrals.submit_ip keeps the link submitter's address for the 5-an-hour limit; owner_ip becomes the confirmer's, as before.
++--  * C42: partners.tin_value_id records the taxpayer ID the partner gave. The portal reads that one, and the partner can give another kind
++--    than a number already in the file (a funding client's SSN); the portal never replaces a number of the same kind it was not given.
++--  * C43: partner_portal_try counts a session's Sign and taxpayer ID posts: 10 in 15 minutes (the app refuses the 11th).
++--  * C45: a taxpayer ID is saved only while the W-9 waits for the person's signature.
++--  * C47: a partner's contact (source Partner, made by partner_document_send) emits no contact.created or tag event: it is not a lead.
++--  * C48: vault_access_log.source 'partner_portal' marks the portal's saves, so the owners' log says "Partner portal", not "Client link".
++--  * C49: sending a document to the partner's new person voids the one still open to the former person.
++
++-- ---------------------------------------------------------------- columns
++
++alter table public.referrals add column submit_ip text check (char_length(submit_ip) <= 100);
++-- an unconfirmed link referral's owner_ip is still its submitter's; only the last hour counts
++update public.referrals x set submit_ip = x.owner_ip where x.source = 'link' and x.owner_consent_at is null;
++drop index public.referrals_link_ip_idx;
++create index referrals_link_submit_ip_idx on public.referrals (submit_ip, created_at) where source = 'link';
++
++create trigger reject_sensitive_first_name before insert or update of first_name on public.referrals
++  for each row execute function private.reject_sensitive('first_name');
++create trigger reject_sensitive_last_name before insert or update of last_name on public.referrals
++  for each row execute function private.reject_sensitive('last_name');
++create trigger reject_sensitive_business_name before insert or update of business_name on public.referrals
++  for each row execute function private.reject_sensitive('business_name');
++
++alter table public.partners
++  add column tin_value_id bigint,
++  add constraint partners_tin_value_fkey foreign key (client_id, tin_value_id)
++    references public.vault_values (client_id, id) on delete set null (tin_value_id);
++create index partners_tin_value_idx on public.partners (client_id, tin_value_id);
++-- a partner that saved its taxpayer ID through the portal before this column: the newest number on its contact
++update public.partners x
++set tin_value_id = (select v.id from public.vault_values v
++                    where v.client_id = x.client_id and v.contact_id = x.contact_id and v.kind in ('ssn', 'ein') and v.disposed_at is null
++                    order by v.updated_at desc limit 1)
++where exists (select 1 from public.audit_log a where a.client_id = x.client_id and a.action = 'partner.tin_saved' and a.object_id = x.id::text);
++
++-- ponytail: a counter on the session row, not a table of tries: one atomic update, nothing to trim
++alter table public.partner_sessions add column tries int not null default 0, add column tries_from timestamptz;
++
++-- null: as user_id says (a member, or the client's document link)
++alter table public.vault_access_log add column source text check (source in ('partner_portal'));
++
++drop trigger engine_contact_created on public.contacts;
++create trigger engine_contact_created after insert on public.contacts
++  for each row when (new.imported_at is null and new.source is distinct from 'Partner') execute function private.engine_contact_events();
++
++-- ---------------------------------------------------------------- functions
++
++-- As in 20261014205813_partner_referrals_review.sql, reading marketing rows only (C39).
++create or replace function private.referral_consent(p_client_id bigint, p_contact_id bigint, p_referral_id bigint, p_evidence jsonb) returns void
++language sql set search_path = ''
++as $$
++  insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
++  select p_client_id, p_contact_id, ch, 'marketing', 'granted', 'partner_referral',
++         (jsonb_build_object('referral_id', p_referral_id) || coalesce(p_evidence, '{}'::jsonb))::text
++  from unnest(array['email', 'voice']) as ch
++  where p_contact_id is not null
++    and (select x.status from public.consents x where x.client_id = p_client_id and x.contact_id = p_contact_id and x.channel = ch and x.purpose = 'marketing'
++         order by x.captured_at desc, x.id desc limit 1) is distinct from 'revoked';
++$$;
++revoke execute on function private.referral_consent(bigint, bigint, bigint, jsonb) from public, anon, authenticated, service_role;
++
++-- As in 20261014215625_partner_fix_round.sql, with the link and the form counted apart (C36) and submit_ip (C40).
++create or replace function public.partner_referral_submit(p_code text, p_session_hash bytea, p_ref_code text, p_referral jsonb, p_consent jsonb, p_confirm_hash bytea)
++returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_program public.partner_programs;
++  v_partner public.partners;
++  v_user public.partner_users;
++  v_source text;
++  v_ip text := left(nullif(btrim(p_consent ->> 'ip'), ''), 100);
++  v_email text := lower(btrim(p_referral ->> 'email'));
++  v_phone text := btrim(p_referral ->> 'phone');
++  v_first text := btrim(p_referral ->> 'first_name');
++  v_last text := btrim(p_referral ->> 'last_name');
++  v_business text := btrim(p_referral ->> 'business_name');
++  v_purpose text := btrim(p_referral ->> 'purpose');
++  v_notes text := nullif(btrim(p_referral ->> 'notes'), '');
++  v_contact bigint;
++  v_company bigint;
++  v_deal bigint;
++  v_pipeline bigint;
++  v_stage bigint;
++  v_referral bigint;
++  v_gate jsonb;
++  v_owner_mail boolean := false;
++begin
++  if v_email is null or char_length(v_email) > 254 or v_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
++     or v_phone is null or v_phone !~ '^\+1[2-9][0-9]{9}$' then
++    raise exception 'invalid referral' using errcode = '22023';
++  end if;
++  select p.* into v_program from public.partner_programs p join public.clients c on c.id = p.client_id
++  where p.code = p_code and c.deleted_at is null;
++  if not found then
++    return jsonb_build_object('result', 'none');
++  end if;
++  if p_session_hash is not null then
++    v_source := 'form';
++    select u.* into v_user from public.partner_sessions s
++    join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++    where s.id_hash = p_session_hash and s.client_id = v_program.client_id and s.expires_at > now();
++    select x.* into v_partner from public.partners x
++    where x.client_id = v_program.client_id and x.id = v_user.partner_id and x.status = 'active'
++    for update;
++  else
++    v_source := 'link';
++    select x.* into v_partner from public.partners x
++    where x.client_id = v_program.client_id and x.ref_code = p_ref_code and x.status = 'active'
++    for update;
++    select u.* into v_user from public.partner_users u where u.client_id = v_partner.client_id and u.partner_id = v_partner.id order by u.id limit 1;
++  end if;
++  if v_partner.id is null then
++    return jsonb_build_object('result', 'none');
++  end if;
++  -- the partner row's lock makes the count and the insert one step per partner
++  -- C36: the link and the partner's own form count apart, so posts on the public link never block the partner's form
++  if (select count(*) from public.referrals r where r.client_id = v_partner.client_id and r.partner_id = v_partner.id and r.source = v_source
++      and r.created_at > now() - interval '1 hour') >= 20
++     or (v_source = 'link' and (select count(*) from public.referrals r where r.source = 'link' and r.submit_ip = coalesce(v_ip, 'unknown')
++                                and r.created_at > now() - interval '1 hour') >= 5) then
++    return jsonb_build_object('result', 'limited');
++  end if;
++
++  select k.id into v_contact from public.contacts k where k.client_id = v_partner.client_id and k.email_key = v_email order by k.id limit 1;
++  if v_contact is null then
++    select k.id into v_contact from public.contacts k where k.client_id = v_partner.client_id and k.phone = v_phone order by k.id limit 1;
++  end if;
++
++  if v_contact is not null then
++    -- an existing contact is never changed and gets no email: the referral waits as a claim. submit_ip: the link's address, for its limit (C40).
++    insert into public.referrals (client_id, partner_id, partner_user_id, source, contact_id, first_name, last_name, business_name, purpose, notes,
++                                  outcome, consent_version, consent_sha256, owner_ip, owner_user_agent, submit_ip)
++    values (v_partner.client_id, v_partner.id, case when v_source = 'form' then v_user.id end, v_source, v_contact, v_first, v_last, v_business,
++            v_purpose, v_notes, 'existing_contact', p_consent ->> 'version', p_consent ->> 'sha256',
++            case when v_source = 'link' then coalesce(v_ip, 'unknown') end,
++            case when v_source = 'link' then left(p_consent ->> 'user_agent', 500) end,
++            case when v_source = 'link' then coalesce(v_ip, 'unknown') end)
++    returning id into v_referral;
++    perform private.engine_emit(v_partner.client_id, 'referral.received', 'contact', v_contact, v_contact,
++                                jsonb_build_object('match', jsonb_build_object('source', v_source),
++                                                   'vars', jsonb_build_object('partner', v_partner.name, 'partner_code', v_partner.code)));
++    perform private.referral_alert(v_partner.client_id, v_referral,
++                                   v_partner.name || ' referred ' || v_business || '. They are already a contact: decide the credit on Partners.',
++                                   '/clients/' || v_partner.client_id || '/funding/partners');
++  else
++    select p.id into v_pipeline from public.pipelines p where p.client_id = v_partner.client_id and p.key = v_program.pipeline_keys[1];
++    select s.id into v_stage from public.pipeline_stages s where s.pipeline_id = v_pipeline order by s.position, s.id limit 1;
++    if v_stage is null then
++      raise exception 'The program''s pipeline is missing.' using errcode = 'PD008';
++    end if;
++    insert into public.companies (client_id, name) values (v_partner.client_id, v_business) returning id into v_company;
++    insert into public.contacts (client_id, company_id, first_name, last_name, email, phone, source, tags)
++    values (v_partner.client_id, v_company, v_first, v_last, v_email, v_phone, 'Partner referral', array['partner_referral'])
++    returning id into v_contact;
++    insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, company_id, name, custom)
++    values (v_partner.client_id, v_pipeline, v_stage, v_contact, v_company, v_business, jsonb_build_object('use_of_funds', v_purpose))
++    returning id into v_deal;
++    if v_notes is not null then
++      insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++      values (v_partner.client_id, v_contact, v_deal, 'note', jsonb_build_object('text', 'Note from partner ' || v_partner.name || ': ' || v_notes));
++    end if;
++    insert into public.referrals (client_id, partner_id, partner_user_id, source, contact_id, opportunity_id, first_name, last_name, business_name,
++                                  purpose, notes, outcome, consent_version, consent_sha256, owner_ip, owner_user_agent, confirm_hash, confirm_expires_at,
++                                  submit_ip)
++    values (v_partner.client_id, v_partner.id, case when v_source = 'form' then v_user.id end, v_source, v_contact, v_deal, v_first, v_last,
++            v_business, v_purpose, v_notes, 'created', p_consent ->> 'version', p_consent ->> 'sha256',
++            case when v_source = 'link' then coalesce(v_ip, 'unknown') end, case when v_source = 'link' then left(p_consent ->> 'user_agent', 500) end,
++            p_confirm_hash, case when p_confirm_hash is not null then now() + interval '14 days' end,
++            case when v_source = 'link' then coalesce(v_ip, 'unknown') end)
++    returning id into v_referral;
++    if p_confirm_hash is not null then
++      -- the confirmation is a requested transactional email (send anyway: a closed day does not hold it); the gate still refuses it on a
++      -- counsel hold, a bounced address or Do not disturb
++      v_gate := private.send_gate(v_partner.client_id, v_contact, 'email', 'transactional', null, 'referral_confirm', null, true, now());
++      v_owner_mail := v_gate ->> 'decision' = 'send';
++    end if;
++    perform private.engine_emit(v_partner.client_id, 'referral.received', 'opportunity', v_deal, v_contact,
++                                jsonb_build_object('match', jsonb_build_object('source', v_source),
++                                                   'vars', jsonb_build_object('partner', v_partner.name, 'partner_code', v_partner.code)));
++    perform private.referral_alert(v_partner.client_id, v_referral, v_partner.name || ' referred ' || v_business || '. Call the business owner soon.',
++                                   '/clients/' || v_partner.client_id || '/opportunities/' || v_deal);
++  end if;
++
++  return jsonb_build_object('result', 'ok', 'referral_id', v_referral, 'client_id', v_partner.client_id, 'program', v_program.name,
++                            'partner', v_partner.name, 'partner_to', v_user.email, 'partner_person', v_user.name, 'source', v_source,
++                            'owner_to', case when v_owner_mail then v_email end, 'owner_first', v_first);
++end;
++$$;
++
++-- As in 20261014215625_partner_fix_round.sql, voiding the former person's open request (C49).
++create or replace function public.partner_document_send(p_client_id bigint, p_partner_id bigint, p_kind text, p_expires_at timestamptz) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_partner public.partners;
++  v_user public.partner_users;
++  v_template bigint;
++  v_last bigint;
++  v_contact bigint;
++  v_request bigint;
++  v_open public.signing_requests;
++begin
++  perform private.require_client_admin(p_client_id);
++  if p_kind is null or p_kind not in ('agreement', 'w9') then
++    raise exception 'the agreement or the W-9' using errcode = '22023';
++  end if;
++  select * into v_partner from public.partners x where x.client_id = p_client_id and x.id = p_partner_id for update;
++  if not found then
++    raise exception 'partner not found' using errcode = 'P0002';
++  end if;
++  if v_partner.status <> 'active' then
++    raise exception 'This partner is paused.' using errcode = 'PD002';
++  end if;
++  if p_kind = 'w9' and not v_partner.earns_commission then
++    raise exception 'This partner earns no commission, so no W-9 is asked for.' using errcode = 'PD009';
++  end if;
++  -- EN212: a partner who earns no commission signs the agreement without the pay clause
++  select case when p_kind = 'w9' then p.w9_template_id when v_partner.earns_commission then p.agreement_template_id
++              else p.unpaid_agreement_template_id end into v_template
++  from public.partner_programs p where p.client_id = p_client_id;
++  if v_template is null then
++    raise exception 'Choose the partner documents first.' using errcode = 'PD003';
++  end if;
++  -- review I2: the signer is the contact of the current sign-in email; a stale one (the email changed) is replaced, never changed
++  select u.* into v_user from public.partner_users u where u.client_id = p_client_id and u.partner_id = p_partner_id order by u.id limit 1;
++  if not found then
++    raise exception 'Nobody signs in for this partner.' using errcode = 'P0002';
++  end if;
++  v_contact := v_partner.contact_id;
++  if v_contact is null or not exists (select 1 from public.contacts k where k.id = v_contact and k.email_key = v_user.email) then
++    v_contact := null;
++    select k.id into v_contact from public.contacts k where k.client_id = p_client_id and k.email_key = v_user.email order by k.id limit 1;
++    if v_contact is null then
++      insert into public.contacts (client_id, first_name, last_name, email, source, tags)
++      values (p_client_id, split_part(btrim(v_user.name), ' ', 1),
++              nullif(btrim(substr(btrim(v_user.name), char_length(split_part(btrim(v_user.name), ' ', 1)) + 1)), ''), v_user.email, 'Partner',
++              array['partner'])
++      returning id into v_contact;
++    end if;
++  end if;
++  -- one open request per document and signer; C49: one still open to a former person is voided, so only the new person's can be signed
++  v_last := case p_kind when 'agreement' then v_partner.agreement_request_id else v_partner.w9_request_id end;
++  select q.* into v_open from public.signing_requests q where q.id = v_last and q.status in ('sent', 'viewed', 'partly_signed');
++  if v_open.contact_id = v_contact then
++    raise exception 'This document is still waiting to be signed.' using errcode = 'PD004';
++  elsif v_open.id is not null then
++    perform public.signing_void(p_client_id, v_open.id, 'Sent again to the partner''s new person.');
++  end if;
++
++  v_request := public.signing_create_from_template(p_client_id, v_template, v_contact, null, p_expires_at, null, true);
++  update public.partners x
++  set contact_id = v_contact,
++      agreement_request_id = case when p_kind = 'agreement' then v_request else x.agreement_request_id end,
++      w9_request_id = case when p_kind = 'w9' then v_request else x.w9_request_id end
++  where x.id = p_partner_id;
++  perform private.audit(c.agency_id, c.id, 'partner.document_sent', 'partner', p_partner_id::text, null,
++                        jsonb_build_object('kind', p_kind, 'request_id', v_request), (select auth.uid()))
++  from public.clients c where c.id = p_client_id;
++  return v_request;
++end;
++$$;
++
++-- As in 20261014215625_partner_fix_round.sql, with the taxpayer ID the partner gave (C42).
++create or replace function public.partner_documents_read(p_code text, p_session_hash bytea) returns jsonb
++language sql stable security definer set search_path = ''
++as $$
++  select jsonb_build_object(
++    'client_id', x.client_id,
++    'contact_id', x.contact_id,
++    'earns_commission', x.earns_commission,
++    'agreement', (select private.partner_document_state(x.client_id, x.contact_id, x.agreement_request_id, u.email)),
++    'w9', case when x.earns_commission then (select private.partner_document_state(x.client_id, x.contact_id, x.w9_request_id, u.email)) end,
++    'tin', case when x.earns_commission then
++             (select v.kind from public.vault_values v join public.contacts k on k.client_id = v.client_id and k.id = v.contact_id
++              where v.client_id = x.client_id and v.id = x.tin_value_id and v.contact_id = x.contact_id and v.disposed_at is null
++                and k.email_key = u.email
++                and exists (select 1 from private.vault_secrets s where s.value_id = v.id)) end)
++  from public.partner_sessions s
++  join public.partner_programs p on p.client_id = s.client_id
++  join public.clients c on c.id = s.client_id
++  join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++  join public.partners x on x.client_id = u.client_id and x.id = u.partner_id
++  where s.id_hash = p_session_hash and p.code = p_code and s.expires_at > now() and x.status = 'active' and c.deleted_at is null;
++$$;
++
++-- As in 20261014215625_partner_fix_round.sql, with the W-9 waiting (C45), the value the partner gave (C42) and the log's source (C48).
++create or replace function public.partner_tin_save(p_code text, p_session_hash bytea, p_contact_id bigint, p_kind text, p_last4 text, p_ciphertext bytea,
++  p_wrapped_key bytea, p_kek_version text) returns text
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_partner public.partners;
++  v_email text;
++  v_id bigint;
++  v_held boolean;
++  v_action text := 'replace';
++begin
++  if p_kind is null or p_kind not in ('ssn', 'ein') or p_last4 is null or p_last4 !~ '^[0-9]{4}$' then
++    raise exception 'an SSN or an EIN' using errcode = '22023';
++  end if;
++  select x.* into v_partner
++  from public.partner_sessions s
++  join public.partner_programs p on p.client_id = s.client_id
++  join public.clients c on c.id = s.client_id
++  join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++  join public.partners x on x.client_id = u.client_id and x.id = u.partner_id
++  where s.id_hash = p_session_hash and p.code = p_code and s.expires_at > now() and x.status = 'active' and c.deleted_at is null
++  for update of x;
++  select u.email into v_email
++  from public.partner_sessions s join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++  where s.id_hash = p_session_hash;
++  if v_partner.id is null or v_partner.contact_id is distinct from p_contact_id or not v_partner.earns_commission
++     -- review I2: only onto the contact of the person signed in
++     or not exists (select 1 from public.contacts k where k.id = v_partner.contact_id and k.email_key = v_email) then
++    return 'none';
++  end if;
++  -- C45: only while the W-9 waits for this person's signature (not before it is sent, nor after it was signed, declined, voided or expired)
++  if v_partner.w9_request_id is null
++     or private.partner_document_state(v_partner.client_id, v_partner.contact_id, v_partner.w9_request_id, v_email) ->> 'state' <> 'to_sign' then
++    return 'not_ready';
++  end if;
++  -- C42: on file once the partner gave one; and the portal never replaces a number of that kind it was not given (a funding file's)
++  if exists (select 1 from public.vault_values v
++             where v.client_id = v_partner.client_id and v.contact_id = v_partner.contact_id and v.disposed_at is null
++               and (v.id = v_partner.tin_value_id or v.kind = p_kind)
++               and exists (select 1 from private.vault_secrets s where s.value_id = v.id)) then
++    return 'on_file';
++  end if;
++
++  select v.id, v.legal_hold into v_id, v_held
++  from public.vault_values v
++  where v.client_id = v_partner.client_id and v.contact_id = v_partner.contact_id and v.kind = p_kind
++  for update;
++  if v_held then
++    raise exception 'A vault item under legal hold cannot be changed.' using errcode = '55000';
++  end if;
++  if v_id is null then
++    v_action := 'upload';
++    insert into public.vault_values (client_id, contact_id, kind, last4, received_on, updated_by)
++    values (v_partner.client_id, v_partner.contact_id, p_kind, p_last4, current_date, null)
++    returning id into v_id;
++  else
++    update public.vault_values v set last4 = p_last4, received_on = current_date, updated_by = null, disposed_at = null where v.id = v_id;
++  end if;
++  insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version)
++  values (v_partner.client_id, v_id, p_wrapped_key, p_ciphertext, p_kek_version)
++  on conflict (value_id) do update set wrapped_key = excluded.wrapped_key, ciphertext = excluded.ciphertext, kek_version = excluded.kek_version;
++  update public.partners x set tin_value_id = v_id where x.id = v_partner.id;
++  insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, source)
++  values (v_partner.client_id, null, 'value', v_id, v_action, 'partner_portal');
++  perform private.audit(c.agency_id, c.id, 'partner.tin_saved', 'partner', v_partner.id::text, null, jsonb_build_object('kind', p_kind), null)
++  from public.clients c where c.id = v_partner.client_id;
++  return 'saved';
++end;
++$$;
++
++-- A Sign or taxpayer ID post from the portal (C43): true for the session's first 10 in 15 minutes, false after; null for no live session.
++create function public.partner_portal_try(p_code text, p_session_hash bytea) returns boolean
++language sql security definer set search_path = ''
++as $$
++  update public.partner_sessions s
++  set tries = case when s.tries_from > now() - interval '15 minutes' then s.tries + 1 else 1 end,
++      tries_from = case when s.tries_from > now() - interval '15 minutes' then s.tries_from else now() end
++  from public.partner_programs p
++  where s.id_hash = p_session_hash and p.code = p_code and p.client_id = s.client_id and s.expires_at > now()
++  returning s.tries <= 10;
++$$;
++
++-- As in 20261010180450_funding_polish_fixes.sql, with the log's source (C48). The return type changes, so it is dropped first.
++drop function public.vault_access_page(bigint, int, int);
++create function public.vault_access_page(p_client_id bigint, p_offset int, p_limit int)
++returns table (id bigint, created_at timestamptz, user_id uuid, action text, reason text, reason_text text, refusal text, item_kind text,
++               item_class text, item_number bigint, deal_name text, contact_name text, source text)
++language sql stable security invoker set search_path = ''
++as $$
++  with page as (
++    select g.id, g.created_at, g.user_id, g.action, g.reason, g.reason_text, g.refusal, g.item_kind, g.item_id, g.source
++    from public.vault_access_log g
++    where g.client_id = p_client_id
++    order by g.created_at desc, g.id desc
++    offset greatest(coalesce(p_offset, 0), 0)
++    limit least(greatest(coalesce(p_limit, 0), 0), 101)
++  )
++  select p.id, p.created_at, p.user_id, p.action, p.reason, p.reason_text, p.refusal, p.item_kind,
++         coalesce(d.class, v.kind),
++         case when d.id is not null then substring(d.file_name from '-([1-9][0-9]*)\.[a-z]+$')::bigint
++              when v.id is not null
++                then (select count(*) from public.vault_values x where x.client_id = v.client_id and x.kind = v.kind and x.id <= v.id) end,
++         o.name,
++         nullif(btrim(concat_ws(' ', k.first_name, k.last_name)), ''),
++         p.source
++  from page p
++  left join public.vault_documents d on p.item_kind = 'document' and d.client_id = p_client_id and d.id = p.item_id
++  left join public.vault_values v on p.item_kind = 'value' and v.client_id = p_client_id and v.id = p.item_id
++  left join public.opportunities o on o.client_id = p_client_id and o.id = d.opportunity_id
++  left join public.contacts k on k.client_id = p_client_id and k.id = coalesce(d.contact_id, v.contact_id)
++  order by p.created_at desc, p.id desc
++$$;
++
++-- ---------------------------------------------------------------- function grants (restated)
++
++revoke execute on function public.partner_document_send(bigint, bigint, text, timestamptz) from public, anon, service_role;
++grant execute on function public.partner_document_send(bigint, bigint, text, timestamptz) to authenticated;
++revoke execute on function public.vault_access_page(bigint, int, int) from public, anon;
++grant execute on function public.vault_access_page(bigint, int, int) to authenticated;
++
++revoke execute on function public.partner_referral_submit(text, bytea, text, jsonb, jsonb, bytea) from public, anon, authenticated;
++revoke execute on function public.partner_documents_read(text, bytea) from public, anon, authenticated;
++revoke execute on function public.partner_tin_save(text, bytea, bigint, text, text, bytea, bytea, text) from public, anon, authenticated;
++revoke execute on function public.partner_portal_try(text, bytea) from public, anon, authenticated;
++grant execute on function public.partner_referral_submit(text, bytea, text, jsonb, jsonb, bytea) to service_role;
++grant execute on function public.partner_documents_read(text, bytea) to service_role;
++grant execute on function public.partner_tin_save(text, bytea, bigint, text, text, bytea, bytea, text) to service_role;
++grant execute on function public.partner_portal_try(text, bytea) to service_role;
+diff --git a/supabase/tests/partner_carries.test.sql b/supabase/tests/partner_carries.test.sql
+new file mode 100644
+index 00000000..6202c5ad
+--- /dev/null
++++ b/supabase/tests/partner_carries.test.sql
+@@ -0,0 +1,251 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(34);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 92-6, partner data and abuse carries (task-92-plan.md): C36 (link and form counted apart), C37 (no sensitive number in a referral's
++-- names), C39 (the opt-out guard reads marketing rows only), C40 (the submitter's address in its own column), C42 (the TIN the partner gave),
++-- C43 (a per-session limit on the portal's Sign and TIN posts), C45 (a TIN only while the W-9 waits to be signed), C47 (a partner's contact
++-- is no lead), C48 (the vault log names the partner portal), C49 (a former person's open request is voided).
++-- Fixtures (superuser; rolled back at the end), client back-dated one day:
++-- M = owner of agency 1 (funding client A). A's partners: P1 Lakeshore (Dana, session s1, earns commission), P2 Meridian (Priya, session s2)
++insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
++insert into clients (agency_id, name, pack_key, created_at) select id, 'A', 'funding', now() - interval '1 day' from agencies;
++
++create function pg_temp.h(p text) returns bytea language sql immutable as $$ select extensions.digest(p, 'sha256') $$;
++grant execute on function pg_temp.h(text) to authenticated, service_role;
++
++insert into pipelines (client_id, key, name, position) select id, 'business_funding', 'Business funding', 0 from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
++  select p.client_id, p.id, 'new_application', 'New Application', 0, 'open' from pipelines p;
++
++insert into partner_programs (client_id, name) select id, 'Trifecta Funding' from clients;
++insert into partners (client_id, code, name, kind, status, earns_commission)
++  select c.id, v.code, v.name, 'iso', 'active', v.earns from clients c
++  join (values ('P-0001', 'Lakeshore', true), ('P-0002', 'Meridian', false)) v (code, name, earns) on true;
++insert into partner_users (client_id, partner_id, name, email)
++  select x.client_id, x.id, v.person, v.email from partners x
++  join (values ('P-0001', 'Dana Whitfield', 'dana@example.com'), ('P-0002', 'Priya Raman', 'priya@example.com')) v (code, person, email) on v.code = x.code;
++insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
++  select pg_temp.h(v.s), u.client_id, u.id, now() + interval '7 days' from partner_users u
++  join (values ('dana@example.com', 's1'), ('priya@example.com', 's2')) v (e, s) on v.e = u.email;
++
++insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
++  select c.id, 'contract', 'contract-1.pdf', 'application/pdf', 100, 'stored', 'staff', '11111111-1111-1111-1111-111111111111', c.id || '/' || gen_random_uuid()
++  from clients c;
++insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
++
++create function pg_temp.as(p_user uuid) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++create function pg_temp.tpl(p_client bigint, p_name text) returns bigint language sql as $$
++  select public.signing_template_save(p_client, null, p_name, p_name, (select id from vault_documents where client_id = p_client),
++    sha256('orig'::bytea), 1, '[{"position": 1, "role": "Partner", "signer": "contact"}]',
++    30, 3, '[{"signer_position": 1, "kind": "signature", "page": 1, "x": 0.1, "y": 0.8, "w": 0.3, "h": 0.05, "required": true}]', true);
++$$;
++grant execute on function pg_temp.tpl(bigint, text) to authenticated;
++create function pg_temp.exp() returns timestamptz language sql stable as $$ select now() + interval '30 days' $$;
++grant execute on function pg_temp.exp() to authenticated;
++-- r(first, last, business, email, phone): a referral's fields; k: the consent from an address
++create function pg_temp.r(f text, l text, b text, e text, ph text) returns jsonb language sql immutable as $$
++  select jsonb_build_object('first_name', f, 'last_name', l, 'business_name', b, 'email', e, 'phone', ph, 'purpose', 'Equipment') $$;
++create function pg_temp.k(ip text) returns jsonb language sql immutable as $$
++  select jsonb_build_object('version', 'v2', 'sha256', repeat('a', 64), 'ip', ip, 'user_agent', 'Test browser') $$;
++grant execute on function pg_temp.r(text, text, text, text, text), pg_temp.k(text) to authenticated, service_role;
++
++create temp table fx as
++select (select id from clients) as a, (select code from partner_programs) as code,
++       (select id from partners where code = 'P-0001') as p1, (select id from partners where code = 'P-0002') as p2,
++       (select ref_code from partners where code = 'P-0001') as ref1, (select ref_code from partners where code = 'P-0002') as ref2,
++       '11111111-1111-1111-1111-111111111111'::uuid as m;
++grant select on fx to authenticated, service_role;
++
++select pg_temp.as((select m from fx));
++create temp table t as select pg_temp.tpl((select a from fx), 'Partner agreement') as agree, pg_temp.tpl((select a from fx), 'W-9') as w9;
++select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t), (select agree from t));
++reset role;
++grant select on t to authenticated, service_role;
++
++-- ---------------------------------------------------------------- who may call what
++
++select is(
++  (select array_agg(has_function_privilege(rl, 'public.partner_portal_try(text, bytea)', 'execute') order by rl)
++   from unnest(array['anon', 'authenticated', 'service_role']) rl),
++  array[false, false, true], 'the portal''s try counter is the service role''s only (C43)');
++select is((select count(*) from pg_proc where proname in ('partner_referral_submit', 'referral_consent', 'partner_tin_save', 'partner_document_send',
++                                                         'partner_documents_read', 'partner_portal_try', 'vault_access_page')),
++  7::bigint, 'one of each (no overloads)');
++
++-- ---------------------------------------------------------------- C47: a partner's contact is no lead
++
++select pg_temp.as((select m from fx));
++create temp table r1 as select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp()) as id;
++reset role;
++grant select on r1 to authenticated, service_role;
++create temp table k1 as select contact_id as id from partners where id = (select p1 from fx);
++grant select on k1 to authenticated, service_role;
++select is((select source from contacts where id = (select id from k1)), 'Partner', 'Dana''s contact is made with source Partner');
++select is((select count(*) from private.automation_events where contact_id = (select id from k1) and kind in ('contact.created', 'contact.tag_added')),
++  0::bigint, 'and starts no "New contact" or "Tag added" workflow (C47)');
++insert into contacts (client_id, first_name, email, source) select a, 'Lead', 'lead@example.com', 'Website' from fx;
++select is((select count(*) from private.automation_events e join contacts k on k.id = e.contact_id where k.email = 'lead@example.com' and e.kind = 'contact.created'),
++  1::bigint, 'a contact from any other source still does');
++
++-- ---------------------------------------------------------------- C49: the former person's open request is voided
++
++-- Sam is already a contact of A, and the funding file holds his SSN (staff typed it; the partner never gave it)
++insert into contacts (client_id, first_name, email, source) select a, 'Sam', 'sam@example.com', 'Website' from fx;
++insert into vault_values (client_id, contact_id, kind, last4, received_on)
++  select a, (select id from contacts where email = 'sam@example.com'), 'ssn', '1111', current_date from fx;
++insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version)
++  select client_id, id, '\x09', '\xaaaa', 'v1' from vault_values;
++select pg_temp.as((select m from fx));
++select public.partner_user_update((select a from fx), (select id from partner_users where email = 'dana@example.com'), 'Sam Ortiz', 'sam@example.com');
++create temp table r2 as select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp()) as id;
++reset role;
++grant select on r2 to authenticated, service_role;
++insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
++  select pg_temp.h('s4'), u.client_id, u.id, now() + interval '7 days' from partner_users u where u.email = 'sam@example.com';
++select is((select status from signing_requests where id = (select id from r1)), 'voided', 'Dana''s open agreement is voided when Sam''s goes (C49)');
++select is((select count(*) from audit_log where action = 'signing.voided' and object_id = (select id from r1)::text), 1::bigint, 'and the void is audited');
++select is((select k.email from signing_requests q join contacts k on k.id = q.contact_id where q.id = (select id from r2)), 'sam@example.com',
++  'the new one goes to Sam''s own contact');
++select pg_temp.as((select m from fx));
++select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PD004', null,
++  'an open request to the same person still blocks a second one');
++reset role;
++
++-- ---------------------------------------------------------------- C45: a TIN only while the W-9 waits to be signed
++
++select pg_temp.as((select m from fx));
++create temp table w1 as select public.partner_document_send((select a from fx), (select p1 from fx), 'w9', pg_temp.exp()) as id;
++select public.signing_void((select a from fx), (select id from w1), 'Wrong form');
++reset role;
++grant select on w1 to authenticated, service_role;
++create temp table k4 as select contact_id as id from partners where id = (select p1 from fx);
++grant select on k4 to authenticated, service_role;
++set local role service_role;
++select is(public.partner_tin_save((select code from fx), pg_temp.h('s4'), (select id from k4), 'ein', '6789', '\xc1c2', '\x03', 'v1'), 'not_ready',
++  'no taxpayer ID after the W-9 was voided (C45)');
++reset role;
++select pg_temp.as((select m from fx));
++select public.partner_document_send((select a from fx), (select p1 from fx), 'w9', pg_temp.exp());
++reset role;
++
++-- ---------------------------------------------------------------- C42: the TIN the partner gave
++
++set local role service_role;
++select is((select public.partner_documents_read((select code from fx), pg_temp.h('s4')) ->> 'tin'), null,
++  'an SSN the partner never gave does not read as theirs (C42)');
++select is(public.partner_tin_save((select code from fx), pg_temp.h('s4'), (select id from k4), 'ssn', '2222', '\xbbbb', '\x03', 'v1'), 'on_file',
++  'the portal never replaces a number the partner did not give');
++reset role;
++select is((select array[v.last4, encode(s.ciphertext, 'hex')] from vault_values v join private.vault_secrets s on s.value_id = v.id
++           where v.contact_id = (select id from k4) and v.kind = 'ssn'), array['1111', 'aaaa'], 'the SSN on file is as it was');
++set local role service_role;
++select is(public.partner_tin_save((select code from fx), pg_temp.h('s4'), (select id from k4), 'ein', '6789', '\xc1c2', '\x03', 'v1'), 'saved',
++  'Sam gives an EIN, the kind he wants to be paid under');
++reset role;
++select is((select tin_value_id from partners where id = (select p1 from fx)),
++  (select id from vault_values where contact_id = (select id from k4) and kind = 'ein'), 'the partner records the value it gave');
++set local role service_role;
++select is((select public.partner_documents_read((select code from fx), pg_temp.h('s4')) ->> 'tin'), 'ein', 'and the portal reads that one');
++select is(public.partner_tin_save((select code from fx), pg_temp.h('s4'), (select id from k4), 'ein', '4321', '\xd1', '\x03', 'v1'), 'on_file',
++  'once given, it is on file');
++reset role;
++
++-- ---------------------------------------------------------------- C48: the vault log names the partner portal
++
++select is((select array_agg(l.action || ' ' || coalesce(l.source, 'none')) from vault_access_log l
++           join vault_values v on v.id = l.item_id and l.item_kind = 'value' where v.contact_id = (select id from k4) and v.kind = 'ein'),
++  array['upload partner_portal'], 'the save is logged as the partner portal''s (C48)');
++select pg_temp.as((select m from fx));
++select is((select array_agg(p.source) from public.vault_access_page((select a from fx), 0, 50) p where p.item_class = 'ein'), array['partner_portal'],
++  'and the owners'' log page reads it');
++reset role;
++
++-- ---------------------------------------------------------------- C43: the portal's posts per session
++
++set local role service_role;
++select is((select array_agg(public.partner_portal_try((select code from fx), pg_temp.h('s2'))) from generate_series(1, 11)),
++  array_fill(true, array[10]) || false, '10 Sign or TIN posts per session in 15 minutes, then no more (C43)');
++select is(public.partner_portal_try((select code from fx), pg_temp.h('s4')), true, 'another session has its own count');
++select is(public.partner_portal_try((select code from fx), pg_temp.h('nope')), null, 'an unknown session counts nothing');
++select is(public.partner_portal_try('ZZZZZZZZ', pg_temp.h('s4')), null, 'nor another program''s address');
++reset role;
++update partner_sessions set tries_from = now() - interval '16 minutes' where id_hash = pg_temp.h('s2');
++set local role service_role;
++select is(public.partner_portal_try((select code from fx), pg_temp.h('s2')), true, 'after 15 minutes the count starts again');
++reset role;
++
++-- ---------------------------------------------------------------- C40: the submitter's address stays the submitter's
++
++set local role service_role;
++create temp table l1 as select public.partner_referral_submit((select code from fx), null, (select ref1 from fx),
++  pg_temp.r('Tom', 'Diaz', 'Diaz Auto', 'tom@example.com', '+13125550301'), pg_temp.k('198.51.100.1'), pg_temp.h('cx')) as r;
++select ok(public.partner_referral_owner_confirm((select code from fx), pg_temp.h('cx'), pg_temp.k('198.51.100.2')), 'the owner confirms from another address');
++reset role;
++grant select on l1 to service_role;
++select is((select array[submit_ip, owner_ip] from referrals where id = (select (r ->> 'referral_id')::bigint from l1)), array['198.51.100.1', '198.51.100.2'],
++  'the referral keeps the submitter''s address apart from the owner''s (C40)');
++set local role service_role;
++select is((select array_agg(public.partner_referral_submit((select code from fx), null, (select ref1 from fx),
++             pg_temp.r('Own', 'N' || i, 'Biz ' || i, 'own' || i || '@example.com', '+1312555' || lpad((400 + i)::text, 4, '0')), pg_temp.k('198.51.100.1'), null) ->> 'result')
++           from generate_series(1, 5) i), array['ok', 'ok', 'ok', 'ok', 'limited'], 'so the confirmation does not free the submitter''s 5 an hour');
++reset role;
++
++-- ---------------------------------------------------------------- C36: link posts do not use up the partner's own form
++
++set local role service_role;
++select is((select array_agg(public.partner_referral_submit((select code from fx), null, (select ref2 from fx),
++             pg_temp.r('Link', 'N' || i, 'Link Biz ' || i, 'link' || i || '@example.com', '+1312556' || lpad(i::text, 4, '0')),
++             pg_temp.k('192.0.2.' || (i / 5 + 1)), null) ->> 'result' order by i)
++           from generate_series(0, 20) i), array_fill('ok'::text, array[20]) || 'limited'::text, 'a partner''s link takes 20 an hour');
++select is(public.partner_referral_submit((select code from fx), pg_temp.h('s2'), null,
++            pg_temp.r('Form', 'Owner', 'Form Biz', 'form@example.com', '+13125557001'), pg_temp.k('203.0.113.9'), null) ->> 'result', 'ok',
++  'and the partner''s own form still works (C36)');
++reset role;
++
++-- ---------------------------------------------------------------- C37: no sensitive number in a referral's names
++
++set local role service_role;
++select throws_ok($$select public.partner_referral_submit((select code from fx), pg_temp.h('s2'), null,
++  pg_temp.r('Ann', 'Lee', 'Lee Co 123-45-6789', 'ann@example.com', '+13125557002'), pg_temp.k('203.0.113.9'), null)$$, 'CR020', null,
++  'a business name with an SSN is refused (C37)');
++select throws_ok($$select public.partner_referral_submit((select code from fx), pg_temp.h('s2'), null,
++  pg_temp.r('4111 1111 1111 1111', 'Lee', 'Lee Co', 'ann@example.com', '+13125557002'), pg_temp.k('203.0.113.9'), null)$$, 'CR020', null,
++  'so is a first name with a card number');
++select throws_ok($$select public.partner_referral_submit((select code from fx), pg_temp.h('s2'), null,
++  pg_temp.r('Ann', '123 45 6789', 'Lee Co', 'lead@example.com', '+13125557002'), pg_temp.k('203.0.113.9'), null)$$, 'CR020', null,
++  'and a last name with an SSN, for a known contact too');
++reset role;
++select is((select count(*) from companies where name like 'Lee Co%'), 0::bigint, 'nothing is stored');
++
++-- ---------------------------------------------------------------- C39: the opt-out guard reads marketing rows only
++
++insert into contacts (client_id, first_name, email) select a, 'Ruth', 'ruth@example.com' from fx;
++insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
++  select k.client_id, k.id, 'email', v.purpose, v.status, v.source, now() - v.age from contacts k
++  join (values ('marketing', 'revoked', 'unsubscribe', interval '1 day'), ('transactional', 'granted', 'staff', interval '1 hour')) v (purpose, status, source, age) on true
++  where k.email = 'ruth@example.com';
++select private.referral_consent((select a from fx), (select id from contacts where email = 'ruth@example.com'), 0, '{}');
++select is((select array_agg(channel || ' ' || purpose || ' ' || status order by id) from consents where contact_id = (select id from contacts where email = 'ruth@example.com')),
++  array['email marketing revoked', 'email transactional granted', 'voice marketing granted'],
++  'a newer transactional email row does not hide the marketing opt-out (C39)');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/partner_documents.test.sql b/supabase/tests/partner_documents.test.sql
+index 2b5c6c0d..ae3a939f 100644
+--- a/supabase/tests/partner_documents.test.sql
++++ b/supabase/tests/partner_documents.test.sql
+@@ -327,7 +327,7 @@ create temp table r5 as select public.partner_document_send((select a from fx),
+ reset role;
+ grant select on r5 to authenticated, service_role;
+ select is((select array[k.email, x.email, k.source] from signing_signers x join contacts k on k.id = x.contact_id where x.request_id = (select id from r5)),
+-  array['sam@example.com', 'sam@example.com', 'Partner'], 'a new W-9 goes to Sam''s own new contact, though Dana''s is still open');
++  array['sam@example.com', 'sam@example.com', 'Partner'], 'a new W-9 goes to Sam''s own new contact; Dana''s open one is voided (Task 92 C49)');
+ select is((select array[(contact_id <> (select id from k1))::text, (w9_request_id = (select id from r5))::text] from partners where id = (select p1 from fx)),
+   array['true', 'true'], 'the partner now points at Sam''s contact and his W-9');
+ select is((select array[email, first_name] from contacts where id = (select id from k1)), array['dana@example.com', 'Dana'], 'Dana''s contact is left as it was');
+diff --git a/supabase/tests/partner_referrals.test.sql b/supabase/tests/partner_referrals.test.sql
+index db5d589b..5f6b0089 100644
+--- a/supabase/tests/partner_referrals.test.sql
++++ b/supabase/tests/partner_referrals.test.sql
+@@ -265,11 +265,11 @@ select throws_ok($$select public.partner_referral_submit((select code from fx),
+   pg_temp.r('Ann', 'Lee', 'Lee Co', 'ann@example.com', '555-0120'), pg_temp.k(), null)$$, '22023', null, 'a phone not in +1 form is refused');
+ select throws_ok($$select public.partner_referral_submit((select code from fx), pg_temp.h('s1'), null,
+   pg_temp.r('Ann', 'Lee', '', 'ann@example.com', '+13125550120'), pg_temp.k(), null)$$, '23514', null, 'a missing business name is refused (acceptance 1)');
+--- 20 per partner per hour, form and link together (Lakeshore has 2)
++-- 20 per partner per hour on the form, the link counted apart (Task 92 C36; Lakeshore has 1 from the form and 1 from the link)
+ select is((select array_agg(public.partner_referral_submit((select code from fx), pg_temp.h('s1'), null,
+              pg_temp.r('Owner', 'N' || i, 'Biz ' || i, 'owner' || i || '@example.com', '+1312555' || lpad((200 + i)::text, 4, '0')), pg_temp.k(), null) ->> 'result')
+-           from generate_series(1, 19) i), array_fill('ok'::text, array[18]) || 'limited'::text, 'the 21st referral in an hour is refused (acceptance 7)');
+-select is((select count(*) from referrals where partner_id = (select p1 from fx)), 20::bigint, 'twenty stored');
++           from generate_series(1, 20) i), array_fill('ok'::text, array[19]) || 'limited'::text, 'the 21st form referral in an hour is refused (acceptance 7)');
++select is((select count(*) from referrals where partner_id = (select p1 from fx) and source = 'form'), 20::bigint, 'twenty stored from the form');
+ -- 5 per address per hour on the link (Meridian's link)
+ select is((select array_agg(public.partner_referral_submit((select code from fx), null, (select ref_code from partners where code = 'P-0002'),
+              pg_temp.r('Link', 'N' || i, 'Link Biz ' || i, 'link' || i || '@example.com', '+1312556' || lpad(i::text, 4, '0')), pg_temp.k('192.0.2.50'), null) ->> 'result')
+diff --git a/tests/integration/partner-documents.test.ts b/tests/integration/partner-documents.test.ts
+index d2cf9c0a..7f7bdda5 100644
+--- a/tests/integration/partner-documents.test.ts
++++ b/tests/integration/partner-documents.test.ts
+@@ -141,6 +141,15 @@ test("nothing goes before the templates are chosen; the starter agreement and W-
+     ["Partner agreement, no commission (starter)", "Partner agreement"],
+     ["W-9 tax form (starter)", "W-9 tax form"],
+   ]);
++  // Task 92 C46: a second press adds nothing; only a slot with no live template gets a new starter, chosen as soon as it is made
++  expect(await addPartnerStarterDocuments({ client_id: clientId })).toEqual(made);
++  ok(await admin.from("signing_templates").update({ archived_at: new Date().toISOString() }).eq("id", made.data.w9).select("id"), "archive the W-9 template");
++  const refilled = await addPartnerStarterDocuments({ client_id: clientId });
++  if (!refilled.ok) throw new Error(refilled.error);
++  expect(refilled.data.agreement).toBe(made.data.agreement);
++  expect(refilled.data.unpaid_agreement).toBe(made.data.unpaid_agreement);
++  expect(refilled.data.w9).not.toBe(made.data.w9);
++  expect(ok(await admin.from("signing_templates").select("id").eq("client_id", clientId).is("archived_at", null), "read the live templates")).toHaveLength(3);
+ });
+ 
+ test("the agreement goes to the partner's new contact by email, and the partner signs it from the portal (acceptance 1, 4)", async () => {
+@@ -276,3 +285,15 @@ test("a signed agreement goes again to the new person after the sign-in email ch
+   const signer = ok(await admin.from("signing_signers").select("email").eq("request_id", sent.data.request_id).eq("position", 1).single(), "read the signer");
+   expect(signer.email).toBe(`sam-${stamp}@example.test`);
+ });
++
++// Task 92 C43: the portal's Sign and taxpayer ID posts are limited per session (10 in 15 minutes)
++test("a session gets 10 Sign or taxpayer ID posts in 15 minutes, then is asked to wait (C43)", async () => {
++  const sam = newLinkToken();
++  const person = ok(await admin.from("partner_users").select("id").eq("partner_id", partnerId).single(), "read the person");
++  ok(await admin.from("partner_sessions").insert({ id_hash: sam.hash, client_id: clientId, partner_user_id: person.id, expires_at: new Date(Date.now() + 86_400_000).toISOString() }).select("client_id"), "sign Sam in");
++  const headers = { origin: ORIGIN, cookie: `partner_session=${sam.token}` };
++  for (let i = 0; i < 10; i++) expect((await portalSign("agreement", { csrf: csrfFor(sam.token) }, headers)).headers.get("location")).toMatch(/^\/s\//);
++  expect((await portalSign("agreement", { csrf: csrfFor(sam.token) }, headers)).headers.get("location")).toBe(`/partners/${code}/documents?error=busy`);
++  as(sam.token);
++  expect(await run(() => saveTaxpayerId(code, {}, form({ csrf: csrfFor(sam.token), tin_kind: "ein", tin: TIN })))).toEqual({ error: "Too many tries. Wait 15 minutes and try again." });
++});
+diff --git a/tests/integration/vault.test.ts b/tests/integration/vault.test.ts
+index 2b81d10e..0fd24f3b 100644
+--- a/tests/integration/vault.test.ts
++++ b/tests/integration/vault.test.ts
+@@ -118,7 +118,7 @@ test("the owner opens it after a fresh verify; the object at the signed URL unse
+ test("a number saved through the server reveals for the owner, and staff without the grant cannot replace it", async () => {
+   as(staff); // the first save of a kind needs client access only
+   expect(await saveVaultValue({ client_id: clientId, contact_id: contactId, kind: "ssn", value: "123-45-6789" })).toEqual({ ok: true, data: { last4: "6789" } });
+-  expect(await saveVaultValue({ client_id: clientId, contact_id: contactId, kind: "ssn", value: "987-65-4321" })).toEqual({
++  expect(await saveVaultValue({ client_id: clientId, contact_id: contactId, kind: "ssn", value: "234-56-7890" })).toEqual({
+     ok: false,
+     error: "Only owners, admins and staff with vault access can replace a stored value.",
+   });
+diff --git a/tests/unit/partners/referral-form.test.ts b/tests/unit/partners/referral-form.test.ts
+index 3ee08482..fe64c1f2 100644
+--- a/tests/unit/partners/referral-form.test.ts
++++ b/tests/unit/partners/referral-form.test.ts
+@@ -54,6 +54,18 @@ test("notes with an SSN or a card number are refused (acceptance 8); so are a fo
+   expect(fields({ notes: "x".repeat(1001) })).toEqual({ notes: "Use 1,000 characters or fewer" });
+ });
+ 
++test("a name with an SSN or a card number in it is refused too (Task 92 C37)", () => {
++  const fields = (over: Record<string, string>) => {
++    const parsed = parseReferral(form({ ...good, ...over }), "form");
++    return parsed.ok ? {} : parsed.state.fields;
++  };
++  const words = "Take out the Social Security, card or account number.";
++  expect(fields({ business_name: "Acme 123-45-6789 LLC" })).toEqual({ business_name: words });
++  expect(fields({ first_name: "Maria 123 45 6789" })).toEqual({ first_name: words });
++  expect(fields({ last_name: "4111 1111 1111 1111" })).toEqual({ last_name: words });
++  expect(fields({ business_name: "Route 66 Diner 2024" })).toEqual({});
++});
++
+ test("on the owner's own page the messages speak to the owner", () => {
+   const parsed = parseReferral(form({ ...good, first_name: "", owner_tick: "", consent_tick: "" }), "link");
+   expect(parsed.ok ? null : parsed.state.fields).toEqual({
+diff --git a/tests/unit/vault/access-log.test.ts b/tests/unit/vault/access-log.test.ts
+index e203e5a8..26f2336d 100644
+--- a/tests/unit/vault/access-log.test.ts
++++ b/tests/unit/vault/access-log.test.ts
+@@ -26,6 +26,7 @@ const row = (r: Partial<AccessLogRow>): AccessLogRow => ({
+   item_number: 2,
+   deal_name: "Bakery expansion",
+   contact_name: "Robin Vault",
++  source: null,
+   ...r,
+ });
+ const words = (r: Partial<AccessLogRow>) => accessLogRows([row(r)], emails, "America/Chicago")[0]!;
+@@ -41,6 +42,11 @@ test("who: a member's email, the client link, a former team member, never blank"
+   expect(words({ user_id: null, action: "dispose", reason: null }).who).toBe("System"); // the retention schedule, not the client
+ });
+ 
++test("who: a partner's taxpayer ID from the partner portal says so, not the client link (Task 92 C48)", () => {
++  expect(words({ user_id: null, action: "upload", item_kind: "value", item_class: "ein", source: "partner_portal" }).who).toBe("Partner portal");
++  expect(words({ user_id: null, action: "replace", item_kind: "value", item_class: "ssn", source: "partner_portal" }).who).toBe("Partner portal");
++});
++
+ test("what: the class or kind in plain words and its number; an item no longer on file says so", () => {
+   expect(words({}).what).toBe("Bank statement 2");
+   expect(words({ item_class: "tax_return", item_number: 1 }).what).toBe("Tax return 1");
+diff --git a/tests/unit/vault/files.test.ts b/tests/unit/vault/files.test.ts
+index 939f3015..8116f5ff 100644
+--- a/tests/unit/vault/files.test.ts
++++ b/tests/unit/vault/files.test.ts
+@@ -187,6 +187,13 @@ describe("normalizeVaultValue", () => {
+     ["ssn", "１２３４５６７８９"], // full-width digits
+     ["ssn", "123.45.6789"],
+     ["ssn", ""],
++    // Task 92 C44: numbers SSA never issues
++    ["ssn", "000-12-3456"],
++    ["ssn", "666-12-3456"],
++    ["ssn", "900-12-3456"],
++    ["ssn", "999-12-3456"],
++    ["ssn", "123-00-4567"],
++    ["ssn", "123-45-0000"],
+     ["itin", "91270123"],
+     ["itin", "123-45-6789"], // not 9xx
+     ["itin", "812-70-1234"],

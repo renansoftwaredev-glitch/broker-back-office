@@ -1,0 +1,1874 @@
+diff --git a/src/app/(app)/clients/[clientId]/documents/[requestId]/signed/route.ts b/src/app/(app)/clients/[clientId]/documents/[requestId]/signed/route.ts
+index 0a40aa1f..941431f8 100644
+--- a/src/app/(app)/clients/[clientId]/documents/[requestId]/signed/route.ts
++++ b/src/app/(app)/clients/[clientId]/documents/[requestId]/signed/route.ts
+@@ -63,6 +63,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/clients/
+         const actor = (await supabase.auth.getClaims()).data?.claims.sub ?? null; // who found it, for the audit row (fix round 1, M5)
+         const { error: noteError } = await scopedDb(admin, clientId).rpc("signing_event_note", {
+           p_signer_id: signerId,
++          p_token_hash: null as unknown as string, // a member's note: no signer link (Task 87 fix round 1)
+           p_kind: "tamper_detected",
+           p_ip: null as unknown as string,
+           p_user_agent: null as unknown as string,
+diff --git a/src/app/(app)/clients/[clientId]/documents/bulk/[bulkId]/page.tsx b/src/app/(app)/clients/[clientId]/documents/bulk/[bulkId]/page.tsx
+index 1ccd64af..d36af4fb 100644
+--- a/src/app/(app)/clients/[clientId]/documents/bulk/[bulkId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/documents/bulk/[bulkId]/page.tsx
+@@ -18,7 +18,8 @@ const TONE: Record<BulkGroup, { bar: string; chip: string }> = {
+   window: { bar: "bg-brand", chip: "bg-brand-soft text-brand-strong" },
+   queued: { bar: "bg-muted-foreground/40", chip: "bg-secondary text-secondary-foreground" },
+   failed: { bar: "bg-destructive", chip: "bg-destructive-soft text-destructive" },
+-  skipped: { bar: "bg-border", chip: "bg-secondary text-secondary-foreground" },
++  // fix round 1 (Minor 5): an outlined fill, so skipped never reads as empty track
++  skipped: { bar: "bg-muted-foreground/20 outline outline-1 -outline-offset-1 outline-muted-foreground/60", chip: "bg-secondary text-secondary-foreground" },
+ };
+ const renderedAt = () => Date.now(); // read when the page is rendered, which is on every request (it refreshes itself while sending)
+ const SHOW = [
+diff --git a/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts b/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
+index aafa7efe..e8b3a91a 100644
+--- a/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
++++ b/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
+@@ -28,7 +28,11 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
+   // the link keeps its end date; one with less than a day left gets a day (signing_issue_token's shortest)
+   const expiresAt = new Date(Math.max(new Date(doc.expires_at).getTime(), Date.now() + DAY + 60_000)).toISOString();
+   try {
+-    const link = await issueSigningLink(scopedDb(createAdminSupabase(), docs.client_id), doc.signer_id, expiresAt);
++    const db = scopedDb(createAdminSupabase(), docs.client_id);
++    // Task 87 fix round 1: the link is issued for the address the signer row has now
++    const { data: signer, error } = await db.select("signing_signers", "email").eq("id", doc.signer_id).maybeSingle();
++    if (error || !signer) throw Object.assign(new Error("Could not read the signer"), { code: error?.code ?? "NOT_FOUND" });
++    const link = await issueSigningLink(db, doc.signer_id, expiresAt, (signer as { email: string }).email);
+     return seeOther(signingLinkPath(link));
+   } catch (caught) {
+     console.error("partner portal: a signing link was not issued", { code: (caught as { code?: unknown }).code });
+diff --git a/src/app/(public)/s/[token]/consent/route.ts b/src/app/(public)/s/[token]/consent/route.ts
+index 70f7902e..30416c0b 100644
+--- a/src/app/(public)/s/[token]/consent/route.ts
++++ b/src/app/(public)/s/[token]/consent/route.ts
+@@ -18,6 +18,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+     const { replyTo } = await businessEmail(db);
+     const { error } = await db.rpc("signing_consent", {
+       p_signer_id: link.signerId,
++      p_token_hash: link.hash,
+       p_disclosure_version: DISCLOSURE_VERSION,
+       p_disclosure_sha256: bytea(disclosureSha256(disclosureText({ name: link.business, replyTo }))),
+       p_ip: ip as string,
+diff --git a/src/app/(public)/s/[token]/decline/route.ts b/src/app/(public)/s/[token]/decline/route.ts
+index c9adc0fd..252cbd87 100644
+--- a/src/app/(public)/s/[token]/decline/route.ts
++++ b/src/app/(public)/s/[token]/decline/route.ts
+@@ -21,7 +21,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+     const reason = String(form.get("reason") ?? "").trim();
+     if (reason.length > MAX_REASON || CONTROL.test(reason)) return signerAnswer(request, token, { error: "REASON" }, 400);
+     const { ip, userAgent } = caller(request);
+-    const { error } = await db.rpc("signing_decline", { p_signer_id: link.signerId, p_reason: reason || (null as unknown as string), p_ip: ip as string, p_user_agent: userAgent as string });
++    const { error } = await db.rpc("signing_decline", { p_signer_id: link.signerId, p_token_hash: link.hash, p_reason: reason || (null as unknown as string), p_ip: ip as string, p_user_agent: userAgent as string });
+     if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, 409);
+     try {
+       await tellStopped(db, link.requestId, { id: link.clientId, name: link.business }, "declined", link.signerId);
+diff --git a/src/app/(public)/s/[token]/document/route.ts b/src/app/(public)/s/[token]/document/route.ts
+index b047c54e..f4ec3fd0 100644
+--- a/src/app/(public)/s/[token]/document/route.ts
++++ b/src/app/(public)/s/[token]/document/route.ts
+@@ -25,6 +25,7 @@ export async function GET(request: Request, { params }: RouteContext<"/s/[token]
+     const note = async (kind: "opened" | "downloaded" | "tamper_detected") => {
+       const { error } = await db.rpc("signing_event_note", {
+         p_signer_id: link.signerId,
++        p_token_hash: link.hash,
+         p_kind: kind,
+         p_ip: ip as string,
+         p_user_agent: userAgent as string,
+diff --git a/src/app/(public)/s/[token]/hand-off/route.ts b/src/app/(public)/s/[token]/hand-off/route.ts
+index b5c0cb8b..22d9bf6f 100644
+--- a/src/app/(public)/s/[token]/hand-off/route.ts
++++ b/src/app/(public)/s/[token]/hand-off/route.ts
+@@ -5,7 +5,8 @@ import { newLinkToken } from "@/lib/proposals/token";
+ import { linkNotFound, linkReply, smallBody } from "@/lib/vault/link";
+ 
+ const MAX_BODY = 4096; // [A]: a name, an address and a reason of 500 characters, form-encoded
+-const CONTROL = /\p{Cc}/u;
++// control characters, and invisible format characters (bidi overrides, zero-width) a name could hide behind (fix round 1, Minor 2)
++const CONTROL = /[\p{Cc}\p{Cf}]/u;
+ const CONTROL_BUT_LINES = /(?![\t\n\r])\p{Cc}/u; // a reason keeps its line breaks
+ // as the database checks it: ASCII-printable only, so no address only looks like another one
+ const EMAIL = /^[!-~]{1,320}$/;
+@@ -37,6 +38,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+     const { ip, userAgent } = caller(request);
+     const { data: until, error } = await db.rpc("signing_hand_off", {
+       p_signer_id: link.signerId,
++      p_held_hash: link.hash, // the link this hand-off is made from (fix round 1, C1)
+       p_name: name,
+       p_email: email,
+       p_reason: reason,
+diff --git a/src/app/(public)/s/[token]/page.tsx b/src/app/(public)/s/[token]/page.tsx
+index f4633c52..e2390d6b 100644
+--- a/src/app/(public)/s/[token]/page.tsx
++++ b/src/app/(public)/s/[token]/page.tsx
+@@ -7,7 +7,7 @@ import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
+ import { buttonVariants } from "@/components/ui/button";
+ import { formatDateTime } from "@/lib/format";
+ import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
+-import { handOffAllowed, resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
++import { handOffAllowed, MAX_HANDOFFS, resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
+ import { businessEmail } from "@/lib/signing/mail";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+@@ -224,6 +224,8 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
+           </details>
+         ) : handOff === "partner" ? (
+           <p className="flex-1 text-sm">This is your own partner document, so it cannot be handed to someone else.</p>
++        ) : handOff === "used" ? (
++          <p className="flex-1 text-sm">{`This was handed on ${MAX_HANDOFFS} times. Ask ${link.business} if someone else should sign.`}</p>
+         ) : null}
+         <details className="flex flex-1 flex-col gap-2">
+           <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium underline underline-offset-4">I do not want to sign</summary>
+diff --git a/src/app/(public)/s/[token]/paper/route.ts b/src/app/(public)/s/[token]/paper/route.ts
+index eb790d9a..cdb46aca 100644
+--- a/src/app/(public)/s/[token]/paper/route.ts
++++ b/src/app/(public)/s/[token]/paper/route.ts
+@@ -12,7 +12,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+     const json = request.headers.get("accept")?.includes("application/json");
+     if (link.mode !== "open") return linkReply({ error: "SG005" }, 409);
+     const { ip, userAgent } = caller(request);
+-    const { error } = await db.rpc("signing_paper_requested", { p_signer_id: link.signerId, p_ip: ip as string, p_user_agent: userAgent as string });
++    const { error } = await db.rpc("signing_paper_requested", { p_signer_id: link.signerId, p_token_hash: link.hash, p_ip: ip as string, p_user_agent: userAgent as string });
+     if (error) return linkReply({ error: signerCode(error) ?? "RETRY" }, 409);
+     try {
+       await tellStopped(db, link.requestId, { id: link.clientId, name: link.business }, "paper_requested", link.signerId);
+diff --git a/src/app/(public)/s/[token]/sign/route.ts b/src/app/(public)/s/[token]/sign/route.ts
+index bb520d76..f161104e 100644
+--- a/src/app/(public)/s/[token]/sign/route.ts
++++ b/src/app/(public)/s/[token]/sign/route.ts
+@@ -24,7 +24,19 @@ type EventRow = {
+   ip: string | null;
+   user_agent: string | null;
+   email: string | null;
+-  detail: { disclosure_version?: number; disclosure_sha256?: string; dest?: string; host?: string; to_name?: string; to_email?: string; by_name?: string; reason?: string };
++  detail: {
++    disclosure_version?: number;
++    disclosure_sha256?: string;
++    dest?: string;
++    host?: string;
++    // a hand-off (Task 87)
++    from_name?: string | null;
++    from_email?: string | null;
++    to_name?: string;
++    to_email?: string;
++    by_name?: string;
++    reason?: string;
++  };
+ };
+ type SignerRow = {
+   id: number;
+@@ -99,6 +111,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+       const { replyTo } = await businessEmail(db);
+       const { error } = await db.rpc("signing_consent", {
+         p_signer_id: link.signerId,
++        p_token_hash: link.hash,
+         p_disclosure_version: DISCLOSURE_VERSION,
+         p_disclosure_sha256: bytea(disclosureSha256(disclosureText({ name: link.business, replyTo }))),
+         ...who,
+@@ -114,7 +127,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+     const typed = fields.filter((f) => f.signer_position === link.position && (f.kind === "text" || f.kind === "checkbox") && !f.prefill);
+     if (typed.length > 0) {
+       const values = Object.fromEntries(typed.map((f) => [String(f.id), f.kind === "checkbox" ? form.get(`field-${f.id}`) !== null : String(form.get(`field-${f.id}`) ?? "").slice(0, 500)]));
+-      const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_values: values });
++      const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_token_hash: link.hash, p_values: values });
+       if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, error.code === "SG008" ? 400 : 409);
+     }
+ 
+@@ -133,10 +146,11 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+     // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
+     const initials = initialsOf(name) || Array.from(name).slice(0, 1).join(""); // by code points (EN155 N2)
+     const dateSigned = dateSignedText(signedAt, link.timeZone);
+-    const drawing = png ? await storeSignature(db, admin, link.signerId, png) : undefined;
++    const drawing = png ? await storeSignature(db, admin, link, png) : undefined;
+     const complete = (extra: { p_signed_document_id?: number; p_signed_sha256?: string; p_next_token_hash?: string }) =>
+       db.rpc("signing_complete", {
+         p_signer_id: link.signerId,
++        p_token_hash: link.hash,
+         p_method: method,
+         p_signed_name: name,
+         p_signed_document_id: (extra.p_signed_document_id ?? null) as number,
+@@ -179,7 +193,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+     // cannot be made, this signer's drawing goes again (fix round 1, M6)
+     let stored: { id: number; sha256: string };
+     try {
+-      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned }));
++      stored = await storeSigned(db, admin, link, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned }));
+     } catch (caught) {
+       await removeSigned(db, admin, drawing);
+       // fix round 1 (M8): a field on a page the document does not have is never left out of the copy; the signing waits for a new link
+@@ -267,7 +281,15 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
+       inPersonHost: mine ? host(link.inPerson?.host) : host(own.findLast((e) => e.kind === "signed")?.detail?.host),
+       handoffs: own
+         .filter((e) => e.kind === "handed_off")
+-        .map((e) => ({ at: new Date(e.at), toName: e.detail.to_name ?? "", toEmail: e.detail.to_email ?? "", byName: e.detail.by_name ?? "", reason: e.detail.reason ?? "" })),
++        .map((e) => ({
++          at: new Date(e.at),
++          fromName: e.detail.from_name ?? e.detail.from_email ?? "",
++          fromEmail: e.detail.from_email ?? e.email ?? "",
++          toName: e.detail.to_name ?? "",
++          toEmail: e.detail.to_email ?? "",
++          byName: e.detail.by_name ?? "",
++          reason: e.detail.reason ?? "",
++        })),
+     });
+   }
+   return stampSigned({
+diff --git a/src/app/(public)/s/[token]/view/route.ts b/src/app/(public)/s/[token]/view/route.ts
+index 91ebc0e6..cc399184 100644
+--- a/src/app/(public)/s/[token]/view/route.ts
++++ b/src/app/(public)/s/[token]/view/route.ts
+@@ -10,7 +10,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+   return signingRoute(createAdminSupabase(), token, "record a view", async (link, db) => {
+     if (link.mode !== "open") return signerAnswer(request, token, { error: "SG005" }, 409);
+     const { ip, userAgent } = caller(request);
+-    const { error } = await db.rpc("signing_viewed", { p_signer_id: link.signerId, p_ip: ip as string, p_user_agent: userAgent as string });
++    const { error } = await db.rpc("signing_viewed", { p_signer_id: link.signerId, p_token_hash: link.hash, p_ip: ip as string, p_user_agent: userAgent as string });
+     if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, 409);
+     return signerAnswer(request, token, { done: "viewed" });
+   });
+diff --git a/src/components/bulk-send-form.tsx b/src/components/bulk-send-form.tsx
+index 71f380ed..9833ebb7 100644
+--- a/src/components/bulk-send-form.tsx
++++ b/src/components/bulk-send-form.tsx
+@@ -50,8 +50,8 @@ export function BulkSendForm({
+   const [days, setDays] = useState([1, 2, 3, 4, 5]);
+   const [start, setStart] = useState("09:00");
+   const [end, setEnd] = useState("17:00");
+-  const [preview, setPreview] = useState<BulkSendPreview | null>(null);
+-  const [checkNote, setCheckNote] = useState("");
++  // the check is kept with the template and selection it was made for, so a stale one is never shown while a new one runs (fix round 1, Minor 3)
++  const [checked, setChecked] = useState<{ key: string; data: BulkSendPreview | null; note: string }>({ key: "", data: null, note: "" });
+   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+   const [error, setError] = useState<string | null>(null);
+   const [pending, startTransition] = useTransition();
+@@ -72,8 +72,7 @@ export function BulkSendForm({
+       const [id, chosen] = JSON.parse(key) as [number, BulkSendSelection];
+       const result = await previewBulkSend({ client_id: clientId, template_id: id, selection: chosen }).catch(() => ({ ok: false as const, error: OFFLINE }));
+       if (!current) return;
+-      setPreview(result.ok ? result.data : null);
+-      setCheckNote(result.ok ? "" : "fieldErrors" in result && result.fieldErrors ? "Finish the conditions to see who they hold." : result.error);
++      setChecked({ key, data: result.ok ? result.data : null, note: result.ok ? "" : "fieldErrors" in result && result.fieldErrors ? "Finish the conditions to see who they hold." : result.error });
+     }, HOLD_MS);
+     return () => {
+       current = false;
+@@ -105,6 +104,8 @@ export function BulkSendForm({
+     });
+   }
+ 
++  const preview = checked.key === key ? checked.data : null;
++  const checkNote = checked.key === key ? checked.note : "";
+   const ready = preview ? preview.total - preview.no_email - preview.duplicates : 0;
+   const tooMany = (preview?.total ?? 0) > MAX || (mode === "pick" && picked.size > MAX);
+ 
+diff --git a/src/lib/actions/signing.ts b/src/lib/actions/signing.ts
+index d799f4fe..54290751 100644
+--- a/src/lib/actions/signing.ts
++++ b/src/lib/actions/signing.ts
+@@ -178,15 +178,15 @@ export async function sendForSignature(input: {
+ // and the tick tries again, Task 84b).
+ async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, expiresAt: string, client: { id: number; name: string; timezone: string }, replaces: boolean) {
+   const { data, error } = await db
+-    .select("signing_signers", "id, name, position, signing_requests!inner(title)")
++    .select("signing_signers", "id, name, email, position, signing_requests!inner(title)")
+     .eq("request_id", requestId)
+     .in("status", ["sent", "viewed", "consented"])
+     .order("position")
+     .limit(1)
+     .maybeSingle();
+   if (error || !data) throw dbFailure(error ?? {}, "read the signer");
+-  const signer = data as unknown as { id: number; name: string | null; position: number; signing_requests: { title: string } };
+-  const token = await issueSigningLink(db, signer.id, expiresAt);
++  const signer = data as unknown as { id: number; name: string | null; email: string; position: number; signing_requests: { title: string } };
++  const token = await issueSigningLink(db, signer.id, expiresAt, signer.email);
+   const mail = { clientId: client.id, signerId: signer.id, token, title: signer.signing_requests.title, business: client.name, name: signer.name, expiresAt, timeZone: client.timezone, replaces };
+   return (signer.position > 1 ? await sendSigningTurn(db, mail) : await sendSigningRequest(db, mail)).sent;
+ }
+@@ -234,7 +234,8 @@ export async function voidSigning(input: { client_id: number; request_id: number
+ const replaceSchema = z.object({
+   client_id: recordId(),
+   signer_id: recordId(),
+-  name: z.string().trim().min(1, "Type the new signer's full name").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
++  // no control or invisible format characters (bidi overrides, zero-width): the name opens their email and is on the certificate
++  name: z.string().trim().min(1, "Type the new signer's full name").max(200, "Use 200 characters or fewer").refine((t) => !/[\p{Cc}\p{Cf}]/u.test(t), NO_CONTROL),
+   // as the database checks it: ASCII-printable only, so no address only looks like another one
+   email: z
+     .string()
+diff --git a/src/lib/automation/run.ts b/src/lib/automation/run.ts
+index 45c42dbf..748acbfb 100644
+--- a/src/lib/automation/run.ts
++++ b/src/lib/automation/run.ts
+@@ -263,10 +263,17 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
+     } catch (error) {
+       return log.error("engine: bulk sends could not be claimed", { code: failureCode(error) });
+     }
+-    for (const row of due) {
+-      if (Date.now() >= deadline) break;
++    for (const [n, row] of due.entries()) {
+       const db = scopedDb(admin, row.client_id);
+       const ids = { clientId: row.client_id, itemId: row.item_id };
++      if (Date.now() >= deadline) {
++        // fix round 1 (Minor 4): the items not reached get their leases back, and the claim is not counted as a try
++        for (const rest of due.slice(n)) {
++          const released = await scopedDb(admin, rest.client_id).rpc("signing_bulk_release", { p_item_id: rest.item_id, p_lock: rest.locked_until });
++          if (released.error) log.error("engine: a bulk-send lease was not given back", { code: `DB_${released.error.code}`, clientId: rest.client_id, itemId: rest.item_id });
++        }
++        break;
++      }
+       try {
+         const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
+         const mail = await sendBulkItem(db, row.item_id, row.locked_until, { id: row.client_id, name: client.name, timezone: client.timezone }, providers.email);
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index fb1dbcb4..b71c6b80 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3417,14 +3417,17 @@ isOneToOne: false
+               "duplicates": number,"no_email": number,"skipped": Json,"total": number
+             }[]
+                            },
++"signing_bulk_release":
++{ Args: { "p_client_id": number,"p_item_id": number,"p_lock": string }; Returns: undefined
++                           },
+ "signing_bulk_send":
+ { Args: { "p_client_id": number,"p_item_id": number,"p_lock": string,"p_token_hash": string }; Returns: Json
+                            },
+ "signing_complete":
+-{ Args: { "p_client_id": number,"p_date_signed"?: string,"p_initials"?: string,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
++{ Args: { "p_client_id": number,"p_date_signed"?: string,"p_initials"?: string,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_consent":
+-{ Args: { "p_client_id": number,"p_disclosure_sha256": string,"p_disclosure_version": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
++{ Args: { "p_client_id": number,"p_disclosure_sha256": string,"p_disclosure_version": number,"p_ip": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_create":
+ { Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
+@@ -3433,10 +3436,10 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_remind_every_days": number,"p_template_id": number }; Returns: number
+                            },
+ "signing_decline":
+-{ Args: { "p_client_id": number,"p_ip": string,"p_reason": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
++{ Args: { "p_client_id": number,"p_ip": string,"p_reason": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_document_begin":
+-{ Args: { "p_client_id": number,"p_kek_version": string,"p_mime"?: string,"p_signer_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
++{ Args: { "p_client_id": number,"p_kek_version": string,"p_mime"?: string,"p_signer_id": number,"p_size": number,"p_token_hash": string,"p_wrapped_key": string }; Returns: {
+               "id": number,"storage_path": string
+             }[]
+                            },
+@@ -3456,13 +3459,13 @@ isOneToOne: false
+             }[]
+                            },
+ "signing_event_note":
+-{ Args: { "p_actor"?: string,"p_client_id": number,"p_dest": string,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_user_agent": string }; Returns: boolean
++{ Args: { "p_actor"?: string,"p_client_id": number,"p_dest": string,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: boolean
+                            },
+ "signing_field_fill":
+-{ Args: { "p_client_id": number,"p_signer_id": number,"p_values": Json }; Returns: undefined
++{ Args: { "p_client_id": number,"p_signer_id": number,"p_token_hash": string,"p_values": Json }; Returns: undefined
+                            },
+ "signing_hand_off":
+-{ Args: { "p_client_id": number,"p_email": string,"p_ip": string,"p_name": string,"p_reason": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: string
++{ Args: { "p_client_id": number,"p_email": string,"p_held_hash": string,"p_ip": string,"p_name": string,"p_reason": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: string
+                            },
+ "signing_in_person_cancel":
+ { Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number }; Returns: undefined
+@@ -3477,7 +3480,7 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_signer_id": number,"p_token_hash": string }; Returns: undefined
+                            },
+ "signing_issue_token":
+-{ Args: { "p_client_id": number,"p_expires_at": string,"p_signer_id": number,"p_token_hash": string }; Returns: undefined
++{ Args: { "p_client_id": number,"p_email": string,"p_expires_at": string,"p_signer_id": number,"p_token_hash": string }; Returns: undefined
+                            },
+ "signing_message_begin":
+ { Args: { "p_body": string,"p_client_id": number,"p_kind": string,"p_signer_id": number,"p_subject": string }; Returns: Json
+@@ -3486,7 +3489,7 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_permanent"?: boolean,"p_provider_id": string }; Returns: undefined
+                            },
+ "signing_paper_requested":
+-{ Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
++{ Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_renew":
+ { Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number }; Returns: number
+@@ -3501,7 +3504,7 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number
+                            },
+ "signing_viewed":
+-{ Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
++{ Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_void":
+ { Args: { "p_client_id": number,"p_reason": string,"p_request_id": number }; Returns: undefined
+diff --git a/src/lib/signing/link.ts b/src/lib/signing/link.ts
+index 64e5989e..c6207345 100644
+--- a/src/lib/signing/link.ts
++++ b/src/lib/signing/link.ts
+@@ -16,15 +16,18 @@ export const signingLinkPath = (token: string): string => `/s/${token}`;
+  * A fresh link for the signer, made and seen only here (review C1): its SHA-256 replaces the signer's (signing_issue_token, the service role),
+  * so any earlier link stops working (EN152: every send, re-send and reminder gets its own). Returns the token for the email; never logged.
+  */
+-export async function issueSigningLink(db: ScopedDb, signerId: number, expiresAt: string): Promise<string> {
++export async function issueSigningLink(db: ScopedDb, signerId: number, expiresAt: string, email: string): Promise<string> {
+   const { token, hash } = newLinkToken();
+-  await issueSigningHash(db, signerId, hash, expiresAt);
++  await issueSigningHash(db, signerId, hash, expiresAt, email);
+   return token;
+ }
+ 
+-/** Makes `hash` the signer's one working link (the earlier one stops working). The tick calls it only once the email may go (Task 84b). */
+-export async function issueSigningHash(db: ScopedDb, signerId: number, hash: string, expiresAt: string): Promise<void> {
+-  const { error } = await db.rpc("signing_issue_token", { p_signer_id: signerId, p_token_hash: hash, p_expires_at: expiresAt });
++/**
++ * Makes `hash` the signer's one working link (the earlier one stops working). The tick calls it only once the email may go (Task 84b).
++ * `email`: the address the link goes to; SG005 when the place was handed to someone else in the meantime (Task 87 fix round 1, C1).
++ */
++export async function issueSigningHash(db: ScopedDb, signerId: number, hash: string, expiresAt: string, email: string): Promise<void> {
++  const { error } = await db.rpc("signing_issue_token", { p_signer_id: signerId, p_email: email, p_token_hash: hash, p_expires_at: expiresAt });
+   if (error) throw failure("issue a signing link", error.code);
+ }
+ 
+@@ -49,6 +52,9 @@ const OPEN = ["sent", "viewed", "consented"];
+ 
+ export type SigningLink = {
+   signerId: number;
++  // the link's own hash (PostgREST bytea): every step names the link it acts for, so a step that started before a hand-off or a Replace
++  // never lands on the new person's place (Task 87 fix round 1, C1)
++  hash: string;
+   requestId: number;
+   clientId: number;
+   contactId: number | null;
+@@ -138,6 +144,7 @@ export async function resolveSigningLink(admin: SupabaseClient<Database>, token:
+   const r = row.signing_requests;
+   return {
+     signerId: row.id,
++    hash,
+     requestId: r.id,
+     clientId: r.client_id,
+     contactId: r.contact_id,
+diff --git a/src/lib/signing/mail.ts b/src/lib/signing/mail.ts
+index c6c18081..2982b36a 100644
+--- a/src/lib/signing/mail.ts
++++ b/src/lib/signing/mail.ts
+@@ -33,7 +33,7 @@ export async function businessEmail(db: ScopedDb): Promise<{ sender: EmailSender
+ // `issue`: makes the email's link the working one, called only once the gate let the email go (a reminder the gate holds leaves the link
+ // already sent working, Task 84b); if it fails the email is recorded as not sent (LINK_FAILED) and nothing goes. A provider's refusal that
+ // never succeeds on a retry (a refused or suppressed address) is recorded as a block, any other as a hold (Task 84b re-review).
+-async function send(db: ScopedDb, clientId: number, signerId: number, kind: Kind, subject: string, body: string, sender?: EmailSender, issue?: () => Promise<void>): Promise<SigningMail> {
++async function send(db: ScopedDb, clientId: number, signerId: number, kind: Kind, subject: string, body: string, sender?: EmailSender, issue?: Issue): Promise<SigningMail> {
+   const from = sender ? { sender, replyTo: "" } : await businessEmail(db);
+   if (!from.sender) return { sent: false, code: "NO_EMAIL_SENDER" };
+   const { data, error } = await db.rpc("signing_message_begin", { p_signer_id: signerId, p_kind: kind, p_subject: subject, p_body: body });
+@@ -44,7 +44,7 @@ async function send(db: ScopedDb, clientId: number, signerId: number, kind: Kind
+   let code: string | null = null;
+   let permanent = false;
+   try {
+-    await issue?.();
++    await issue?.(begun.to);
+     try {
+       providerId = (await from.sender.send({ clientId, to: begun.to, subject, body, ...(from.replyTo && { replyTo: from.replyTo }) })).providerId;
+     } catch (caught) {
+@@ -66,7 +66,9 @@ async function send(db: ScopedDb, clientId: number, signerId: number, kind: Kind
+   return code ? { sent: false, code } : { sent: true };
+ }
+ 
+-type Common = { clientId: number; signerId: number; token: string; title: string; business: string; name: string | null; issue?: () => Promise<void> };
++// `issue` gets the address the email goes to (signing_message_begin's `to`): the link is issued only for that person (Task 87 fix round 1)
++type Issue = (to: string) => Promise<void>;
++type Common = { clientId: number; signerId: number; token: string; title: string; business: string; name: string | null; issue?: Issue };
+ const hello = (name: string | null) => `Hello ${name?.trim() || "there"},`;
+ const PAPER = 'Prefer paper? Open the link and choose "Ask for paper instead", or reply to this email. There is no fee.';
+ const DECLINE = 'Do not want to sign? Open the link and choose "Decline to sign".';
+@@ -220,7 +222,7 @@ export async function remindSigner(db: ScopedDb, signerId: number, client: { id:
+   const row = signer.data as unknown as { name: string | null; position: number; expires_at: string; signing_requests: { title: string } };
+   const expiresAt = new Date(Math.max(Date.parse(row.expires_at), Date.now() + DAY + 60_000)).toISOString();
+   const { token, hash } = newLinkToken();
+-  const common = { clientId: client.id, signerId, token, title: row.signing_requests.title, business: client.name, name: row.name, issue: () => issueSigningHash(db, signerId, hash, expiresAt) };
++  const common = { clientId: client.id, signerId, token, title: row.signing_requests.title, business: client.name, name: row.name, issue: (to: string) => issueSigningHash(db, signerId, hash, expiresAt, to) };
+   if ((sent.data ?? []).length > 0) return sendSigningReminder(db, common, sender);
+   const again = { ...common, expiresAt, timeZone: client.timezone };
+   return row.position > 1 ? sendSigningTurn(db, again, sender) : sendSigningRequest(db, again, sender);
+diff --git a/src/lib/signing/pdf.ts b/src/lib/signing/pdf.ts
+index ba38e5de..3f303749 100644
+--- a/src/lib/signing/pdf.ts
++++ b/src/lib/signing/pdf.ts
+@@ -161,8 +161,8 @@ export type StampSigner = {
+   handoffs?: Handoff[];
+ };
+ 
+-/** One hand-off of a signer's place (Task 87): when, to whom, by whom and why. */
+-export type Handoff = { at: Date; toName: string; toEmail: string; byName: string; reason: string };
++/** One hand-off of a signer's place (Task 87): when, from whom, to whom, by whom and why. */
++export type Handoff = { at: Date; fromName: string; fromEmail: string; toName: string; toEmail: string; byName: string; reason: string };
+ 
+ /**
+  * A field drawn into the pages (Task 85b): its box as a fraction of the page as displayed (after /Rotate, inside the CropBox), top-left
+@@ -246,7 +246,7 @@ export function certificateLines(input: StampInput & { pages: number }): string[
+       return [
+         "",
+         `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
+-        ...(signer.handoffs ?? []).map((h) => `Handed to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
++        ...(signer.handoffs ?? []).map((h) => `Handed from ${h.fromName} <${h.fromEmail}> to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
+         `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
+         `Opened the document before signing: ${signer.opened === "opened" ? "Yes, opened it" : signer.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
+         `Signature: ${signer.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
+@@ -265,7 +265,9 @@ export function certificateLines(input: StampInput & { pages: number }): string[
+         `Events (UTC, then ${input.timeZone}):`,
+         ...shown.map((e) => {
+           const at = new Date(e.at);
+-          return `${utc(at)} | ${local(at, input.timeZone)} | ${EVENT_WORDS[e.kind] ?? e.kind} | IP ${e.ip ?? "not recorded"} | ${(e.userAgent ?? "no browser recorded").slice(0, 120)}`;
++          // fix round 1 (I2): an earlier person's event (before a hand-off) says whose it was
++          const earlier = e.email && e.email.toLowerCase() !== signer.email.toLowerCase() ? ` | for ${e.email}` : "";
++          return `${utc(at)} | ${local(at, input.timeZone)} | ${EVENT_WORDS[e.kind] ?? e.kind} | IP ${e.ip ?? "not recorded"} | ${(e.userAgent ?? "no browser recorded").slice(0, 120)}${earlier}`;
+         }),
+         ...(more > 0 ? [`and ${more} more, kept with the request`] : []),
+       ];
+diff --git a/src/lib/signing/store.ts b/src/lib/signing/store.ts
+index 3038d30a..f88765c8 100644
+--- a/src/lib/signing/store.ts
++++ b/src/lib/signing/store.ts
+@@ -38,18 +38,21 @@ export async function openSealed(admin: SupabaseClient<Database>, key: SealedKey
+ }
+ 
+ /** Stores the signed copy for the signer: a pending contract (signing_document_begin), sealed under its own row, put in Storage. */
+-export async function storeSigned(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, bytes: Uint8Array): Promise<{ id: number; sha256: string }> {
+-  return { id: await storeFile(db, admin, signerId, bytes, "application/pdf"), sha256: sha256Hex(bytes) };
++export async function storeSigned(db: ScopedDb, admin: SupabaseClient<Database>, signer: Holder, bytes: Uint8Array): Promise<{ id: number; sha256: string }> {
++  return { id: await storeFile(db, admin, signer, bytes, "application/pdf"), sha256: sha256Hex(bytes) };
+ }
+ 
++// The signer and the link they act through (Task 87 fix round 1, C1: signing_document_begin checks it under the row lock).
++type Holder = { signerId: number; hash: string };
++
+ /** Keeps a signer's drawn signature (Task 85a, C3): the PNG as a pending contract image, sealed and stored the same way. Its id. */
+-export function storeSignature(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, png: Uint8Array): Promise<number> {
+-  return storeFile(db, admin, signerId, png, "image/png");
++export function storeSignature(db: ScopedDb, admin: SupabaseClient<Database>, signer: Holder, png: Uint8Array): Promise<number> {
++  return storeFile(db, admin, signer, png, "image/png");
+ }
+ 
+-async function storeFile(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, bytes: Uint8Array, mime: "application/pdf" | "image/png"): Promise<number> {
++async function storeFile(db: ScopedDb, admin: SupabaseClient<Database>, signer: Holder, bytes: Uint8Array, mime: "application/pdf" | "image/png"): Promise<number> {
+   const { dataKey, wrapped, version } = await newWrappedKey();
+-  const { data, error } = await db.rpc("signing_document_begin", { p_signer_id: signerId, p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version, p_mime: mime });
++  const { data, error } = await db.rpc("signing_document_begin", { p_signer_id: signer.signerId, p_token_hash: signer.hash, p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version, p_mime: mime });
+   const row = data?.[0];
+   if (error || !row) throw failure("start a signed file", error?.code);
+   await putSealed(admin, row.storage_path, await seal(dataKey, bytes, documentContext(row.id, "contract")));
+diff --git a/supabase/migrations/20261015025327_signing_handoff_fixes.sql b/supabase/migrations/20261015025327_signing_handoff_fixes.sql
+new file mode 100644
+index 00000000..38391129
+--- /dev/null
++++ b/supabase/migrations/20261015025327_signing_handoff_fixes.sql
+@@ -0,0 +1,529 @@
++-- Automation engine Task 87 fix round 1 (task-87-review.md C1, I1, Minors 4, 7, 8). Earlier migrations stay as committed. Each function
++-- changed here is re-created from its newest body, named above it, with only the change listed; a changed signature is dropped first, so no
++-- overload is left; grants restated. send_gate, call_record and health_check are untouched.
++--  * C1: a hand-off or a Replace changes who a signer row is (Task 87), while the signer link's steps addressed the row by its id only. A
++--    step already running for the earlier person could land on the new person's place. Every signer-side step now names the link it acts
++--    for: p_token_hash must equal the row's live link (token_hash) or its in-person link while that session lasts, checked under the row
++--    lock (private.signing_held), else SG005. signing_issue_token takes p_email, the address the email is going to, and refuses SG005 when
++--    the row's email changed in the meantime (a reminder in flight never puts a link for the earlier person on the new person's place).
++--    signing_event_note keeps its staff use (p_actor, the signed copy's tamper note) without a link.
++--  * I1: signing_bulk_send takes an advisory lock on client, contact and template before its open-request check (as signing_message_begin
++--    locks send:<contact>), so two ticks that each hold an item for the same contact and template cannot both make a request.
++--  * Minor 4: signing_bulk_release gives back the lease of an item a tick claimed but did not reach before its deadline (the try is not
++--    counted), so three short ticks never read INTERRUPTED with no real try.
++--  * Minor 7 (accepted): Replace keeps refusing a signer whose link expired (SG005): Send again first, then Replace.
++--  * Minor 8 (accepted): ponytail: signing_bulk_claim takes the oldest due items of every client together, so one client's 500 fill every
++--    tick's 20 for about 25 ticks; a per-client round robin when that matters.
++
++comment on table public.signing_signers is
++  'One place in a request''s order. A hand-off or a Replace (Task 87) gives the same row to another person: its events after the latest handed_off event are the current person''s, the ones before belong to the earlier person (each event keeps the address it was for).';
++
++-- ---------------------------------------------------------------- the link a step acts for (C1)
++
++-- SG005 unless p_token_hash is the row's live link, or its in-person link while that session lasts. `s` is the row signing_open locked.
++create function private.signing_held(s public.signing_signers, p_token_hash bytea) returns void
++language plpgsql stable set search_path = ''
++as $$
++begin
++  if p_token_hash is null or octet_length(p_token_hash) <> 32
++     or not (s.token_hash is not distinct from p_token_hash
++             or (s.in_person_token_hash is not distinct from p_token_hash and s.in_person_expires_at > now())) then
++    raise exception 'This document can no longer be signed.' using errcode = 'SG005';
++  end if;
++end;
++$$;
++revoke execute on function private.signing_held(public.signing_signers, bytea) from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- the signer link's steps
++
++drop function public.signing_viewed(bigint, bigint, text, text);
++-- As in 20261013144804_signing.sql (its only body), with p_token_hash.
++create function public.signing_viewed(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_ip text, p_user_agent text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++begin
++  perform private.signing_held(s, p_token_hash);
++  perform private.signing_view(s, p_ip, p_user_agent);
++end;
++$$;
++revoke execute on function public.signing_viewed(bigint, bigint, bytea, text, text) from public, anon, authenticated;
++grant execute on function public.signing_viewed(bigint, bigint, bytea, text, text) to service_role;
++
++drop function public.signing_consent(bigint, bigint, int, bytea, text, text);
++-- As in 20261013144804_signing.sql (its only body), with p_token_hash.
++create function public.signing_consent(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_disclosure_version int, p_disclosure_sha256 bytea,
++                                       p_ip text, p_user_agent text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++begin
++  perform private.signing_held(s, p_token_hash);
++  if p_disclosure_version is null or p_disclosure_version < 1 or octet_length(p_disclosure_sha256) is distinct from 32 then
++    raise exception 'not a disclosure' using errcode = '22023';
++  end if;
++  s := private.signing_view(s, p_ip, p_user_agent);
++  if s.status = 'consented' then
++    return;
++  end if;
++  update public.signing_signers x set status = 'consented' where x.id = s.id;
++  perform private.signing_event(p_client_id, s.id, 'consented', p_ip, p_user_agent, s.email,
++                                jsonb_build_object('disclosure_version', p_disclosure_version, 'disclosure_sha256', encode(p_disclosure_sha256, 'hex')));
++end;
++$$;
++revoke execute on function public.signing_consent(bigint, bigint, bytea, int, bytea, text, text) from public, anon, authenticated;
++grant execute on function public.signing_consent(bigint, bigint, bytea, int, bytea, text, text) to service_role;
++
++drop function public.signing_field_fill(bigint, bigint, jsonb);
++-- As in 20261013203551_signing_fields.sql (its only body), with p_token_hash.
++create function public.signing_field_fill(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_values jsonb) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++  v_given int;
++begin
++  perform private.signing_held(s, p_token_hash);
++  if jsonb_typeof(p_values) is distinct from 'object' then
++    raise exception 'not field values' using errcode = '22023';
++  end if;
++  if exists (select 1 from jsonb_object_keys(p_values) k
++             where k !~ '^[1-9][0-9]{0,17}$'
++                or not exists (select 1 from public.signing_fields f
++                               where f.id = k::bigint and f.client_id = p_client_id and f.request_id = s.request_id and f.signer_position = s.position
++                                 and f.kind in ('text', 'checkbox') and f.prefill is null)) then
++    raise exception 'not this signer''s field' using errcode = '22023';
++  end if;
++  if exists (select 1 from jsonb_each(p_values) v where jsonb_typeof(v.value) not in ('string', 'boolean', 'null')) then
++    raise exception 'not field values' using errcode = '22023';
++  end if;
++  update public.signing_fields f
++  set value = case when f.kind = 'checkbox' then case when lower(v.value #>> '{}') in ('true', 'yes', 'on') then 'yes' end
++                   else left(nullif(btrim(private.redact_text(v.value #>> '{}')), ''), 500) end,
++      filled_at = now()
++  from jsonb_each(p_values) v
++  where f.id = v.key::bigint and f.request_id = s.request_id;
++  get diagnostics v_given = row_count;
++  if exists (select 1 from public.signing_fields f
++             where f.request_id = s.request_id and f.signer_position = s.position and f.kind in ('text', 'checkbox') and f.prefill is null
++               and f.required and f.value is null) then
++    raise exception 'Fill every required field first.' using errcode = 'SG008';
++  end if;
++  perform private.signing_event(p_client_id, s.id, 'fields_filled', null, null, s.email, jsonb_build_object('fields', v_given));
++end;
++$$;
++revoke execute on function public.signing_field_fill(bigint, bigint, bytea, jsonb) from public, anon, authenticated;
++grant execute on function public.signing_field_fill(bigint, bigint, bytea, jsonb) to service_role;
++
++drop function public.signing_document_begin(bigint, bigint, int, bytea, text, text);
++-- As in 20261013190247_signing_multi.sql (the newest), with p_token_hash.
++create function public.signing_document_begin(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_size int, p_wrapped_key bytea,
++                                              p_kek_version text, p_mime text default 'application/pdf')
++returns table (id bigint, storage_path text)
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++  r public.signing_requests;
++  v_n bigint;
++  v_doc public.vault_documents;
++begin
++  perform private.signing_held(s, p_token_hash);
++  if p_mime is null or p_mime not in ('application/pdf', 'image/png') then
++    raise exception 'not a signing file' using errcode = '22023';
++  end if;
++  select * into r from public.signing_requests x where x.id = s.request_id;
++  select count(*) + 1 into v_n
++  from public.vault_documents d
++  where d.client_id = p_client_id and d.class = 'contract' and d.mime = p_mime
++    and case when r.opportunity_id is not null then d.opportunity_id = r.opportunity_id
++             when r.contact_id is not null then d.contact_id = r.contact_id
++             else d.contact_id is null and d.opportunity_id is null end;
++  insert into public.vault_documents as d (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
++  values (p_client_id, r.contact_id, r.opportunity_id, 'contract',
++          case when p_mime = 'image/png' then 'signature-' || v_n || '.png' else 'contract-' || v_n || '.pdf' end, p_mime, p_size, 'pending', 'signing',
++          p_client_id || '/' || gen_random_uuid())
++  returning * into v_doc;
++  insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) values (p_client_id, v_doc.id, p_wrapped_key, p_kek_version);
++  insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action) values (p_client_id, null, 'document', v_doc.id, 'upload');
++  return query select v_doc.id, v_doc.storage_path;
++end;
++$$;
++revoke execute on function public.signing_document_begin(bigint, bigint, bytea, int, bytea, text, text) from public, anon, authenticated;
++grant execute on function public.signing_document_begin(bigint, bigint, bytea, int, bytea, text, text) to service_role;
++
++drop function public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text);
++-- As in 20261013214752_signing_fields_fixes.sql (the newest), with p_token_hash.
++create function public.signing_complete(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_method text, p_signed_name text,
++                                        p_signed_document_id bigint, p_signed_sha256 bytea, p_ip text, p_user_agent text, p_signed_at timestamptz,
++                                        p_signature_document_id bigint default null, p_next_token_hash bytea default null,
++                                        p_initials text default null, p_date_signed text default null) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++  r public.signing_requests;
++  n public.signing_signers;
++  v_detail jsonb;
++begin
++  perform private.signing_held(s, p_token_hash);
++  if p_signed_at is null or p_signed_at < now() - interval '10 minutes' or p_signed_at > now() + interval '1 minute' then
++    raise exception 'not a signing time' using errcode = '22023';
++  end if;
++  if s.status <> 'consented' then
++    raise exception 'Tick the box to agree to sign electronically first.' using errcode = 'SG003';
++  end if;
++  if p_method is null or p_method not in ('typed', 'drawn') then
++    raise exception 'not a signing method' using errcode = '22023';
++  end if;
++  -- fix round 1 (M1): the initials and the date the signed copy shows, made once by the signer route; checked here
++  if (p_initials is not null and (char_length(btrim(p_initials)) not between 1 and 20 or p_initials ~ '[[:cntrl:]]'))
++     or (p_date_signed is not null and (char_length(btrim(p_date_signed)) not between 1 and 40 or p_date_signed ~ '[[:cntrl:]]')) then
++    raise exception 'not initials or a date' using errcode = '22023';
++  end if;
++  select * into r from public.signing_requests x where x.id = s.request_id for update;
++  if r.status not in ('sent', 'viewed', 'partly_signed') then
++    raise exception 'This document can no longer be signed.' using errcode = 'SG005';
++  end if;
++  -- Task 85b: the signer's required fields first (M15), then the fields the signing itself fills
++  if exists (select 1 from public.signing_fields f
++             where f.request_id = r.id and f.signer_position = s.position and f.kind in ('text', 'checkbox') and f.prefill is null
++               and f.required and f.value is null) then
++    raise exception 'Fill every required field first.' using errcode = 'SG008';
++  end if;
++  update public.signing_fields f
++  set value = case f.kind
++                when 'initials' then coalesce(btrim(p_initials), (select left(string_agg(upper(left(w.part, 1)), '' order by w.n), 5)
++                                      from regexp_split_to_table(btrim(p_signed_name), '\s+') with ordinality as w (part, n) where w.part <> ''))
++                when 'date_signed' then coalesce(btrim(p_date_signed),
++                                                 (select to_char((p_signed_at at time zone c.timezone)::date, 'FMMonth FMDD, YYYY') from public.clients c where c.id = p_client_id))
++                else left(btrim(p_signed_name), 500) end,
++      filled_at = p_signed_at
++  where f.request_id = r.id and f.signer_position = s.position and f.kind in ('signature', 'initials', 'name', 'date_signed');
++  -- the drawing, kept (C3); fix round 1 (M2): one begun for this request's contact and deal, used by no other signer
++  if p_method = 'drawn' then
++    update public.vault_documents d set status = 'stored', received_on = current_date
++    where d.id = p_signature_document_id and d.client_id = p_client_id and d.status = 'pending' and d.class = 'contract' and d.source = 'signing'
++      and d.mime = 'image/png' and d.contact_id is not distinct from r.contact_id and d.opportunity_id is not distinct from r.opportunity_id
++      and not exists (select 1 from public.signing_signers y where y.signature_document_id = d.id);
++    if not found then
++      raise exception 'not a drawn signature begun for this link' using errcode = '22023';
++    end if;
++  elsif p_signature_document_id is not null then
++    raise exception 'a typed signature has no drawing' using errcode = '22023';
++  end if;
++  v_detail := jsonb_build_object('method', p_method)
++              || case when s.in_person_token_hash is not null and s.in_person_expires_at > now() and s.in_person_host is not null
++                      then jsonb_build_object('in_person', true, 'host', s.in_person_host) else '{}'::jsonb end;
++  select * into n from public.signing_signers x where x.request_id = s.request_id and x.position > s.position order by x.position limit 1 for update;
++
++  if n.id is not null then
++    if p_signed_document_id is not null or p_signed_sha256 is not null then
++      raise exception 'the signed copy comes after the last signer' using errcode = '22023';
++    end if;
++    if octet_length(p_next_token_hash) is distinct from 32 then
++      raise exception 'the next signer needs a link' using errcode = '22023';
++    end if;
++    update public.signing_signers x
++    set status = 'signed', signed_name = btrim(p_signed_name), method = p_method, signed_at = p_signed_at, signature_document_id = p_signature_document_id,
++        expires_at = now() + interval '90 days', in_person_token_hash = null, in_person_expires_at = null
++    where x.id = s.id;
++    insert into public.signing_events (client_id, signer_id, kind, at, ip, user_agent, email, detail)
++    values (p_client_id, s.id, 'signed', p_signed_at, left(p_ip, 100), left(p_user_agent, 400), s.email, v_detail);
++    update public.signing_signers x
++    set token_hash = p_next_token_hash, expires_at = now() + make_interval(days => r.expires_in_days), status = 'sent'
++    where x.id = n.id;
++    perform private.signing_event(p_client_id, n.id, 'link_sent', null, null, n.email);
++    update public.signing_requests x set status = 'partly_signed' where x.id = r.id;
++    perform private.audit(c.agency_id, p_client_id, 'signing.signed', 'signing_request', r.id::text, null, jsonb_build_object('signer_id', s.id), null)
++    from public.clients c where c.id = p_client_id;
++    return;
++  end if;
++
++  if p_next_token_hash is not null then
++    raise exception 'the last signer has no next signer' using errcode = '22023';
++  end if;
++  update public.vault_documents d set status = 'stored', received_on = current_date
++  where d.id = p_signed_document_id and d.client_id = p_client_id and d.status = 'pending' and d.class = 'contract' and d.source = 'signing'
++    and d.mime = 'application/pdf';
++  if not found or octet_length(p_signed_sha256) is distinct from 32 then
++    raise exception 'not a signed copy begun for this link' using errcode = '22023';
++  end if;
++  update public.signing_signers x
++  set status = 'signed', signed_name = btrim(p_signed_name), method = p_method, signed_at = p_signed_at, signature_document_id = p_signature_document_id,
++      in_person_token_hash = null, in_person_expires_at = null
++  where x.id = s.id;
++  update public.signing_signers x set expires_at = now() + interval '90 days' where x.request_id = r.id and x.status = 'signed';
++  update public.signing_requests x
++  set status = 'signed', signed_document_id = p_signed_document_id, signed_sha256 = p_signed_sha256, signed_at = p_signed_at
++  where x.id = r.id
++  returning * into r;
++  insert into public.signing_events (client_id, signer_id, kind, at, ip, user_agent, email, detail)
++  values (p_client_id, s.id, 'signed', p_signed_at, left(p_ip, 100), left(p_user_agent, 400), s.email,
++          v_detail || jsonb_build_object('signed_sha256', encode(p_signed_sha256, 'hex')));
++  perform private.signing_timeline(r, 'signed', null);
++  perform private.signing_emit(r, 'document.signed');
++  perform private.signing_alert(r, left(case when s.position > 1 then 'Everyone signed "' || r.title || '".'
++                                             else coalesce(s.name, s.email, 'The signer') || ' signed "' || r.title || '".' end, 300), 'signed');
++  perform private.audit(c.agency_id, p_client_id, 'signing.signed', 'signing_request', r.id::text, null,
++                        jsonb_build_object('signer_id', s.id, 'document_id', p_signed_document_id), null)
++  from public.clients c where c.id = p_client_id;
++end;
++$$;
++revoke execute on function public.signing_complete(bigint, bigint, bytea, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)
++  from public, anon, authenticated;
++grant execute on function public.signing_complete(bigint, bigint, bytea, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)
++  to service_role;
++
++drop function public.signing_paper_requested(bigint, bigint, text, text);
++-- As in 20261013190247_signing_multi.sql (the newest), with p_token_hash.
++create function public.signing_paper_requested(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_ip text, p_user_agent text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++  r public.signing_requests;
++begin
++  perform private.signing_held(s, p_token_hash);
++  perform private.signing_event(p_client_id, s.id, 'paper_requested', p_ip, p_user_agent, s.email);
++  update public.signing_signers x set status = 'paper_requested', token_hash = null, in_person_token_hash = null, in_person_expires_at = null where x.id = s.id;
++  perform private.signing_stop(s.request_id, s.id);
++  update public.signing_requests x set status = 'paper_requested' where x.id = s.request_id returning * into r;
++  perform private.signing_timeline(r, 'paper_requested', null);
++  perform private.signing_alert(r, left(coalesce(s.name, s.email, 'The signer') || ' asked for "' || r.title || '" on paper.', 300), 'paper');
++end;
++$$;
++revoke execute on function public.signing_paper_requested(bigint, bigint, bytea, text, text) from public, anon, authenticated;
++grant execute on function public.signing_paper_requested(bigint, bigint, bytea, text, text) to service_role;
++
++drop function public.signing_decline(bigint, bigint, text, text, text);
++-- As in 20261013190247_signing_multi.sql (its only body), with p_token_hash.
++create function public.signing_decline(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_reason text, p_ip text, p_user_agent text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++  r public.signing_requests;
++begin
++  perform private.signing_held(s, p_token_hash);
++  perform private.signing_event(p_client_id, s.id, 'declined', p_ip, p_user_agent, s.email);
++  update public.signing_signers x
++  set status = 'declined', declined_reason = left(nullif(btrim(private.redact_text(p_reason)), ''), 500), token_hash = null,
++      in_person_token_hash = null, in_person_expires_at = null
++  where x.id = s.id;
++  perform private.signing_stop(s.request_id, s.id);
++  update public.signing_requests x set status = 'declined' where x.id = s.request_id returning * into r;
++  perform private.signing_timeline(r, 'declined', null);
++  perform private.signing_emit(r, 'document.declined');
++  perform private.signing_alert(r, left(coalesce(s.name, s.email, 'A signer') || ' declined to sign "' || r.title || '".', 300), 'declined');
++  perform private.audit(c.agency_id, p_client_id, 'signing.declined', 'signing_request', r.id::text, null, jsonb_build_object('signer_id', s.id), null)
++  from public.clients c where c.id = p_client_id;
++end;
++$$;
++revoke execute on function public.signing_decline(bigint, bigint, bytea, text, text, text) from public, anon, authenticated;
++grant execute on function public.signing_decline(bigint, bigint, bytea, text, text, text) to service_role;
++
++drop function public.signing_event_note(bigint, bigint, text, text, text, text, uuid);
++-- As in 20261013172607_signing_staff_fixes.sql (the newest), with p_token_hash: the signer link's notes (no p_actor) need the row's link;
++-- the staff route's tamper note (p_actor, the member) needs none.
++create function public.signing_event_note(p_client_id bigint, p_signer_id bigint, p_token_hash bytea, p_kind text, p_ip text, p_user_agent text,
++                                          p_dest text, p_actor uuid default null)
++returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers;
++  v_detail jsonb := case when p_kind = 'opened' and p_dest in ('iframe', 'document') then jsonb_build_object('dest', p_dest) else '{}'::jsonb end;
++begin
++  if p_kind is null or p_kind not in ('opened', 'downloaded', 'tamper_detected') then
++    raise exception 'not a link note' using errcode = '22023';
++  end if;
++  select * into s from public.signing_signers x where x.id = p_signer_id and x.client_id = p_client_id for update;
++  if s.id is null then
++    return false;
++  end if;
++  if p_actor is null then
++    perform private.signing_held(s, p_token_hash);
++  end if;
++  if p_kind <> 'tamper_detected'
++     and exists (select 1 from public.signing_events e
++                 where e.signer_id = s.id and e.kind = p_kind and e.at > now() - interval '1 hour' and e.detail ->> 'dest' is not distinct from v_detail ->> 'dest') then
++    return false;
++  end if;
++  perform private.signing_event(p_client_id, s.id, p_kind, p_ip, p_user_agent, s.email, v_detail);
++  if p_kind = 'tamper_detected' then
++    perform private.audit(c.agency_id, p_client_id, 'signing.tamper_detected', 'signing_request', s.request_id::text, null,
++                          jsonb_build_object('signer_id', s.id), p_actor)
++    from public.clients c where c.id = p_client_id;
++  end if;
++  return true;
++end;
++$$;
++revoke execute on function public.signing_event_note(bigint, bigint, bytea, text, text, text, text, uuid) from public, anon, authenticated;
++grant execute on function public.signing_event_note(bigint, bigint, bytea, text, text, text, text, uuid) to service_role;
++
++drop function public.signing_issue_token(bigint, bigint, bytea, timestamptz);
++-- As in 20261013154314_signing_fixes.sql (its only body), with p_email: the address the link's email goes to (signing_message_begin's
++-- `to`, or the row's address the caller read); SG005 when the row is someone else's now.
++create function public.signing_issue_token(p_client_id bigint, p_signer_id bigint, p_email text, p_token_hash bytea, p_expires_at timestamptz) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++begin
++  if p_email is null or s.email is distinct from p_email then
++    raise exception 'This document can no longer be signed.' using errcode = 'SG005';
++  end if;
++  if octet_length(p_token_hash) is distinct from 32 then
++    raise exception 'not a token hash' using errcode = '22023';
++  end if;
++  if p_expires_at is null or p_expires_at < now() + interval '1 day' or p_expires_at > now() + interval '60 days 1 hour' then
++    raise exception 'a link lasts 1 to 60 days' using errcode = '22023';
++  end if;
++  update public.signing_signers x set token_hash = p_token_hash, expires_at = p_expires_at where x.id = s.id;
++end;
++$$;
++revoke execute on function public.signing_issue_token(bigint, bigint, text, bytea, timestamptz) from public, anon, authenticated;
++grant execute on function public.signing_issue_token(bigint, bigint, text, bytea, timestamptz) to service_role;
++
++drop function public.signing_hand_off(bigint, bigint, text, text, text, bytea, text, text);
++-- As in 20261015013544_signing_handoff.sql (its only body), with p_held_hash: the link the hand-off is made from (the same race as above:
++-- a Replace that committed after the route read the link must not let the earlier person hand on the new person's place).
++create function public.signing_hand_off(p_client_id bigint, p_signer_id bigint, p_held_hash bytea, p_name text, p_email text, p_reason text,
++                                        p_token_hash bytea, p_ip text, p_user_agent text) returns timestamptz
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++  r public.signing_requests;
++  v_detail jsonb;
++  v_until timestamptz := greatest(s.expires_at, now() + interval '1 day 1 minute');
++begin
++  perform private.signing_held(s, p_held_hash);
++  if octet_length(p_token_hash) is distinct from 32 then
++    raise exception 'not a token hash' using errcode = '22023';
++  end if;
++  v_detail := private.signing_hand_check(s, p_name, p_email, p_reason) || jsonb_build_object('by', 'signer', 'by_name', coalesce(s.name, s.email));
++  update public.signing_signers x
++  set name = btrim(p_name), email = btrim(p_email), contact_id = null, user_id = null, status = 'sent', token_hash = p_token_hash,
++      expires_at = v_until, in_person_token_hash = null, in_person_expires_at = null, in_person_host = null
++  where x.id = s.id;
++  perform private.signing_event(p_client_id, s.id, 'handed_off', p_ip, p_user_agent, s.email, v_detail);
++  perform private.signing_event(p_client_id, s.id, 'sent', null, null, btrim(p_email));
++  select * into r from public.signing_requests x where x.id = s.request_id;
++  perform private.signing_alert(r, left(coalesce(s.name, s.email, 'A signer') || ' handed "' || r.title || '" to ' || btrim(p_name) || '.', 300),
++                                'handed_off:' || (select count(*) from public.signing_events e where e.signer_id = s.id and e.kind = 'handed_off'));
++  perform private.audit(c.agency_id, p_client_id, 'signing.handed_off', 'signing_request', r.id::text, null,
++                        jsonb_build_object('signer_id', s.id, 'by', 'signer'), null)
++  from public.clients c where c.id = p_client_id;
++  return v_until;
++end;
++$$;
++revoke execute on function public.signing_hand_off(bigint, bigint, bytea, text, text, text, bytea, text, text) from public, anon, authenticated;
++grant execute on function public.signing_hand_off(bigint, bigint, bytea, text, text, text, bytea, text, text) to service_role;
++
++-- ---------------------------------------------------------------- bulk send
++
++-- As in 20261015013939_signing_bulk.sql (its only body), with the per contact and template advisory lock before the open-request check (I1).
++create or replace function public.signing_bulk_send(p_client_id bigint, p_item_id bigint, p_lock timestamptz, p_token_hash bytea) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  i public.signing_bulk_items;
++  b public.signing_bulk_sends;
++  k public.contacts;
++  t jsonb;
++  v_opens timestamptz;
++  v_gate jsonb;
++  v_expires timestamptz;
++  v_request bigint;
++  v_code text;
++  v_message text;
++begin
++  if octet_length(p_token_hash) is distinct from 32 then
++    raise exception 'not a token hash' using errcode = '22023';
++  end if;
++  select * into i from public.signing_bulk_items x where x.id = p_item_id and x.client_id = p_client_id for update;
++  if i.id is null or i.status <> 'queued' or i.locked_until is distinct from p_lock then
++    return '{"outcome": "stale"}';
++  end if;
++  select * into b from public.signing_bulk_sends x where x.id = i.bulk_id;
++  if b.paused_at is not null then
++    update public.signing_bulk_items x set locked_until = null, attempts = greatest(x.attempts - 1, 0) where x.id = i.id;
++    return '{"outcome": "paused"}';
++  end if;
++  if exists (select 1 from public.clients c join public.agencies a on a.id = c.agency_id where c.id = p_client_id and a.is_demo) then
++    return private.signing_bulk_done(i.id, 'failed', 'DEMO');
++  end if;
++  select * into k from public.contacts x where x.id = i.contact_id and x.client_id = p_client_id;
++  if k.id is null then
++    return private.signing_bulk_done(i.id, 'failed', 'NO_CONTACT');
++  end if;
++  if nullif(btrim(k.email), '') is null then
++    return private.signing_bulk_done(i.id, 'skipped', 'NO_EMAIL');
++  end if;
++  -- I1: one bulk request at a time per contact and template, so two ticks holding items of two sends for the same contact cannot both pass
++  -- the check below (READ COMMITTED: once the lock is ours, the other tick's request is committed and seen)
++  perform pg_advisory_xact_lock(hashtextextended('signing_bulk:' || p_client_id || ':' || k.id || ':' || b.template_id, 0));
++  if private.signing_bulk_open(p_client_id, k.id, b.template_id) then
++    return private.signing_bulk_done(i.id, 'skipped', 'DUPLICATE');
++  end if;
++  begin
++    t := private.signing_bulk_template(p_client_id, b.template_id);
++  exception when others then
++    return private.signing_bulk_done(i.id, 'failed', 'TEMPLATE_GONE');
++  end;
++  if b.send_window is not null then
++    v_opens := private.window_open_at(array(select jsonb_array_elements_text(b.send_window -> 'weekdays')::int), (b.send_window ->> 'start')::time,
++                                      (b.send_window ->> 'end')::time,
++                                      coalesce(k.timezone, (select c.timezone from public.clients c where c.id = p_client_id)), now());
++    if v_opens is not null then
++      return private.signing_bulk_wait(i.id, v_opens, 'SEND_WINDOW');
++    end if;
++  end if;
++  v_gate := private.send_gate(p_client_id, k.id, 'email', 'transactional', null, 'signing_request', 'document', false, now());
++  if v_gate ->> 'decision' = 'block' then
++    return private.signing_bulk_done(i.id, 'failed', coalesce(v_gate ->> 'reason', 'BLOCKED'));
++  end if;
++  if v_gate ->> 'decision' = 'hold' and (t -> 'roles') @> '[{"position": 1, "signer": "contact"}]' then
++    return private.signing_bulk_wait(i.id, coalesce((v_gate ->> 'until')::timestamptz, now() + interval '1 hour'), coalesce(v_gate ->> 'reason', 'HELD'));
++  end if;
++  -- a minute over the template's days, as a member's send
++  v_expires := now() + make_interval(days => (t ->> 'expires_in_days')::int) + interval '1 minute';
++  begin
++    v_request := private.signing_start(p_client_id, k.id, null, t ->> 'title', 'upload', (t ->> 'document_id')::bigint,
++                                       decode(substr(t ->> 'original_sha256', 3), 'hex'), (t ->> 'page_count')::int, v_expires,
++                                       (t ->> 'remind_every_days')::int, t -> 'roles', b.created_by, b.template_id, t -> 'fields', p_token_hash,
++                                       jsonb_build_object('template_id', b.template_id, 'bulk_id', b.id), 'bulk:' || i.id);
++  exception when others then
++    get stacked diagnostics v_code = returned_sqlstate, v_message = message_text;
++    if v_code like '40%' then
++      raise; -- a serialization failure or deadlock: the lease runs out and the item is claimed again
++    end if;
++    return private.signing_bulk_done(i.id, 'failed',
++      case when v_code = 'SG012' then 'SIGNER_NOT_MEMBER'
++           when v_code in ('SG002', 'SG010') then 'TEMPLATE_GONE'
++           when v_code = '22023' and v_message ~ 'prefilled' then 'MISSING_VALUE'
++           when v_code = '22023' and v_message ~ 'once' then 'SIGNER_TWICE'
++           when v_code in ('SG001', 'SG011', '22023') then 'SIGNER_INVALID'
++           else 'SEND_FAILED' end);
++  end;
++  update public.signing_bulk_items x set status = 'made', request_id = v_request, reason = null, locked_until = null where x.id = i.id;
++  return jsonb_build_object('outcome', 'made', 'request_id', v_request, 'expires_at', v_expires,
++                            'signer_id', (select s.id from public.signing_signers s where s.request_id = v_request and s.position = 1));
++end;
++$$;
++revoke execute on function public.signing_bulk_send(bigint, bigint, timestamptz, bytea) from public, anon, authenticated;
++grant execute on function public.signing_bulk_send(bigint, bigint, timestamptz, bytea) to service_role;
++
++-- Minor 4: the lease of an item a tick claimed but did not reach before its deadline goes back, and the claim is not counted as a try.
++create function public.signing_bulk_release(p_client_id bigint, p_item_id bigint, p_lock timestamptz) returns void
++language sql security definer set search_path = ''
++as $$
++  update public.signing_bulk_items x set locked_until = null, attempts = greatest(x.attempts - 1, 0)
++  where x.id = p_item_id and x.client_id = p_client_id and x.status = 'queued' and x.locked_until = p_lock;
++$$;
++revoke execute on function public.signing_bulk_release(bigint, bigint, timestamptz) from public, anon, authenticated;
++grant execute on function public.signing_bulk_release(bigint, bigint, timestamptz) to service_role;
+diff --git a/supabase/tests/partner_commissions.test.sql b/supabase/tests/partner_commissions.test.sql
+index 87af4d92..75689a0e 100644
+--- a/supabase/tests/partner_commissions.test.sql
++++ b/supabase/tests/partner_commissions.test.sql
+@@ -119,9 +119,9 @@ create function pg_temp.sign(p_request bigint) returns void language plpgsql as
+ declare v_signer bigint; v_doc bigint; v_client bigint;
+ begin
+   select x.id, x.client_id into v_signer, v_client from signing_signers x where x.request_id = p_request;
+-  perform public.signing_consent(v_client, v_signer, 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
+-  select id into v_doc from public.signing_document_begin(v_client, v_signer, 1000, '\x01', 'v1', 'application/pdf');
+-  perform public.signing_complete(v_client, v_signer, 'typed', 'Dana Whitfield', v_doc, sha256('signed'::bytea), '203.0.113.9', 'Browser',
++  perform public.signing_consent(v_client, v_signer, (select x.token_hash from public.signing_signers x where x.id = (v_signer)), 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
++  select id into v_doc from public.signing_document_begin(v_client, v_signer, (select x.token_hash from public.signing_signers x where x.id = (v_signer)), 1000, '\x01', 'v1', 'application/pdf');
++  perform public.signing_complete(v_client, v_signer, (select x.token_hash from public.signing_signers x where x.id = (v_signer)), 'typed', 'Dana Whitfield', v_doc, sha256('signed'::bytea), '203.0.113.9', 'Browser',
+                                   date_trunc('second', now()), null, null);
+ end $$;
+ grant execute on function pg_temp.sign(bigint) to service_role;
+diff --git a/supabase/tests/partner_documents.test.sql b/supabase/tests/partner_documents.test.sql
+index bb25b603..2b5c6c0d 100644
+--- a/supabase/tests/partner_documents.test.sql
++++ b/supabase/tests/partner_documents.test.sql
+@@ -283,9 +283,9 @@ select is((select string_agg(coalesce(l.refusal, l.action), ',' order by l.id) f
+ -- ---------------------------------------------------------------- signed, closed, sent again
+ 
+ set local role service_role;
+-select public.signing_consent((select a from fx), (select id from signing_signers where request_id = (select id from r1)), 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
+-create temp table cp as select id from public.signing_document_begin((select a from fx), (select id from signing_signers where request_id = (select id from r1)), 1000, '\x01', 'v1', 'application/pdf');
+-select public.signing_complete((select a from fx), (select id from signing_signers where request_id = (select id from r1)), 'typed', 'Dana Whitfield',
++select public.signing_consent((select a from fx), (select id from signing_signers where request_id = (select id from r1)), (select x.token_hash from public.signing_signers x where x.id = ((select id from signing_signers where request_id = (select id from r1)))), 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
++create temp table cp as select id from public.signing_document_begin((select a from fx), (select id from signing_signers where request_id = (select id from r1)), (select x.token_hash from public.signing_signers x where x.id = ((select id from signing_signers where request_id = (select id from r1)))), 1000, '\x01', 'v1', 'application/pdf');
++select public.signing_complete((select a from fx), (select id from signing_signers where request_id = (select id from r1)), (select x.token_hash from public.signing_signers x where x.id = ((select id from signing_signers where request_id = (select id from r1)))), 'typed', 'Dana Whitfield',
+   (select id from cp), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null);
+ create temp table d2 as select public.partner_documents_read((select code from fx), pg_temp.h('s1')) as d;
+ reset role;
+diff --git a/supabase/tests/signing.test.sql b/supabase/tests/signing.test.sql
+index 97581320..9b0b1c42 100644
+--- a/supabase/tests/signing.test.sql
++++ b/supabase/tests/signing.test.sql
+@@ -81,7 +81,7 @@ end $$;
+ -- issue(request, n): the server's step after a send (signing_issue_token, the service role): the signer's link becomes 'tok-<n>'. A definer
+ -- here, so a send made as a member can be followed by it in one call.
+ create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
+-  select public.signing_issue_token(s.client_id, s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
++  select public.signing_issue_token(s.client_id, s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
+   from public.signing_signers s where s.request_id = p_request;
+   select p_request;
+ $$;
+@@ -103,7 +103,7 @@ $$;
+ grant execute on function pg_temp.signer(int), pg_temp.request(int) to authenticated, service_role;
+ -- a pending signed copy for the signer (as the sign route starts one)
+ create function pg_temp.begin_copy(p_client bigint, p_signer bigint) returns bigint language sql as $$
+-  select id from public.signing_document_begin(p_client, p_signer, 1000, '\x01', 'v1');
++  select id from public.signing_document_begin(p_client, p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1');
+ $$;
+ grant execute on function pg_temp.begin_copy(bigint, bigint) to service_role;
+ 
+@@ -118,7 +118,7 @@ select throws_ok($$select pg_temp.send((select a from fx), (select ann from fx),
+ select ok(to_regprocedure('public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, bytea, timestamptz, int, boolean)') is null
+           and to_regprocedure('public.signing_renew(bigint, bigint, bytea, timestamptz)') is null,
+   'no member function takes a token hash any more');
+-select throws_ok($$select public.signing_issue_token((select a from fx), pg_temp.signer(1), sha256('mine'::bytea), now() + interval '30 days')$$, '42501', null,
++select throws_ok($$select public.signing_issue_token((select a from fx), pg_temp.signer(1), (select x.email from public.signing_signers x where x.id = (pg_temp.signer(1))), sha256('mine'::bytea), now() + interval '30 days')$$, '42501', null,
+   'authenticated cannot set a token hash');
+ select throws_ok($$update signing_signers set token_hash = sha256('mine'::bytea)$$, '42501', null, '... nor write it on the signer');
+ select pg_temp.as((select s0 from fx));
+@@ -180,20 +180,20 @@ select is((select array_agg(has_table_privilege('service_role', t, 'DELETE') ord
+   array[false, false], 'the service role deletes no request or signer either (review M6)');
+ select is(
+   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+-   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_consent(bigint, bigint, int, bytea, text, text)',
+-                     'public.signing_document_begin(bigint, bigint, int, bytea, text, text)',
+-                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
+-                     'public.signing_paper_requested(bigint, bigint, text, text)', 'public.signing_document_key(bigint, bigint, uuid)',
++   from unnest(array['public.signing_viewed(bigint, bigint, bytea, text, text)', 'public.signing_consent(bigint, bigint, bytea, int, bytea, text, text)',
++                     'public.signing_document_begin(bigint, bigint, bytea, int, bytea, text, text)',
++                     'public.signing_complete(bigint, bigint, bytea, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
++                     'public.signing_paper_requested(bigint, bigint, bytea, text, text)', 'public.signing_document_key(bigint, bigint, uuid)',
+                      'public.signing_message_begin(bigint, bigint, text, text, text)', 'public.signing_message_finish(bigint, bigint, text, text, boolean)',
+-                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
+-                     'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f,
++                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, bytea, text, text, text, text, uuid)',
++                     'public.signing_issue_token(bigint, bigint, text, bytea, timestamptz)']) f,
+         unnest(array['anon', 'authenticated']) r),
+   array_fill(false, array[22]), 'service functions are refused to anon and authenticated');
+ select is(
+   (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
+-   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
+-                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
+-                     'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f),
++   from unnest(array['public.signing_viewed(bigint, bigint, bytea, text, text)', 'public.signing_complete(bigint, bigint, bytea, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
++                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, bytea, text, text, text, text, uuid)',
++                     'public.signing_issue_token(bigint, bigint, text, bytea, timestamptz)']) f),
+   array[true, true, true, true, true], '... and granted to the service role');
+ select is(
+   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+@@ -205,8 +205,8 @@ select is(
+ -- ---------------------------------------------------------------- the signer: view, consent, sign (the service role)
+ 
+ set local role service_role;
+-select public.signing_viewed((select a from fx), pg_temp.signer(1), '203.0.113.9', 'Browser');
+-select public.signing_viewed((select a from fx), pg_temp.signer(1), '203.0.113.9', 'Browser');
++select public.signing_viewed((select a from fx), pg_temp.signer(1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(1))), '203.0.113.9', 'Browser');
++select public.signing_viewed((select a from fx), pg_temp.signer(1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(1))), '203.0.113.9', 'Browser');
+ reset role;
+ select is(
+   (select count(*) from private.automation_events where kind = 'document.viewed')::text || '|'
+@@ -219,16 +219,16 @@ grant select on copy1 to service_role;
+ select is((select class || '|' || source || '|' || status || '|' || coalesce(uploaded_by::text, '-') from vault_documents where id = (select id from copy1)),
+   'contract|signing|pending|-', 'the signed copy starts as a pending contract from signing');
+ set local role service_role;
+-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'drawn', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
++select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(1))), 'drawn', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
+   'SG003', null, 'signing without consent is refused (SG003)');
+-select public.signing_consent((select a from fx), pg_temp.signer(1), 1, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++select public.signing_consent((select a from fx), pg_temp.signer(1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(1))), 1, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+ reset role;
+ select is((select s.status || '|' || r.status from signing_signers s join signing_requests r on r.id = s.request_id where s.id = pg_temp.signer(1)),
+   'consented|viewed', 'a consented signer shows the request as viewed');
+ set local role service_role;
+-select lives_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
++select lives_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(1))), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
+   'a consented signer signs');
+-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
++select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(1))), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
+   'SG005', null, 'two signing_complete calls for one signer: the second gets SG005');
+ reset role;
+ select is((select s.signed_name || '|' || s.method || '|' || (s.signed_at is not null) || '|' || r.status || '|' || (r.signed_document_id = (select id from copy1))
+@@ -252,9 +252,9 @@ update signing_signers set expires_at = now() - interval '1 minute' where id = p
+ create temp table copy2 as select pg_temp.begin_copy((select a from fx), pg_temp.signer(3)) as id;
+ grant select on copy2 to service_role;
+ set local role service_role;
+-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(2), 'typed', 'Ann Lee', (select id from copy2), sha256('signed'::bytea), null, null, now())$$,
++select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(2), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(2))), 'typed', 'Ann Lee', (select id from copy2), sha256('signed'::bytea), null, null, now())$$,
+   'SG005', null, 'a signed or expired signer cannot sign (SG005)');
+-select throws_ok($$select public.signing_consent((select a from fx), pg_temp.signer(2), 1, sha256('disclosure'::bytea), null, null)$$,
++select throws_ok($$select public.signing_consent((select a from fx), pg_temp.signer(2), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(2))), 1, sha256('disclosure'::bytea), null, null)$$,
+   'SG005', null, '... nor consent');
+ reset role;
+ 
+@@ -330,14 +330,14 @@ select ok((select last_reminded_at > now() - interval '1 minute' from signing_si
+ 
+ -- (Task 85a: a paper request kills the link, so signer 6 is kept by id first)
+ create temp table s6 as select pg_temp.signer(6) as id;
+-select public.signing_paper_requested((select a from fx), (select id from s6), null, null);
++select public.signing_paper_requested((select a from fx), (select id from s6), (select x.token_hash from public.signing_signers x where x.id = ((select id from s6))), null, null);
+ select is((select s.status || '|' || r.status || '|' || (select count(*) from notifications n where n.engine_key = 'signing:' || r.id || ':paper')
+            from signing_signers s join signing_requests r on r.id = s.request_id where s.id = (select id from s6)),
+   'paper_requested|paper_requested|1', 'asking for paper stops the link and alerts the sender');
+ update signing_signers set last_reminded_at = null where id = (select id from s6);
+ select ok(not exists (select 1 from public.signing_due_reminders(100) where signer_id = (select id from s6)), '... and stops reminders');
+ 
+-select public.signing_consent((select a from fx), pg_temp.signer(7), 1, sha256('disclosure'::bytea), null, null);
++select public.signing_consent((select a from fx), pg_temp.signer(7), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(7))), 1, sha256('disclosure'::bytea), null, null);
+ update contacts set email = 'ann.new@example.com' where id = (select ann from fx);
+ create temp table old7 as select pg_temp.signer(7) as id, pg_temp.request(7) as request;
+ grant select on old7 to authenticated;
+@@ -367,9 +367,9 @@ select is((select schedule || ' ' || command from cron.job where jobname = 'sign
+ 
+ -- ---------------------------------------------------------------- the rest
+ 
+-select ok(public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null, 'iframe')
+-          and not public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null, 'iframe')
+-          and public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null, 'document'),
++select ok(public.signing_event_note((select a from fx), pg_temp.signer(3), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(3))), 'opened', null, null, 'iframe')
++          and not public.signing_event_note((select a from fx), pg_temp.signer(3), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(3))), 'opened', null, null, 'iframe')
++          and public.signing_event_note((select a from fx), pg_temp.signer(3), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer(3))), 'opened', null, null, 'document'),
+   'opened is recorded once per hour for each way it was seen (review I3)');
+ select is((select string_agg(detail ->> 'dest', ',' order by id) from signing_events where signer_id = pg_temp.signer(3) and kind = 'opened'), 'iframe,document',
+   '... with the way kept on the event');
+diff --git a/supabase/tests/signing_bulk.test.sql b/supabase/tests/signing_bulk.test.sql
+index d9674f48..14bb729a 100644
+--- a/supabase/tests/signing_bulk.test.sql
++++ b/supabase/tests/signing_bulk.test.sql
+@@ -84,7 +84,7 @@ select is(
+         unnest(array['anon', 'authenticated', 'service_role']) r),
+   array[false, false, true, false, true, false, false, true, false, false, true, false, false, false, true],
+   'members preview, create and pause; only the service role claims and sends');
+-select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'signing\_bulk\_%'), 5, 'one of each, no overloads');
++select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'signing\_bulk\_%'), 6, 'one of each, no overloads (fix round 1 adds signing_bulk_release)');
+ 
+ -- ---------------------------------------------------------------- preview and create
+ 
+diff --git a/supabase/tests/signing_fields.test.sql b/supabase/tests/signing_fields.test.sql
+index 0545edbb..80e8c4e4 100644
+--- a/supabase/tests/signing_fields.test.sql
++++ b/supabase/tests/signing_fields.test.sql
+@@ -70,12 +70,12 @@ create function pg_temp.save(p_id bigint, p_roles jsonb, p_fields jsonb, p_doc b
+ $$;
+ -- consent then sign as the signer link does (service role)
+ create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null) returns void language sql as $$
+-  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+-  select public.signing_complete((select a from fx), p_signer, 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
++  select public.signing_consent((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++  select public.signing_complete((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
+                                  '203.0.113.9', 'Browser', date_trunc('second', now()), null, case when p_next is null then null else pg_temp.tok(p_next) end);
+ $$;
+ create function pg_temp.copy(p_signer bigint) returns bigint language sql as $$
+-  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', 'application/pdf');
++  select id from public.signing_document_begin((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1', 'application/pdf');
+ $$;
+ grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_temp.f(int, text, int, numeric, jsonb),
+   pg_temp.save(bigint, jsonb, jsonb, bigint), pg_temp.sign(bigint, text, text, bigint), pg_temp.copy(bigint) to authenticated, service_role;
+@@ -101,7 +101,7 @@ select is((select pg_get_function_identity_arguments('public.signing_create'::re
+ select is(
+   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
+    from unnest(array['public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamp with time zone, bigint, text)',
+-                     'public.signing_field_fill(bigint, bigint, jsonb)']) f,
++                     'public.signing_field_fill(bigint, bigint, bytea, jsonb)']) f,
+         unnest(array['anon', 'authenticated', 'service_role']) rl),
+   array[false, false, true, false, false, true], 'signing_send_from_template is refused to anon and authenticated (and so is signing_field_fill)');
+ select is(
+@@ -187,16 +187,16 @@ select is((select bool_and(required) from signing_fields where request_id = (sel
+ -- the client fills their own fields only; required ones first (SG008); a card number is never kept
+ reset role;
+ set local role service_role;
+-select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q1), 1), pg_temp.tok('q1'), now() + interval '30 days');
+-select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1),
++select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q1), 1), (select x.email from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))), pg_temp.tok('q1'), now() + interval '30 days');
++select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))),
+                    jsonb_build_object((select id from signing_fields where request_id = (select id from q1) and kind = 'date_signed')::text, 'today'))$$,
+   '22023', null, 'a signer fills only their own fields');
+-select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1),
++select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))),
+                    jsonb_build_object((select id from signing_fields where request_id = (select id from q1) and kind = 'text' and prefill is null)::text, 'Acme'))$$,
+   'SG008', null, 'a required empty field is refused (SG008)');
+ select throws_ok($$select pg_temp.sign(pg_temp.signer((select id from q1), 1), 'Ann Lee', 'q1-next')$$, 'SG008', null,
+   '... and signing refuses while one is empty');
+-select lives_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1),
++select lives_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))),
+                   jsonb_build_object((select id from signing_fields where request_id = (select id from q1) and kind = 'text' and prefill is null)::text, 'Acme 4111 1111 1111 1111',
+                                      (select id from signing_fields where request_id = (select id from q1) and kind = 'checkbox')::text, 'yes'))$$,
+   'the signer fills their text and checkbox fields');
+diff --git a/supabase/tests/signing_fields_fixes.test.sql b/supabase/tests/signing_fields_fixes.test.sql
+index 011d09ee..75be7ba1 100644
+--- a/supabase/tests/signing_fields_fixes.test.sql
++++ b/supabase/tests/signing_fields_fixes.test.sql
+@@ -70,12 +70,12 @@ create function pg_temp.save(p_id bigint, p_roles jsonb, p_fields jsonb, p_doc b
+ $$;
+ -- consent then sign as the signer link does (service role)
+ create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null) returns void language sql as $$
+-  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+-  select public.signing_complete((select a from fx), p_signer, 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
++  select public.signing_consent((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++  select public.signing_complete((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
+                                  '203.0.113.9', 'Browser', date_trunc('second', now()), null, case when p_next is null then null else pg_temp.tok(p_next) end);
+ $$;
+ create function pg_temp.copy(p_signer bigint) returns bigint language sql as $$
+-  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', 'application/pdf');
++  select id from public.signing_document_begin((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1', 'application/pdf');
+ $$;
+ grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_temp.f(int, text, int, numeric, jsonb),
+   pg_temp.save(bigint, jsonb, jsonb, bigint), pg_temp.sign(bigint, text, text, bigint), pg_temp.copy(bigint) to authenticated, service_role;
+@@ -149,12 +149,12 @@ create temp table q2 as select public.signing_create_from_template((select a fro
+ grant select on q2 to authenticated, service_role;
+ reset role;
+ set local role service_role;
+-select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q2), 1), pg_temp.tok('q2'), now() + interval '30 days');
+-select public.signing_consent((select a from fx), pg_temp.signer((select id from q2), 1), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+-select throws_ok($q$select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
++select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q2), 1), (select x.email from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), pg_temp.tok('q2'), now() + interval '30 days');
++select public.signing_consent((select a from fx), pg_temp.signer((select id from q2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++select throws_ok($q$select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
+                    sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null, E'A\nL', 'October 13, 2026')$q$,
+   '22023', null, 'initials with a control character are refused');
+-select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
++select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
+                                sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null, 'ÅL', 'October 13, 2026');
+ reset role;
+ select is((select string_agg(kind || '=' || value, ',' order by kind) from signing_fields where request_id = (select id from q2) and kind in ('initials', 'date_signed')),
+diff --git a/supabase/tests/signing_handoff.test.sql b/supabase/tests/signing_handoff.test.sql
+index bd8a9257..c16f097f 100644
+--- a/supabase/tests/signing_handoff.test.sql
++++ b/supabase/tests/signing_handoff.test.sql
+@@ -55,7 +55,7 @@ create function pg_temp.signer(p_request bigint, p_position int) returns bigint
+ $$;
+ -- send(n, doc, signers): signing_create for Ann, then the first link issued as 'tok-<n>' (a definer, as the server's step)
+ create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
+-  select public.signing_issue_token(s.client_id, s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
++  select public.signing_issue_token(s.client_id, s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
+   from public.signing_signers s where s.request_id = p_request and s.position = 1;
+   select p_request;
+ $$;
+@@ -65,7 +65,7 @@ create function pg_temp.send(p_n int, p_doc bigint, p_signers jsonb default null
+ $$;
+ -- hand(signer, name, email, reason, token): the signer route's call (service role)
+ create function pg_temp.hand(p_signer bigint, p_name text, p_email text, p_reason text, p_token text) returns timestamptz language sql as $$
+-  select public.signing_hand_off((select a from fx), p_signer, p_name, p_email, p_reason, sha256(convert_to(p_token, 'UTF8')), '203.0.113.9', 'Browser');
++  select public.signing_hand_off((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), p_name, p_email, p_reason, sha256(convert_to(p_token, 'UTF8')), '203.0.113.9', 'Browser');
+ $$;
+ grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_temp.issue(bigint, int), pg_temp.send(int, bigint, jsonb),
+   pg_temp.hand(bigint, text, text, text, text) to authenticated, service_role;
+@@ -74,7 +74,7 @@ grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_tem
+ 
+ select is(
+   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+-   from unnest(array['public.signing_hand_off(bigint, bigint, text, text, text, bytea, text, text)',
++   from unnest(array['public.signing_hand_off(bigint, bigint, bytea, text, text, text, bytea, text, text)',
+                      'public.signing_replace_signer(bigint, bigint, text, text, text)']) f,
+         unnest(array['anon', 'authenticated', 'service_role']) r),
+   array[false, false, true, false, true, false], 'the hand-off is the service role''s only; Replace signer is for members');
+@@ -102,7 +102,7 @@ select throws_ok($$select pg_temp.hand(pg_temp.signer((select id from r1), 1), '
+   'a reason is needed');
+ select throws_ok($$select pg_temp.hand(pg_temp.signer((select id from r1), 1), E'Jo\u0007', 'jo@example.com', 'Jo signs', 'tok-h1')$$, '22023', null,
+   'a name with a control character is refused');
+-select throws_ok($$select public.signing_hand_off((select a from fx), pg_temp.signer((select id from r1), 1), 'Jo Lane', 'jo@example.com', 'Jo signs', '\x01', null, null)$$,
++select throws_ok($$select public.signing_hand_off((select a from fx), pg_temp.signer((select id from r1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r1), 1))), 'Jo Lane', 'jo@example.com', 'Jo signs', '\x01', null, null)$$,
+   '22023', null, 'the new link is a 32-byte hash');
+ select ok(pg_temp.hand(pg_temp.signer((select id from r1), 1), ' Jo Lane ', 'Jo@Example.com', 'Jo signs contracts 123-45-6789', 'tok-h1') >= now() + interval '29 days',
+   'the hand-off keeps the link''s time (here 30 days)');
+@@ -124,7 +124,7 @@ select is((select concat_ws('|', actor_user_id, after ->> 'signer_id' = pg_temp.
+ select is((select count(*)::int from notifications n where n.user_id = (select m from fx) and n.text ~ 'handed' and n.text ~ 'Jo Lane'), 1,
+   'the sender is told in the app');
+ set local role service_role;
+-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer((select id from r1), 1), 'typed', 'Jo Lane', null, null, null, null,
++select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer((select id from r1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r1), 1))), 'typed', 'Jo Lane', null, null, null, null,
+                                                   date_trunc('second', now()), null, null)$$,
+   'SG003', null, 'the new person must agree to electronic records themselves');
+ -- the 4th hand-off of one place is refused [A]
+@@ -171,9 +171,9 @@ select is((select string_agg(kind, ',' order by id) from signing_events where si
+   'sent,handed_off,sent', 'a handed_off event and the new link''s sent event');
+ -- the server issues Di's link; Di signs; then a signed signer cannot be replaced
+ set local role service_role;
+-select public.signing_issue_token((select a from fx), pg_temp.signer((select id from r2), 1), pg_temp.tok('tok-di'), now() + interval '30 days');
+-select public.signing_consent((select a from fx), pg_temp.signer((select id from r2), 1), 2, sha256('disclosure'::bytea), null, null);
+-select public.signing_complete((select a from fx), pg_temp.signer((select id from r2), 1), 'typed', 'Di Fox', null, null, null, null, date_trunc('second', now()), null,
++select public.signing_issue_token((select a from fx), pg_temp.signer((select id from r2), 1), (select x.email from public.signing_signers x where x.id = (pg_temp.signer((select id from r2), 1))), pg_temp.tok('tok-di'), now() + interval '30 days');
++select public.signing_consent((select a from fx), pg_temp.signer((select id from r2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r2), 1))), 2, sha256('disclosure'::bytea), null, null);
++select public.signing_complete((select a from fx), pg_temp.signer((select id from r2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r2), 1))), 'typed', 'Di Fox', null, null, null, null, date_trunc('second', now()), null,
+                                pg_temp.tok('tok-cy'));
+ reset role;
+ select pg_temp.as((select m from fx));
+diff --git a/supabase/tests/signing_handoff_fixes.test.sql b/supabase/tests/signing_handoff_fixes.test.sql
+new file mode 100644
+index 00000000..956fec5b
+--- /dev/null
++++ b/supabase/tests/signing_handoff_fixes.test.sql
+@@ -0,0 +1,181 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(28);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 87 fix round 1 (task-87-review.md C1, I1, Minors 4 and 6). C1: every signer-side step names the link it acts for, so a step that
++-- started for the earlier person never lands on the place a hand-off or a Replace gave to someone else; signing_issue_token names the
++-- address its email goes to. I1: the bulk send's per contact and template lock. Minor 4: signing_bulk_release. Minor 6: another agency's
++-- owner is refused by Replace, bulk create and bulk pause.
++-- Fixtures (superuser; rolled back at the end), client A back-dated one day (EF10).
++-- M = owner of A's agency   O2 = owner of another agency
++insert into auth.users (id, email, raw_user_meta_data) values
++  ('11111111-1111-1111-1111-111111111111', 'mia@example.com', '{"full_name": "Mia Owner"}'),
++  ('22222222-2222-2222-2222-222222222222', 'otto@example.com', '{}');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, 'owner' from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111'), ('agency-2', '22222222-2222-2222-2222-222222222222')) v (n, u) on v.n = a.name;
++insert into clients (agency_id, name, created_at) select id, 'A', now() - interval '1 day' from agencies where name = 'agency-1';
++insert into contacts (client_id, first_name, last_name, email) select id, 'Ann', 'Lee', 'ann@example.com' from clients;
++insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
++  select c.id, 'contract', 'contract-1.pdf', 'application/pdf', 100, 'stored', 'staff', '11111111-1111-1111-1111-111111111111', c.id || '/' || gen_random_uuid() from clients c;
++insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
++insert into signing_templates (client_id, name, title, document_id, original_sha256, page_count, roles)
++  select c.id, 'T', 'Service agreement', d.id, sha256('orig'::bytea), 2, '[{"position": 1, "role": "Client", "signer": "contact"}]'
++  from clients c join vault_documents d on d.client_id = c.id;
++
++create temp table fx as
++select (select id from clients) as a, (select id from contacts) as ann, (select id from vault_documents) as ca, (select id from signing_templates) as t,
++       '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as o2;
++grant select on fx to authenticated, service_role;
++
++create function pg_temp.as(p_user uuid) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++create function pg_temp.tok(p text) returns bytea language sql immutable as $$ select sha256(convert_to(p, 'UTF8')) $$;
++create function pg_temp.signer(p_request bigint) returns bigint language sql as $$
++  select id from public.signing_signers where request_id = p_request and position = 1;
++$$;
++-- send(n): signing_create for Ann, then the first link issued as 'tok-<n>' for Ann's address (a definer, as the server's step)
++create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
++  select public.signing_issue_token(s.client_id, s.id, s.email, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
++  from public.signing_signers s where s.request_id = p_request and s.position = 1;
++  select p_request;
++$$;
++create function pg_temp.send(p_n int) returns bigint language sql as $$
++  select pg_temp.issue(public.signing_create((select a from fx), (select ann from fx), null, 'Service agreement', 'upload', (select ca from fx),
++                                             sha256('orig'::bytea), 2, now() + interval '30 days 1 minute', 3, true), p_n);
++$$;
++grant execute on function pg_temp.tok(text), pg_temp.signer(bigint), pg_temp.issue(bigint, int), pg_temp.send(int) to authenticated, service_role;
++
++-- ---------------------------------------------------------------- C1: a hand-off, then the earlier person's steps
++
++select pg_temp.as((select m from fx));
++create temp table r1 as select pg_temp.send(1) as id;
++grant select on r1 to authenticated, service_role;
++reset role;
++set local role service_role;
++-- the earlier person's link reached the route; then the place is handed on to Jo
++select public.signing_hand_off((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), 'Jo Lane', 'jo@example.com', 'Jo signs',
++                               pg_temp.tok('tok-jo'), null, null);
++select throws_ok($$select public.signing_viewed((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), null, null)$$,
++  'SG005', null, 'the earlier link''s view is refused on the new person''s place');
++select throws_ok($$select public.signing_consent((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), 2, sha256('d'::bytea), null, null)$$,
++  'SG005', null, '... its consent');
++select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), '{}')$$,
++  'SG005', null, '... its fields');
++select throws_ok($$select public.signing_document_begin((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), 10, '\x01', 'v1', 'image/png')$$,
++  'SG005', null, '... its drawing or signed copy');
++select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), 'typed', 'Chris Executive', null, null, null, null,
++                                                  date_trunc('second', now()))$$,
++  'SG005', null, '... its signature');
++select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), 'no', null, null)$$,
++  'SG005', null, '... its decline');
++select throws_ok($$select public.signing_paper_requested((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), null, null)$$,
++  'SG005', null, '... its paper request');
++select throws_ok($$select public.signing_event_note((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), 'opened', null, null, 'document')$$,
++  'SG005', null, '... its opened note');
++select throws_ok($$select public.signing_hand_off((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-1'), 'Max Roe', 'max@example.com', 'x',
++                                                  pg_temp.tok('tok-max'), null, null)$$,
++  'SG005', null, '... and a second hand-off from it');
++select throws_ok($$select public.signing_consent((select a from fx), pg_temp.signer((select id from r1)), null, 2, sha256('d'::bytea), null, null)$$,
++  'SG005', null, 'a step with no link is refused');
++-- the new person's own link works, step by step
++select lives_ok($$select public.signing_viewed((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-jo'), null, null)$$, 'Jo''s link views');
++select lives_ok($$select public.signing_consent((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-jo'), 2, sha256('d'::bytea), null, null)$$,
++  'Jo''s link consents');
++select is((select public.signing_event_note((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-jo'), 'opened', null, null, 'document')), true,
++  'Jo''s link notes an opening');
++select is((select public.signing_event_note((select a from fx), pg_temp.signer((select id from r1)), null, 'tamper_detected', null, null, null, (select m from fx))), true,
++  'the staff route''s tamper note (a member, no link) still records');
++select lives_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from r1)), pg_temp.tok('tok-jo'), '{}')$$, 'Jo''s link fills fields');
++reset role;
++
++-- ---------------------------------------------------------------- C1: a Replace, then the earlier person's signature; an issue in flight
++
++select pg_temp.as((select m from fx));
++create temp table r2 as select pg_temp.send(2) as id;
++grant select on r2 to authenticated, service_role;
++reset role;
++set local role service_role;
++select public.signing_consent((select a from fx), pg_temp.signer((select id from r2)), pg_temp.tok('tok-2'), 2, sha256('d'::bytea), null, null);
++reset role;
++select pg_temp.as((select m from fx));
++select public.signing_replace_signer((select a from fx), pg_temp.signer((select id from r2)), 'Di Fox', 'di@example.com', 'Ann asked us');
++reset role;
++set local role service_role;
++select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer((select id from r2)), pg_temp.tok('tok-2'), 'typed', 'Ann Lee', null, null, null, null,
++                                                  date_trunc('second', now()))$$,
++  'SG005', null, 'after a Replace, the earlier person''s signature is refused');
++select throws_ok($$select public.signing_issue_token((select a from fx), pg_temp.signer((select id from r2)), 'ann@example.com', pg_temp.tok('tok-late'), now() + interval '30 days')$$,
++  'SG005', null, 'a link for the earlier address (a reminder in flight) is never put on the new person''s place');
++select lives_ok($$select public.signing_issue_token((select a from fx), pg_temp.signer((select id from r2)), 'di@example.com', pg_temp.tok('tok-di'), now() + interval '30 days')$$,
++  'the new person''s own link is issued');
++select is((select status from signing_signers where id = pg_temp.signer((select id from r2))), 'sent', 'Ann''s consent does not count for Di');
++-- an in-person link works while its session lasts
++reset role;
++update signing_signers set in_person_token_hash = pg_temp.tok('tok-ip'), in_person_expires_at = now() + interval '15 minutes', in_person_host = (select m from fx)
++where id = pg_temp.signer((select id from r2));
++set local role service_role;
++select lives_ok($$select public.signing_consent((select a from fx), pg_temp.signer((select id from r2)), pg_temp.tok('tok-ip'), 2, sha256('d'::bytea), null, null)$$,
++  'the in-person link acts while its session lasts');
++reset role;
++update signing_signers set in_person_expires_at = now() - interval '1 minute' where id = pg_temp.signer((select id from r2));
++set local role service_role;
++select throws_ok($$select public.signing_viewed((select a from fx), pg_temp.signer((select id from r2)), pg_temp.tok('tok-ip'), null, null)$$,
++  'SG005', null, '... and not after it ends');
++reset role;
++
++-- ---------------------------------------------------------------- grants
++
++select is(
++  (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
++   from unnest(array['public.signing_bulk_release(bigint, bigint, timestamptz)', 'public.signing_issue_token(bigint, bigint, text, bytea, timestamptz)']) f,
++        unnest(array['anon', 'authenticated', 'service_role']) r),
++  array[false, false, true, false, false, true], 'the bulk release and the link issue are the service role''s only');
++select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace
++           and p.proname in ('signing_viewed', 'signing_consent', 'signing_field_fill', 'signing_document_begin', 'signing_complete', 'signing_decline',
++                             'signing_paper_requested', 'signing_event_note', 'signing_issue_token', 'signing_hand_off')),
++  10, 'one of each re-created function, no overloads');
++
++-- ---------------------------------------------------------------- I1, Minor 4: bulk send
++
++select ok((select pg_get_functiondef('public.signing_bulk_send(bigint, bigint, timestamptz, bytea)'::regprocedure)
++           ~ 'pg_advisory_xact_lock\(hashtextextended\(''signing_bulk:'' \|\| p_client_id \|\| '':'' \|\| k\.id \|\| '':'' \|\| b\.template_id, 0\)\);\s+if private\.signing_bulk_open'),
++  'the bulk send locks the contact and template before it looks for an open request');
++select pg_temp.as((select m from fx));
++create temp table b1 as select public.signing_bulk_create((select a from fx), (select t from fx), jsonb_build_object('ids', jsonb_build_array((select ann from fx))), 'Picked', null) as id;
++grant select on b1 to authenticated, service_role;
++reset role;
++set local role service_role;
++create temp table c1 as select * from public.signing_bulk_claim(5);
++select public.signing_bulk_release((select a from fx), (select item_id from c1), (select locked_until from c1));
++reset role;
++select is((select concat_ws('|', status, locked_until is null, attempts) from signing_bulk_items where bulk_id = (select id from b1)), 'queued|t|0',
++  'an item the tick did not reach gets its lease back, and the claim is not counted');
++
++-- ---------------------------------------------------------------- Minor 6: another agency
++
++select pg_temp.as((select o2 from fx));
++select throws_ok($$select public.signing_replace_signer((select a from fx), pg_temp.signer((select id from r2)), 'Eve', 'eve@example.com', 'x')$$, '42501', null,
++  'another agency''s owner cannot replace a signer');
++select throws_ok($$select public.signing_bulk_create((select a from fx), (select t from fx), jsonb_build_object('ids', jsonb_build_array((select ann from fx))), 'Picked', null)$$,
++  '42501', null, '... start a bulk send');
++select throws_ok($$select public.signing_bulk_pause((select a from fx), (select id from b1), true)$$, '42501', null, '... or pause one');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/signing_multi_fixes.test.sql b/supabase/tests/signing_multi_fixes.test.sql
+index d73b9f1b..b5c4091c 100644
+--- a/supabase/tests/signing_multi_fixes.test.sql
++++ b/supabase/tests/signing_multi_fixes.test.sql
+@@ -63,7 +63,7 @@ create function pg_temp.signer(p_request bigint, p_position int) returns bigint
+ $$;
+ -- issue(request, n): the server's step after a send: the first signer's link becomes 'tok-<n>' (a definer, as in signing.test.sql)
+ create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
+-  select public.signing_issue_token(s.client_id, s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
++  select public.signing_issue_token(s.client_id, s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
+   from public.signing_signers s where s.request_id = p_request and s.position = 1;
+   select p_request;
+ $$;
+@@ -76,12 +76,12 @@ create function pg_temp.send(p_n int, p_signers jsonb, p_days int default 30, p_
+ $$;
+ -- a pending file begun for the signer (the sign route's step), PDF or PNG
+ create function pg_temp.begin_doc(p_signer bigint, p_mime text) returns bigint language sql as $$
+-  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', p_mime);
++  select id from public.signing_document_begin((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1', p_mime);
+ $$;
+ -- consent then sign as the signer link does (service role); p_next the next signer's token, p_png a drawn signature begun for it
+ create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null, p_png bigint default null) returns void language sql as $$
+-  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+-  select public.signing_complete((select a from fx), p_signer, case when p_png is null then 'typed' else 'drawn' end, p_name, p_copy,
++  select public.signing_consent((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++  select public.signing_complete((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), case when p_png is null then 'typed' else 'drawn' end, p_name, p_copy,
+                                  case when p_copy is null then null else sha256('signed'::bytea) end, '203.0.113.9', 'Browser', date_trunc('second', now()),
+                                  p_png, case when p_next is null then null else pg_temp.tok(p_next) end);
+ $$;
+@@ -152,7 +152,7 @@ reset role;
+ 
+ -- M4: a decline or a paper request records why on every signer it stops
+ set local role service_role;
+-select public.signing_decline((select a from fx), pg_temp.signer((select id from f3), 1), null, null, null);
++select public.signing_decline((select a from fx), pg_temp.signer((select id from f3), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from f3), 1))), null, null, null);
+ reset role;
+ select is((select string_agg(kind, ',' order by id) from signing_events where signer_id = pg_temp.signer((select id from f3), 2)), 'voided',
+   'a decline writes voided on each signer it stops');
+@@ -161,7 +161,7 @@ create temp table f4 as select pg_temp.send(87, (select outside from two)) as id
+ grant select on f4 to authenticated, service_role;
+ reset role;
+ set local role service_role;
+-select public.signing_paper_requested((select a from fx), pg_temp.signer((select id from f4), 1), null, null);
++select public.signing_paper_requested((select a from fx), pg_temp.signer((select id from f4), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from f4), 1))), null, null);
+ reset role;
+ select is((select string_agg(kind, ',' order by id) from signing_events where signer_id = pg_temp.signer((select id from f4), 2)), 'voided',
+   '... and so does a paper request');
+diff --git a/supabase/tests/signing_signers.test.sql b/supabase/tests/signing_signers.test.sql
+index 9b994ae3..62a5cbe0 100644
+--- a/supabase/tests/signing_signers.test.sql
++++ b/supabase/tests/signing_signers.test.sql
+@@ -64,7 +64,7 @@ create function pg_temp.signer(p_request bigint, p_position int) returns bigint
+ $$;
+ -- issue(request, n): the server's step after a send: the first signer's link becomes 'tok-<n>' (a definer, as in signing.test.sql)
+ create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
+-  select public.signing_issue_token(s.client_id, s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
++  select public.signing_issue_token(s.client_id, s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
+   from public.signing_signers s where s.request_id = p_request and s.position = 1;
+   select p_request;
+ $$;
+@@ -77,12 +77,12 @@ create function pg_temp.send(p_n int, p_signers jsonb, p_days int default 30, p_
+ $$;
+ -- a pending file begun for the signer (the sign route's step), PDF or PNG
+ create function pg_temp.begin_doc(p_signer bigint, p_mime text) returns bigint language sql as $$
+-  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', p_mime);
++  select id from public.signing_document_begin((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1', p_mime);
+ $$;
+ -- consent then sign as the signer link does (service role); p_next the next signer's token, p_png a drawn signature begun for it
+ create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null, p_png bigint default null) returns void language sql as $$
+-  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+-  select public.signing_complete((select a from fx), p_signer, case when p_png is null then 'typed' else 'drawn' end, p_name, p_copy,
++  select public.signing_consent((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++  select public.signing_complete((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), case when p_png is null then 'typed' else 'drawn' end, p_name, p_copy,
+                                  case when p_copy is null then null else sha256('signed'::bytea) end, '203.0.113.9', 'Browser', date_trunc('second', now()),
+                                  p_png, case when p_next is null then null else pg_temp.tok(p_next) end);
+ $$;
+@@ -109,7 +109,7 @@ select is(
+   array[false, true, false, true], 'members void and start in-person signing; anon does not');
+ select is(
+   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+-   from unnest(array['public.signing_decline(bigint, bigint, text, text, text)', 'public.signing_in_person_issue(bigint, bigint, bytea, uuid)',
++   from unnest(array['public.signing_decline(bigint, bigint, bytea, text, text, text)', 'public.signing_in_person_issue(bigint, bigint, bytea, uuid)',
+                      'public.signing_issue_copy_token(bigint, bigint, bytea)']) f,
+         unnest(array['anon', 'authenticated', 'service_role']) r),
+   array[false, false, true, false, false, true, false, false, true], 'decline and the server''s token steps are the service role''s only');
+@@ -221,10 +221,10 @@ create temp table r4 as select pg_temp.send(4, (select outside from two)) as id;
+ grant select on r3, r4 to authenticated, service_role;
+ reset role;
+ set local role service_role;
+-select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 2), null, null, null)$$, 'SG009', null,
++select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 2), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r3), 2))), null, null, null)$$, 'SG009', null,
+   'only the signer whose turn it is can decline');
+-select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), 'Not my deal: ssn 123-45-6789', '203.0.113.9', 'Browser');
+-select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), null, null, null)$$, 'SG005', null, '... once');
++select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r3), 1))), 'Not my deal: ssn 123-45-6789', '203.0.113.9', 'Browser');
++select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r3), 1))), null, null, null)$$, 'SG005', null, '... once');
+ reset role;
+ select is((select r.status || '|' || string_agg(s.status || ':' || (s.token_hash is null), ',' order by s.position) || '|'
+                   || (select count(*) from private.automation_events e where e.kind = 'document.declined')
+@@ -235,7 +235,7 @@ select is((select declined_reason from signing_signers where id = pg_temp.signer
+ 
+ set local role service_role;
+ select pg_temp.sign(pg_temp.signer((select id from r4), 1), 'Ann Lee', 'next-4');
+-select public.signing_paper_requested((select a from fx), pg_temp.signer((select id from r4), 2), null, null);
++select public.signing_paper_requested((select a from fx), pg_temp.signer((select id from r4), 2), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r4), 2))), null, null);
+ reset role;
+ select is((select r.status || '|' || string_agg(s.status || ':' || (s.token_hash is null), ',' order by s.position)
+            from signing_requests r join signing_signers s on s.request_id = r.id where r.id = (select id from r4) group by r.status),
+diff --git a/supabase/tests/signing_staff.test.sql b/supabase/tests/signing_staff.test.sql
+index 9f90e864..ec192f65 100644
+--- a/supabase/tests/signing_staff.test.sql
++++ b/supabase/tests/signing_staff.test.sql
+@@ -67,26 +67,26 @@ select pg_temp.as((select m from fx));
+ select public.signing_create((select a from fx), (select ann from fx), (select da from fx), 'Service agreement', 'upload', (select olda from fx),
+   sha256('orig'::bytea), 2, now() + interval '30 days', 3, true);
+ reset role;
+-select public.signing_issue_token((select a from fx), pg_temp.signer(), sha256('tok-1'::bytea), now() + interval '30 days');
++select public.signing_issue_token((select a from fx), pg_temp.signer(), (select x.email from public.signing_signers x where x.id = (pg_temp.signer())), sha256('tok-1'::bytea), now() + interval '30 days');
+ 
+ -- ---------------------------------------------------------------- the document events, once per signer
+ 
+-select public.signing_viewed((select a from fx), pg_temp.signer(), null, null);
++select public.signing_viewed((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), null, null);
+ select pg_temp.as((select m from fx));
+ select public.signing_renew((select a from fx), (select request_id from signing_signers where id = pg_temp.signer()), now() + interval '30 days');
+ reset role;
+-select public.signing_viewed((select a from fx), pg_temp.signer(), null, null);
++select public.signing_viewed((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), null, null);
+ select is((select string_agg(external_id || '|' || subject_type, ',') from private.automation_events where kind = 'document.viewed'),
+   'signing:' || pg_temp.signer() || ':viewed|opportunity', 'document.viewed starts workflows once per signer, on the deal, even when viewed again after Send again');
+ 
+ -- ---------------------------------------------------------------- N5: consent after the latest link
+ 
+-select public.signing_consent((select a from fx), pg_temp.signer(), 1, sha256('disclosure'::bytea), null, null);
++select public.signing_consent((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), 1, sha256('disclosure'::bytea), null, null);
+ select pg_temp.as((select m from fx));
+ select public.signing_renew((select a from fx), (select request_id from signing_signers where id = pg_temp.signer()), now() + interval '30 days');
+ reset role;
+-create temp table copy1 as select id from public.signing_document_begin((select a from fx), pg_temp.signer(), 1000, '\x01', 'v1');
+-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), null, null, now())$$,
++create temp table copy1 as select id from public.signing_document_begin((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), 1000, '\x01', 'v1');
++select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), null, null, now())$$,
+   'SG003', null, 'a consent from before Send again does not sign (N5)');
+ 
+ -- ---------------------------------------------------------------- N2: an email whose outcome is not known
+diff --git a/supabase/tests/signing_staff_fixes.test.sql b/supabase/tests/signing_staff_fixes.test.sql
+index 9e913484..09980ba0 100644
+--- a/supabase/tests/signing_staff_fixes.test.sql
++++ b/supabase/tests/signing_staff_fixes.test.sql
+@@ -45,7 +45,7 @@ begin
+   v_request := public.signing_create((select a from fx), (select ann from fx), null, 'Service agreement', 'upload', (select ca from fx), sha256('orig'::bytea), 1,
+                                      now() + interval '30 days', 3, true);
+   reset role;
+-  perform public.signing_issue_token((select a from fx), s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days') from signing_signers s where s.request_id = v_request;
++  perform public.signing_issue_token((select a from fx), s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days') from signing_signers s where s.request_id = v_request;
+   update signing_requests set sent_at = now() - interval '4 days' where id = v_request;
+   -- Task 85a: reminders count from the signer's latest link (its sent event), so that is 4 days old too
+   update signing_events e set at = now() - interval '4 days' from signing_signers s where s.request_id = v_request and e.signer_id = s.id and e.kind = 'sent';
+@@ -130,11 +130,11 @@ select ok(pg_temp.due(4), '... and one when it has longer');
+ 
+ -- (Task 85a: a paper request kills the link, so signer 5 is kept by id first)
+ create temp table s5 as select id, request_id from signing_signers where id = pg_temp.signer(5);
+-select public.signing_paper_requested((select a from fx), (select id from s5), null, null);
++select public.signing_paper_requested((select a from fx), (select id from s5), (select x.token_hash from public.signing_signers x where x.id = ((select id from s5))), null, null);
+ select is((select link from notifications where engine_key = 'signing:' || (select request_id from s5) || ':paper'),
+   '/clients/' || (select a from fx) || '/documents/' || (select request_id from s5),
+   'the alert opens the request page');
+-select ok(public.signing_event_note((select a from fx), (select id from s5), 'tamper_detected', null, null, null, (select m from fx)), 'a tamper found by a member is noted');
++select ok(public.signing_event_note((select a from fx), (select id from s5), (select x.token_hash from public.signing_signers x where x.id = ((select id from s5))), 'tamper_detected', null, null, null, (select m from fx)), 'a tamper found by a member is noted');
+ select is((select actor_user_id from audit_log where action = 'signing.tamper_detected' and object_id = (select request_id from s5)::text),
+   (select m from fx), '... and audited with that member');
+ 
+diff --git a/tests/integration/signing-handoff.test.ts b/tests/integration/signing-handoff.test.ts
+index 027f48d6..dc33bb99 100644
+--- a/tests/integration/signing-handoff.test.ts
++++ b/tests/integration/signing-handoff.test.ts
+@@ -145,7 +145,9 @@ test("the signer hands it on: their link dies, the new person signs on their own
+   const signed = await documentRoute(new Request(`http://localhost:3100/s/${jo}/document`, { headers: { "user-agent": "Integration" } }), ctx(jo));
+   expect(signed.status).toBe(200);
+   const text = drawnHex(await PDFDocument.load(new Uint8Array(await signed.arrayBuffer())));
+-  expect(text).toContain(hexOf("Handed to Jo Lane <jo.lane@example.com> by Robin Signer: Jo signs contracts for our company"));
++  // the line may wrap: its words are read joined
++  const words = [...text.matchAll(/<([0-9A-F]+)> TJ/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1")).join(" ");
++  expect(words).toContain("Handed from Robin Signer <robin@example.com> to Jo Lane <jo.lane@example.com> by Robin Signer: Jo signs contracts for our");
+   expect(text).toContain(hexOf("Handed to someone else"));
+   const audit = ok(await admin.from("audit_log").select("actor_user_id, after").eq("client_id", clientId).eq("action", "signing.handed_off"), "read the audit");
+   expect(audit).toEqual([{ actor_user_id: null, after: { signer_id: place!.id, by: "signer" } }]);
+@@ -167,7 +169,7 @@ test("a refused hand-off says why, and the link still works", async () => {
+   expect(blank.status).toBe(400);
+   expect(await blank.json()).toEqual({ error: "HAND" });
+   // the name opens the email to the new person: never a link or an address
+-  for (const name of ["Click https://example.test/x", "see www.example.test", "jo@example.com"]) {
++  for (const name of ["Click https://example.test/x", "see www.example.test", "jo@example.com", `Jo ${String.fromCharCode(0x202e)}enal`, `Jo${String.fromCharCode(0x200b)}Lane`]) {
+     expect(await (await handOff(robin, { name, email: JO, reason: "x" })).json()).toEqual({ error: "HAND" });
+   }
+   // a form post without a script comes back to the page with the reason, where the form opens again
+diff --git a/tests/integration/signing.test.ts b/tests/integration/signing.test.ts
+index 77d6dac4..860221f3 100644
+--- a/tests/integration/signing.test.ts
++++ b/tests/integration/signing.test.ts
+@@ -326,7 +326,7 @@ test("a link made by a member's own hash does not resolve", async () => {
+   if (!sent.ok) throw new Error(sent.error);
+   const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", sent.data.request_id).single(), "read the signer");
+   const { token, hash } = newLinkToken();
+-  const issued = await owner.client.rpc("signing_issue_token" as never, { p_client_id: clientId, p_signer_id: signer.id, p_token_hash: hash, p_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() } as never);
++  const issued = await owner.client.rpc("signing_issue_token" as never, { p_client_id: clientId, p_signer_id: signer.id, p_email: "x@example.com", p_token_hash: hash, p_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() } as never);
+   expect(issued.error?.code).toBe("42501");
+   const written = await owner.client.from("signing_signers").update({ token_hash: hash } as never).eq("id", signer.id).select("id");
+   expect(written.data ?? []).toEqual([]);
+diff --git a/tests/unit/signing/pdf.test.ts b/tests/unit/signing/pdf.test.ts
+index 3b46532f..8b6bb92f 100644
+--- a/tests/unit/signing/pdf.test.ts
++++ b/tests/unit/signing/pdf.test.ts
+@@ -332,21 +332,36 @@ test("a field on a page the document does not have is refused, never left out",
+   await expect(stampSigned(await input({ fields: [fieldOf({ page: 4 })] }))).rejects.toThrow("FIELD_PAGE");
+ });
+ 
+-// Task 87 (EN175): every hand-off of a signer's place is printed under that signer, oldest first, with who, to whom and why; the event
+-// list says it in words
+-test("the certificate shows each hand-off: Handed to <name> by <name>: <reason>", async () => {
++// Task 87 (EN175), fix round 1 (I2): every hand-off of a signer's place is printed under that signer, oldest first, naming who it went from
++// and to, who did it and why; each event of an earlier person carries the address it was for, so their consent and device are never read
++// as the current signer's
++test("the certificate names each hand-off from and to, and marks the earlier person's events", async () => {
+   const handoffs = [
+-    { at: new Date("2026-10-14T15:00:00Z"), toName: "Jo Lane", toEmail: "jo@example.com", byName: "Ann Lee", reason: "Jo signs contracts for us" },
+-    { at: new Date("2026-10-14T16:00:00Z"), toName: "Kim Park", toEmail: "kim@example.com", byName: "Mia Owner", reason: "Jo is away" },
++    { at: new Date("2026-10-14T15:00:00Z"), fromName: "Ann Lee", fromEmail: "ann@example.com", toName: "Jo Lane", toEmail: "jo@example.com", byName: "Ann Lee", reason: "Jo signs contracts for us" },
++    { at: new Date("2026-10-14T16:00:00Z"), fromName: "Jo Lane", fromEmail: "jo@example.com", toName: "Kim Park", toEmail: "kim@example.com", byName: "Mia Owner", reason: "Jo is away" },
+   ];
+-  const handedEvent: CertificateEvent = { kind: "handed_off", at: "2026-10-14T15:00:00.000Z", ip: "203.0.113.9", userAgent: "Browser", email: "ann@example.com" };
+-  const lines = certificateLines({ ...(await input({}, { name: "Kim Park", email: "kim@example.com", handoffs, events: [event(0), handedEvent] })), pages: 3 });
++  const at = (minute: number) => new Date(Date.UTC(2026, 9, 14, 14, minute)).toISOString();
++  const events: CertificateEvent[] = [
++    { kind: "consented", at: at(1), ip: "203.0.113.9", userAgent: "Ann Browser", email: "ann@example.com" },
++    { kind: "handed_off", at: at(2), ip: "203.0.113.9", userAgent: "Ann Browser", email: "ann@example.com" },
++    { kind: "sent", at: at(3), ip: null, userAgent: null, email: "Kim@Example.com" },
++    { kind: "consented", at: at(4), ip: "198.51.100.4", userAgent: "Kim Browser", email: "kim@example.com" },
++  ];
++  const lines = certificateLines({ ...(await input({}, { name: "Kim Park", email: "kim@example.com", handoffs, events })), pages: 3 });
+   const text = lines.join("\n");
+-  expect(text).toContain("Handed to Jo Lane <jo@example.com> by Ann Lee: Jo signs contracts for us (2026-10-14 15:00:00 UTC)");
+-  expect(text).toContain("Handed to Kim Park <kim@example.com> by Mia Owner: Jo is away (2026-10-14 16:00:00 UTC)");
+-  expect(lines.findIndex((l) => l.startsWith("Handed to Jo"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed to Kim")));
+-  expect(lines.findIndex((l) => l.startsWith("Signer 1 (Client): Kim Park"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed to Jo")));
++  expect(text).toContain("Handed from Ann Lee <ann@example.com> to Jo Lane <jo@example.com> by Ann Lee: Jo signs contracts for us (2026-10-14 15:00:00 UTC)");
++  expect(text).toContain("Handed from Jo Lane <jo@example.com> to Kim Park <kim@example.com> by Mia Owner: Jo is away (2026-10-14 16:00:00 UTC)");
++  expect(lines.findIndex((l) => l.startsWith("Handed from Ann"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed from Jo")));
++  expect(lines.findIndex((l) => l.startsWith("Signer 1 (Client): Kim Park"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed from Ann")));
++  // the earlier person's events say whose they are; the current person's do not
++  const ann = lines.filter((l) => l.includes("Ann Browser"));
++  expect(ann).toHaveLength(2);
++  for (const line of ann) expect(line).toMatch(/\| for ann@example\.com$/);
++  expect(lines.find((l) => l.includes("Kim Browser"))).not.toContain("| for ");
++  expect(lines.find((l) => l.includes("| Link sent |"))).not.toContain("| for "); // the same address, written differently
+   expect(text).toContain("| Handed to someone else |");
+-  // a signer never handed on has no such line
+-  expect(certificateLines({ ...(await input()), pages: 3 }).join("\n")).not.toContain("Handed to");
++  // a signer never handed on has no such line and no marks
++  const plain = certificateLines({ ...(await input()), pages: 3 }).join("\n");
++  expect(plain).not.toContain("Handed ");
++  expect(plain).not.toContain("| for ");
+ });

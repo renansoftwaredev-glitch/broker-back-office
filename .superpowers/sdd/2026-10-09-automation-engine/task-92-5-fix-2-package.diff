@@ -1,0 +1,152 @@
+3235776e test(payments): two sends of one draft at once: the second finds it claimed or marked as sent and sends nothing (Task 92-5 fix round 2: R-1)
+baa54628 fix(payments): a failed coupon check leaves the coupon off on the same draft again, so Save again changes that draft (Task 92-5 fix round 2: R-4)
+ src/lib/actions/payments.ts             |  9 +++++----
+ tests/integration/invoice-money.test.ts | 22 ++++++++++++----------
+ tests/integration/invoices-run.test.ts  | 22 ++++++++++++++++++++++
+ 3 files changed, 39 insertions(+), 14 deletions(-)
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index cdaca638..3c1cf716 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -566,26 +566,27 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
+     let couponDropped = false;
+     if (coupon && !kept) {
+       let used = false;
+       try {
+         const { data: answer, error } = await supabase.rpc("coupon_redeem", { p_coupon_id: coupon.id, p_contact_id: data.contact_id, p_invoice_id: id });
+         if (error) console.error("invoice: coupon not used", { code: error.code, clientId: data.client_id });
+         used = !error && answer === true;
+       } catch {
+         console.error("invoice: coupon not used", { code: "UNREACHABLE", clientId: data.client_id });
+       }
+-      // Task 92-5 (C91): an answer lost after the use was recorded: the use is found, so the coupon goes on. Fix round 1 (M-4): a failed
+-      // check is said in words, never a silent drop (saving again finds the use and keeps it)
++      // Task 92-5 (C91): an answer lost after the use was recorded: the use is found, so the coupon goes on. Fix round 2 (re-review R-4): a
++      // failed check leaves the coupon off (couponDropped, which the editor says) and returns the draft's id, so the next Save changes this
++      // same draft and finds the use; a send frees a use the draft does not carry (claimDraft)
+       if (!used) {
+         const { data: use, error } = await supabase.from("coupon_redemptions").select("id").eq("invoice_id", id).eq("coupon_id", coupon.id).maybeSingle();
+-        if (error) throw dbFailure(error, "put the coupon on the invoice");
+-        used = !!use;
++        if (error) console.error("invoice: coupon use not checked", { code: error.code, clientId: data.client_id });
++        used = !error && !!use;
+       }
+       if (used) {
+         money = moneyColumns(lines, data.discount, coupon, rates, data.tax_inclusive);
+         const { data: rows, error } = await db.update("invoices", money.columns).eq("id", id).eq("status", "draft").is("provider_tried_at", null).select("id");
+         if (error) throw dbFailure(error, "put the coupon on the invoice");
+         if (!rows?.length) {
+           // sent (or started at the provider) meanwhile from another tab. Fix round 1 (I-1): the use is freed only when the invoice went
+           // without this coupon; another save of the same draft may have put it on (coupon_redeem answers true for a use already recorded),
+           // and then the use is that invoice's. The coupon on it no longer changes: only a draft not yet tried at a provider is saved.
+           const { data: went, error: readError } = await db.select("invoices", "coupon_id").eq("id", id).maybeSingle();
+diff --git a/tests/integration/invoice-money.test.ts b/tests/integration/invoice-money.test.ts
+index 56a72756..c4fdf74d 100644
+--- a/tests/integration/invoice-money.test.ts
++++ b/tests/integration/invoice-money.test.ts
+@@ -230,22 +230,22 @@ const oneLine = (c: number, ana: number, code: string): InvoiceDraftInput => ({
+   contact_id: ana,
+   lines: twoLines.slice(0, 1),
+   discount_kind: "none",
+   discount_value: "",
+   coupon_code: code,
+   tax_labels: [],
+   tax_inclusive: false,
+   due_on: "",
+   title: "Invoice",
+ });
+-async function couponOf(c: number, code: string) {
+-  const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
++async function couponOf(c: number, code: string, max = "") {
++  const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: max, limit_per_contact: "", starts_on: "", ends_on: "" });
+   if (!made.ok) throw new Error(made.error);
+   return made.data.id;
+ }
+ const usesOf = async (couponId: number) => ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", couponId), "read the uses");
+ 
+ // review I-1: the answer is lost while another tab saves the same coupon (coupon_redeem answers true for the use already recorded), puts it
+ // on and sends the draft: the sent invoice keeps its coupon's one use
+ test("a lost answer while another tab puts the same coupon on and sends the draft keeps that coupon's one use", async () => {
+   const c = await client("Coupon kept");
+   const ana = await contact(c);
+@@ -267,33 +267,35 @@ test("a draft another tab started at the provider while its coupon is being used
+   const c = await client("Coupon tried");
+   const ana = await contact(c);
+   as(owner);
+   const tried = await couponOf(c, "TRIED5");
+   redeemThen((invoiceId) => void superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${invoiceId} returning id`));
+   expect(await saveInvoiceDraft(oneLine(c, ana, "TRIED5"))).toEqual({ ok: false, error: CHANGED });
+   expect(ok(await admin.from("invoices").select("status, coupon_id, total_cents").eq("client_id", c).single(), "read the invoice")).toEqual({ status: "draft", coupon_id: null, total_cents: 30_000 });
+   expect(await usesOf(tried)).toEqual([]);
+ });
+ 
+-// review M-4: the answer is lost and the check for the use fails too: said in words, never dropped silently; saving again puts it on
+-test("a lost answer whose check also fails is said in words; saving again puts the coupon on, used once", async () => {
++// review M-4, fix round 2 (re-review R-4): the answer is lost and the check for the use fails too. The coupon is left off and the draft's id
++// comes back (couponDropped), so the editor's next Save changes that same draft: no second draft holds the coupon's only use
++test("a lost answer whose check also fails leaves the coupon off on the same draft; saving it again puts the coupon on, used once", async () => {
+   const c = await client("Coupon unchecked");
+   const ana = await contact(c);
+   as(owner);
+-  const once = await couponOf(c, "CHECK5");
++  const once = await couponOf(c, "CHECK5", "1");
+   redeemThen(() => LOST, true);
+-  expect(await saveInvoiceDraft(oneLine(c, ana, "CHECK5"))).toEqual({ ok: false, error: "Could not put the coupon on the invoice. Please try again." });
+-  const draft = ok(await admin.from("invoices").select("id, coupon_id").eq("client_id", c).single(), "read the draft");
+-  expect(draft.coupon_id).toBeNull();
++  const first = await saveInvoiceDraft(oneLine(c, ana, "CHECK5"));
++  expect(first).toMatchObject({ ok: true, data: { total_cents: 30_000, couponDropped: true } });
++  if (!first.ok) return;
+   as(owner);
+-  expect(await saveInvoiceDraft({ ...oneLine(c, ana, "CHECK5"), invoice_id: draft.id })).toMatchObject({ ok: true, data: { total_cents: 29_500, couponDropped: false } });
+-  expect(await usesOf(once)).toEqual([{ invoice_id: draft.id }]);
++  expect(await saveInvoiceDraft({ ...oneLine(c, ana, "CHECK5"), invoice_id: first.data.id })).toMatchObject({ ok: true, data: { id: first.data.id, total_cents: 29_500, couponDropped: false } });
++  expect(ok(await admin.from("invoices").select("id, coupon_id").eq("client_id", c), "read the invoices")).toEqual([{ id: first.data.id, coupon_id: once }]);
++  expect(await usesOf(once)).toEqual([{ invoice_id: first.data.id }]);
+ });
+ 
+ test("a coupon taken off a draft frees its use; off, a coupon is refused; staff cannot make one; an unknown tax rate is refused", async () => {
+   const c = await client("Coupon off");
+   const ana = await contact(c);
+   as(owner);
+   const made = await saveCoupon({ client_id: c, code: "ONCE", kind: "percent", value: "50", max_redemptions: "1", limit_per_contact: "", starts_on: "", ends_on: "" });
+   if (!made.ok) throw new Error(made.error);
+   const base = { client_id: c, contact_id: ana, lines: twoLines.slice(0, 1), discount_kind: "none" as const, discount_value: "", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" };
+   const first = await saveInvoiceDraft({ ...base, coupon_code: "ONCE" });
+diff --git a/tests/integration/invoices-run.test.ts b/tests/integration/invoices-run.test.ts
+index 6b4891c1..066036cf 100644
+--- a/tests/integration/invoices-run.test.ts
++++ b/tests/integration/invoices-run.test.ts
+@@ -400,10 +400,32 @@ test("two coupons saved on one draft at once: the send keeps only the use of the
+   };
+   const [one, two] = [await coupon("ONE5"), await coupon("TWO5")];
+   const saved = await saveInvoiceDraft({ client_id: c, contact_id: ana, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "ONE5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
+   if (!saved.ok) throw new Error(saved.error);
+   // the other tab's save used TWO5 at the same time and lost the race for the row: both uses are recorded, ONE5 is on the invoice
+   superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${two}, ${ana}, ${saved.data.id}) returning id`);
+   fakes.email = fakeEmail().sender;
+   expect(await send(saved.data.id)).toMatchObject({ ok: true });
+   expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ coupon_id: one }]);
+ });
++
++// Task 92-5 fix round 2 (re-review R-1): the claim is one send at a time. Another tab's send claims the draft (or marks it as sent) between
++// this send's read and its claim: this send changes nothing, sends nothing and says so.
++test("two sends of one draft at once: the second finds it claimed (or marked as sent) and sends nothing", async () => {
++  const c = await client("Two sends");
++  const ana = await contact(c);
++  const email = fakeEmail();
++  fakes.email = email.sender;
++  const changed = { ok: false, error: "This invoice changed meanwhile. Reload the page and try again." };
++
++  const claimed = await draft(c, ana);
++  savedMeanwhile(() => void superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${claimed} returning id`));
++  expect(await sendInvoice({ invoice_id: claimed, channel: "email", request_id: randomUUID() })).toEqual(changed);
++  expect(await row(claimed)).toMatchObject({ status: "draft", sent_at: null, provider_tried_at: expect.any(String) }); // the other send's
++
++  const marked = await draft(c, ana);
++  savedMeanwhile(() => void superuserQuery(`update public.invoices set status = 'open', sent_at = now() where id = ${marked} returning id`));
++  expect(await sendInvoice({ invoice_id: marked, channel: "email", request_id: randomUUID() })).toEqual(changed);
++  expect(await row(marked)).toMatchObject({ status: "open", provider_tried_at: null });
++
++  expect(email.sent).toEqual([]);
++});

@@ -1,0 +1,750 @@
+diff --git a/docs/connectors/recipes.md b/docs/connectors/recipes.md
+index e9ce7648..c01075ea 100644
+--- a/docs/connectors/recipes.md
++++ b/docs/connectors/recipes.md
+@@ -16,13 +16,18 @@ presets in `src/lib/automation/webhooks.ts` cannot drift apart.
+   way on every run, which is easy to get wrong. So all three use the header key. Any form or tool that can sign uses the generic preset.
+ - **What a lead may carry.** `first_name`, `last_name`, `email`, `phone`, `source` and `message`, plus `id` (a lead sent twice with the
+   same id is saved once). Send at least a name, an email or a phone. Phone numbers are read as US numbers unless they start with `+`.
++- **A tool's test sends a real lead.** Zapier's Test step, Make's Run once and n8n's Execute step send a real record: it becomes a contact
++  and starts your New lead workflows. To try the setup without that, add `test` with the value `true`: the lead is saved with the tag
++  `test_lead` and starts nothing.
+ - **Where a lead came from.** `source` names it. When `source` is left out, `utm_source`, `utm_medium` and `utm_campaign` name it instead
+   (like `facebook / paid_social / fall_tune_up`). A contact keeps the first source it was given: a later lead never changes it.
+ - **`message`** is kept when the client has a custom contact field with the key `message`; otherwise it is left out.
+ - **Consent.** A lead from these tools records no consent on its own, so no text goes to it until the person agrees (the same rule as every
+   other inbound lead). Emails follow the client's sending rules.
+ - **Answers.** `200` saved (or already saved), `400` not JSON, `401` wrong key, `404` no such address or switched off, `413` larger than
+-  256 KB, `429` more than 120 posts a minute to one address, `500` a fault on our side (safe to send again).
++  256 KB, `422` no name, email or phone came through (check the names), `500` a fault on our side (safe to send again), `503` with
++  `Retry-After: 60` when an address had more than 120 refused posts (wrong key or not JSON) in one minute (send again after a minute; a
++  sender with the right key is never slowed down otherwise).
+ 
+ ## Zapier
+ 
+@@ -35,7 +40,7 @@ Webhooks by Zapier needs a paid Zapier plan (Professional or above).
+ 3. Paste the address into **URL**. Set **Payload Type** to **JSON**.
+ 4. Under **Data**, add the names below and map each to your trigger's answer.
+ 5. Under **Headers**, add `x-trifecta-key` with the key as its value.
+-6. Press **Test step**. Trifecta's card then shows "Lead received" with the time.
++6. Press **Test step** (it sends a real lead; see above). Trifecta's card shows "Lead received" with the time within a few seconds.
+ 
+ ```json lead
+ {
+@@ -79,7 +84,7 @@ Check Make's own plan page for what your plan includes; Make bills you for it, n
+ 3. **URL**: the address. **Method**: POST.
+ 4. **Headers**: add `x-trifecta-key` with the key as its value.
+ 5. **Body content type**: application/json. **Body input method**: JSON string, then the names below mapped to your earlier modules.
+-6. Press **Run once**. Trifecta's card then shows "Lead received".
++6. Press **Run once** (it sends a real lead; see above). Trifecta's card shows "Lead received" within a few seconds.
+ 
+ ```json lead
+ {
+@@ -119,7 +124,7 @@ The HTTP Request node is one of n8n's core nodes. Trifecta does not run n8n for
+ 2. In your workflow, add an **HTTP Request** node. **Method**: POST. **URL**: the address.
+ 3. Turn on **Send Headers**: name `x-trifecta-key`, value the key (or save it as a **Header Auth** credential with that name).
+ 4. Turn on **Send Body**: **Body Content Type** JSON, then the names below.
+-5. Press **Execute step**. Trifecta's card then shows "Lead received".
++5. Press **Execute step** (it sends a real lead; see above). Trifecta's card shows "Lead received" within a few seconds.
+ 
+ ```json lead
+ {
+@@ -164,7 +169,9 @@ How Trifecta reads Google's post (Google's webhook guide, checked 2026-10-14):
+ - The key comes in the body as `google_key`, so it never sits in the address. A wrong key is answered `401`, which Google does not retry.
+ - `lead_id` is Google's id for the lead: a lead Google sends twice is saved once.
+ - Names, email and phone come from `user_column_data`, by `column_id`: `FIRST_NAME`, `LAST_NAME`, `FULL_NAME` (split at the first space when
+-  there is no first or last name), `EMAIL` and `PHONE_NUMBER`. Other questions and fields are left out.
++  there is no first or last name), `EMAIL` (else `WORK_EMAIL`) and `PHONE_NUMBER` (else `PHONE_NUMBER_VERIFIED`, else `WORK_PHONE`). Other
++  questions and fields are left out.
++- A lead with no name, email or phone is answered `422` (Google does not retry it) and the card says so, so it is never shown as saved.
+ - `is_test` is true for "Send test data".
+ - `200` means saved; a `5xx` is retried by Google.
+ 
+diff --git a/src/app/api/hooks/in/[publicId]/route.ts b/src/app/api/hooks/in/[publicId]/route.ts
+index 29fc23d8..6ae033b6 100644
+--- a/src/app/api/hooks/in/[publicId]/route.ts
++++ b/src/app/api/hooks/in/[publicId]/route.ts
+@@ -1,7 +1,7 @@
+ import { createHash } from "node:crypto";
+ import { DbError } from "@/lib/automation/errors";
+ import { kickEngine } from "@/lib/automation/kick";
+-import { hookAllowed, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
++import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
+ import { prepareImportRows } from "@/lib/contacts/prepare-import";
+ import type { Database, Json } from "@/lib/database.types";
+ import type { FieldDefinition } from "@/lib/fields/validate";
+@@ -20,8 +20,9 @@ const MAX_BODY = 262_144; // spec §3
+ const PUBLIC_ID = /^[A-Za-z0-9_-]{24}$/;
+ 
+ type Endpoint = Database["public"]["Functions"]["webhook_endpoint_resolve"]["Returns"][number];
+-// eventId: the event this delivery added, the only answer that kicks the engine (M6)
+-type Answer = { status: number; body: Record<string, unknown>; eventId?: number };
++// eventId: the event this delivery added, the only answer that kicks the engine (M6); stored: the status the Connections card shows when it
++// is not the one answered (a signed sender's post with nothing to save: 200, stored as 422)
++type Answer = { status: number; body: Record<string, unknown>; eventId?: number; stored?: number };
+ 
+ // Every answer, whatever it says, is never cached (spec §11).
+ const reply = ({ status, body }: Answer) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+@@ -31,14 +32,16 @@ const NOT_FOUND: Answer = { status: 404, body: { error: "Not found" } };
+ const UNAUTHORIZED: Answer = { status: 401, body: { error: "Unauthorized" } };
+ const INVALID_JSON: Answer = { status: 400, body: { error: "Invalid JSON" } };
+ const FAILED: Answer = { status: 500, body: { error: "Failed" } };
++const NOTHING: Answer = { status: 422, body: { error: "No name, email or phone" } };
+ 
+ export async function POST(request: Request, context: RouteContext<"/api/hooks/in/[publicId]">) {
+   try {
+     if (Number(request.headers.get("content-length")) > MAX_BODY) return reply(TOO_LARGE);
+     const { publicId } = await context.params;
+     if (!PUBLIC_ID.test(publicId)) return reply(NOT_FOUND);
+-    // a flood to one address is cut off before the body is read or the database is asked (HOOK_LIMIT a minute)
+-    if (!hookAllowed(publicId)) return Response.json({ error: "Too many requests" }, { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "60" } });
++    // an address with HOOK_LIMIT refused posts this minute is closed until the minute ends, before the body is read or the key looked up;
++    // 503 so the sender tries again (fix round 1, I1)
++    if (hookBlocked(publicId)) return Response.json({ error: "Try again later" }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "60" } });
+     const raw = await readCapped(request);
+     if (raw === null) return reply(TOO_LARGE);
+ 
+@@ -58,7 +61,8 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
+       console.error("webhook failed", { code: failureCode(failure), endpointId: endpoint.id });
+     }
+     // the endpoint's last delivery and its answer, whatever it was (the Connections page shows it; GHL row Q2)
+-    const saved = await db.update("webhook_endpoints", { last_delivery_at: new Date().toISOString(), last_status: answer.status }).eq("id", endpoint.id);
++    if (answer.status === 401 || answer.status === 400) hookRefused(publicId);
++    const saved = await db.update("webhook_endpoints", { last_delivery_at: new Date().toISOString(), last_status: answer.stored ?? answer.status }).eq("id", endpoint.id);
+     if (saved.error) console.error("webhook status not saved", { code: `DB_${saved.error.code}`, endpointId: endpoint.id });
+     if (answer.eventId !== undefined) kickEngine(); // a new event only; after the answer, so the lead's first steps run within the minute
+     return reply(answer);
+@@ -145,7 +149,8 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw:
+   }
+   const mapped = mapPayload(mapping, body);
+   // a tool's test lead (Google's "Send test data", Task 47) is saved with the tag test_lead and starts nothing
+-  const test = preset.test_path !== undefined && readPath(body, preset.test_path) === true;
++  const flag = preset.test_path === undefined ? undefined : readPath(body, preset.test_path);
++  const test = flag === true || flag === "true";
+   if (test) mapped.row.tags = [...(mapped.row.tags ?? []), "test_lead"];
+   let defs: FieldDefinition[] = [];
+   if (mapped.row.custom) {
+@@ -156,7 +161,10 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw:
+   // A custom value its field refuses is left out on its own: prepareImportRows would skip the whole row, and a lead is never dropped.
+   const custom = Object.fromEntries(Object.entries(mapped.row.custom ?? {}).filter(([key, value]) => prepareImportRows([{ custom: { [key]: value } }], defs).rows.length > 0));
+   const row = prepareImportRows([{ ...mapped.row, custom }], defs).rows[0];
+-  if (!row) return { status: 200, body: { ok: true } }; // nothing to save, so nothing a contact's workflow could start for
++  // Nothing to save, so nothing a contact's workflow could start for: said with 422 so a tool's test step shows it (fix round 1, I3). A
++  // signed sender retries anything but a 2xx, so it gets 200; the card still shows 422.
++  const person = row && [row.first_name, row.last_name, row.email, row.phone].some((value) => !!value); // a fixed source alone is not a lead
++  if (!row || !person) return endpoint.auth_mode === "standard" ? { status: 200, body: { ok: true }, stored: 422 } : NOTHING;
+ 
+   // 4. the delivery, in one transaction (EN47): a redelivery is found first and writes nothing; otherwise the fill-only import, the lead
+   // mark, the consents (only to the address the lead gave, EN48) and the one event. A lead is created even when a required custom field
+diff --git a/src/components/lead-sources.tsx b/src/components/lead-sources.tsx
+index d9e8bddf..004d7fa5 100644
+--- a/src/components/lead-sources.tsx
++++ b/src/components/lead-sources.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { ChevronDown, CircleAlert, CircleCheck, Clock } from "lucide-react";
+ import { useRouter } from "next/navigation";
+-import { type FormEvent, type ReactNode, useId, useState } from "react";
++import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+ import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+ import { FormError } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+@@ -24,9 +24,28 @@ export type LeadSourceRow = {
+   sample: string; // the preset's sample lead, as JSON
+ };
+ 
+-type Tool = { title: string; into: string; does: string; note: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string };
++// between: what happens to leads sent between making a new key and pasting it in (M6)
++type Tool = { title: string; into: string; does: string; note: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string; between: string };
+ const b = (text: string) => <strong className="font-semibold">{text}</strong>;
+ const code = (text: string) => <code className="rounded bg-muted px-1 font-mono text-[0.8125rem]">{text}</code>;
++// the names a tool sends, as code so they are copied exactly (M4); message only lands in a custom field keyed message (deviation 5)
++const names = (
++  <>
++    {code("first_name")}, {code("last_name")}, {code("email")}, {code("phone")} and {code("source")} (add {code("message")} too if you have a contact
++    field named message)
++  </>
++);
++// a tool's own test sends a real record (M5)
++const realLead = (
++  <>
++    It sends a real lead: it becomes a contact and starts your New lead workflows. To try it without that, add {code("test")} with the value{" "}
++    {code("true")}.
++  </>
++);
++const TOOL_BETWEEN = "Leads sent with the old key in between are refused.";
++// how long an open card keeps checking for the test lead on its own (I4)
++const CHECK_EVERY_MS = 5_000;
++const CHECK_FOR_MS = 10 * 60_000;
+ 
+ const TOOLS: Readonly<Record<string, Tool>> = {
+   zapier: {
+@@ -38,13 +57,14 @@ const TOOLS: Readonly<Record<string, Tool>> = {
+     steps: [
+       <>Add an action step: {b("Webhooks by Zapier")}, event {b("POST")}.</>,
+       <>Paste the address into {b("URL")} and set {b("Payload Type")} to {b("JSON")}.</>,
+-      <>Under {b("Data")}, add first_name, last_name, email, phone, source and message, and map each to your form&apos;s answer.</>,
++      <>Under {b("Data")}, add {names}, and map each to your form&apos;s answer.</>,
+       <>Under {b("Headers")}, add {code("x-trifecta-key")} with your key as its value. Never put the key in the address.</>,
+-      <>Press {b("Test step")}. The status below changes when the lead arrives.</>,
++      <>Press {b("Test step")}. {realLead} The status below changes within a few seconds.</>,
+     ],
+     waiting: "Press “Test step” in Zapier.",
+     keyLabel: "Key",
+     addressLabel: "Address",
++    between: TOOL_BETWEEN,
+   },
+   make: {
+     title: "Make",
+@@ -55,12 +75,13 @@ const TOOLS: Readonly<Record<string, Tool>> = {
+     steps: [
+       <>Add the module {b("HTTP")}, then {b("Make a request")}. Paste the address into {b("URL")} and choose {b("POST")}.</>,
+       <>Under {b("Headers")}, add {code("x-trifecta-key")} with your key as its value.</>,
+-      <>Set {b("Body content type")} to {b("application/json")} and send first_name, last_name, email, phone, source and message.</>,
+-      <>Press {b("Run once")}. The status below changes when the lead arrives.</>,
++      <>Set {b("Body content type")} to {b("application/json")} and send {names}.</>,
++      <>Press {b("Run once")}. {realLead} The status below changes within a few seconds.</>,
+     ],
+     waiting: "Press “Run once” in Make.",
+     keyLabel: "Key",
+     addressLabel: "Address",
++    between: TOOL_BETWEEN,
+   },
+   n8n: {
+     title: "n8n",
+@@ -71,12 +92,13 @@ const TOOLS: Readonly<Record<string, Tool>> = {
+     steps: [
+       <>Add an {b("HTTP Request")} node. Choose {b("POST")} and paste the address into {b("URL")}.</>,
+       <>Turn on {b("Send Headers")}: name {code("x-trifecta-key")}, value your key.</>,
+-      <>Turn on {b("Send Body")} as {b("JSON")} with first_name, last_name, email, phone, source and message.</>,
+-      <>Press {b("Execute step")}. The status below changes when the lead arrives.</>,
++      <>Turn on {b("Send Body")} as {b("JSON")} with {names}.</>,
++      <>Press {b("Execute step")}. {realLead} The status below changes within a few seconds.</>,
+     ],
+     waiting: "Press “Execute step” in n8n.",
+     keyLabel: "Key",
+     addressLabel: "Address",
++    between: TOOL_BETWEEN,
+   },
+   google_ads: {
+     title: "Google Ads lead forms",
+@@ -87,11 +109,12 @@ const TOOLS: Readonly<Record<string, Tool>> = {
+     steps: [
+       <>Open the campaign&apos;s {b("lead form")} and find its {b("webhook integration")}, under lead delivery.</>,
+       <>Paste the {b("Webhook URL")} and the {b("Key")} from here. The key goes in the form&apos;s Key field, never in the address.</>,
+-      <>Press {b("Send test data")}, then save the form. The status below changes when the test arrives.</>,
++      <>Press {b("Send test data")}, then save the form. The status below changes within a few seconds.</>,
+     ],
+     waiting: "Press “Send test data” in Google Ads.",
+     keyLabel: "Key",
+     addressLabel: "Webhook URL",
++    between: "Leads sent with the old key in between are refused, and Google does not send them again.",
+   },
+ };
+ 
+@@ -164,7 +187,7 @@ function Source({ source: s, tool, admin, clientId, say }: { source: LeadSourceR
+           <div className="flex min-w-0 flex-col gap-3.5 rounded-lg border bg-surface-2 p-4">
+             {e ? (
+               <>
+-                {e.address ? (
++                {shown ? null : e.address ? (
+                   <CopyField id={`${id}-address`} label={tool.addressLabel} labelSuffix={`for ${tool.title}`} value={e.address} say={say} />
+                 ) : (
+                   <p className="text-sm">The address is not available: this app&apos;s web address is not set up yet.</p>
+@@ -188,21 +211,50 @@ function Source({ source: s, tool, admin, clientId, say }: { source: LeadSourceR
+             <Sample json={s.sample} say={say} />
+           </div>
+         </div>
+-        {e && s.status && <Status status={s.status} waiting={tool.waiting} />}
++        {e && s.status && <Status status={s.status} waiting={tool.waiting} watching={open && e.enabled} />}
+       </div>
+     </li>
+   );
+ }
+ 
+-function Status({ status, waiting }: { status: NonNullable<LeadSourceRow["status"]>; waiting: string }) {
++// The last post, in words. While the card is open and no lead has come through, it checks again every 5 s for up to 10 minutes (the page's
++// data is fetched again; a key on screen stays), and "Check again" starts another 10 minutes (I4). A live region, so the change is heard.
++function Status({ status, waiting, watching }: { status: NonNullable<LeadSourceRow["status"]>; waiting: string; watching: boolean }) {
++  const router = useRouter();
++  const [round, setRound] = useState(0); // "Check again" starts a new round of checks
++  const checking = watching && status.tone !== "ok";
++  useEffect(() => {
++    if (!checking) return;
++    const start = Date.now();
++    const timer = setInterval(() => {
++      if (Date.now() - start > CHECK_FOR_MS) clearInterval(timer);
++      else router.refresh();
++    }, CHECK_EVERY_MS);
++    return () => clearInterval(timer);
++  }, [checking, round, router]);
+   const Icon = STATUS_ICON[status.tone];
+   return (
+-    <p className={`flex items-start gap-2 rounded-md px-3 py-2.5 text-sm ${STATUS_STYLE[status.tone]}`}>
+-      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+-      <span className="text-foreground">
+-        <strong className="font-semibold">{status.title}</strong> {status.text ?? waiting}
+-      </span>
+-    </p>
++    <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md px-3 py-2.5 text-sm ${STATUS_STYLE[status.tone]}`}>
++      <p role="status" className="flex min-w-0 flex-1 items-start gap-2">
++        <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
++        <span className="text-foreground">
++          <strong className="font-semibold">{status.title}</strong> {status.text ?? waiting}
++        </span>
++      </p>
++      {status.tone !== "ok" && (
++        <Button
++          type="button"
++          variant="outline"
++          size="sm"
++          onClick={() => {
++            setRound(round + 1);
++            router.refresh();
++          }}
++        >
++          Check again
++        </Button>
++      )}
++    </div>
+   );
+ }
+ 
+@@ -266,7 +318,7 @@ function NewKey({ endpointId, tool, onMade }: { endpointId: number; tool: Tool;
+   }
+   return (
+     <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
+-      <p className="text-sm">The old {tool.keyLabel.toLowerCase()} stops working at once: paste the new one into {tool.title} straight after.</p>
++      <p className="text-sm">The old {tool.keyLabel.toLowerCase()} stops working at once: paste the new one into {tool.title} straight after. {tool.between}</p>
+       <div>
+         <Button type="submit" variant="outline" disabled={busy}>Make a new {tool.keyLabel.toLowerCase()}</Button>
+       </div>
+diff --git a/src/components/webhook-endpoints.tsx b/src/components/webhook-endpoints.tsx
+index 44a3b6f7..041b771a 100644
+--- a/src/components/webhook-endpoints.tsx
++++ b/src/components/webhook-endpoints.tsx
+@@ -351,7 +351,12 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say })
+     event.preventDefault();
+     const data = new FormData(event.currentTarget);
+     const text = (name: string) => String(data.get(`${p}${name}`) ?? "").trim();
+-    const paths = Object.fromEntries((["first_name", "last_name", "full_name", "email", "phone"] as const).flatMap((key) => (text(key) ? [[key, text(key)]] : [])));
++    // several paths, separated by commas, are tried in order (Google's EMAIL, then WORK_EMAIL)
++    const pathsOf = (key: string) => {
++      const list = text(key).split(",").map((part) => part.trim()).filter(Boolean);
++      return list.length > 1 ? list : list[0];
++    };
++    const paths = Object.fromEntries((["first_name", "last_name", "full_name", "email", "phone"] as const).flatMap((key) => (pathsOf(key) ? [[key, pathsOf(key)]] : [])));
+     const source = text("source") ? text("source") : typeof fields.source === "object" ? fields.source : undefined;
+     const sms = text("consent_sms");
+     const email = text("consent_email");
+@@ -383,7 +388,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say })
+   const groupError = fieldErrors["mapping.fields"] ?? null;
+   const pathField = (key: string) => ({ ...field(key, `mapping.fields.${key}`), errorId: groupError ? `${p}paths-error` : undefined });
+   const path = (key: "first_name" | "last_name" | "full_name" | "email" | "phone", label: string) => (
+-    <TextField label={label} autoComplete="off" {...pathField(key)} defaultValue={fields[key] ?? ""} />
++    <TextField label={label} autoComplete="off" {...pathField(key)} defaultValue={[fields[key] ?? []].flat().join(", ")} />
+   );
+   return (
+     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+@@ -395,7 +400,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say })
+       <fieldset aria-describedby={groupError ? `${p}paths-error` : undefined} className="flex min-w-0 flex-col gap-3">
+         <legend className="text-sm font-medium">Where each value is</legend>
+         <FormError id={`${p}paths-error`} message={groupError} />
+-        <p className="text-sm text-muted-foreground">The name of the value in what the sender posts, like email or contact.email. Leave one empty to skip it.</p>
++        <p className="text-sm text-muted-foreground">The name of the value in what the sender posts, like email or contact.email. Several, separated by commas, are tried in order. Leave one empty to skip it.</p>
+         <div className="grid gap-3 sm:grid-cols-2">
+           {path("first_name", "First name")}
+           {path("last_name", "Last name")}
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index e6afd207..548d4a96 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -604,7 +604,7 @@ const REFUSED: Readonly<Record<number, string>> = {
+   401: "the key did not match. Copy the key again, or make a new one.",
+   404: "this address is switched off or gone.",
+   413: "it was larger than 256 KB.",
+-  429: "more than 120 posts came in one minute. Send fewer at a time.",
++  422: "no name, email or phone came through. Check the names under Data: first_name, last_name, email, phone.",
+ };
+ 
+ /** A lead source's last post for its Connections card: none yet, received, or refused with the fix. Words only, never a status code. */
+diff --git a/src/lib/automation/webhooks.ts b/src/lib/automation/webhooks.ts
+index c1a320e9..bc8b4fdf 100644
+--- a/src/lib/automation/webhooks.ts
++++ b/src/lib/automation/webhooks.ts
+@@ -80,6 +80,8 @@ export function readPath(body: unknown, path: string): unknown {
+ // ---------------------------------------------------------------- mapping
+ 
+ const path = z.string("Enter a path").min(1, "Enter a path").max(200, "Use 200 characters or fewer");
++// a person's value may be read from one of several paths, the first with a value winning (Google's EMAIL, else WORK_EMAIL; fix round 1, I2)
++const personPath = z.union([path, z.array(path).min(1, "Enter a path").max(5, "Use 5 paths or fewer")]);
+ const purpose = z.enum(["marketing", "transactional"], "Choose marketing or transactional");
+ 
+ // Every string in `fields` is a path into the payload; `source` may instead be a fixed text ({ const }). `tags` are paths too: each
+@@ -88,12 +90,12 @@ export const mappingSchema = z.strictObject({
+   // a lead is a person: at least a name, an email or a phone is mapped
+   fields: z
+     .strictObject({
+-      first_name: path.optional(),
+-      last_name: path.optional(),
++      first_name: personPath.optional(),
++      last_name: personPath.optional(),
+       // one value with the whole name (Google Ads' FULL_NAME, a form's "name"): split at the first space when no first or last name came
+-      full_name: path.optional(),
+-      email: path.optional(),
+-      phone: path.optional(),
++      full_name: personPath.optional(),
++      email: personPath.optional(),
++      phone: personPath.optional(),
+       source: z.union([path, z.strictObject({ const: z.string().min(1).max(100) })]).optional(),
+       tags: z.array(path).max(20).optional(),
+       custom: z.record(z.string().min(1).max(60), path).optional(),
+@@ -134,10 +136,17 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
+     if (stripped.removed > 0) warnings.add(SENSITIVE_REMOVED);
+     return stripped.text;
+   };
+-  const text = (at: string | undefined) => {
+-    const value = at === undefined ? undefined : scalar(readPath(body, at));
++  const one = (at: string) => {
++    const value = scalar(readPath(body, at));
+     return value === undefined ? undefined : clean(value);
+   };
++  // one path, or the first of several whose value is not blank
++  const text = (at: string | readonly string[] | undefined) => {
++    if (at === undefined) return undefined;
++    if (typeof at === "string") return one(at);
++    const values = at.map(one);
++    return values.find((value) => !!value?.trim()) ?? values.find((value) => value !== undefined);
++  };
+   const { fields } = mapping;
+   const row: ImportRow = {};
+ 
+@@ -207,8 +216,8 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
+ 
+ // ---------------------------------------------------------------- presets
+ 
+-// header_name / payload_key_path: where the key comes, set on the endpoint when it is made; test_path: a payload value that is true for a
+-// tool's test lead (saved with the tag test_lead, starting nothing); sample: the lead the Connections page shows, the same as the one in
++// header_name / payload_key_path: where the key comes, set on the endpoint when it is made; test_path: a payload value that is true (or the
++// text "true", as Zapier's Data fields send it) for a tool's test lead (saved with the tag test_lead, starting nothing); sample: the lead the Connections page shows, the same as the one in
+ // docs/connectors/recipes.md (tests/unit/connectors/recipes.test.ts).
+ export type Preset = {
+   label: string;
+@@ -223,13 +232,14 @@ export type Preset = {
+ 
+ // Zapier, Make and n8n (Task 45): their webhooks can set a header but not sign (Zapier) or not easily sign the Standard Webhooks way (Make,
+ // n8n), so the key comes in x-trifecta-key, never in the address (spec §6). `message` is kept in a custom field with that key, if the client
+-// has one.
++// has one. A tool's test step sends a real record; `test` set to true marks it as a test lead (M5).
+ const HEADER_KEY = "x-trifecta-key";
+ const toolPreset = (label: string, sample: Record<string, unknown>): Preset => ({
+   label,
+   auth_mode: "header_key",
+   header_name: HEADER_KEY,
+   id_path: "id",
++  test_path: "test",
+   mapping: { fields: { first_name: "first_name", last_name: "last_name", email: "email", phone: "phone", source: "source", custom: { message: "message" } } },
+   sample,
+ });
+@@ -276,8 +286,13 @@ export const PRESETS: Record<string, Preset> = {
+         first_name: "user_column_data[column_id=FIRST_NAME].string_value",
+         last_name: "user_column_data[column_id=LAST_NAME].string_value",
+         full_name: "user_column_data[column_id=FULL_NAME].string_value",
+-        email: "user_column_data[column_id=EMAIL].string_value",
+-        phone: "user_column_data[column_id=PHONE_NUMBER].string_value",
++        // a business form asks for a work email and a work phone (fix round 1, I2)
++        email: ["user_column_data[column_id=EMAIL].string_value", "user_column_data[column_id=WORK_EMAIL].string_value"],
++        phone: [
++          "user_column_data[column_id=PHONE_NUMBER].string_value",
++          "user_column_data[column_id=PHONE_NUMBER_VERIFIED].string_value",
++          "user_column_data[column_id=WORK_PHONE].string_value",
++        ],
+         source: { const: "Google Ads" },
+       },
+     },
+@@ -300,21 +315,22 @@ export const PRESETS: Record<string, Preset> = {
+ 
+ // ---------------------------------------------------------------- rate limit
+ 
+-// Posts a minute one inbound address takes; past it the route answers 429 before any database work.
++// Refused posts (a wrong key, or not JSON) a minute one inbound address takes; past it the route answers 503 with Retry-After before the
++// body is read or the key is looked up (fix round 1, I1). Only refusals count, so a sender with the key is never throttled, and 503 is an
++// answer every sender retries (Google retries a 5xx, never a 4xx).
+ export const HOOK_LIMIT = 120;
+-const hits = new Map<string, { start: number; count: number }>();
+-/**
+- * Whether one more post to this address fits in its minute. ponytail: in memory, per server instance, so each instance counts on its own;
+- * Vercel Firewall rate limits on /api/hooks/* at go-live (spec "Abuse") are the shared guard. The map is emptied past 10,000 addresses so
+- * random ids cannot grow it without end.
+- */
+-export function hookAllowed(address: string, now = Date.now()): boolean {
+-  const hit = hits.get(address);
+-  if (!hit || now - hit.start >= 60_000) {
+-    if (hits.size >= 10_000) hits.clear();
+-    hits.set(address, { start: now, count: 1 });
+-    return true;
+-  }
+-  hit.count += 1;
+-  return hit.count <= HOOK_LIMIT;
++// Only an endpoint that exists is counted, so the map holds at most one entry per endpoint.
++const refusals = new Map<string, { start: number; count: number }>();
++const live = (address: string, now: number) => {
++  const hit = refusals.get(address);
++  return hit && now - hit.start < 60_000 ? hit : undefined;
++};
++/** Whether the address had HOOK_LIMIT refused posts this minute. ponytail: in memory, per server instance; Vercel Firewall rate limits on
++ *  /api/hooks/* at go-live (spec "Abuse") are the shared guard. */
++export const hookBlocked = (address: string, now = Date.now()): boolean => (live(address, now)?.count ?? 0) >= HOOK_LIMIT;
++/** Counts one refused post to an endpoint's address. */
++export function hookRefused(address: string, now = Date.now()): void {
++  const hit = live(address, now);
++  if (hit) hit.count += 1;
++  else refusals.set(address, { start: now, count: 1 });
+ }
+diff --git a/src/lib/connectors/webhooks/spec.ts b/src/lib/connectors/webhooks/spec.ts
+index 7710a32d..84d99170 100644
+--- a/src/lib/connectors/webhooks/spec.ts
++++ b/src/lib/connectors/webhooks/spec.ts
+@@ -1,7 +1,7 @@
+ // The webhook connector's triggers (Task 11) and its "Send a webhook" step (Task 12, below the triggers).
+-// An endpoint that is a lead source emits lead.received with match { source: "webhook",
+-// endpoint_id }; any other endpoint emits webhook.received. Every later lead connector (Google Ads, Meta, CallRail forms, Zapier) emits
+-// lead.received with its own source, so one speed-to-lead workflow serves them all. Params are matched exactly in SQL (params <@ match).
++// An endpoint that is a lead source emits lead.received with match { source, endpoint_id }: source is the endpoint's preset (zapier,
++// make, n8n, google_ads; Tasks 45, 47), or "webhook" for any other; an endpoint that is not a lead source emits webhook.received. Every
++// later lead connector (Meta, CallRail forms) emits lead.received with its own source, so one speed-to-lead workflow serves them all. Params are matched exactly in SQL (params <@ match).
+ import { z } from "zod";
+ import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
+ 
+diff --git a/tests/e2e/connections.spec.ts b/tests/e2e/connections.spec.ts
+index c7a7ff01..19473e29 100644
+--- a/tests/e2e/connections.spec.ts
++++ b/tests/e2e/connections.spec.ts
+@@ -111,16 +111,25 @@ test.describe.serial("connections", () => {
+     await expect(page.getByRole("status").filter({ hasText: "Copied the key." })).toBeVisible();
+     await expect(zapier).toContainText("Waiting for a test lead");
+     await expect(zapier.getByLabel(/^Header name/)).toHaveValue("x-trifecta-key");
++    // fix round 1: the address shows once while the new key is shown (M2); the names to send are code, copied exactly (M4)
++    await expect(zapier.getByRole("textbox", { name: /^Address/ })).toHaveCount(1);
++    await expect(zapier.locator("ol code", { hasText: /^first_name$/ })).toBeVisible();
++    await expect(zapier).toContainText("It sends a real lead");
+ 
+-    // what Zapier's POST sends: the sample, with the key in x-trifecta-key; a wrong key is refused and nothing is saved
++    // what Zapier's POST sends: the sample, with the key in x-trifecta-key; a wrong key is refused and nothing is saved. The open card
++    // follows each post on its own, with no reload, and the key stays on screen meanwhile (fix round 1, I4)
+     const sample = JSON.parse(await zapier.locator("pre").textContent() ?? "{}") as Record<string, unknown>;
+     expect((await request.post(address, { data: { ...sample, id: "wrong" }, headers: { "x-trifecta-key": "nope" } })).status()).toBe(401);
++    await expect(zapier).toContainText("Last post refused", { timeout: 15_000 });
++    await expect(zapier).toContainText("the key did not match");
+     expect((await request.post(address, { data: { ...sample, email: `maria.${stamp}@example.com` }, headers: { "x-trifecta-key": key } })).status()).toBe(200);
++    await expect(zapier).toContainText(/Lead received \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M\. It was saved\./, { timeout: 15_000 });
++    await expect(zapier).toContainText("Receiving leads");
++    await expect(shown.getByLabel("Key", { exact: true })).toHaveValue(key);
+     await page.reload();
+     await hydrated(page);
+     await expect(zapier).toContainText("Receiving leads");
+     await zapier.getByRole("button", { name: "Show setup" }).click();
+-    await expect(zapier).toContainText(/Lead received \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M\. It was saved\./);
+     await expect(page.getByLabel("Key", { exact: true })).toHaveCount(0); // shown once only
+     await axe(page);
+     await open(page, `/clients/${clientId}/contacts`);
+@@ -144,9 +153,8 @@ test.describe.serial("connections", () => {
+     const test = { ...sample, lead_id: `TeSter-${stamp}`, is_test: true, google_key: key, user_column_data: [{ column_id: "FULL_NAME", string_value: "Test Lead" }, { column_id: "EMAIL", string_value: `test.${stamp}@example.com` }] };
+     expect((await request.post(address, { data: { ...test, google_key: "wrong" } })).status()).toBe(401);
+     expect((await request.post(address, { data: test })).status()).toBe(200);
+-    await page.reload();
+-    await hydrated(page);
+-    await expect(google).toContainText("Receiving leads");
++    await expect(google).toContainText("Receiving leads", { timeout: 15_000 }); // no reload (fix round 1, I4)
++    await expect(google).toContainText("Lead received");
+     await open(page, `/clients/${clientId}/contacts`);
+     await expect(page.getByRole("link", { name: "Test Lead", exact: true })).toBeVisible(); // its test_lead tag: hooks-google-ads.test.ts
+   });
+diff --git a/tests/integration/hooks-google-ads.test.ts b/tests/integration/hooks-google-ads.test.ts
+index 57c9751c..469b6c0a 100644
+--- a/tests/integration/hooks-google-ads.test.ts
++++ b/tests/integration/hooks-google-ads.test.ts
+@@ -126,6 +126,27 @@ test("test data is accepted and tagged test_lead", async () => {
+   expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(200);
+ });
+ 
++// fix round 1, I2: a business lead form asks for a work email and a work phone
++test("a lead with only a work email and a work phone is saved with both", async () => {
++  const h = await googleHook();
++  const columns = [
++    { column_id: "FULL_NAME", string_value: "Ann Lee" },
++    { column_id: "WORK_EMAIL", string_value: "ann.lee@example.com" },
++    { column_id: "WORK_PHONE", string_value: "+13125550111" },
++    { column_id: "COMPANY_NAME", string_value: "Acme" },
++  ];
++  expect(await post(h.publicId, lead(h.secret, { lead_id: "LeAd-work", user_column_data: columns }))).toEqual({ status: 200, json: { ok: true } });
++  expect(await contactsOf(h.clientId)).toMatchObject([{ first_name: "Ann", last_name: "Lee", email: "ann.lee@example.com", phone: "+13125550111", source: "Google Ads" }]);
++  expect(eventsOf(h.clientId)).toBe(1);
++});
++
++test("a lead with no name, email or phone answers 422, so the card does not say it was saved", async () => {
++  const h = await googleHook();
++  const columns = [{ column_id: "COMPANY_NAME", string_value: "Acme" }];
++  expect(await post(h.publicId, lead(h.secret, { lead_id: "LeAd-empty", user_column_data: columns }))).toEqual({ status: 422, json: { error: "No name, email or phone" } });
++  expect(await contactsOf(h.clientId)).toEqual([]);
++});
++
+ test("an unknown extra field is ignored", async () => {
+   const h = await googleHook();
+   const columns = [...(PRESETS.google_ads!.sample!.user_column_data as unknown[]), { column_id: "SOMETHING_NEW", string_value: "123-45-6789" }];
+diff --git a/tests/integration/hooks-recipes.test.ts b/tests/integration/hooks-recipes.test.ts
+index be1c7a74..561ece5e 100644
+--- a/tests/integration/hooks-recipes.test.ts
++++ b/tests/integration/hooks-recipes.test.ts
+@@ -100,11 +100,48 @@ test("a wrong or missing header key is refused", async () => {
+   expect(kickEngine).not.toHaveBeenCalled();
+ });
+ 
+-test("more than the minute's limit to one address is answered 429 before anything is read", async () => {
+-  const h = await toolHook("n8n");
++// fix round 1, I1: only refused posts count, so a sender with the key is never throttled, and the answer over the limit is one every sender
++// retries (Google retries a 5xx, never a 4xx)
++test("a sender with the right key is never throttled: 121 good posts in a minute are all saved", async () => {
++  const h = await toolHook("make");
+   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-01T00:00:00Z")); // a minute of its own
++  const statuses = new Set<number>();
++  for (let i = 0; i < 121; i++) statuses.add((await post(h.publicId, { id: `m-${i}`, email: `batch.${i}@example.com` }, { "x-trifecta-key": h.secret })).status);
++  expect([...statuses]).toEqual([200]);
++  expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toHaveLength(121);
++});
++
++test("past 120 refused posts in a minute an address answers 503 with Retry-After, even to the right key, before anything is read", async () => {
++  const h = await toolHook("n8n");
++  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2031-01-01T00:00:00Z"));
+   const statuses: number[] = [];
+   for (let i = 0; i < 121; i++) statuses.push((await post(h.publicId, { id: `n-${i}` }, { "x-trifecta-key": "wrong" })).status);
+   expect(statuses.slice(0, 120).every((s) => s === 401)).toBe(true);
+-  expect(statuses[120]).toBe(429);
++  expect(statuses[120]).toBe(503);
++  const request = new Request(`http://localhost/api/hooks/in/${h.publicId}`, { method: "POST", headers: { "content-type": "application/json", "x-trifecta-key": h.secret }, body: JSON.stringify(PRESETS.n8n!.sample) });
++  const blocked = await POST(request as never, { params: Promise.resolve({ publicId: h.publicId }) });
++  expect([blocked.status, blocked.headers.get("retry-after")]).toEqual([503, "60"]);
++  expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toEqual([]);
++});
++
++// fix round 1, I3: a post whose names match nothing is refused in words, so the tool's test step shows it and the card never says "saved"
++test("a post with no name, email or phone answers 422 and the card says what to check", async () => {
++  const h = await toolHook("zapier");
++  expect(await post(h.publicId, { id: "z-1", Name: "Maria", "Email Address": "maria@example.com" }, { "x-trifecta-key": h.secret })).toEqual({
++    status: 422,
++    json: { error: "No name, email or phone" },
++  });
++  expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toEqual([]);
++  expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(422);
++  expect(kickEngine).not.toHaveBeenCalled();
++});
++
++test("a tool's own test record with test true is saved, tagged test_lead and starts nothing (M5)", async () => {
++  const h = await toolHook("zapier");
++  const { workflowId } = await publishWorkflow(fx, { id: h.clientId }, speedToLead());
++  expect((await post(h.publicId, { ...PRESETS.zapier!.sample, test: "true" }, { "x-trifecta-key": h.secret })).status).toBe(200);
++  expect(ok(await admin.from("contacts").select("tags").eq("client_id", h.clientId), "read contacts")).toEqual([{ tags: ["test_lead"] }]);
++  expect(fx.automationEvents({ id: h.clientId } as TestClient)).toBe(0);
++  await tick();
++  expect(ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId), "read runs")).toEqual([]);
+ });
+diff --git a/tests/integration/hooks.test.ts b/tests/integration/hooks.test.ts
+index 9f30d772..233b95ea 100644
+--- a/tests/integration/hooks.test.ts
++++ b/tests/integration/hooks.test.ts
+@@ -224,6 +224,8 @@ test("a delivery with nothing to save answers 200, adds no event and does not ki
+   const body = JSON.stringify({ utm_campaign: "spring" });
+   expect(await deliver(h.publicId, body, signed(h.secret, "msg_nothing", body))).toEqual({ status: 200, json: { ok: true } });
+   expect(await contactsOf(h.clientId)).toEqual([]);
++  // a signed sender retries anything but a 2xx, so it gets 200; the card still shows that nothing came through (fix round 1, I3)
++  expect((await endpointRow(h.id)).last_status).toBe(422);
+   expect(eventsOf(h.clientId)).toBe(0);
+   expect(kickEngine).not.toHaveBeenCalled();
+ });
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index d14d06c6..14a62d50 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -377,7 +377,8 @@ test("a lead source's status names the last post's outcome and the fix, never a
+   expect(leadSourceStatus(null, null, zone)).toEqual({ tone: "wait", chip: "Waiting for a test lead", title: "Waiting for a test lead.", text: null });
+   expect(leadSourceStatus(at, 200, zone)).toEqual({ tone: "ok", chip: "Receiving leads", title: "Lead received", text: "Oct 9, 9:02 AM. It was saved." });
+   expect(leadSourceStatus(at, 401, zone)).toMatchObject({ tone: "bad", chip: "Last post refused", text: "Oct 9, 9:02 AM: the key did not match. Copy the key again, or make a new one." });
+-  for (const status of [400, 413, 429, 500, 404, 0]) {
++  expect(leadSourceStatus(at, 422, zone).text).toBe("Oct 9, 9:02 AM: no name, email or phone came through. Check the names under Data: first_name, last_name, email, phone.");
++  for (const status of [400, 413, 422, 500, 404, 0]) {
+     const words = leadSourceStatus(at, status, zone);
+     expect(words.tone, String(status)).toBe("bad");
+     if (status > 0) expect(words.text, String(status)).not.toContain(String(status));
+diff --git a/tests/unit/automation/webhooks.test.ts b/tests/unit/automation/webhooks.test.ts
+index 10ce5af5..e3ac3b6a 100644
+--- a/tests/unit/automation/webhooks.test.ts
++++ b/tests/unit/automation/webhooks.test.ts
+@@ -1,6 +1,6 @@
+ import { createHmac } from "node:crypto";
+ import { describe, expect, test } from "vitest";
+-import { HOOK_LIMIT, hookAllowed, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
++import { HOOK_LIMIT, hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
+ import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
+ 
+ // Webhooks in (Task 11): Standard Webhooks signatures, the key modes, paths into a payload, and the mapping to an import row.
+@@ -243,14 +243,31 @@ describe("first-touch source and full names (Tasks 45, 47)", () => {
+     expect(mapPayload(mapping, { name: "Ana Lima", first_name: "Ann" }).row).toEqual({ first_name: "Ann" });
+     expect(mappingSchema.safeParse({ fields: { full_name: "name" } }).success).toBe(true); // a full name alone is a person
+   });
++
++  test("a person's value may name several paths: the first one with a value wins (fix round 1, I2)", () => {
++    const listed: Mapping = { fields: { email: ["email", "work_email"], phone: ["phone", "verified", "work_phone"] } };
++    expect(mappingSchema.safeParse(listed).success).toBe(true);
++    expect(mapPayload(listed, { email: "", work_email: "ann@acme.co", verified: "2125550123", work_phone: "2125550999" }).row).toEqual({
++      email: "ann@acme.co",
++      phone: "+12125550123",
++    });
++    expect(mapPayload(listed, { email: "a@b.co", work_email: "w@b.co" }).row).toEqual({ email: "a@b.co" });
++    expect(mappingSchema.safeParse({ fields: { email: [] } }).success, "an empty list is no path").toBe(false);
++    expect(mappingSchema.safeParse({ fields: { email: ["a", "b", "c", "d", "e", "f"] } }).success, "at most 5").toBe(false);
++  });
+ });
+ 
+-describe("hookAllowed", () => {
+-  test(`takes ${HOOK_LIMIT} posts a minute to one address, then refuses until the minute is over`, () => {
++describe("hookBlocked and hookRefused (fix round 1, I1)", () => {
++  test(`an address is blocked only after ${HOOK_LIMIT} refused posts in a minute, until the minute is over`, () => {
+     const t = 1_000_000;
+-    for (let i = 0; i < HOOK_LIMIT; i++) expect(hookAllowed("addr-a", t + i)).toBe(true);
+-    expect(hookAllowed("addr-a", t + 59_999)).toBe(false);
+-    expect(hookAllowed("addr-b", t + 59_999), "another address has its own count").toBe(true);
+-    expect(hookAllowed("addr-a", t + 60_000)).toBe(true);
++    expect(hookBlocked("addr-a", t)).toBe(false);
++    for (let i = 0; i < HOOK_LIMIT - 1; i++) hookRefused("addr-a", t + i);
++    expect(hookBlocked("addr-a", t + 200), "one short of the limit").toBe(false);
++    hookRefused("addr-a", t + 300);
++    expect(hookBlocked("addr-a", t + 59_999)).toBe(true);
++    expect(hookBlocked("addr-b", t + 59_999), "another address has its own count").toBe(false);
++    expect(hookBlocked("addr-a", t + 60_000), "a new minute starts clean").toBe(false);
++    hookRefused("addr-a", t + 60_000);
++    expect(hookBlocked("addr-a", t + 60_001)).toBe(false);
+   });
+ });
+diff --git a/tests/unit/connectors/recipes.test.ts b/tests/unit/connectors/recipes.test.ts
+index ae880529..2f0fad75 100644
+--- a/tests/unit/connectors/recipes.test.ts
++++ b/tests/unit/connectors/recipes.test.ts
+@@ -65,6 +65,18 @@ test("the Google Ads preset maps the sample lead in recipes.md, keyed in the pay
+     { column_id: "POSTAL_CODE", string_value: "60601" },
+   ];
+   expect(mapPayload(preset.mapping, { ...sample, user_column_data: columns }).row).toEqual({ first_name: "Ana", last_name: "Lima", source: "Google Ads" });
++  // a business form (fix round 1, I2): the work email, then the verified phone or the work phone
++  const work = [
++    { column_id: "FULL_NAME", string_value: "Ann Lee" },
++    { column_id: "WORK_EMAIL", string_value: "ann@acme.example.com" },
++    { column_id: "WORK_PHONE", string_value: "+13125550111" },
++  ];
++  expect(mapPayload(preset.mapping, { ...sample, user_column_data: work }).row).toEqual({
++    first_name: "Ann", last_name: "Lee", email: "ann@acme.example.com", phone: "+13125550111", source: "Google Ads",
++  });
++  const verified = [...work, { column_id: "PHONE_NUMBER_VERIFIED", string_value: "+13125550122" }];
++  expect(mapPayload(preset.mapping, { ...sample, user_column_data: verified }).row.phone).toBe("+13125550122");
++  for (const id of ["WORK_EMAIL", "WORK_PHONE", "PHONE_NUMBER_VERIFIED"]) expect(sections.get("Google Ads lead forms"), id).toContain(id);
+ });
+ 
+ test("the doc never puts a key in an address", () => {

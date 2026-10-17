@@ -1,0 +1,964 @@
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+index d94f1d76..3aedc5b6 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+@@ -8,20 +8,22 @@ import { AppLink } from "@/components/app-link";
+ import { CopyLink } from "@/components/partners/copy-link";
+ import { LineWord } from "@/components/partners/line-word";
+ import { formatMoney } from "@/lib/money";
+-import { lineName, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
++import { firstPerson, lineName, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
++import { staffConsentWords, staffReferralStage } from "@/lib/partners/referral-form";
+ import { localDate } from "@/lib/time";
+ import { appUrl } from "@/lib/app-url";
+ import { partnerPath } from "@/lib/partners/auth";
+ import { PageHeader } from "@/components/page-header";
+ import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+ import { formatDateTime } from "@/lib/format";
+-import { canSendAgain, DOCUMENT_KINDS, DOCUMENT_WORDS, neededTemplate } from "@/lib/partners/documents";
++import { canSendAgain, DOCUMENT_KINDS, DOCUMENT_WORDS, neededTemplate, openOnOtherTemplate } from "@/lib/partners/documents";
+ import { VALUE_LABELS } from "@/lib/vault/files";
+ import { kindWord } from "@/lib/partners/auth";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ export const metadata = { title: "Partner" };
+ 
++const renderedAt = () => Date.now(); // read when the page is rendered, on every request
+ const added = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
+ 
+ // One partner of a funding client's program (Task 94a; spec §5, mockup mock-partner-detail): the person who signs in, the partner's
+@@ -36,7 +38,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+     getClientPowers(client.id),
+     supabase
+       .from("partners")
+-      .select("id, code, name, kind, status, created_at, ref_code, earns_commission, contact_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
++      .select("id, code, name, kind, status, created_at, ref_code, earns_commission, contact_id, tin_value_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
+       .eq("client_id", client.id)
+       .eq("id", id)
+       .maybeSingle(),
+@@ -44,7 +46,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+     // the partner's referrals, newest first (Task 94b): staff see the deal's real stage; the partner sees only a word
+     supabase
+       .from("referrals")
+-      .select("id, created_at, first_name, last_name, business_name, source, outcome, owner_consent_at, confirm_sent_at, funded_at, contact_id, opportunity_id, opportunities(name, pipeline_stages(name))")
++      .select("id, created_at, first_name, last_name, business_name, purpose, source, outcome, consent_version, owner_consent_at, confirm_sent_at, funded_at, contact_id, opportunity_id, opportunities(name, pipeline_stages(name))")
+       .eq("client_id", client.id)
+       .eq("partner_id", id)
+       .order("created_at", { ascending: false })
+@@ -61,19 +63,22 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+   const requestIds = [partner.agreement_request_id, earns ? partner.w9_request_id : null].filter((r): r is number => r !== null);
+   const [requestRows, tinRows, contactRow, commission] = await Promise.all([
+     requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, template_id, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
+-    partner.contact_id && earns
+-      ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
++    // Task 92-7 (92-6 carry): the taxpayer ID the partner gave (partners.tin_value_id), not any number in the contact's file
++    partner.contact_id && partner.tin_value_id && earns
++      ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("id", partner.tin_value_id).eq("contact_id", partner.contact_id).is("disposed_at", null).limit(1)
+       : null,
+-    // the stored signer's email: after a change of person the taxpayer ID on file is the former person's (Task 94d, 94c carry)
+-    partner.contact_id && earns ? supabase.from("contacts").select("email").eq("client_id", client.id).eq("id", partner.contact_id).maybeSingle() : null,
++    // the stored contact's email: after a change of person the taxpayer ID on file is the former person's (Task 94d, 94c carry), and an open
++    // request to it waits while that email is the sign-in email (Task 92-7, C50)
++    partner.contact_id ? supabase.from("contacts").select("email").eq("client_id", client.id).eq("id", partner.contact_id).maybeSingle() : null,
+     powers.money ? loadCommission(supabase, client.id, partner.id, localDate(new Date(), client.timezone).slice(0, 4)) : null,
+   ]);
+   const requests = requestRows ? rows(requestRows, "load the partner's documents") : [];
+   const tin = tinRows ? (rows(tinRows, "load the taxpayer ID")[0] ?? null) : null;
+-  const person = partner.partner_users[0] ?? null;
++  const person = firstPerson(partner.partner_users); // the lowest id, as the database reads it (C53)
+   const paused = partner.status === "paused";
+   const contact = contactRow ? row(contactRow, "load the partner's contact") : null;
+   const formerPerson = !!tin && !!person && (contact?.email ?? "").toLowerCase() !== person.email;
++  const now = renderedAt(); // a referral of the last minutes is still being emailed (C41)
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+@@ -146,7 +151,12 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+                 const template = neededTemplate(kind, earns, programRow ?? null);
+                 // fix round 2 (R2): also after a change of person, or when the signed one is not the version now needed (No to Yes)
+                 const sendable = canSendAgain(
+-                  request && { status: request.status, template_id: request.template_id, signerEmail: request.signing_signers.find((s) => s.position === 1)?.email ?? null },
++                  request && {
++                    status: request.status,
++                    template_id: request.template_id,
++                    signerEmail: request.signing_signers.find((s) => s.position === 1)?.email ?? null,
++                    contactEmail: contact?.email ?? null,
++                  },
+                   template,
+                   person?.email ?? null,
+                 );
+@@ -155,6 +165,9 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+                     <div className="flex min-w-0 flex-col gap-0.5">
+                       <span className="font-medium">{DOCUMENT_WORDS[kind]}</span>
+                       <span className="meta tabular-nums">{documentLine(request, client.timezone, !!template)}</span>
++                      {powers.admin && openOnOtherTemplate(request, template) && (
++                        <span className="meta">{`This one went from another template than the one ${partner.name} needs now. Void it on its page, then send the new one.`}</span>
++                      )}
+                     </div>
+                     <div className="flex flex-wrap items-center gap-3">
+                       {request && (
+@@ -234,10 +247,11 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+                         <span className="font-medium">{r.business_name}</span>
+                       )}
+                       <span className="meta">{`${r.first_name} ${r.last_name} · ${r.source === "link" ? "Sent their own details" : "Referred by the partner"} · ${added(r.created_at, client.timezone)}`}</span>
++                      <span className="meta">{`For: ${r.purpose}`}</span>
+                     </div>
+                     <div className="flex flex-col items-start gap-0.5 text-sm sm:items-end sm:text-right">
+-                      <span>{referralStage(r)}</span>
+-                      <span className="meta">{consentWords(r)}</span>
++                      <span>{staffReferralStage({ ...r, stage: r.opportunities?.pipeline_stages?.name ?? null })}</span>
++                      <span className="meta">{staffConsentWords(r, now)}</span>
+                     </div>
+                   </li>
+                 ))}
+@@ -250,21 +264,6 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+   );
+ }
+ 
+-// What staff read about where a referral stands: the deal's stage (staff may see it), or the claim's state.
+-function referralStage(r: { outcome: string; funded_at: string | null; opportunities: { name: string; pipeline_stages: { name: string } | null } | null }): string {
+-  if (r.outcome === "existing_contact") return "Already a contact: check it on Partners";
+-  if (r.outcome === "claim_declined") return "Already a contact: no credit";
+-  if (r.funded_at) return "Funded";
+-  return r.opportunities?.pipeline_stages?.name ? `Stage: ${r.opportunities.pipeline_stages.name}` : "No deal";
+-}
+-
+-// Whether the owner agreed to be contacted (double opt-in, EN210). A known contact is never emailed by a referral.
+-function consentWords(r: { outcome: string; owner_consent_at: string | null; confirm_sent_at: string | null }): string {
+-  if (r.owner_consent_at) return "Owner agreed to be contacted";
+-  if (r.outcome !== "created") return "Already a contact: no confirmation asked";
+-  return r.confirm_sent_at ? "Waiting for the owner to confirm" : "Confirmation email not sent";
+-}
+-
+ const REQUEST_WORDS: Record<string, string> = {
+   sent: "Sent",
+   viewed: "Opened, not signed",
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
+index 950eb068..ed8e5aad 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
+@@ -10,7 +10,8 @@ import { control } from "@/components/text-field";
+ import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+ import { plural } from "@/lib/format";
+ import { formatMoney } from "@/lib/money";
+-import { lineName, methodWord, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
++import { firstPerson, lineName, methodWord, onFileWords, type OnFile, paidWithoutLine, rateWords } from "@/lib/partners/commissions";
++import { Collapsible } from "@/components/collapsible";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { localDate } from "@/lib/time";
+ 
+@@ -39,7 +40,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+   const supabase = await createServerSupabase();
+   const today = localDate(new Date(), client.timezone);
+   const year = today.slice(0, 4);
+-  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows, referralRows, feeRows, liveRows] = await Promise.all([
++  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows, referralRows, feeRows, liveRows, voidRows, paidRow] = await Promise.all([
+     supabase.from("commission_rules").select("kind, rate_bp, flat_cents").eq("client_id", client.id).is("partner_id", null).maybeSingle(),
+     supabase
+       .from("commission_lines")
+@@ -48,7 +49,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+       .in("status", ["pending", "approved"])
+       .order("created_at")
+       .limit(500),
+-    supabase.from("partners").select("id, name, earns_commission, partner_users(email)").eq("client_id", client.id).order("name"),
++    supabase.from("partners").select("id, name, earns_commission, partner_users(id, email)").eq("client_id", client.id).order("name"),
+     supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
+     supabase
+       .from("payouts")
+@@ -63,6 +64,12 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+     supabase.from("referrals").select("id, business_name, partner_id, opportunity_id").eq("client_id", client.id).in("outcome", ["created", "claim_approved"]).not("opportunity_id", "is", null).limit(1000),
+     supabase.from("deal_fees").select("opportunity_id").eq("client_id", client.id).eq("status", "paid").limit(1000),
+     supabase.from("commission_lines").select("referral_id").eq("client_id", client.id).eq("kind", "earned").neq("status", "void").limit(5000),
++    // Task 92-7 (C55): earned lines staff cancelled, with their reason
++    supabase.from("commission_lines").select("referral_id, void_reason, created_at").eq("client_id", client.id).eq("kind", "earned").eq("status", "void").limit(5000),
++    // Task 92-7 (C54): the payout just recorded, wherever it falls in the list
++    Number.isSafeInteger(paidId) && paidId > 0
++      ? supabase.from("payouts").select("total_cents, voided_at, partners(name)").eq("client_id", client.id).eq("id", paidId).maybeSingle()
++      : null,
+   ]);
+   const rule = row(ruleRow, "load the program rate");
+   const lines = rows(lineRows, "load the commission lines");
+@@ -76,13 +83,18 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+     .filter((p) => p.lines.length > 0);
+   const sum = (ls: { amount_cents: number }[]) => ls.reduce((s, l) => s + l.amount_cents, 0);
+   const business = (l: (typeof lines)[number]) => lineName({ kind: l.kind, business: l.referrals?.business_name ?? null });
+-  const justPaid = payouts.find((p) => p.id === paidId && !p.voided_at); // a payout voided since says nothing (re-review n1)
+-  // paid fees of an earning partner's referral with no live line: a claim credited later, Earns commission switched on later, or a line
+-  // cancelled by mistake (catch-up, fix round 1)
++  const paid = paidRow ? row(paidRow, "load the payout") : null;
++  const justPaid = paid && !paid.voided_at ? paid : null; // a payout voided since says nothing (re-review n1)
++  // paid fees of an earning partner's referral with no live line: a claim credited later or Earns commission switched on later; a line staff
++  // cancelled is set apart with its reason (catch-up, fix round 1; Task 92-7, C55)
+   const earning = new Map(partners.filter((p) => p.earns_commission).map((p) => [p.id, p.name]));
+-  const paidDeals = new Set(rows(feeRows, "load the paid fees").map((f) => f.opportunity_id));
+-  const live = new Set(rows(liveRows, "load the lines").map((l) => l.referral_id));
+-  const missing = rows(referralRows, "load the referrals").filter((r) => earning.has(r.partner_id) && r.opportunity_id && paidDeals.has(r.opportunity_id) && !live.has(r.id));
++  const { open: missing, cancelled } = paidWithoutLine(
++    rows(referralRows, "load the referrals"),
++    new Set(earning.keys()),
++    new Set(rows(feeRows, "load the paid fees").map((f) => f.opportunity_id)),
++    new Set(rows(liveRows, "load the lines").map((l) => l.referral_id)),
++    rows(voidRows, "load the cancelled lines"),
++  );
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+@@ -150,29 +162,49 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+           </p>
+         </section>
+ 
+-        {missing.length > 0 && (
++        {(missing.length > 0 || cancelled.length > 0) && (
+           <section aria-labelledby="missing-heading" className="card flex flex-col gap-4 p-5">
+             <div className="flex flex-col gap-1">
+               <h2 id="missing-heading" className="section-title">
+                 Paid fees with no commission line
+               </h2>
+               <p className="meta max-w-[70ch]">
+-                The fee was paid before the partner got credit or before Earns commission was switched to Yes, or the line was cancelled. Add the line at today&apos;s rate if they should earn it.
++                The fee was paid before the partner got credit or before Earns commission was switched to Yes. Add the line at today&apos;s rate if they should earn it.
+               </p>
+             </div>
+-            <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">
+-              {missing.map((r) => (
+-                <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
+-                  <div className="flex min-w-0 flex-col gap-0.5">
+-                    <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
+-                      {r.business_name}
+-                    </AppLink>
+-                    <span className="meta">{earning.get(r.partner_id)}</span>
+-                  </div>
+-                  <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
+-                </li>
+-              ))}
+-            </ul>
++            {missing.length > 0 && (
++              <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">
++                {missing.map((r) => (
++                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
++                    <div className="flex min-w-0 flex-col gap-0.5">
++                      <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
++                        {r.business_name}
++                      </AppLink>
++                      <span className="meta">{earning.get(r.partner_id)}</span>
++                    </div>
++                    <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
++                  </li>
++                ))}
++              </ul>
++            )}
++            {cancelled.length > 0 && (
++              <Collapsible title={`Lines your team cancelled (${cancelled.length})`} flat>
++                <ul aria-label="Lines your team cancelled" className="divide-y rounded-lg border">
++                  {cancelled.map((r) => (
++                    <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
++                      <div className="flex min-w-0 flex-col gap-0.5">
++                        <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
++                          {r.business_name}
++                        </AppLink>
++                        <span className="meta">{earning.get(r.partner_id)}</span>
++                        <span className="meta">{`Cancelled: ${r.reason}`}</span>
++                      </div>
++                      <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
++                    </li>
++                  ))}
++                </ul>
++              </Collapsible>
++            )}
+           </section>
+         )}
+ 
+@@ -219,7 +251,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
+                       <span>
+                         {total <= 0
+                           ? "The approved lines add up to nothing to pay yet. They go in the next payout once more is earned."
+-                          : `A payout needs the partner agreement with commission and a W-9, both signed by ${p.partner_users[0]?.email ?? "the person who signs in"}, and their taxpayer ID. `}
++                          : `A payout needs the partner agreement with commission and a W-9, both signed by ${firstPerson(p.partner_users)?.email ?? "the person who signs in"}, and the taxpayer ID they gave. `}
+                         {total > 0 && (
+                           <Link href={`/clients/${client.id}/funding/partners/${p.id}#documents`} className="font-medium underline underline-offset-2">
+                             {`Open ${p.name}'s documents`}
+diff --git a/src/app/(public)/partners/[code]/referrals/page.tsx b/src/app/(public)/partners/[code]/referrals/page.tsx
+index 1fc27977..4398b8d4 100644
+--- a/src/app/(public)/partners/[code]/referrals/page.tsx
++++ b/src/app/(public)/partners/[code]/referrals/page.tsx
+@@ -1,5 +1,6 @@
+ import { ChevronLeft, ChevronRight, CircleCheck, Inbox, Search, Send } from "lucide-react";
+ import type { Metadata } from "next";
++import { cookies } from "next/headers";
+ import Link from "next/link";
+ import { notFound, redirect } from "next/navigation";
+ import { PortalFrame } from "@/components/partners/portal-frame";
+@@ -7,7 +8,8 @@ import { ReferralWord } from "@/components/partners/referral-word";
+ import { control } from "@/components/text-field";
+ import { buttonVariants } from "@/components/ui/button";
+ import { plural } from "@/lib/format";
+-import { partnerPath } from "@/lib/partners/auth";
++import { partnerPath, SEARCH_COOKIE } from "@/lib/partners/auth";
++import { searchReferrals } from "@/lib/partners/referral-actions";
+ import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
+ import { partnerReferrals } from "@/lib/partners/referrals";
+ 
+@@ -17,7 +19,7 @@ const PAGE = 25;
+ const day = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
+ 
+ // "My referrals" (Task 94b; spec §9.4, §9.7; mockup mock-partner-referrals): the signed-in partner's own referrals, newest first, 25 a page,
+-// with a search by name or business. Each shows one of five words; never a stage name, an amount, a fee or a rate. The list comes from
++// with a search by name or business (posted and kept in a cookie, never in the address: Task 92-7, C38). Each shows one of five words; never a stage name, an amount, a fee or a rate. The list comes from
+ // partner_referrals_list, which filters by the session's own partner in SQL (nothing in the address can widen it).
+ export default async function ReferralsPage({ params, searchParams }: PageProps<"/partners/[code]/referrals">) {
+   const { code } = await params;
+@@ -25,12 +27,12 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
+   const program = (await programByCode(code)) ?? notFound();
+   const session = await readSession(code);
+   if (!session) redirect(signInPath(code));
+-  const search = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "";
++  const search = ((await cookies()).get(SEARCH_COOKIE)?.value ?? "").trim().slice(0, 100);
+   const page = Math.min(Math.max(Number.parseInt(typeof query.page === "string" ? query.page : "1", 10) || 1, 1), 1000);
+   const list = await partnerReferrals(code, await cookieToken(), { search, limit: PAGE, offset: (page - 1) * PAGE });
+   if (!list) redirect(signInPath(code));
+   const pages = Math.max(Math.ceil(list.total / PAGE), 1);
+-  const href = (p: number) => partnerPath(code, `/referrals?${new URLSearchParams({ ...(search && { q: search }), page: String(p) })}`);
++  const href = (p: number) => partnerPath(code, `/referrals?page=${p}`);
+ 
+   return (
+     <PortalFrame code={code} current="referrals" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+@@ -50,7 +52,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
+           {"Referral sent. If we need the owner to confirm, we'll email them."}
+         </p>
+       )}
+-      <form method="get" action={partnerPath(code, "/referrals")} role="search" className="mt-6 flex max-w-xl gap-2">
++      <form method="post" action={searchReferrals.bind(null, code)} role="search" className="mt-6 flex max-w-xl gap-2">
+         <label htmlFor="q" className="sr-only">
+           Search by name or business
+         </label>
+diff --git a/src/components/funding/partner-forms.tsx b/src/components/funding/partner-forms.tsx
+index 0a5915b4..b006232c 100644
+--- a/src/components/funding/partner-forms.tsx
++++ b/src/components/funding/partner-forms.tsx
+@@ -285,11 +285,23 @@ export function SendLinkButton({ clientId, userId, email, paused }: { clientId:
+ }
+ 
+ /** What "Send a sign-in link to all active partners" did, in counts only (never who). */
++/** What "Add the starter documents" says: what was added, or that nothing was (92-6 carry). */
++export function starterWords(added: number): string {
++  if (added === 0) return "Nothing was added: the partner documents already have a template each.";
++  if (added === 3 /* the agreement, its version without pay, the W-9 */) return "The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.";
++  return added === 1
++    ? "1 starter template was added and chosen. Have your lawyer review it before you send it."
++    : `${added} starter templates were added and chosen. Have your lawyer review them before you send them.`;
++}
++
+ export function bulkWords(result: BulkLinks): string {
+   if (result.noSender) return "No email went: connect an email account in Settings, Connections, then try again.";
+   const words = [`Sent ${plural(result.sent, "sign-in link")}.`];
+   if (result.limited) words.push(`${plural(result.limited, "partner")} already had 3 links that still work, so got no new one.`);
+   if (result.failed) words.push(`${plural(result.failed, "email")} did not go. Try again in a few minutes.`);
++  // Task 92-7 (C60)
++  if (result.noPerson === 1) words.push("1 partner has no one to sign in, so got none: add a person on its page.");
++  else if (result.noPerson > 1) words.push(`${result.noPerson} partners have no one to sign in, so got none: add a person on their pages.`);
+   return words.join(" ");
+ }
+ 
+@@ -626,7 +638,7 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
+     setStatus("");
+     const made = await starter.submit(() => addPartnerStarterDocuments({ client_id: clientId }));
+     if (made) {
+-      setStatus("The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
++      setStatus(starterWords(made.added));
+       router.refresh();
+     }
+   }
+diff --git a/src/lib/actions/partners.ts b/src/lib/actions/partners.ts
+index ab6c0302..40cfc1b6 100644
+--- a/src/lib/actions/partners.ts
++++ b/src/lib/actions/partners.ts
+@@ -155,7 +155,7 @@ export async function sendPartnerSignInLink(input: z.input<typeof linkSchema>):
+ const clientSchema = z.object({ client_id: recordId() });
+ 
+ /** What "Send a sign-in link to all active partners" did: counts only, never who. */
+-export type BulkLinks = { sent: number; limited: number; failed: number; noSender: boolean };
++export type BulkLinks = { sent: number; limited: number; failed: number; noSender: boolean; noPerson: number };
+ 
+ /** "Send a sign-in link to all active partners" (EN222; owners and admins, after one confirm): one fresh link to the person of each active
+  *  partner, with partner_link_issue's own limits (a person who has 3 links that still work gets none). With no email account connected,
+@@ -165,7 +165,7 @@ export async function sendAllPartnerSignInLinks(input: z.input<typeof clientSche
+     const { data, supabase, userId } = await begin(clientSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
+     const code = await programCode(supabase, data.client_id);
+-    const result: BulkLinks = { sent: 0, limited: 0, failed: 0, noSender: false };
++    const result: BulkLinks = { sent: 0, limited: 0, failed: 0, noSender: false, noPerson: 0 };
+     if (!(await businessEmail(scopedDb(createAdminSupabase(), data.client_id))).sender) return { ok: true, data: { ...result, noSender: true } };
+     const { data: partners, error } = await supabase
+       .from("partners")
+@@ -177,7 +177,10 @@ export async function sendAllPartnerSignInLinks(input: z.input<typeof clientSche
+     // ponytail: one email after another inside the request; a background job if a program ever has hundreds of active partners
+     for (const partner of partners) {
+       const person = partner.partner_users.map((u) => u.id).sort((a, b) => a - b)[0]; // one link per partner
+-      if (person === undefined) continue;
++      if (person === undefined) {
++        result.noPerson++; // Task 92-7 (C60): counted, so "Sent 3" under "4 active partners" says why
++        continue;
++      }
+       let outcome: Awaited<ReturnType<typeof issueAndMail>>;
+       try {
+         outcome = await issueAndMail(data.client_id, code, person, userId, false);
+diff --git a/src/lib/actions/signing.ts b/src/lib/actions/signing.ts
+index 26c96a20..3ce0cf5e 100644
+--- a/src/lib/actions/signing.ts
++++ b/src/lib/actions/signing.ts
+@@ -678,7 +678,7 @@ const starterSchema = z.object({ client_id: recordId() });
+  * and a failure part way leaves no template unchosen (the next press fills the rest).
+  * ponytail: two presses at the same moment can both fill an empty slot; the button is disabled while it works.
+  */
+-export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number>>> {
++export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number> & { added: number }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(starterSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
+@@ -699,6 +699,7 @@ export async function addPartnerStarterDocuments(input: { client_id: number }):
+       w9: isLive(program.w9_template_id),
+     };
+     const admin = createAdminSupabase();
++    let added = 0; // Task 92-7: the message says when nothing was added
+     for (const kind of STARTER_KINDS) {
+       if (ids[kind] !== null) continue;
+       const doc = await starterDocument(kind, program.name);
+@@ -718,6 +719,7 @@ export async function addPartnerStarterDocuments(input: { client_id: number }):
+       });
+       if (!saved.ok) return saved;
+       ids[kind] = saved.data.template_id;
++      added++;
+       const { error } = await supabase.rpc("partner_documents_save", {
+         p_client_id: data.client_id,
+         p_agreement_template_id: ids.agreement as number,
+@@ -726,7 +728,7 @@ export async function addPartnerStarterDocuments(input: { client_id: number }):
+       });
+       if (error) throw dbFailure(error, "choose the partner documents");
+     }
+-    return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9! } };
++    return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9!, added } };
+   });
+ }
+ 
+diff --git a/src/lib/partners/auth.ts b/src/lib/partners/auth.ts
+index 144bd09c..9d55bf42 100644
+--- a/src/lib/partners/auth.ts
++++ b/src/lib/partners/auth.ts
+@@ -10,6 +10,8 @@ const SESSION_SECONDS = 7 * 86_400;
+ export const isProgramCode = (text: unknown): text is string => typeof text === "string" && /^[a-z0-9]{8,32}$/.test(text);
+ 
+ export const partnerPath = (code: string, rest = "") => `/partners/${code}${rest}`;
++/** "My referrals"' search, kept under the program's path (Task 92-7, C38): never in an address, where hosting logs keep names. */
++export const SEARCH_COOKIE = "partner_search";
+ 
+ /** Every partner POST: the Origin header must be the app's own origin. A missing one (or "null") is refused. */
+ export function sameOrigin(request: Request, appOrigin: string): boolean {
+diff --git a/src/lib/partners/commissions.ts b/src/lib/partners/commissions.ts
+index 44f92a48..c30a103e 100644
+--- a/src/lib/partners/commissions.ts
++++ b/src/lib/partners/commissions.ts
+@@ -72,3 +72,31 @@ export function yearEndCsv(year: number, partners: { name: string; code: string;
+     ...[...partners].sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.name, p.code, amount(p.paid_cents), p.payouts, p.tin ? "Yes" : "No"]),
+   ]);
+ }
++
++/** The person who signs in for a partner, as the database reads it: the lowest id (C53). */
++export const firstPerson = <T extends { id: number }>(users: T[]): T | null => users.reduce<T | null>((a, u) => (a === null || u.id < a.id ? u : a), null);
++
++type PaidReferral = { id: number; business_name: string; partner_id: number; opportunity_id: number | null };
++
++/** Paid fees of an earning partner's referral with no live line, for the catch-up list: `open` (credit given or Earns commission switched on
++ *  after the fee was paid), and `cancelled`: a line staff cancelled on purpose, with the newest reason, set apart so it does not ask again
++ *  and again (C55). */
++export function paidWithoutLine<R extends PaidReferral>(
++  referrals: R[],
++  earning: Set<number>,
++  paidDeals: Set<number | null>,
++  live: Set<number | null>,
++  voids: { referral_id: number | null; void_reason: string | null; created_at: string }[],
++): { open: R[]; cancelled: (R & { reason: string })[] } {
++  const missing = referrals.filter((r) => earning.has(r.partner_id) && r.opportunity_id && paidDeals.has(r.opportunity_id) && !live.has(r.id));
++  const reason = (id: number) =>
++    voids.filter((v) => v.referral_id === id && v.void_reason).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.void_reason ?? null;
++  const open: R[] = [];
++  const cancelled: (R & { reason: string })[] = [];
++  for (const r of missing) {
++    const why = reason(r.id);
++    if (why === null) open.push(r);
++    else cancelled.push({ ...r, reason: why });
++  }
++  return { open, cancelled };
++}
+diff --git a/src/lib/partners/documents.ts b/src/lib/partners/documents.ts
+index 80f2fc45..aae14b9b 100644
+--- a/src/lib/partners/documents.ts
++++ b/src/lib/partners/documents.ts
+@@ -175,8 +175,20 @@ const CLOSED = ["declined", "voided", "expired", "paper_requested"];
+  * person than the one who signs in now (the email changed); or the signed one is not the version now needed (signed without commission, and
+  * the partner now earns it). An open one to the same person waits (Send again lives on the request; the database refuses a second, PD004).
+  */
+-export function canSendAgain(request: { status: string; template_id: number | null; signerEmail: string | null } | null, needed: number | null, currentEmail: string | null): boolean {
++export function canSendAgain(
++  request: { status: string; template_id: number | null; signerEmail: string | null; contactEmail?: string | null } | null,
++  needed: number | null,
++  currentEmail: string | null,
++): boolean {
+   if (!request || CLOSED.includes(request.status)) return true;
+-  if (currentEmail && (request.signerEmail ?? "").toLowerCase() !== currentEmail.toLowerCase()) return true;
+-  return request.status === "signed" && needed !== null && request.template_id !== needed;
++  const other = (email: string | null | undefined) => !!currentEmail && (email ?? "").toLowerCase() !== currentEmail.toLowerCase();
++  // Task 92-7 (C50): an open one waits when its contact's email now is the sign-in email, as partner_document_send decides (PD004), even
++  // if it went to an earlier address of that contact
++  if (request.status !== "signed") return other(request.contactEmail === undefined ? request.signerEmail : request.contactEmail);
++  if (other(request.signerEmail)) return true;
++  return needed !== null && request.template_id !== needed;
+ }
++
++/** An open request from another template than the one now needed (No to Yes): it must be voided before the new one can go (C51). */
++export const openOnOtherTemplate = (request: { status: string; template_id: number | null } | null, needed: number | null): boolean =>
++  !!request && request.status !== "signed" && !CLOSED.includes(request.status) && needed !== null && request.template_id !== needed;
+diff --git a/src/lib/partners/referral-actions.ts b/src/lib/partners/referral-actions.ts
+index 79474aaf..c3068280 100644
+--- a/src/lib/partners/referral-actions.ts
++++ b/src/lib/partners/referral-actions.ts
+@@ -3,7 +3,7 @@
+ import { cookies, headers } from "next/headers";
+ import { redirect } from "next/navigation";
+ import { after } from "next/server";
+-import { csrfMatches, partnerPath, SESSION_COOKIE } from "./auth";
++import { csrfMatches, isProgramCode, partnerPath, SEARCH_COOKIE, SESSION_COOKIE } from "./auth";
+ import { appOrigin, programByCode } from "./portal";
+ import type { ReferralState } from "./referral-form";
+ import { submitReferral } from "./referrals";
+@@ -50,3 +50,20 @@ export async function referFromLink(code: string, refCode: string, _previous: Re
+   after(outcome.mail);
+   redirect(partnerPath(code, `/r/${refCode}?sent=1`));
+ }
++
++/** "Search" on "My referrals" (Task 92-7, C38): the words go in a post and an HttpOnly cookie under the program's path for 30 minutes, so the
++ *  page's address never carries a name. An empty search clears it; a post from another site sets nothing. */
++export async function searchReferrals(code: string, form: FormData): Promise<void> {
++  if (!isProgramCode(code)) redirect("/");
++  if ((await headers()).get("origin") === appOrigin()) {
++    const q = String(form.get("q") ?? "").trim().slice(0, 100);
++    (await cookies()).set(SEARCH_COOKIE, q, {
++      httpOnly: true,
++      sameSite: "lax",
++      secure: appOrigin().startsWith("https:"),
++      path: partnerPath(code),
++      maxAge: q ? 1800 : 0,
++    });
++  }
++  redirect(partnerPath(code, "/referrals"));
++}
+diff --git a/src/lib/partners/referral-form.ts b/src/lib/partners/referral-form.ts
+index 977b64ca..cbe6b9d9 100644
+--- a/src/lib/partners/referral-form.ts
++++ b/src/lib/partners/referral-form.ts
+@@ -121,3 +121,32 @@ const ownerWords = (message: string) =>
+ /** The status words a partner sees (spec §9.4), in the order a referral moves. */
+ export const PARTNER_WORDS = ["Received", "In review", "Approved", "Funded", "Not a fit"] as const;
+ export type PartnerWord = (typeof PARTNER_WORDS)[number];
++
++// ---------------------------------------------------------------- what staff read on the partner's page (Task 92-7)
++
++const OLD_CREDIT = "Credit repair (old portal)"; // scripts/import-partner-portal.ts's purpose for a credit-repair-only referral (EN222)
++
++/** Where a referral stands for staff: the deal's stage (staff may see it), or the claim's state. An old portal's credit-repair-only
++ *  referral is said as what it was, never as a staff decision (C59). */
++export function staffReferralStage(r: { outcome: string; funded_at: string | null; purpose: string; consent_version: string; stage: string | null }): string {
++  if (r.consent_version === "v1" && r.purpose === OLD_CREDIT) return `${OLD_CREDIT}: no funding deal`;
++  if (r.outcome === "existing_contact") return "Already a contact: check it on Partners";
++  if (r.outcome === "claim_declined") return "Already a contact: no credit";
++  if (r.funded_at) return "Funded";
++  return r.stage ? `Stage: ${r.stage}` : "No deal";
++}
++
++const SENDING_MS = 10 * 60_000; // the confirmation goes after the answer; "not sent" only once it plainly did not go
++
++/** Whether the owner agreed to be contacted (double opt-in, EN210). A known contact is never emailed by a referral; the old portal asked no
++ *  confirmation; a referral of the last minutes is still being emailed (C41). */
++export function staffConsentWords(
++  r: { outcome: string; owner_consent_at: string | null; confirm_sent_at: string | null; consent_version: string; created_at: string },
++  now: number,
++): string {
++  if (r.owner_consent_at) return "Owner agreed to be contacted";
++  if (r.consent_version === "v1") return "From the old portal: no confirmation asked";
++  if (r.outcome !== "created") return "Already a contact: no confirmation asked";
++  if (r.confirm_sent_at) return "Waiting for the owner to confirm";
++  return now - Date.parse(r.created_at) < SENDING_MS ? "Sending the confirmation email" : "Confirmation email not sent";
++}
+diff --git a/supabase/migrations/20261015192707_partner_staff_words.sql b/supabase/migrations/20261015192707_partner_staff_words.sql
+new file mode 100644
+index 00000000..69165fef
+--- /dev/null
++++ b/supabase/migrations/20261015192707_partner_staff_words.sql
+@@ -0,0 +1,26 @@
++-- Task 92-7 (carried from 92-6, task-92-6-review.md concern 3): the payout gate counts the taxpayer ID the partner gave
++-- (partners.tin_value_id, set by partner_tin_save), not any SSN or EIN in the contact's file (a funding application's). Re-created from its
++-- only body (20261015010910_partner_commissions.sql), with that one condition changed; the signature is unchanged, grants restated.
++
++-- As in 20261015010910_partner_commissions.sql, reading the value the partner gave.
++create or replace function private.partner_on_file(p_client_id bigint, p_partner_id bigint, out agreement boolean, out w9 boolean, out tin boolean)
++language sql stable set search_path = ''
++as $$
++  select
++    exists (select 1 from public.signing_requests q join public.signing_signers s on s.request_id = q.id and s.position = 1
++            where q.client_id = x.client_id and q.id = x.agreement_request_id and q.status = 'signed' and lower(s.email) = u.email
++              and q.template_id = case when x.earns_commission then p.agreement_template_id else p.unpaid_agreement_template_id end),
++    x.earns_commission
++      and exists (select 1 from public.signing_requests q join public.signing_signers s on s.request_id = q.id and s.position = 1
++                  where q.client_id = x.client_id and q.id = x.w9_request_id and q.status = 'signed' and lower(s.email) = u.email),
++    x.earns_commission
++      and exists (select 1 from public.vault_values v join public.contacts k on k.client_id = v.client_id and k.id = v.contact_id
++                  where v.client_id = x.client_id and v.id = x.tin_value_id and v.contact_id = x.contact_id and v.disposed_at is null
++                    and k.email_key = u.email and exists (select 1 from private.vault_secrets z where z.value_id = v.id))
++  from public.partners x
++  join public.partner_programs p on p.client_id = x.client_id
++  left join lateral (select y.email from public.partner_users y where y.client_id = x.client_id and y.partner_id = x.id order by y.id limit 1) u on true
++  where x.client_id = p_client_id and x.id = p_partner_id;
++$$;
++
++revoke execute on function private.partner_on_file(bigint, bigint) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/partner_carries.test.sql b/supabase/tests/partner_carries.test.sql
+index 5b024bf4..47802061 100644
+--- a/supabase/tests/partner_carries.test.sql
++++ b/supabase/tests/partner_carries.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(43);
++select plan(45);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -186,6 +186,9 @@ select public.partner_document_send((select a from fx), (select p2 from fx), 'w9
+ reset role;
+ create temp table k2 as select id from contacts where email = 'priya@example.com';
+ grant select on k2 to authenticated, service_role;
++-- Task 92-7: the payout gate counts the taxpayer ID the partner gave, not any number in the contact's file
++select is((select tin from private.partner_on_file((select a from fx), (select p2 from fx))), false,
++  'a number the partner never gave does not count for a payout (92-7)');
+ set local role service_role;
+ select is(public.partner_tin_save((select code from fx), pg_temp.h('s2'), (select id from k2), 'ssn', '4444', '\xdddd', '\x03', 'v1'), 'on_file',
+   'another SSN than the one in her file is not saved (I1)');
+@@ -203,6 +206,7 @@ select is((select after from audit_log where action = 'partner.tin_saved' and ob
+ select is((select array_agg(l.action || ' ' || coalesce(l.source, 'none')) from vault_access_log l
+            join vault_values v on v.id = l.item_id and l.item_kind = 'value' where v.contact_id = (select id from k2)),
+   array['confirm partner_portal'], 'and the vault log says the partner portal confirmed it');
++select is((select tin from private.partner_on_file((select a from fx), (select p2 from fx))), true, 'once it is theirs, it counts (92-7)');
+ 
+ -- ---------------------------------------------------------------- C48: the vault log names the partner portal
+ 
+diff --git a/tests/e2e/partners.spec.ts b/tests/e2e/partners.spec.ts
+index c0924b2e..e829fb7e 100644
+--- a/tests/e2e/partners.spec.ts
++++ b/tests/e2e/partners.spec.ts
+@@ -18,6 +18,7 @@ const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
+ const SHOTS_94C = "docs/screenshots/partners-94c"; // untracked: never staged
+ const SHOTS_94D = "docs/screenshots/partners-94d"; // untracked: never staged
+ const SHOTS_94E = "docs/screenshots/partners-94e"; // untracked: never staged
++const SHOTS_927 = "docs/screenshots/partners-92-7"; // untracked: never staged
+ const MARCUS = "marcus@northgate.example.net";
+ const PRIYA = "priya@meridianbooks.example.com";
+ const MARIA = "maria@gonzalezlandscaping.example.com";
+@@ -50,6 +51,11 @@ async function shot94d(page: Page, name: string) {
+   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+   await page.screenshot({ path: `${SHOTS_94D}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+ }
++async function shot927(page: Page, name: string) {
++  mkdirSync(SHOTS_927, { recursive: true });
++  await page.evaluate(() => document.fonts.ready.then(() => undefined));
++  await page.screenshot({ path: `${SHOTS_927}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
+ async function shot94e(page: Page, name: string) {
+   mkdirSync(SHOTS_94E, { recursive: true });
+   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+@@ -292,6 +298,17 @@ test.describe.serial("partner portal", () => {
+     await phone.getByRole("button", { name: "Send referral" }).click();
+     await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(2);
+     await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("Received");
++    // Task 92-7 (C38): the search is posted and kept in a cookie: the address never carries the name
++    await hydrated(phone);
++    await phone.getByRole("searchbox", { name: "Search by name or business" }).fill("Ortega");
++    await phone.getByRole("button", { name: "Search" }).click();
++    await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(1);
++    expect(phone.url()).not.toMatch(/Ortega|q=/);
++    await expect(phone.getByRole("searchbox", { name: "Search by name or business" })).toHaveValue("Ortega");
++    await shot927(phone, "partner-referrals-search-390");
++    await phone.getByRole("searchbox", { name: "Search by name or business" }).fill("");
++    await phone.getByRole("button", { name: "Search" }).click();
++    await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(2);
+ 
+     // acceptance 9: the deal value never reaches the partner's pages; acceptance 4: nothing in the address widens the list
+     await setDealValues(clientId, 7654321);
+@@ -374,8 +391,13 @@ test.describe.serial("partner portal", () => {
+     await expect(referrals.getByRole("listitem").filter({ hasText: "Gonzalez Landscaping" })).toContainText("Owner agreed to be contacted");
+     await expect(referrals.getByRole("listitem").filter({ hasText: "Brightline Logistics" })).toContainText("Waiting for the owner to confirm"); // double opt-in (EN210)
+     await expect(referrals.getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("Already a contact: no confirmation asked");
++    await expect(referrals.getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("For: Payroll"); // Task 92-7 (C59)
+     await axe(page);
+     await shot94b(page, "staff-partner-referrals-1440");
++    await shot927(page, "staff-partner-referrals-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await shot927(page, "staff-partner-referrals-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
+     await page.setViewportSize({ width: 390, height: 844 });
+     await fits(page, 390);
+     await shot94b(page, "staff-partner-referrals-390");
+@@ -587,7 +609,18 @@ test.describe.serial("partner portal", () => {
+     await expect(toApprove).toContainText("Nothing to approve.");
+     // fix round 1 (I2): the paid fee with no live line can be caught up, with a reason
+     const missing = page.getByRole("region", { name: "Paid fees with no commission line" });
+-    await expect(missing).toContainText("Harbor Street Bakery");
++    // Task 92-7 (C55): a line staff cancelled is set apart with its reason, folded away
++    await expect(missing.getByRole("list", { name: "Paid fees with no commission line" })).toHaveCount(0);
++    await missing.getByText("Lines your team cancelled (1)").click();
++    const cancelledLines = missing.getByRole("list", { name: "Lines your team cancelled" });
++    await expect(cancelledLines).toContainText("Harbor Street Bakery");
++    await expect(cancelledLines).toContainText("Cancelled: Entered by mistake");
++    await axe(page);
++    await shot927(page, "staff-commissions-cancelled-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot927(page, "staff-commissions-cancelled-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
+     await missing.getByRole("button", { name: "Add the line: Northgate Growth's line for Harbor Street Bakery" }).click();
+     await missing.getByLabel("Why (only your team sees this)").fill("Cancelled by mistake");
+     await shot94d(page, "staff-commissions-catch-up-1440");
+@@ -711,7 +744,9 @@ test.describe.serial("partner portal", () => {
+     await page.setViewportSize({ width: 390, height: 844 });
+     await fits(page, 390);
+     await shot94c(page, "staff-partner-documents-390");
++    await shot927(page, "staff-partner-documents-390");
+     await page.setViewportSize({ width: 1440, height: 900 });
++    await shot927(page, "staff-partner-documents-1440");
+     await documents.getByRole("button", { name: "Reveal the EIN" }).click();
+     const dialog = page.getByRole("dialog");
+     await dialog.getByLabel("Review").check();
+diff --git a/tests/integration/partner-documents.test.ts b/tests/integration/partner-documents.test.ts
+index 18abb779..9152f614 100644
+--- a/tests/integration/partner-documents.test.ts
++++ b/tests/integration/partner-documents.test.ts
+@@ -142,13 +142,15 @@ test("nothing goes before the templates are chosen; the starter agreement and W-
+     ["W-9 tax form (starter)", "W-9 tax form"],
+   ]);
+   // Task 92 C46: a second press adds nothing; only a slot with no live template gets a new starter, chosen as soon as it is made
+-  expect(await addPartnerStarterDocuments({ client_id: clientId })).toEqual(made);
++  expect(made.data.added).toBe(3);
++  expect(await addPartnerStarterDocuments({ client_id: clientId })).toEqual({ ok: true, data: { ...made.data, added: 0 } }); // Task 92-7: says nothing was added
+   ok(await admin.from("signing_templates").update({ archived_at: new Date().toISOString() }).eq("id", made.data.w9).select("id"), "archive the W-9 template");
+   const refilled = await addPartnerStarterDocuments({ client_id: clientId });
+   if (!refilled.ok) throw new Error(refilled.error);
+   expect(refilled.data.agreement).toBe(made.data.agreement);
+   expect(refilled.data.unpaid_agreement).toBe(made.data.unpaid_agreement);
+   expect(refilled.data.w9).not.toBe(made.data.w9);
++  expect(refilled.data.added).toBe(1);
+   expect(ok(await admin.from("signing_templates").select("id").eq("client_id", clientId).is("archived_at", null), "read the live templates")).toHaveLength(3);
+ });
+ 
+diff --git a/tests/integration/partner-portal.test.ts b/tests/integration/partner-portal.test.ts
+index f67b616c..75c795ec 100644
+--- a/tests/integration/partner-portal.test.ts
++++ b/tests/integration/partner-portal.test.ts
+@@ -193,9 +193,12 @@ test("send a sign-in link to all active partners", async () => {
+   session.client = owner.client;
+   expect(refused.ok).toBe(false);
+ 
++  // Task 92-7 (C60): an active partner with no one to sign in is counted, not skipped silently
++  const lonely = ok(await owner.client.rpc("partner_add", { p_client_id: clientId, p_name: `Nobody ${stamp}`, p_kind: "other", p_person_name: "Gone Person", p_email: `gone-${stamp}@example.test` }), "add") as { partner_id: number };
++  ok(await admin.from("partner_users").delete().eq("partner_id", lonely.partner_id).select("id"), "remove its person");
+   const before = { dana: emailsTo(realEmail).length, b: emailsTo(bEmail).length, c: emailsTo(cEmail).length, d: emailsTo(dEmail).length };
+   const sent = await sendAllPartnerSignInLinks({ client_id: clientId });
+-  expect(sent).toEqual({ ok: true, data: { sent: 2, limited: 1, failed: 0, noSender: false } }); // Dana and B; D has 3; C is paused
++  expect(sent).toEqual({ ok: true, data: { sent: 2, limited: 1, failed: 0, noSender: false, noPerson: 1 } }); // Dana and B; D has 3; C is paused; Nobody has no one
+   expect(JSON.stringify(sent)).not.toMatch(/@|Bulk|Lakeshore|Dana/);
+   expect(emailsTo(realEmail)).toHaveLength(before.dana + 1);
+   expect(emailsTo(bEmail)).toHaveLength(before.b + 1);
+diff --git a/tests/unit/partners/commissions.test.ts b/tests/unit/partners/commissions.test.ts
+index 7e2b3620..8c92924a 100644
+--- a/tests/unit/partners/commissions.test.ts
++++ b/tests/unit/partners/commissions.test.ts
+@@ -1,5 +1,6 @@
+ import { expect, test } from "vitest";
+-import { earningsCsv, lineName, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
++import { earningsCsv, firstPerson, paidWithoutLine, lineName, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
++import { bulkWords } from "@/components/funding/partner-forms";
+ 
+ // Task 94d: the words and spreadsheets of partner commissions. Partners read amounts and words only (EN182): never a rate, a fee, a base,
+ // a deal value or a payout's reference.
+@@ -62,3 +63,31 @@ test("the year-end report is one line per partner paid in the year, with whether
+     "Partner,Partner code,Paid in 2026,Payouts,Taxpayer ID on file\r\nLakeshore Capital,P-0001,550.00,1,No\r\nNorthgate Accounting,P-0002,1020.00,3,Yes\r\n",
+   );
+ });
++
++// Task 92-7
++test("the person a payout's documents must be signed by is the lowest id, as the database reads it (C53)", () => {
++  expect(firstPerson([{ id: 9, email: "b@example.com" }, { id: 4, email: "a@example.com" }])?.email).toBe("a@example.com");
++  expect(firstPerson([])).toBeNull();
++});
++
++test("sending a link to all active partners counts a partner with no one to sign in (C60)", () => {
++  expect(bulkWords({ sent: 3, limited: 0, failed: 0, noSender: false, noPerson: 1 })).toBe("Sent 3 sign-in links. 1 partner has no one to sign in, so got none: add a person on its page.");
++  expect(bulkWords({ sent: 2, limited: 0, failed: 0, noSender: false, noPerson: 0 })).toBe("Sent 2 sign-in links.");
++});
++
++test("paid fees with no live line: a line staff cancelled on purpose is set apart with its reason (C55)", () => {
++  const referrals = [
++    { id: 1, business_name: "Harbor Street Bakery", partner_id: 7, opportunity_id: 101 },
++    { id: 2, business_name: "Ortega Plumbing", partner_id: 7, opportunity_id: 102 },
++    { id: 3, business_name: "Live Line Co", partner_id: 7, opportunity_id: 103 },
++    { id: 4, business_name: "Unpaid Co", partner_id: 7, opportunity_id: 104 },
++    { id: 5, business_name: "No Commission Co", partner_id: 8, opportunity_id: 105 },
++  ];
++  const voids = [
++    { referral_id: 2, void_reason: "Wrong partner", created_at: "2026-10-02T00:00:00Z" },
++    { referral_id: 2, void_reason: "Older reason", created_at: "2026-10-01T00:00:00Z" },
++  ];
++  const result = paidWithoutLine(referrals, new Set([7]), new Set([101, 102, 103, 105]), new Set([3]), voids);
++  expect(result.open.map((r) => r.id)).toEqual([1]);
++  expect(result.cancelled).toEqual([{ ...referrals[1], reason: "Wrong partner" }]);
++});
+diff --git a/tests/unit/partners/documents.test.ts b/tests/unit/partners/documents.test.ts
+index f021db69..d94579b7 100644
+--- a/tests/unit/partners/documents.test.ts
++++ b/tests/unit/partners/documents.test.ts
+@@ -1,6 +1,7 @@
+ import { expect, test } from "vitest";
+ import { clientCopyProblem } from "@/lib/automation/content";
+-import { canSendAgain, neededTemplate, STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
++import { canSendAgain, neededTemplate, openOnOtherTemplate, STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
++import { starterWords } from "@/components/funding/partner-forms";
+ import { fieldsSchema, signersWithoutSignature } from "@/lib/signing/fields";
+ import { checkPdf, stampSigned } from "@/lib/signing/pdf";
+ 
+@@ -87,3 +88,27 @@ test("staff may send again when nothing was sent, it closed, it went to another
+   // an open one on the old template waits: void it first (the database refuses a second open one to the same person)
+   expect(canSendAgain(sent("sent", 13), 11, "dana@example.com")).toBe(false);
+ });
++
++// Task 92-7
++test("an open request waits when its contact's email is the sign-in email now, as the database decides (C50)", () => {
++  // staff fixed the sign-in email to dana@new and the contact's email too: the same contact, its open request blocks (PD004)
++  const open = { status: "sent", template_id: 11, signerEmail: "dana@old.example", contactEmail: "dana@new.example" };
++  expect(canSendAgain(open, 11, "dana@new.example")).toBe(false);
++  // only the sign-in email changed: another contact gets the new one, and the old one is voided
++  expect(canSendAgain({ ...open, contactEmail: "dana@old.example" }, 11, "dana@new.example")).toBe(true);
++});
++
++test("an open request on another template than the one now needed says how to go on (C51)", () => {
++  const open = { status: "sent", template_id: 13, signerEmail: "dana@example.com" };
++  expect(openOnOtherTemplate(open, 11)).toBe(true);
++  expect(openOnOtherTemplate({ ...open, template_id: 11 }, 11)).toBe(false);
++  expect(openOnOtherTemplate({ ...open, status: "signed" }, 11)).toBe(false);
++  expect(openOnOtherTemplate(open, null)).toBe(false);
++  expect(openOnOtherTemplate(null, 11)).toBe(false);
++});
++
++test("the starter documents' message says what happened (92-6 carry)", () => {
++  expect(starterWords(3)).toBe("The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
++  expect(starterWords(1)).toBe("1 starter template was added and chosen. Have your lawyer review it before you send it.");
++  expect(starterWords(0)).toBe("Nothing was added: the partner documents already have a template each.");
++});
+diff --git a/tests/unit/partners/referral-form.test.ts b/tests/unit/partners/referral-form.test.ts
+index fe64c1f2..c1eb04f0 100644
+--- a/tests/unit/partners/referral-form.test.ts
++++ b/tests/unit/partners/referral-form.test.ts
+@@ -1,5 +1,5 @@
+ import { expect, test } from "vitest";
+-import { confirmWords, consentSha, consentTicks, parseReferral, PURPOSES } from "@/lib/partners/referral-form";
++import { confirmWords, consentSha, consentTicks, parseReferral, PURPOSES, staffConsentWords, staffReferralStage } from "@/lib/partners/referral-form";
+ 
+ // The referral form's checks (Task 94b; spec §9.2, §9.5): acceptance (1) and (8) on the app side, before the database checks again.
+ const form = (fields: Record<string, string>) => {
+@@ -88,3 +88,26 @@ test("the ticks are our own words: business owners only, email and phone, never
+   expect(confirmWords("Trifecta Funding", "Gonzalez Landscaping")).toBe("Yes, Trifecta Funding may contact me by email and phone about funding for Gonzalez Landscaping.");
+   expect(PURPOSES).not.toContain("Personal");
+ });
++
++// Task 92-7: what staff read about a referral on the partner's page
++test("staff read the deal's stage, a claim's state, and an old portal's credit-repair referral as what it was (C59)", () => {
++  const r = { outcome: "created", funded_at: null, purpose: "Equipment", consent_version: "v2", stage: "In Review" };
++  expect(staffReferralStage(r)).toBe("Stage: In Review");
++  expect(staffReferralStage({ ...r, stage: null })).toBe("No deal");
++  expect(staffReferralStage({ ...r, funded_at: "2026-10-01T00:00:00Z" })).toBe("Funded");
++  expect(staffReferralStage({ ...r, outcome: "existing_contact" })).toBe("Already a contact: check it on Partners");
++  expect(staffReferralStage({ ...r, outcome: "claim_declined" })).toBe("Already a contact: no credit");
++  expect(staffReferralStage({ ...r, outcome: "claim_declined", consent_version: "v1", purpose: "Credit repair (old portal)" })).toBe("Credit repair (old portal): no funding deal");
++  expect(staffReferralStage({ ...r, consent_version: "v1", purpose: "Credit repair (old portal)", stage: null })).toBe("Credit repair (old portal): no funding deal");
++});
++
++test("staff read the owner's confirmation; a fresh one is on its way, an imported one was never asked (C41)", () => {
++  const now = Date.parse("2026-10-15T12:00:00Z");
++  const r = { outcome: "created", owner_consent_at: null, confirm_sent_at: null, consent_version: "v2", created_at: "2026-10-15T11:59:30Z" };
++  expect(staffConsentWords(r, now)).toBe("Sending the confirmation email");
++  expect(staffConsentWords({ ...r, created_at: "2026-10-15T11:00:00Z" }, now)).toBe("Confirmation email not sent");
++  expect(staffConsentWords({ ...r, confirm_sent_at: "2026-10-15T11:59:40Z" }, now)).toBe("Waiting for the owner to confirm");
++  expect(staffConsentWords({ ...r, owner_consent_at: "2026-10-15T11:59:50Z" }, now)).toBe("Owner agreed to be contacted");
++  expect(staffConsentWords({ ...r, outcome: "existing_contact" }, now)).toBe("Already a contact: no confirmation asked");
++  expect(staffConsentWords({ ...r, consent_version: "v1", created_at: "2025-01-01T00:00:00Z" }, now)).toBe("From the old portal: no confirmation asked");
++});
+diff --git a/tests/unit/partners/search.test.ts b/tests/unit/partners/search.test.ts
+new file mode 100644
+index 00000000..c6af9644
+--- /dev/null
++++ b/tests/unit/partners/search.test.ts
+@@ -0,0 +1,58 @@
++import { beforeEach, expect, test, vi } from "vitest";
++
++// Task 92-7 (C38): the partner's search on "My referrals" is posted and kept in a cookie under the program's path, never put in an address
++// (where hosting logs keep names).
++const jar = vi.hoisted(() => ({ set: [] as { name: string; value: string; options: Record<string, unknown> }[], origin: "" }));
++vi.mock("next/headers", () => ({
++  headers: async () => new Headers(jar.origin ? { origin: jar.origin } : {}),
++  cookies: async () => ({ set: (name: string, value: string, options: Record<string, unknown>) => jar.set.push({ name, value, options }) }),
++}));
++vi.mock("next/navigation", () => ({
++  redirect: (to: string) => {
++    throw Object.assign(new Error("NEXT_REDIRECT"), { to });
++  },
++}));
++vi.mock("next/server", () => ({ after: () => {} }));
++vi.mock("@/lib/partners/referrals", () => ({ submitReferral: async () => ({ ok: false, state: {} }) }));
++vi.mock("@/lib/partners/portal", () => ({ appOrigin: () => "https://app.example.com", programByCode: async () => null }));
++
++import { searchReferrals } from "@/lib/partners/referral-actions";
++
++const CODE = "a1b2c3d4e5f6";
++const form = (q: string) => {
++  const data = new FormData();
++  data.set("q", q);
++  return data;
++};
++const run = async (q: string) => {
++  try {
++    await searchReferrals(CODE, form(q));
++  } catch (caught) {
++    return (caught as { to?: string }).to;
++  }
++};
++
++beforeEach(() => {
++  jar.set.length = 0;
++  jar.origin = "https://app.example.com";
++});
++
++test("a search is kept in an HttpOnly cookie under the program's path, and the page opens with no search in its address", async () => {
++  expect(await run("  Gonzalez Landscaping ")).toBe(`/partners/${CODE}/referrals`);
++  expect(jar.set).toEqual([
++    { name: "partner_search", value: "Gonzalez Landscaping", options: { httpOnly: true, sameSite: "lax", secure: true, path: `/partners/${CODE}`, maxAge: 1800 } },
++  ]);
++});
++
++test("an empty search clears it; a long one is cut to 100 characters", async () => {
++  await run("");
++  expect(jar.set[0]).toMatchObject({ value: "", options: { maxAge: 0 } });
++  await run("x".repeat(300));
++  expect(jar.set[1]!.value).toHaveLength(100);
++});
++
++test("a post from another site sets nothing", async () => {
++  jar.origin = "https://evil.example";
++  expect(await run("Gonzalez")).toBe(`/partners/${CODE}/referrals`);
++  expect(jar.set).toEqual([]);
++});

@@ -1,0 +1,670 @@
+diff --git a/docs/partner-portal-cutover.md b/docs/partner-portal-cutover.md
+new file mode 100644
+index 00000000..cd81e111
+--- /dev/null
++++ b/docs/partner-portal-cutover.md
+@@ -0,0 +1,149 @@
++# Moving partners from the old portal to the CRM
++
++This is the checklist for the day you switch partners from the old partner portal (partners.trifectacreditsolutions.com) to the partner
++portal inside the CRM. Only you run these steps. Plan about an hour. Partners cannot send referrals between step 2 and step 7, so pick a
++quiet time.
++
++In the commands below:
++
++- **SERVER** is the server address in `partner-portal/scripts/push-secrets.sh` (the `HOST=` line), the same one you used to set up the
++  old portal.
++- **CLIENT** is the number of the Trifecta Funding client in the CRM. Open the client; it is the number after `/clients/` in the address bar.
++- Run the commands in **Git Bash** on your PC, unless a step says "on the server".
++
++## 1. Get the CRM ready (the day before is fine)
++
++1. Open the Trifecta Funding client, then **Settings → Sync**, and run **Start import from GoHighLevel**. Wait until it says it is done.
++   The import below uses it to find each old referral's contact. Referrals it cannot match are still brought over, just without a contact.
++2. Open **Funding → Partners**. If the program is not started yet, press **Start the program**.
++3. Under **Partner agreement and W-9**, choose the documents (or press **Add the starter documents**).
++4. Check that the client has an email account connected (**Settings → Connections**). Without one, partners get no sign-in links.
++5. Copy the address next to **Partners sign in at**. You need it in step 6.
++
++## 2. Turn the old portal off (on the server)
++
++```bash
++ssh -i ~/.ssh/content_intel_oracle SERVER
++sudo systemctl disable --now partner-portal
++```
++
++From now on the old portal takes no new referrals, so nothing is missed in the copy.
++
++## 3. Make a copy of the old database (on the server)
++
++Still signed in to the server:
++
++```bash
++mkdir -m 700 ~/pp-export
++sudo node -e "new (require('node:sqlite').DatabaseSync)('/var/lib/partner-portal/portal.db', { readOnly: true }).exec(\"VACUUM INTO '$HOME/pp-export/portal-export.db'\")"
++sudo chown "$USER" ~/pp-export/portal-export.db
++exit
++```
++
++This only reads the old database. The copy goes into a folder only you can open.
++
++## 4. Bring the copy to your PC and remove it from the server
++
++```bash
++mkdir -p ~/Documents/partner-portal-export
++scp -i ~/.ssh/content_intel_oracle SERVER:pp-export/portal-export.db ~/Documents/partner-portal-export/portal-export.db
++ssh -i ~/.ssh/content_intel_oracle SERVER 'rm -r ~/pp-export'
++```
++
++The copy holds partners' names and emails. Keep it in that folder, and do not email it or put it in a shared drive.
++
++## 5. Import into the CRM
++
++Open Git Bash in the CRM folder (the one that has `scripts/import-partner-portal.ts`). The script talks to the live CRM database only
++when you name it, so you type its address and key for this one window. Find both in the Supabase dashboard of the live project:
++**Project Settings → API** (the project URL, and the `service_role` key).
++
++```bash
++export NEXT_PUBLIC_SUPABASE_URL="https://YOUR-PROJECT.supabase.co"
++read -rs SUPABASE_SERVICE_ROLE_KEY && export SUPABASE_SERVICE_ROLE_KEY
++```
++
++After the second line, paste the key and press Enter. Nothing shows while you paste, and the key is not saved in your command history.
++
++First a dry run. It writes nothing; it only says what it would do:
++
++```bash
++npx tsx scripts/import-partner-portal.ts ~/Documents/partner-portal-export/portal-export.db --client CLIENT --target YOUR-PROJECT.supabase.co
++```
++
++Read what it prints. It shows numbers and old row numbers only, never a name, email or partner code:
++
++- **Partners: N to add.** Every partner of the old portal. Admin rows are skipped on purpose (your team signs in to the CRM, not the portal).
++- **Referrals: N to add.**
++- **Kept without a contact.** Old referrals whose GoHighLevel contact is not in the CRM. They still come over and show in the partner's
++  list. If there are many, the GoHighLevel import in step 1 probably did not finish. Run it again, then run the dry run again.
++- **Not imported.** Rows that do not fit the new portal, by old row number. Tell Claude the numbers if you want them looked at.
++
++If it looks right, run the same command with `--apply` at the end:
++
++```bash
++npx tsx scripts/import-partner-portal.ts ~/Documents/partner-portal-export/portal-export.db --client CLIENT --target YOUR-PROJECT.supabase.co --apply
++```
++
++Running it twice is safe: the second run adds nothing. If it stops halfway (for example the internet drops), run it again.
++
++Close the Git Bash window when done, so the key is gone.
++
++## 6. Send old addresses to the new portal (on the server)
++
++```bash
++ssh -i ~/.ssh/content_intel_oracle SERVER
++sudo nano /etc/caddy/sites/partner-portal.caddy
++```
++
++Replace everything in the file with these lines, putting the address you copied in step 1 after `redir`:
++
++```
++partners.trifectacreditsolutions.com {
++	redir https://THE-ADDRESS-YOU-COPIED
++}
++```
++
++Save (Ctrl+O, Enter, Ctrl+X), then:
++
++```bash
++sudo systemctl reload caddy
++exit
++```
++
++Open partners.trifectacreditsolutions.com in your browser. It should land on the new partner sign-in page. Do not run the old portal's
++`deploy/setup.sh` again: it would put the old site back.
++
++## 7. Send everyone a fresh sign-in link
++
++Old sign-in links and sessions are not carried over, so every partner signs in fresh, with the same email as before.
++
++1. Open **Funding → Partners**. The imported partners are there with their old codes (TP-...). Partners who were turned off in the old
++   portal show as **Paused**.
++2. Open each active partner and press **Send a sign-in link**.
++3. If a partner should earn commission, set **Earns commission** to Yes on their page. Everyone starts on No, because the old portal
++   recorded no payments.
++4. Send each partner their agreement (and the W-9 if they earn commission) from their page. Nothing they signed before is carried over.
++
++## What partners see
++
++- A sign-in page that asks for their email. They get a link by email; it works once, for 15 minutes.
++- Their partner code is the same as before.
++- **My referrals** lists their old referrals. The business shows as "Not recorded", because the old portal did not ask for it. The status
++  comes from the deal in the CRM; a referral with no deal shows "Received".
++- **Documents**: the agreement (and the W-9) to sign.
++- New referrals go straight into the CRM, not into GoHighLevel.
++
++## What the import does not do
++
++- It writes no consent. The old checkbox was the partner's word, not the business owner's own confirmation, so no one is marked as agreeing
++  to marketing. You may still call them by hand.
++- It sends no email, alert or workflow. Old referrals are history, not new leads.
++- Referrals that were for credit repair only come over for the record, but are never linked to a funding deal.
++- Old referrals that the old portal marked as "already a contact" show under **Referrals to check** on the Partners page. Choose **Give
++  credit** or **No credit** for each when you have time.
++
++## When it is all done
++
++After a week with no problems, delete `~/Documents/partner-portal-export` on your PC. You can also delete the old portal's server files
++then; until you do, turning it back on is: put the old Caddy file back by running the old portal's `deploy/setup.sh` again.
+diff --git a/scripts/import-partner-portal.ts b/scripts/import-partner-portal.ts
+new file mode 100644
+index 00000000..c0562899
+--- /dev/null
++++ b/scripts/import-partner-portal.ts
+@@ -0,0 +1,262 @@
++// Task 94e: brings the old partner portal's partners and referrals into a client's partner program. Run by Renan, never by an agent on a
++// real database. Steps and the export command: docs/partner-portal-cutover.md.
++//
++// Usage: npx tsx scripts/import-partner-portal.ts <export.db> --client <id> [--apply] [--target <supabase host>]
++//   <export.db>  a copy of the old portal's SQLite database, opened read-only
++//   --client     the CRM client whose partner program receives them (the program must exist: Partners page, "Start the program")
++//   --apply      write; without it the run is a dry run and writes nothing
++//   --target     needed when NEXT_PUBLIC_SUPABASE_URL is not on this machine: the URL's host, typed out, so a hosted database is never
++//                written by accident
++//
++// What it does (review §4.6, EN181, EN182, EN210, EN212b):
++//  * Partners: admin rows are skipped (staff are CRM members). Each other row becomes a partner with its old TP code, kind "other",
++//    active or paused, Earns commission = No (the old portal paid nobody), no agreement or W-9 (they sign again through the portal), and
++//    one sign-in person with the old email (lower case). Sign-in links and sessions are not copied: everyone signs in fresh.
++//  * Referrals: the contact comes from sync_map (the GoHighLevel import must run first); the deal is the contact's newest deal in a
++//    program pipeline that no referral holds yet, never for a credit-repair-only referral. No contact found: kept with none, listed by
++//    old id. The old consent was the partner's word, not the owner's double opt-in, so no consent is written (owner_consent_at stays
++//    empty); its version and the hash of its text are kept. The old portal asked no business name or purpose: "Not recorded" and
++//    "Not sure yet". The outcome is copied (an old existing_contact referral waits as a claim for staff).
++//  * No engine event, alert or email: these are history, not new referrals.
++//  * Again with --apply adds nothing: a partner is found by its code, its person by email, a referral by partner, date and names.
++//  * The output is counts and old row ids only: never a name, an email or a partner code. A database error prints its code, not its text.
++import { createHash } from "node:crypto";
++import { DatabaseSync } from "node:sqlite";
++import { parseArgs } from "node:util";
++import type { SupabaseClient } from "@supabase/supabase-js";
++import type { Database } from "@/lib/database.types";
++import { isLocalUrl, serviceClient } from "./shared";
++
++type Db = SupabaseClient<Database>;
++
++// The old portal's consent text (its src/referrals.js, version v1): kept as a hash, as the new portal keeps the text it shows.
++const OLD_CONSENT_TEXT = "This person asked me to refer them and agreed to be contacted by Trifecta.";
++const OLD_CONSENT_SHA = createHash("sha256").update(OLD_CONSENT_TEXT, "utf8").digest("hex");
++const NOT_RECORDED = "Not recorded";
++const PURPOSE = "Not sure yet";
++
++type OldPartner = { id: number; partner_code: string | null; name: string; email: string; is_admin: number; active: number };
++type OldReferral = {
++  id: number;
++  partner_id: number;
++  ghl_contact_id: string | null;
++  first_name: string;
++  last_name: string;
++  interest: string;
++  outcome: string;
++  consent_text_version: string;
++  created_at: string;
++};
++
++export type Report = {
++  apply: boolean;
++  partners: { add: number; already: number; admins: number; skipped: string[] };
++  referrals: { add: number; already: number; noContact: number[]; creditOnly: number; orphans: number[]; skipped: string[] };
++};
++
++/** Null when the run may go on; else why not. Local (this machine) needs nothing; anything else needs --target with its exact host. */
++export function targetProblem(url: string, target: string | undefined): string | null {
++  if (!URL.canParse(url)) return "Refusing to run: NEXT_PUBLIC_SUPABASE_URL is not an address. Nothing was changed.";
++  const host = new URL(url).host;
++  if (target === undefined) {
++    return isLocalUrl(url)
++      ? null
++      : `Refusing to run: NEXT_PUBLIC_SUPABASE_URL points at ${host}, which is not this machine. To import there on purpose, add --target ${host}. Nothing was changed.`;
++  }
++  return target === host ? null : `Refusing to run: --target ${target} does not match NEXT_PUBLIC_SUPABASE_URL (${host}). Nothing was changed.`;
++}
++
++/** The old portal's partners and referrals, read from a copy of its database opened read-only. */
++export function readOldPortal(path: string): { partners: OldPartner[]; referrals: OldReferral[] } {
++  const db = new DatabaseSync(path, { readOnly: true });
++  try {
++    const partners = db.prepare("SELECT id, partner_code, name, email, is_admin, active FROM partners ORDER BY id").all() as unknown as OldPartner[];
++    const referrals = db
++      .prepare("SELECT id, partner_id, ghl_contact_id, first_name, last_name, interest, outcome, consent_text_version, created_at FROM referrals ORDER BY id")
++      .all() as unknown as OldReferral[];
++    return { partners, referrals };
++  } finally {
++    db.close();
++  }
++}
++
++// The new tables' own checks, so a row that would not fit is listed instead of stopping the run.
++const length = (text: string) => Array.from(text).length;
++const fitsName = (text: string, max: number, strict: boolean) =>
++  length(text) >= 1 && length(text) <= max && !(strict ? /[\u0000-\u001f\u007f<>]/ : /[\u0000-\u001f\u007f]/).test(text);
++const fitsEmail = (email: string) => email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
++
++// A database error: its code and the step, never its text (which can carry the row's values).
++function dbError(step: string, error: { code?: string } | null): Error {
++  return new Error(`The import stopped: database error ${error?.code ?? "unknown"} while ${step}. What was written before stays; run the same command again once it is fixed (nothing is added twice).`);
++}
++async function must<T>(step: string, query: PromiseLike<{ data: T; error: { code?: string } | null }>): Promise<T> {
++  const { data, error } = await query;
++  if (error) throw dbError(step, error);
++  return data;
++}
++const list = async <T>(step: string, query: PromiseLike<{ data: T[] | null; error: { code?: string } | null }>): Promise<T[]> => (await must(step, query)) ?? [];
++
++export async function importPartnerPortal(db: Db, clientId: number, old: ReturnType<typeof readOldPortal>, apply: boolean): Promise<Report> {
++  const report: Report = {
++    apply,
++    partners: { add: 0, already: 0, admins: 0, skipped: [] },
++    referrals: { add: 0, already: 0, noContact: [], creditOnly: 0, orphans: [], skipped: [] },
++  };
++  const program = await must("reading the partner program", db.from("partner_programs").select("pipeline_keys").eq("client_id", clientId).maybeSingle());
++  if (!program) throw new Error(`No partner program for client ${clientId}. Start it on the client's Partners page first. Nothing was changed.`);
++  const pipelineIds = (await list("reading the program's pipelines", db.from("pipelines").select("id").eq("client_id", clientId).in("key", program.pipeline_keys))).map((p) => p.id);
++
++  // old partner id -> the new partner and person (null in a dry run when they would be added now)
++  const imported = new Map<number, { partnerId: number | null; userId: number | null }>();
++  for (const p of old.partners) {
++    if (p.is_admin) {
++      report.partners.admins++;
++      continue;
++    }
++    const code = p.partner_code ?? "";
++    const name = p.name.trim();
++    const email = p.email.trim().toLowerCase();
++    if (!/^[A-Z]{1,4}-[0-9]{1,9}$/.test(code) || !fitsName(name, 200, false) || !fitsEmail(email)) {
++      report.partners.skipped.push(`old partner ${p.id} (its code, name or email does not fit the new portal)`);
++      continue;
++    }
++    const partner = await must("looking up a partner", db.from("partners").select("id").eq("client_id", clientId).eq("code", code).maybeSingle());
++    const user = await must("looking up a sign-in person", db.from("partner_users").select("id, partner_id").eq("client_id", clientId).eq("email", email).maybeSingle());
++    if (user && user.partner_id !== partner?.id) {
++      report.partners.skipped.push(`old partner ${p.id} (its email already signs in for another partner of this program)`);
++      continue;
++    }
++    let partnerId = partner?.id ?? null;
++    if (partner) report.partners.already++;
++    else {
++      report.partners.add++;
++      if (apply) {
++        const row = { client_id: clientId, code, name, kind: "other", status: p.active ? "active" : "paused", earns_commission: false };
++        partnerId = (await must(`adding old partner ${p.id}`, db.from("partners").insert(row).select("id").single()))!.id; // single(): a row, or an error
++      }
++    }
++    let userId = user?.id ?? null;
++    if (!user && apply) {
++      userId = (await must(`adding old partner ${p.id}'s person`, db.from("partner_users").insert({ client_id: clientId, partner_id: partnerId!, name, email }).select("id").single()))!.id;
++    }
++    imported.set(p.id, { partnerId, userId });
++  }
++
++  const heldDeals = new Set<number>(); // deals this run gave a referral (a dry run writes none, so it remembers them here)
++  for (const r of old.referrals) {
++    const owner = imported.get(r.partner_id);
++    if (!owner) {
++      report.referrals.orphans.push(r.id);
++      continue;
++    }
++    const first = r.first_name.trim();
++    const last = r.last_name.trim();
++    const at = Date.parse(r.created_at);
++    if (!fitsName(first, 50, true) || !fitsName(last, 50, true) || Number.isNaN(at) || r.consent_text_version !== "v1" || !["created", "existing_contact"].includes(r.outcome)) {
++      report.referrals.skipped.push(`old referral ${r.id} (its names, date, consent version or outcome do not fit the new portal)`);
++      continue;
++    }
++    const createdAt = new Date(at).toISOString();
++    if (owner.partnerId !== null) {
++      const found = await list(
++        `looking up old referral ${r.id}`,
++        db.from("referrals").select("id").eq("client_id", clientId).eq("partner_id", owner.partnerId).eq("created_at", createdAt).eq("first_name", first).eq("last_name", last).limit(1),
++      );
++      if (found.length) {
++        report.referrals.already++;
++        continue;
++      }
++    }
++
++    let contactId: number | null = null;
++    if (r.ghl_contact_id) {
++      const mapped = await list(
++        `matching old referral ${r.id}`,
++        db.from("sync_map").select("local_id").eq("client_id", clientId).in("record_type", ["contact", "contact_alias"]).eq("ghl_id", r.ghl_contact_id).limit(1),
++      );
++      if (mapped[0]) {
++        const contact = await must(`matching old referral ${r.id}`, db.from("contacts").select("id").eq("client_id", clientId).eq("id", mapped[0].local_id).maybeSingle());
++        contactId = contact?.id ?? null;
++      }
++    }
++    if (contactId === null) report.referrals.noContact.push(r.id);
++
++    let dealId: number | null = null;
++    if (r.interest === "credit") report.referrals.creditOnly++;
++    else if (contactId !== null && pipelineIds.length) {
++      const deals = await list(
++        `finding old referral ${r.id}'s deal`,
++        db.from("opportunities").select("id").eq("client_id", clientId).eq("contact_id", contactId).in("pipeline_id", pipelineIds).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(20),
++      );
++      const ids = deals.map((d) => d.id);
++      const held = ids.length
++        ? (await list(`finding old referral ${r.id}'s deal`, db.from("referrals").select("opportunity_id").eq("client_id", clientId).in("opportunity_id", ids))).map((x) => x.opportunity_id)
++        : [];
++      dealId = ids.find((id) => !held.includes(id) && !heldDeals.has(id)) ?? null;
++      if (dealId !== null) heldDeals.add(dealId);
++    }
++
++    report.referrals.add++;
++    if (apply) {
++      const row = {
++        client_id: clientId,
++        partner_id: owner.partnerId!,
++        partner_user_id: owner.userId,
++        source: "form",
++        contact_id: contactId,
++        opportunity_id: dealId,
++        first_name: first,
++        last_name: last,
++        business_name: NOT_RECORDED,
++        purpose: PURPOSE,
++        outcome: r.outcome,
++        consent_version: "v1",
++        consent_sha256: OLD_CONSENT_SHA,
++        created_at: createdAt,
++      };
++      await must(`adding old referral ${r.id}`, db.from("referrals").insert(row).select("id").single());
++    }
++  }
++  return report;
++}
++
++/** What the run prints: counts and old row ids, nothing else. */
++export function formatReport(report: Report): string {
++  const done = report.apply ? "added" : "to add";
++  const p = report.partners;
++  const r = report.referrals;
++  const lines = [
++    report.apply ? "Import done." : "Dry run: nothing was written. Run the same command with --apply to import.",
++    `Partners: ${p.add} ${done}, ${p.already} already imported, ${p.admins} admin row${p.admins === 1 ? "" : "s"} skipped, ${p.skipped.length} not imported.`,
++    `Referrals: ${r.add} ${done}, ${r.already} already imported, ${r.orphans.length + r.skipped.length} not imported.`,
++  ];
++  if (r.noContact.length) lines.push(`  Kept without a contact (their GoHighLevel contact is not in the CRM), old referral ids: ${r.noContact.join(", ")}`);
++  if (r.creditOnly) lines.push(`  For credit repair only (kept, never linked to a funding deal): ${r.creditOnly}`);
++  if (r.orphans.length) lines.push(`  Not imported, referred by a row that was not imported (an admin or a skipped partner), old referral ids: ${r.orphans.join(", ")}`);
++  for (const why of [...p.skipped, ...r.skipped]) lines.push(`  Not imported: ${why}`);
++  return lines.join("\n");
++}
++
++async function main() {
++  const { values, positionals } = parseArgs({
++    allowPositionals: true,
++    options: { client: { type: "string" }, apply: { type: "boolean", default: false }, target: { type: "string" } },
++  });
++  const clientId = Number(values.client);
++  if (positionals.length !== 1 || !Number.isSafeInteger(clientId) || clientId < 1) {
++    throw new Error("Usage: npx tsx scripts/import-partner-portal.ts <export.db> --client <id> [--apply] [--target <supabase host>]");
++  }
++  const db = serviceClient(); // reads the environment, else .env.local; makes no request yet
++  const problem = targetProblem(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", values.target);
++  if (problem) throw new Error(problem);
++  const old = readOldPortal(positionals[0]!);
++  console.log(formatReport(await importPartnerPortal(db, clientId, old, values.apply)));
++}
++
++if (process.argv[1]?.replaceAll("\\", "/").endsWith("scripts/import-partner-portal.ts")) {
++  main().catch((e) => {
++    console.error(e instanceof Error ? e.message : "The import stopped.");
++    process.exit(1);
++  });
++}
+diff --git a/tests/integration/partner-import.test.ts b/tests/integration/partner-import.test.ts
+new file mode 100644
+index 00000000..4ca46b01
+--- /dev/null
++++ b/tests/integration/partner-import.test.ts
+@@ -0,0 +1,214 @@
++// Task 94e: the old partner portal's import (scripts/import-partner-portal.ts) end to end against the local Supabase. The old database is a
++// fixture SQLite file built here with known fake strings, never Renan's own. Acceptance (1) the dry run writes nothing, (2) --apply twice adds
++// nothing the second time, (3) the output holds no email, name or partner code, (4) admin rows are skipped, (5) a referral whose GoHighLevel
++// id is not in sync_map is kept with no contact and listed by its old id, (6) old TP codes are kept. Plus: no consent is written (EN210),
++// partners import with Earns commission = No (EN212b), and a non-local Supabase is refused unless --target names it.
++import { spawnSync } from "node:child_process";
++import { createHash, randomUUID } from "node:crypto";
++import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { DatabaseSync } from "node:sqlite";
++import { afterAll, beforeAll, expect, test } from "vitest";
++import { Fixture, localAdmin, ok } from "./db";
++
++const admin = localAdmin();
++const stamp = randomUUID().slice(0, 8);
++const dir = mkdtempSync(join(tmpdir(), "partner-import-"));
++const oldDb = join(dir, "portal-export.db");
++let fx: Fixture;
++let clientId = 0;
++let dealId = 0;
++let contactA = 0;
++let contactB = 0;
++let oldHash = "";
++const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
++
++// Every string a run must never print: names, emails (as stored and lower-cased) and partner codes.
++const SECRET = {
++  adminName: `Ambrosia Adminfixture${stamp}`,
++  adminEmail: `Ambrosia.Admin-${stamp}@Example.test`,
++  p1Name: `Zebulon Quartermaine${stamp}`,
++  p1Email: `Zeb.Quarter-${stamp}@Example.test`,
++  p1Code: "TP-0417",
++  p2Name: `Philippa Gravesend${stamp}`,
++  p2Email: `pgravesend-${stamp}@example.test`,
++  p2Code: "TP-0932",
++  r1First: `Oswaldine${stamp}`,
++  r1Last: "Pettigrewfixture",
++  r2First: `Leocadio${stamp}`,
++  r2Last: "Wainwrightfixture",
++  r3First: `Henrietta${stamp}`,
++  r3Last: "Blackthornfixture",
++  r4First: `Cornelius${stamp}`,
++  r4Last: "Ashdownfixture",
++};
++const GHL = { matched: `ghl-a-${stamp}`, existing: `ghl-b-${stamp}`, missing: `ghl-missing-${stamp}` };
++
++// The old portal's tables (partners and referrals as in its src/db.js), filled with fake rows.
++function buildOldDb() {
++  const db = new DatabaseSync(oldDb);
++  db.exec(`
++    CREATE TABLE partners (id INTEGER PRIMARY KEY, partner_code TEXT UNIQUE, name TEXT NOT NULL, referral_name TEXT,
++      email TEXT NOT NULL UNIQUE COLLATE NOCASE, is_admin INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
++      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')));
++    CREATE TABLE login_tokens (token_hash TEXT PRIMARY KEY, partner_id INTEGER NOT NULL, expires_at TEXT NOT NULL, used_at TEXT);
++    CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, partner_id INTEGER NOT NULL, csrf_token TEXT NOT NULL, expires_at TEXT NOT NULL);
++    CREATE TABLE referrals (id INTEGER PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id), ghl_contact_id TEXT,
++      first_name TEXT NOT NULL, last_name TEXT NOT NULL, interest TEXT NOT NULL, outcome TEXT NOT NULL, consent_text_version TEXT NOT NULL,
++      consent_at TEXT NOT NULL, created_at TEXT NOT NULL, cached_status TEXT, status_checked_at TEXT);`);
++  const partner = db.prepare("INSERT INTO partners (id, partner_code, name, referral_name, email, is_admin, active) VALUES (?, ?, ?, ?, ?, ?, ?)");
++  partner.run(1, null, SECRET.adminName, null, SECRET.adminEmail, 1, 1);
++  partner.run(7, SECRET.p1Code, SECRET.p1Name, SECRET.p1Name, SECRET.p1Email, 0, 1);
++  partner.run(9, SECRET.p2Code, SECRET.p2Name, SECRET.p2Name, SECRET.p2Email, 0, 0);
++  db.prepare("INSERT INTO login_tokens VALUES ('h1', 7, '2026-09-25T00:00:00Z', NULL)").run();
++  db.prepare("INSERT INTO sessions VALUES ('s1', 7, 'c1', '2026-09-30T00:00:00Z')").run();
++  const referral = db.prepare(
++    "INSERT INTO referrals (id, partner_id, ghl_contact_id, first_name, last_name, interest, outcome, consent_text_version, consent_at, created_at, cached_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'v1', ?, ?, 'Received')",
++  );
++  referral.run(21, 7, GHL.matched, SECRET.r1First, SECRET.r1Last, "funding", "created", "2026-09-25T14:03:11Z", "2026-09-25T14:03:11Z");
++  referral.run(22, 7, GHL.missing, SECRET.r2First, SECRET.r2Last, "both", "created", "2026-09-25T15:00:00Z", "2026-09-25T15:00:00Z");
++  referral.run(23, 9, GHL.existing, SECRET.r3First, SECRET.r3Last, "credit", "existing_contact", "2026-09-25T16:00:00Z", "2026-09-25T16:00:00Z");
++  referral.run(24, 1, null, SECRET.r4First, SECRET.r4Last, "funding", "created", "2026-09-25T17:00:00Z", "2026-09-25T17:00:00Z");
++  db.close();
++}
++
++// Runs the script as Renan would (it reads .env.local itself); `env` overrides the environment.
++function run(args: string[], env: Record<string, string> = {}) {
++  const out = spawnSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", "scripts/import-partner-portal.ts", oldDb, ...args], {
++    encoding: "utf8",
++    env: { ...process.env, ...env },
++    timeout: 120_000,
++  });
++  return { code: out.status, text: `${out.stdout}\n${out.stderr}` };
++}
++
++function expectNothingPrivate(text: string) {
++  for (const value of Object.values(SECRET)) {
++    expect(text.toLowerCase()).not.toContain(value.toLowerCase());
++  }
++  expect(text).not.toMatch(/TP-\d{4}/);
++  expect(text).not.toMatch(/@/);
++}
++
++async function counts() {
++  const head = { count: "exact" as const, head: true };
++  const [partners, users, referrals, consents] = await Promise.all([
++    admin.from("partners").select("id", head).eq("client_id", clientId),
++    admin.from("partner_users").select("id", head).eq("client_id", clientId),
++    admin.from("referrals").select("id", head).eq("client_id", clientId),
++    admin.from("consents").select("id", head).eq("client_id", clientId),
++  ]);
++  return { partners: partners.count, users: users.count, referrals: referrals.count, consents: consents.count };
++}
++
++beforeAll(async () => {
++  buildOldDb();
++  oldHash = hashOf(oldDb);
++  fx = await Fixture.create(admin);
++  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Import Funding ${stamp}`, pack_key: "funding" }).select("id").single(), "make a client").id;
++  ok(await admin.from("partner_programs").insert({ client_id: clientId, name: "Trifecta Funding", kind: "funding" }).select("id"), "start the program");
++  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make the pipeline").id;
++  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "new_application", name: "New Application", position: 0, kind: "open" }).select("id").single(), "make a stage").id;
++  // the GoHighLevel import already ran: two of the three GHL ids are in sync_map
++  contactA = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "A" }).select("id").single(), "make contact A").id;
++  contactB = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "B" }).select("id").single(), "make contact B").id;
++  ok(await admin.from("sync_map").insert([
++    { client_id: clientId, record_type: "contact", local_id: contactA, ghl_id: GHL.matched },
++    { client_id: clientId, record_type: "contact", local_id: contactB, ghl_id: GHL.existing },
++  ]).select("id"), "map the GHL ids");
++  dealId = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactA, name: "Deal A" }).select("id").single(), "make a deal").id;
++  // contact B has a funding deal too, but its old referral was for credit repair only: it is never linked to a funding deal
++  ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactB, name: "Deal B" }).select("id"), "make deal B");
++}, 60_000);
++
++afterAll(async () => {
++  await fx?.cleanup();
++  rmSync(dir, { recursive: true, force: true });
++});
++
++test("a missing or wrong --client is refused before anything is read", () => {
++  const missing = run([]);
++  expect(missing.code).toBe(1);
++  expect(missing.text).toContain("--client");
++  const unknown = run(["--client", "999999999"]);
++  expect(unknown.code).toBe(1);
++  expect(unknown.text).toContain("No partner program");
++});
++
++test("a Supabase that is not on this machine is refused unless --target names it", async () => {
++  const away = { NEXT_PUBLIC_SUPABASE_URL: "https://abcdefghijkl.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "not-a-real-key" };
++  const refused = run(["--client", String(clientId), "--apply"], away);
++  expect(refused.code).toBe(1);
++  expect(refused.text).toContain("Refusing to run");
++  expect(refused.text).toContain("--target abcdefghijkl.supabase.co");
++  const wrong = run(["--client", String(clientId), "--apply", "--target", "other.supabase.co"], away);
++  expect(wrong.code).toBe(1);
++  expect(wrong.text).toContain("does not match");
++  expect(await counts()).toEqual({ partners: 0, users: 0, referrals: 0, consents: 0 });
++});
++
++test("the dry run writes nothing and says what it would do, with no name, email or code", async () => {
++  const dry = run(["--client", String(clientId)]);
++  expect(dry.code, dry.text).toBe(0);
++  expect(dry.text).toContain("Dry run");
++  expect(dry.text).toMatch(/Partners: 2 to add, 0 already imported, 1 admin row skipped/);
++  expect(dry.text).toMatch(/Referrals: 3 to add, 0 already imported/);
++  expect(dry.text).toMatch(/without a contact[^\n]*: 22\b/);
++  expect(dry.text).toMatch(/referred by a row that was not imported[^\n]*: 24\b/);
++  expectNothingPrivate(dry.text);
++  expect(await counts()).toEqual({ partners: 0, users: 0, referrals: 0, consents: 0 });
++});
++
++test("--apply imports partners with their old codes, skips admins, keeps an unmatched referral, invents no consent", async () => {
++  const first = run(["--client", String(clientId), "--apply"]);
++  expect(first.code, first.text).toBe(0);
++  expect(first.text).toMatch(/Partners: 2 added, 0 already imported, 1 admin row skipped/);
++  expect(first.text).toMatch(/Referrals: 3 added, 0 already imported/);
++  expect(first.text).toMatch(/without a contact[^\n]*: 22\b/);
++  expectNothingPrivate(first.text);
++
++  const partners = ok(await admin.from("partners").select("id, code, name, kind, status, earns_commission, contact_id").eq("client_id", clientId).order("code"), "read partners");
++  expect(partners.map((p) => [p.code, p.name, p.kind, p.status, p.earns_commission])).toEqual([
++    [SECRET.p1Code, SECRET.p1Name, "other", "active", false],
++    [SECRET.p2Code, SECRET.p2Name, "other", "paused", false],
++  ]);
++  const users = ok(await admin.from("partner_users").select("partner_id, name, email, last_sign_in_at").eq("client_id", clientId).order("email"), "read users");
++  expect(users.map((u) => u.email).sort()).toEqual([SECRET.p1Email.toLowerCase(), SECRET.p2Email.toLowerCase()].sort());
++  expect(users.every((u) => u.last_sign_in_at === null)).toBe(true);
++  expect(users.map((u) => u.email)).not.toContain(SECRET.adminEmail.toLowerCase());
++  // no sign-in links or sessions come over: everyone signs in fresh
++  const links = await admin.from("partner_login_links").select("id", { count: "exact", head: true }).eq("client_id", clientId);
++  const sessions = await admin.from("partner_sessions").select("id_hash", { count: "exact", head: true }).eq("client_id", clientId);
++  expect([links.count, sessions.count]).toEqual([0, 0]);
++
++  const referrals = ok(
++    await admin.from("referrals").select("partner_id, first_name, contact_id, opportunity_id, outcome, source, consent_version, consent_sha256, owner_consent_at, confirm_hash, business_name, purpose, created_at").eq("client_id", clientId).order("created_at"),
++    "read referrals",
++  );
++  const byFirst = Object.fromEntries(referrals.map((r) => [r.first_name, r]));
++  const p1 = partners.find((p) => p.code === SECRET.p1Code)!.id;
++  expect(byFirst[SECRET.r1First]).toMatchObject({ partner_id: p1, contact_id: contactA, opportunity_id: dealId, outcome: "created", source: "form" });
++  expect(byFirst[SECRET.r2First]).toMatchObject({ partner_id: p1, contact_id: null, opportunity_id: null, outcome: "created" });
++  expect(byFirst[SECRET.r3First]).toMatchObject({ contact_id: contactB, opportunity_id: null, outcome: "existing_contact" });
++  expect(byFirst[SECRET.r4First]).toBeUndefined(); // referred by the admin row
++  expect(new Date(byFirst[SECRET.r1First]!.created_at).toISOString()).toBe("2026-09-25T14:03:11.000Z");
++  for (const r of referrals) {
++    expect(r).toMatchObject({ consent_version: "v1", owner_consent_at: null, confirm_hash: null, business_name: "Not recorded", purpose: "Not sure yet" });
++    expect(r.consent_sha256).toMatch(/^[0-9a-f]{64}$/);
++  }
++  expect((await counts()).consents).toBe(0);
++});
++
++test("--apply a second time adds nothing", async () => {
++  const before = await counts();
++  const second = run(["--client", String(clientId), "--apply"]);
++  expect(second.code, second.text).toBe(0);
++  expect(second.text).toMatch(/Partners: 0 added, 2 already imported, 1 admin row skipped/);
++  expect(second.text).toMatch(/Referrals: 0 added, 3 already imported/);
++  expectNothingPrivate(second.text);
++  expect(await counts()).toEqual(before);
++  // the old database was only read: the file is unchanged and no journal file was made beside it
++  expect(hashOf(oldDb)).toBe(oldHash);
++  expect(readdirSync(dir)).toEqual(["portal-export.db"]);
++});
+diff --git a/tests/unit/scripts/import-partner-portal.test.ts b/tests/unit/scripts/import-partner-portal.test.ts
+new file mode 100644
+index 00000000..fd717038
+--- /dev/null
++++ b/tests/unit/scripts/import-partner-portal.test.ts
+@@ -0,0 +1,21 @@
++import { expect, test } from "vitest";
++import { targetProblem } from "../../../scripts/import-partner-portal";
++
++// Task 94e: the import runs against this machine's Supabase, or against another only when --target names that exact host.
++test.each([
++  ["http://127.0.0.1:56321", undefined, null],
++  ["http://localhost:56321", undefined, null],
++  ["http://[::1]:56321", undefined, null],
++  ["http://127.0.0.1:56321", "127.0.0.1:56321", null],
++  ["https://abcdefgh.supabase.co", "abcdefgh.supabase.co", null],
++  ["https://abcdefgh.supabase.co", undefined, "add --target abcdefgh.supabase.co"],
++  ["http://localhost.example.com:56321", undefined, "not this machine"],
++  ["https://abcdefgh.supabase.co", "other.supabase.co", "does not match"],
++  ["https://abcdefgh.supabase.co", "https://abcdefgh.supabase.co", "does not match"],
++  ["http://127.0.0.1:56321", "abcdefgh.supabase.co", "does not match"],
++  ["", undefined, "not an address"],
++])("targetProblem(%j, %j)", (url, target, problem) => {
++  const said = targetProblem(url, target);
++  if (problem === null) expect(said).toBeNull();
++  else expect(said).toContain(problem);
++});

@@ -1,0 +1,955 @@
+diff --git a/src/app/(app)/agency/incidents/page.tsx b/src/app/(app)/agency/incidents/page.tsx
+index 3eeb5704..12651eaa 100644
+--- a/src/app/(app)/agency/incidents/page.tsx
++++ b/src/app/(app)/agency/incidents/page.tsx
+@@ -1,10 +1,8 @@
+-import { Plus, ShieldCheck } from "lucide-react";
++import { ShieldCheck } from "lucide-react";
+ import { notFound } from "next/navigation";
+ import { Collapsible } from "@/components/collapsible";
+-import { PageHeader } from "@/components/page-header";
+ import { EmptyState } from "@/components/empty-state";
+-import { buttonVariants } from "@/components/ui/button";
+-import { IncidentForm, type IncidentRow, NoticesForm } from "@/components/funding/rules-forms";
++import { IncidentForm, type IncidentRow, NoticesForm, RecordIncident } from "@/components/funding/rules-forms";
+ import { getMemberRoles, rows } from "@/lib/data/load";
+ import { dayWords, formatCount } from "@/lib/format";
+ import { isRecord } from "@/lib/record";
+@@ -41,25 +39,13 @@ export default async function IncidentsPage() {
+ 
+   return (
+     <div className="flex flex-col gap-6">
+-      <PageHeader
++      <RecordIncident
+         title="Incidents"
+         intro="Security incidents and the notices each one calls for, counted from the consumers affected in each state."
+         meta="Only owners see this page."
+-        actions={
+-          <a href="#record-incident" className={buttonVariants()}>
+-            <Plus aria-hidden="true" />
+-            Record an incident
+-          </a>
+-        }
+-      />
+-      {/* the header's button goes to the form: the browser opens the closed disclosure around its target */}
+-      <div className="max-w-3xl">
+-        <Collapsible title="Record an incident">
+-          <div id="record-incident" className="scroll-mt-24">
+-            <IncidentForm incident={null} />
+-          </div>
+-        </Collapsible>
+-      </div>
++      >
++        <IncidentForm incident={null} />
++      </RecordIncident>
+       {incidents.length === 0 ? (
+         <EmptyState icon={ShieldCheck} title="No incidents recorded">When one happens, record it here and the notices it calls for are listed with their due dates.</EmptyState>
+       ) : (
+diff --git a/src/app/(app)/hq/page.tsx b/src/app/(app)/hq/page.tsx
+index eef84a46..229ddae7 100644
+--- a/src/app/(app)/hq/page.tsx
++++ b/src/app/(app)/hq/page.tsx
+@@ -28,7 +28,7 @@ const SHOWING = { attention: "clients that need attention", renewals: "renewals
+ // the client's Funding HQ, where its official source is.
+ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+   const supabase = await createServerSupabase();
+-  const [{ clients, tiles, money, stuck }, roles, deadlineRows] = await Promise.all([loadHq(), getMemberRoles(), supabase.rpc("state_deadlines_due")]);
++  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows] = await Promise.all([loadHq(), getMemberRoles(), supabase.rpc("state_deadlines_due")]);
+   const now = new Date();
+   const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
+   const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
+@@ -49,7 +49,18 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+       <PageHeader
+         title="Agency HQ"
+         intro="What needs you today, then how every client is doing."
+-        meta={`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}
++        meta={
++          <>
++            <span>{`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}</span>
++            {/* carry C33 (direction §3.2): how many clients have finished Getting started; left out when it could not be counted */}
++            {setUp !== null && count > 0 && (
++              <>
++                {" · "}
++                <AppLink href="/clients">{`${setUp.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} set up`}</AppLink>
++              </>
++            )}
++          </>
++        }
+         actions={
+           money && (
+             <Link
+@@ -67,6 +78,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+       {count > 0 && (
+         <AttentionList
+           id="needs"
++          limit={6}
+           title="Needs you"
+           items={items}
+           empty="Nothing needs you today. Every client is running without a flag."
+diff --git a/src/app/(app)/packs/[key]/[version]/page.tsx b/src/app/(app)/packs/[key]/[version]/page.tsx
+index a8c46e66..2158b064 100644
+--- a/src/app/(app)/packs/[key]/[version]/page.tsx
++++ b/src/app/(app)/packs/[key]/[version]/page.tsx
+@@ -43,7 +43,7 @@ export default async function PackPage({ params }: PageProps<"/packs/[key]/[vers
+   // An internal pack (FR33) and a pack on hold (FR56) are never offered from here.
+   const internal = isInternalPack(pack.definition);
+   const canUse = canManageBilling(roles) && versions[0]?.version === version && !internal && !HELD_PACKS.includes(route.key);
+-  const usedBy = rows(clientRows, "load the clients").filter((client) => client.pack_key === route.key);
++  const usedBy = rows(clientRows, "load the clients").filter((client) => client.pack_key === route.key && client.status === "active"); // review M-7
+   const def = definition.success ? definition.data : null;
+ 
+   const meta = (
+diff --git a/src/app/(app)/packs/page.tsx b/src/app/(app)/packs/page.tsx
+index aab9eab8..883944dc 100644
+--- a/src/app/(app)/packs/page.tsx
++++ b/src/app/(app)/packs/page.tsx
+@@ -26,7 +26,8 @@ export default async function PacksPage() {
+   const latest = new Map<string, (typeof all)[number]>();
+   for (const pack of all) if (!latest.has(pack.key)) latest.set(pack.key, pack);
+   const inUse = new Map<string, number>();
+-  for (const client of rows(clientRows, "load the clients")) if (client.pack_key) inUse.set(client.pack_key, (inUse.get(client.pack_key) ?? 0) + 1);
++  // active clients only (review M-7): an archived client no longer uses its pack
++  for (const client of rows(clientRows, "load the clients")) if (client.pack_key && client.status === "active") inUse.set(client.pack_key, (inUse.get(client.pack_key) ?? 0) + 1);
+   const canCreate = canManageBilling(roles); // owners and admins create clients
+ 
+   const packs: PackItem[] = [...latest.values()]
+diff --git a/src/components/attention-list.tsx b/src/components/attention-list.tsx
+index d56218cc..0f6f0975 100644
+--- a/src/components/attention-list.tsx
++++ b/src/components/attention-list.tsx
+@@ -1,5 +1,5 @@
+ import {
+-  AlarmClock, CalendarClock, CircleCheck, CreditCard, FileClock, Hourglass, Landmark, type LucideIcon, RefreshCwOff, TrendingDown, Workflow,
++  AlarmClock, CalendarClock, ChevronDown, CircleCheck, CreditCard, FileClock, Hourglass, Landmark, type LucideIcon, RefreshCwOff, TrendingDown, Workflow,
+ } from "lucide-react";
+ import Link from "next/link";
+ import type { ReactNode } from "react";
+@@ -27,7 +27,16 @@ const TONES: Record<AttentionTone, string> = {
+   info: "bg-info-soft text-info",
+ };
+ 
+-export function AttentionList({ id, title, items, aside, empty }: { id: string; title: string; items: AttentionItem[]; aside?: ReactNode; empty: string }) {
++// `limit` (review I-3): the first lines in their order, the rest behind a native "Show N more" in the same card; the heading counts them all.
++export function AttentionList({ id, title, items, aside, empty, limit = Infinity }: {
++  id: string;
++  title: string;
++  items: AttentionItem[];
++  aside?: ReactNode;
++  empty: string;
++  limit?: number;
++}) {
++  const [first, rest] = [items.slice(0, limit), items.slice(limit)];
+   return (
+     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
+       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+@@ -43,31 +52,43 @@ export function AttentionList({ id, title, items, aside, empty }: { id: string;
+           {empty}
+         </p>
+       ) : (
+-        <ul className="card divide-y">
+-          {items.map((item) => {
+-            const Icon = ICONS[item.kind];
+-            return (
+-              <li key={item.key} className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 px-4 py-3 md:grid-cols-[2.25rem_minmax(0,1fr)_auto] md:px-5">
+-                <span aria-hidden="true" className={cn("flex size-9 items-center justify-center self-start rounded-md md:self-center", TONES[item.tone])}>
+-                  <Icon className="size-4" />
+-                </span>
+-                <span className="flex min-w-0 flex-col">
+-                  {item.who && <span className="text-xs leading-4 font-semibold tracking-[0.02em] text-muted-foreground [overflow-wrap:anywhere]">{item.who}</span>}
+-                  <span className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">{item.title}</span>
+-                  <span className="meta">{item.sentence}</span>
+-                </span>
+-                <Link
+-                  href={item.action.href}
+-                  aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
+-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start md:col-start-3 md:justify-self-end")}
+-                >
+-                  {item.action.label}
+-                </Link>
+-              </li>
+-            );
+-          })}
+-        </ul>
++        <div className="card">
++          <ul className="divide-y">{first.map((item) => <Line key={item.key} item={item} />)}</ul>
++          {rest.length > 0 && (
++            <details className="group border-t">
++              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 px-4 text-sm font-medium md:px-5 [&::-webkit-details-marker]:hidden">
++                <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
++                <span className="group-open:hidden">{`Show ${rest.length} more`}</span>
++                <span className="hidden group-open:inline">Show fewer</span>
++              </summary>
++              <ul className="divide-y border-t">{rest.map((item) => <Line key={item.key} item={item} />)}</ul>
++            </details>
++          )}
++        </div>
+       )}
+     </section>
+   );
+ }
++
++function Line({ item }: { item: AttentionItem }) {
++  const Icon = ICONS[item.kind];
++  return (
++    <li className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 px-4 py-3 md:grid-cols-[2.25rem_minmax(0,1fr)_auto] md:px-5">
++      <span aria-hidden="true" className={cn("flex size-9 items-center justify-center self-start rounded-md md:self-center", TONES[item.tone])}>
++        <Icon className="size-4" />
++      </span>
++      <span className="flex min-w-0 flex-col">
++        {item.who && <span className="text-xs leading-4 font-semibold tracking-[0.02em] text-muted-foreground [overflow-wrap:anywhere]">{item.who}</span>}
++        <span className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">{item.title}</span>
++        <span className="meta">{item.sentence}</span>
++      </span>
++      <Link
++        href={item.action.href}
++        aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
++        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start md:col-start-3 md:justify-self-end")}
++      >
++        {item.action.label}
++      </Link>
++    </li>
++  );
++}
+diff --git a/src/components/funding/rules-forms.tsx b/src/components/funding/rules-forms.tsx
+index fd512038..b6dbae92 100644
+--- a/src/components/funding/rules-forms.tsx
++++ b/src/components/funding/rules-forms.tsx
+@@ -1,8 +1,10 @@
+ "use client";
+ 
+ import { useRouter } from "next/navigation";
+-import { type FormEvent, useState } from "react";
++import { Plus } from "lucide-react";
++import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+ import { Collapsible } from "@/components/collapsible";
++import { PageHeader } from "@/components/page-header";
+ import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+@@ -235,6 +237,35 @@ function RemoveRegistration({ clientId, id, name, onRemoved }: { clientId: numbe
+ export type IncidentRow = { id: number; discovered_on: string; summary: string; consumers_by_state: Record<string, number>; texas_registrant: boolean };
+ 
+ // Records an incident, or saves one (`incident`). A new incident starts with no date: the day of discovery is required, and none is guessed.
++// The Incidents page's header with its one primary action (Task 98-1 fix I-4): "Record an incident" opens the form under the header and
++// moves focus to its first field; pressed again it closes it. One control, with no reliance on a browser opening a closed <details>.
++export function RecordIncident({ title, intro, meta, children }: { title: string; intro: string; meta: string; children: ReactNode }) {
++  const [open, setOpen] = useState(false);
++  const box = useRef<HTMLDivElement>(null);
++  useEffect(() => {
++    if (open) box.current?.querySelector<HTMLElement>("input, textarea, select")?.focus();
++  }, [open]);
++  return (
++    <>
++      <PageHeader
++        title={title}
++        intro={intro}
++        meta={meta}
++        actions={
++          <Button type="button" aria-expanded={open} aria-controls="record-incident" onClick={() => setOpen(!open)}>
++            <Plus aria-hidden="true" />
++            Record an incident
++          </Button>
++        }
++      />
++      {/* the hidden attribute on a box with no display class of its own, so the card's styles cannot override it */}
++      <div ref={box} id="record-incident" hidden={!open}>
++        <div className="card max-w-3xl p-4">{children}</div>
++      </div>
++    </>
++  );
++}
++
+ export function IncidentForm({ incident: i }: { incident: IncidentRow | null }) {
+   const router = useRouter();
+   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+diff --git a/src/components/hq-panels.tsx b/src/components/hq-panels.tsx
+index e505f9e6..55e2a701 100644
+--- a/src/components/hq-panels.tsx
++++ b/src/components/hq-panels.tsx
+@@ -4,8 +4,9 @@ import { AppLink } from "@/components/app-link";
+ import { StatusBadge } from "@/components/status-badge";
+ import { type ChipTone, chipClass } from "@/components/ui/chip";
+ import { type DataColumn, DataList } from "@/components/ui/data-list";
+-import { dayWords, formatCount, formatMoney, formatMoneyShort, plural } from "@/lib/format";
++import { dayWords, formatCount, formatMoneyShort, plural } from "@/lib/format";
+ import { FLAG_LABELS, type FlagKey } from "@/lib/hq/flags";
++import { ATTENTION_ORDER } from "@/lib/hq/attention";
+ import type { HqListClient, HqTiles } from "@/lib/hq/summary";
+ 
+ type Cell = { label: string; value: number; shown: string; zero: string; sub: string | null; href: string; action: string };
+@@ -126,7 +127,8 @@ export function FlagList({ flags, clientId }: { flags: FlagKey[]; clientId: numb
+     );
+   return (
+     <ul className="flex flex-wrap gap-1">
+-      {flags.map((flag) => {
++      {/* in the Needs you order (review M-2), so a row reads like its lines above */}
++      {[...flags].sort((a, b) => ATTENTION_ORDER.indexOf(a) - ATTENTION_ORDER.indexOf(b)).map((flag) => {
+         const { Icon, tone } = FLAGS[flag];
+         const words = (
+           <>
+@@ -189,11 +191,11 @@ export function HqTable({ clients, money }: { clients: HqListClient[]; money: bo
+             header: "Monthly fee",
+             phone: "hide",
+             num: true,
+-            cell: (client) => (!client.billable ? <NotShown /> : client.monthly_fee_cents === null ? "None" : formatMoney(client.monthly_fee_cents)),
++            cell: (client) => (!client.billable ? <NotShown /> : client.monthly_fee_cents === null ? "None" : formatMoneyShort(client.monthly_fee_cents)),
+           },
+         ] satisfies DataColumn<HqListClient>[])
+       : []),
+-    { header: "New leads (7 days)", phone: "meta", num: true, unit: "leads", cell: (client) => formatCount(client.leads_7d) },
++    { header: "New leads (7 days)", phone: "meta", num: true, unit: (client) => (client.leads_7d === 1 ? "lead" : "leads"), cell: (client) => formatCount(client.leads_7d) },
+     { header: "Open deals", phone: "meta", num: true, unit: "open", cell: (client) => formatMoneyShort(client.open_value_cents) },
+     { header: "Won this month", phone: "meta", num: true, unit: "won", cell: (client) => formatMoneyShort(client.won_month_cents) },
+     { header: "Needs", phone: "below", cell: (client) => <FlagList flags={client.flags} clientId={client.client_id} /> },
+diff --git a/src/components/pack-list.tsx b/src/components/pack-list.tsx
+index 68f36475..0af94611 100644
+--- a/src/components/pack-list.tsx
++++ b/src/components/pack-list.tsx
+@@ -59,12 +59,12 @@ export function PackList({ packs, internalNote }: { packs: PackItem[]; internalN
+         </div>
+       </div>
+       <p role="status" className={cn("meta -mt-4", !words && "sr-only")}>
+-        {words && shown.length > 0 ? `${plural(shown.length, "pack")} ${shown.length === 1 ? "matches" : "match"} “${query.trim()}”.` : ""}
++        {/* the no-match sentence too, so a screen reader hears it (review M-4) */}
++        {!words ? "" : shown.length > 0 ? `${plural(shown.length, "pack")} ${shown.length === 1 ? "matches" : "match"} “${query.trim()}”.` : `No pack matches “${query.trim()}”.`}
+       </p>
+       {shown.length === 0 && (
+         <div className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
+-          <p className="font-medium">No pack matches “{query.trim()}”.</p>
+-          <p className="meta">Pick a general starting point when no industry fits.</p>
++          <p className="font-medium">Pick a general starting point when no industry fits.</p>
+           <Button type="button" variant="outline" size="sm" onClick={() => setQuery("")}>Clear the search</Button>
+         </div>
+       )}
+diff --git a/src/components/pack-sections.tsx b/src/components/pack-sections.tsx
+index 783204ff..bb232a39 100644
+--- a/src/components/pack-sections.tsx
++++ b/src/components/pack-sections.tsx
+@@ -56,16 +56,19 @@ function More({ count, what, children }: { count: number; what?: string; childre
+   );
+ }
+ 
++// One row on a wide screen (review M-6): as many columns as needs, up to four (Tailwind needs the whole class names).
++const COLUMNS: Record<number, string> = { 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
++
+ /** What the pack helps with: its needs, money ones with a dollar icon and time ones with a clock (the need's own section in the pack). */
+ export function PackHelps({ pack }: { pack: Pick<PackDefinition, "roi"> }) {
+   const helps = packHelps(pack);
+   if (helps.length === 0) return null;
+   return (
+-    <section id="helps" aria-label="What it helps with" className={`grid scroll-mt-24 gap-3 sm:grid-cols-2 ${helps.length % 3 === 0 ? "lg:grid-cols-3" : ""}`}>
++    <section id="helps" aria-label="What it helps with" className={`grid scroll-mt-24 gap-3 sm:grid-cols-2 ${COLUMNS[Math.min(helps.length, 4)] ?? ""}`}>
+       {helps.map((help, i) => {
+         const Icon = pack.roi!.estimates[i]!.section === "time" ? Clock : CircleDollarSign;
+         return (
+-          <div key={i} className="flex items-start gap-3 rounded-lg border bg-surface-2 p-4">
++          <div key={i} className={`flex gap-3 rounded-lg border bg-surface-2 p-4 ${help.note ? "items-start" : "items-center"}`}>
+             <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-warning-soft text-warning">
+               <Icon className="size-4" />
+             </span>
+diff --git a/src/components/team-table.tsx b/src/components/team-table.tsx
+index 0c024ad5..784668f2 100644
+--- a/src/components/team-table.tsx
++++ b/src/components/team-table.tsx
+@@ -181,7 +181,7 @@ export function TeamTable({
+   };
+ 
+   const columns: DataColumn<MemberRow>[] = [
+-    { header: "Email", phone: "title", cell: (member) => <span className="font-medium [overflow-wrap:anywhere]">{member.email}</span> },
++    { header: "Email", phone: "title", cell: (member) => <span className="font-medium [overflow-wrap:anywhere] md:whitespace-nowrap">{member.email}</span> },
+     { header: "Role", phone: "aside", cell: (member) => ROLE_LABELS[member.role] },
+     {
+       header: "Clients they can see",
+diff --git a/src/components/ui/data-list.tsx b/src/components/ui/data-list.tsx
+index b6072b93..0482c915 100644
+--- a/src/components/ui/data-list.tsx
++++ b/src/components/ui/data-list.tsx
+@@ -9,7 +9,7 @@ export type DataColumn<T> = {
+   cell: (row: T) => ReactNode;
+   phone: PhonePlace;
+   num?: boolean; // right-aligned figures
+-  unit?: string; // said after the value on the meta line only ("6 leads"); the column heading says it on a wide screen
++  unit?: string | ((row: T) => string); // said after the value on the meta line only ("6 leads", "1 lead"); the column heading says it on a wide screen
+   className?: string;
+ };
+ 
+@@ -42,7 +42,7 @@ export function DataList<T>({ caption, rows, rowKey, columns, className }: {
+                 const content = (
+                   <>
+                     {column.cell(row)}
+-                    {column.unit && <span className="font-normal text-muted-foreground md:hidden">{` ${column.unit}`}</span>}
++                    {column.unit && <span className="font-normal text-muted-foreground md:hidden">{` ${typeof column.unit === "function" ? column.unit(row) : column.unit}`}</span>}
+                   </>
+                 );
+                 const props = { "data-phone": column.phone, className: cn(column.num && "num", column.className) };
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 41bc245b..8980b296 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -15,7 +15,7 @@ import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, run
+ import { agencyOnly, agencyOnlyKeys, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
+ import type { FolderRecord } from "./folders";
+ import { GOALS, type Goal, templateGoal } from "./goals";
+-import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
++import { type NeedsStatus, placeholderGaps, type Sending, sendingReady, workflowHints, workflowNeeds } from "./needs";
+ import type { PlaceholderContext } from "./placeholders";
+ import type { DescribeNames } from "./registry";
+ 
+@@ -72,9 +72,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
+   const live = new Set(connectionRows.filter((c) => c.status === "connected").map((c) => c.provider));
+   const hooks: Endpoint[] = rows(endpoints, "load the webhooks");
+   const status: Omit<NeedsStatus, "gaps"> = {
+-    // a sender is chosen, the engine has it, and its connection works (what a send step checks, Task 9; Task 20's M1 ruling)
+-    email: emailReady(sending, live, connectionRows.some((c) => c.provider === "google" && (c.scopes ?? []).includes(GOOGLE_SCOPES.gmail))),
+-    sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
++    ...sendingReady(sending, connectionRows),
+     sending,
+     // gate 5: the approval counts only for the provider that texts (a Twilio approval never opens GoHighLevel texts, Task 70)
+     a2p: settingsRow && settingsRow.a2p_provider === (settingsRow.sms_provider ?? "twilio") ? settingsRow.a2p_status : "not_started",
+diff --git a/src/lib/automation/needs.ts b/src/lib/automation/needs.ts
+index 6f600135..069f0e1b 100644
+--- a/src/lib/automation/needs.ts
++++ b/src/lib/automation/needs.ts
+@@ -1,5 +1,6 @@
+ // What a workflow needs before it can do its work for this client, in plain sentences for the Workflows list ("Needs"), and the
+ // connections a published version depends on (workflow_versions.needs). No server imports: the builder reads this file too.
++import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+ import { actionSpec, triggerSpec } from "./catalog";
+ import { type WorkflowDefinition, walkNodes } from "./definition";
+ import { PLACEHOLDERS, type PlaceholderContext, placeholderKeys } from "./placeholders";
+@@ -170,3 +171,14 @@ export function connectionProviders(needs: Needs[], settings: Sending): string[]
+   }
+   return [...providers].sort();
+ }
++
++/** Whether the client's email and texts can go (what a send step checks, Task 9; Task 20's M1 ruling): a sender is chosen, the engine has
++ *  it, and its connection works; Gmail also needs its permission. From the client's sending settings and its connections' rows. Shared by
++ *  clientFacts and Agency HQ's "x of y set up" (Task 98-1 fix I-2), so both judge a client the same way. */
++export function sendingReady(sending: Sending, connections: { provider: string; status: string; scopes: string[] | null }[]): { email: boolean; sms: boolean } {
++  const live = new Set(connections.filter((c) => c.status === "connected").map((c) => c.provider));
++  return {
++    email: emailReady(sending, live, connections.some((c) => c.provider === "google" && (c.scopes ?? []).includes(GOOGLE_SCOPES.gmail))),
++    sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
++  };
++}
+diff --git a/src/lib/hq/attention.ts b/src/lib/hq/attention.ts
+index 56f1b395..1822661f 100644
+--- a/src/lib/hq/attention.ts
++++ b/src/lib/hq/attention.ts
+@@ -1,4 +1,4 @@
+-import { dayWords, formatMoney, plural } from "@/lib/format";
++import { dayWords, formatMoneyShort, plural } from "@/lib/format";
+ import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
+ import type { FlagKey } from "@/lib/hq/flags";
+ import type { HqListClient } from "@/lib/hq/summary";
+@@ -27,7 +27,7 @@ export type StuckFile = { clientId: number; dealId: number; name: string; why: s
+ export type DeadlineNeed = { clientId: number; clientName: string | null; text: string; pastDue: boolean; appliesTo: string | null };
+ 
+ // The order the list is read in: money and broken work first, then dates the law sets, then work waiting, then what is only coming up.
+-const ORDER: AttentionKind[] = [
++export const ATTENTION_ORDER: readonly AttentionKind[] = [
+   "payment_problem", "workflow_failing", "sync_failed", "deadline", "funding_stuck", "overdue_work", "onboarding_slow", "no_leads", "renewal_due",
+ ];
+ 
+@@ -52,7 +52,7 @@ function flagItem(client: HqListClient, flag: FlagKey, stuck: StuckFile[]): Atte
+   const base = { key: `${flag}-${id}`, kind: flag, who: client.name };
+   const home = { label: "Open client", href: `/clients/${id}` };
+   const billing = { label: "Open billing", href: `/clients/${id}/settings/billing` };
+-  const fee = client.monthly_fee_cents === null ? null : formatMoney(client.monthly_fee_cents);
++  const fee = client.monthly_fee_cents === null ? null : formatMoneyShort(client.monthly_fee_cents);
+   switch (flag) {
+     case "payment_problem":
+       return { ...base, tone: "danger", title: "Payment past due", sentence: fee ? `Their ${fee} monthly fee is past due.` : "Their monthly fee is past due.", action: billing };
+@@ -135,6 +135,6 @@ export function needsYou(clients: HqListClient[], deadlines: DeadlineNeed[], stu
+       action: { label: "Open deadlines", href: `/clients/${clientId}/funding#deadlines` },
+     });
+   }
+-  const rank = (item: AttentionItem) => ORDER.indexOf(item.kind) * 2 + (item.kind === "deadline" && item.tone === "warning" ? 1 : 0);
++  const rank = (item: AttentionItem) => ATTENTION_ORDER.indexOf(item.kind) * 2 + (item.kind === "deadline" && item.tone === "warning" ? 1 : 0);
+   return items.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item) - rank(b.item) || a.i - b.i).map(({ item }) => item);
+ }
+diff --git a/src/lib/hq/load.ts b/src/lib/hq/load.ts
+index 79151f79..6e7dd841 100644
+--- a/src/lib/hq/load.ts
++++ b/src/lib/hq/load.ts
+@@ -2,9 +2,41 @@ import "server-only";
+ import { canManageBilling, getMemberRoles, getPackNames, rows } from "@/lib/data/load";
+ import type { FundingFile } from "@/lib/funding/hq";
+ import { type StuckFile, stuckFiles } from "@/lib/hq/attention";
++import { cityFromAddress, type SetupRows, setUpClients } from "@/lib/hq/setup";
+ import { billableClientIds, type HqListClient, type HqTiles, type RawHqRow, summarizeHq, toHqRows, withFundingStuck } from "@/lib/hq/summary";
+ import { createServerSupabase } from "@/lib/supabase/server";
+-import { cityOf } from "@/lib/time";
++
++type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
++
++// The Getting started facts of every client at once (Task 98-1 fix I-2, carry C33), through the member's row-level security: one query per
++// fact with .in("client_id", ids) (locations, sending settings, connections, switched-on workflows). "Has a contact" has no batched form
++// without SQL (PostgREST returns rows, not a count per client, and a contacts list would hit the 1,000-row cap), so it is one existence
++// probe per client (limit 1, run together). Null when any read fails: the header then leaves the count out rather than fail the page.
++// ponytail: one small query per client for contacts; a SQL count per client when an agency has hundreds of clients.
++async function loadSetup(supabase: Supabase, ids: number[]): Promise<{ rows: SetupRows } | null> {
++  if (ids.length === 0) return { rows: { locations: [], settings: [], connections: [], enabled: [], withContacts: new Set() } };
++  try {
++    const [locations, settings, connections, enabled, ...contacts] = await Promise.all([
++      supabase.from("locations").select("client_id, id, phone, address").in("client_id", ids),
++      supabase.from("messaging_settings").select("client_id, email_provider, sms_provider").in("client_id", ids),
++      supabase.from("connections").select("client_id, provider, status, scopes").in("client_id", ids),
++      supabase.from("workflows").select("client_id").in("client_id", ids).eq("enabled", true).is("deleted_at", null),
++      ...ids.map((id) => supabase.from("contacts").select("id").eq("client_id", id).limit(1)),
++    ]);
++    return {
++      rows: {
++        locations: rows(locations, "load the locations"),
++        settings: rows(settings, "load the sending settings"),
++        connections: rows(connections, "load the connections"),
++        enabled: rows(enabled, "load the switched-on workflows"),
++        withContacts: new Set(ids.filter((_, i) => rows(contacts[i]!, "look for a contact").length > 0)),
++      },
++    };
++  } catch (error) {
++    console.error("could not count the clients set up", { code: error instanceof Error ? error.name : typeof error });
++    return null;
++  }
++}
+ 
+ // Every client the viewer can reach, flagged and totalled. Runs through the RLS client only: the database decides which rows and which
+ // billing columns the viewer gets, and the flags below only decide what to show.
+@@ -17,7 +49,7 @@ import { cityOf } from "@/lib/time";
+ // ponytail: PostgREST returns at most 1,000 rows (max_rows in supabase/config.toml), so an agency with more clients sees a partial HQ.
+ // Page the call, or move the totals into SQL, when an agency gets near that. The same cap holds for the open funding files across all
+ // clients (one row per deal): past 1,000 some stuck files go uncounted; count them in SQL then.
+-export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTiles; money: boolean; stuck: StuckFile[] }> {
++export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTiles; money: boolean; stuck: StuckFile[]; setUp: number | null }> {
+   const supabase = await createServerSupabase();
+   const [summary, funding, roles, packs, agencies] = await Promise.all([
+     supabase.rpc("agency_hq_summary"),
+@@ -36,15 +68,20 @@ export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTile
+   const { clients, tiles } = summarizeHq(hqRows, money);
+   const billable = billableClientIds(rows(agencies, "load the clients' agencies"), (agencyId) => canManageBilling(roles, agencyId));
+ 
+-  // "HVAC · Chicago": the pack's name (newest version first, so the first name seen for a key is the current one) and the client's city.
++  const ids = clients.map((client) => client.client_id);
++  const setup = await loadSetup(supabase, ids);
++  // "HVAC · Chicago": the pack's name (newest version first, so the first name seen for a key is the current one) and the city of the
++  // client's first location when its address names one (review M-1: never a city guessed from the time zone).
+   const names = new Map<string, string>();
+   for (const pack of rows(packs, "load the pack names")) if (!names.has(pack.key)) names.set(pack.key, pack.name);
+-  const label = (client: { pack_key: string | null; timezone: string }) =>
+-    [client.pack_key ? (names.get(client.pack_key) ?? client.pack_key) : null, cityOf(client.timezone)].filter(Boolean).join(" · ") || null;
++  const city = (id: number) => cityFromAddress(setup?.rows.locations.filter((l) => l.client_id === id).sort((a, b) => a.id - b.id)[0]?.address);
++  const label = (client: { client_id: number; pack_key: string | null }) =>
++    [client.pack_key ? (names.get(client.pack_key) ?? client.pack_key) : null, city(client.client_id)].filter(Boolean).join(" · ") || null;
+   return {
+     clients: clients.map((client) => ({ ...client, pack: label(client), billable: billable.has(client.client_id) })),
+     tiles,
+     money,
+     stuck: stuckFiles(files, now),
++    setUp: setup ? setUpClients(ids, setup.rows).size : null,
+   };
+ }
+diff --git a/src/lib/hq/setup.ts b/src/lib/hq/setup.ts
+new file mode 100644
+index 00000000..471b7d4b
+--- /dev/null
++++ b/src/lib/hq/setup.ts
+@@ -0,0 +1,45 @@
++import { type Sending, sendingReady } from "@/lib/automation/needs";
++import { clientChecklist } from "@/lib/home/checklist";
++
++// Agency HQ's "x of y clients set up" (direction §3.2, carry C33; Task 98-1 fix I-2): a client is set up when its Getting started checklist
++// is complete, judged from the same facts Home reads, here for every client at once from batched rows. Pure: lib/hq/load.ts reads the rows.
++
++export type SetupRows = {
++  locations: { client_id: number; id: number; phone: string | null; address: string | null }[];
++  settings: { client_id: number; email_provider: string | null; sms_provider: string | null }[];
++  connections: { client_id: number; provider: string; status: string; scopes: string[] | null }[];
++  enabled: { client_id: number }[]; // a workflow that is switched on, not in Deleted
++  withContacts: ReadonlySet<number>; // the clients with at least one contact
++};
++
++const filled = (value: string | null | undefined) => !!value && value.trim() !== "";
++
++/** The clients whose checklist is complete. The first location (lowest id) is the client's, as Home reads it. */
++export function setUpClients(clientIds: number[], rows: SetupRows): Set<number> {
++  const done = new Set<number>();
++  for (const id of clientIds) {
++    const location = rows.locations.filter((l) => l.client_id === id).sort((a, b) => a.id - b.id)[0];
++    const settings = rows.settings.find((s) => s.client_id === id);
++    const sending: Sending = settings ? { email_provider: settings.email_provider, sms_provider: settings.sms_provider } : null;
++    const ready = sendingReady(sending, rows.connections.filter((c) => c.client_id === id));
++    const checklist = clientChecklist(id, {
++      business: filled(location?.phone) && filled(location?.address),
++      contacts: rows.withContacts.has(id) ? 1 : 0,
++      texting: ready.sms,
++      email: ready.email,
++      workflowOn: rows.enabled.some((w) => w.client_id === id),
++      leadWorkflow: null, // only the step's button uses it
++      ghlOnly: false, // only the step's sentence uses it
++    });
++    if (checklist.complete) done.add(id);
++  }
++  return done;
++}
++
++/** The city of a written address in the usual "street, City, ST 12345" shape; null when the address does not have that shape (never a
++ *  guess from the time zone, review M-1). */
++export function cityFromAddress(address: string | null | undefined): string | null {
++  const parts = (address ?? "").split(",").map((part) => part.trim()).filter(Boolean);
++  if (parts.length < 3 || !/^[A-Z]{2}(\s+\d{5}(-\d{4})?)?$/.test(parts.at(-1)!)) return null;
++  return parts.at(-2)!;
++}
+diff --git a/src/lib/money.ts b/src/lib/money.ts
+index 374a6fba..85a4c4e6 100644
+--- a/src/lib/money.ts
++++ b/src/lib/money.ts
+@@ -19,6 +19,6 @@ export function toCents(raw: unknown): number | null {
+ }
+ 
+ const wholeUsd = /* @__PURE__ */ new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+-// A summary figure (HQ tiles and table, Task 98-1 S8): whole dollars from $10,000 up, which read faster ("$142,515"); below that the cents.
+-// Invoices and anything someone pays keep formatMoney.
+-export const formatMoneyShort = (cents: number): string => (Math.abs(cents) >= 1_000_000 ? wholeUsd.format(cents / 100) : formatMoney(cents));
++// A summary figure (Agency HQ's tiles, table and Needs you lines, Task 98-1 S8 and its review I-1): whole dollars at every size ("$497",
++// "$142,515"), so a column lines up by digit. Invoices and anything someone pays keep formatMoney's cents.
++export const formatMoneyShort = (cents: number): string => wholeUsd.format(cents / 100);
+diff --git a/src/lib/packs/describe.ts b/src/lib/packs/describe.ts
+index 96dfa3a0..ec1e6daa 100644
+--- a/src/lib/packs/describe.ts
++++ b/src/lib/packs/describe.ts
+@@ -37,10 +37,15 @@ const SENTENCE_NAMES: Record<string, string> = { email: "Email", phone: "Phone",
+ // n is "< today - n", newer_than_days n is ">= today - n"; money is stored in cents. null when a condition has no wording that is exact: a
+ // field the pack does not define, neq on a multi-select (it also matches a saved empty list), created_at compared to a value (a timestamp,
+ // not a day), or gte/lte on anything but a number, money or date (text compares letter by letter). The caller then shows describeFilter.
++// A field's name inside a sentence (review M-5): "Plan renewal date" reads "plan renewal date"; a name that starts with a capitalised
++// word such as "HVAC system" stays as it is.
++const inSentence = (name: string) => (/^[A-Z][A-Z0-9]/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1));
++
+ export function segmentSentence(filter: SegmentFilter, contactFields: readonly Pick<PackField, "key" | "label" | "type">[]): string | null {
+   if (filter.all.length === 0) return "Every contact";
+   const fields = new Map(contactFields.map((f) => [f.key, f]));
+   const parts: string[] = [];
++  const added: string[] = []; // review M-5: the date added reads as when they were added ("added in the last 7 days")
+   for (const { field, op, value } of filter.all) {
+     const custom = field.startsWith("custom.") ? fields.get(field.slice("custom.".length)) : undefined;
+     const name = custom?.label ?? SENTENCE_NAMES[field];
+@@ -50,6 +55,10 @@ export function segmentSentence(filter: SegmentFilter, contactFields: readonly P
+     if ((op === "gte" || op === "lte") && !(custom?.type === "number" || custom?.type === "money" || custom?.type === "date")) return null;
+     const shown =
+       custom?.type === "boolean" ? (value === true || value === "true" ? "Yes" : "No") : custom?.type === "money" ? usdExact(Number(value)) : field === "tags" ? humanize(String(value)) : String(value);
++    if (field === "created_at" && (op === "newer_than_days" || op === "older_than_days")) {
++      added.push(op === "newer_than_days" ? `added in the last ${days(value)}` : `added more than ${days(value)} ago`);
++      continue;
++    }
+     let words: string;
+     switch (op) {
+       case "eq": words = list ? `include ${shown}` : `is ${shown}`; break;
+@@ -65,9 +74,9 @@ export function segmentSentence(filter: SegmentFilter, contactFields: readonly P
+       case "is_empty": words = field === "tags" ? "are empty" : "is empty"; break;
+       case "not_empty": words = field === "tags" ? "are not empty" : "is filled in"; break;
+     }
+-    parts.push(`${name} ${words}`);
++    parts.push(`${inSentence(name)} ${words}`);
+   }
+-  return `Contacts whose ${parts.join(" and ")}`;
++  return `Contacts ${[...added, ...(parts.length ? [`whose ${parts.join(" and ")}`] : [])].join(" and ")}`;
+ }
+ 
+ // A field's type in plain words, with a dropdown's choices.
+diff --git a/tests/e2e/hq.spec.ts b/tests/e2e/hq.spec.ts
+index 8f84dbd0..7b1aa5a0 100644
+--- a/tests/e2e/hq.spec.ts
++++ b/tests/e2e/hq.spec.ts
+@@ -44,17 +44,19 @@ test.describe.serial("agency hq", () => {
+     await page.goto("/hq");
+     await expect(page.getByRole("heading", { level: 1, name: "Agency HQ" })).toBeVisible();
+     await expect(page.getByText("3 active clients", { exact: true })).toBeVisible();
++    // carry C33 (98-1 fix I-2): none of the seeded clients has finished Getting started (no contact, no sender, no workflow on)
++    await expect(page.locator('[data-slot="page-header"]').getByRole("link", { name: "0 of 3 set up" })).toHaveAttribute("href", "/clients");
+     // Task 98-1c: four tiles (no "Clients needing attention" for owners: Needs you lists them); collected is the Won tile's line
+     const tiles = page.getByRole("region", { name: "Agency numbers" });
+     await expect(tiles.getByRole("link")).toHaveCount(4);
+     for (const [name, value] of [
+-      ["Monthly recurring revenue", "$797.00"],
+-      ["Won for clients this month", "$2,000.00"],
++      ["Monthly recurring revenue", "$797"],
++      ["Won for clients this month", "$2,000"],
+       ["New leads this week", "3"],
+       ["Renewals in the next 30 days", "1"],
+     ] as const)
+       await expect(tiles.getByRole("link", { name: new RegExp(`^${name} ${value.replace(/[$.]/g, "\\$&")}\\.`) })).toBeVisible();
+-    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150.00 collected so far");
++    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150 collected so far");
+     // Needs you: one line per flag, each with one button to where it is fixed
+     const needs = page.getByRole("region", { name: /^Needs you/ });
+     await expect(needs.getByRole("link", { name: "Open billing: HQ Beta, Payment past due" })).toHaveAttribute("href", `/clients/${seeded.beta}/settings/billing`);
+@@ -68,8 +70,8 @@ test.describe.serial("agency hq", () => {
+     await expect(row(page, "HQ Gamma").getByRole("link", { name: "No billing record" })).toHaveAttribute("href", `/clients/${seeded.gamma}/settings/billing`);
+     await expect(await cell(page, "HQ Gamma", "Needs")).toHaveText("All good");
+     await expect(row(page, "HQ Alpha").getByRole("link", { name: "HQ Alpha" })).toHaveAttribute("href", `/clients/${seeded.alpha}`);
+-    await expect(row(page, "HQ Alpha")).toContainText("$497.00");
+-    await expect(row(page, "HQ Alpha")).toContainText("$1,000.00"); // open deals
++    await expect(row(page, "HQ Alpha")).toContainText("$497") // whole dollars on HQ (98-1 fix I-1);
++    await expect(row(page, "HQ Alpha")).toContainText("$1,000"); // open deals
+     await expect(page.locator("main")).not.toContainText("Install the app"); // in the account menu since Task 98-1c
+     await expect(page.locator("body")).not.toContainText("NaN");
+   });
+@@ -135,9 +137,9 @@ test.describe.serial("agency hq", () => {
+     await expect(tiles.getByRole("link")).toHaveCount(3); // won, new leads, clients needing attention (Task 98-1c)
+     await expect(tiles.getByRole("link", { name: /^Clients needing attention 2\./ })).toBeVisible();
+     // the clients' collections are their revenue, like Won for clients (Task 24): staff see them for the clients assigned to them
+-    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150.00 collected so far");
++    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150 collected so far");
+     for (const header of ["Billing", "Monthly fee"]) await expect(page.getByRole("columnheader", { name: header })).toHaveCount(0);
+-    for (const text of ["$797.00", "$497.00", "Past due", "Payment problem", "Renewal due", "No billing record", "Monthly recurring revenue"])
++    for (const text of ["$797", "$497", "Past due", "Payment problem", "Renewal due", "No billing record", "Monthly recurring revenue"])
+       await expect(page.locator("main")).not.toContainText(text);
+     await expect(row(page, "HQ Alpha")).toContainText("Overdue work");
+     await expect(row(page, "HQ Beta")).toContainText("No new leads");
+@@ -254,7 +256,7 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
+     await expect(page.getByText("4 active clients", { exact: true })).toBeVisible(); // Delta is reachable as staff
+     const tiles = page.getByRole("region", { name: "Agency numbers" });
+     // Delta's active $123.00 and its renewal in 10 days are not in the owned agency's $797.00 and 1 renewal.
+-    await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$797\.00\./ })).toBeVisible();
++    await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$797\./ })).toBeVisible();
+     await expect(tiles.getByRole("link", { name: /^Renewals in the next 30 days 1\./ })).toBeVisible();
+     const delta = row(page, "HQ Delta");
+     await expect(delta).toBeVisible();
+@@ -262,7 +264,7 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
+     await expect(await cell(page, "HQ Delta", "Billing")).toContainText("—");
+     await expect(await cell(page, "HQ Delta", "Monthly fee")).toContainText("—");
+     await expect(delta.getByRole("link")).toHaveCount(1); // the client's own link, no billing link
+-    await expect(page.locator("main")).not.toContainText("$123.00");
++    await expect(page.locator("main")).not.toContainText("$123");
+     // Control: a client of the owned agency that has no record still links to its Billing tab.
+     await expect(row(page, "HQ Gamma").getByRole("link", { name: "No billing record" })).toHaveAttribute("href", `/clients/${own.gamma}/settings/billing`);
+   });
+diff --git a/tests/e2e/navigation.spec.ts b/tests/e2e/navigation.spec.ts
+index b375dc10..4d20483b 100644
+--- a/tests/e2e/navigation.spec.ts
++++ b/tests/e2e/navigation.spec.ts
+@@ -296,7 +296,7 @@ test.describe.serial("find your way", () => {
+         const header = page.locator('[data-slot="page-header"]');
+         await expect(header.getByRole("heading", { level: 1 }), path).toHaveText(title);
+         await expect(header.locator("h1 + p"), path).not.toBeEmpty(); // one sentence on what the page is for
+-        if (action) await expect(header.getByRole(action === "Invite member" || action.startsWith("Load") || action === "Mark all read" ? "button" : "link", { name: action }), path).toBeVisible();
++        if (action) await expect(header.getByRole(["Invite member", "Record an incident", "Mark all read"].includes(action) || action.startsWith("Load") ? "button" : "link", { name: action }), path).toBeVisible();
+         if (width === 390) expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
+         await axe(page);
+       }
+diff --git a/tests/e2e/rules.spec.ts b/tests/e2e/rules.spec.ts
+index df4eb45c..8760157a 100644
+--- a/tests/e2e/rules.spec.ts
++++ b/tests/e2e/rules.spec.ts
+@@ -137,7 +137,13 @@ test.describe.serial("state rules, registrations and incidents", () => {
+     await expect(page.getByRole("heading", { level: 1, name: "Incidents" })).toBeVisible();
+     await hydrated(page);
+ 
+-    const form = await expand(page, "Record an incident");
++    // Task 98-1 fix I-4: the header's one button opens the form and puts the focus in its first field
++    const record = page.getByRole("button", { name: "Record an incident" });
++    await expect(record).toHaveCount(1);
++    await record.click();
++    await expect(record).toHaveAttribute("aria-expanded", "true");
++    const form = page.locator("#record-incident");
++    await expect(form.getByLabel("Discovered on")).toBeFocused();
+     await expect(form.getByLabel("Discovered on")).toHaveValue(""); // required, and never filled in for the user
+     await form.getByLabel("Discovered on").fill("2026-10-09");
+     await form.getByLabel("What happened").fill("Laptop stolen; SSN 123-45-6789 was on it");
+diff --git a/tests/e2e/settings.spec.ts b/tests/e2e/settings.spec.ts
+index 3cc11e16..fb37ed44 100644
+--- a/tests/e2e/settings.spec.ts
++++ b/tests/e2e/settings.spec.ts
+@@ -320,7 +320,7 @@ test.describe.serial("client settings and packs", () => {
+     const lists = page.getByRole("region", { name: /^Saved lists/ });
+     await expect(lists).toContainText("Plan past its renewal date");
+     // The pack's field labels, not custom.<key>, and not_empty reads "is filled in".
+-    await expect(lists).toContainText("Contacts whose Maintenance plan is filled in and Plan renewal date is more than 1 day ago");
++    await expect(lists).toContainText("Contacts whose maintenance plan is filled in and plan renewal date is more than 1 day ago");
+     await expect(page.getByRole("region", { name: /^Keep in mind/ })).toContainText("Plans that renew on their own");
+     // Done when 2: no raw key anywhere on the page, every part open
+     expect(await page.locator("main").innerText()).not.toMatch(/_|\breg z\b/i);
+diff --git a/tests/unit/format.test.ts b/tests/unit/format.test.ts
+index 43586ac6..b32d5ea4 100644
+--- a/tests/unit/format.test.ts
++++ b/tests/unit/format.test.ts
+@@ -76,11 +76,12 @@ describe("relativeTime", async () => {
+ 
+ // Task 98-1: large sums in whole dollars (S8), keys in words (S7).
+ describe("formatMoneyShort and humanize", () => {
+-  it("drops the cents from $10,000 up", () => {
++  it("is whole dollars at every size (review I-1: one column, one precision)", () => {
+     expect(formatMoneyShort(14_251_450)).toBe("$142,515");
+     expect(formatMoneyShort(1_000_000)).toBe("$10,000");
+-    expect(formatMoneyShort(999_999)).toBe("$9,999.99");
+-    expect(formatMoneyShort(0)).toBe("$0.00");
++    expect(formatMoneyShort(49_700)).toBe("$497");
++    expect(formatMoneyShort(377_049)).toBe("$3,770");
++    expect(formatMoneyShort(0)).toBe("$0");
+   });
+   it("reads a key as words", () => {
+     expect(humanize("do_not_contact")).toBe("Do not contact");
+diff --git a/tests/unit/hq/attention-list.test.ts b/tests/unit/hq/attention-list.test.ts
+new file mode 100644
+index 00000000..53a0eefe
+--- /dev/null
++++ b/tests/unit/hq/attention-list.test.ts
+@@ -0,0 +1,27 @@
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { expect, test } from "vitest";
++import { AttentionList } from "@/components/attention-list";
++import type { AttentionItem } from "@/lib/hq/attention";
++
++const item = (n: number): AttentionItem => ({
++  key: `k${n}`,
++  kind: "no_leads",
++  tone: "warning",
++  who: `Client ${n}`,
++  title: "No new leads",
++  sentence: "No new lead in the last 60 days.",
++  action: { label: "Open client", href: `/clients/${n}` },
++});
++
++// Task 98-1 fix I-3: HQ shows the first six lines; the rest wait behind a native "Show N more", and the heading counts them all.
++test("Needs you shows its first lines and keeps the rest behind Show N more", () => {
++  const html = renderToStaticMarkup(createElement(AttentionList, { id: "needs", title: "Needs you", items: [1, 2, 3, 4, 5, 6, 7, 8].map(item), empty: "Nothing.", limit: 6 }));
++  const [shown, folded] = html.split("<details");
++  expect(shown!.match(/<li /g)).toHaveLength(6);
++  expect(folded!.match(/<li /g)).toHaveLength(2);
++  expect(folded).toContain("Show 2 more");
++  expect(html).toMatch(/Needs you<span[^>]*>8<\/span>/);
++  // within the limit: no disclosure at all
++  expect(renderToStaticMarkup(createElement(AttentionList, { id: "needs", title: "Needs you", items: [1, 2].map(item), empty: "Nothing.", limit: 6 }))).not.toContain("<details");
++});
+diff --git a/tests/unit/hq/attention.test.ts b/tests/unit/hq/attention.test.ts
+index de83a9d2..0148572f 100644
+--- a/tests/unit/hq/attention.test.ts
++++ b/tests/unit/hq/attention.test.ts
+@@ -47,12 +47,12 @@ test("Needs you: one line per flag and deadline, most urgent first, each with th
+     [{ clientId: 3, dealId: 77, name: "Inventory loan", why: "8 days in Docs Needed" }],
+   );
+   expect(items.map((i) => [i.who, i.title, i.sentence, i.action.label, i.action.href])).toEqual([
+-    ["Clearflow", "Payment past due", "Their $497.00 monthly fee is past due.", "Open billing", "/clients/2/settings/billing"],
++    ["Clearflow", "Payment past due", "Their $497 monthly fee is past due.", "Open billing", "/clients/2/settings/billing"],
+     ["Clearflow", "A workflow is failing", "1 problem in its workflows. The workflow list says what and where to fix it.", "Open workflows", "/clients/2/workflows"],
+     ["Funding", "Texas: register your business with the state by Dec 31, 2026", "Funding HQ has the official source and marks it done.", "Open deadlines", "/clients/3/funding#deadlines"],
+     ["Funding", "1 funding file stuck", "Inventory loan: 8 days in Docs Needed.", "Open the file", "/clients/3/opportunities/77"],
+     ["Clearflow", "4 overdue tasks", "The oldest was due Oct 9, 2026.", "Open client", "/clients/2"],
+-    ["Summit", "Renewal due Nov 3, 2026", "$997.00 a month. The term ends in 19 days.", "Open billing", "/clients/1/settings/billing"],
++    ["Summit", "Renewal due Nov 3, 2026", "$997 a month. The term ends in 19 days.", "Open billing", "/clients/1/settings/billing"],
+   ]);
+   expect(items.map((i) => i.tone)).toEqual(["danger", "danger", "warning", "warning", "warning", "info"]);
+ });
+diff --git a/tests/unit/hq/setup.test.ts b/tests/unit/hq/setup.test.ts
+new file mode 100644
+index 00000000..8e208200
+--- /dev/null
++++ b/tests/unit/hq/setup.test.ts
+@@ -0,0 +1,34 @@
++import { expect, test } from "vitest";
++import { cityFromAddress, type SetupRows, setUpClients } from "@/lib/hq/setup";
++
++// Client 1 has every step; each other client misses exactly one.
++const rows: SetupRows = {
++  locations: [
++    { client_id: 1, id: 10, phone: "+13125550100", address: "1 Main St, Chicago, IL 60601" },
++    { client_id: 1, id: 11, phone: null, address: null }, // a later location does not count
++    { client_id: 2, id: 20, phone: "+13125550101", address: " " }, // no address
++    { client_id: 3, id: 30, phone: "+13125550102", address: "2 Elm St" },
++    { client_id: 4, id: 40, phone: "+13125550103", address: "3 Oak St" },
++    { client_id: 5, id: 50, phone: "+13125550104", address: "4 Pine St" },
++  ],
++  settings: [1, 2, 3, 4, 5].map((client_id) => ({ client_id, email_provider: "resend", sms_provider: client_id === 4 ? "ghl" : "twilio" })),
++  connections: [1, 2, 3, 4, 5].flatMap((client_id) => [
++    { client_id, provider: "resend", status: client_id === 5 ? "invalid" : "connected", scopes: [] },
++    { client_id, provider: "twilio", status: "connected", scopes: [] },
++  ]),
++  enabled: [{ client_id: 1 }, { client_id: 2 }, { client_id: 4 }, { client_id: 5 }], // 3 has no workflow on
++  withContacts: new Set([1, 2, 3, 4, 5]),
++};
++
++test("a client is set up when every Getting started step is done, judged as Home judges it", () => {
++  expect([...setUpClients([1, 2, 3, 4, 5, 6], rows)]).toEqual([1]); // 2 no address, 3 no workflow on, 4 texts through GHL (not connected), 5 email connection broken, 6 nothing
++  expect(setUpClients([1], { ...rows, withContacts: new Set() }).size).toBe(0); // no contact yet
++});
++
++test("the city comes from a written address only, never from the time zone", () => {
++  expect(cityFromAddress("1 Main St, Chicago, IL 60601")).toBe("Chicago");
++  expect(cityFromAddress("1 Main St, Suite 4, Dallas, TX")).toBe("Dallas");
++  expect(cityFromAddress("310 Meridian Plaza, Suite 1200")).toBeNull();
++  expect(cityFromAddress("2200 Industrial Park Road")).toBeNull();
++  expect(cityFromAddress(null)).toBeNull();
++});
+diff --git a/tests/unit/packs/describe.test.ts b/tests/unit/packs/describe.test.ts
+index 0cf2a268..5cd27006 100644
+--- a/tests/unit/packs/describe.test.ts
++++ b/tests/unit/packs/describe.test.ts
+@@ -46,31 +46,33 @@ const fields = [
+ const sentence = (...all: Parameters<typeof segmentSentence>[0]["all"]) => segmentSentence({ all }, fields);
+ 
+ test("a saved list is one sentence that says what contacts_in_segment matches", () => {
+-  expect(sentence({ field: "custom.membership_plan", op: "eq", value: "Gold" })).toBe("Contacts whose Maintenance plan is Gold");
++  // review M-5: field names lower-case inside the sentence; the date added reads as when they were added
++  expect(sentence({ field: "created_at", op: "newer_than_days", value: 7 }, { field: "tags", op: "contains", value: "vip" })).toBe("Contacts added in the last 7 days and whose tags include VIP");
++  expect(sentence({ field: "custom.membership_plan", op: "eq", value: "Gold" })).toBe("Contacts whose maintenance plan is Gold");
+   expect(sentence({ field: "custom.membership_plan", op: "not_empty" }, { field: "custom.membership_renewal_date", op: "older_than_days", value: 1 })).toBe(
+-    "Contacts whose Maintenance plan is filled in and Plan renewal date is more than 1 day ago",
++    "Contacts whose maintenance plan is filled in and plan renewal date is more than 1 day ago",
+   );
+-  expect(sentence({ field: "created_at", op: "newer_than_days", value: 7 })).toBe("Contacts whose Date added is 7 days ago or later");
+-  expect(sentence({ field: "tags", op: "contains", value: "vip" })).toBe("Contacts whose Tags include VIP");
+-  expect(sentence({ field: "tags", op: "eq", value: "vip" })).toBe("Contacts whose Tags include VIP"); // tags eq is "among the tags"
+-  expect(sentence({ field: "tags", op: "neq", value: "vip" })).toBe("Contacts whose Tags do not include VIP");
+-  expect(sentence({ field: "tags", op: "is_empty" })).toBe("Contacts whose Tags are empty");
+-  expect(sentence({ field: "custom.services", op: "eq", value: "Repair" })).toBe("Contacts whose Services include Repair");
+-  expect(sentence({ field: "custom.loyalty_member", op: "eq", value: true })).toBe("Contacts whose Loyalty member is Yes");
++  expect(sentence({ field: "created_at", op: "newer_than_days", value: 7 })).toBe("Contacts added in the last 7 days");
++  expect(sentence({ field: "tags", op: "contains", value: "vip" })).toBe("Contacts whose tags include VIP");
++  expect(sentence({ field: "tags", op: "eq", value: "vip" })).toBe("Contacts whose tags include VIP"); // tags eq is "among the tags"
++  expect(sentence({ field: "tags", op: "neq", value: "vip" })).toBe("Contacts whose tags do not include VIP");
++  expect(sentence({ field: "tags", op: "is_empty" })).toBe("Contacts whose tags are empty");
++  expect(sentence({ field: "custom.services", op: "eq", value: "Repair" })).toBe("Contacts whose services include Repair");
++  expect(sentence({ field: "custom.loyalty_member", op: "eq", value: true })).toBe("Contacts whose loyalty member is Yes");
+   // A missing value never matches neq, so the sentence says the field is filled in.
+-  expect(sentence({ field: "source", op: "neq", value: "Yelp" })).toBe("Contacts whose Source is filled in and is not Yelp");
+-  expect(sentence({ field: "custom.visit_count", op: "gte", value: 2 }, { field: "email", op: "is_empty" })).toBe("Contacts whose Visits is at least 2 and Email is empty");
++  expect(sentence({ field: "source", op: "neq", value: "Yelp" })).toBe("Contacts whose source is filled in and is not Yelp");
++  expect(sentence({ field: "custom.visit_count", op: "gte", value: 2 }, { field: "email", op: "is_empty" })).toBe("Contacts whose visits is at least 2 and email is empty");
+   expect(sentence()).toBe("Every contact");
+ });
+ 
+ test("a money field's value reads in dollars: the filter holds cents, as contacts store them", () => {
+-  expect(sentence({ field: "custom.average_job", op: "eq", value: 35_000 })).toBe("Contacts whose Average job is $350.00");
+-  expect(sentence({ field: "custom.average_job", op: "gte", value: 120_050 })).toBe("Contacts whose Average job is at least $1,200.50");
++  expect(sentence({ field: "custom.average_job", op: "eq", value: 35_000 })).toBe("Contacts whose average job is $350.00");
++  expect(sentence({ field: "custom.average_job", op: "gte", value: 120_050 })).toBe("Contacts whose average job is at least $1,200.50");
+ });
+ 
+ test("created_at compared to a value has no exact sentence (a timestamp, not a day), so it falls back to the raw summary", () => {
+   for (const op of ["eq", "neq", "gte", "lte"] as const) expect(sentence({ field: "created_at", op, value: "2026-01-01" }), op).toBeNull();
+-  expect(sentence({ field: "created_at", op: "older_than_days", value: 30 })).toBe("Contacts whose Date added is more than 30 days ago");
++  expect(sentence({ field: "created_at", op: "older_than_days", value: 30 })).toBe("Contacts added more than 30 days ago");
+ });
+ 
+ test("at least and at most are worded only for numbers, money and dates; on text they compare letters, so they fall back", () => {
+@@ -79,8 +81,8 @@ test("at least and at most are worded only for numbers, money and dates; on text
+     expect(sentence({ field: "email", op, value: "m" }), op).toBeNull();
+     expect(sentence({ field: "source", op, value: "m" }), op).toBeNull();
+   }
+-  expect(sentence({ field: "custom.membership_renewal_date", op: "lte", value: "2026-12-31" })).toBe("Contacts whose Plan renewal date is at most 2026-12-31");
+-  expect(sentence({ field: "custom.visit_count", op: "lte", value: 3 })).toBe("Contacts whose Visits is at most 3");
++  expect(sentence({ field: "custom.membership_renewal_date", op: "lte", value: "2026-12-31" })).toBe("Contacts whose plan renewal date is at most 2026-12-31");
++  expect(sentence({ field: "custom.visit_count", op: "lte", value: 3 })).toBe("Contacts whose visits is at most 3");
+ });
+ 
+ test("a filter with no exact sentence gives null, so the page shows the raw summary", () => {
+@@ -91,7 +93,7 @@ test("a filter with no exact sentence gives null, so the page shows the raw summ
+ test("every segment in the repo's packs has a sentence", () => {
+   for (const pack of loadAllPacks()) {
+     const contact = pack.fields.filter((f) => f.object === "contact");
+-    for (const segment of pack.segments) expect(segmentSentence(segment.filter, contact), `${pack.key}/${segment.key}`).toMatch(/^(Contacts whose |Every contact$)/);
++    for (const segment of pack.segments) expect(segmentSentence(segment.filter, contact), `${pack.key}/${segment.key}`).toMatch(/^(Contacts (whose|added) |Every contact$)/);
+   }
+ });
+ 

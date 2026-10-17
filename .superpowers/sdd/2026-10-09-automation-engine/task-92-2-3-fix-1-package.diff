@@ -1,0 +1,664 @@
+diff --git a/docs/go-live.md b/docs/go-live.md
+index db28396f..ac81f6e9 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -203,11 +203,15 @@ Environment variables (Production), from `.env.example`, plus the optional Googl
+ 
+ Webhooks in and the public links of the automation engine (spec §11, abuse): if the Vercel plan offers Firewall rate limiting, add a rule on each of `/api/hooks/*` (webhooks from forms and providers), `/u/*` (unsubscribe links) and `/r/*` (review links), for example 60 requests a minute per IP. These paths skip the session check (`src/proxy.ts`); each checks its own signature, secret or signed token.
+ 
+-Proposal links (`/p/*`): if the Vercel plan offers Firewall rate limiting, add a rule on `/p/*` (for example 60 requests a minute per IP). Then check that `curl -I https://<app>/p/<any 43 letters>` answers 404 with `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, a `Cache-Control` containing `private` and `no-store`, `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`. (`next dev` always sends its own `Cache-Control: no-store`, so only a production deployment can show `private`.)
++Proposal links (`/p/*`): if the Vercel plan offers Firewall rate limiting, add a rule on `/p/*` (for example 60 requests a minute per IP). Then check that `curl -I https://<app>/p/<any 43 letters>` answers 404 with `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, a `Cache-Control` containing `private` and `no-store`, a `Content-Security-Policy` that is the app's full policy (it starts `default-src 'self'`, has `object-src 'none'` and no `'unsafe-eval'`, and ends `frame-ancestors 'none'`; Task 92-2) and `X-Frame-Options: DENY`. (`next dev` always sends its own `Cache-Control: no-store`, so only a production deployment can show `private`.)
+ 
+-Document links (`/d/*`, Funding Task 12): the same Firewall rule on `/d/*`, and the same `curl -I https://<app>/d/<any 43 letters>` check (404, the same five headers, no `X-Powered-By`). Then, on a test client of the hosted project, upload one PDF through a real link and check the page says "We received your file.": the page sends the sealed file straight to Storage's signed upload URL with no key, which the local stack accepts and the hosted gateway must too. The rule on `/d/*` is also the only limit on disclosure downloads: each click on an offer's disclosure writes a download row in the vault access log, and the app sets no per-link limit.
++Document links (`/d/*`, Funding Task 12): the same Firewall rule on `/d/*`, and the same `curl -I https://<app>/d/<any 43 letters>` check (404, the same five headers, no `X-Powered-By`; here the policy has `object-src 'self' blob:`, so the browser's PDF viewer can show an offer's disclosure in its `blob:` frame). Then, on a test client of the hosted project, upload one PDF through a real link and check the page says "We received your file.": the page sends the sealed file straight to Storage's signed upload URL with no key, which the local stack accepts and the hosted gateway must too. The rule on `/d/*` is also the only limit on disclosure downloads: each click on an offer's disclosure writes a download row in the vault access log, and the app sets no per-link limit.
+ 
+-Connect invite links (`/c/*`, engine Task 69): the same Firewall rule on `/c/*` (for example 60 requests a minute per IP); the app also answers "Too many tries" after 120 dead links a minute from one address (per server instance). Then check that `curl -I https://<app>/c/<any 43 letters>` answers 404 with the same five headers, and `curl -i -X POST https://<app>/c/<any 43 letters>/start` answers 303 to `/c/done` (the same 404 page). The redirects `https://<app>/c/callback/google` and `https://<app>/c/callback/stripe` must be listed with Google and Stripe (the variables above, and section 11 (d)), or the provider refuses the invite's sign-in.
++Connect invite links (`/c/*`, engine Task 69): the same Firewall rule on `/c/*` (for example 60 requests a minute per IP); the app also answers "Too many tries" after 120 dead links a minute from one address (per server instance). Then check that `curl -I https://<app>/c/<any 43 letters>` answers 404 with the same five headers (the policy ends `frame-ancestors 'none'`), and `curl -i -X POST https://<app>/c/<any 43 letters>/start` answers 303 to `/c/done` (the same 404 page). The redirects `https://<app>/c/callback/google` and `https://<app>/c/callback/stripe` must be listed with Google and Stripe (the variables above, and section 11 (d)), or the provider refuses the invite's sign-in.
++
++Every page and route (Task 92-2): `curl -I https://<app>/login` answers with the app's `Content-Security-Policy` (as above, with Supabase's own `https://<ref>.supabase.co` in `connect-src`) and `X-Frame-Options: DENY`. The signer's document must keep its own, which proves on Vercel's router that the later header rule wins: on a test client, send one document for signing to yourself and check that `curl -I "https://<app>/s/<token>/document?in=page"` answers with exactly `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. Before the first release with a changed policy, run `tests/e2e/csp.spec.ts` once against a production build (`next build`, then `next start` on a free port, with the spec's `APP_URL` set to it): `next dev` allows `eval`, so only a production build shows a page that needs it. A refused `eval` from zod's start-up check (one per page, `script-src eval`) is expected and harmless: zod then uses its plain parsers.
++
++Pay links (`/pay/*`, engine Task 41) and estimate links (`/e/*`, Task 36): if the Vercel plan offers Firewall rate limiting, add a rule on each (for example 60 requests a minute per IP). The app's own limits (5 "Pay" clicks and 10 estimate answers a minute per link, counted only for a real link) are kept per server instance, so the Firewall rule is the shared guard.
+ 
+ The host's request log records `/d/`, `/p/` and `/c/` paths, and with them each link's token. This is accepted (ruling FR57) while access to the Vercel logs is limited to the owner (Renan); turning a link off takes one click. **If anyone else gets log access**, first move the token out of the path: the token in the URL fragment (never sent to the server, so never logged), read by the page and sent in a POST body. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
+ 
+diff --git a/next.config.ts b/next.config.ts
+index fb893973..2878f186 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -2,11 +2,12 @@ import type { NextConfig } from "next";
+ 
+ // The Content-Security-Policy of every page (Task 92-2, C10): scripts, styles, fonts, workers (pdf.js) and frames from the app itself;
+ // images also data:, blob: (photos, the QR code) and https: (a business's logo); fetches to the app and to Supabase (sign-in, the signed
+-// links of vault files); no plugins; no other <base>. `next dev` also needs 'unsafe-eval' (React's dev tools); a production build never.
++// links of vault files); no plugins (but on the document link, below); no other <base>. `next dev` also needs 'unsafe-eval' (React's dev
++// tools); a production build never.
+ // ponytail: 'unsafe-inline' scripts, because Next writes inline scripts and a nonce would make every page dynamic (and the proxy skips the
+ // link pages); it still refuses scripts from any other site and eval. Move to a nonce from the proxy when every page renders per request.
+ const supabase = URL.canParse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "") ? ` ${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin}` : "";
+-const policy = (ancestors: "'none'" | "'self'") =>
++const policy = (ancestors: "'none'" | "'self'", objects = "'none'") =>
+   [
+     "default-src 'self'",
+     `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+@@ -16,7 +17,7 @@ const policy = (ancestors: "'none'" | "'self'") =>
+     `connect-src 'self'${supabase}`,
+     "frame-src 'self' blob:",
+     "worker-src 'self' blob:",
+-    "object-src 'none'",
++    `object-src ${objects}`,
+     "base-uri 'self'",
+     `frame-ancestors ${ancestors}`,
+   ].join("; ");
+@@ -38,6 +39,10 @@ const PRIVATE_LINK = [
+   { key: "X-Frame-Options", value: "DENY" },
+ ];
+ 
++// The document link (/d/<token> and its routes): its disclosure PDF is shown in a blob: frame, which inherits this page's policy, and the
++// browser's PDF viewer is a plugin there, so plugins from the app and blob: are allowed on this link only (Task 92-2 fix round 1, I3 ruling).
++const DOCUMENT_LINK = PRIVATE_LINK.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("'none'", "'self' blob:") } : h));
++
+ // The signer's PDF (/s/<token>/document, Task 84a, I1): the same, except that the signer page's own frame may show it, and the browser never
+ // sniffs a type. Content-Type and Content-Disposition come from the route: a header here would also overwrite the type of its refusals
+ // (the 409 "This file has changed" text and the 404), since a config header wins over the route's own.
+@@ -61,7 +66,7 @@ const nextConfig: NextConfig = {
+     return [
+       { source: "/:path*", headers: APP },
+       { source: "/p/:token", headers: PRIVATE_LINK },
+-      { source: "/d/:path*", headers: PRIVATE_LINK },
++      { source: "/d/:path*", headers: DOCUMENT_LINK },
+       { source: "/s/:token", headers: PRIVATE_LINK },
+       { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE_LINK },
+       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
+diff --git a/src/app/(public)/e/[token]/answer/route.ts b/src/app/(public)/e/[token]/answer/route.ts
+index 5cb4a452..29ab1471 100644
+--- a/src/app/(public)/e/[token]/answer/route.ts
++++ b/src/app/(public)/e/[token]/answer/route.ts
+@@ -1,6 +1,6 @@
+ import { NextResponse } from "next/server";
+ import { endPage } from "@/lib/signing/link";
+-import { answerLimited, openAcceptedInvoice } from "@/lib/payments/estimates";
++import { answerCounted, answerLimited, openAcceptedInvoice } from "@/lib/payments/estimates";
+ import { isLinkToken } from "@/lib/proposals/token";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+@@ -16,7 +16,8 @@ const INVISIBLE = /(?!\u200d)\p{Cf}/gu; // review M-6: direction overrides and o
+ // locks it and answers it once; a repeat, a race or a late answer changes nothing. An acceptance then makes its invoice at the provider and
+ // opens it; if that fails, or the deal already has a payment request (review I-1), the invoice stays a draft and the owners and admins are
+ // told why. The answer is a
+-// 303 back to the page, which says what happened (the address holds only the token). Posts are limited per link; the log keeps codes only.
++// 303 back to the page, which says what happened (the address holds only the token). Answers are limited per link (a made-up token is
++// never counted); the log keeps codes only.
+ export async function POST(request: Request, { params }: RouteContext<"/e/[token]/answer">) {
+   const { token } = await params;
+   if (!isLinkToken(token)) return reply("Link not active", "This estimate link does not open an estimate. Ask the business that sent it for a new link.", 404);
+@@ -35,6 +36,7 @@ export async function POST(request: Request, { params }: RouteContext<"/e/[token
+     return reply("Please try again", "Your answer was not recorded. Go back to the estimate and try again in a minute.", 500);
+   }
+   const answer = data as { outcome?: string; client_id?: number; invoice_id?: number; review?: boolean } | null;
++  if (answer?.outcome !== "not_found") answerCounted(token); // only a token that opens an estimate is counted (fix round 1, m1)
+   if (answer?.outcome === "accepted" && answer.client_id && answer.invoice_id) {
+     // review I-1: the deal already has a payment request, so the invoice stays a draft for the owners and admins to check
+     if (answer.review) await tell(admin, answer.client_id, answer.invoice_id, "review");
+diff --git a/src/app/(public)/pay/[token]/route.ts b/src/app/(public)/pay/[token]/route.ts
+index 1bbe038e..26fd5243 100644
+--- a/src/app/(public)/pay/[token]/route.ts
++++ b/src/app/(public)/pay/[token]/route.ts
+@@ -54,7 +54,8 @@ const page = (status: number, title: string, main: string, script = "") =>
+     { status, headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" } },
+   );
+ 
+-// At most PAY_LIMIT clicks a minute per link, counted before anything is read (keyed by the token's hash, never the token).
++// At most PAY_LIMIT clicks a minute per link whose signature reads, counted before the database is read (keyed by the token's hash, never
++// the token).
+ const PAY_LIMIT = 5;
+ const clicks = perMinute(PAY_LIMIT);
+ const tooMany = () => {
+@@ -128,7 +129,9 @@ export async function POST(_request: Request, { params }: RouteContext<"/pay/[to
+   let clientId: number | undefined;
+   try {
+     const token = (await params).token;
+-    if (clicks(tokenHash(token))) return tooMany();
++    if (!readPayToken(token)) return gone(); // a made-up token is never counted (fix round 1, m1)
++    if (clicks.full(tokenHash(token))) return tooMany();
++    clicks.add(tokenHash(token));
+     const found = await lookup(token);
+     if (!found) return gone();
+     clientId = found.clientId;
+diff --git a/src/lib/automation/redact.ts b/src/lib/automation/redact.ts
+index 1feb496d..908fbebd 100644
+--- a/src/lib/automation/redact.ts
++++ b/src/lib/automation/redact.ts
+@@ -5,8 +5,10 @@ import { findSensitive, stripSensitive } from "@/lib/funding/sensitive";
+ import { fold } from "@/lib/proposals/modules";
+ 
+ // The same patterns in the same order: document, proposal, signing (Task 84a), invoice (Task 34a), estimate (Task 36), unsubscribe and review link tokens (with a scheme, without one, or with %2F for
+-// a slash, also encoded again as %252F and so on, Task 92-3, C120; an unsubscribe or review token is "<ids>.<tag>", links.ts, EN95), then SSNs and card numbers (F's stripSensitive, the
+-// TypeScript twin of private.mask_sensitive). The numbers are looked for in the folded text (EN41,
++// a slash, also encoded again as %252F and so on, Task 92-3, C120; an unsubscribe or review token is "<ids>.<tag>", links.ts, EN95), the pay
++// link ("<body>.<tag>", EN233), then SSNs and card numbers (F's stripSensitive, the
++// TypeScript twin of private.mask_sensitive). A bare link's host is at most 253 characters (fix round 1, m2: a long value with no space is
++// then read in linear time). The numbers are looked for in the folded text (EN41,
+ // as messages are checked): fullwidth digits, en-dashes or hidden zero-width characters are the same number to whoever reads it. A value
+ // with no such number stays as it was.
+ const LINKS: [RegExp, string][] = [
+@@ -15,15 +17,17 @@ const LINKS: [RegExp, string][] = [
+   [/https?:\/\/\S*\/s\/[A-Za-z0-9_-]{43}/gi, "[signing link]"],
+   [/https?:\/\/\S*\/i\/[A-Za-z0-9_-]{43}/gi, "[invoice link]"], // Task 34a
+   [/https?:\/\/\S*\/e\/[A-Za-z0-9_-]{43}/gi, "[estimate link]"], // Task 36
+-  [/[^\s/]*(?:\/|%(?:25)*2f)d(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[document link]"],
+-  [/[^\s/]*(?:\/|%(?:25)*2f)p(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
+-  [/[^\s/]*(?:\/|%(?:25)*2f)s(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[signing link]"],
+-  [/[^\s/]*(?:\/|%(?:25)*2f)i(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[invoice link]"],
+-  [/[^\s/]*(?:\/|%(?:25)*2f)e(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[estimate link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)d(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[document link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)p(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)s(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[signing link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)i(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[invoice link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)e(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[estimate link]"],
+   [/https?:\/\/\S*\/u\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
+   [/https?:\/\/\S*\/r\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
+-  [/[^\s/]*(?:\/|%(?:25)*2f)u(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
+-  [/[^\s/]*(?:\/|%(?:25)*2f)r(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)u(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)r(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
++  [/https?:\/\/\S*\/pay\/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"], // Task 41's pay page (EN233)
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)pay(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"],
+ ];
+ 
+ export function redact(value: Json): Json {
+diff --git a/src/lib/payments/estimates.ts b/src/lib/payments/estimates.ts
+index eeb7ddd7..ffca144e 100644
+--- a/src/lib/payments/estimates.ts
++++ b/src/lib/payments/estimates.ts
+@@ -97,8 +97,11 @@ export async function openAcceptedInvoice(db: ScopedDb, invoiceId: number, packK
+   }
+ }
+ 
+-// The answer route's limit: at most ANSWER_LIMIT posts a minute per link (a token is unguessable, so only a holder of the link is slowed).
++// The answer route's limit: at most ANSWER_LIMIT answers a minute per link (a token is unguessable, so only a holder of the link is slowed).
++// Keyed by the token's hash, never the token. A try is counted only once the database found the estimate (fix round 1, m1).
+ export const ANSWER_LIMIT = 10;
+ const answers = perMinute(ANSWER_LIMIT);
+-/** Counts one post to this link; true when it is over the limit this minute. Keyed by the token's hash, never the token. */
+-export const answerLimited = (token: string, now = Date.now()): boolean => answers(tokenHash(token), now);
++/** True when this link has had its answers this minute. */
++export const answerLimited = (token: string, now = Date.now()): boolean => answers.full(tokenHash(token), now);
++/** Counts one answer to a link that opens an estimate. */
++export const answerCounted = (token: string, now = Date.now()): void => answers.add(tokenHash(token), now);
+diff --git a/src/lib/rate-limit.ts b/src/lib/rate-limit.ts
+index ccaeb76c..df4a785a 100644
+--- a/src/lib/rate-limit.ts
++++ b/src/lib/rate-limit.ts
+@@ -1,17 +1,26 @@
+-// A count of posts a minute per key (Task 36's estimate answer limit, lifted in Task 92-2 for the /pay/ page, C04). Callers key it by a
+-// link token's hash, never the token, so only a holder of that link is slowed.
++// A count of tries a minute per key (Task 36's estimate answer limit, lifted in Task 92-2 for the /pay/ page, C04). Callers key it by a
++// link token's hash, never the token, so only a holder of that link is slowed, and count a try only once the token is accepted (fix round
++// 1, m1): made-up tokens never enter the map, so they can neither fill it nor flush a real link's count.
+ // ponytail: in memory, per server instance; Vercel Firewall rate limits on the public links at go-live (spec "Abuse") are the shared guard.
+-export function perMinute(max: number): (key: string, now?: number) => boolean {
++export function perMinute(max: number) {
+   const hits = new Map<string, { start: number; count: number }>();
+-  /** Counts one post for this key; true when it is over `max` this minute. */
+-  return (key, now = Date.now()) => {
++  const live = (key: string, now: number) => {
+     const hit = hits.get(key);
+-    if (!hit || now - hit.start >= 60_000) {
+-      if (hits.size > 10_000) hits.clear(); // bounded: a flood of keys cannot grow it without end
++    return hit && now - hit.start < 60_000 ? hit : null;
++  };
++  return {
++    /** True when this key has had `max` tries this minute. Counts nothing. */
++    full: (key: string, now = Date.now()): boolean => (live(key, now)?.count ?? 0) >= max,
++    /** Counts one try for this key. */
++    add: (key: string, now = Date.now()): void => {
++      const hit = live(key, now);
++      if (hit) {
++        hit.count += 1;
++        return;
++      }
++      if (hits.size >= 10_000) for (const [k, v] of hits) if (now - v.start >= 60_000) hits.delete(k); // expired ones go first
++      if (hits.size >= 10_000) hits.clear(); // bounded: only accepted tokens get here, so only that many live links can do this
+       hits.set(key, { start: now, count: 1 });
+-      return false;
+-    }
+-    hit.count += 1;
+-    return hit.count > max;
++    },
+   };
+ }
+diff --git a/src/lib/signing/pdf.ts b/src/lib/signing/pdf.ts
+index f630c54a..cae5a782 100644
+--- a/src/lib/signing/pdf.ts
++++ b/src/lib/signing/pdf.ts
+@@ -43,18 +43,26 @@ function hasMarkup(doc: PDFDocument): boolean {
+ // as its own object): additional actions (AA), a script (JS, the JavaScript name tree), an attached file (the EmbeddedFiles name tree, a
+ // file spec's EF, an EmbeddedFile stream), or an action that runs, launches, submits, imports or opens another file. Opening at a page (a
+ // destination or a GoTo action), web links (URI) and links to a page stay.
+-const ACTIVE_KEYS = ["AA", "JS", "JavaScript", "EmbeddedFiles", "EF"].map((key) => PDFName.of(key));
+-const ACTIVE_ACTIONS = new Set(["/JavaScript", "/Launch", "/SubmitForm", "/ImportData", "/GoToR", "/GoToE", "/RichMediaExecute"]);
++// A name as a viewer reads it (fix round 1, I1): any character may be written #xx, in either case. pdf-lib decodes only upper-case hex, so
++// "/#4aS" reaches us as the text "#4aS", which a viewer reads as /JS.
++const nameOf = (value: PDFObject | undefined): string | undefined =>
++  value instanceof PDFName ? value.decodeText().replace(/#([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) : undefined;
++const ACTIVE_KEYS = new Set(["AA", "JS", "JavaScript", "EmbeddedFiles", "EF"]);
++const ACTIVE_ACTIONS = new Set(["JavaScript", "Launch", "SubmitForm", "ImportData", "GoToR", "GoToE", "RichMediaExecute"]);
+ 
+ function hasActiveContent(doc: PDFDocument): boolean {
+-  const open = doc.catalog.lookup(PDFName.of("OpenAction"));
+-  if (open instanceof PDFDict && String(open.get(PDFName.of("S"))) !== "/GoTo") return true; // only "open at a page" when it opens
++  // only "open at a page" when it opens: a destination, or a GoTo action (its /S read through a reference too)
++  const openKey = doc.catalog.keys().find((key) => nameOf(key) === "OpenAction");
++  const open = openKey && doc.catalog.lookup(openKey);
++  if (open instanceof PDFDict && nameOf(open.lookup(PDFName.of("S"))) !== "GoTo") return true;
+   const active = (value: PDFObject | undefined): boolean => {
+     if (value instanceof PDFArray) return value.asArray().some(active);
+     const dict = value instanceof PDFStream ? value.dict : value instanceof PDFDict ? value : null;
+     if (!dict) return false;
+-    if (ACTIVE_KEYS.some((key) => dict.has(key)) || ACTIVE_ACTIONS.has(String(dict.get(PDFName.of("S"))))) return true;
+-    if (String(dict.get(PDFName.of("Type"))) === "/EmbeddedFile") return true;
++    if (dict.keys().some((key) => ACTIVE_KEYS.has(nameOf(key)!))) return true;
++    const S = dict.keys().find((key) => nameOf(key) === "S");
++    const type = dict.keys().find((key) => nameOf(key) === "Type");
++    if ((S && ACTIVE_ACTIONS.has(nameOf(dict.lookup(S)) ?? "")) || (type && nameOf(dict.lookup(type)) === "EmbeddedFile")) return true;
+     return dict.values().some(active);
+   };
+   return doc.context.enumerateIndirectObjects().some(([, object]) => active(object));
+diff --git a/supabase/migrations/20261015224907_sensitive_guards_fixes.sql b/supabase/migrations/20261015224907_sensitive_guards_fixes.sql
+new file mode 100644
+index 00000000..4345b3ce
+--- /dev/null
++++ b/supabase/migrations/20261015224907_sensitive_guards_fixes.sql
+@@ -0,0 +1,154 @@
++-- Task 92-2/92-3 fix round 1 (task-92-2-3-review.md I2, m2; Ruling EN233). Re-created from their newest bodies, all in
++-- 20261015204456_sensitive_guards.sql: private.ascii_digits, private.redact_text and private.redact_json. private.sensitive_kind and
++-- private.mask_sensitive call ascii_digits by name and are unchanged.
++--
++-- I2: translate() walks its whole from-list (760 digits) for every character that matches none, so a 190 KB English text holding one
++-- other-script digit took 1.7 s in sensitive_kind (2 s in mask_sensitive, 2.2 s in redact_json; sensitive_guard.test.sql). Now the text
++-- is cut into runs of other-script digits and runs of anything else (one linear regex pass), and only the digit runs are translated: the
++-- cost is linear in the text plus the table walk for each digit found. The table and the bracket test are unchanged.
++-- EN233: the customer's pay link (/pay/<body>.<tag>, Task 41: a body of 1 to 100 characters, a 43-character tag) becomes "[payment link]",
++-- with a scheme, bare, or with its slashes encoded once or more, as the invoice and estimate links are; redact_json's quick test names it.
++-- m2: a bare link's host part is at most 253 characters (the longest host name), as in the TypeScript twin (src/lib/automation/redact.ts),
++-- where an unbounded one made a long value with no space or slash quadratic. Postgres' regex is not backtracking; the bound keeps the twins
++-- the same.
++
++create or replace function private.ascii_digits(p_text text) returns text
++language sql immutable strict parallel safe set search_path = ''
++as $$
++  select case
++    when p_text !~ ('[' || k.c || ']') then p_text
++    else (select string_agg(coalesce(translate(r.m[1], k.f, k.t), r.m[2]), '' order by r.n)
++          from regexp_matches(p_text, '([' || k.c || ']+)|([^' || k.c || ']+)', 'g') with ordinality as r (m, n))
++  end
++  from (select
++      U&'\0660-\0669\06F0-\06F9\07C0-\07C9\0966-\096F\09E6-\09EF\0A66-\0A6F\0AE6-\0AEF\0B66-\0B6F\0BE6-\0BEF\0C66-\0C6F' ||
++      U&'\0CE6-\0CEF\0D66-\0D6F\0DE6-\0DEF\0E50-\0E59\0ED0-\0ED9\0F20-\0F29\1040-\1049\1090-\1099\17E0-\17E9\1810-\1819' ||
++      U&'\1946-\194F\19D0-\19D9\1A80-\1A89\1A90-\1A99\1B50-\1B59\1BB0-\1BB9\1C40-\1C49\1C50-\1C59\A620-\A629\A8D0-\A8D9' ||
++      U&'\A900-\A909\A9D0-\A9D9\A9F0-\A9F9\AA50-\AA59\ABF0-\ABF9\FF10-\FF19\+0104A0-\+0104A9\+010D30-\+010D39\+010D40-\+010D49\+011066-\+01106F' ||
++      U&'\+0110F0-\+0110F9\+011136-\+01113F\+0111D0-\+0111D9\+0112F0-\+0112F9\+011450-\+011459\+0114D0-\+0114D9\+011650-\+011659\+0116C0-\+0116C9\+0116D0-\+0116E3\+011730-\+011739' ||
++      U&'\+0118E0-\+0118E9\+011950-\+011959\+011BF0-\+011BF9\+011C50-\+011C59\+011D50-\+011D59\+011DA0-\+011DA9\+011DE0-\+011DE9\+011F50-\+011F59\+016130-\+016139\+016A60-\+016A69' ||
++      U&'\+016AC0-\+016AC9\+016B50-\+016B59\+016D70-\+016D79\+01CCF0-\+01CCF9\+01D7CE-\+01D7FF\+01E140-\+01E149\+01E2F0-\+01E2F9\+01E4F0-\+01E4F9\+01E5F1-\+01E5FA\+01E950-\+01E959' ||
++      U&'\+01FBF0-\+01FBF9' as c,
++      U&'\0660\0661\0662\0663\0664\0665\0666\0667\0668\0669\06F0\06F1\06F2\06F3\06F4\06F5\06F6\06F7\06F8\06F9' ||
++      U&'\07C0\07C1\07C2\07C3\07C4\07C5\07C6\07C7\07C8\07C9\0966\0967\0968\0969\096A\096B\096C\096D\096E\096F' ||
++      U&'\09E6\09E7\09E8\09E9\09EA\09EB\09EC\09ED\09EE\09EF\0A66\0A67\0A68\0A69\0A6A\0A6B\0A6C\0A6D\0A6E\0A6F' ||
++      U&'\0AE6\0AE7\0AE8\0AE9\0AEA\0AEB\0AEC\0AED\0AEE\0AEF\0B66\0B67\0B68\0B69\0B6A\0B6B\0B6C\0B6D\0B6E\0B6F' ||
++      U&'\0BE6\0BE7\0BE8\0BE9\0BEA\0BEB\0BEC\0BED\0BEE\0BEF\0C66\0C67\0C68\0C69\0C6A\0C6B\0C6C\0C6D\0C6E\0C6F' ||
++      U&'\0CE6\0CE7\0CE8\0CE9\0CEA\0CEB\0CEC\0CED\0CEE\0CEF\0D66\0D67\0D68\0D69\0D6A\0D6B\0D6C\0D6D\0D6E\0D6F' ||
++      U&'\0DE6\0DE7\0DE8\0DE9\0DEA\0DEB\0DEC\0DED\0DEE\0DEF\0E50\0E51\0E52\0E53\0E54\0E55\0E56\0E57\0E58\0E59' ||
++      U&'\0ED0\0ED1\0ED2\0ED3\0ED4\0ED5\0ED6\0ED7\0ED8\0ED9\0F20\0F21\0F22\0F23\0F24\0F25\0F26\0F27\0F28\0F29' ||
++      U&'\1040\1041\1042\1043\1044\1045\1046\1047\1048\1049\1090\1091\1092\1093\1094\1095\1096\1097\1098\1099' ||
++      U&'\17E0\17E1\17E2\17E3\17E4\17E5\17E6\17E7\17E8\17E9\1810\1811\1812\1813\1814\1815\1816\1817\1818\1819' ||
++      U&'\1946\1947\1948\1949\194A\194B\194C\194D\194E\194F\19D0\19D1\19D2\19D3\19D4\19D5\19D6\19D7\19D8\19D9' ||
++      U&'\1A80\1A81\1A82\1A83\1A84\1A85\1A86\1A87\1A88\1A89\1A90\1A91\1A92\1A93\1A94\1A95\1A96\1A97\1A98\1A99' ||
++      U&'\1B50\1B51\1B52\1B53\1B54\1B55\1B56\1B57\1B58\1B59\1BB0\1BB1\1BB2\1BB3\1BB4\1BB5\1BB6\1BB7\1BB8\1BB9' ||
++      U&'\1C40\1C41\1C42\1C43\1C44\1C45\1C46\1C47\1C48\1C49\1C50\1C51\1C52\1C53\1C54\1C55\1C56\1C57\1C58\1C59' ||
++      U&'\A620\A621\A622\A623\A624\A625\A626\A627\A628\A629\A8D0\A8D1\A8D2\A8D3\A8D4\A8D5\A8D6\A8D7\A8D8\A8D9' ||
++      U&'\A900\A901\A902\A903\A904\A905\A906\A907\A908\A909\A9D0\A9D1\A9D2\A9D3\A9D4\A9D5\A9D6\A9D7\A9D8\A9D9' ||
++      U&'\A9F0\A9F1\A9F2\A9F3\A9F4\A9F5\A9F6\A9F7\A9F8\A9F9\AA50\AA51\AA52\AA53\AA54\AA55\AA56\AA57\AA58\AA59' ||
++      U&'\ABF0\ABF1\ABF2\ABF3\ABF4\ABF5\ABF6\ABF7\ABF8\ABF9\FF10\FF11\FF12\FF13\FF14\FF15\FF16\FF17\FF18\FF19' ||
++      U&'\+0104A0\+0104A1\+0104A2\+0104A3\+0104A4\+0104A5\+0104A6\+0104A7\+0104A8\+0104A9\+010D30\+010D31\+010D32\+010D33\+010D34\+010D35\+010D36\+010D37\+010D38\+010D39' ||
++      U&'\+010D40\+010D41\+010D42\+010D43\+010D44\+010D45\+010D46\+010D47\+010D48\+010D49\+011066\+011067\+011068\+011069\+01106A\+01106B\+01106C\+01106D\+01106E\+01106F' ||
++      U&'\+0110F0\+0110F1\+0110F2\+0110F3\+0110F4\+0110F5\+0110F6\+0110F7\+0110F8\+0110F9\+011136\+011137\+011138\+011139\+01113A\+01113B\+01113C\+01113D\+01113E\+01113F' ||
++      U&'\+0111D0\+0111D1\+0111D2\+0111D3\+0111D4\+0111D5\+0111D6\+0111D7\+0111D8\+0111D9\+0112F0\+0112F1\+0112F2\+0112F3\+0112F4\+0112F5\+0112F6\+0112F7\+0112F8\+0112F9' ||
++      U&'\+011450\+011451\+011452\+011453\+011454\+011455\+011456\+011457\+011458\+011459\+0114D0\+0114D1\+0114D2\+0114D3\+0114D4\+0114D5\+0114D6\+0114D7\+0114D8\+0114D9' ||
++      U&'\+011650\+011651\+011652\+011653\+011654\+011655\+011656\+011657\+011658\+011659\+0116C0\+0116C1\+0116C2\+0116C3\+0116C4\+0116C5\+0116C6\+0116C7\+0116C8\+0116C9' ||
++      U&'\+0116D0\+0116D1\+0116D2\+0116D3\+0116D4\+0116D5\+0116D6\+0116D7\+0116D8\+0116D9\+0116DA\+0116DB\+0116DC\+0116DD\+0116DE\+0116DF\+0116E0\+0116E1\+0116E2\+0116E3' ||
++      U&'\+011730\+011731\+011732\+011733\+011734\+011735\+011736\+011737\+011738\+011739\+0118E0\+0118E1\+0118E2\+0118E3\+0118E4\+0118E5\+0118E6\+0118E7\+0118E8\+0118E9' ||
++      U&'\+011950\+011951\+011952\+011953\+011954\+011955\+011956\+011957\+011958\+011959\+011BF0\+011BF1\+011BF2\+011BF3\+011BF4\+011BF5\+011BF6\+011BF7\+011BF8\+011BF9' ||
++      U&'\+011C50\+011C51\+011C52\+011C53\+011C54\+011C55\+011C56\+011C57\+011C58\+011C59\+011D50\+011D51\+011D52\+011D53\+011D54\+011D55\+011D56\+011D57\+011D58\+011D59' ||
++      U&'\+011DA0\+011DA1\+011DA2\+011DA3\+011DA4\+011DA5\+011DA6\+011DA7\+011DA8\+011DA9\+011DE0\+011DE1\+011DE2\+011DE3\+011DE4\+011DE5\+011DE6\+011DE7\+011DE8\+011DE9' ||
++      U&'\+011F50\+011F51\+011F52\+011F53\+011F54\+011F55\+011F56\+011F57\+011F58\+011F59\+016130\+016131\+016132\+016133\+016134\+016135\+016136\+016137\+016138\+016139' ||
++      U&'\+016A60\+016A61\+016A62\+016A63\+016A64\+016A65\+016A66\+016A67\+016A68\+016A69\+016AC0\+016AC1\+016AC2\+016AC3\+016AC4\+016AC5\+016AC6\+016AC7\+016AC8\+016AC9' ||
++      U&'\+016B50\+016B51\+016B52\+016B53\+016B54\+016B55\+016B56\+016B57\+016B58\+016B59\+016D70\+016D71\+016D72\+016D73\+016D74\+016D75\+016D76\+016D77\+016D78\+016D79' ||
++      U&'\+01CCF0\+01CCF1\+01CCF2\+01CCF3\+01CCF4\+01CCF5\+01CCF6\+01CCF7\+01CCF8\+01CCF9\+01D7CE\+01D7CF\+01D7D0\+01D7D1\+01D7D2\+01D7D3\+01D7D4\+01D7D5\+01D7D6\+01D7D7' ||
++      U&'\+01D7D8\+01D7D9\+01D7DA\+01D7DB\+01D7DC\+01D7DD\+01D7DE\+01D7DF\+01D7E0\+01D7E1\+01D7E2\+01D7E3\+01D7E4\+01D7E5\+01D7E6\+01D7E7\+01D7E8\+01D7E9\+01D7EA\+01D7EB' ||
++      U&'\+01D7EC\+01D7ED\+01D7EE\+01D7EF\+01D7F0\+01D7F1\+01D7F2\+01D7F3\+01D7F4\+01D7F5\+01D7F6\+01D7F7\+01D7F8\+01D7F9\+01D7FA\+01D7FB\+01D7FC\+01D7FD\+01D7FE\+01D7FF' ||
++      U&'\+01E140\+01E141\+01E142\+01E143\+01E144\+01E145\+01E146\+01E147\+01E148\+01E149\+01E2F0\+01E2F1\+01E2F2\+01E2F3\+01E2F4\+01E2F5\+01E2F6\+01E2F7\+01E2F8\+01E2F9' ||
++      U&'\+01E4F0\+01E4F1\+01E4F2\+01E4F3\+01E4F4\+01E4F5\+01E4F6\+01E4F7\+01E4F8\+01E4F9\+01E5F1\+01E5F2\+01E5F3\+01E5F4\+01E5F5\+01E5F6\+01E5F7\+01E5F8\+01E5F9\+01E5FA' ||
++      U&'\+01E950\+01E951\+01E952\+01E953\+01E954\+01E955\+01E956\+01E957\+01E958\+01E959\+01FBF0\+01FBF1\+01FBF2\+01FBF3\+01FBF4\+01FBF5\+01FBF6\+01FBF7\+01FBF8\+01FBF9' as f,
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' ||
++      '01234567890123456789' as t) as k;
++$$;
++revoke execute on function private.ascii_digits(text) from public, anon, authenticated, service_role;
++
++create or replace function private.redact_text(p_text text) returns text
++language sql immutable strict parallel safe set search_path = ''
++as $$
++  select private.mask_sensitive(
++    regexp_replace(regexp_replace(
++    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
++    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(p_text,
++      'https?://\S*/d/[A-Za-z0-9_-]{43}', '[document link]', 'gi'),
++      'https?://\S*/p/[A-Za-z0-9_-]{43}', '[proposal link]', 'gi'),
++      'https?://\S*/s/[A-Za-z0-9_-]{43}', '[signing link]', 'gi'),
++      'https?://\S*/i/[A-Za-z0-9_-]{43}', '[invoice link]', 'gi'),
++      'https?://\S*/e/[A-Za-z0-9_-]{43}', '[estimate link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)d(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[document link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)p(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[proposal link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)s(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[signing link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)i(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[invoice link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)e(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[estimate link]', 'gi'),
++      'https?://\S*/u/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[unsubscribe link]', 'gi'),
++      'https?://\S*/r/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[review link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)u(?:/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[unsubscribe link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)r(?:/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[review link]', 'gi'),
++      'https?://\S*/pay/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}', '[payment link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)pay(?:/|%(?:25)*2f)[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}', '[payment link]', 'gi'));
++$$;
++revoke execute on function private.redact_text(text) from public, anon, authenticated, service_role;
++
++create or replace function private.redact_json(p_value jsonb) returns jsonb
++language plpgsql immutable parallel safe set search_path = ''
++as $$
++begin
++  if private.sensitive_kind(p_value::text) is null
++     and p_value::text !~* '(?:/|%(?:25)*2f)(?:[dpsie](?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}|(?:[ur]|pay)(?:/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43})' then
++    return p_value;
++  end if;
++  return case jsonb_typeof(p_value)
++    when 'string' then to_jsonb(private.redact_text(p_value #>> '{}'))
++    when 'object' then (select coalesce(jsonb_object_agg(x.k, private.redact_json(x.v)), '{}'::jsonb) from jsonb_each(p_value) as x (k, v))
++    when 'array' then (select coalesce(jsonb_agg(private.redact_json(x.v) order by x.i), '[]'::jsonb)
++                       from jsonb_array_elements(p_value) with ordinality as x (v, i))
++    else p_value
++  end;
++end;
++$$;
++revoke execute on function private.redact_json(jsonb) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/send_gate.test.sql b/supabase/tests/send_gate.test.sql
+index de3ae0ec..675fb2df 100644
+--- a/supabase/tests/send_gate.test.sql
++++ b/supabase/tests/send_gate.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(121);
++select plan(123);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -433,6 +433,12 @@ select is(private.redact_json(jsonb_build_object('s', 'x.test%252Fs%252F' || rep
+   'a JSON value with a twice-encoded link keeps no token');
+ select is(private.redact_json(jsonb_build_object('u', 'https://x.test/u/eyJjIjoxfQ.' || repeat('U', 43), 'r', 'x.test/r/eyJjIjoxfQ.' || repeat('R', 43))),
+   '{"r": "[review link]", "u": "[unsubscribe link]"}'::jsonb, 'a JSON value holding only an unsubscribe or a review link keeps no token');
++-- Ruling EN233 (fix round 1): the pay link (/pay/<body>.<tag>, Task 41) is masked like the invoice and estimate links.
++select is(private.redact_text('a https://x.test/pay/TjEy.' || repeat('P', 43) || ' b x.test/pay/TjEy.' || repeat('Q', 43) || ' c x.test%2Fpay%2FTjEy.' || repeat('R', 43)
++                              || ' d login.test/?next=https%253A%252F%252Fx.test%252Fpay%252FTjEy.' || repeat('S', 43) || ' e x.test/pay/short.tag'),
++  'a [payment link] b [payment link] c [payment link] d login.test/[payment link] e x.test/pay/short.tag', 'a pay link keeps no token (EN233)');
++select is(private.redact_json(jsonb_build_object('p', 'x.test/pay/TjEy.' || repeat('P', 43))), '{"p": "[payment link]"}'::jsonb,
++  'a JSON value holding only a pay link keeps no token');
+ 
+ -- ---------------------------------------------------------------- connection secrets (service role only)
+ select ok(not has_function_privilege('authenticated', 'public.connection_secret_read(bigint, text)', 'execute'), 'secrets are read by the service role only');
+diff --git a/supabase/tests/sensitive_guard.test.sql b/supabase/tests/sensitive_guard.test.sql
+index 54517bf8..8be1ecc3 100644
+--- a/supabase/tests/sensitive_guard.test.sql
++++ b/supabase/tests/sensitive_guard.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(44);
++select plan(47);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -141,6 +141,28 @@ select is(private.ascii_digits(U&'plain text, caf\00E9 123 \00B2'), U&'plain tex
+   'a text with no other digits is returned as it is (a superscript two is not a decimal digit)');
+ select cmp_ok(pg_temp.check_ms(repeat(U&'\0664\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0662 x ', 10000)), '<', 1000::numeric,
+   'a 190 KB text of Arabic-Indic digits is checked in under a second');
++-- Fix round 1 (I2): the worst case is a long ordinary text with one other-script digit (the last digit of the last run in the table): every
++-- letter would walk the whole table. Each guard that reads it stays under a second.
++create function pg_temp.mask_ms(p_text text) returns numeric language plpgsql as $$
++declare
++  v_start timestamptz := clock_timestamp();
++begin
++  perform private.mask_sensitive(p_text);
++  return extract(epoch from clock_timestamp() - v_start) * 1000;
++end $$;
++create function pg_temp.json_ms(p_value jsonb) returns numeric language plpgsql as $$
++declare
++  v_start timestamptz := clock_timestamp();
++begin
++  perform private.redact_json(p_value);
++  return extract(epoch from clock_timestamp() - v_start) * 1000;
++end $$;
++select cmp_ok(pg_temp.check_ms(repeat('lorem ipsum dolor sit amet ', 7000) || U&'\+01FBF9'), '<', 1000::numeric,
++  'a 190 KB English text with one other-script digit is checked in under a second');
++select cmp_ok(pg_temp.mask_ms(repeat('lorem ipsum dolor sit amet ', 7000) || U&'\+01FBF9 card 4111 1111 1111 1111'), '<', 1000::numeric,
++  'a 190 KB English text with one other-script digit and a card is masked in under a second');
++select cmp_ok(pg_temp.json_ms(jsonb_build_object('a', repeat('lorem ipsum dolor sit amet ', 7000) || U&'\+01FBF9', 'b', 'SSN 123-45-6789')), '<', 1000::numeric,
++  'a JSON value of 190 KB English with one other-script digit is redacted in under a second');
+ select is(private.mask_sensitive(U&'ref \0661\0662\0663 card \0664\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661'),
+   'ref 123 card [number removed]', 'a stored text that held a number comes back with its digits as 0-9 (redact''s twin returns the folded text)');
+ select is(
+diff --git a/tests/e2e/csp.spec.ts b/tests/e2e/csp.spec.ts
+index 11f569b5..23ae204f 100644
+--- a/tests/e2e/csp.spec.ts
++++ b/tests/e2e/csp.spec.ts
+@@ -24,9 +24,13 @@ async function watch(context: BrowserContext) {
+   });
+ }
+ 
++// A refused eval is set aside: next dev allows it (React's dev tools), and in a production build (go-live §6 runs this spec once against
++// `next start`) the only one is zod's start-up check, a `new Function("")` in a try, after which zod uses its plain parsers (fix round 1).
++const ZOD_PROBE = /^script-src eval$|Refused to evaluate a string as JavaScript/;
++
+ async function violations(page: Page, logged: string[]): Promise<string[]> {
+   const seen = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []).catch(() => []);
+-  return [...seen, ...logged.splice(0)];
++  return [...seen, ...logged.splice(0)].filter((v) => !ZOD_PROBE.test(v));
+ }
+ 
+ const shape = (url: URL) =>
+diff --git a/tests/integration/payments-authorizenet.test.ts b/tests/integration/payments-authorizenet.test.ts
+index ac00c19b..b45131d5 100644
+--- a/tests/integration/payments-authorizenet.test.ts
++++ b/tests/integration/payments-authorizenet.test.ts
+@@ -268,6 +268,13 @@ test("a pay link takes at most 5 clicks a minute, and the 6th never reaches Auth
+   }
+ });
+ 
++// Task 92-2 fix round 1 (m1): only a token whose signature reads is counted, so posts of made-up tokens never fill (and so never flush)
++// the limiter: a made-up token's 6th post is the same 404, never a 429.
++test("a made-up pay token is never counted", async () => {
++  const junk = `ref-${randomUUID()}.${"A".repeat(43)}`;
++  for (let i = 0; i < 6; i += 1) expect((await pageOf(junk, "POST")).status, `post ${i + 1}`).toBe(404);
++});
++
+ test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal", async () => {
+   const s = await shop("Anet paid");
+   const ana = await contact(s.c);
+diff --git a/tests/integration/payments-estimates.test.ts b/tests/integration/payments-estimates.test.ts
+index a362e318..f092e3d9 100644
+--- a/tests/integration/payments-estimates.test.ts
++++ b/tests/integration/payments-estimates.test.ts
+@@ -186,6 +186,20 @@ test("a second accept changes nothing", async () => {
+   expect(ok(await admin.from("invoices").select("status").eq("id", est.id).single(), "read it").status).toBe("accepted");
+ });
+ 
++// Task 92-2 fix round 1 (m1): only a token that opens an estimate is counted (10 answers a minute), so posts of made-up tokens never
++// fill, and so never flush, the limiter: a made-up token's 11th post is answered like its first, never with a 429.
++test("an estimate link takes at most 10 answers a minute, and a made-up token is never counted", async () => {
++  const shop = await stripeShop("Limit");
++  const { ana, deal } = await customer(shop.c);
++  const est = await sent(shop.c, ana, deal);
++  for (let i = 0; i < 10; i += 1) expect((await answer(est.token, "decline")).status, `answer ${i + 1}`).toBe(303);
++  const eleventh = await answer(est.token, "decline");
++  expect(eleventh.status).toBe(429);
++  expect(eleventh.headers.get("retry-after")).toBe("60");
++  const junk = randomBytes(32).toString("base64url");
++  for (let i = 0; i < 11; i += 1) expect((await answer(junk, "decline")).status, `made-up ${i + 1}`).toBe(303);
++});
++
+ test("declining records the reason on the deal and ends the follow-up", async () => {
+   const c = await client("Decline");
+   const { ana, deal } = await customer(c);
+diff --git a/tests/unit/automation/redact.test.ts b/tests/unit/automation/redact.test.ts
+index 09d793cc..98d0658e 100644
+--- a/tests/unit/automation/redact.test.ts
++++ b/tests/unit/automation/redact.test.ts
+@@ -35,3 +35,24 @@ test("a number in another script's digits is redacted", () => {
+   expect(redact("card ٤١١١ ١١١١ ١١١١ ١١١١ thanks")).toBe("card [removed] thanks"); // Arabic-Indic
+   expect(redact("SSN १२३-४५-६७८९")).toBe("SSN [removed]"); // Devanagari
+ });
++
++// Ruling EN233 (fix round 1): the customer's pay link (/pay/<body>.<tag>, Task 41) is masked like the invoice and estimate links, with a
++// scheme, bare, with %2F or encoded twice or more.
++test("a payment link is redacted", () => {
++  const link = `TjEyMy5UMEFCQ0RFRjAxMjM0NTY3ODk.${"P".repeat(43)}`;
++  expect(redact(`Pay here: https://app.example.test/pay/${link} thanks`)).toBe("Pay here: [payment link] thanks");
++  expect(redact(`app.example.test/pay/${link}`)).toBe("[payment link]");
++  expect(redact(`app.example.test%2Fpay%2F${link}`)).toBe("[payment link]");
++  expect(redact(`login.test/?next=https%253A%252F%252Fapp.example.test%252Fpay%252F${link}`)).toBe("login.test/[payment link]");
++  expect(redact("see https://example.test/pay/short.tag")).toBe("see https://example.test/pay/short.tag");
++});
++
++// Fix round 1 (m2): the part before a bare link is at most 253 characters (the longest host name), so a long value with no space or slash
++// is read in linear time, not tried again from every character.
++test("a long value with no space or slash is read quickly", () => {
++  for (const filler of ["a".repeat(50_000), "%25".repeat(17_000)]) {
++    const start = performance.now();
++    expect(redact(filler)).toBe(filler);
++    expect(performance.now() - start, filler.slice(0, 3)).toBeLessThan(1500);
++  }
++});
+diff --git a/tests/unit/next-config.test.ts b/tests/unit/next-config.test.ts
+index d0aa6aaa..5c223530 100644
+--- a/tests/unit/next-config.test.ts
++++ b/tests/unit/next-config.test.ts
+@@ -5,7 +5,7 @@ import nextConfig from "../../next.config";
+ // is allowed: Next writes inline scripts and React inline styles, and no nonce is used, so pages stay static where they can); images may
+ // be data:, blob: or https: (a business's logo); fetches go to the app and to Supabase (sign-in, signed file links); no plugins, no other
+ // <base>; never framed by another site. `next dev` also needs 'unsafe-eval' (React's dev tools); a production build never sends it.
+-const policy = (ancestors: string, dev = false, supabase = "") =>
++const policy = (ancestors: string, dev = false, supabase = "", objects = "'none'") =>
+   [
+     "default-src 'self'",
+     `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
+@@ -15,7 +15,7 @@ const policy = (ancestors: string, dev = false, supabase = "") =>
+     `connect-src 'self'${supabase}`,
+     "frame-src 'self' blob:",
+     "worker-src 'self' blob:",
+-    "object-src 'none'",
++    `object-src ${objects}`,
+     "base-uri 'self'",
+     `frame-ancestors ${ancestors}`,
+   ].join("; ");
+@@ -28,6 +28,9 @@ const PRIVATE = [
+   { key: "Content-Security-Policy", value: policy("'none'") }, // no framing: no clickjacked consent
+   { key: "X-Frame-Options", value: "DENY" }, // the same, for browsers that predate frame-ancestors
+ ];
++// The document link (/d/, fix round 1, I3 ruling): its disclosure PDF is shown in a blob: frame, which inherits this page's policy, and the
++// browser's PDF viewer is a plugin there, so plugins from the app and blob: are allowed on this link only.
++const DOCUMENT_LINK = PRIVATE.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("'none'", false, "", "'self' blob:") } : h));
+ // Every other page and route (Task 92-2, C09 and C10): the policy, and never framed.
+ const APP = [
+   { key: "Content-Security-Policy", value: policy("'none'") },
+@@ -49,7 +52,7 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/ and /c/ routes send the privacy an
+   expect(await nextConfig.headers!()).toEqual([
+     { source: "/:path*", headers: APP }, // first: a later rule's header of the same name wins (the link rules below)
+     { source: "/p/:token", headers: PRIVATE },
+-    { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
++    { source: "/d/:path*", headers: DOCUMENT_LINK }, // the document link page and its routes (Funding Task 12)
+     { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
+     { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE }, // Task 87: hand-off
+     { source: "/s/:token/document", headers: SIGNING_DOCUMENT }, // the PDF, framed by the signer page only
+diff --git a/tests/unit/signing/pdf.test.ts b/tests/unit/signing/pdf.test.ts
+index a1ee4ff1..99c6a8ca 100644
+--- a/tests/unit/signing/pdf.test.ts
++++ b/tests/unit/signing/pdf.test.ts
+@@ -139,6 +139,35 @@ test.each(ACTIVE)("a PDF with %s is refused (SG007): print it to PDF first", asy
+   expect(await checkPdf(await pdf(1, build))).toEqual({ error: "SG007", active: true });
+ });
+ 
++// Fix round 1 (I1): a name may spell any character as #xx, in either case ("/#4aS" is /JS to a viewer), and pdf-lib decodes only upper-case
++// hex. pdf-lib writes "#" as #23 itself, so these files are saved plainly and their bytes changed afterwards, as a crafted file would be.
++async function crafted(build: (doc: PDFDocument) => void, swaps: [string, string][]): Promise<Uint8Array> {
++  const doc = await PDFDocument.create();
++  doc.addPage([612, 792]);
++  build(doc);
++  let text = Buffer.from(await doc.save({ useObjectStreams: false })).toString("latin1");
++  for (const [from, to] of swaps) {
++    expect(text, from).toContain(from);
++    text = text.split(from).join(to);
++  }
++  return Uint8Array.from(Buffer.from(text, "latin1"));
++}
++test.each<[string, (doc: PDFDocument) => void, [string, string][]]>([
++  ["/JS and /JavaScript in lower-case hex", (doc) => link(doc, { A: script(doc) }), [["/JavaScript", "/#4aavaScript"], ["/JS ", "/#4aS "]]],
++  ["/Launch in lower-case hex", (doc) => link(doc, { A: doc.context.obj({ S: "Launch", F: PDFString.of("calc.exe") }) }), [["/Launch", "/#4caunch"]]],
++  ["/SubmitForm in mixed-case hex", (doc) => link(doc, { A: doc.context.obj({ S: "SubmitForm", F: PDFString.of("https://example.test") }) }), [["/SubmitForm", "/Sub#6dit#46orm"]]],
++  ["/EmbeddedFiles in lower-case hex", (doc) => void doc.attach(new TextEncoder().encode("secret"), "a.txt", { mimeType: "text/plain" }), [["/EmbeddedFiles", "/E#6dbeddedFiles"]]],
++  ["/OpenAction in lower-case hex, opening a web page", (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: "URI", URI: PDFString.of("https://example.test") })), [["/OpenAction", "/#4fpenAction"]]],
++])("a PDF with %s is refused (SG007)", async (_, build, swaps) => {
++  expect(await checkPdf(await crafted(build, swaps))).toEqual({ error: "SG007", active: true });
++});
++test("an action named by reference is read through the reference", async () => {
++  const launch = await pdf(1, (doc) => link(doc, { A: doc.context.obj({ S: doc.context.register(PDFName.of("Launch")), F: PDFString.of("calc.exe") }) }));
++  expect(await checkPdf(launch)).toEqual({ error: "SG007", active: true });
++  const open = await pdf(1, (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: doc.context.register(PDFName.of("GoTo")), D: [doc.getPage(0).ref, PDFName.of("Fit")] })));
++  expect(await checkPdf(open)).toEqual({ pages: 1 }); // a GoTo by reference still only opens at a page
++});
++
+ test("a PDF that opens at a page, links to a web page, a page or a destination, or has a plain fill-in field, is allowed", async () => {
+   const allowed: ((doc: PDFDocument) => void)[] = [
+     (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj([doc.getPage(0).ref, PDFName.of("Fit")])),

@@ -1,0 +1,1920 @@
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+index 68d5f84f..291b95e9 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+@@ -1,7 +1,7 @@
+ import { notFound } from "next/navigation";
+ import { Collapsible } from "@/components/collapsible";
+ import { Details, Section } from "@/components/contact-sections";
+-import { PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
++import { CommissionForm, PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
+ import { PartnerStatus } from "@/components/funding/partner-list";
+ import { AppLink } from "@/components/app-link";
+ import { CopyLink } from "@/components/partners/copy-link";
+@@ -31,11 +31,11 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+     getClientPowers(client.id),
+     supabase
+       .from("partners")
+-      .select("id, code, name, kind, status, created_at, ref_code, contact_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
++      .select("id, code, name, kind, status, created_at, ref_code, earns_commission, contact_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
+       .eq("client_id", client.id)
+       .eq("id", id)
+       .maybeSingle(),
+-    supabase.from("partner_programs").select("code, agreement_template_id, w9_template_id").eq("client_id", client.id).maybeSingle(),
++    supabase.from("partner_programs").select("code, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
+     // the partner's referrals, newest first (Task 94b): staff see the deal's real stage; the partner sees only a word
+     supabase
+       .from("referrals")
+@@ -49,11 +49,14 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+   const programRow = row(program, "load the partner program");
+   const programCode = programRow?.code;
+   const referrals = rows(referralRows, "load the referrals");
+-  // the agreement and the W-9 (Task 94c): each one's newest request, and the taxpayer ID's kind and last 4 (never more)
+-  const requestIds = [partner.agreement_request_id, partner.w9_request_id].filter((r): r is number => r !== null);
++  // the agreement and the W-9 (Task 94c): each one's newest request and who it went to, and the taxpayer ID's kind and last 4 (never more).
++  // A partner who earns no commission gets no W-9 and the agreement without pay (EN212).
++  const earns = partner.earns_commission;
++  const kinds = DOCUMENT_KINDS.filter((k) => earns || k === "agreement");
++  const requestIds = [partner.agreement_request_id, earns ? partner.w9_request_id : null].filter((r): r is number => r !== null);
+   const [requestRows, tinRows] = await Promise.all([
+-    requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at").eq("client_id", client.id).in("id", requestIds) : null,
+-    partner.contact_id
++    requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
++    partner.contact_id && earns
+       ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
+       : null,
+   ]);
+@@ -105,24 +108,32 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+               ["Name", partner.name],
+               ["Type", kindWord(partner.kind)],
+               ["Partner code", partner.code],
++              ["Earns commission", earns ? "Yes" : "No"],
+             ]}
+           />
+           {powers.admin && (
+-            <Collapsible title="Edit details" flat>
+-              <PartnerDetailsForm clientId={client.id} partner={{ id: partner.id, name: partner.name, kind: partner.kind }} />
+-            </Collapsible>
++            <>
++              <Collapsible title="Edit details" flat>
++                <PartnerDetailsForm clientId={client.id} partner={{ id: partner.id, name: partner.name, kind: partner.kind }} />
++              </Collapsible>
++              <Collapsible title="Change commission" flat>
++                <CommissionForm clientId={client.id} partner={{ id: partner.id, earns }} />
++              </Collapsible>
++            </>
+           )}
+         </Section>
+         <div className="lg:col-span-2">
+           <Section id="documents" title="Documents">
+             <p className="meta">
+-              {person ? `Sent through your e-sign to ${person.email}. Signed copies are kept in the vault.` : "Sent through your e-sign. Signed copies are kept in the vault."}
++              {earns
++                ? "Sent through your e-sign. Signed copies are kept in the vault."
++                : "Sent through your e-sign. Signed copies are kept in the vault. This partner earns no commission, so they sign the agreement without pay and no W-9 is asked for."}
+             </p>
+             <ul aria-label={`${partner.name}'s documents`} className="divide-y rounded-lg border">
+-              {DOCUMENT_KINDS.map((kind) => {
++              {kinds.map((kind) => {
+                 const requestId = kind === "agreement" ? partner.agreement_request_id : partner.w9_request_id;
+                 const request = requests.find((r) => r.id === requestId) ?? null;
+-                const template = kind === "agreement" ? programRow?.agreement_template_id : programRow?.w9_template_id;
++                const template = kind === "w9" ? programRow?.w9_template_id : earns ? programRow?.agreement_template_id : programRow?.unpaid_agreement_template_id;
+                 const closed = !request || CLOSED.includes(request.status);
+                 return (
+                   <li key={kind} className="flex flex-col gap-2 px-4 py-3 [overflow-wrap:anywhere] sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
+@@ -149,12 +160,13 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+                   </li>
+                 );
+               })}
++              {earns && (
+               <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
+                 <div className="flex min-w-0 flex-col gap-0.5">
+                   <span className="font-medium">Taxpayer ID</span>
+                   <span className="meta">
+                     {tin
+-                      ? "Typed by the partner in their portal. Opening it needs a reason and a fresh code, and is logged."
++                      ? "On file. Opening it needs a reason and a fresh code, and is logged."
+                       : "Not given yet. The partner types it in their portal once the W-9 is sent."}
+                   </span>
+                 </div>
+@@ -168,6 +180,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+                   </div>
+                 )}
+               </li>
++              )}
+             </ul>
+           </Section>
+         </div>
+@@ -244,8 +257,15 @@ const REQUEST_WORDS: Record<string, string> = {
+ };
+ 
+ // Where a partner's document stands, in words, with its date (Task 94c).
+-function documentLine(request: { status: string; created_at: string; signed_at: string | null } | null, timeZone: string, hasTemplate: boolean): string {
++// The email is the signer's on the request (review I2), which may be an earlier sign-in email.
++function documentLine(
++  request: { status: string; created_at: string; signed_at: string | null; signing_signers: { email: string | null; position: number }[] } | null,
++  timeZone: string,
++  hasTemplate: boolean,
++): string {
+   if (!request) return hasTemplate ? "Not sent yet" : "Not sent yet. Choose its template under Partner agreement and W-9 on Partners.";
+-  if (request.status === "signed" && request.signed_at) return `Signed ${added(request.signed_at, timeZone)}`;
+-  return `${REQUEST_WORDS[request.status] ?? request.status} · sent ${added(request.created_at, timeZone)}`;
++  const to = request.signing_signers.find((s) => s.position === 1)?.email;
++  if (request.status === "signed" && request.signed_at) return `Signed ${added(request.signed_at, timeZone)}${to ? ` by ${to}` : ""}`;
++  const sent = `${added(request.created_at, timeZone)}${to ? ` to ${to}` : ""}`;
++  return request.status === "sent" ? `Sent ${sent}` : `${REQUEST_WORDS[request.status] ?? request.status} · sent ${sent}`;
+ }
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
+index 60a88000..84fedf9d 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
+@@ -31,7 +31,7 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
+   const supabase = await createServerSupabase();
+   const [powers, program, partnerRows, claimRows, templateRows] = await Promise.all([
+     getClientPowers(client.id),
+-    supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id").eq("client_id", client.id).maybeSingle(),
++    supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
+     supabase.from("partners").select("id, code, name, kind, status, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
+     // referrals of contacts the client already had, oldest first (Task 94b)
+     supabase
+@@ -141,13 +141,13 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
+           </Collapsible>
+           <Collapsible title="Partner agreement and W-9">
+             <p className="max-w-prose text-sm text-muted-foreground">
+-              The templates each partner gets to sign. Send them from a partner&apos;s page. Partners type their taxpayer ID into their portal, where it is
++              The templates each partner gets to sign: the agreement with or without commission, and a W-9 only for partners who earn commission. Send them from a partner&apos;s page. Partners type their taxpayer ID into their portal, where it is
+               stored encrypted, never into the W-9.
+             </p>
+             <PartnerDocumentsForm
+               clientId={client.id}
+               templates={rows(templateRows, "load the templates")}
+-              current={{ agreement: current.agreement_template_id, w9: current.w9_template_id }}
++              current={{ agreement: current.agreement_template_id, w9: current.w9_template_id, unpaid: current.unpaid_agreement_template_id }}
+             />
+           </Collapsible>
+         </div>
+diff --git a/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts b/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
+index a8513ed3..aafa7efe 100644
+--- a/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
++++ b/src/app/(public)/partners/[code]/documents/[kind]/sign/route.ts
+@@ -22,7 +22,7 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
+   const docs = await partnerDocuments(code, token);
+   if (!docs) return seeOther(signInPath(code));
+   const doc = docs[kind];
+-  if (doc.state !== "to_sign" || !doc.signer_id || !doc.expires_at || (kind === "w9" && docs.tin === null)) {
++  if (!doc || doc.state !== "to_sign" || !doc.signer_id || !doc.expires_at || (kind === "w9" && docs.tin === null)) {
+     return seeOther(partnerPath(code, "/documents?error=closed"));
+   }
+   // the link keeps its end date; one with less than a day left gets a day (signing_issue_token's shortest)
+diff --git a/src/app/(public)/partners/[code]/documents/page.tsx b/src/app/(public)/partners/[code]/documents/page.tsx
+index 955db9bf..0741632d 100644
+--- a/src/app/(public)/partners/[code]/documents/page.tsx
++++ b/src/app/(public)/partners/[code]/documents/page.tsx
+@@ -20,7 +20,8 @@ const NOTES: Record<string, string> = {
+   retry: "Something went wrong. Please try again.",
+ };
+ 
+-// "Your documents" (Task 94c; spec §10.3; mockups mock-partner-documents and mock-partner-documents-done): the partner agreement and the W-9.
++// "Your documents" (Task 94c; spec §10.3; mockups mock-partner-documents and mock-partner-documents-done): the partner agreement and, for a
++// partner who earns commission (EN212), the W-9.
+ // Everything comes from partner_documents_read (the session's own partner). The taxpayer ID goes into the vault through TinForm and is
+ // never shown here, only whether one is on file. No amounts, fees or rates.
+ export default async function DocumentsPage({ params, searchParams }: PageProps<"/partners/[code]/documents">) {
+@@ -32,6 +33,7 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
+   const docs = await partnerDocuments(code, await cookieToken());
+   if (!docs) redirect(signInPath(code));
+   const note = typeof query.error === "string" ? NOTES[query.error] : undefined;
++  const w9 = docs.w9; // null when the partner earns no commission (EN212): no W-9 is asked for
+   const signForm = (kind: "agreement" | "w9", label: string) => (
+     <form method="post" action={partnerPath(code, `/documents/${kind}/sign`)}>
+       <input type="hidden" name="csrf" value={session.csrf} />
+@@ -55,7 +57,9 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
+       <div className="mx-auto flex max-w-3xl flex-col gap-6">
+         <div className="flex flex-col gap-1">
+           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Your documents</h1>
+-          <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">Sign your partner agreement and your W-9 here. We need both before we can pay you.</p>
++          <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">
++            {w9 ? "Sign your partner agreement and your W-9 here. We need both before we can pay you." : "Sign your partner agreement here."}
++          </p>
+         </div>
+         {query.saved === "1" && (
+           <p role="status" className="flex items-start gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm text-success">
+@@ -70,38 +74,45 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
+           </p>
+         )}
+ 
+-        <Card id="agreement" title="Partner agreement" about={`How referrals and commissions work between you and ${program.name}.`} state={docs.agreement.state}>
++        <Card
++          id="agreement"
++          title="Partner agreement"
++          about={w9 ? `How referrals and commissions work between you and ${program.name}.` : `How referrals work between you and ${program.name}.`}
++          state={docs.agreement.state}
++        >
+           <p className="text-sm text-muted-foreground">{status(docs.agreement, "Read it, then sign. It opens on the next page.")}</p>
+           {docs.agreement.state === "to_sign" && signForm("agreement", "Sign the agreement")}
+         </Card>
+ 
+-        <Card id="w9" title="W-9 tax form" about="The IRS asks us for your taxpayer ID before we pay commissions." state={docs.w9.state}>
+-          {docs.w9.state === "not_sent" ? (
+-            <p className="text-sm text-muted-foreground">{status(docs.w9, "")}</p>
+-          ) : (
+-            <ol className="flex flex-col">
+-              <Step n={1} done={docs.tin !== null} title="Your taxpayer ID">
+-                {docs.tin !== null ? (
+-                  <p className="text-sm text-muted-foreground">{`On file (${docs.tin === "ein" ? "EIN" : "SSN"}), stored encrypted. To change it, contact ${program.name}.`}</p>
+-                ) : docs.w9.state === "to_sign" ? (
+-                  <TinForm action={saveTaxpayerId.bind(null, code)} csrf={session.csrf} program={program.name} />
+-                ) : (
+-                  <p className="text-sm text-muted-foreground">{`Not given. Ask ${program.name} to send you a new W-9.`}</p>
+-                )}
+-              </Step>
+-              <Step n={2} done={docs.w9.state === "signed"} title="Sign the W-9">
+-                {docs.w9.state === "to_sign" && docs.tin === null ? (
+-                  <p className="text-sm text-muted-foreground">Save your taxpayer ID first. Then you sign a form with your name, tax type and address.</p>
+-                ) : (
+-                  <>
+-                    <p className="text-sm text-muted-foreground">{status(docs.w9, "Your taxpayer ID is not printed on it. It opens on the next page.")}</p>
+-                    {docs.w9.state === "to_sign" && signForm("w9", "Sign the W-9")}
+-                  </>
+-                )}
+-              </Step>
+-            </ol>
+-          )}
+-        </Card>
++        {w9 && (
++          <Card id="w9" title="W-9 tax form" about="The IRS asks us for your taxpayer ID before we pay commissions." state={w9.state}>
++            {w9.state === "not_sent" ? (
++              <p className="text-sm text-muted-foreground">{status(w9, "")}</p>
++            ) : (
++              <ol className="flex flex-col">
++                <Step n={1} done={docs.tin !== null} title="Your taxpayer ID">
++                  {docs.tin !== null ? (
++                    <p className="text-sm text-muted-foreground">{`On file (${docs.tin === "ein" ? "EIN" : "SSN"}), stored encrypted. To change it, contact ${program.name}.`}</p>
++                  ) : w9.state === "to_sign" ? (
++                    <TinForm action={saveTaxpayerId.bind(null, code)} csrf={session.csrf} program={program.name} />
++                  ) : (
++                    <p className="text-sm text-muted-foreground">{`Not given. Ask ${program.name} to send you a new W-9.`}</p>
++                  )}
++                </Step>
++                <Step n={2} done={w9.state === "signed"} title="Sign the W-9">
++                  {w9.state === "to_sign" && docs.tin === null ? (
++                    <p className="text-sm text-muted-foreground">Save your taxpayer ID first. Then you sign a form with your name, tax type and address.</p>
++                  ) : (
++                    <>
++                      <p className="text-sm text-muted-foreground">{status(w9, "Your taxpayer ID is not printed on it. It opens on the next page.")}</p>
++                      {w9.state === "to_sign" && signForm("w9", "Sign the W-9")}
++                    </>
++                  )}
++                </Step>
++              </ol>
++            )}
++          </Card>
++        )}
+       </div>
+     </PortalFrame>
+   );
+diff --git a/src/components/funding/partner-forms.tsx b/src/components/funding/partner-forms.tsx
+index aaff2c45..984843f2 100644
+--- a/src/components/funding/partner-forms.tsx
++++ b/src/components/funding/partner-forms.tsx
+@@ -9,7 +9,7 @@ import { VaultOpenDialog } from "@/components/funding/vault-open-dialog";
+ import { FormError, SelectField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+-import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerDocuments, savePartnerProgram, sendPartnerSignInLink, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
++import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerDocuments, savePartnerProgram, sendPartnerSignInLink, setPartnerCommission, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
+ import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
+ import type { DocumentKind } from "@/lib/partners/documents";
+ import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
+@@ -82,7 +82,14 @@ export function AddPartnerForm({ clientId }: { clientId: number }) {
+     setStatus("");
+     const to = text(form, "partner_email").trim();
+     const added = await submit(() =>
+-      addPartner({ client_id: clientId, name: text(form, "partner_name"), kind: text(form, "partner_kind"), person: text(form, "partner_person"), email: to }),
++      addPartner({
++        client_id: clientId,
++        name: text(form, "partner_name"),
++        kind: text(form, "partner_kind"),
++        person: text(form, "partner_person"),
++        email: to,
++        earns_commission: text(form, "earns_commission") === "yes",
++      }),
+     );
+     if (!added) return;
+     form.reset();
+@@ -101,6 +108,9 @@ export function AddPartnerForm({ clientId }: { clientId: number }) {
+       </SelectField>
+       <TextField label="Person's name" id="partner_person" required maxLength={200} autoComplete="off" hint="The person who signs in." error={fieldErrors.person} />
+       <TextField label="Person's email" id="partner_email" type="email" required maxLength={254} autoComplete="off" error={fieldErrors.email} />
++      <div className="sm:col-span-2">
++        <CommissionChoice id="add" value={false} error={fieldErrors.earns_commission} />
++      </div>
+       <div className="flex flex-col gap-3 sm:col-span-2">
+         <FormError id="add-partner-error" message={error} />
+         <div>
+@@ -115,6 +125,55 @@ export function AddPartnerForm({ clientId }: { clientId: number }) {
+   );
+ }
+ 
++/** "Earns commission" (EN212, EN212b): Yes or No, No to start. No: no W-9 is asked for, and the agreement has no pay clause. */
++function CommissionChoice({ id, value, error }: { id: string; value: boolean; error?: string }) {
++  const radio = "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border bg-card px-4 text-sm has-[:checked]:border-primary has-[:checked]:ring-1 has-[:checked]:ring-primary";
++  return (
++    <fieldset className="flex flex-col gap-2" aria-describedby={`${id}-commission-hint${error ? ` ${id}-commission-error` : ""}`}>
++      <legend className="mb-1 text-sm font-medium">Earns commission</legend>
++      <div className="flex flex-wrap gap-2">
++        <label className={radio}>
++          <input type="radio" name="earns_commission" value="no" defaultChecked={!value} className="size-4 accent-primary" />
++          No
++        </label>
++        <label className={radio}>
++          <input type="radio" name="earns_commission" value="yes" defaultChecked={value} className="size-4 accent-primary" />
++          Yes
++        </label>
++      </div>
++      <p id={`${id}-commission-hint`} className="text-sm text-muted-foreground">
++        Yes: they sign the agreement with commission and give a W-9. No: they sign the agreement without pay, and no tax form is asked for.
++      </p>
++      <FormError id={`${id}-commission-error`} message={error ?? null} />
++    </fieldset>
++  );
++}
++
++/** Change whether a partner earns commission (owners and admins; audited). */
++export function CommissionForm({ clientId, partner }: { clientId: number; partner: { id: number; earns: boolean } }) {
++  const router = useRouter();
++  const close = useCloseCollapsible();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const form = event.currentTarget;
++    if (!(await submit(() => setPartnerCommission({ client_id: clientId, id: partner.id, earns_commission: text(form, "earns_commission") === "yes" })))) return;
++    close();
++    router.refresh();
++  }
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
++      <CommissionChoice id="edit" value={partner.earns} error={fieldErrors.earns_commission} />
++      <FormError id="commission-error" message={error} />
++      <div>
++        <Button type="submit" disabled={busy}>
++          Save
++        </Button>
++      </div>
++    </form>
++  );
++}
++
+ /** Edit the partner's name and type. */
+ export function PartnerDetailsForm({ clientId, partner }: { clientId: number; partner: { id: number; name: string; kind: string } }) {
+   const router = useRouter();
+@@ -453,7 +512,7 @@ export function TinReveal({ id, kind }: { id: number; kind: string }) {
+ }
+ 
+ /** Program settings: which templates go out as the partner agreement and the W-9, or Trifecta's starter ones in one click. */
+-export function PartnerDocumentsForm({ clientId, templates, current }: { clientId: number; templates: { id: number; name: string }[]; current: { agreement: number | null; w9: number | null } }) {
++export function PartnerDocumentsForm({ clientId, templates, current }: { clientId: number; templates: { id: number; name: string }[]; current: { agreement: number | null; w9: number | null; unpaid: number | null } }) {
+   const router = useRouter();
+   const { formRef, busy, error, submit } = useSubmit();
+   const starter = useSubmit();
+@@ -463,7 +522,14 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
+     event.preventDefault();
+     const form = event.currentTarget;
+     setStatus("");
+-    const saved = await submit(() => savePartnerDocuments({ client_id: clientId, agreement_template_id: id(form, "agreement_template"), w9_template_id: id(form, "w9_template") }));
++    const saved = await submit(() =>
++      savePartnerDocuments({
++        client_id: clientId,
++        agreement_template_id: id(form, "agreement_template"),
++        w9_template_id: id(form, "w9_template"),
++        unpaid_agreement_template_id: id(form, "unpaid_agreement_template"),
++      }),
++    );
+     if (saved) {
+       setStatus("Partner documents saved.");
+       router.refresh();
+@@ -473,7 +539,7 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
+     setStatus("");
+     const made = await starter.submit(() => addPartnerStarterDocuments({ client_id: clientId }));
+     if (made) {
+-      setStatus("The starter agreement and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
++      setStatus("The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
+       router.refresh();
+     }
+   }
+@@ -490,8 +556,9 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
+   return (
+     <div className="flex max-w-xl flex-col gap-4">
+       <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
+-        {select("agreement_template", "Partner agreement", current.agreement)}
+-        {select("w9_template", "W-9", current.w9)}
++        {select("agreement_template", "Partner agreement (earns commission)", current.agreement)}
++        {select("unpaid_agreement_template", "Partner agreement (no commission)", current.unpaid)}
++        {select("w9_template", "W-9 (earns commission only)", current.w9)}
+         <FormError id="partner-documents-error" message={error} />
+         <div>
+           <Button type="submit" disabled={busy}>
+@@ -501,7 +568,8 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
+       </form>
+       <div className="flex flex-col items-start gap-2 border-t pt-4">
+         <p className="text-sm text-muted-foreground">
+-          No templates yet? Add Trifecta&apos;s starter agreement and W-9. They are placeholders: have your lawyer review them before you send them.
++          No templates yet? Add Trifecta&apos;s starter agreements (with and without commission) and W-9. They are placeholders: have your lawyer review them
++          before you send them.
+         </p>
+         <Button type="button" variant="outline" disabled={starter.busy} onClick={addStarter}>
+           <FilePlus2 aria-hidden="true" />
+diff --git a/src/components/partners/portal-frame.tsx b/src/components/partners/portal-frame.tsx
+index 488d69da..9247be68 100644
+--- a/src/components/partners/portal-frame.tsx
++++ b/src/components/partners/portal-frame.tsx
+@@ -39,11 +39,12 @@ export function PublicFrame({ children }: { children: ReactNode }) {
+ }
+ 
+ export type PortalPage = "home" | "refer" | "referrals" | "documents";
+-const LINKS: [PortalPage, string, string, typeof House][] = [
+-  ["home", "Home", "", House],
+-  ["refer", "Refer a business", "/refer", Send],
+-  ["referrals", "My referrals", "/referrals", List],
+-  ["documents", "Documents", "/documents", FilePenLine], // Task 94c
++// [page, label, the label below 640 px (the four fit at 390 px: Task 94c review I1), path, icon]
++const LINKS: [PortalPage, string, string, string, typeof House][] = [
++  ["home", "Home", "Home", "", House],
++  ["refer", "Refer a business", "Refer", "/refer", Send],
++  ["referrals", "My referrals", "Referrals", "/referrals", List],
++  ["documents", "Documents", "Documents", "/documents", FilePenLine], // Task 94c
+ ];
+ 
+ /** A signed-in page: the header (logo, program, the person, Sign out), the portal's links, then the page. */
+@@ -77,17 +78,20 @@ export function PortalFrame({
+           </form>
+         </div>
+       </header>
+-      <nav aria-label="Partner portal" className="overflow-x-auto border-b bg-card px-2 md:px-6">
+-        <ul className="flex gap-1">
+-          {LINKS.map(([page, label, path, Icon]) => (
+-            <li key={page}>
++      <nav aria-label="Partner portal" className="border-b bg-card px-1 sm:px-2 md:px-6">
++        {/* below 640 px: four equal columns, the icon over a short word, so every link and the current one show at 390 px */}
++        <ul className="grid grid-cols-4 sm:flex sm:gap-1">
++          {LINKS.map(([page, label, short, path, Icon]) => (
++            <li key={page} className="min-w-0">
+               <Link
+                 href={`/partners/${code}${path}`}
+                 aria-current={page === current ? "page" : undefined}
+-                className="-mb-px inline-flex h-11 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:border-brand aria-[current=page]:text-foreground"
++                aria-label={label} // the full name on every width; the short word is part of it (WCAG 2.5.3)
++                className="-mb-px flex h-14 flex-col items-center justify-center gap-1 border-b-2 border-transparent px-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:border-brand aria-[current=page]:text-foreground sm:h-11 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm"
+               >
+                 <Icon aria-hidden="true" className="size-4 shrink-0" />
+-                {label}
++                <span className="sm:hidden">{short}</span>
++                <span className="hidden sm:inline">{label}</span>
+               </Link>
+             </li>
+           ))}
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index 313b3eb2..6cea1a5e 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -108,17 +108,16 @@ export const CODE_MESSAGES: Record<string, string> = {
+   SG011: "A team member signs from their own email link.",
+   SG012: "This team member no longer works on this client.",
+   // the partner portal (Task 94a)
+-  PT001: "Start the partner program first.",
+-  PT002: "Partner programs are for clients on the funding pack.",
+-  PT003: "Someone in this program already uses that email.",
+-  PT004: "This partner is paused. Resume them first.",
+-  PT005: "This person already has 3 sign-in links that still work. Wait 15 minutes, then send another.",
+-  PT006: "The program's deal pipeline is missing. Apply the funding pack to this client first.",
+-  // partner agreement and W-9 (Task 94c): PD, since PostgREST reads PT and three digits as an HTTP status
++  // the partner portal (Tasks 94a-94c; EN211): PD, never PT and three digits, which PostgREST reads as the HTTP status to answer with
+   PD001: "Start the partner program first.",
+   PD002: "This partner is paused. Resume them first.",
+   PD003: "Choose the templates under Partner agreement and W-9 on Partners first.",
+   PD004: "This document is still waiting to be signed. Open it to send the link again, or void it first.",
++  PD005: "Partner programs are for clients on the funding pack.",
++  PD006: "Someone in this program already uses that email.",
++  PD007: "This person already has 3 sign-in links that still work. Wait 15 minutes, then send another.",
++  PD008: "The program's deal pipeline is missing. Apply the funding pack to this client first.",
++  PD009: "This partner earns no commission, so no W-9 is asked for. Switch Earns commission to Yes first.",
+   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
+   // payments (engine Task 24): Stripe is never a funding or credit-repair client's default (EF4, EN3); no credit-repair invoice while
+   // credit repair is on hold (EN7)
+diff --git a/src/lib/actions/partners.ts b/src/lib/actions/partners.ts
+index f908b0dd..78efd8e2 100644
+--- a/src/lib/actions/partners.ts
++++ b/src/lib/actions/partners.ts
+@@ -62,6 +62,8 @@ const addSchema = z.object({
+   kind,
+   person: plain("person's name", 200),
+   email,
++  // EN212b: the form starts on No; owners and admins say Yes per partner
++  earns_commission: z.boolean({ error: "Choose whether this partner earns commission" }),
+ });
+ 
+ /** Adds a partner and the person who signs in for it, then emails that person a sign-in link. */
+@@ -75,6 +77,7 @@ export async function addPartner(input: z.input<typeof addSchema>): Promise<Acti
+       p_kind: data.kind,
+       p_person_name: data.person,
+       p_email: data.email,
++      p_earns_commission: data.earns_commission,
+     });
+     if (error) throw dbFailure(error, "add the partner");
+     const ids = made as { partner_id: number; user_id: number };
+@@ -148,7 +151,12 @@ export async function decidePartnerClaim(input: z.input<typeof claimSchema>): Pr
+   });
+ }
+ 
+-const documentsSchema = z.object({ client_id: recordId(), agreement_template_id: recordId().nullable(), w9_template_id: recordId().nullable() });
++const documentsSchema = z.object({
++  client_id: recordId(),
++  agreement_template_id: recordId().nullable(),
++  w9_template_id: recordId().nullable(),
++  unpaid_agreement_template_id: recordId().nullable(),
++});
+ 
+ /** The templates the program sends as the partner agreement and the W-9 (Task 94c): owners and admins; none leaves it unset. Audited. */
+ export async function savePartnerDocuments(input: z.input<typeof documentsSchema>): Promise<ActionResult<{ saved: true }>> {
+@@ -158,9 +166,22 @@ export async function savePartnerDocuments(input: z.input<typeof documentsSchema
+       p_client_id: data.client_id,
+       p_agreement_template_id: data.agreement_template_id as number, // null unsets it (the generated type cannot say a bigint argument may be null)
+       p_w9_template_id: data.w9_template_id as number,
++      p_unpaid_agreement_template_id: data.unpaid_agreement_template_id as number,
+     });
+     if (error?.code === "22023") throw fail("Choose one of this client's templates.");
+     if (error) throw dbFailure(error, "save the partner documents");
+     return { ok: true, data: { saved: true } };
+   });
+ }
++
++const commissionSchema = z.object({ client_id: recordId(), id: recordId(), earns_commission: z.boolean({ error: "Choose Yes or No" }) });
++
++/** Whether a partner earns commission (EN212; owners and admins; audited). No: no W-9 is asked for, and the agreement has no pay clause. */
++export async function setPartnerCommission(input: z.input<typeof commissionSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(commissionSchema, input);
++    const { error } = await supabase.rpc("partner_set_commission", { p_client_id: data.client_id, p_partner_id: data.id, p_earns: data.earns_commission });
++    if (error) throw dbFailure(error, "change whether the partner earns commission");
++    return { ok: true, data: { id: data.id } }; // data, never null: useSubmit reads null as a failure
++  });
++}
+diff --git a/src/lib/actions/signing.ts b/src/lib/actions/signing.ts
+index 30d0a399..0a8f4d7e 100644
+--- a/src/lib/actions/signing.ts
++++ b/src/lib/actions/signing.ts
+@@ -9,7 +9,7 @@ import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithout
+ import { checkPdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
+ import { type Roles, rolesSchema } from "@/lib/signing/signers";
+ import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
+-import { DOCUMENT_KINDS, type DocumentKind, starterDocument } from "@/lib/partners/documents";
++import { DOCUMENT_KINDS, type DocumentKind, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { seal } from "@/lib/vault/crypto";
+@@ -515,19 +515,19 @@ export async function sendPartnerDocument(input: { client_id: number; partner_id
+ const starterSchema = z.object({ client_id: recordId() });
+ 
+ /**
+- * "Add the starter documents" (owners and admins): Trifecta's starter partner agreement and W-9 (placeholders for the client's lawyer to
++ * "Add the starter documents" (owners and admins): Trifecta's starter partner agreement, its version without pay (EN212) and W-9 (placeholders for the client's lawyer to
+  * review) become two of the client's templates, through the same path as a typed document and a saved template, and the program's choice.
+  */
+-export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<{ agreement: number; w9: number }>> {
++export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number>>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(starterSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
+     const { data: program, error: programError } = await supabase.from("partner_programs").select("name").eq("client_id", data.client_id).maybeSingle();
+     if (programError) throw dbFailure(programError, "read the partner program");
+-    if (!program) throw fail(message("PT001"));
++    if (!program) throw fail(message("PD001"));
+     const admin = createAdminSupabase();
+-    const ids: Partial<Record<DocumentKind, number>> = {};
+-    for (const kind of DOCUMENT_KINDS) {
++    const ids: Partial<Record<StarterKind, number>> = {};
++    for (const kind of STARTER_KINDS) {
+       const doc = await starterDocument(kind, program.name);
+       // a template's file belongs to no contact or deal (the generated type cannot say a bigint argument may be null)
+       const documentId = await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, doc.bytes);
+@@ -546,8 +546,13 @@ export async function addPartnerStarterDocuments(input: { client_id: number }):
+       if (!saved.ok) return saved;
+       ids[kind] = saved.data.template_id;
+     }
+-    const { error } = await supabase.rpc("partner_documents_save", { p_client_id: data.client_id, p_agreement_template_id: ids.agreement!, p_w9_template_id: ids.w9! });
++    const { error } = await supabase.rpc("partner_documents_save", {
++      p_client_id: data.client_id,
++      p_agreement_template_id: ids.agreement!,
++      p_w9_template_id: ids.w9!,
++      p_unpaid_agreement_template_id: ids.unpaid_agreement!,
++    });
+     if (error) throw dbFailure(error, "choose the partner documents");
+-    return { ok: true, data: { agreement: ids.agreement!, w9: ids.w9! } };
++    return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9! } };
+   });
+ }
+diff --git a/src/lib/audit/labels.ts b/src/lib/audit/labels.ts
+index c9fc0fa2..237b153f 100644
+--- a/src/lib/audit/labels.ts
++++ b/src/lib/audit/labels.ts
+@@ -60,6 +60,7 @@ export const AUDIT_LABELS: Record<string, string> = {
+   "partner.documents_set": "Chose the partner documents",
+   "partner.document_sent": "Sent a partner a document to sign",
+   "partner.tin_saved": "Partner saved a taxpayer ID",
++  "partner.commission_set": "Changed whether a partner earns commission",
+   "money.deal_fees.insert": "Made a fee line",
+   "money.deal_fees.update": "Changed a fee",
+   "money.commissions.update": "Changed a commission",
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index cdea3231..9f1f4510 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1373,14 +1373,14 @@ isOneToOne: false
+                   ]
+                 },"partner_programs": {
+                   Row: {
+-                    "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"updated_at": string,"w9_template_id": number | null
++                    "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"unpaid_agreement_template_id": number | null,"updated_at": string,"w9_template_id": number | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "agreement_template_id"?: number | null,"client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"updated_at"?: string,"w9_template_id"?: number | null
++                    "agreement_template_id"?: number | null,"client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
+                   }
+                   Update: {
+-                    "agreement_template_id"?: number | null,"client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"updated_at"?: string,"w9_template_id"?: number | null
++                    "agreement_template_id"?: number | null,"client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
+                   }
+                   Relationships: [
+                     {
+@@ -1395,6 +1395,12 @@ isOneToOne: false
+ isOneToOne: true
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
++    },{
++      foreignKeyName: "partner_programs_unpaid_agreement_template_fkey"
++      columns: ["client_id","unpaid_agreement_template_id"]
++isOneToOne: false
++      referencedRelation: "signing_templates"
++      referencedColumns: ["client_id","id"]
+     },{
+       foreignKeyName: "partner_programs_w9_template_fkey"
+       columns: ["client_id","w9_template_id"]
+@@ -1465,14 +1471,14 @@ isOneToOne: false
+                   ]
+                 },"partners": {
+                   Row: {
+-                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string,"w9_request_id": number | null
++                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"earns_commission": boolean,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string,"w9_request_id": number | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
++                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
+                   }
+                   Update: {
+-                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
++                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
+                   }
+                   Relationships: [
+                     {
+@@ -3013,7 +3019,7 @@ isOneToOne: false
+             }[]
+                            },
+ "partner_add":
+-{ Args: { "p_client_id": number,"p_email": string,"p_kind": string,"p_name": string,"p_person_name": string }; Returns: Json
++{ Args: { "p_client_id": number,"p_earns_commission"?: boolean,"p_email": string,"p_kind": string,"p_name": string,"p_person_name": string }; Returns: Json
+                            },
+ "partner_claim_decide":
+ { Args: { "p_approve": boolean,"p_client_id": number,"p_referral_id": number }; Returns: undefined
+@@ -3025,7 +3031,7 @@ isOneToOne: false
+ { Args: { "p_code": string,"p_session_hash": string }; Returns: Json
+                            },
+ "partner_documents_save":
+-{ Args: { "p_agreement_template_id": number,"p_client_id": number,"p_w9_template_id": number }; Returns: undefined
++{ Args: { "p_agreement_template_id": number,"p_client_id": number,"p_unpaid_agreement_template_id"?: number,"p_w9_template_id": number }; Returns: undefined
+                            },
+ "partner_link_issue":
+ { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
+@@ -3054,6 +3060,9 @@ isOneToOne: false
+ "partner_session_read":
+ { Args: { "p_code": string,"p_session_hash": string }; Returns: Json
+                            },
++"partner_set_commission":
++{ Args: { "p_client_id": number,"p_earns": boolean,"p_partner_id": number }; Returns: undefined
++                           },
+ "partner_set_status":
+ { Args: { "p_client_id": number,"p_partner_id": number,"p_status": string }; Returns: undefined
+                            },
+diff --git a/src/lib/partners/documents-portal.ts b/src/lib/partners/documents-portal.ts
+index c58a88a1..b839a45a 100644
+--- a/src/lib/partners/documents-portal.ts
++++ b/src/lib/partners/documents-portal.ts
+@@ -8,7 +8,16 @@ import { isProgramCode } from "./auth";
+ // under the vault's context) and are never put in a page.
+ 
+ export type DocumentState = { state: "not_sent" | "to_sign" | "signed" | "closed"; signed_at?: string | null; signer_id?: number; expires_at?: string };
+-export type PartnerDocuments = { client_id: number; contact_id: number | null; agreement: DocumentState; w9: DocumentState; tin: "ssn" | "ein" | null };
++// w9 and tin are null for a partner who earns no commission (EN212): no W-9 is asked for. A document of another person (an earlier
++// sign-in email) reads "closed" (review I2).
++export type PartnerDocuments = {
++  client_id: number;
++  contact_id: number | null;
++  earns_commission: boolean;
++  agreement: DocumentState;
++  w9: DocumentState | null;
++  tin: "ssn" | "ein" | null;
++};
+ 
+ export async function partnerDocuments(code: string, sessionToken: string): Promise<PartnerDocuments | null> {
+   if (!isProgramCode(code) || !isLinkToken(sessionToken)) return null;
+@@ -19,4 +28,4 @@ export async function partnerDocuments(code: string, sessionToken: string): Prom
+ 
+ /** Documents waiting for the partner: to sign, or (the W-9) a taxpayer ID still to give. */
+ export const documentsToDo = (d: PartnerDocuments): number =>
+-  (d.agreement.state === "to_sign" ? 1 : 0) + (d.w9.state === "to_sign" || (d.w9.state !== "not_sent" && d.tin === null) ? 1 : 0);
++  (d.agreement.state === "to_sign" ? 1 : 0) + (d.w9 && (d.w9.state === "to_sign" || (d.w9.state !== "not_sent" && d.w9.state !== "closed" && d.tin === null)) ? 1 : 0);
+diff --git a/src/lib/partners/documents.ts b/src/lib/partners/documents.ts
+index e09a82ea..5ac9f810 100644
+--- a/src/lib/partners/documents.ts
++++ b/src/lib/partners/documents.ts
+@@ -2,17 +2,25 @@ import { PDFDocument, rgb, StandardFonts } from "@pdfme/pdf-lib";
+ import type { Field } from "@/lib/signing/fields";
+ import { textToPdf } from "@/lib/signing/pdf";
+ 
+-// The partner program's two documents (Task 94c; spec §10): the starter partner agreement and the starter W-9 certification, which an owner
+-// or admin adds as signing templates in one click. Both are TEMPLATE PLACEHOLDERS for the client's lawyer to review (lawyer packet), in
++// The partner program's documents (Task 94c; spec §10): the starter partner agreement, its version without pay for a partner who earns no
++// commission (EN212), and the starter W-9 certification, which an owner or admin adds as signing templates in one click. Both are TEMPLATE PLACEHOLDERS for the client's lawyer to review (lawyer packet), in
+ // plain words, with no legal claim. The taxpayer ID is never a field here: the partner types it into the portal's vault form.
+ 
+ export const DOCUMENT_KINDS = ["agreement", "w9"] as const;
+ export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+ export const DOCUMENT_WORDS: Record<DocumentKind, string> = { agreement: "Partner agreement", w9: "W-9 tax form" };
++// the starter templates: the agreement, the agreement without the pay clause (EN212), the W-9
++export const STARTER_KINDS = ["agreement", "unpaid_agreement", "w9"] as const;
++export type StarterKind = (typeof STARTER_KINDS)[number];
++const STARTER_NAMES: Record<StarterKind, string> = {
++  agreement: "Partner agreement (starter)",
++  unpaid_agreement: "Partner agreement, no commission (starter)",
++  w9: "W-9 tax form (starter)",
++};
+ 
+ const MARK = "TEMPLATE - have your lawyer review this before you use it.";
+ 
+-export const STARTER_TEXT: Record<DocumentKind, (program: string) => string> = {
++export const STARTER_TEXT: Record<StarterKind, (program: string) => string> = {
+   agreement: (program) =>
+     [
+       MARK,
+@@ -35,6 +43,26 @@ export const STARTER_TEXT: Record<DocumentKind, (program: string) => string> = {
+       "",
+       "8. Ending. Either side can end this agreement by telling the other in writing. Commissions already earned are still paid.",
+     ].join("\n"),
++  unpaid_agreement: (program) =>
++    [
++      MARK,
++      "",
++      `This agreement is between ${program} and the partner who signs it (you). It says how you send business owners to ${program}.`,
++      "",
++      "1. Who you refer. You refer businesses whose owner asked to hear about funding for the business. You do not refer consumers.",
++      "",
++      `2. Consent. You refer an owner only after they agree that ${program} may contact them by email and phone. You never text an owner about funding, and you never send ${program} a Social Security, card or bank account number.`,
++      "",
++      `3. What you tell owners. You do not promise an owner that they will be approved, or any amount, rate or term. Only ${program} and its lenders decide those.`,
++      "",
++      `4. No payment. You refer businesses as a courtesy. ${program} does not pay you for referrals under this agreement. Any payment would need a new written agreement.`,
++      "",
++      "5. Your own business. You work for yourself, not as an employee or agent of the other side, and you pay your own costs.",
++      "",
++      "6. Private information. You keep the details of the businesses you refer, and anything you learn about them from us, private.",
++      "",
++      "7. Ending. Either side can end this agreement by telling the other in writing.",
++    ].join("\n"),
+   w9: (program) =>
+     [
+       MARK,
+@@ -55,7 +83,7 @@ export const STARTER_TEXT: Record<DocumentKind, (program: string) => string> = {
+ 
+ // The signing page each document ends with: [label, kind, required]. Signature, name and date are filled by the signing itself.
+ type Row = [label: string, kind: Field["kind"], required: boolean];
+-const ROWS: Record<DocumentKind, Row[]> = {
++const ROWS: Record<StarterKind, Row[]> = {
+   agreement: [
+     ["Partner business name", "text", true],
+     ["Your title (optional)", "text", false],
+@@ -63,6 +91,13 @@ const ROWS: Record<DocumentKind, Row[]> = {
+     ["Signature", "signature", true],
+     ["Date signed", "date_signed", true],
+   ],
++  unpaid_agreement: [
++    ["Partner business name", "text", true],
++    ["Your title (optional)", "text", false],
++    ["Your name", "name", true],
++    ["Signature", "signature", true],
++    ["Date signed", "date_signed", true],
++  ],
+   w9: [
+     ["Name as shown on your income tax return", "text", true],
+     ["Business name, if different (optional)", "text", false],
+@@ -83,8 +118,8 @@ const BOX = 22;
+ const fifth = (n: number) => Math.round(n * 1e5) / 1e5;
+ 
+ /** A starter document: its template name and title, the PDF (the text, then a signing page) and the fields on that page for signer 1. */
+-export async function starterDocument(kind: DocumentKind, program: string): Promise<{ name: string; title: string; bytes: Uint8Array; fields: Field[] }> {
+-  const title = DOCUMENT_WORDS[kind];
++export async function starterDocument(kind: StarterKind, program: string): Promise<{ name: string; title: string; bytes: Uint8Array; fields: Field[] }> {
++  const title = DOCUMENT_WORDS[kind === "unpaid_agreement" ? "agreement" : kind];
+   const doc = await PDFDocument.load(await textToPdf(title, STARTER_TEXT[kind](program), program), { updateMetadata: false });
+   const regular = await doc.embedFont(StandardFonts.Helvetica);
+   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+@@ -117,5 +152,5 @@ export async function starterDocument(kind: DocumentKind, program: string): Prom
+     fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth((W - 2 * MARGIN) / W), h: fifth(height / H), required, label, prefill: null });
+     top += height + 16;
+   }
+-  return { name: `${title} (starter)`, title, bytes: await doc.save(), fields };
++  return { name: STARTER_NAMES[kind], title, bytes: await doc.save(), fields };
+ }
+diff --git a/supabase/migrations/20261014215625_partner_fix_round.sql b/supabase/migrations/20261014215625_partner_fix_round.sql
+new file mode 100644
+index 00000000..f2080107
+--- /dev/null
++++ b/supabase/migrations/20261014215625_partner_fix_round.sql
+@@ -0,0 +1,584 @@
++-- Task 94c fix round 1 (task-94c-review.md; Rulings EN211, EN212, EN212b). Every changed function is re-created from its newest body (named
++-- above each), grants restated, no overloads (a changed signature is dropped first).
++--  * EN211: PostgREST answers a SQLSTATE of PT and three digits with that number as the HTTP status, so the 94a/94b refusals PT001-PT006 (in six functions: partner_claim_decide raises PT006 too) hung
++--    and failed with "fetch failed". They become PD001 (no program yet), PD005 (not a funding client), PD006 (email already used), PD002
++--    (paused), PD007 (3 live links), PD008 (the program's pipeline is missing). New: PD009 (no W-9 for a partner who earns no commission).
++--  * Review I2: a partner's documents and taxpayer ID belong to the person signed in. partner_documents_read shows a document as theirs only
++--    when its signer's email is the session's, and the TIN only when the contact's is; partner_tin_save refuses another person's contact;
++--    partner_document_send makes or finds the contact of the current sign-in email when the stored one has another email.
++--  * EN212, EN212b: partners.earns_commission (default no, existing partners no). No: no W-9 is read, saved or sent (PD009), and the
++--    agreement goes from partner_programs.unpaid_agreement_template_id (the agreement without the pay clause). partner_set_commission
++--    (owners and admins, audited partner.commission_set) and partner_add's p_earns_commission set it.
++
++-- ---------------------------------------------------------------- columns
++
++alter table public.partners add column earns_commission boolean not null default false;
++alter table public.partner_programs
++  add column unpaid_agreement_template_id bigint,
++  add constraint partner_programs_unpaid_agreement_template_fkey foreign key (client_id, unpaid_agreement_template_id)
++    references public.signing_templates (client_id, id) on delete set null (unpaid_agreement_template_id);
++create index partner_programs_unpaid_agreement_template_idx on public.partner_programs (client_id, unpaid_agreement_template_id);
++
++-- ---------------------------------------------------------------- EN211: the 94a and 94b refusals
++
++-- As in 20261014173820_partner_portal.sql, with PD005 for PT002.
++create or replace function public.partner_program_save(p_client_id bigint, p_name text, p_kind text) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_before public.partner_programs;
++  v_id bigint;
++begin
++  perform private.require_client_admin(p_client_id);
++  if (select c.pack_key from public.clients c where c.id = p_client_id) is distinct from 'funding' then
++    raise exception 'Partner programs are for funding clients.' using errcode = 'PD005';
++  end if;
++  select * into v_before from public.partner_programs p where p.client_id = p_client_id for update;
++  insert into public.partner_programs as p (client_id, name, kind)
++  values (p_client_id, btrim(p_name), p_kind)
++  on conflict (client_id) do update set name = excluded.name, kind = excluded.kind
++  returning p.id into v_id;
++  perform private.audit(c.agency_id, c.id, 'partner.program_saved', 'partner_program', v_id::text,
++                        case when v_before.id is not null then jsonb_build_object('name', v_before.name, 'kind', v_before.kind) end,
++                        jsonb_build_object('name', btrim(p_name), 'kind', p_kind), (select auth.uid()))
++  from public.clients c where c.id = p_client_id;
++  return v_id;
++end;
++$$;
++
++-- As in 20261014173820_partner_portal.sql, with PD001 and PD006 for PT001 and PT003, and p_earns_commission (EN212b: no unless said).
++drop function public.partner_add(bigint, text, text, text, text);
++create function public.partner_add(p_client_id bigint, p_name text, p_kind text, p_person_name text, p_email text,
++  p_earns_commission boolean default false) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_code text;
++  v_partner bigint;
++  v_user bigint;
++  v_email text := lower(btrim(p_email));
++begin
++  perform private.require_client_admin(p_client_id);
++  -- the program row's lock makes the next code one at a time
++  perform 1 from public.partner_programs p where p.client_id = p_client_id for update;
++  if not found then
++    raise exception 'Start the partner program first.' using errcode = 'PD001';
++  end if;
++  select 'P-' || lpad((coalesce(max(substring(x.code from 3)::bigint), 0) + 1)::text, 4, '0') into v_code
++  from public.partners x where x.client_id = p_client_id and x.code ~ '^P-[0-9]{1,9}$';
++  insert into public.partners (client_id, code, name, kind, earns_commission)
++  values (p_client_id, v_code, btrim(p_name), p_kind, coalesce(p_earns_commission, false)) returning id into v_partner;
++  begin
++    insert into public.partner_users (client_id, partner_id, name, email) values (p_client_id, v_partner, btrim(p_person_name), v_email)
++    returning id into v_user;
++  exception when unique_violation then
++    raise exception 'That email is already used in this program.' using errcode = 'PD006';
++  end;
++  perform private.audit(c.agency_id, c.id, 'partner.added', 'partner', v_partner::text, null,
++                        jsonb_build_object('code', v_code, 'name', btrim(p_name), 'kind', p_kind, 'person', btrim(p_person_name), 'email', v_email,
++                                           'earns_commission', coalesce(p_earns_commission, false)),
++                        (select auth.uid()))
++  from public.clients c where c.id = p_client_id;
++  return jsonb_build_object('partner_id', v_partner, 'user_id', v_user);
++end;
++$$;
++
++-- As in 20261014173820_partner_portal.sql, with PD006 for PT003.
++create or replace function public.partner_user_update(p_client_id bigint, p_user_id bigint, p_name text, p_email text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_before public.partner_users;
++  v_email text := lower(btrim(p_email));
++begin
++  perform private.require_client_admin(p_client_id);
++  select * into v_before from public.partner_users u where u.client_id = p_client_id and u.id = p_user_id for update;
++  if not found then
++    raise exception 'person not found' using errcode = 'P0002';
++  end if;
++  begin
++    update public.partner_users u set name = btrim(p_name), email = v_email where u.id = p_user_id;
++  exception when unique_violation then
++    raise exception 'That email is already used in this program.' using errcode = 'PD006';
++  end;
++  if v_before.email is distinct from v_email then
++    delete from public.partner_sessions s where s.client_id = p_client_id and s.partner_user_id = p_user_id;
++    delete from public.partner_login_links l where l.client_id = p_client_id and l.partner_user_id = p_user_id;
++  end if;
++  if (v_before.name, v_before.email) is distinct from (btrim(p_name), v_email) then
++    perform private.audit(c.agency_id, c.id, 'partner.user_updated', 'partner', v_before.partner_id::text,
++                          jsonb_build_object('person', v_before.name, 'email', v_before.email), jsonb_build_object('person', btrim(p_name), 'email', v_email),
++                          (select auth.uid()))
++    from public.clients c where c.id = p_client_id;
++  end if;
++end;
++$$;
++
++-- As in 20261014173820_partner_portal.sql, with PD002 and PD007 for PT004 and PT005.
++create or replace function public.partner_link_issue(p_client_id bigint, p_user_id bigint, p_token_hash bytea, p_actor uuid) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_user public.partner_users;
++  v_status text;
++  v_program text;
++begin
++  select u.* into v_user from public.partner_users u where u.client_id = p_client_id and u.id = p_user_id for update;
++  if not found then
++    raise exception 'person not found' using errcode = 'P0002';
++  end if;
++  select x.status into v_status from public.partners x where x.client_id = p_client_id and x.id = v_user.partner_id;
++  if v_status <> 'active' then
++    raise exception 'This partner is paused.' using errcode = 'PD002';
++  end if;
++  select p.name into v_program from public.partner_programs p where p.client_id = p_client_id;
++  delete from public.partner_login_links l
++  where l.client_id = p_client_id and l.partner_user_id = p_user_id and (l.expires_at <= now() or l.used_at is not null);
++  if (select count(*) from public.partner_login_links l where l.client_id = p_client_id and l.partner_user_id = p_user_id) >= 3 then
++    raise exception '3 sign-in links still work.' using errcode = 'PD007';
++  end if;
++  insert into public.partner_login_links (client_id, partner_user_id, token_hash, expires_at)
++  values (p_client_id, p_user_id, p_token_hash, now() + interval '15 minutes');
++  perform private.audit(c.agency_id, c.id, 'partner.link_sent', 'partner', v_user.partner_id::text, null, null, p_actor)
++  from public.clients c where c.id = p_client_id;
++  return jsonb_build_object('to', v_user.email, 'name', v_user.name, 'program', v_program);
++end;
++$$;
++
++-- As in 20261014203040_partner_referrals_review.sql, with PD008 for PT006.
++create or replace function public.partner_referral_submit(p_code text, p_session_hash bytea, p_ref_code text, p_referral jsonb, p_consent jsonb, p_confirm_hash bytea)
++returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_program public.partner_programs;
++  v_partner public.partners;
++  v_user public.partner_users;
++  v_source text;
++  v_ip text := left(nullif(btrim(p_consent ->> 'ip'), ''), 100);
++  v_email text := lower(btrim(p_referral ->> 'email'));
++  v_phone text := btrim(p_referral ->> 'phone');
++  v_first text := btrim(p_referral ->> 'first_name');
++  v_last text := btrim(p_referral ->> 'last_name');
++  v_business text := btrim(p_referral ->> 'business_name');
++  v_purpose text := btrim(p_referral ->> 'purpose');
++  v_notes text := nullif(btrim(p_referral ->> 'notes'), '');
++  v_contact bigint;
++  v_company bigint;
++  v_deal bigint;
++  v_pipeline bigint;
++  v_stage bigint;
++  v_referral bigint;
++  v_gate jsonb;
++  v_owner_mail boolean := false;
++begin
++  if v_email is null or char_length(v_email) > 254 or v_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
++     or v_phone is null or v_phone !~ '^\+1[2-9][0-9]{9}$' then
++    raise exception 'invalid referral' using errcode = '22023';
++  end if;
++  select p.* into v_program from public.partner_programs p join public.clients c on c.id = p.client_id
++  where p.code = p_code and c.deleted_at is null;
++  if not found then
++    return jsonb_build_object('result', 'none');
++  end if;
++  if p_session_hash is not null then
++    v_source := 'form';
++    select u.* into v_user from public.partner_sessions s
++    join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++    where s.id_hash = p_session_hash and s.client_id = v_program.client_id and s.expires_at > now();
++    select x.* into v_partner from public.partners x
++    where x.client_id = v_program.client_id and x.id = v_user.partner_id and x.status = 'active'
++    for update;
++  else
++    v_source := 'link';
++    select x.* into v_partner from public.partners x
++    where x.client_id = v_program.client_id and x.ref_code = p_ref_code and x.status = 'active'
++    for update;
++    select u.* into v_user from public.partner_users u where u.client_id = v_partner.client_id and u.partner_id = v_partner.id order by u.id limit 1;
++  end if;
++  if v_partner.id is null then
++    return jsonb_build_object('result', 'none');
++  end if;
++  -- the partner row's lock makes the count and the insert one step per partner
++  if (select count(*) from public.referrals r where r.client_id = v_partner.client_id and r.partner_id = v_partner.id
++      and r.created_at > now() - interval '1 hour') >= 20
++     or (v_source = 'link' and (select count(*) from public.referrals r where r.source = 'link' and r.owner_ip = coalesce(v_ip, 'unknown')
++                                and r.created_at > now() - interval '1 hour') >= 5) then
++    return jsonb_build_object('result', 'limited');
++  end if;
++
++  select k.id into v_contact from public.contacts k where k.client_id = v_partner.client_id and k.email_key = v_email order by k.id limit 1;
++  if v_contact is null then
++    select k.id into v_contact from public.contacts k where k.client_id = v_partner.client_id and k.phone = v_phone order by k.id limit 1;
++  end if;
++
++  if v_contact is not null then
++    -- an existing contact is never changed and gets no email: the referral waits as a claim. owner_ip: the link's address, for its limit.
++    insert into public.referrals (client_id, partner_id, partner_user_id, source, contact_id, first_name, last_name, business_name, purpose, notes,
++                                  outcome, consent_version, consent_sha256, owner_ip, owner_user_agent)
++    values (v_partner.client_id, v_partner.id, case when v_source = 'form' then v_user.id end, v_source, v_contact, v_first, v_last, v_business,
++            v_purpose, v_notes, 'existing_contact', p_consent ->> 'version', p_consent ->> 'sha256',
++            case when v_source = 'link' then coalesce(v_ip, 'unknown') end,
++            case when v_source = 'link' then left(p_consent ->> 'user_agent', 500) end)
++    returning id into v_referral;
++    perform private.engine_emit(v_partner.client_id, 'referral.received', 'contact', v_contact, v_contact,
++                                jsonb_build_object('match', jsonb_build_object('source', v_source),
++                                                   'vars', jsonb_build_object('partner', v_partner.name, 'partner_code', v_partner.code)));
++    perform private.referral_alert(v_partner.client_id, v_referral,
++                                   v_partner.name || ' referred ' || v_business || '. They are already a contact: decide the credit on Partners.',
++                                   '/clients/' || v_partner.client_id || '/funding/partners');
++  else
++    select p.id into v_pipeline from public.pipelines p where p.client_id = v_partner.client_id and p.key = v_program.pipeline_keys[1];
++    select s.id into v_stage from public.pipeline_stages s where s.pipeline_id = v_pipeline order by s.position, s.id limit 1;
++    if v_stage is null then
++      raise exception 'The program''s pipeline is missing.' using errcode = 'PD008';
++    end if;
++    insert into public.companies (client_id, name) values (v_partner.client_id, v_business) returning id into v_company;
++    insert into public.contacts (client_id, company_id, first_name, last_name, email, phone, source, tags)
++    values (v_partner.client_id, v_company, v_first, v_last, v_email, v_phone, 'Partner referral', array['partner_referral'])
++    returning id into v_contact;
++    insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, company_id, name, custom)
++    values (v_partner.client_id, v_pipeline, v_stage, v_contact, v_company, v_business, jsonb_build_object('use_of_funds', v_purpose))
++    returning id into v_deal;
++    if v_notes is not null then
++      insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++      values (v_partner.client_id, v_contact, v_deal, 'note', jsonb_build_object('text', 'Note from partner ' || v_partner.name || ': ' || v_notes));
++    end if;
++    insert into public.referrals (client_id, partner_id, partner_user_id, source, contact_id, opportunity_id, first_name, last_name, business_name,
++                                  purpose, notes, outcome, consent_version, consent_sha256, owner_ip, owner_user_agent, confirm_hash, confirm_expires_at)
++    values (v_partner.client_id, v_partner.id, case when v_source = 'form' then v_user.id end, v_source, v_contact, v_deal, v_first, v_last,
++            v_business, v_purpose, v_notes, 'created', p_consent ->> 'version', p_consent ->> 'sha256',
++            case when v_source = 'link' then coalesce(v_ip, 'unknown') end, case when v_source = 'link' then left(p_consent ->> 'user_agent', 500) end,
++            p_confirm_hash, case when p_confirm_hash is not null then now() + interval '14 days' end)
++    returning id into v_referral;
++    if p_confirm_hash is not null then
++      -- the confirmation is a requested transactional email (send anyway: a closed day does not hold it); the gate still refuses it on a
++      -- counsel hold, a bounced address or Do not disturb
++      v_gate := private.send_gate(v_partner.client_id, v_contact, 'email', 'transactional', null, 'referral_confirm', null, true, now());
++      v_owner_mail := v_gate ->> 'decision' = 'send';
++    end if;
++    perform private.engine_emit(v_partner.client_id, 'referral.received', 'opportunity', v_deal, v_contact,
++                                jsonb_build_object('match', jsonb_build_object('source', v_source),
++                                                   'vars', jsonb_build_object('partner', v_partner.name, 'partner_code', v_partner.code)));
++    perform private.referral_alert(v_partner.client_id, v_referral, v_partner.name || ' referred ' || v_business || '. Call the business owner soon.',
++                                   '/clients/' || v_partner.client_id || '/opportunities/' || v_deal);
++  end if;
++
++  return jsonb_build_object('result', 'ok', 'referral_id', v_referral, 'client_id', v_partner.client_id, 'program', v_program.name,
++                            'partner', v_partner.name, 'partner_to', v_user.email, 'partner_person', v_user.name, 'source', v_source,
++                            'owner_to', case when v_owner_mail then v_email end, 'owner_first', v_first);
++end;
++$$;
++
++-- As in 20261014203040_partner_referrals_review.sql, with PD008 for PT006.
++create or replace function public.partner_claim_decide(p_client_id bigint, p_referral_id bigint, p_approve boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  r public.referrals;
++  v_keys text[];
++  v_deal bigint;
++  v_pipeline bigint;
++  v_stage bigint;
++begin
++  perform private.require_client_admin(p_client_id);
++  if p_approve is null then
++    raise exception 'approve or decline' using errcode = '22023';
++  end if;
++  select x.* into r from public.referrals x where x.client_id = p_client_id and x.id = p_referral_id and x.outcome = 'existing_contact' for update;
++  if not found then
++    raise exception 'claim not found' using errcode = 'P0002';
++  end if;
++  if p_approve and r.contact_id is not null then
++    select p.pipeline_keys into v_keys from public.partner_programs p where p.client_id = p_client_id;
++    select o.id into v_deal from public.opportunities o join public.pipelines p on p.id = o.pipeline_id
++    where o.client_id = p_client_id and o.contact_id = r.contact_id and o.status = 'open' and p.key = any (v_keys)
++      and not exists (select 1 from public.referrals y where y.client_id = o.client_id and y.opportunity_id = o.id)
++    order by o.created_at desc, o.id desc limit 1;
++    if v_deal is null then
++      select p.id into v_pipeline from public.pipelines p where p.client_id = p_client_id and p.key = v_keys[1];
++      select s.id into v_stage from public.pipeline_stages s where s.pipeline_id = v_pipeline order by s.position, s.id limit 1;
++      if v_stage is null then
++        raise exception 'The program''s pipeline is missing.' using errcode = 'PD008';
++      end if;
++      insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, company_id, name, custom)
++      select p_client_id, v_pipeline, v_stage, k.id, k.company_id, r.business_name, jsonb_build_object('use_of_funds', r.purpose)
++      from public.contacts k where k.client_id = p_client_id and k.id = r.contact_id
++      returning id into v_deal;
++    end if;
++  end if;
++  update public.referrals x set outcome = case when p_approve then 'claim_approved' else 'claim_declined' end, opportunity_id = v_deal,
++         decided_by = (select auth.uid()), decided_at = now()
++  where x.id = r.id;
++  perform private.audit(c.agency_id, c.id, case when p_approve then 'partner.claim_approved' else 'partner.claim_declined' end, 'partner',
++                        r.partner_id::text, null, jsonb_build_object('referral_id', r.id, 'opportunity_id', v_deal), (select auth.uid()))
++  from public.clients c where c.id = p_client_id;
++end;
++$$;
++
++-- ---------------------------------------------------------------- 94c: commission, the unpaid agreement, the person signed in
++
++-- Says whether a partner earns commission (EN212; owners and admins, after MFA). Audited when it changes.
++create function public.partner_set_commission(p_client_id bigint, p_partner_id bigint, p_earns boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_before boolean;
++begin
++  perform private.require_client_admin(p_client_id);
++  if p_earns is null then
++    raise exception 'yes or no' using errcode = '22023';
++  end if;
++  select x.earns_commission into v_before from public.partners x where x.client_id = p_client_id and x.id = p_partner_id for update;
++  if not found then
++    raise exception 'partner not found' using errcode = 'P0002';
++  end if;
++  if v_before = p_earns then
++    return;
++  end if;
++  update public.partners x set earns_commission = p_earns where x.id = p_partner_id;
++  perform private.audit(c.agency_id, c.id, 'partner.commission_set', 'partner', p_partner_id::text, jsonb_build_object('earns_commission', v_before),
++                        jsonb_build_object('earns_commission', p_earns), (select auth.uid()))
++  from public.clients c where c.id = p_client_id;
++end;
++$$;
++
++-- As in 20261014212145_partner_documents_codes.sql, with the unpaid agreement's template (EN212).
++drop function public.partner_documents_save(bigint, bigint, bigint);
++create function public.partner_documents_save(p_client_id bigint, p_agreement_template_id bigint, p_w9_template_id bigint,
++  p_unpaid_agreement_template_id bigint default null) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_before public.partner_programs;
++begin
++  perform private.require_client_admin(p_client_id);
++  select * into v_before from public.partner_programs p where p.client_id = p_client_id for update;
++  if not found then
++    raise exception 'Start the partner program first.' using errcode = 'PD001';
++  end if;
++  if exists (select 1 from unnest(array[p_agreement_template_id, p_w9_template_id, p_unpaid_agreement_template_id]) x (id)
++             where x.id is not null
++               and not exists (select 1 from public.signing_templates t where t.id = x.id and t.client_id = p_client_id and t.archived_at is null)) then
++    raise exception 'not a template of this client' using errcode = '22023';
++  end if;
++  update public.partner_programs p set agreement_template_id = p_agreement_template_id, w9_template_id = p_w9_template_id,
++      unpaid_agreement_template_id = p_unpaid_agreement_template_id where p.id = v_before.id;
++  if (v_before.agreement_template_id, v_before.w9_template_id, v_before.unpaid_agreement_template_id)
++     is distinct from (p_agreement_template_id, p_w9_template_id, p_unpaid_agreement_template_id) then
++    perform private.audit(c.agency_id, c.id, 'partner.documents_set', 'partner_program', v_before.id::text,
++                          jsonb_build_object('agreement_template_id', v_before.agreement_template_id, 'w9_template_id', v_before.w9_template_id,
++                                             'unpaid_agreement_template_id', v_before.unpaid_agreement_template_id),
++                          jsonb_build_object('agreement_template_id', p_agreement_template_id, 'w9_template_id', p_w9_template_id,
++                                             'unpaid_agreement_template_id', p_unpaid_agreement_template_id), (select auth.uid()))
++    from public.clients c where c.id = p_client_id;
++  end if;
++end;
++$$;
++
++-- As in 20261014212145_partner_documents_codes.sql, with PD009 and the unpaid agreement (EN212), and the contact of the current email (I2).
++create or replace function public.partner_document_send(p_client_id bigint, p_partner_id bigint, p_kind text, p_expires_at timestamptz) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_partner public.partners;
++  v_user public.partner_users;
++  v_template bigint;
++  v_last bigint;
++  v_contact bigint;
++  v_request bigint;
++begin
++  perform private.require_client_admin(p_client_id);
++  if p_kind is null or p_kind not in ('agreement', 'w9') then
++    raise exception 'the agreement or the W-9' using errcode = '22023';
++  end if;
++  select * into v_partner from public.partners x where x.client_id = p_client_id and x.id = p_partner_id for update;
++  if not found then
++    raise exception 'partner not found' using errcode = 'P0002';
++  end if;
++  if v_partner.status <> 'active' then
++    raise exception 'This partner is paused.' using errcode = 'PD002';
++  end if;
++  if p_kind = 'w9' and not v_partner.earns_commission then
++    raise exception 'This partner earns no commission, so no W-9 is asked for.' using errcode = 'PD009';
++  end if;
++  -- EN212: a partner who earns no commission signs the agreement without the pay clause
++  select case when p_kind = 'w9' then p.w9_template_id when v_partner.earns_commission then p.agreement_template_id
++              else p.unpaid_agreement_template_id end into v_template
++  from public.partner_programs p where p.client_id = p_client_id;
++  if v_template is null then
++    raise exception 'Choose the partner documents first.' using errcode = 'PD003';
++  end if;
++  -- review I2: the signer is the contact of the current sign-in email; a stale one (the email changed) is replaced, never changed
++  select u.* into v_user from public.partner_users u where u.client_id = p_client_id and u.partner_id = p_partner_id order by u.id limit 1;
++  if not found then
++    raise exception 'Nobody signs in for this partner.' using errcode = 'P0002';
++  end if;
++  v_contact := v_partner.contact_id;
++  if v_contact is null or not exists (select 1 from public.contacts k where k.id = v_contact and k.email_key = v_user.email) then
++    v_contact := null;
++    select k.id into v_contact from public.contacts k where k.client_id = p_client_id and k.email_key = v_user.email order by k.id limit 1;
++    if v_contact is null then
++      insert into public.contacts (client_id, first_name, last_name, email, source, tags)
++      values (p_client_id, split_part(btrim(v_user.name), ' ', 1),
++              nullif(btrim(substr(btrim(v_user.name), char_length(split_part(btrim(v_user.name), ' ', 1)) + 1)), ''), v_user.email, 'Partner',
++              array['partner'])
++      returning id into v_contact;
++    end if;
++  end if;
++  -- one open request per document and signer: one to a former contact does not block the new person's
++  v_last := case p_kind when 'agreement' then v_partner.agreement_request_id else v_partner.w9_request_id end;
++  if exists (select 1 from public.signing_requests q where q.id = v_last and q.contact_id = v_contact and q.status in ('sent', 'viewed', 'partly_signed')) then
++    raise exception 'This document is still waiting to be signed.' using errcode = 'PD004';
++  end if;
++
++  v_request := public.signing_create_from_template(p_client_id, v_template, v_contact, null, p_expires_at, null, true);
++  update public.partners x
++  set contact_id = v_contact,
++      agreement_request_id = case when p_kind = 'agreement' then v_request else x.agreement_request_id end,
++      w9_request_id = case when p_kind = 'w9' then v_request else x.w9_request_id end
++  where x.id = p_partner_id;
++  perform private.audit(c.agency_id, c.id, 'partner.document_sent', 'partner', p_partner_id::text, null,
++                        jsonb_build_object('kind', p_kind, 'request_id', v_request), (select auth.uid()))
++  from public.clients c where c.id = p_client_id;
++  return v_request;
++end;
++$$;
++
++-- As in 20261014210405_partner_documents.sql, with the session's email: another person's signer reads closed (I2); a request with no
++-- signer for this contact reads closed too.
++drop function private.partner_document_state(bigint, bigint, bigint);
++create function private.partner_document_state(p_client_id bigint, p_contact_id bigint, p_request_id bigint, p_email text) returns jsonb
++language sql stable set search_path = ''
++as $$
++  select coalesce(
++    (select case when lower(x.email) is distinct from p_email then '{"state": "closed"}'::jsonb -- review I2: another person's
++            else jsonb_build_object(
++              'state', case when x.status = 'signed' then 'signed'
++                            when x.status in ('sent', 'viewed', 'consented') and x.expires_at > now() then 'to_sign'
++                            when x.status = 'waiting' then 'not_sent'
++                            else 'closed' end,
++              'signed_at', x.signed_at, 'signer_id', x.id, 'expires_at', x.expires_at) end
++     from public.signing_signers x
++     where x.client_id = p_client_id and x.request_id = p_request_id and x.contact_id = p_contact_id
++     order by x.position limit 1),
++    case when p_request_id is null then '{"state": "not_sent"}'::jsonb else '{"state": "closed"}'::jsonb end);
++$$;
++
++-- As in 20261014210405_partner_documents.sql, with the session's email (I2) and earns_commission (EN212: no W-9, no TIN when no).
++create or replace function public.partner_documents_read(p_code text, p_session_hash bytea) returns jsonb
++language sql stable security definer set search_path = ''
++as $$
++  select jsonb_build_object(
++    'client_id', x.client_id,
++    'contact_id', x.contact_id,
++    'earns_commission', x.earns_commission,
++    'agreement', (select private.partner_document_state(x.client_id, x.contact_id, x.agreement_request_id, u.email)),
++    'w9', case when x.earns_commission then (select private.partner_document_state(x.client_id, x.contact_id, x.w9_request_id, u.email)) end,
++    'tin', case when x.earns_commission then
++             (select v.kind from public.vault_values v join public.contacts k on k.client_id = v.client_id and k.id = v.contact_id
++              where v.client_id = x.client_id and v.contact_id = x.contact_id and v.kind in ('ssn', 'ein') and v.disposed_at is null
++                and k.email_key = u.email
++                and exists (select 1 from private.vault_secrets s where s.value_id = v.id)
++              order by v.updated_at desc limit 1) end)
++  from public.partner_sessions s
++  join public.partner_programs p on p.client_id = s.client_id
++  join public.clients c on c.id = s.client_id
++  join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++  join public.partners x on x.client_id = u.client_id and x.id = u.partner_id
++  where s.id_hash = p_session_hash and p.code = p_code and s.expires_at > now() and x.status = 'active' and c.deleted_at is null;
++$$;
++
++-- As in 20261014210405_partner_documents.sql, refusing another person's contact (I2) and a partner who earns no commission (EN212).
++create or replace function public.partner_tin_save(p_code text, p_session_hash bytea, p_contact_id bigint, p_kind text, p_last4 text, p_ciphertext bytea,
++  p_wrapped_key bytea, p_kek_version text) returns text
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_partner public.partners;
++  v_email text;
++  v_id bigint;
++  v_held boolean;
++  v_action text := 'replace';
++begin
++  if p_kind is null or p_kind not in ('ssn', 'ein') or p_last4 is null or p_last4 !~ '^[0-9]{4}$' then
++    raise exception 'an SSN or an EIN' using errcode = '22023';
++  end if;
++  select x.* into v_partner
++  from public.partner_sessions s
++  join public.partner_programs p on p.client_id = s.client_id
++  join public.clients c on c.id = s.client_id
++  join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++  join public.partners x on x.client_id = u.client_id and x.id = u.partner_id
++  where s.id_hash = p_session_hash and p.code = p_code and s.expires_at > now() and x.status = 'active' and c.deleted_at is null
++  for update of x;
++  select u.email into v_email
++  from public.partner_sessions s join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++  where s.id_hash = p_session_hash;
++  if v_partner.id is null or v_partner.contact_id is distinct from p_contact_id or not v_partner.earns_commission
++     -- review I2: only onto the contact of the person signed in
++     or not exists (select 1 from public.contacts k where k.id = v_partner.contact_id and k.email_key = v_email) then
++    return 'none';
++  end if;
++  if v_partner.w9_request_id is null then
++    return 'not_ready';
++  end if;
++  if exists (select 1 from public.vault_values v
++             where v.client_id = v_partner.client_id and v.contact_id = v_partner.contact_id and v.kind in ('ssn', 'ein') and v.disposed_at is null
++               and exists (select 1 from private.vault_secrets s where s.value_id = v.id)) then
++    return 'on_file';
++  end if;
++
++  select v.id, v.legal_hold into v_id, v_held
++  from public.vault_values v
++  where v.client_id = v_partner.client_id and v.contact_id = v_partner.contact_id and v.kind = p_kind
++  for update;
++  if v_held then
++    raise exception 'A vault item under legal hold cannot be changed.' using errcode = '55000';
++  end if;
++  if v_id is null then
++    v_action := 'upload';
++    insert into public.vault_values (client_id, contact_id, kind, last4, received_on, updated_by)
++    values (v_partner.client_id, v_partner.contact_id, p_kind, p_last4, current_date, null)
++    returning id into v_id;
++  else
++    update public.vault_values v set last4 = p_last4, received_on = current_date, updated_by = null, disposed_at = null where v.id = v_id;
++  end if;
++  insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version)
++  values (v_partner.client_id, v_id, p_wrapped_key, p_ciphertext, p_kek_version)
++  on conflict (value_id) do update set wrapped_key = excluded.wrapped_key, ciphertext = excluded.ciphertext, kek_version = excluded.kek_version;
++  insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action)
++  values (v_partner.client_id, null, 'value', v_id, v_action);
++  perform private.audit(c.agency_id, c.id, 'partner.tin_saved', 'partner', v_partner.id::text, null, jsonb_build_object('kind', p_kind), null)
++  from public.clients c where c.id = v_partner.client_id;
++  return 'saved';
++end;
++$$;
++
++-- ---------------------------------------------------------------- function grants (restated)
++
++revoke execute on function public.partner_program_save(bigint, text, text) from public, anon, service_role;
++revoke execute on function public.partner_add(bigint, text, text, text, text, boolean) from public, anon, service_role;
++revoke execute on function public.partner_user_update(bigint, bigint, text, text) from public, anon, service_role;
++revoke execute on function public.partner_set_commission(bigint, bigint, boolean) from public, anon, service_role;
++revoke execute on function public.partner_claim_decide(bigint, bigint, boolean) from public, anon, service_role;
++revoke execute on function public.partner_documents_save(bigint, bigint, bigint, bigint) from public, anon, service_role;
++revoke execute on function public.partner_document_send(bigint, bigint, text, timestamptz) from public, anon, service_role;
++grant execute on function public.partner_program_save(bigint, text, text) to authenticated;
++grant execute on function public.partner_add(bigint, text, text, text, text, boolean) to authenticated;
++grant execute on function public.partner_user_update(bigint, bigint, text, text) to authenticated;
++grant execute on function public.partner_set_commission(bigint, bigint, boolean) to authenticated;
++grant execute on function public.partner_claim_decide(bigint, bigint, boolean) to authenticated;
++grant execute on function public.partner_documents_save(bigint, bigint, bigint, bigint) to authenticated;
++grant execute on function public.partner_document_send(bigint, bigint, text, timestamptz) to authenticated;
++
++revoke execute on function public.partner_link_issue(bigint, bigint, bytea, uuid) from public, anon, authenticated;
++revoke execute on function public.partner_referral_submit(text, bytea, text, jsonb, jsonb, bytea) from public, anon, authenticated;
++revoke execute on function public.partner_documents_read(text, bytea) from public, anon, authenticated;
++revoke execute on function public.partner_tin_save(text, bytea, bigint, text, text, bytea, bytea, text) from public, anon, authenticated;
++grant execute on function public.partner_link_issue(bigint, bigint, bytea, uuid) to service_role;
++grant execute on function public.partner_referral_submit(text, bytea, text, jsonb, jsonb, bytea) to service_role;
++grant execute on function public.partner_documents_read(text, bytea) to service_role;
++grant execute on function public.partner_tin_save(text, bytea, bigint, text, text, bytea, bytea, text) to service_role;
++
++revoke execute on function private.partner_document_state(bigint, bigint, bigint, text) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/partner_documents.test.sql b/supabase/tests/partner_documents.test.sql
+index d05f5d54..bb25b603 100644
+--- a/supabase/tests/partner_documents.test.sql
++++ b/supabase/tests/partner_documents.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(54);
++select plan(69);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -85,7 +85,8 @@ grant select on fx to authenticated, service_role;
+ 
+ select pg_temp.as((select m from fx));
+ create temp table t as select pg_temp.tpl((select a from fx), 'Partner agreement', 'contract-1.pdf') as agree,
+-                              pg_temp.tpl((select a from fx), 'W-9', 'contract-2.pdf') as w9;
++                              pg_temp.tpl((select a from fx), 'W-9', 'contract-2.pdf') as w9,
++                              pg_temp.tpl((select a from fx), 'Partner agreement, no commission', 'contract-1.pdf') as unpaid;
+ reset role;
+ select pg_temp.as((select m2 from fx));
+ create temp table tc as select pg_temp.tpl((select c from fx), 'Their agreement', 'contract-1.pdf') as id;
+@@ -98,21 +99,27 @@ grant execute on function pg_temp.exp() to authenticated;
+ 
+ select is(
+   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
+-   from unnest(array['public.partner_documents_save(bigint, bigint, bigint)',
+-                     'public.partner_document_send(bigint, bigint, text, timestamp with time zone)']) f,
++   from unnest(array['public.partner_documents_save(bigint, bigint, bigint, bigint)',
++                     'public.partner_document_send(bigint, bigint, text, timestamp with time zone)',
++                     'public.partner_set_commission(bigint, bigint, boolean)']) f,
+         unnest(array['anon', 'authenticated', 'service_role']) rl),
+-  array[false, true, false, false, true, false], 'members choose the templates and send; anon and the service role cannot');
++  array[false, true, false, false, true, false, false, true, false], 'members choose the templates, send and set commission; anon and the service role cannot');
+ select is(
+   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
+    from unnest(array['public.partner_documents_read(text, bytea)',
+                      'public.partner_tin_save(text, bytea, bigint, text, text, bytea, bytea, text)']) f,
+         unnest(array['anon', 'authenticated', 'service_role']) rl),
+   array[false, false, true, false, false, true], 'the partner side''s functions are the service role''s only');
+-select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save')),
+-  4::bigint, 'one of each (no overloads)');
+--- PostgREST answers a SQLSTATE of PT and three digits with that number as the HTTP status (PT004: status 4, which no client accepts)
+-select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save')
+-           and prosrc ~ 'PT[0-9]{3}'), 0::bigint, 'none raises a PT code');
++select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save',
++                                                         'partner_set_commission', 'partner_add', 'partner_document_state')),
++  7::bigint, 'one of each (no overloads)');
++-- EN211: PostgREST answers a SQLSTATE of PT and three digits with that number as the HTTP status (PT004: status 4, which no client accepts),
++-- so no function in the database raises one
++select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
++           where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosrc ~ 'errcode = ''PT[0-9]{3}'''), null,
++  'no function raises a PT code');
++-- EN212b: a partner earns no commission until an owner or admin says so
++select is((select array_agg(earns_commission order by code) from partners), array[false, false, false], 'every partner starts on no commission');
+ 
+ -- ---------------------------------------------------------------- the program's templates
+ 
+@@ -127,10 +134,11 @@ select throws_ok($$select public.partner_documents_save((select a from fx), (sel
+   'another client''s template is refused');
+ select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PD003', null,
+   'nothing is sent before the templates are chosen');
+-select lives_ok($$select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t))$$, 'an owner chooses both');
++select lives_ok($$select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t), (select unpaid from t))$$,
++  'an owner chooses all three');
+ reset role;
+-select is((select array[agreement_template_id, w9_template_id] from partner_programs where client_id = (select a from fx)),
+-  (select array[agree, w9] from t), 'the program keeps them');
++select is((select array[agreement_template_id, w9_template_id, unpaid_agreement_template_id] from partner_programs where client_id = (select a from fx)),
++  (select array[agree, w9, unpaid] from t), 'the program keeps them');
+ select is((select array[action, after ->> 'agreement_template_id'] from audit_log where action = 'partner.documents_set'),
+   array['partner.documents_set', (select agree from t)::text], 'and the choice is audited');
+ update signing_templates set archived_at = now() where id = (select id from tc);
+@@ -139,7 +147,14 @@ update signing_templates set archived_at = now() where id = (select w9 from t);
+ select throws_ok($$select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t))$$, '22023', null,
+   'an archived template is refused');
+ update signing_templates set archived_at = null where id = (select w9 from t);
++-- Earns commission (EN212, EN212b): owners and admins only, audited
++select pg_temp.as((select s from fx));
++select throws_ok($$select public.partner_set_commission((select a from fx), (select p1 from fx), true)$$, 'CR007', null, 'staff cannot change who earns commission');
++select pg_temp.as((select m from fx));
++select lives_ok($$select public.partner_set_commission((select a from fx), (select p1 from fx), true)$$, 'an owner says Lakeshore earns commission');
+ reset role;
++select is((select array[action, before ->> 'earns_commission', after ->> 'earns_commission'] from audit_log where action = 'partner.commission_set'),
++  array['partner.commission_set', 'false', 'true'], 'the change is audited');
+ 
+ -- ---------------------------------------------------------------- sending
+ 
+@@ -171,7 +186,11 @@ select pg_temp.as((select m from fx));
+ select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PD004', null,
+   'a second one waits until the first is signed or closed');
+ select lives_ok($$select public.partner_document_send((select a from fx), (select p2 from fx), 'agreement', pg_temp.exp())$$, 'Meridian''s too');
++select throws_ok($$select public.partner_document_send((select a from fx), (select p2 from fx), 'w9', pg_temp.exp())$$, 'PD009', null,
++  'no W-9 goes to a partner who earns no commission');
+ reset role;
++select is((select q.template_id from partners x join signing_requests q on q.id = x.agreement_request_id where x.id = (select p2 from fx)),
++  (select unpaid from t), 'a partner who earns no commission gets the agreement without the pay clause');
+ select is((select array[k.first_name, k.email, (select count(*) from contacts where email_key = 'priya@example.com')::text] from partners x
+            join contacts k on k.id = x.contact_id where x.id = (select p2 from fx)),
+   array['Priya R', 'Priya@Example.com', '1'], 'an existing contact is used as it is, never changed or doubled');
+@@ -188,6 +207,9 @@ select is((select (d -> 'agreement' ->> 'signer_id')::bigint from d1), (select i
+ set local role service_role;
+ select is((select public.partner_documents_read((select code from fx), pg_temp.h('s2')) ->> 'contact_id'),
+   (select contact_id::text from partners where id = (select p2 from fx)), 'Priya reads only her own partner''s documents');
++select is((select array[d ->> 'earns_commission', coalesce(d -> 'w9' ->> 'state', 'no W-9'), d -> 'agreement' ->> 'state']
++           from (select public.partner_documents_read((select code from fx), pg_temp.h('s2')) as d) z),
++  array['false', 'no W-9', 'to_sign'], 'and, earning no commission, sees the agreement only');
+ select is(public.partner_documents_read((select code2 from fx), pg_temp.h('s1')), null, 'another program''s address reads nothing');
+ select is(public.partner_documents_read((select code from fx), pg_temp.h('s3')), null, 'nor does a paused partner''s session');
+ select is(public.partner_documents_read((select code from fx), pg_temp.h('nope')), null, 'nor an unknown one');
+@@ -281,5 +303,45 @@ select pg_temp.as((select m from fx));
+ select isnt(public.partner_document_send((select a from fx), (select p1 from fx), 'w9', pg_temp.exp()), (select id from r2), 'and a new one can be sent');
+ reset role;
+ 
++-- ---------------------------------------------------------------- the sign-in email changes (review I2)
++
++-- Dana's W-9 waits for her; then staff make Sam the person who signs in for Lakeshore
++reset role;
++create temp table w as select w9_request_id as id from partners where id = (select p1 from fx);
++grant select on w to authenticated, service_role;
++select pg_temp.as((select m from fx));
++select public.partner_user_update((select a from fx), (select id from partner_users where email = 'dana@example.com'), 'Sam Ortiz', 'sam@example.com');
++reset role;
++insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
++  select pg_temp.h('s4'), u.client_id, u.id, now() + interval '7 days' from partner_users u where u.email = 'sam@example.com';
++set local role service_role;
++create temp table d4 as select public.partner_documents_read((select code from fx), pg_temp.h('s4')) as d;
++select is((select array[d -> 'agreement' ->> 'state', d -> 'w9' ->> 'state', coalesce(d ->> 'tin', 'none')] from d4),
++  array['closed', 'closed', 'none'], 'Sam sees nothing of Dana''s to sign, and not her taxpayer ID');
++select is((select d -> 'w9' ->> 'signer_id' from d4), null, 'and gets no signer to open a link for');
++select is(public.partner_tin_save((select code from fx), pg_temp.h('s4'), (select id from k1), 'ssn', '4321', '\x0102', '\x03', 'v1'), 'none',
++  'nor can he save a taxpayer ID onto Dana''s contact');
++reset role;
++select pg_temp.as((select m from fx));
++create temp table r5 as select public.partner_document_send((select a from fx), (select p1 from fx), 'w9', pg_temp.exp()) as id;
++reset role;
++grant select on r5 to authenticated, service_role;
++select is((select array[k.email, x.email, k.source] from signing_signers x join contacts k on k.id = x.contact_id where x.request_id = (select id from r5)),
++  array['sam@example.com', 'sam@example.com', 'Partner'], 'a new W-9 goes to Sam''s own new contact, though Dana''s is still open');
++select is((select array[(contact_id <> (select id from k1))::text, (w9_request_id = (select id from r5))::text] from partners where id = (select p1 from fx)),
++  array['true', 'true'], 'the partner now points at Sam''s contact and his W-9');
++select is((select array[email, first_name] from contacts where id = (select id from k1)), array['dana@example.com', 'Dana'], 'Dana''s contact is left as it was');
++set local role service_role;
++select is((select public.partner_documents_read((select code from fx), pg_temp.h('s4')) -> 'w9' ->> 'state'), 'to_sign', 'Sam has his own W-9 to sign');
++reset role;
++
++-- Meridian is switched to earning commission: the W-9 step appears
++select pg_temp.as((select m from fx));
++select public.partner_set_commission((select a from fx), (select p2 from fx), true);
++reset role;
++set local role service_role;
++select is((select public.partner_documents_read((select code from fx), pg_temp.h('s2')) -> 'w9' ->> 'state'), 'not_sent', 'turning it on shows the W-9 step');
++reset role;
++
+ select * from finish();
+ rollback;
+diff --git a/supabase/tests/partner_portal.test.sql b/supabase/tests/partner_portal.test.sql
+index ed9597dc..57c5b5e3 100644
+--- a/supabase/tests/partner_portal.test.sql
++++ b/supabase/tests/partner_portal.test.sql
+@@ -57,8 +57,8 @@ select throws_ok($$select public.partner_program_save((select a from fx), 'Trife
+ reset role;
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+ set local role authenticated;
+-select throws_ok($$select public.partner_program_save((select h from fx), 'Northside partners', 'funding')$$, 'PT002', null, 'only a funding client runs a program (EN182)');
+-select throws_ok($$select public.partner_add((select a from fx), 'Lakeshore', 'iso', 'Dana', 'dana@example.com')$$, 'PT001', null, 'partners need the program first');
++select throws_ok($$select public.partner_program_save((select h from fx), 'Northside partners', 'funding')$$, 'PD005', null, 'only a funding client runs a program (EN182)');
++select throws_ok($$select public.partner_add((select a from fx), 'Lakeshore', 'iso', 'Dana', 'dana@example.com')$$, 'PD001', null, 'partners need the program first');
+ select lives_ok($$select public.partner_program_save((select a from fx), 'Trifecta Funding', 'funding')$$, 'the owner starts it');
+ select throws_ok($$select public.partner_program_save((select a from fx), 'Trifecta Funding', 'credit_repair')$$, '23514', null, 'funding is the only type for now');
+ reset role;
+@@ -74,7 +74,7 @@ set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","a
+ set local role authenticated;
+ select lives_ok($$select public.partner_add((select a from fx), ' Lakeshore Capital ', 'iso', 'Dana Whitfield', ' Dana@Example.com ')$$, 'an admin adds a partner');
+ select lives_ok($$select public.partner_add((select a from fx), 'Meridian Books', 'accountant', 'Priya Raman', 'priya@example.com')$$, 'and another');
+-select throws_ok($$select public.partner_add((select a from fx), 'Copycat', 'other', 'Someone', 'DANA@example.com')$$, 'PT003', null,
++select throws_ok($$select public.partner_add((select a from fx), 'Copycat', 'other', 'Someone', 'DANA@example.com')$$, 'PD006', null,
+   'one email signs in for one partner of the program');
+ reset role;
+ select is((select array_agg(code || ' ' || name || ' ' || status order by id) from partners where client_id = (select a from fx)),
+@@ -168,7 +168,7 @@ select is(array[public.partner_sign_in_request((select code from px), 'priya@exa
+                 public.partner_sign_in_request((select code from px), 'priya@example.com', '10.0.0.3', pg_temp.h('p4')) ->> 'result'],
+   array['sent', 'sent', 'sent', 'none'], 'at most 3 live links per person; the fourth request makes none');
+ select is((select count(*) from partner_login_links where partner_user_id = (select u2 from px)), 3::bigint, 'three stored');
+-select throws_ok($$select public.partner_link_issue((select a from fx), (select u2 from px), pg_temp.h('p5'), (select m from fx))$$, 'PT005', null,
++select throws_ok($$select public.partner_link_issue((select a from fx), (select u2 from px), pg_temp.h('p5'), (select m from fx))$$, 'PD007', null,
+   'staff cannot send a fourth either');
+ 
+ -- 10 tries per address per 15 minutes
+@@ -200,7 +200,7 @@ select is((select count(*) from partner_sessions where partner_user_id = (select
+ select is((select action from audit_log order by id desc limit 1), 'partner.paused', 'audited');
+ set local role service_role;
+ select is(public.partner_sign_in_request((select code from px), 'dana@example.com', '10.0.0.4', pg_temp.h('t4')) ->> 'result', 'none', 'a paused partner''s email gets none');
+-select throws_ok($$select public.partner_link_issue((select a from fx), (select u1 from px), pg_temp.h('t5'), (select m from fx))$$, 'PT004', null, 'and staff cannot send one');
++select throws_ok($$select public.partner_link_issue((select a from fx), (select u1 from px), pg_temp.h('t5'), (select m from fx))$$, 'PD002', null, 'and staff cannot send one');
+ reset role;
+ 
+ -- Priya signs in, then her email changes
+diff --git a/tests/e2e/partners.spec.ts b/tests/e2e/partners.spec.ts
+index 40ecd12e..badbb206 100644
+--- a/tests/e2e/partners.spec.ts
++++ b/tests/e2e/partners.spec.ts
+@@ -373,8 +373,10 @@ test.describe.serial("partner portal", () => {
+     await expect(page.getByRole("link", { name: "Referred by Meridian Books" })).toBeVisible();
+   });
+ 
+-  // Task 94c (spec §10): the starter agreement and W-9 become the client's templates; staff send both; the partner gives their taxpayer ID
+-  // in the portal (never in a document) and signs both; staff see Signed and the last 4 only, and reveal it through the vault's dialog.
++  // Task 94c (spec §10; fix round 1: EN212b, review I1): the starter agreements and W-9 become the client's templates; a partner starts on
++  // no commission and sees the agreement only; staff switch them to commission and send both; the partner gives their taxpayer ID in the
++  // portal (never in a document) and signs both; staff see Signed and the last 4 only, and reveal it through the vault's dialog. Every
++  // portal page fits 390 px with its four links visible.
+   test("a partner signs the agreement and the W-9; the taxpayer ID goes only into the vault", async ({ page, browser }) => {
+     test.setTimeout(240_000);
+     await page.setViewportSize({ width: 1440, height: 900 });
+@@ -383,14 +385,16 @@ test.describe.serial("partner portal", () => {
+     await hydrated(page);
+     await page.getByText("Partner agreement and W-9", { exact: true }).click();
+     await page.getByRole("button", { name: "Add the starter documents" }).click();
+-    await expect(page.getByRole("status").filter({ hasText: "starter agreement" })).toHaveText(
+-      "The starter agreement and W-9 were added as templates and chosen. Have your lawyer review them before you send them.",
++    await expect(page.getByRole("status").filter({ hasText: "starter agreements" })).toHaveText(
++      "The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.",
+     );
+-    await expect(page.getByLabel("W-9", { exact: true }).locator("option:checked")).toHaveText("W-9 tax form (starter)");
+-    await expect(page.getByLabel("Partner agreement", { exact: true }).locator("option:checked")).toHaveText("Partner agreement (starter)");
++    await expect(page.getByLabel("Partner agreement (earns commission)").locator("option:checked")).toHaveText("Partner agreement (starter)");
++    await expect(page.getByLabel("Partner agreement (no commission)").locator("option:checked")).toHaveText("Partner agreement, no commission (starter)");
++    await expect(page.getByLabel("W-9 (earns commission only)").locator("option:checked")).toHaveText("W-9 tax form (starter)");
+     await axe(page);
+     await shot94c(page, "staff-partners-documents-1440");
+     const add = page.getByRole("region", { name: "Add a partner" });
++    await expect(add.getByRole("radio", { name: "No" })).toBeChecked(); // EN212b: no commission unless said
+     await add.getByLabel("Partner name").fill("Northgate Growth");
+     await add.getByLabel("Type").selectOption({ label: "Agency or consultant" });
+     await add.getByLabel("Person's name").fill("Marcus Bell");
+@@ -400,24 +404,57 @@ test.describe.serial("partner portal", () => {
+     const invite = account.emails.find((e) => e.to.includes(MARCUS))!;
+     const code = /\/partners\/([a-z0-9]+)\//.exec(invite.text)![1]!;
+ 
+-    // staff send both
++    // no commission: the agreement only, no W-9 and no taxpayer ID
+     await page.getByRole("row").filter({ hasText: "Northgate Growth" }).getByRole("link", { name: "Northgate Growth" }).click();
+     await hydrated(page);
++    await expect(page.getByRole("region", { name: "Details" }).getByRole("definition").nth(3)).toHaveText("No");
+     const documents = page.getByRole("region", { name: "Documents" });
++    await expect(documents.getByRole("listitem")).toHaveCount(1);
++    await expect(documents).toContainText("This partner earns no commission");
++    await shot94c(page, "staff-partner-documents-unpaid-1440");
++
++    // the partner, on a phone: every portal link fits at 390 px, the current one marked
++    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
++    const phone = await context.newPage();
++    await phone.goto(linkIn(invite.text)!);
++    await phone.getByRole("button", { name: "Sign in" }).click();
++    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Welcome, Marcus");
++    const portal = phone.getByRole("navigation", { name: "Partner portal" });
++    for (const [name, path, shotName] of [
++      ["Home", "", "portal-home-390"],
++      ["Refer a business", "/refer", "portal-refer-390"],
++      ["My referrals", "/referrals", "portal-referrals-390"],
++      ["Documents", "/documents", "portal-documents-unpaid-390"],
++    ] as const) {
++      await portal.getByRole("link", { name }).click();
++      await expect(phone).toHaveURL(new RegExp(`/partners/${code}${path}$`));
++      for (const link of await portal.getByRole("link").all()) await expect(link).toBeInViewport();
++      await expect(portal.getByRole("link", { name })).toHaveAttribute("aria-current", "page");
++      await fits(phone, 390);
++      await axe(phone);
++      await shot94c(phone, shotName);
++    }
++    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Your documents");
++    await expect(phone.getByRole("region", { name: "Partner agreement" })).toContainText("Not sent yet");
++    await expect(phone.getByRole("region", { name: "W-9 tax form" })).toHaveCount(0);
++
++    // staff switch Northgate to commission: the W-9 step appears, and they send both
++    await page.getByRole("region", { name: "Details" }).getByText("Change commission").click();
++    await page.getByRole("region", { name: "Details" }).getByRole("radio", { name: "Yes" }).check();
++    await page.getByRole("region", { name: "Details" }).getByRole("button", { name: "Save" }).click();
++    await expect(page.getByRole("region", { name: "Details" }).getByRole("definition").nth(3)).toHaveText("Yes");
+     const agreementRow = documents.getByRole("listitem").filter({ hasText: "Partner agreement" });
+     const w9Row = documents.getByRole("listitem").filter({ hasText: "W-9 tax form" });
+     await expect(agreementRow).toContainText("Not sent yet");
+     await documents.getByRole("button", { name: "Send the agreement" }).click();
+-    await expect(agreementRow).toContainText("Sent ·");
++    await expect(agreementRow).toContainText(/Sent \w{3} \d{1,2}, \d{4} to /);
++    await expect(agreementRow).toContainText(MARCUS); // the signer the request went to (review I2)
+     await documents.getByRole("button", { name: "Send the W-9" }).click();
+-    await expect(w9Row).toContainText("Sent ·");
++    await expect(w9Row).toContainText(MARCUS);
+     await expect(documents).toContainText("Not given yet.");
+ 
+-    // the partner, on a phone: home says what is waiting
+-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+-    const phone = await context.newPage();
+-    await phone.goto(linkIn(invite.text)!);
+-    await phone.getByRole("button", { name: "Sign in" }).click();
++    // the partner: home says what is waiting
++    await portal.getByRole("link", { name: "Home" }).click();
+     await expect(phone.getByText("You have 2 documents to sign.")).toBeVisible();
+     await phone.getByRole("link", { name: "Open your documents" }).click();
+     await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Your documents");
+diff --git a/tests/integration/partner-documents.test.ts b/tests/integration/partner-documents.test.ts
+index 18b4d4a1..8678400c 100644
+--- a/tests/integration/partner-documents.test.ts
++++ b/tests/integration/partner-documents.test.ts
+@@ -36,6 +36,7 @@ vi.mock("next/navigation", async (original) => ({
+ import { POST as signDocument } from "@/app/(public)/partners/[code]/documents/[kind]/sign/route";
+ import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
+ import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
++import { setPartnerCommission } from "@/lib/actions/partners";
+ import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
+ import { csrfFor } from "@/lib/partners/auth";
+ import { saveTaxpayerId } from "@/lib/partners/document-actions";
+@@ -132,16 +133,20 @@ test("nothing goes before the templates are chosen; the starter agreement and W-
+   });
+   const made = await addPartnerStarterDocuments({ client_id: clientId });
+   if (!made.ok) throw new Error(made.error);
+-  const program = ok(await admin.from("partner_programs").select("agreement_template_id, w9_template_id").eq("client_id", clientId).single(), "read the program");
+-  expect(program).toEqual({ agreement_template_id: made.data.agreement, w9_template_id: made.data.w9 });
++  const program = ok(await admin.from("partner_programs").select("agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", clientId).single(), "read the program");
++  expect(program).toEqual({ agreement_template_id: made.data.agreement, w9_template_id: made.data.w9, unpaid_agreement_template_id: made.data.unpaid_agreement });
+   const templates = ok(await admin.from("signing_templates").select("name, title, roles").eq("client_id", clientId).order("id"), "read the templates");
+   expect(templates.map((t) => [t.name, t.title])).toEqual([
+     ["Partner agreement (starter)", "Partner agreement"],
++    ["Partner agreement, no commission (starter)", "Partner agreement"],
+     ["W-9 tax form (starter)", "W-9 tax form"],
+   ]);
+ });
+ 
+ test("the agreement goes to the partner's new contact by email, and the partner signs it from the portal (acceptance 1, 4)", async () => {
++  // EN212b: no commission until an owner says so; Lakeshore earns it
++  expect(ok(await admin.from("partners").select("earns_commission").eq("id", partnerId).single(), "read the partner").earns_commission).toBe(false);
++  expect(await setPartnerCommission({ client_id: clientId, id: partnerId, earns_commission: true })).toEqual({ ok: true, data: { id: partnerId } });
+   mail.sent.length = 0;
+   const sent = await sendPartnerDocument({ client_id: clientId, partner_id: partnerId, kind: "agreement" });
+   if (!sent.ok) throw new Error(sent.error);
+@@ -210,7 +215,7 @@ test("the W-9: the taxpayer ID goes into the vault through the portal, sealed, o
+     [`field-${await fieldId(sent.data.request_id, "City, state and ZIP code")}`]: "Miami, FL 33101",
+   };
+   expect((await signAt(token!, fields)).status).toBe(200);
+-  expect((await partnerDocuments(code, dana.token))?.w9.state).toBe("signed");
++  expect((await partnerDocuments(code, dana.token))?.w9?.state).toBe("signed");
+   const values = ok(await admin.from("signing_fields").select("value").eq("request_id", sent.data.request_id), "read the fields");
+   expect(values.some((f) => /123-45-6789|3456789/.test(f.value ?? ""))).toBe(false);
+ });
+diff --git a/tests/integration/partner-portal.test.ts b/tests/integration/partner-portal.test.ts
+index a918b889..c445066c 100644
+--- a/tests/integration/partner-portal.test.ts
++++ b/tests/integration/partner-portal.test.ts
+@@ -90,7 +90,7 @@ afterAll(async () => {
+ });
+ 
+ test("an owner adds a partner; the person gets an invite with a sign-in link", async () => {
+-  const added = await addPartner({ client_id: clientId, name: "Lakeshore Capital", kind: "iso", person: "Dana Whitfield", email: realEmail.toUpperCase() });
++  const added = await addPartner({ client_id: clientId, name: "Lakeshore Capital", kind: "iso", person: "Dana Whitfield", email: realEmail.toUpperCase(), earns_commission: false });
+   expect(added).toMatchObject({ ok: true, data: { email: "sent" } });
+   const [invite] = emailsTo(realEmail);
+   expect(invite?.subject).toBe("Trifecta Funding added you as a partner");
+diff --git a/tests/integration/partner-refusals.test.ts b/tests/integration/partner-refusals.test.ts
+new file mode 100644
+index 00000000..9b2cd51c
+--- /dev/null
++++ b/tests/integration/partner-refusals.test.ts
+@@ -0,0 +1,83 @@
++// Every partner-portal refusal answers 4xx at once (Ruling EN211; Task 94c fix round 1). PostgREST reads a SQLSTATE of PT and three digits as
++// the HTTP status to answer with, so the old PT001-PT006 made it answer 1-6: the caller waited about a minute, then got "fetch failed". Each
++// refusal is called the way the app calls it (a member's session, or the service role for the portal) and must come back as a 400 with its
++// code in under 5 seconds.
++import { randomUUID } from "node:crypto";
++import { afterAll, beforeAll, expect, test } from "vitest";
++import { Fixture, localAdmin, type Member, ok } from "./db";
++
++const admin = localAdmin();
++const stamp = randomUUID().slice(0, 8);
++let fx: Fixture;
++let owner: Member;
++let funding = 0;
++let bare = 0;
++let other = 0;
++let partnerId = 0;
++let userId = 0;
++const hash = () => `\\x${randomUUID().replaceAll("-", "")}${randomUUID().replaceAll("-", "")}`;
++
++async function refused(call: () => PromiseLike<{ error: { code?: string } | null; status: number }>, code: string) {
++  const started = Date.now();
++  const { error, status } = await call();
++  expect({ code: error?.code, status, fast: Date.now() - started < 5_000 }).toEqual({ code, status: 400, fast: true });
++}
++
++beforeAll(async () => {
++  fx = await Fixture.create(admin);
++  const client = async (name: string, pack: string) =>
++    ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${stamp}`, pack_key: pack }).select("id").single(), "make a client").id;
++  funding = await client("Refusals Funding", "funding");
++  bare = await client("Refusals No Program", "funding");
++  other = await client("Refusals CRM", "crm");
++  owner = await fx.owner();
++  ok(await owner.client.rpc("partner_program_save", { p_client_id: funding, p_name: "Trifecta Funding", p_kind: "funding" }), "start the program");
++  const made = ok(await owner.client.rpc("partner_add", { p_client_id: funding, p_name: "Lakeshore", p_kind: "iso", p_person_name: "Dana", p_email: `dana-${stamp}@example.test` }), "add") as {
++    partner_id: number;
++    user_id: number;
++  };
++  partnerId = made.partner_id;
++  userId = made.user_id;
++  ok(await owner.client.rpc("partner_add", { p_client_id: funding, p_name: "Meridian", p_kind: "iso", p_person_name: "Priya", p_email: `priya-${stamp}@example.test` }), "add a second");
++});
++
++afterAll(async () => {
++  await fx?.cleanup();
++});
++
++test("staff refusals: not a funding client, no program yet, an email already used", async () => {
++  await refused(() => owner.client.rpc("partner_program_save", { p_client_id: other, p_name: "X", p_kind: "funding" }), "PD005");
++  await refused(() => owner.client.rpc("partner_add", { p_client_id: bare, p_name: "X", p_kind: "iso", p_person_name: "X", p_email: `x-${stamp}@example.test` }), "PD001");
++  await refused(() => owner.client.rpc("partner_documents_save", { p_client_id: bare, p_agreement_template_id: null as unknown as number, p_w9_template_id: null as unknown as number }), "PD001");
++  await refused(() => owner.client.rpc("partner_add", { p_client_id: funding, p_name: "Copy", p_kind: "iso", p_person_name: "X", p_email: `DANA-${stamp}@example.test` }), "PD006");
++  await refused(() => owner.client.rpc("partner_user_update", { p_client_id: funding, p_user_id: userId, p_name: "Dana", p_email: `priya-${stamp}@example.test` }), "PD006");
++});
++
++test("documents: no template chosen, no W-9 without commission, a paused partner", async () => {
++  const expires = new Date(Date.now() + 30 * 86_400_000).toISOString();
++  await refused(() => owner.client.rpc("partner_document_send", { p_client_id: funding, p_partner_id: partnerId, p_kind: "agreement", p_expires_at: expires }), "PD003");
++  await refused(() => owner.client.rpc("partner_document_send", { p_client_id: funding, p_partner_id: partnerId, p_kind: "w9", p_expires_at: expires }), "PD009");
++  expect((await owner.client.rpc("partner_set_status", { p_client_id: funding, p_partner_id: partnerId, p_status: "paused" })).error).toBeNull();
++  await refused(() => owner.client.rpc("partner_document_send", { p_client_id: funding, p_partner_id: partnerId, p_kind: "agreement", p_expires_at: expires }), "PD002");
++  await refused(() => admin.rpc("partner_link_issue", { p_client_id: funding, p_user_id: userId, p_token_hash: hash(), p_actor: owner.id }), "PD002");
++  expect((await owner.client.rpc("partner_set_status", { p_client_id: funding, p_partner_id: partnerId, p_status: "active" })).error).toBeNull();
++});
++
++test("the portal side: a 4th live link, a program whose pipeline is missing", async () => {
++  for (let i = 0; i < 3; i += 1) ok(await admin.rpc("partner_link_issue", { p_client_id: funding, p_user_id: userId, p_token_hash: hash(), p_actor: owner.id }), "issue a link");
++  await refused(() => admin.rpc("partner_link_issue", { p_client_id: funding, p_user_id: userId, p_token_hash: hash(), p_actor: owner.id }), "PD007");
++  const { code } = ok(await admin.from("partner_programs").select("code").eq("client_id", funding).single(), "read the code");
++  const { ref_code } = ok(await admin.from("partners").select("ref_code").eq("id", partnerId).single(), "read the link code");
++  await refused(
++    () =>
++      admin.rpc("partner_referral_submit", {
++        p_code: code,
++        p_session_hash: null as unknown as string,
++        p_ref_code: ref_code,
++        p_referral: { first_name: "Maria", last_name: "Gonzalez", business_name: "Gonzalez Landscaping", email: `maria-${stamp}@example.test`, phone: "+13125550101", purpose: "Equipment" },
++        p_consent: { version: "v2", sha256: "a".repeat(64), ip: "203.0.113.1", user_agent: "Test" },
++        p_confirm_hash: hash(),
++      }),
++    "PD008",
++  );
++});
+diff --git a/tests/unit/audit/labels.test.ts b/tests/unit/audit/labels.test.ts
+index 3f7c905f..f861a611 100644
+--- a/tests/unit/audit/labels.test.ts
++++ b/tests/unit/audit/labels.test.ts
+@@ -35,7 +35,7 @@ const CODES = [
+   // partner referrals (Task 94b)
+   "partner.claim_approved", "partner.claim_declined",
+   // partner agreement and W-9 (Task 94c)
+-  "partner.documents_set", "partner.document_sent", "partner.tin_saved",
++  "partner.documents_set", "partner.document_sent", "partner.tin_saved", "partner.commission_set",
+ ];
+ 
+ test("every action code the database writes has a label in words, and no label is left over", () => {
+diff --git a/tests/unit/partners/documents.test.ts b/tests/unit/partners/documents.test.ts
+index 041fc61b..f4645ada 100644
+--- a/tests/unit/partners/documents.test.ts
++++ b/tests/unit/partners/documents.test.ts
+@@ -1,13 +1,13 @@
+ import { expect, test } from "vitest";
+ import { clientCopyProblem } from "@/lib/automation/content";
+-import { DOCUMENT_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
++import { STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
+ import { fieldsSchema, signersWithoutSignature } from "@/lib/signing/fields";
+ import { checkPdf, stampSigned } from "@/lib/signing/pdf";
+ 
+ // The starter partner agreement and W-9 (Task 94c; spec §10): placeholders, marked for a lawyer's review, that the e-sign can send as
+ // templates. The taxpayer ID is never a field on them: it goes into the vault through the partner portal.
+ 
+-for (const kind of DOCUMENT_KINDS) {
++for (const kind of STARTER_KINDS) {
+   test(`the starter ${kind} is a PDF the e-sign accepts, with valid fields on its last page`, async () => {
+     const doc = await starterDocument(kind, "Trifecta Funding");
+     const checked = await checkPdf(doc.bytes);
+@@ -51,3 +51,10 @@ test("the agreement makes no promise about funding and never lets a partner text
+   expect(text).not.toMatch(/guarantee/i);
+   expect(text).toMatch(/Trifecta Funding/);
+ });
++
++test("the agreement for a partner who earns no commission has no pay clause (EN212)", async () => {
++  const text = STARTER_TEXT.unpaid_agreement("Trifecta Funding");
++  expect(text).toMatch(/does not pay you for referrals/);
++  expect(text).not.toMatch(/commission|W-9|taxpayer/i);
++  expect((await starterDocument("unpaid_agreement", "Trifecta Funding")).name).toBe("Partner agreement, no commission (starter)");
++});

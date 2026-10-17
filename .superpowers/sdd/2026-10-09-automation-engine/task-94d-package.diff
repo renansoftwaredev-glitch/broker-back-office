@@ -1,0 +1,2977 @@
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+index fc0c1dae..0e61cc1e 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/[partnerId]/page.tsx
+@@ -1,10 +1,15 @@
+ import { notFound } from "next/navigation";
+ import { Collapsible } from "@/components/collapsible";
+ import { Details, Section } from "@/components/contact-sections";
++import { ClearRuleButton, RuleForm } from "@/components/funding/commission-forms";
+ import { CommissionForm, PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
+ import { PartnerStatus } from "@/components/funding/partner-list";
+ import { AppLink } from "@/components/app-link";
+ import { CopyLink } from "@/components/partners/copy-link";
++import { LineWord } from "@/components/partners/line-word";
++import { formatMoney } from "@/lib/money";
++import { onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
++import { localDate } from "@/lib/time";
+ import { appUrl } from "@/lib/app-url";
+ import { partnerPath } from "@/lib/partners/auth";
+ import { PageHeader } from "@/components/page-header";
+@@ -54,16 +59,21 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+   const earns = partner.earns_commission;
+   const kinds = DOCUMENT_KINDS.filter((k) => earns || k === "agreement");
+   const requestIds = [partner.agreement_request_id, earns ? partner.w9_request_id : null].filter((r): r is number => r !== null);
+-  const [requestRows, tinRows] = await Promise.all([
++  const [requestRows, tinRows, contactRow, commission] = await Promise.all([
+     requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, template_id, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
+     partner.contact_id && earns
+       ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
+       : null,
++    // the stored signer's email: after a change of person the taxpayer ID on file is the former person's (Task 94d, 94c carry)
++    partner.contact_id && earns ? supabase.from("contacts").select("email").eq("client_id", client.id).eq("id", partner.contact_id).maybeSingle() : null,
++    powers.money ? loadCommission(supabase, client.id, partner.id, localDate(new Date(), client.timezone).slice(0, 4)) : null,
+   ]);
+   const requests = requestRows ? rows(requestRows, "load the partner's documents") : [];
+   const tin = tinRows ? (rows(tinRows, "load the taxpayer ID")[0] ?? null) : null;
+   const person = partner.partner_users[0] ?? null;
+   const paused = partner.status === "paused";
++  const contact = contactRow ? row(contactRow, "load the partner's contact") : null;
++  const formerPerson = !!tin && !!person && (contact?.email ?? "").toLowerCase() !== person.email;
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+@@ -170,12 +180,14 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+                 <div className="flex min-w-0 flex-col gap-0.5">
+                   <span className="font-medium">Taxpayer ID</span>
+                   <span className="meta">
+-                    {tin
+-                      ? "On file. Opening it needs a reason and a fresh code, and is logged."
+-                      : "Not given yet. The partner types it in their portal once the W-9 is sent."}
++                    {formerPerson
++                      ? `Needs a new W-9: the one on file is from ${contact?.email ?? "an earlier person"}, not ${person?.email}.`
++                      : tin
++                        ? "On file. Opening it needs a reason and a fresh code, and is logged."
++                        : "Not given yet. The partner types it in their portal once the W-9 is sent."}
+                   </span>
+                 </div>
+-                {tin && (
++                {tin && !formerPerson && (
+                   <div className="flex items-center gap-3 text-sm">
+                     <span>
+                       {`${VALUE_LABELS[tin.kind as "ssn" | "ein"]} `}
+@@ -189,6 +201,11 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
+             </ul>
+           </Section>
+         </div>
++        {commission && (
++          <div className="lg:col-span-2">
++            <CommissionSection clientId={client.id} partner={{ id: partner.id, name: partner.name }} earns={earns} timeZone={client.timezone} {...commission} />
++          </div>
++        )}
+         <div className="lg:col-span-2">
+           <Section id="referrals" title="Referrals">
+             {programCode && (
+@@ -272,3 +289,96 @@ function documentLine(
+   const sent = `${added(request.created_at, timeZone)}${to ? ` to ${to}` : ""}`;
+   return request.status === "sent" ? `Sent ${sent}` : `${REQUEST_WORDS[request.status] ?? request.status} · sent ${sent}`;
+ }
++
++// The partner's commission (Task 94d; mockup mock-staff-partner-commission), for money holders: its rate (its own or the program's), what a
++// payout still needs, what it is owed and was paid this year, and its newest lines.
++async function loadCommission(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, partnerId: number, year: string) {
++  const [rules, lines, paid, onFile] = await Promise.all([
++    supabase.from("commission_rules").select("partner_id, kind, rate_bp, flat_cents").eq("client_id", clientId).or(`partner_id.is.null,partner_id.eq.${partnerId}`),
++    supabase
++      .from("commission_lines")
++      .select("id, created_at, kind, amount_cents, status, opportunity_id, referrals(business_name)")
++      .eq("client_id", clientId)
++      .eq("partner_id", partnerId)
++      .order("created_at", { ascending: false })
++      .limit(50),
++    supabase.from("payouts").select("total_cents").eq("client_id", clientId).eq("partner_id", partnerId).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
++    supabase.rpc("partner_documents_on_file", { p_client_id: clientId }),
++  ]);
++  const ruleList = rows(rules, "load the rates");
++  return {
++    own: ruleList.find((r) => r.partner_id === partnerId) ?? null,
++    program: ruleList.find((r) => r.partner_id === null) ?? null,
++    lines: rows(lines, "load the partner's commission"),
++    paidYear: rows(paid, "load the partner's payouts").reduce((s, p) => s + p.total_cents, 0),
++    year,
++    onFile: rows(onFile, "load the partner's documents").find((f) => f.partner_id === partnerId) as OnFile | undefined,
++  };
++}
++
++function CommissionSection({
++  clientId,
++  partner,
++  earns,
++
++  timeZone,
++  own,
++  program,
++  lines,
++  paidYear,
++  year,
++  onFile,
++}: Awaited<ReturnType<typeof loadCommission>> & { clientId: number; partner: { id: number; name: string }; earns: boolean; timeZone: string }) {
++  const docs = onFileWords(onFile, earns);
++  const owed = lines.filter((l) => l.status === "pending" || l.status === "approved").reduce((s, l) => s + l.amount_cents, 0);
++  return (
++    <Section id="commission" title="Commission">
++      {!earns ? (
++        <p className="meta">This partner earns no commission. Switch Earns commission to Yes under Details to set a rate and pay them.</p>
++      ) : (
++        <>
++          <p className="meta tabular-nums">{`Waiting to be paid: ${formatMoney(owed)} · Paid in ${year}: ${formatMoney(paidYear)}`}</p>
++          <p className={`rounded-lg px-4 py-3 text-sm ${docs.ready ? "bg-success-soft text-success" : "bg-warning-soft text-warning"}`}>
++            {docs.ready ? "Agreement with commission, W-9 and taxpayer ID on file. Payouts can be recorded." : `${docs.words} before a payout can be recorded.`}
++          </p>
++          <p className="text-sm">
++            {"Rate: "}
++            <span className="font-medium">{rateWords(own ?? program)}</span>
++            <span className="text-muted-foreground">{own ? " (this partner's own)" : " (the program rate)"}</span>
++          </p>
++          <div className="flex flex-col gap-3">
++            <Collapsible title={own ? "Change this partner's rate" : "Set a rate for this partner"} flat>
++              <RuleForm clientId={clientId} partnerId={partner.id} rule={own} />
++            </Collapsible>
++            {own && <ClearRuleButton clientId={clientId} partnerId={partner.id} />}
++          </div>
++        </>
++      )}
++      {lines.length > 0 && (
++        <ul aria-label={`${partner.name}'s commission lines`} className="divide-y rounded-lg border">
++          {lines.map((l) => (
++            <li key={l.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
++              <div className="flex min-w-0 flex-col gap-0.5">
++                {l.opportunity_id ? (
++                  <AppLink href={`/clients/${clientId}/opportunities/${l.opportunity_id}`} className="font-medium">
++                    {l.referrals?.business_name ?? "A referral"}
++                  </AppLink>
++                ) : (
++                  <span className="font-medium">{l.referrals?.business_name ?? "A referral"}</span>
++                )}
++                <span className="meta tabular-nums">{added(l.created_at, timeZone)}</span>
++              </div>
++              <div className="flex items-center gap-3">
++                <LineWord line={l} who="staff" />
++                <span className={`font-medium tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
++              </div>
++            </li>
++          ))}
++        </ul>
++      )}
++      <AppLink href={`/clients/${clientId}/funding/partners/commissions`} className="text-sm font-medium">
++        Approve and pay on Commissions
++      </AppLink>
++    </Section>
++  );
++}
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
+new file mode 100644
+index 00000000..7ec5fe07
+--- /dev/null
++++ b/src/app/(app)/clients/[clientId]/funding/partners/commissions/page.tsx
+@@ -0,0 +1,252 @@
++import { CircleCheck, Download, TriangleAlert } from "lucide-react";
++import Link from "next/link";
++import { notFound } from "next/navigation";
++import { AppLink } from "@/components/app-link";
++import { LineButtons, PayoutForm, RuleForm } from "@/components/funding/commission-forms";
++import { LineWord } from "@/components/partners/line-word";
++import { PageHeader } from "@/components/page-header";
++import { buttonVariants } from "@/components/ui/button";
++import { control } from "@/components/text-field";
++import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
++import { plural } from "@/lib/format";
++import { formatMoney } from "@/lib/money";
++import { methodWord, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
++import { createServerSupabase } from "@/lib/supabase/server";
++import { localDate } from "@/lib/time";
++
++export const metadata = { title: "Commissions" };
++
++const INTRO = "What partners earn when a fee from their referral is paid. Approve each line, then record the payouts you make by check or bank transfer. Partners see amounts only, never the rate or the fee.";
++const day = (ymd: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${ymd.slice(0, 10)}T00:00:00Z`));
++
++// Partner commissions and payouts, staff side (Task 94d; spec §11.4; mockup mock-staff-commissions): lines to approve, approved lines ready to
++// pay per partner (held until the documents are on file: partner_documents_on_file), payouts recorded, the program rate and the year-end
++// report. Money holders only (EN10; the tables' policies and the definers say the same); anyone else reads one line saying so.
++export default async function CommissionsPage({ params, searchParams }: PageProps<"/clients/[clientId]/funding/partners/commissions">) {
++  const client = await getClient(parseId((await params).clientId));
++  const paidId = Number((await searchParams).paid); // a payout just recorded (PayoutForm), said in a status line
++  if (client.pack_key !== "funding") notFound();
++  const powers = await getClientPowers(client.id);
++  const back = { href: `/clients/${client.id}/funding/partners`, label: "Partners" };
++  if (!powers.money) {
++    return (
++      <div className="flex min-w-0 flex-col gap-6">
++        <PageHeader back={back} title="Commissions" intro={INTRO} />
++        <p className="card max-w-3xl p-5 text-sm">Commissions are shown to owners, admins and staff with the money permission.</p>
++      </div>
++    );
++  }
++  const supabase = await createServerSupabase();
++  const today = localDate(new Date(), client.timezone);
++  const year = today.slice(0, 4);
++  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows] = await Promise.all([
++    supabase.from("commission_rules").select("kind, rate_bp, flat_cents").eq("client_id", client.id).is("partner_id", null).maybeSingle(),
++    supabase
++      .from("commission_lines")
++      .select("id, created_at, kind, amount_cents, status, partner_id, opportunity_id, partners(name), referrals(business_name)")
++      .eq("client_id", client.id)
++      .in("status", ["pending", "approved"])
++      .order("created_at")
++      .limit(500),
++    supabase.from("partners").select("id, name, earns_commission, partner_users(email)").eq("client_id", client.id).order("name"),
++    supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
++    supabase.from("payouts").select("id, paid_on, method, reference, total_cents, partners(name), commission_lines(count)").eq("client_id", client.id).order("paid_on", { ascending: false }).order("id", { ascending: false }).limit(50),
++    supabase.from("payouts").select("total_cents").eq("client_id", client.id).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
++  ]);
++  const rule = row(ruleRow, "load the program rate");
++  const lines = rows(lineRows, "load the commission lines");
++  const partners = rows(partnerRows, "load the partners");
++  const onFile = new Map(rows(onFileRows, "load the partners' documents").map((f) => [f.partner_id, f as OnFile]));
++  const payouts = rows(payoutRows, "load the payouts");
++  const paidThisYear = rows(yearRows, "load this year's payouts").reduce((sum, p) => sum + p.total_cents, 0);
++  const pending = lines.filter((l) => l.status === "pending");
++  const ready = partners
++    .map((p) => ({ ...p, lines: lines.filter((l) => l.status === "approved" && l.partner_id === p.id) }))
++    .filter((p) => p.lines.length > 0);
++  const sum = (ls: { amount_cents: number }[]) => ls.reduce((s, l) => s + l.amount_cents, 0);
++  const business = (l: (typeof lines)[number]) => l.referrals?.business_name ?? "A referral";
++  const justPaid = payouts.find((p) => p.id === paidId);
++
++  return (
++    <div className="flex min-w-0 flex-col gap-6">
++      <PageHeader
++        back={back}
++        title="Commissions"
++        intro={INTRO}
++        actions={
++          <a href="#year-end" className={buttonVariants({ variant: "outline" })}>
++            <Download aria-hidden="true" />
++            Year-end report
++          </a>
++        }
++      />
++      <div className="flex max-w-6xl flex-col gap-6">
++        <p role="status" className={justPaid ? "flex items-start gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm text-success" : "sr-only"}>
++          {justPaid && <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
++          {justPaid ? `Payout of ${formatMoney(justPaid.total_cents)} to ${justPaid.partners.name} recorded.` : ""}
++        </p>
++        <section aria-labelledby="approve-heading" className="card flex flex-col gap-4 p-5">
++          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
++            <h2 id="approve-heading" className="section-title">
++              To approve
++            </h2>
++            {pending.length > 0 && <p className="meta tabular-nums">{`${plural(pending.length, "line")} · ${formatMoney(sum(pending))}`}</p>}
++          </div>
++          {pending.length === 0 ? (
++            <p className="meta">Nothing to approve. A line appears here when a fee from a partner&apos;s referral is paid.</p>
++          ) : (
++            <ul aria-label="Lines to approve" className="divide-y rounded-lg border">
++              {pending.map((l) => (
++                <li key={l.id} className="grid gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere] sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
++                  <div className="flex min-w-0 flex-col gap-0.5">
++                    {l.opportunity_id ? (
++                      <AppLink href={`/clients/${client.id}/opportunities/${l.opportunity_id}`} className="font-medium">
++                        {business(l)}
++                      </AppLink>
++                    ) : (
++                      <span className="font-medium">{business(l)}</span>
++                    )}
++                    <span className="meta">
++                      <Link href={`/clients/${client.id}/funding/partners/${l.partner_id}`} className="underline-offset-4 hover:underline">
++                        {l.partners.name}
++                      </Link>
++                      {` · ${day(localDate(new Date(l.created_at), client.timezone))}`}
++                    </span>
++                  </div>
++                  <div className="flex items-center justify-between gap-3 sm:justify-end">
++                    <LineWord line={l} who="staff" />
++                    <span className={`font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
++                  </div>
++                  <LineButtons clientId={client.id} lineId={l.id} label={`${l.partners.name}'s line for ${business(l)}`} />
++                </li>
++              ))}
++            </ul>
++          )}
++        </section>
++
++        <section aria-labelledby="pay-heading" className="card flex flex-col gap-4 p-5">
++          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
++            <h2 id="pay-heading" className="section-title">
++              Ready to pay
++            </h2>
++            {ready.length > 0 && <p className="meta tabular-nums">{`${plural(ready.length, "partner")} · ${formatMoney(sum(ready.flatMap((p) => p.lines)))}`}</p>}
++          </div>
++          {ready.length === 0 ? (
++            <p className="meta">Nothing to pay. Approved lines wait here until you record a payout.</p>
++          ) : (
++            ready.map((p) => {
++              const docs = onFileWords(onFile.get(p.id), p.earns_commission);
++              const total = sum(p.lines);
++              return (
++                <div key={p.id} className="overflow-hidden rounded-lg border">
++                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-muted/50 px-4 py-3">
++                    <Link href={`/clients/${client.id}/funding/partners/${p.id}`} className="font-medium underline-offset-4 hover:underline">
++                      {p.name}
++                    </Link>
++                    <span className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium ${docs.ready ? "bg-success-soft text-success" : "bg-warning-soft text-warning"}`}>
++                      {docs.ready ? <CircleCheck aria-hidden="true" className="size-3.5" /> : <TriangleAlert aria-hidden="true" className="size-3.5" />}
++                      {docs.words}
++                    </span>
++                  </div>
++                  <ul aria-label={`Approved lines for ${p.name}`} className="divide-y">
++                    {p.lines.map((l) => (
++                      <li key={l.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-2.5 [overflow-wrap:anywhere]">
++                        <span className="flex min-w-0 flex-col">
++                          <span>{business(l)}</span>
++                          <span className="meta tabular-nums">{day(localDate(new Date(l.created_at), client.timezone))}</span>
++                        </span>
++                        <span className={`font-medium tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
++                      </li>
++                    ))}
++                  </ul>
++                  {docs.ready && total > 0 ? (
++                    <PayoutForm clientId={client.id} partnerId={p.id} partner={p.name} lineIds={p.lines.map((l) => l.id)} totalCents={total} today={today} />
++                  ) : (
++                    <p className="flex items-start gap-2 border-t bg-warning-soft px-4 py-3 text-sm text-warning">
++                      <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
++                      <span>
++                        {total <= 0
++                          ? "The approved lines add up to nothing to pay yet. They go in the next payout once more is earned."
++                          : `A payout needs the partner agreement with commission and a W-9, both signed by ${p.partner_users[0]?.email ?? "the person who signs in"}, and their taxpayer ID. `}
++                        {total > 0 && (
++                          <Link href={`/clients/${client.id}/funding/partners/${p.id}#documents`} className="font-medium underline underline-offset-2">
++                            {`Open ${p.name}'s documents`}
++                          </Link>
++                        )}
++                      </span>
++                    </p>
++                  )}
++                </div>
++              );
++            })
++          )}
++        </section>
++
++        <section aria-labelledby="payouts-heading" className="card flex flex-col gap-4 p-5">
++          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
++            <h2 id="payouts-heading" className="section-title">
++              Payouts
++            </h2>
++            <p className="meta tabular-nums">{`Paid in ${year}: ${formatMoney(paidThisYear)}`}</p>
++          </div>
++          {payouts.length === 0 ? (
++            <p className="meta">No payouts recorded yet.</p>
++          ) : (
++            <ul aria-label="Payouts" className="divide-y rounded-lg border">
++              {payouts.map((p) => (
++                <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
++                  <div className="flex min-w-0 flex-col gap-0.5">
++                    <span className="font-medium">{p.partners.name}</span>
++                    <span className="meta tabular-nums">{[day(p.paid_on), methodWord(p.method), p.reference, plural(p.commission_lines[0]?.count ?? 0, "line")].filter(Boolean).join(" · ")}</span>
++                  </div>
++                  <span className="font-medium tabular-nums">{formatMoney(p.total_cents)}</span>
++                </li>
++              ))}
++            </ul>
++          )}
++        </section>
++
++        <div className="grid items-start gap-6 lg:grid-cols-2">
++          <section aria-labelledby="rate-heading" className="card flex flex-col gap-3 p-5">
++            <h2 id="rate-heading" className="section-title">
++              Program rate
++            </h2>
++            <p className="text-sm">
++              {"Now: "}
++              <span className="font-medium">{rateWords(rule)}</span>
++            </p>
++            <p className="meta">What each partner who earns commission gets when a fee from their referral is paid, unless their own page sets a different rate. A change counts for fees paid from now on.</p>
++            <RuleForm clientId={client.id} partnerId={null} rule={rule} />
++          </section>
++          <section id="year-end" aria-labelledby="year-heading" className="card flex scroll-mt-20 flex-col gap-3 p-5">
++            <h2 id="year-heading" className="section-title">
++              Year-end report
++            </h2>
++            <p className="meta">The total paid to each partner in a year, with whether a taxpayer ID is on file, as a spreadsheet (CSV) for your tax filings.</p>
++            <form method="get" action={`/clients/${client.id}/funding/partners/commissions/year-end`} className="flex flex-wrap items-end gap-3">
++              <div className="flex flex-col gap-1.5">
++                <label htmlFor="year" className="text-sm font-medium">
++                  Year
++                </label>
++                <select id="year" name="year" defaultValue={year} className={`h-9 min-w-28 ${control}`}>
++                  {[0, 1, 2, 3].map((i) => {
++                    const y = String(Number(year) - i);
++                    return (
++                      <option key={y} value={y}>
++                        {y}
++                      </option>
++                    );
++                  })}
++                </select>
++              </div>
++              <button type="submit" className={buttonVariants({ variant: "outline" })}>
++                <Download aria-hidden="true" />
++                Download CSV
++              </button>
++            </form>
++          </section>
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/commissions/year-end/route.ts b/src/app/(app)/clients/[clientId]/funding/partners/commissions/year-end/route.ts
+new file mode 100644
+index 00000000..e91ac0ef
+--- /dev/null
++++ b/src/app/(app)/clients/[clientId]/funding/partners/commissions/year-end/route.ts
+@@ -0,0 +1,47 @@
++import { positiveInt } from "@/lib/ids";
++import { yearEndCsv } from "@/lib/partners/commissions";
++import { createServerSupabase } from "@/lib/supabase/server";
++
++// The year-end payout report (Task 94d; spec §11.4): the total paid to each partner in ?year=YYYY (paid_on), the number of payouts, and
++// whether a taxpayer ID is on file for the person who signs in now (never a digit of it). The member's own session: money holders only
++// (the payouts' policy; anyone else gets 403), never cached.
++const reply = (status: number, text: string) => new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
++
++export async function GET(request: Request, { params }: RouteContext<"/clients/[clientId]/funding/partners/commissions/year-end">) {
++  const clientId = positiveInt((await params).clientId);
++  if (!clientId) return reply(404, "Not found.");
++  const raw = new URL(request.url).searchParams.get("year") ?? "";
++  const year = /^\d{4}$/.test(raw) && Number(raw) >= 2000 && Number(raw) < 2200 ? Number(raw) : null;
++  if (!year) return reply(400, "Choose a year.");
++  const supabase = await createServerSupabase();
++  const { data: powers, error: powersError } = await supabase.rpc("client_powers", { p_client_id: clientId });
++  if (powersError) return reply(500, "Could not make the report. Please try again.");
++  if (!powers?.[0]?.money) return reply(403, "Only owners, admins and staff with the money permission see partner payouts.");
++  const [payoutRows, partnerRows, onFileRows] = await Promise.all([
++    supabase.from("payouts").select("partner_id, total_cents").eq("client_id", clientId).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`).limit(10000),
++    supabase.from("partners").select("id, name, code").eq("client_id", clientId),
++    supabase.rpc("partner_documents_on_file", { p_client_id: clientId }),
++  ]);
++  const failed = payoutRows.error ?? partnerRows.error ?? onFileRows.error;
++  if (failed) {
++    console.error("could not make the year-end report", { code: failed.code });
++    return reply(500, "Could not make the report. Please try again.");
++  }
++  const tin = new Map((onFileRows.data ?? []).map((f) => [f.partner_id, f.tin]));
++  const totals = new Map<number, { paid_cents: number; payouts: number }>();
++  for (const p of payoutRows.data ?? []) {
++    const t = totals.get(p.partner_id) ?? { paid_cents: 0, payouts: 0 };
++    totals.set(p.partner_id, { paid_cents: t.paid_cents + p.total_cents, payouts: t.payouts + 1 });
++  }
++  const partners = (partnerRows.data ?? []).flatMap((p) => {
++    const t = totals.get(p.id);
++    return t ? [{ name: p.name, code: p.code, ...t, tin: tin.get(p.id) === true }] : [];
++  });
++  return new Response(yearEndCsv(year, partners), {
++    headers: {
++      "Content-Type": "text/csv; charset=utf-8",
++      "Content-Disposition": `attachment; filename="partner-payouts-${year}.csv"`,
++      "Cache-Control": "private, no-store",
++    },
++  });
++}
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
+index 84fedf9d..9cfa5573 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
+@@ -1,4 +1,4 @@
+-import { BellRing, Plus, TriangleAlert, UsersRound } from "lucide-react";
++import { BellRing, Plus, TriangleAlert, UsersRound, Wallet } from "lucide-react";
+ import Link from "next/link";
+ import { notFound } from "next/navigation";
+ import { Collapsible } from "@/components/collapsible";
+@@ -12,6 +12,7 @@ import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load"
+ import { contactName } from "@/lib/contacts/phone";
+ import { formatDateTime, plural } from "@/lib/format";
+ import { partnerPath } from "@/lib/partners/auth";
++import { onFileWords, type OnFile } from "@/lib/partners/commissions";
+ import { businessEmail } from "@/lib/signing/mail";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { createServerSupabase } from "@/lib/supabase/server";
+@@ -29,10 +30,10 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
+   const client = await getClient(parseId((await params).clientId));
+   if (client.pack_key !== "funding") notFound();
+   const supabase = await createServerSupabase();
+-  const [powers, program, partnerRows, claimRows, templateRows] = await Promise.all([
++  const [powers, program, partnerRows, claimRows, templateRows, onFileRows] = await Promise.all([
+     getClientPowers(client.id),
+     supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
+-    supabase.from("partners").select("id, code, name, kind, status, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
++    supabase.from("partners").select("id, code, name, kind, status, earns_commission, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
+     // referrals of contacts the client already had, oldest first (Task 94b)
+     supabase
+       .from("referrals")
+@@ -43,6 +44,8 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
+       .limit(100),
+     // the client's live signing templates, for the partner agreement and the W-9 (Task 94c)
+     supabase.from("signing_templates").select("id, name").eq("client_id", client.id).is("archived_at", null).order("name"),
++    // what is on file for each partner's current person (Task 94d: the Documents column)
++    supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
+   ]);
+   const current = row(program, "load the partner program");
+ 
+@@ -65,10 +68,11 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
+     );
+   }
+ 
+-  const partners: PartnerRow[] = rows(partnerRows, "load the partners").map(({ partner_users, ...p }) => {
++  const onFile = new Map(rows(onFileRows, "load the partners' documents").map((f) => [f.partner_id, f as OnFile]));
++  const partners: PartnerRow[] = rows(partnerRows, "load the partners").map(({ partner_users, earns_commission, ...p }) => {
+     const person = partner_users[0];
+     const lastSignIn = person?.last_sign_in_at ? formatDateTime(person.last_sign_in_at, client.timezone) : "Never";
+-    return { ...p, person: person ? { name: person.name, email: person.email, lastSignIn } : null };
++    return { ...p, person: person ? { name: person.name, email: person.email, lastSignIn } : null, documents: onFileWords(onFile.get(p.id), earns_commission) };
+   });
+   const active = partners.filter((p) => p.status === "active").length;
+   const claims: Claim[] = rows(claimRows, "load the referrals to check").map((r) => ({
+@@ -89,11 +93,21 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
+         intro={INTRO}
+         meta={partners.length > 0 ? `${plural(partners.length, "partner")} · ${active} active` : undefined}
+         actions={
+-          powers.admin ? (
+-            <a href="#add-partner" className={buttonVariants()}>
+-              <Plus aria-hidden="true" />
+-              Add a partner
+-            </a>
++          powers.admin || powers.money ? (
++            <>
++              {powers.money && (
++                <Link href={`/clients/${client.id}/funding/partners/commissions`} className={buttonVariants({ variant: "outline" })}>
++                  <Wallet aria-hidden="true" />
++                  Commissions
++                </Link>
++              )}
++              {powers.admin && (
++                <a href="#add-partner" className={buttonVariants()}>
++                  <Plus aria-hidden="true" />
++                  Add a partner
++                </a>
++              )}
++            </>
+           ) : undefined
+         }
+       />
+diff --git a/src/app/(public)/partners/[code]/documents/page.tsx b/src/app/(public)/partners/[code]/documents/page.tsx
+index 0741632d..542587d6 100644
+--- a/src/app/(public)/partners/[code]/documents/page.tsx
++++ b/src/app/(public)/partners/[code]/documents/page.tsx
+@@ -53,7 +53,7 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
+           : sent;
+ 
+   return (
+-    <PortalFrame code={code} current="documents" program={program.name} person={session.person} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
++    <PortalFrame code={code} current="documents" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+       <div className="mx-auto flex max-w-3xl flex-col gap-6">
+         <div className="flex flex-col gap-1">
+           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Your documents</h1>
+diff --git a/src/app/(public)/partners/[code]/earnings/page.tsx b/src/app/(public)/partners/[code]/earnings/page.tsx
+new file mode 100644
+index 00000000..643fd136
+--- /dev/null
++++ b/src/app/(public)/partners/[code]/earnings/page.tsx
+@@ -0,0 +1,188 @@
++import { Download, TriangleAlert, Wallet } from "lucide-react";
++import type { Metadata } from "next";
++import Link from "next/link";
++import { notFound, redirect } from "next/navigation";
++import { LineWord } from "@/components/partners/line-word";
++import { PortalFrame } from "@/components/partners/portal-frame";
++import { control } from "@/components/text-field";
++import { buttonVariants } from "@/components/ui/button";
++import { formatMoney } from "@/lib/money";
++import { partnerPath } from "@/lib/partners/auth";
++import { methodWord } from "@/lib/partners/commissions";
++import { partnerEarnings, statementMonth } from "@/lib/partners/earnings";
++import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
++import { localDate } from "@/lib/time";
++
++export const metadata: Metadata = { title: { absolute: "Earnings" }, robots: { index: false, follow: false } };
++
++// A YYYY-MM-DD day as "Oct 12, 2026" (a calendar day: no time zone shift)
++const day = (ymd: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${ymd}T00:00:00Z`));
++const monthName = (ym: string) => new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${ym}-01T00:00:00Z`));
++
++// The last 24 months, newest first, from the client's own today
++function recentMonths(today: string): string[] {
++  const [y, m] = today.split("-").map(Number) as [number, number];
++  return Array.from({ length: 24 }, (_, i) => {
++    const d = new Date(Date.UTC(y, m - 1 - i, 1));
++    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
++  });
++}
++
++// "Earnings" (Task 94d; spec §11.4; mockups mock-partner-earnings, mock-partner-earnings-empty): what the signed-in partner earned, each line's
++// word, what is waiting to be paid and what was paid this year, a statement by month (printable, and as a spreadsheet), and the payments
++// recorded. Amounts and words only, from partner_earnings_read (the session's own partner; never a rate, a fee, a base or a deal value).
++// Only for a partner who earns commission; any other is sent home.
++export default async function EarningsPage({ params, searchParams }: PageProps<"/partners/[code]/earnings">) {
++  const { code } = await params;
++  const month = statementMonth((await searchParams).month);
++  const program = (await programByCode(code)) ?? notFound();
++  const session = await readSession(code);
++  if (!session) redirect(signInPath(code));
++  if (!session.earns) redirect(partnerPath(code));
++  const earnings = await partnerEarnings(code, await cookieToken(), month);
++  if (!earnings) redirect(signInPath(code));
++  const today = localDate(new Date(), program.timezone);
++  const csv = partnerPath(code, `/earnings/statement${month ? `?month=${month}` : ""}`);
++
++  return (
++    <PortalFrame code={code} current="earnings" program={program.name} person={session.person} earns signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
++      <div className="flex max-w-[62ch] flex-col gap-1">
++        <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Earnings</h1>
++        <p className="text-[0.9375rem] leading-6 text-muted-foreground">{`What you earn for each business you refer, once we are paid for it. ${program.name} pays you by check or bank transfer.`}</p>
++      </div>
++      {!earnings.ready && (
++        <p className="mt-5 flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning print:hidden">
++          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
++          <span>
++            {"Before we can pay you, sign your partner agreement and your W-9 and give your taxpayer ID. "}
++            <Link href={partnerPath(code, "/documents")} className="inline-flex min-h-6 items-center font-medium underline underline-offset-4">
++              Open your documents
++            </Link>
++          </span>
++        </p>
++      )}
++      <dl aria-label="Your totals" className="card mt-6 flex flex-wrap gap-x-10 gap-y-3 px-5 py-4">
++        <div className="flex flex-col gap-0.5">
++          <dt className="meta">Waiting to be paid</dt>
++          <dd className="text-xl font-semibold tabular-nums">{formatMoney(earnings.owed_cents)}</dd>
++        </div>
++        <div className="flex flex-col gap-0.5">
++          <dt className="meta">{`Paid to you in ${today.slice(0, 4)}`}</dt>
++          <dd className="text-xl font-semibold tabular-nums">{formatMoney(earnings.paid_year_cents)}</dd>
++        </div>
++      </dl>
++
++      <section aria-labelledby="statement-heading" className="card mt-6 flex flex-col gap-4 p-5 md:p-6">
++        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
++          <h2 id="statement-heading" className="section-title">
++            {month ? `Statement for ${monthName(month)}` : "Statement"}
++          </h2>
++          <div className="flex flex-wrap items-end gap-2 print:hidden">
++            <form method="get" action={partnerPath(code, "/earnings")} className="flex items-end gap-2">
++              <div className="flex flex-col gap-1.5">
++                <label htmlFor="month" className="text-sm font-medium">
++                  Month
++                </label>
++                <select id="month" name="month" defaultValue={month ?? ""} className={`h-10 min-w-40 ${control}`}>
++                  <option value="">All months</option>
++                  {recentMonths(today).map((m) => (
++                    <option key={m} value={m}>
++                      {monthName(m)}
++                    </option>
++                  ))}
++                </select>
++              </div>
++              <button type="submit" className={buttonVariants({ variant: "outline" }) + " min-h-10"}>
++                Show
++              </button>
++            </form>
++            <a href={csv} className={buttonVariants({ variant: "outline" }) + " min-h-10"}>
++              <Download aria-hidden="true" />
++              Download CSV
++            </a>
++          </div>
++        </div>
++        {earnings.lines.length === 0 ? (
++          <div className="flex flex-col items-start gap-2 py-4">
++            <span className="mb-2 flex size-11 items-center justify-center rounded-lg bg-brand-soft text-brand">
++              <Wallet aria-hidden="true" className="size-5" />
++            </span>
++            <p className="text-base font-semibold">{month ? "Nothing in this month" : "No earnings yet"}</p>
++            <p className="max-w-[52ch] text-muted-foreground">When we are paid for a business you referred, what you earn shows here with its status.</p>
++          </div>
++        ) : (
++          <div className="rounded-lg border">
++            <table className="data-table hidden md:table">
++              <caption className="sr-only">{month ? `Your earnings for ${monthName(month)}` : "Your earnings, all months"}</caption>
++              <thead>
++                <tr>
++                  <th scope="col">Date</th>
++                  <th scope="col">Business</th>
++                  <th scope="col">Status</th>
++                  <th scope="col" className="text-right">
++                    Amount
++                  </th>
++                </tr>
++              </thead>
++              <tbody>
++                {earnings.lines.map((l, i) => (
++                  <tr key={i}>
++                    <td className="whitespace-nowrap text-muted-foreground tabular-nums">{day(l.date)}</td>
++                    <th scope="row" className="font-medium">
++                      {l.business}
++                    </th>
++                    <td>
++                      <span className="inline-flex flex-wrap items-center gap-2">
++                        <LineWord line={l} who="partner" />
++                        {l.paid_on && <span className="meta tabular-nums">{day(l.paid_on)}</span>}
++                      </span>
++                    </td>
++                    <td className={`text-right font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</td>
++                  </tr>
++                ))}
++              </tbody>
++            </table>
++            <ul aria-label="Your earnings" className="divide-y md:hidden">
++              {earnings.lines.map((l, i) => (
++                <li key={i} className="flex flex-col gap-1.5 px-4 py-3">
++                  <div className="flex items-start justify-between gap-3">
++                    <span className="min-w-0 font-medium">{l.business}</span>
++                    <span className={`font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
++                  </div>
++                  <div className="flex flex-wrap items-center justify-between gap-2">
++                    <span className="meta tabular-nums">{day(l.date)}</span>
++                    <LineWord line={l} who="partner" />
++                  </div>
++                </li>
++              ))}
++            </ul>
++          </div>
++        )}
++        <p className="meta max-w-[70ch]">
++          In review: we are checking it. Approved: it will be in your next payment. Reversed: the payment for that business was returned, so the earlier amount comes off.
++        </p>
++      </section>
++
++      <section aria-labelledby="payments-heading" className="card mt-6 flex flex-col gap-4 p-5 md:p-6">
++        <h2 id="payments-heading" className="section-title">
++          Payments to you
++        </h2>
++        {earnings.payouts.length === 0 ? (
++          <p className="meta">{month ? "No payment in this month." : "No payments yet."}</p>
++        ) : (
++          <ul aria-label="Payments to you" className="divide-y rounded-lg border">
++            {earnings.payouts.map((p, i) => (
++              <li key={i} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3">
++                <div className="flex flex-col gap-0.5">
++                  <span className="font-medium">{methodWord(p.method)}</span>
++                  <span className="meta tabular-nums">{day(p.paid_on)}</span>
++                </div>
++                <span className="font-medium tabular-nums">{formatMoney(p.total_cents)}</span>
++              </li>
++            ))}
++          </ul>
++        )}
++      </section>
++    </PortalFrame>
++  );
++}
+diff --git a/src/app/(public)/partners/[code]/earnings/statement/route.ts b/src/app/(public)/partners/[code]/earnings/statement/route.ts
+new file mode 100644
+index 00000000..b9577780
+--- /dev/null
++++ b/src/app/(public)/partners/[code]/earnings/statement/route.ts
+@@ -0,0 +1,28 @@
++import { cookieFrom, isProgramCode, SESSION_COOKIE } from "@/lib/partners/auth";
++import { earningsCsv } from "@/lib/partners/commissions";
++import { partnerEarnings, statementMonth } from "@/lib/partners/earnings";
++import { seeOther, signInPath } from "@/lib/partners/portal";
++
++// The partner's statement as a spreadsheet (Task 94d; spec §11.4): the session's own lines (all months, or ?month=YYYY-MM), from
++// partner_earnings_read, so the same amounts and words as the page and nothing more (never a rate, a fee, a base or a deal value). A read:
++// a GET with the session cookie; no session (or a partner who earns no commission) goes to sign in.
++export async function GET(request: Request, { params }: RouteContext<"/partners/[code]/earnings/statement">) {
++  const { code } = await params;
++  if (!isProgramCode(code)) return new Response("Not found", { status: 404 });
++  const month = statementMonth(new URL(request.url).searchParams.get("month"));
++  let earnings: Awaited<ReturnType<typeof partnerEarnings>>;
++  try {
++    earnings = await partnerEarnings(code, cookieFrom(request, SESSION_COOKIE) ?? "", month);
++  } catch (error) {
++    console.error("partner statement failed", { code: (error as { code?: string }).code });
++    return new Response("Could not make the statement. Please try again.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
++  }
++  if (!earnings?.earns) return seeOther(signInPath(code));
++  return new Response(earningsCsv(earnings.lines), {
++    headers: {
++      "Content-Type": "text/csv; charset=utf-8",
++      "Content-Disposition": `attachment; filename="statement-${month ?? "all"}.csv"`,
++      "Cache-Control": "private, no-store",
++    },
++  });
++}
+diff --git a/src/app/(public)/partners/[code]/page.tsx b/src/app/(public)/partners/[code]/page.tsx
+index 76f3c2dd..34d33656 100644
+--- a/src/app/(public)/partners/[code]/page.tsx
++++ b/src/app/(public)/partners/[code]/page.tsx
+@@ -30,7 +30,7 @@ export default async function PartnerHome({ params }: PageProps<"/partners/[code
+   const toDo = documentsToDo(docs);
+   const first = session.person.trim().split(/\s+/)[0] ?? session.person;
+   return (
+-    <PortalFrame code={code} current="home" program={program.name} person={session.person} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
++    <PortalFrame code={code} current="home" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+       <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">{`Welcome, ${first}`}</h1>
+       <p className="mt-1 text-[0.9375rem] leading-6 text-muted-foreground">{`This is your partner portal for ${program.name}.`}</p>
+       {toDo > 0 && (
+diff --git a/src/app/(public)/partners/[code]/refer/page.tsx b/src/app/(public)/partners/[code]/refer/page.tsx
+index 8dc298b3..7ca47e07 100644
+--- a/src/app/(public)/partners/[code]/refer/page.tsx
++++ b/src/app/(public)/partners/[code]/refer/page.tsx
+@@ -17,7 +17,7 @@ export default async function ReferPage({ params }: PageProps<"/partners/[code]/
+   const session = await readSession(code);
+   if (!session) redirect(signInPath(code));
+   return (
+-    <PortalFrame code={code} current="refer" program={program.name} person={session.person} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
++    <PortalFrame code={code} current="refer" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+       <div className="mx-auto flex max-w-3xl flex-col gap-6">
+         <div className="flex flex-col gap-1">
+           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Refer a business</h1>
+diff --git a/src/app/(public)/partners/[code]/referrals/page.tsx b/src/app/(public)/partners/[code]/referrals/page.tsx
+index 92a7102b..1fc27977 100644
+--- a/src/app/(public)/partners/[code]/referrals/page.tsx
++++ b/src/app/(public)/partners/[code]/referrals/page.tsx
+@@ -33,7 +33,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
+   const href = (p: number) => partnerPath(code, `/referrals?${new URLSearchParams({ ...(search && { q: search }), page: String(p) })}`);
+ 
+   return (
+-    <PortalFrame code={code} current="referrals" program={program.name} person={session.person} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
++    <PortalFrame code={code} current="referrals" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+         <div className="flex max-w-[62ch] flex-col gap-1">
+           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">My referrals</h1>
+diff --git a/src/components/funding/commission-forms.tsx b/src/components/funding/commission-forms.tsx
+new file mode 100644
+index 00000000..9016275a
+--- /dev/null
++++ b/src/components/funding/commission-forms.tsx
+@@ -0,0 +1,163 @@
++"use client";
++
++import { CircleCheck, CircleX, Wallet } from "lucide-react";
++import { useRouter } from "next/navigation";
++import { type FormEvent, useState } from "react";
++import { useCloseCollapsible } from "@/components/collapsible";
++import { FormError, SelectField, TextField } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { clearCommissionRule, decideCommissionLine, recordPayout, saveCommissionRule } from "@/lib/actions/commissions";
++import { dollarsText, formatMoney } from "@/lib/money";
++import { PAYOUT_METHODS } from "@/lib/partners/commissions";
++
++// Partner commissions, the staff forms (Task 94d; mockups mock-staff-commissions, mock-staff-partner-commission). Money holders only (the
++// page shows them to no one else, and every definer checks again). Each says what happened in a status line; the page refreshes from the
++// server after a change.
++
++const text = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
++
++function Status({ message }: { message: string }) {
++  return (
++    <p role="status" className="min-h-5 text-sm">
++      {message}
++    </p>
++  );
++}
++
++/** Approve or cancel one line. `label`: what the line is, for the buttons' accessible names. */
++export function LineButtons({ clientId, lineId, label }: { clientId: number; lineId: number; label: string }) {
++  const router = useRouter();
++  const { busy, error, submit } = useSubmit();
++  async function decide(approve: boolean) {
++    if (!(await submit(() => decideCommissionLine({ client_id: clientId, id: lineId, approve })))) return;
++    router.refresh();
++  }
++  return (
++    <div className="flex flex-col items-end gap-1">
++      <div className="flex flex-wrap justify-end gap-2">
++        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => decide(true)} aria-label={`Approve ${label}`}>
++          <CircleCheck aria-hidden="true" />
++          Approve
++        </Button>
++        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => decide(false)} aria-label={`Cancel ${label}`}>
++          <CircleX aria-hidden="true" />
++          Cancel line
++        </Button>
++      </div>
++      <FormError id={`line-${lineId}-error`} message={error} />
++    </div>
++  );
++}
++
++/** Record a payout of the partner's approved lines shown above it, at their total. */
++export function PayoutForm({ clientId, partnerId, partner, lineIds, totalCents, today }: { clientId: number; partnerId: number; partner: string; lineIds: number[]; totalCents: number; today: string }) {
++  const router = useRouter();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  const id = `payout-${partnerId}`;
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const form = event.currentTarget;
++    const saved = await submit(
++      () => recordPayout({ client_id: clientId, partner_id: partnerId, line_ids: lineIds, total_cents: totalCents, paid_on: text(form, `${id}-on`), method: text(form, `${id}-how`), reference: text(form, `${id}-ref`) }),
++      true,
++    );
++    // this form goes away with its paid lines: the page says what was recorded (?paid=<payout>)
++    if (saved) router.replace(`/clients/${clientId}/funding/partners/commissions?paid=${saved.id}`, { scroll: false });
++  }
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} aria-label={`Record a payout to ${partner}`} className="grid gap-3 border-t p-4 sm:grid-cols-[repeat(3,minmax(0,12rem))_auto] sm:items-end">
++      <TextField label="Paid on" id={`${id}-on`} type="date" defaultValue={today} max={today} required error={fieldErrors.paid_on} />
++      <SelectField label="How" id={`${id}-how`} defaultValue="check" error={fieldErrors.method}>
++        {PAYOUT_METHODS.map(([value, label]) => (
++          <option key={value} value={value}>
++            {label}
++          </option>
++        ))}
++      </SelectField>
++      <TextField label="Reference (optional)" id={`${id}-ref`} maxLength={100} placeholder="Check 1042" error={fieldErrors.reference} />
++      <Button type="submit" disabled={busy} className="min-h-9">
++        <Wallet aria-hidden="true" />
++        {`Record payout of ${formatMoney(totalCents)}`}
++      </Button>
++      <div className="sm:col-span-4">
++        <FormError id={`${id}-error`} message={error} />
++      </div>
++    </form>
++  );
++}
++
++/** The program rate (partnerId null) or a partner's own: a percent of the fee or a flat amount. */
++export function RuleForm({ clientId, partnerId, rule }: { clientId: number; partnerId: number | null; rule: { kind: string; rate_bp: number | null; flat_cents: number | null } | null }) {
++  const router = useRouter();
++  const close = useCloseCollapsible();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  const [status, setStatus] = useState("");
++  const [kind, setKind] = useState(rule?.kind ?? "percent");
++  const id = partnerId ? `rule-${partnerId}` : "rule-program";
++  const radio = "flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg border bg-card px-4 text-sm has-[:checked]:border-primary has-[:checked]:ring-1 has-[:checked]:ring-primary";
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const form = event.currentTarget;
++    setStatus("");
++    if (!(await submit(() => saveCommissionRule({ client_id: clientId, partner_id: partnerId, kind: kind as "percent" | "flat", value: text(form, `${id}-value`) })))) return;
++    setStatus("Rate saved.");
++    close();
++    router.refresh();
++  }
++  const current = rule?.kind === kind ? (kind === "percent" ? String((rule.rate_bp ?? 0) / 100) : dollarsText(rule.flat_cents)) : "";
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
++      <fieldset className="flex flex-col gap-2">
++        <legend className="mb-1 text-sm font-medium">Commission is</legend>
++        <div className="flex flex-wrap gap-2">
++          <label className={radio}>
++            <input type="radio" name={`${id}-kind`} value="percent" checked={kind === "percent"} onChange={() => setKind("percent")} className="size-4 accent-primary" />A percent of the fee
++          </label>
++          <label className={radio}>
++            <input type="radio" name={`${id}-kind`} value="flat" checked={kind === "flat"} onChange={() => setKind("flat")} className="size-4 accent-primary" />A flat amount
++          </label>
++        </div>
++      </fieldset>
++      <div className="flex flex-wrap items-end gap-3">
++        <div className="w-40">
++          <TextField
++            key={kind}
++            label={kind === "percent" ? "Percent" : "Amount in dollars"}
++            id={`${id}-value`}
++            inputMode="decimal"
++            defaultValue={current}
++            required
++            maxLength={20}
++            error={fieldErrors.value}
++          />
++        </div>
++        <Button type="submit" disabled={busy}>
++          Save rate
++        </Button>
++      </div>
++      <FormError id={`${id}-error`} message={error} />
++      <Status message={status} />
++    </form>
++  );
++}
++
++/** A partner goes back to the program rate. */
++export function ClearRuleButton({ clientId, partnerId }: { clientId: number; partnerId: number }) {
++  const router = useRouter();
++  const { busy, error, submit } = useSubmit();
++  async function clear() {
++    if (!(await submit(() => clearCommissionRule({ client_id: clientId, partner_id: partnerId })))) return;
++    router.refresh();
++  }
++  return (
++    <div className="flex flex-col gap-1">
++      <div>
++        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={clear}>
++          Use the program rate
++        </Button>
++      </div>
++      <FormError id={`rule-clear-${partnerId}-error`} message={error} />
++    </div>
++  );
++}
+diff --git a/src/components/funding/partner-list.tsx b/src/components/funding/partner-list.tsx
+index c4c7dd1c..e753aa05 100644
+--- a/src/components/funding/partner-list.tsx
++++ b/src/components/funding/partner-list.tsx
+@@ -1,8 +1,9 @@
+-import { CircleCheck, CirclePause } from "lucide-react";
++import { CircleCheck, CirclePause, CircleDashed } from "lucide-react";
+ import { AppLink } from "@/components/app-link";
+ import { kindWord } from "@/lib/partners/auth";
+ 
+ // The partners table (Task 94a; mockup mock-partners-list): a table from 768 px, stacked rows below it. Status is an icon plus a word.
++// Documents (Task 94d, review deviation 8): what is on file for the person who signs in now, in words (onFileWords).
+ 
+ export type PartnerRow = {
+   id: number;
+@@ -11,6 +12,7 @@ export type PartnerRow = {
+   kind: string;
+   status: string;
+   person: { name: string; email: string; lastSignIn: string } | null; // lastSignIn: already in words ("Never" or a date)
++  documents: { ready: boolean; words: string };
+ };
+ 
+ export function PartnerStatus({ status }: { status: string }) {
+@@ -26,6 +28,16 @@ export function PartnerStatus({ status }: { status: string }) {
+   );
+ }
+ 
++function Documents({ documents }: { documents: PartnerRow["documents"] }) {
++  const Icon = documents.ready ? CircleCheck : CircleDashed;
++  return (
++    <span className={`inline-flex items-start gap-1.5 text-sm ${documents.ready ? "text-success" : "text-muted-foreground"}`}>
++      <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
++      {documents.words}
++    </span>
++  );
++}
++
+ export function PartnersTable({ clientId, partners }: { clientId: number; partners: PartnerRow[] }) {
+   const href = (id: number) => `/clients/${clientId}/funding/partners/${id}`;
+   return (
+@@ -35,7 +47,7 @@ export function PartnersTable({ clientId, partners }: { clientId: number; partne
+           <caption className="sr-only">Partners</caption>
+           <thead>
+             <tr>
+-              {["Partner", "Type", "Person", "Last sign-in", "Status"].map((heading) => (
++              {["Partner", "Type", "Person", "Last sign-in", "Documents", "Status"].map((heading) => (
+                 <th key={heading} scope="col">
+                   {heading}
+                 </th>
+@@ -57,6 +69,9 @@ export function PartnersTable({ clientId, partners }: { clientId: number; partne
+                   <span className="block text-xs text-muted-foreground">{p.person?.email}</span>
+                 </td>
+                 <td className="tabular-nums">{p.person?.lastSignIn}</td>
++                <td>
++                  <Documents documents={p.documents} />
++                </td>
+                 <td>
+                   <PartnerStatus status={p.status} />
+                 </td>
+@@ -77,6 +92,7 @@ export function PartnersTable({ clientId, partners }: { clientId: number; partne
+             <p className="meta">{`${p.code} · ${kindWord(p.kind)}`}</p>
+             {p.person && <p className="text-sm">{`${p.person.name} · ${p.person.email}`}</p>}
+             {p.person && <p className="meta">{`Last sign-in: ${p.person.lastSignIn}`}</p>}
++            <Documents documents={p.documents} />
+           </li>
+         ))}
+       </ul>
+diff --git a/src/components/partners/line-word.tsx b/src/components/partners/line-word.tsx
+new file mode 100644
+index 00000000..fd5d9e9d
+--- /dev/null
++++ b/src/components/partners/line-word.tsx
+@@ -0,0 +1,23 @@
++import { CircleCheck, CircleX, Clock, type LucideIcon, Undo2 } from "lucide-react";
++import { lineWord } from "@/lib/partners/commissions";
++
++// A commission line's status (Task 94d; mockups mock-partner-earnings, mock-staff-commissions): an icon and the word, never color alone.
++// Partners read In review, Approved, Paid, Cancelled or Reversed; staff read To approve where partners read In review.
++export function LineWord({ line, who }: { line: { kind: string; status: string }; who: "partner" | "staff" }) {
++  const reversal = line.kind === "reversal" && line.status !== "void";
++  const [Icon, look]: [LucideIcon, string] = reversal
++    ? [Undo2, "bg-destructive-soft text-destructive"]
++    : line.status === "paid"
++      ? [CircleCheck, "bg-success-soft text-success"]
++      : line.status === "approved"
++        ? [CircleCheck, "bg-info-soft text-info"]
++        : line.status === "void"
++          ? [CircleX, "bg-secondary text-muted-foreground"]
++          : [Clock, "bg-secondary text-secondary-foreground"];
++  return (
++    <span className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap ${look}`}>
++      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
++      {lineWord(line, who)}
++    </span>
++  );
++}
+diff --git a/src/components/partners/portal-frame.tsx b/src/components/partners/portal-frame.tsx
+index 9247be68..94437d58 100644
+--- a/src/components/partners/portal-frame.tsx
++++ b/src/components/partners/portal-frame.tsx
+@@ -1,4 +1,4 @@
+-import { FilePenLine, House, List, Send } from "lucide-react";
++import { FilePenLine, House, List, Send, Wallet } from "lucide-react";
+ import Image from "next/image";
+ import Link from "next/link";
+ import type { ReactNode } from "react";
+@@ -38,21 +38,23 @@ export function PublicFrame({ children }: { children: ReactNode }) {
+   );
+ }
+ 
+-export type PortalPage = "home" | "refer" | "referrals" | "documents";
+-// [page, label, the label below 640 px (the four fit at 390 px: Task 94c review I1), path, icon]
++export type PortalPage = "home" | "refer" | "referrals" | "documents" | "earnings";
++// [page, label, the label below 640 px (the five fit at 390 px: Task 94c review I1), path, icon]
+ const LINKS: [PortalPage, string, string, string, typeof House][] = [
+   ["home", "Home", "Home", "", House],
+   ["refer", "Refer a business", "Refer", "/refer", Send],
+   ["referrals", "My referrals", "Referrals", "/referrals", List],
+   ["documents", "Documents", "Documents", "/documents", FilePenLine], // Task 94c
++  ["earnings", "Earnings", "Earnings", "/earnings", Wallet], // Task 94d: only for a partner who earns commission
+ ];
+ 
+-/** A signed-in page: the header (logo, program, the person, Sign out), the portal's links, then the page. */
++/** A signed-in page: the header (logo, program, the person, Sign out), the portal's links, then the page. `earns`: show Earnings. */
+ export function PortalFrame({
+   code,
+   current,
+   program,
+   person,
++  earns = false,
+   signOut,
+   children,
+ }: {
+@@ -60,9 +62,11 @@ export function PortalFrame({
+   current: PortalPage;
+   program: string;
+   person: string;
++  earns?: boolean;
+   signOut: { action: string; csrf: string };
+   children: ReactNode;
+ }) {
++  const links = LINKS.filter(([page]) => earns || page !== "earnings");
+   return (
+     <>
+       <header className="flex h-14 items-center gap-4 border-b bg-card px-4 md:h-16 md:px-8">
+@@ -79,9 +83,9 @@ export function PortalFrame({
+         </div>
+       </header>
+       <nav aria-label="Partner portal" className="border-b bg-card px-1 sm:px-2 md:px-6">
+-        {/* below 640 px: four equal columns, the icon over a short word, so every link and the current one show at 390 px */}
+-        <ul className="grid grid-cols-4 sm:flex sm:gap-1">
+-          {LINKS.map(([page, label, short, path, Icon]) => (
++        {/* below 640 px: equal columns, the icon over a short word, so every link and the current one show at 390 px */}
++        <ul className={`grid ${links.length === 5 ? "grid-cols-5" : "grid-cols-4"} sm:flex sm:gap-1`}>
++          {links.map(([page, label, short, path, Icon]) => (
+             <li key={page} className="min-w-0">
+               <Link
+                 href={`/partners/${code}${path}`}
+diff --git a/src/components/workflow-icons.tsx b/src/components/workflow-icons.tsx
+index a951524e..72b49f45 100644
+--- a/src/components/workflow-icons.tsx
++++ b/src/components/workflow-icons.tsx
+@@ -1,6 +1,6 @@
+ import {
+   Bell, CalendarCheck, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
+-  FileX, GitBranch, Hand, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
++  FileX, GitBranch, Hand, HandCoins, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
+   RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
+   Hourglass, PencilLine, Plug, Send, Users,
+ } from "lucide-react";
+@@ -29,6 +29,7 @@ const TRIGGERS: Record<string, LucideIcon> = {
+   "document.signed": FileCheck,
+   "document.declined": FileX,
+   "referral.received": Handshake,
++  "partner.commission_earned": HandCoins,
+   "payment.received": CircleDollarSign,
+   "payment.failed": CreditCard,
+   "payment.refunded": RotateCcw,
+diff --git a/src/lib/actions/commissions.ts b/src/lib/actions/commissions.ts
+new file mode 100644
+index 00000000..63b0a6eb
+--- /dev/null
++++ b/src/lib/actions/commissions.ts
+@@ -0,0 +1,107 @@
++"use server";
++
++import { z } from "zod";
++import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
++import { PAYOUT_METHODS } from "@/lib/partners/commissions";
++import { cleanFigure, typedCents } from "@/lib/proposals/figure";
++import { attempt, BEFORE_2200, begin, dbFailure, fail, isDay, recordId } from "./common";
++import type { ActionResult } from "./result";
++
++// Partner commissions and payouts (Task 94d; spec §11). Each action calls one money definer, which checks the money power again (42501
++// "client not found" for anyone without it, MFA through money_client_ids) and writes the audit row. A percent is typed and sent as basis
++// points, an amount as integer cents. The definers' 22023 refusals are sentences for the person and are shown as they come back; any other
++// refusal is mapped by dbFailure (PD010, PD011 in CODE_MESSAGES). Nothing here moves money: a payout is a record of one made outside the app.
++
++const failure = (error: { code?: string; message?: string }, what: string) =>
++  error.code === "22023" && error.message ? fail(error.message) : dbFailure(error, what);
++
++const ruleSchema = z
++  .object({
++    client_id: recordId(),
++    partner_id: recordId().nullable(), // null: the program rate
++    kind: z.enum(["percent", "flat"], { error: "Choose a percent of the fee or a flat amount" }),
++    value: z.string().trim(),
++  })
++  .transform((v, ctx) => {
++    if (v.kind === "percent") {
++      const bp = toCents(cleanFigure(v.value, "share"));
++      if (bp === null || bp < 1 || bp > 10000) ctx.issues.push({ code: "custom", path: ["value"], message: "Enter a percent from 0.01 to 100, like 10 or 12.5", input: v.value });
++      return { ...v, rate_bp: bp ?? 0, flat_cents: null };
++    }
++    const cents = typedCents(v.value);
++    if (cents === null || cents < 1 || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", path: ["value"], message: "Enter an amount above zero, like 300 or 300.00", input: v.value });
++    return { ...v, rate_bp: null, flat_cents: cents ?? 0 };
++  });
++
++/** Sets the program rate, or a partner's own. */
++export async function saveCommissionRule(input: z.input<typeof ruleSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(ruleSchema, input);
++    const { error } = await supabase.rpc("commission_rule_save", {
++      p_client_id: data.client_id,
++      p_partner_id: data.partner_id as number, // null: the program rate (the generated types call it a number)
++      p_kind: data.kind,
++      p_rate_bp: data.rate_bp as number,
++      p_flat_cents: data.flat_cents as number,
++    });
++    if (error) throw failure(error, "save the rate");
++    return { ok: true, data: { id: data.client_id } };
++  });
++}
++
++const partnerSchema = z.object({ client_id: recordId(), partner_id: recordId() });
++
++/** A partner goes back to the program rate. */
++export async function clearCommissionRule(input: z.input<typeof partnerSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(partnerSchema, input);
++    const { error } = await supabase.rpc("commission_rule_clear", { p_client_id: data.client_id, p_partner_id: data.partner_id });
++    if (error) throw failure(error, "remove the partner's rate");
++    return { ok: true, data: { id: data.partner_id } };
++  });
++}
++
++const lineSchema = z.object({ client_id: recordId(), id: recordId(), approve: z.boolean() });
++
++/** Approves a line waiting for approval, or cancels one not yet paid. */
++export async function decideCommissionLine(input: z.input<typeof lineSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(lineSchema, input);
++    const { error } = await supabase.rpc(data.approve ? "commission_line_approve" : "commission_line_void", { p_client_id: data.client_id, p_line_id: data.id });
++    if (error) throw failure(error, data.approve ? "approve the line" : "cancel the line");
++    return { ok: true, data: { id: data.id } };
++  });
++}
++
++const payoutSchema = z.object({
++  client_id: recordId(),
++  partner_id: recordId(),
++  line_ids: z.array(recordId()).min(1, "Choose the lines to pay").max(500),
++  total_cents: z.int().min(1).max(MAX_VALUE_CENTS),
++  paid_on: z.string().trim().refine(isDay, "Enter the day it was paid").refine((t) => t < "2200-01-01", BEFORE_2200),
++  method: z.enum(PAYOUT_METHODS.map(([k]) => k) as [string, ...string[]], { error: "Choose how it was paid" }),
++  reference: z
++    .string()
++    .trim()
++    .max(100, "Use at most 100 characters")
++    .refine((t) => !/[\u0000-\u001f\u007f]/.test(t), "Use letters, numbers and punctuation only")
++    .transform((t) => t || null),
++});
++
++/** Records a payout made outside the app: the partner's approved lines, at the total the person saw. */
++export async function recordPayout(input: z.input<typeof payoutSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(payoutSchema, input);
++    const { data: id, error } = await supabase.rpc("payout_record", {
++      p_client_id: data.client_id,
++      p_partner_id: data.partner_id,
++      p_line_ids: data.line_ids,
++      p_total_cents: data.total_cents,
++      p_paid_on: data.paid_on,
++      p_method: data.method,
++      p_reference: data.reference as string, // null: none (the generated types call it a string)
++    });
++    if (error) throw failure(error, "record the payout");
++    return { ok: true, data: { id: id as number } };
++  });
++}
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index a629e8a7..cd19ac4d 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -121,6 +121,8 @@ export const CODE_MESSAGES: Record<string, string> = {
+   PD007: "This person already has 3 sign-in links that still work. Wait 15 minutes, then send another.",
+   PD008: "The program's deal pipeline is missing. Apply the funding pack to this client first.",
+   PD009: "This partner earns no commission, so no W-9 is asked for. Switch Earns commission to Yes first.",
++  PD010: "This partner earns no commission. Switch Earns commission to Yes first.",
++  PD011: "A payout needs the partner agreement with commission and a W-9, both signed by the person who signs in now, and their taxpayer ID.",
+   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
+   // payments (engine Task 24): Stripe is never a funding or credit-repair client's default (EF4, EN3); no credit-repair invoice while
+   // credit repair is on hold (EN7)
+diff --git a/src/lib/audit/labels.ts b/src/lib/audit/labels.ts
+index 237b153f..35abce3f 100644
+--- a/src/lib/audit/labels.ts
++++ b/src/lib/audit/labels.ts
+@@ -71,6 +71,16 @@ export const AUDIT_LABELS: Record<string, string> = {
+   "money.client_fee_defaults.insert": "Set the default client fee",
+   "money.client_fee_defaults.update": "Changed the default client fee",
+   "money.client_fee_defaults.delete": "Removed the default client fee",
++  // partner commissions and payouts (Task 94d)
++  "money.commission_rules.insert": "Set a partner commission rate",
++  "money.commission_rules.update": "Changed a partner commission rate",
++  "money.commission_rules.delete": "Removed a partner commission rate",
++  "money.commission_lines.insert": "Partner earned a commission",
++  "money.commission_lines.update": "Changed a partner commission line",
++  "money.commission_lines.delete": "Removed a partner commission line",
++  "money.payouts.insert": "Recorded a partner payout",
++  "money.payouts.update": "Changed a partner payout",
++  "money.payouts.delete": "Removed a partner payout",
+   // Documents & Contracts (engine Tasks 84a and 84b): ids only
+   "signing.sent": "Sent a document for signature",
+   "signing.signed": "Document signed",
+diff --git a/src/lib/automation/catalog.ts b/src/lib/automation/catalog.ts
+index 958dd8e1..ce6afb5d 100644
+--- a/src/lib/automation/catalog.ts
++++ b/src/lib/automation/catalog.ts
+@@ -617,6 +617,19 @@ const coreTriggers: TriggerSpec[] = [
+     fields: [],
+     describe: () => "A partner sends a referral",
+   }),
++  // Task 94d: a partner's commission line is made, pending approval, when a fee from their referral is paid (the fee trigger, once per
++  // referral). The subject is the deal. {{event.partner}}, {{event.partner_code}}; never the amount (EN10: run history is read without the
++  // money grant).
++  defineTrigger({
++    kind: "partner.commission_earned",
++    connector: "core",
++    label: "Partner commission earned",
++    subjects: ["opportunity"],
++    params: z.strictObject({}),
++    vars: ["partner", "partner_code"],
++    fields: [],
++    describe: () => "A partner earns a commission",
++  }),
+   defineTrigger({
+     kind: "schedule",
+     connector: "core",
+diff --git a/src/lib/automation/trigger-picker.ts b/src/lib/automation/trigger-picker.ts
+index 6cea80e6..cd034200 100644
+--- a/src/lib/automation/trigger-picker.ts
++++ b/src/lib/automation/trigger-picker.ts
+@@ -33,6 +33,7 @@ const PICKS: Record<string, Pick> = {
+   "payment.received": { group: "Money", title: "A payment comes in", does: "From any payment provider this business connected", also: "paid card", top: true },
+   "payment.failed": { group: "Money", title: "A payment fails", does: "A card is declined or a payment does not go through", also: "declined" },
+   "payment.refunded": { group: "Money", title: "A payment is refunded", does: "Money goes back to the customer", also: "refund" },
++  "partner.commission_earned": { group: "Money", title: "A partner earns a commission", does: "A fee from a partner's referral is paid, so their commission waits for approval", also: "affiliate partner referral payout" },
+   "invoice.sent": { group: "Money", title: "An invoice is sent", does: "An invoice goes out to a contact", also: "bill" },
+   "invoice.viewed": { group: "Money", title: "An invoice is opened", does: "The customer opens an invoice for the first time", also: "bill viewed" },
+   "invoice.paid": { group: "Money", title: "An invoice is paid", does: "An invoice is paid in full", also: "bill" },
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 8fa8b551..1efb9d16 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -537,6 +537,82 @@ isOneToOne: false
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
++    }
++                  ]
++                },"commission_lines": {
++                  Row: {
++                    "amount_cents": number,"approved_at": string | null,"approved_by": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"opportunity_id": number | null,"partner_id": number,"payout_id": number | null,"referral_id": number,"rule_id": number | null,"status": string,"updated_at": string
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "amount_cents": number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"opportunity_id"?: number | null,"partner_id": number,"payout_id"?: number | null,"referral_id": number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
++                  }
++                  Update: {
++                    "amount_cents"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"opportunity_id"?: number | null,"partner_id"?: number,"payout_id"?: number | null,"referral_id"?: number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "commission_lines_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "commission_lines_client_id_opportunity_id_fkey"
++      columns: ["client_id","opportunity_id"]
++isOneToOne: false
++      referencedRelation: "opportunities"
++      referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "commission_lines_client_id_partner_id_fkey"
++      columns: ["client_id","partner_id"]
++isOneToOne: false
++      referencedRelation: "partners"
++      referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "commission_lines_client_id_payout_id_fkey"
++      columns: ["client_id","payout_id"]
++isOneToOne: false
++      referencedRelation: "payouts"
++      referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "commission_lines_client_id_referral_id_fkey"
++      columns: ["client_id","referral_id"]
++isOneToOne: false
++      referencedRelation: "referrals"
++      referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "commission_lines_client_id_rule_id_fkey"
++      columns: ["client_id","rule_id"]
++isOneToOne: false
++      referencedRelation: "commission_rules"
++      referencedColumns: ["client_id","id"]
++    }
++                  ]
++                },"commission_rules": {
++                  Row: {
++                    "client_id": number,"created_at": string,"flat_cents": number | null,"id": number,"kind": string,"partner_id": number | null,"rate_bp": number | null,"updated_at": string
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "client_id": number,"created_at"?: string,"flat_cents"?: number | null,"id"?: never,"kind": string,"partner_id"?: number | null,"rate_bp"?: number | null,"updated_at"?: string
++                  }
++                  Update: {
++                    "client_id"?: number,"created_at"?: string,"flat_cents"?: number | null,"id"?: never,"kind"?: string,"partner_id"?: number | null,"rate_bp"?: number | null,"updated_at"?: string
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "commission_rules_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "commission_rules_client_id_partner_id_fkey"
++      columns: ["client_id","partner_id"]
++isOneToOne: true
++      referencedRelation: "partners"
++      referencedColumns: ["client_id","id"]
+     }
+                   ]
+                 },"commissions": {
+@@ -1563,6 +1639,32 @@ isOneToOne: false
+ isOneToOne: false
+       referencedRelation: "opportunities"
+       referencedColumns: ["client_id","id"]
++    }
++                  ]
++                },"payouts": {
++                  Row: {
++                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"method": string,"paid_on": string,"partner_id": number,"reference": string | null,"total_cents": number,"updated_at": string
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method": string,"paid_on": string,"partner_id": number,"reference"?: string | null,"total_cents": number,"updated_at"?: string
++                  }
++                  Update: {
++                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method"?: string,"paid_on"?: string,"partner_id"?: number,"reference"?: string | null,"total_cents"?: number,"updated_at"?: string
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "payouts_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "payouts_client_id_partner_id_fkey"
++      columns: ["client_id","partner_id"]
++isOneToOne: false
++      referencedRelation: "partners"
++      referencedColumns: ["client_id","id"]
+     }
+                   ]
+                 },"phone_numbers": {
+@@ -2638,12 +2740,24 @@ isOneToOne: false
+ "commission_clawback":
+ { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
+                            },
++"commission_line_approve":
++{ Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
++                           },
++"commission_line_void":
++{ Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
++                           },
+ "commission_record":
+ { Args: { "p_commission_id": number,"p_received_cents": number,"p_received_on": string }; Returns: undefined
+                            },
+ "commission_returned":
+ { Args: { "p_cents": number,"p_commission_id": number,"p_on": string }; Returns: undefined
+                            },
++"commission_rule_clear":
++{ Args: { "p_client_id": number,"p_partner_id": number }; Returns: undefined
++                           },
++"commission_rule_save":
++{ Args: { "p_client_id": number,"p_flat_cents": number,"p_kind": string,"p_partner_id": number,"p_rate_bp": number }; Returns: undefined
++                           },
+ "connection_disconnect":
+ { Args: { "p_client_id": number,"p_provider": string }; Returns: boolean
+                            },
+@@ -3059,12 +3173,20 @@ isOneToOne: false
+ "partner_document_send":
+ { Args: { "p_client_id": number,"p_expires_at": string,"p_kind": string,"p_partner_id": number }; Returns: number
+                            },
++"partner_documents_on_file":
++{ Args: { "p_client_id": number }; Returns: {
++              "agreement": boolean,"partner_id": number,"tin": boolean,"w9": boolean
++            }[]
++                           },
+ "partner_documents_read":
+ { Args: { "p_code": string,"p_session_hash": string }; Returns: Json
+                            },
+ "partner_documents_save":
+ { Args: { "p_agreement_template_id": number,"p_client_id": number,"p_unpaid_agreement_template_id"?: number,"p_w9_template_id": number }; Returns: undefined
+                            },
++"partner_earnings_read":
++{ Args: { "p_code": string,"p_month": string,"p_session_hash": string }; Returns: Json
++                           },
+ "partner_link_issue":
+ { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
+                            },
+@@ -3136,6 +3258,9 @@ isOneToOne: false
+ "payment_void_manual":
+ { Args: { "p_payment_id": number }; Returns: undefined
+                            },
++"payout_record":
++{ Args: { "p_client_id": number,"p_line_ids": (number)[],"p_method": string,"p_paid_on": string,"p_partner_id": number,"p_reference": string,"p_total_cents": number }; Returns: number
++                           },
+ "program_mark_submitted":
+ { Args: { "p_program_id": number }; Returns: number
+                            },
+diff --git a/src/lib/partners/commissions.ts b/src/lib/partners/commissions.ts
+new file mode 100644
+index 00000000..1d5da6ef
+--- /dev/null
++++ b/src/lib/partners/commissions.ts
+@@ -0,0 +1,71 @@
++import { formatMoney } from "@/lib/money";
++import { csvCell } from "@/lib/payments/invoice-list";
++
++// Partner commissions and payouts (Task 94d; spec §11): the words staff and partners read, and the two spreadsheets. Partners read amounts
++// and words only (EN182): never a rate, a fee, a base, a deal value or a payout's reference. Client-safe (no server imports).
++
++export type LineKind = "earned" | "reversal";
++export type LineStatus = "pending" | "approved" | "paid" | "void";
++export type OnFile = { agreement: boolean; w9: boolean; tin: boolean };
++
++export const PAYOUT_METHODS = [
++  ["check", "Check"],
++  ["ach", "Bank transfer (ACH)"],
++  ["wire", "Wire"],
++  ["other", "Other"],
++] as const;
++export const methodWord = (method: string) => PAYOUT_METHODS.find(([k]) => k === method)?.[1] ?? method;
++
++const PARTNER_WORDS: Record<LineStatus, string> = { pending: "In review", approved: "Approved", paid: "Paid", void: "Cancelled" };
++const STAFF_WORDS: Record<LineStatus, string> = { pending: "To approve", approved: "Approved", paid: "Paid", void: "Cancelled" };
++
++/** One line's word. A reversal (a paid fee was voided later) reads Reversed for the partner until it is cancelled. */
++export function lineWord(line: { kind: string; status: string }, who: "partner" | "staff"): string {
++  const status = line.status as LineStatus;
++  if (line.kind === "reversal" && status !== "void") {
++    if (who === "partner") return "Reversed";
++    return status === "pending" ? "Reversal to approve" : `Reversal ${STAFF_WORDS[status].toLowerCase()}`;
++  }
++  return (who === "partner" ? PARTNER_WORDS : STAFF_WORDS)[status] ?? line.status;
++}
++
++/** A rate in words, for staff (partners never see it). */
++export function rateWords(rule: { kind: string; rate_bp: number | null; flat_cents: number | null } | null): string {
++  if (!rule) return "No rate set";
++  return rule.kind === "percent" ? `${(rule.rate_bp ?? 0) / 100}% of the fee` : `${formatMoney(rule.flat_cents ?? 0)} for each paid fee`;
++}
++
++/** What a payout still needs (staff words), from partner_documents_on_file. A partner who earns no commission is never paid. */
++export function onFileWords(f: OnFile | undefined, earns: boolean): { ready: boolean; words: string } {
++  const on = f ?? { agreement: false, w9: false, tin: false };
++  if (!earns) return { ready: false, words: on.agreement ? "Agreement signed" : "Agreement not signed" };
++  const missing = [!on.agreement && "the agreement", !on.w9 && "the W-9", !on.tin && "the taxpayer ID"].filter((m): m is string => !!m);
++  if (missing.length === 0) return { ready: true, words: "Ready for payouts" };
++  const list = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`;
++  return { ready: false, words: `Needs ${list}` };
++}
++
++// Dollars with cents, a minus sign for a reversal; written raw, since a signed number is not a formula.
++const amount = (cents: number) => ({ raw: (cents < 0 ? "-" : "") + (Math.abs(cents) / 100).toFixed(2) });
++const csv = (rows: (string | number | null | { raw: string })[][]) =>
++  rows.map((row) => row.map((v) => (v !== null && typeof v === "object" ? v.raw : csvCell(v))).join(",")).join("\r\n") + "\r\n";
++
++export type EarningsLine = { date: string; business: string; kind: string; amount_cents: number; status: string; paid_on: string | null };
++
++/** The partner's statement: one row per line and a total of the lines not cancelled. */
++export function earningsCsv(lines: EarningsLine[]): string {
++  const total = lines.filter((l) => l.status !== "void").reduce((sum, l) => sum + l.amount_cents, 0);
++  return csv([
++    ["Date", "Business", "Amount", "Status", "Paid on"],
++    ...lines.map((l) => [l.date, l.business, amount(l.amount_cents), lineWord(l, "partner"), l.paid_on ?? ""]),
++    ["Total", "", amount(total), "", ""],
++  ]);
++}
++
++/** The year-end report: the total paid to each partner in the year, by name, and whether a taxpayer ID is on file (never its digits). */
++export function yearEndCsv(year: number, partners: { name: string; code: string; paid_cents: number; payouts: number; tin: boolean }[]): string {
++  return csv([
++    ["Partner", "Partner code", `Paid in ${year}`, "Payouts", "Taxpayer ID on file"],
++    ...[...partners].sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.name, p.code, amount(p.paid_cents), p.payouts, p.tin ? "Yes" : "No"]),
++  ]);
++}
+diff --git a/src/lib/partners/earnings.ts b/src/lib/partners/earnings.ts
+new file mode 100644
+index 00000000..fb34d6e2
+--- /dev/null
++++ b/src/lib/partners/earnings.ts
+@@ -0,0 +1,27 @@
++import "server-only";
++import { isLinkToken, tokenHash } from "@/lib/proposals/token";
++import { createAdminSupabase } from "@/lib/supabase/admin";
++import { isProgramCode } from "./auth";
++import type { EarningsLine } from "./commissions";
++
++// The partner's earnings (Task 94d; spec §11.3), read through partner_earnings_read: the session's own partner only, amounts and words only
++// (never a rate, a fee, a base, a deal value or a payout's reference). `ready`: its payouts can be recorded (the documents are on file).
++
++export type PartnerEarnings = {
++  earns: boolean;
++  ready: boolean;
++  owed_cents: number;
++  paid_year_cents: number;
++  lines: EarningsLine[];
++  payouts: { paid_on: string; total_cents: number; method: string }[];
++};
++
++/** A month as YYYY-MM, else null (all months). */
++export const statementMonth = (raw: unknown): string | null => (typeof raw === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw) ? raw : null);
++
++export async function partnerEarnings(code: string, sessionToken: string, month: string | null): Promise<PartnerEarnings | null> {
++  if (!isProgramCode(code) || !isLinkToken(sessionToken)) return null;
++  const { data, error } = await createAdminSupabase().rpc("partner_earnings_read", { p_code: code, p_session_hash: tokenHash(sessionToken), p_month: month as string });
++  if (error) throw Object.assign(new Error("Could not read the partner's earnings"), { code: error.code });
++  return data as PartnerEarnings | null;
++}
+diff --git a/src/lib/partners/portal.ts b/src/lib/partners/portal.ts
+index 4499a38e..32d6e9f6 100644
+--- a/src/lib/partners/portal.ts
++++ b/src/lib/partners/portal.ts
+@@ -25,7 +25,8 @@ export const programByCode = cache(async (code: string): Promise<{ name: string;
+   return data ? { name: data.name, timezone: data.clients.timezone } : null; // the client's time zone: dates on the partner's pages
+ });
+ 
+-export type PartnerSession = { person: string; email: string; partner: string; partnerCode: string; program: string; csrf: string };
++// earns: whether the partner earns commission (Task 94d: the portal's Earnings link)
++export type PartnerSession = { person: string; email: string; partner: string; partnerCode: string; program: string; earns: boolean; csrf: string };
+ 
+ /** Who is signed in on this program (the cookie's session), or null. */
+ export const readSession = cache(async (code: string): Promise<PartnerSession | null> => {
+@@ -33,8 +34,10 @@ export const readSession = cache(async (code: string): Promise<PartnerSession |
+   if (!isProgramCode(code) || !isLinkToken(token)) return null;
+   const { data, error } = await createAdminSupabase().rpc("partner_session_read", { p_code: code, p_session_hash: tokenHash(token) });
+   if (error) throw Object.assign(new Error("Could not read the partner session"), { code: error.code });
+-  const row = data as { person: string; email: string; partner: string; partner_code: string; program: string } | null;
+-  return row ? { person: row.person, email: row.email, partner: row.partner, partnerCode: row.partner_code, program: row.program, csrf: csrfFor(token) } : null;
++  const row = data as { person: string; email: string; partner: string; partner_code: string; program: string; earns: boolean } | null;
++  return row
++    ? { person: row.person, email: row.email, partner: row.partner, partnerCode: row.partner_code, program: row.program, earns: row.earns === true, csrf: csrfFor(token) }
++    : null;
+ });
+ 
+ /** The session cookie's token as sent (checked by the definer that reads with it), or "". */
+diff --git a/src/lib/payments/invoice-list.ts b/src/lib/payments/invoice-list.ts
+index 06a40aef..1f0ef1d4 100644
+--- a/src/lib/payments/invoice-list.ts
++++ b/src/lib/payments/invoice-list.ts
+@@ -57,9 +57,9 @@ export function paymentStateWords(p: { status: string; failure_code: string | nu
+ 
+ // One CSV cell: quoted when it holds a comma, quote or line break; a cell a spreadsheet would read as a formula (=, +, -, @, tab, return)
+ // starts with ' so it stays text.
+-const cell = (value: string | number | null): string => {
++export const csvCell = (value: string | number | null): string => {
+   let text = value === null ? "" : String(value);
+   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+ };
+-export const csvText = (rows: (string | number | null)[][]): string => rows.map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
++export const csvText = (rows: (string | number | null)[][]): string => rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+diff --git a/supabase/migrations/20261014233331_partner_commissions.sql b/supabase/migrations/20261014233331_partner_commissions.sql
+new file mode 100644
+index 00000000..e5d4131b
+--- /dev/null
++++ b/supabase/migrations/20261014233331_partner_commissions.sql
+@@ -0,0 +1,421 @@
++-- Task 94d (Rulings EN181, EN182, EN212b; spec: ledger design/partner-portal-spec.md §11): partner commissions and payouts.
++--  * commission_rules (the program rate, partner_id null, and a partner's own), commission_lines (what a partner earned) and payouts
++--    (recorded; the client pays outside the app, nothing here moves money). Integer cents and basis points. Money holders read them
++--    (money_client_ids); only the definers below and the fee trigger write them; no member deletes a row. Every insert, update and delete
++--    is audited by private.audit_money (rate, amount, status, payout).
++--  * A line is made when a fee is paid (EN182), never when the deal is funded: private.commission_from_fee, after a deal_fees row is inserted
++--    paid or moves to paid (by a money holder, or by payment_effects when its invoice is paid). The deal's referral (created, or a claim given
++--    credit) whose partner earns commission (EN212b) gets one pending earned line: the partner's own rate, else the program rate; a percent
++--    of the fee paid (paid_cents, else the fee's amount), half up to the cent, or a flat amount. A second event makes nothing (one earned
++--    line per referral). A fee voided later cancels a line not yet paid, or adds a pending reversal of minus a paid one.
++--  * The trigger only reads deal_fees; nothing here writes deal_fees, commissions or lender_commission_rules (funding-go-direct, EN182).
++--  * Each new earned line emits partner.commission_earned (subject the deal; vars partner and partner_code). No amount: run history is read
++--    by staff without the money grant (EN10).
++--  * Payouts are held until the partner earns commission and its agreement from the program's commission template, its W-9 and its taxpayer
++--    ID are on file for the person who signs in now (94c carries; private.partner_on_file). A revised commission template needs a new
++--    signature; the W-9 counts whatever its template.
++--  * The money definers check the money rule before reading anything, so another agency's id, an id that does not exist and a member
++--    without the grant all get 42501 "client not found" (no oracle).
++--  * partner_session_read (its only body, 20261014205810_partner_portal.sql) gains earns; partner_earnings_read gives the partner amounts and
++--    words only: never a rate, a fee, a base, a deal value or a payout's reference.
++-- Codes: PD010 a rate for a partner who earns no commission; PD011 a payout before the documents are on file; P0002 not found.
++
++-- ---------------------------------------------------------------- tables
++
++create table public.commission_rules (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  partner_id bigint, -- null: the program rate
++  kind text not null check (kind in ('percent', 'flat')),
++  rate_bp int check (rate_bp between 1 and 10000),
++  flat_cents bigint check (flat_cents between 1 and 100000000000),
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  constraint commission_rules_client_id_id_key unique (client_id, id),
++  constraint commission_rules_partner_key unique nulls not distinct (client_id, partner_id),
++  constraint commission_rules_amount_check check ((kind = 'percent') = (rate_bp is not null) and (kind = 'flat') = (flat_cents is not null)),
++  foreign key (client_id, partner_id) references public.partners (client_id, id) on delete cascade
++);
++
++create table public.payouts (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  partner_id bigint not null,
++  total_cents bigint not null check (total_cents between 1 and 100000000000),
++  paid_on date not null,
++  method text not null check (method in ('check', 'ach', 'wire', 'other')),
++  reference text check (char_length(btrim(reference)) between 1 and 100 and reference !~ '[[:cntrl:]]'),
++  created_by uuid default auth.uid(), -- no foreign key: the record outlives the account
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  constraint payouts_client_id_id_key unique (client_id, id),
++  foreign key (client_id, partner_id) references public.partners (client_id, id) on delete cascade
++);
++create index payouts_partner_idx on public.payouts (client_id, partner_id, paid_on desc);
++
++create table public.commission_lines (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  partner_id bigint not null,
++  referral_id bigint not null,
++  opportunity_id bigint,
++  rule_id bigint,
++  kind text not null check (kind in ('earned', 'reversal')),
++  amount_cents bigint not null,
++  status text not null default 'pending' check (status in ('pending', 'approved', 'paid', 'void')),
++  approved_by uuid, -- no foreign key, as created_by
++  approved_at timestamptz,
++  payout_id bigint,
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  constraint commission_lines_client_id_id_key unique (client_id, id),
++  constraint commission_lines_amount_check check (case kind when 'earned' then amount_cents between 1 and 100000000000
++                                                            else amount_cents between -100000000000 and -1 end),
++  constraint commission_lines_paid_check check ((status = 'paid') = (payout_id is not null)),
++  foreign key (client_id, partner_id) references public.partners (client_id, id) on delete cascade,
++  foreign key (client_id, referral_id) references public.referrals (client_id, id) on delete cascade,
++  foreign key (client_id, opportunity_id) references public.opportunities (client_id, id) on delete set null (opportunity_id),
++  foreign key (client_id, rule_id) references public.commission_rules (client_id, id) on delete set null (rule_id),
++  foreign key (client_id, payout_id) references public.payouts (client_id, id)
++);
++-- one earned line and at most one reversal per referral: a repeated event makes nothing
++create unique index commission_lines_earned_key on public.commission_lines (client_id, referral_id) where kind = 'earned';
++create unique index commission_lines_reversal_key on public.commission_lines (client_id, referral_id) where kind = 'reversal';
++create index commission_lines_partner_idx on public.commission_lines (client_id, partner_id, created_at desc);
++create index commission_lines_opportunity_idx on public.commission_lines (client_id, opportunity_id);
++create index commission_lines_rule_idx on public.commission_lines (client_id, rule_id);
++create index commission_lines_payout_idx on public.commission_lines (client_id, payout_id);
++create index commission_lines_open_idx on public.commission_lines (client_id, status) where status in ('pending', 'approved');
++
++create trigger set_updated_at before update on public.commission_rules for each row execute function private.set_updated_at();
++create trigger set_updated_at before update on public.payouts for each row execute function private.set_updated_at();
++create trigger set_updated_at before update on public.commission_lines for each row execute function private.set_updated_at();
++-- CR020: the payout's free text
++create trigger reject_sensitive before insert or update of reference on public.payouts
++  for each row execute function private.reject_sensitive('reference');
++
++create trigger audit_money after insert or update or delete on public.commission_rules
++  for each row execute function private.audit_money('partner_id', 'kind', 'rate_bp', 'flat_cents');
++create trigger audit_money after insert or update or delete on public.commission_lines
++  for each row execute function private.audit_money('partner_id', 'kind', 'amount_cents', 'status', 'payout_id');
++create trigger audit_money after insert or update or delete on public.payouts
++  for each row execute function private.audit_money('partner_id', 'total_cents', 'paid_on', 'method', '~reference');
++
++alter table public.commission_rules enable row level security;
++alter table public.commission_lines enable row level security;
++alter table public.payouts enable row level security;
++revoke all on public.commission_rules, public.commission_lines, public.payouts from anon, authenticated, service_role;
++grant select on public.commission_rules, public.commission_lines, public.payouts to authenticated;
++grant select, insert, update, delete on public.commission_rules, public.commission_lines, public.payouts to service_role;
++create policy commission_rules_select on public.commission_rules for select to authenticated
++  using (client_id = any (array(select private.money_client_ids())));
++create policy commission_lines_select on public.commission_lines for select to authenticated
++  using (client_id = any (array(select private.money_client_ids())));
++create policy payouts_select on public.payouts for select to authenticated
++  using (client_id = any (array(select private.money_client_ids())));
++
++-- ---------------------------------------------------------------- what is on file
++
++-- For a partner, as the person who signs in now: agreement (the one the partner needs now, from the program's current template: with
++-- commission when it earns commission, else without; signed by that person's email), w9 (signed by that email; only when it earns
++-- commission), tin (a taxpayer ID stored on the contact of that email). A payout needs all three (and earns_commission).
++create function private.partner_on_file(p_client_id bigint, p_partner_id bigint, out agreement boolean, out w9 boolean, out tin boolean)
++language sql stable set search_path = ''
++as $$
++  select
++    exists (select 1 from public.signing_requests q join public.signing_signers s on s.request_id = q.id and s.position = 1
++            where q.client_id = x.client_id and q.id = x.agreement_request_id and q.status = 'signed' and lower(s.email) = u.email
++              and q.template_id = case when x.earns_commission then p.agreement_template_id else p.unpaid_agreement_template_id end),
++    x.earns_commission
++      and exists (select 1 from public.signing_requests q join public.signing_signers s on s.request_id = q.id and s.position = 1
++                  where q.client_id = x.client_id and q.id = x.w9_request_id and q.status = 'signed' and lower(s.email) = u.email),
++    x.earns_commission
++      and exists (select 1 from public.vault_values v join public.contacts k on k.client_id = v.client_id and k.id = v.contact_id
++                  where v.client_id = x.client_id and v.contact_id = x.contact_id and v.kind in ('ssn', 'ein') and v.disposed_at is null
++                    and k.email_key = u.email and exists (select 1 from private.vault_secrets z where z.value_id = v.id))
++  from public.partners x
++  join public.partner_programs p on p.client_id = x.client_id
++  left join lateral (select y.email from public.partner_users y where y.client_id = x.client_id and y.partner_id = x.id order by y.id limit 1) u on true
++  where x.client_id = p_client_id and x.id = p_partner_id;
++$$;
++revoke execute on function private.partner_on_file(bigint, bigint) from public, anon, authenticated, service_role;
++
++-- What is on file for each partner of a client (no money in it): anyone who reaches the client.
++create function public.partner_documents_on_file(p_client_id bigint) returns table (partner_id bigint, agreement boolean, w9 boolean, tin boolean)
++language plpgsql stable security definer set search_path = ''
++as $$
++#variable_conflict use_column
++begin
++  perform private.require_client_access(p_client_id);
++  return query
++    select x.id, f.agreement, f.w9, f.tin
++    from public.partners x cross join lateral private.partner_on_file(x.client_id, x.id) f
++    where x.client_id = p_client_id;
++end;
++$$;
++
++-- ---------------------------------------------------------------- lines from fees
++
++create function private.commission_from_fee() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_ref record;
++  v_rule public.commission_rules;
++  v_amount bigint;
++  v_line bigint;
++  v_earned public.commission_lines;
++begin
++  if new.status = 'paid' and (tg_op = 'INSERT' or old.status <> 'paid') then
++    select r.id, r.partner_id, x.name, x.code into v_ref
++    from public.referrals r join public.partners x on x.client_id = r.client_id and x.id = r.partner_id
++    where r.client_id = new.client_id and r.opportunity_id = new.opportunity_id and r.outcome in ('created', 'claim_approved') and x.earns_commission;
++    if not found then
++      return null;
++    end if;
++    select c.* into v_rule from public.commission_rules c
++    where c.client_id = new.client_id and (c.partner_id = v_ref.partner_id or c.partner_id is null)
++    order by c.partner_id nulls last limit 1;
++    if not found then
++      return null;
++    end if;
++    v_amount := case v_rule.kind when 'percent' then (coalesce(new.paid_cents, new.amount_cents) * v_rule.rate_bp + 5000) / 10000
++                                 else v_rule.flat_cents end;
++    if v_amount < 1 then
++      return null;
++    end if;
++    insert into public.commission_lines (client_id, partner_id, referral_id, opportunity_id, rule_id, kind, amount_cents)
++    values (new.client_id, v_ref.partner_id, v_ref.id, new.opportunity_id, v_rule.id, 'earned', v_amount)
++    on conflict (client_id, referral_id) where kind = 'earned' do nothing
++    returning id into v_line;
++    if v_line is not null then
++      perform private.engine_emit(new.client_id, 'partner.commission_earned', 'opportunity', new.opportunity_id,
++                                  (select o.contact_id from public.opportunities o where o.id = new.opportunity_id),
++                                  jsonb_build_object('match', '{}'::jsonb, 'vars', jsonb_build_object('partner', v_ref.name, 'partner_code', v_ref.code)));
++    end if;
++  elsif new.status = 'void' and tg_op = 'UPDATE' and old.status <> 'void' then
++    select l.* into v_earned from public.commission_lines l
++    where l.client_id = new.client_id and l.opportunity_id = new.opportunity_id and l.kind = 'earned'
++    order by l.id desc limit 1 for update;
++    if v_earned.status in ('pending', 'approved') then
++      update public.commission_lines l set status = 'void' where l.id = v_earned.id;
++    elsif v_earned.status = 'paid' then
++      insert into public.commission_lines (client_id, partner_id, referral_id, opportunity_id, rule_id, kind, amount_cents)
++      values (v_earned.client_id, v_earned.partner_id, v_earned.referral_id, v_earned.opportunity_id, v_earned.rule_id, 'reversal', -v_earned.amount_cents)
++      on conflict (client_id, referral_id) where kind = 'reversal' do nothing;
++    end if;
++  end if;
++  return null;
++end;
++$$;
++revoke execute on function private.commission_from_fee() from public, anon, authenticated, service_role;
++
++create trigger commission_from_fee after insert or update of status on public.deal_fees
++  for each row execute function private.commission_from_fee();
++
++-- ---------------------------------------------------------------- staff: rates
++
++-- The program rate (p_partner_id null) or a partner's own: a percent of the fee in basis points, or a flat amount in cents.
++create function public.commission_rule_save(p_client_id bigint, p_partner_id bigint, p_kind text, p_rate_bp int, p_flat_cents bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_earns boolean;
++begin
++  perform private.require_money(p_client_id);
++  if not coalesce((p_kind = 'percent' and p_rate_bp between 1 and 10000 and p_flat_cents is null)
++                   or (p_kind = 'flat' and p_flat_cents between 1 and 100000000000 and p_rate_bp is null), false) then
++    raise exception 'Enter a percent from 0.01 to 100, or an amount above zero.' using errcode = '22023';
++  end if;
++  if p_partner_id is not null then
++    select x.earns_commission into v_earns from public.partners x where x.client_id = p_client_id and x.id = p_partner_id for update;
++    if not found then
++      raise exception 'partner not found' using errcode = 'P0002';
++    end if;
++    if not v_earns then
++      raise exception 'This partner earns no commission. Switch Earns commission to Yes first.' using errcode = 'PD010';
++    end if;
++  end if;
++  insert into public.commission_rules as c (client_id, partner_id, kind, rate_bp, flat_cents)
++  values (p_client_id, p_partner_id, p_kind, p_rate_bp, p_flat_cents)
++  on conflict (client_id, partner_id) do update set kind = excluded.kind, rate_bp = excluded.rate_bp, flat_cents = excluded.flat_cents
++  where (c.kind, c.rate_bp, c.flat_cents) is distinct from (excluded.kind, excluded.rate_bp, excluded.flat_cents);
++end;
++$$;
++
++-- Removes a partner's own rate (it goes back to the program rate), or the program rate (p_partner_id null).
++create function public.commission_rule_clear(p_client_id bigint, p_partner_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  perform private.require_money(p_client_id);
++  delete from public.commission_rules c where c.client_id = p_client_id and c.partner_id is not distinct from p_partner_id;
++end;
++$$;
++
++-- ---------------------------------------------------------------- staff: lines
++
++create function public.commission_line_approve(p_client_id bigint, p_line_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_status text;
++begin
++  perform private.require_money(p_client_id);
++  select l.status into v_status from public.commission_lines l where l.client_id = p_client_id and l.id = p_line_id for update;
++  if not found then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  if v_status <> 'pending' then
++    raise exception 'Only a line waiting for approval can be approved.' using errcode = '22023';
++  end if;
++  update public.commission_lines l set status = 'approved', approved_by = (select auth.uid()), approved_at = now() where l.id = p_line_id;
++end;
++$$;
++
++-- Cancels a line not yet paid (a paid one is undone by voiding its fee, which adds a reversal).
++create function public.commission_line_void(p_client_id bigint, p_line_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_status text;
++begin
++  perform private.require_money(p_client_id);
++  select l.status into v_status from public.commission_lines l where l.client_id = p_client_id and l.id = p_line_id for update;
++  if not found then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  if v_status not in ('pending', 'approved') then
++    raise exception 'A paid or cancelled line cannot be cancelled.' using errcode = '22023';
++  end if;
++  update public.commission_lines l set status = 'void' where l.id = p_line_id;
++end;
++$$;
++
++-- ---------------------------------------------------------------- staff: payouts
++
++-- Records a payout made outside the app: the partner's approved lines that are in no payout yet, whose sum is the total the person saw
++-- (anything else changed since: refused), above zero; held until the documents are on file (PD011). Locks the partner, then the lines.
++create function public.payout_record(p_client_id bigint, p_partner_id bigint, p_line_ids bigint[], p_total_cents bigint, p_paid_on date, p_method text,
++  p_reference text) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_earns boolean;
++  v_ids bigint[] := array(select distinct unnest(p_line_ids));
++  v_count int;
++  v_ok int;
++  v_sum bigint;
++  v_payout bigint;
++  v_zone text;
++begin
++  perform private.require_money(p_client_id);
++  select x.earns_commission into v_earns from public.partners x where x.client_id = p_client_id and x.id = p_partner_id for update;
++  if not found then
++    raise exception 'partner not found' using errcode = 'P0002';
++  end if;
++  if not v_earns or not (select f.agreement and f.w9 and f.tin from private.partner_on_file(p_client_id, p_partner_id) f) then
++    raise exception 'A payout needs the partner agreement with commission and a W-9, both signed by the person who signs in now, and their taxpayer ID.'
++      using errcode = 'PD011';
++  end if;
++  select coalesce(c.timezone, 'America/New_York') into v_zone from public.clients c where c.id = p_client_id;
++  if coalesce(cardinality(v_ids), 0) not between 1 and 500 or p_method is null or p_method not in ('check', 'ach', 'wire', 'other')
++     or p_paid_on is null or p_paid_on < date '2000-01-01' or p_paid_on > (now() at time zone v_zone)::date + 1 then
++    raise exception 'Choose the lines, the day it was paid (not in the future) and how.' using errcode = '22023';
++  end if;
++  select count(*), count(*) filter (where l.partner_id = p_partner_id and l.status = 'approved' and l.payout_id is null), sum(l.amount_cents)
++  into v_count, v_ok, v_sum
++  from (select l.* from public.commission_lines l where l.client_id = p_client_id and l.id = any (v_ids) order by l.id for update) l;
++  if v_count <> cardinality(v_ids) or v_ok <> v_count then
++    raise exception 'Only this partner''s approved lines that are not paid yet can go in a payout.' using errcode = '22023';
++  end if;
++  if v_sum is distinct from p_total_cents then
++    raise exception 'The lines changed. Reload and try again.' using errcode = '22023';
++  end if;
++  if v_sum < 1 then
++    raise exception 'A payout must be above zero.' using errcode = '22023';
++  end if;
++  insert into public.payouts (client_id, partner_id, total_cents, paid_on, method, reference)
++  values (p_client_id, p_partner_id, v_sum, p_paid_on, p_method, nullif(btrim(p_reference), ''))
++  returning id into v_payout;
++  update public.commission_lines l set status = 'paid', payout_id = v_payout where l.client_id = p_client_id and l.id = any (v_ids);
++  return v_payout;
++end;
++$$;
++
++-- ---------------------------------------------------------------- the partner side (service role)
++
++-- As in 20261014205810_partner_portal.sql, plus earns (whether the partner earns commission: the portal's Earnings link).
++create or replace function public.partner_session_read(p_code text, p_session_hash bytea) returns jsonb
++language sql stable security definer set search_path = ''
++as $$
++  select jsonb_build_object('person', u.name, 'email', u.email, 'partner', x.name, 'partner_code', x.code, 'program', p.name, 'earns', x.earns_commission)
++  from public.partner_sessions s
++  join public.partner_programs p on p.client_id = s.client_id
++  join public.clients c on c.id = s.client_id
++  join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++  join public.partners x on x.client_id = u.client_id and x.id = u.partner_id
++  where s.id_hash = p_session_hash and p.code = p_code and s.expires_at > now() and x.status = 'active' and c.deleted_at is null;
++$$;
++
++-- The signed-in partner's earnings: whether it earns commission and its payouts are ready (the documents), what is waiting to be paid,
++-- what was paid this year (the client's time zone), its lines (newest 1,000; of one month 'YYYY-MM' when given) and payouts. Amounts and
++-- words only; the business is the name the partner typed.
++create function public.partner_earnings_read(p_code text, p_session_hash bytea, p_month text) returns jsonb
++language sql stable security definer set search_path = ''
++as $$
++  with me as (
++    select x.client_id, x.id as partner_id, x.earns_commission, coalesce(c.timezone, 'America/New_York') as zone,
++           case when p_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' then p_month end as month
++    from public.partner_sessions s
++    join public.partner_programs p on p.client_id = s.client_id
++    join public.clients c on c.id = s.client_id
++    join public.partner_users u on u.client_id = s.client_id and u.id = s.partner_user_id
++    join public.partners x on x.client_id = u.client_id and x.id = u.partner_id
++    where s.id_hash = p_session_hash and p.code = p_code and s.expires_at > now() and x.status = 'active' and c.deleted_at is null
++  ), mine as (
++    select l.id, l.created_at, l.kind, l.amount_cents, l.status, r.business_name, py.paid_on, me.zone, me.month
++    from public.commission_lines l
++    join me on l.client_id = me.client_id and l.partner_id = me.partner_id
++    join public.referrals r on r.client_id = l.client_id and r.id = l.referral_id
++    left join public.payouts py on py.client_id = l.client_id and py.id = l.payout_id
++  )
++  select jsonb_build_object(
++    'earns', me.earns_commission,
++    'ready', me.earns_commission and f.agreement and f.w9 and f.tin,
++    'owed_cents', (select coalesce(sum(m.amount_cents), 0) from mine m where m.status in ('pending', 'approved')),
++    'paid_year_cents', (select coalesce(sum(y.total_cents), 0) from public.payouts y
++                        where y.client_id = me.client_id and y.partner_id = me.partner_id
++                          and extract(year from y.paid_on) = extract(year from now() at time zone me.zone)),
++    'lines', coalesce((
++      select jsonb_agg(jsonb_build_object('date', (m.created_at at time zone m.zone)::date, 'business', m.business_name, 'kind', m.kind,
++                                          'amount_cents', m.amount_cents, 'status', m.status, 'paid_on', m.paid_on) order by m.created_at desc, m.id desc)
++      from (select * from mine m where m.month is null or to_char(m.created_at at time zone m.zone, 'YYYY-MM') = m.month
++            order by m.created_at desc, m.id desc limit 1000) m), '[]'::jsonb),
++    'payouts', coalesce((
++      select jsonb_agg(jsonb_build_object('paid_on', y.paid_on, 'total_cents', y.total_cents, 'method', y.method) order by y.paid_on desc, y.id desc)
++      from (select * from public.payouts y where y.client_id = me.client_id and y.partner_id = me.partner_id
++              and (me.month is null or to_char(y.paid_on, 'YYYY-MM') = me.month)
++            order by y.paid_on desc, y.id desc limit 200) y), '[]'::jsonb))
++  from me cross join lateral private.partner_on_file(me.client_id, me.partner_id) f;
++$$;
++
++-- ---------------------------------------------------------------- function grants
++
++revoke execute on function public.commission_rule_save(bigint, bigint, text, int, bigint) from public, anon, service_role;
++revoke execute on function public.commission_rule_clear(bigint, bigint) from public, anon, service_role;
++revoke execute on function public.commission_line_approve(bigint, bigint) from public, anon, service_role;
++revoke execute on function public.commission_line_void(bigint, bigint) from public, anon, service_role;
++revoke execute on function public.payout_record(bigint, bigint, bigint[], bigint, date, text, text) from public, anon, service_role;
++revoke execute on function public.partner_documents_on_file(bigint) from public, anon, service_role;
++grant execute on function public.commission_rule_save(bigint, bigint, text, int, bigint) to authenticated;
++grant execute on function public.commission_rule_clear(bigint, bigint) to authenticated;
++grant execute on function public.commission_line_approve(bigint, bigint) to authenticated;
++grant execute on function public.commission_line_void(bigint, bigint) to authenticated;
++grant execute on function public.payout_record(bigint, bigint, bigint[], bigint, date, text, text) to authenticated;
++grant execute on function public.partner_documents_on_file(bigint) to authenticated;
++
++revoke execute on function public.partner_session_read(text, bytea) from public, anon, authenticated;
++revoke execute on function public.partner_earnings_read(text, bytea, text) from public, anon, authenticated;
++grant execute on function public.partner_session_read(text, bytea) to service_role;
++grant execute on function public.partner_earnings_read(text, bytea, text) to service_role;
+diff --git a/supabase/tests/access.test.sql b/supabase/tests/access.test.sql
+index 0fecd81c..5066e4f5 100644
+--- a/supabase/tests/access.test.sql
++++ b/supabase/tests/access.test.sql
+@@ -145,6 +145,11 @@ insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
+ insert into referrals (client_id, partner_id, source, contact_id, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
+   select x.client_id, x.id, 'form', (select min(k.id) from contacts k where k.client_id = x.client_id), 'Owner', 'One', 'Business', 'Equipment',
+          'existing_contact', 'v2', repeat('a', 64) from partners x;
++-- partner commissions (Task 94d; written by the money definers and the fee trigger): the program rate, a payout and its paid line
++insert into commission_rules (client_id, kind, rate_bp) select id, 'percent', 1000 from clients;
++insert into payouts (client_id, partner_id, total_cents, paid_on, method) select client_id, id, 100, '2026-10-01', 'check' from partners;
++insert into commission_lines (client_id, partner_id, referral_id, kind, amount_cents, status, payout_id)
++  select r.client_id, r.partner_id, r.id, 'earned', 100, 'paid', p.id from referrals r join payouts p on p.client_id = r.client_id and p.partner_id = r.partner_id;
+ -- do not disturb (Task 28b; written by contact_dnd_set, contact_dnd_auto and the opt-out functions only): one row per contact
+ insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
+ -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
+@@ -253,7 +258,7 @@ $$;
+ -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
+ create function pg_temp.admin_only() returns text[] language sql as $$
+   select coalesce(array_agg(t order by t collate "C"), '{}')
+-  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
++  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
+                     'proposals', 'usage_counters', 'vault_access_log']) t
+   where to_regclass('public.' || t) is not null
+ $$;
+diff --git a/supabase/tests/partner_commissions.test.sql b/supabase/tests/partner_commissions.test.sql
+new file mode 100644
+index 00000000..4a7fa025
+--- /dev/null
++++ b/supabase/tests/partner_commissions.test.sql
+@@ -0,0 +1,390 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(81);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Partner commissions and payouts (Task 94d; EN181, EN182, EN212b; spec §11): the rates, a line when a fee from a partner's referral is
++-- paid, the reversal when it is voided, approvals, payouts held until the agreement with commission, the W-9 and the taxpayer ID of the
++-- person signed in are on file, and the partner's own view (amounts and status only).
++-- Fixtures (superuser; rolled back at the end), clients back-dated one day:
++-- M = owner of agency 1 (funding client A)   S = staff of agency 1, assigned to A, no money grant   G = staff, assigned, money grant
++-- M2 = owner of agency 2 (client C)
++-- A's partners: P1 Lakeshore (earns commission; Dana, session s1), P2 Northgate (earns none; Priya, session s2)
++-- A's deals d1..d5 each with a referral and a fee of $2,500.00 (base $25,000.00 at 10%): d1, d4, d5 from P1, d2 from P2; d3 has no referral
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'),
++  ('22222222-2222-2222-2222-222222222222'),
++  ('44444444-4444-4444-4444-444444444444'),
++  ('66666666-6666-6666-6666-666666666666');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
++               ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
++               ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
++               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
++insert into clients (agency_id, name, pack_key, created_at)
++  select a.id, v.c, 'funding', now() - interval '1 day' from agencies a
++  join (values ('agency-1', 'A'), ('agency-2', 'C')) v (n, c) on v.n = a.name;
++insert into client_assignments (agency_id, client_id, user_id)
++  select agency_id, id, u.u::uuid from clients, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) u (u)
++  where name = 'A';
++insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
++
++create function pg_temp.h(p text) returns bytea language sql immutable as $$ select extensions.digest(p, 'sha256') $$;
++grant execute on function pg_temp.h(text) to authenticated, service_role;
++
++insert into pipelines (client_id, key, name, position) select id, 'business_funding', 'Business funding', 0 from clients where name = 'A';
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
++  select p.client_id, p.id, v.k, v.n, v.pos, 'open' from pipelines p
++  join (values ('new_application', 'New Application', 0), ('closing', 'Closing', 1)) v (k, n, pos) on true;
++insert into contacts (client_id, first_name, last_name) select c.id, 'Owner', v.n from clients c cross join generate_series(1, 5) v (n) where c.name = 'A';
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, value_cents)
++  select k.client_id, p.id, s.id, k.id, 'Deal ' || k.last_name, 98765432
++  from contacts k join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id and s.key = 'closing';
++insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 2500000, 1000 from opportunities;
++
++insert into partner_programs (client_id, name) select id, 'Trifecta Funding' from clients where name = 'A';
++insert into partner_programs (client_id, name) select id, 'Other program' from clients where name = 'C';
++insert into partners (client_id, code, name, kind, earns_commission)
++  select c.id, v.code, v.name, 'iso', v.earns from clients c
++  join (values ('P-0001', 'Lakeshore', true), ('P-0002', 'Northgate', false)) v (code, name, earns) on true
++  where c.name = 'A';
++insert into partner_users (client_id, partner_id, name, email)
++  select x.client_id, x.id, v.person, v.email from partners x
++  join (values ('P-0001', 'Dana Whitfield', 'dana@example.com'), ('P-0002', 'Priya Raman', 'priya@example.com')) v (code, person, email) on v.code = x.code;
++insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
++  select pg_temp.h(v.s), u.client_id, u.id, now() + interval '7 days' from partner_users u
++  join (values ('dana@example.com', 's1'), ('priya@example.com', 's2')) v (e, s) on v.e = u.email;
++insert into referrals (client_id, partner_id, source, contact_id, opportunity_id, first_name, last_name, business_name, purpose, outcome,
++                       consent_version, consent_sha256)
++  select o.client_id, x.id, 'form', o.contact_id, o.id, 'Owner', o.name, 'Business ' || right(o.name, 1), 'Working capital',
++         case when o.name = 'Deal 4' then 'claim_approved' else 'created' end, 'v2', repeat('a', 64)
++  from opportunities o join partners x on x.client_id = o.client_id and x.code = case when o.name = 'Deal 2' then 'P-0002' else 'P-0001' end
++  where o.name <> 'Deal 3';
++
++-- a stored contract PDF for the templates
++insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
++  select c.id, 'contract', 'contract-1.pdf', 'application/pdf', 100, 'stored', 'staff', '11111111-1111-1111-1111-111111111111', c.id || '/' || gen_random_uuid()
++  from clients c where c.name = 'A';
++insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
++
++create function pg_temp.as(p_user uuid, p_aal text default 'aal2', p_mfa_age int default null) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal, 'amr', case when p_mfa_age is not null then
++    json_build_array(json_build_object('method', 'totp', 'timestamp', extract(epoch from now())::int - p_mfa_age)) end)::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++create function pg_temp.tpl(p_client bigint, p_name text) returns bigint language sql as $$
++  select public.signing_template_save(p_client, null, p_name, p_name, (select id from vault_documents where client_id = p_client),
++    sha256('orig'::bytea), 1, '[{"position": 1, "role": "Partner", "signer": "contact"}]',
++    30, 3, '[{"signer_position": 1, "kind": "signature", "page": 1, "x": 0.1, "y": 0.8, "w": 0.3, "h": 0.05, "required": true}]', true);
++$$;
++grant execute on function pg_temp.tpl(bigint, text) to authenticated;
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
++       (select code from partner_programs p join clients c on c.id = p.client_id where c.name = 'A') as code,
++       (select id from partners where code = 'P-0001') as p1, (select id from partners where code = 'P-0002') as p2,
++       '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2,
++       '44444444-4444-4444-4444-444444444444'::uuid as s, '66666666-6666-6666-6666-666666666666'::uuid as g;
++grant select on fx to authenticated, service_role;
++create function pg_temp.fee(p_deal text) returns bigint language sql stable as $$
++  select f.id from deal_fees f join opportunities o on o.id = f.opportunity_id where o.name = p_deal $$;
++create function pg_temp.line(p_deal text, p_kind text default 'earned') returns bigint language sql stable as $$
++  select l.id from commission_lines l join opportunities o on o.id = l.opportunity_id where o.name = p_deal and l.kind = p_kind $$;
++grant execute on function pg_temp.fee(text), pg_temp.line(text, text) to authenticated, service_role;
++-- a fee invoiced, then paid (or voided), by a money holder through fee_update (the deal page's way)
++create function pg_temp.pay(p_deal text, p_cents bigint default null) returns void language sql as $$
++  select public.fee_update(pg_temp.fee(p_deal), 1000, 'invoiced', null, current_date, null, null);
++  select public.fee_update(pg_temp.fee(p_deal), 1000, 'paid', null, current_date, current_date, p_cents);
++$$;
++create function pg_temp.void(p_deal text) returns void language sql as $$
++  select public.fee_update(pg_temp.fee(p_deal), 1000, 'void', null, current_date, (select paid_on from deal_fees where id = pg_temp.fee(p_deal)),
++                           (select paid_cents from deal_fees where id = pg_temp.fee(p_deal)));
++$$;
++grant execute on function pg_temp.pay(text, bigint), pg_temp.void(text) to authenticated;
++-- the signer signs a request (the e-sign's own service-role steps)
++create function pg_temp.sign(p_request bigint) returns void language plpgsql as $$
++declare v_signer bigint; v_doc bigint; v_client bigint;
++begin
++  select x.id, x.client_id into v_signer, v_client from signing_signers x where x.request_id = p_request;
++  perform public.signing_consent(v_client, v_signer, 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
++  select id into v_doc from public.signing_document_begin(v_client, v_signer, 1000, '\x01', 'v1', 'application/pdf');
++  perform public.signing_complete(v_client, v_signer, 'typed', 'Dana Whitfield', v_doc, sha256('signed'::bytea), '203.0.113.9', 'Browser',
++                                  date_trunc('second', now()), null, null);
++end $$;
++grant execute on function pg_temp.sign(bigint) to service_role;
++
++select pg_temp.as((select m from fx));
++create temp table t as select pg_temp.tpl((select a from fx), 'Partner agreement') as agree, pg_temp.tpl((select a from fx), 'W-9') as w9,
++                              pg_temp.tpl((select a from fx), 'Partner agreement, no commission') as unpaid;
++reset role;
++grant select on t to authenticated, service_role;
++select pg_temp.as((select m from fx));
++select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t), (select unpaid from t));
++reset role;
++
++-- ---------------------------------------------------------------- who may call and read what
++
++select is(
++  (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
++   from unnest(array['public.commission_rule_save(bigint, bigint, text, integer, bigint)', 'public.commission_rule_clear(bigint, bigint)',
++                     'public.commission_line_approve(bigint, bigint)', 'public.commission_line_void(bigint, bigint)',
++                     'public.payout_record(bigint, bigint, bigint[], bigint, date, text, text)', 'public.partner_documents_on_file(bigint)']) f,
++        unnest(array['anon', 'authenticated', 'service_role']) rl),
++  array[false, true, false, false, true, false, false, true, false, false, true, false, false, true, false, false, true, false],
++  'members call the staff functions; anon and the service role cannot');
++select is(
++  (select array_agg(has_function_privilege(rl, 'public.partner_earnings_read(text, bytea, text)', 'execute') order by rl)
++   from unnest(array['anon', 'authenticated', 'service_role']) rl),
++  array[false, false, true], 'the partner''s earnings are read by the service role only');
++select is(
++  (select array_agg(has_table_privilege(rl, tb, pv) order by tb, rl, pv)
++   from unnest(array['public.commission_rules', 'public.commission_lines', 'public.payouts']) tb,
++        unnest(array['anon', 'authenticated']) rl, unnest(array['select', 'insert', 'update', 'delete']) pv),
++  array[false, false, false, false, false, false, true, false, false, false, false, false, false, false, true, false,
++        false, false, false, false, false, false, true, false],
++  'members only read the money tables; anon has nothing');
++select is((select count(*) from pg_proc where proname in ('commission_rule_save', 'commission_rule_clear', 'commission_line_approve', 'commission_line_void',
++                                                         'payout_record', 'partner_documents_on_file', 'partner_earnings_read', 'partner_session_read',
++                                                         'partner_on_file', 'commission_from_fee')),
++  10::bigint, 'one of each (no overloads)');
++select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
++           where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosrc ~ 'errcode = ''PT[0-9]{3}'''), null,
++  'no function raises a PT code');
++
++-- ---------------------------------------------------------------- rates
++
++select pg_temp.as((select s from fx));
++select throws_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 1000, null)$$, '42501', 'client not found',
++  'staff without the money grant cannot set a rate');
++select pg_temp.as((select m2 from fx));
++select throws_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 1000, null)$$, '42501', 'client not found',
++  'nor can another agency''s owner');
++select pg_temp.as((select g from fx), 'aal1');
++select throws_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 1000, null)$$, '42501', 'client not found',
++  'the money grant needs MFA');
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 0, null)$$, '22023', null, 'a percent of zero is refused');
++select throws_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 10001, null)$$, '22023', null, 'above 100 percent is refused');
++select throws_ok($$select public.commission_rule_save((select a from fx), null, 'flat', null, null)$$, '22023', null, 'a flat rate needs its amount');
++select throws_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 1000, 30000)$$, '22023', null, 'a percent has no amount');
++select throws_ok($$select public.commission_rule_save((select a from fx), (select p2 from fx), 'flat', null, 30000)$$, 'PD010', null,
++  'a partner who earns no commission gets no rate (EN212b)');
++select throws_ok($$select public.commission_rule_save((select a from fx), -1, 'flat', null, 30000)$$, 'P0002', null, 'an unknown partner');
++select lives_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 1000, null)$$, 'a money holder sets the program rate: 10%');
++select pg_temp.as((select s from fx));
++select is((select count(*) from commission_rules), 0::bigint, 'staff without the grant read no rate');
++reset role;
++select is((select array[kind, rate_bp::text, coalesce(flat_cents::text, 'null'), coalesce(partner_id::text, 'program')] from commission_rules),
++  array['percent', '1000', 'null', 'program'], 'the program rate is stored in basis points');
++
++-- ---------------------------------------------------------------- a fee is paid: one pending line
++
++select pg_temp.as((select m from fx));
++select pg_temp.pay('Deal 1', 250000);
++reset role;
++select is((select array[l.kind, l.status, l.amount_cents::text, (l.partner_id = (select p1 from fx))::text, (l.referral_id = r.id)::text]
++           from commission_lines l join referrals r on r.opportunity_id = l.opportunity_id where l.opportunity_id = (select opportunity_id from deal_fees where id = pg_temp.fee('Deal 1'))),
++  array['earned', 'pending', '25000', 'true', 'true'], '10% of a paid fee of $2,500.00 is one pending line of $250.00 (acceptance 1)');
++select pg_temp.as((select m from fx));
++select public.fee_update(pg_temp.fee('Deal 1'), 1000, 'paid', null, current_date, current_date - 1, 250000);
++reset role;
++select is((select count(*) from commission_lines), 1::bigint, 'a second event on the paid fee makes no second line');
++select throws_ok($$insert into commission_lines (client_id, partner_id, referral_id, opportunity_id, kind, amount_cents)
++                   select client_id, partner_id, referral_id, opportunity_id, 'earned', 1 from commission_lines$$, '23505', null,
++  'one earned line per referral, whoever writes');
++select is((select array[e.subject_type, (e.subject_id = (select opportunity_id from deal_fees where id = pg_temp.fee('Deal 1')))::text,
++                        e.payload -> 'vars' ->> 'partner', e.payload -> 'vars' ->> 'partner_code']
++           from private.automation_events e where e.kind = 'partner.commission_earned'),
++  array['opportunity', 'true', 'Lakeshore', 'P-0001'], 'partner.commission_earned names the deal and the partner');
++select is((select count(*) from private.automation_events e where e.kind = 'partner.commission_earned' and e.payload::text ~ '25000|250\.00|2500'),
++  0::bigint, 'the event carries no amount (EN10)');
++
++select pg_temp.as((select m from fx));
++select pg_temp.pay('Deal 2');
++select pg_temp.pay('Deal 3');
++reset role;
++select is((select count(*) from commission_lines), 1::bigint, 'no line for a partner who earns no commission (EN212b), nor for a deal without a referral');
++
++-- the partner's own rate: a flat amount
++select pg_temp.as((select g from fx));
++select lives_ok($$select public.commission_rule_save((select a from fx), (select p1 from fx), 'flat', null, 30000)$$, 'Lakeshore gets its own flat rate');
++select pg_temp.as((select m from fx));
++select pg_temp.pay('Deal 4');
++select pg_temp.pay('Deal 5');
++reset role;
++select is((select array_agg(amount_cents order by id) from commission_lines where kind = 'earned' and opportunity_id in
++             (select opportunity_id from deal_fees where id in (pg_temp.fee('Deal 4'), pg_temp.fee('Deal 5')))),
++  array[30000, 30000]::bigint[], 'a flat $300 rule makes $300.00, a claim given credit too (acceptance 2)');
++
++-- a fee voided before the payout: its line is cancelled, with no reversal
++select pg_temp.as((select m from fx));
++select pg_temp.void('Deal 5');
++reset role;
++select is((select array_agg(kind || ':' || status) from commission_lines where opportunity_id = (select opportunity_id from deal_fees where id = pg_temp.fee('Deal 5'))),
++  array['earned:void'], 'a fee voided before payout cancels its line');
++
++select is((select count(*) from commissions) + (select count(*) from lender_commission_rules), 0::bigint, 'nothing is written to the lender''s money');
++select is((select array_agg(f.status order by o.name) from deal_fees f join opportunities o on o.id = f.opportunity_id), array['paid', 'paid', 'paid', 'paid', 'void'],
++  'the fees are as their holders left them');
++
++-- ---------------------------------------------------------------- approvals
++
++select pg_temp.as((select s from fx));
++select is((select count(*) from commission_lines), 0::bigint, 'staff without the grant read no line');
++select throws_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 1'))$$, '42501', 'client not found',
++  'and cannot approve one');
++select pg_temp.as((select m2 from fx));
++select throws_ok($$select public.commission_line_approve((select a from fx), (select max(id) from commission_lines))$$, '42501', 'client not found',
++  'nor can another agency''s owner');
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.commission_line_approve((select a from fx), -1)$$, '42501', 'client not found', 'an unknown line answers the same (no oracle)');
++select throws_ok($$select public.commission_line_approve((select c from fx), -1)$$, '42501', 'client not found', 'as does another client');
++select lives_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 1'))$$, 'a money holder approves a line');
++select lives_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 4'))$$, 'and another');
++select is((select array[status, (approved_by = (select g from fx))::text, (approved_at is not null)::text] from commission_lines where id = pg_temp.line('Deal 1')),
++  array['approved', 'true', 'true'], 'the line says who approved it and when');
++select throws_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 1'))$$, '22023', null, 'an approved line is not approved twice');
++select throws_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 5'))$$, '22023', null, 'a cancelled line is not approved');
++
++-- ---------------------------------------------------------------- the payout gate
++
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1'), pg_temp.line('Deal 4')], 55000,
++                   current_date, 'check', 'Check 1042')$$, 'PD011', null, 'no payout before the agreement and the W-9 (acceptance 6)');
++select is((select array[agreement, w9, tin] from public.partner_documents_on_file((select a from fx)) where partner_id = (select p1 from fx)),
++  array[false, false, false], 'nothing on file yet');
++
++-- the agreement with commission and the W-9 go out; Dana types her taxpayer ID and signs the agreement
++select pg_temp.as((select m from fx));
++create temp table rq as select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', now() + interval '30 days') as agree,
++                               public.partner_document_send((select a from fx), (select p1 from fx), 'w9', now() + interval '30 days') as w9;
++reset role;
++grant select on rq to service_role, authenticated;
++set local role service_role;
++select is(public.partner_tin_save((select code from fx), pg_temp.h('s1'), (select contact_id from partners where id = (select p1 from fx)), 'ein', '6789',
++                                  '\xc1c2', '\x03', 'v1'), 'saved', 'Dana saves her taxpayer ID');
++select pg_temp.sign((select agree from rq));
++reset role;
++select pg_temp.as((select g from fx));
++select is((select array[agreement, w9, tin] from public.partner_documents_on_file((select a from fx)) where partner_id = (select p1 from fx)),
++  array[true, false, true], 'the agreement and the taxpayer ID are on file, the W-9 is not signed');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1'), pg_temp.line('Deal 4')], 55000,
++                   current_date, 'check', 'Check 1042')$$, 'PD011', null, 'still no payout without the signed W-9');
++reset role;
++set local role service_role;
++select pg_temp.sign((select w9 from rq));
++reset role;
++
++select pg_temp.as((select s from fx));
++select is((select array[agreement, w9, tin] from public.partner_documents_on_file((select a from fx)) where partner_id = (select p1 from fx)),
++  array[true, true, true], 'staff without the grant still see what is on file (no money in it)');
++select pg_temp.as((select m2 from fx));
++select throws_ok($$select * from public.partner_documents_on_file((select a from fx))$$, '42501', 'client not found', 'another agency''s owner does not');
++
++-- ---------------------------------------------------------------- the payout
++
++select pg_temp.as((select s from fx));
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000, current_date, 'check', null)$$,
++  '42501', 'client not found', 'staff without the grant cannot record a payout');
++select pg_temp.as((select g from fx));
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1'), pg_temp.line('Deal 4')], 50000,
++                   current_date, 'check', 'Check 1042')$$, '22023', 'The lines changed. Reload and try again.', 'a total that is not the lines'' sum is refused');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 5')], 30000,
++                   current_date, 'check', null)$$, '22023', null, 'only approved lines are paid');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000,
++                   current_date, 'cash', null)$$, '22023', null, 'the way it was paid is one of the list');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000,
++                   current_date, 'check', 'SSN 123-45-6789')$$, 'CR020', null, 'the reference refuses a sensitive number');
++select throws_ok($$select public.payout_record((select a from fx), (select p2 from fx), array[pg_temp.line('Deal 1')], 25000,
++                   current_date, 'check', null)$$, 'PD011', null, 'a partner who earns no commission is never paid');
++select lives_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1'), pg_temp.line('Deal 4')], 55000,
++                  current_date, 'check', 'Check 1042')$$, 'with both signed by the person signed in, the payout is recorded');
++select is((select array[p.total_cents, (select sum(l.amount_cents)::bigint from commission_lines l where l.payout_id = p.id), (select count(*) from commission_lines l where l.payout_id = p.id)]
++           from payouts p), array[55000, 55000, 2]::bigint[], 'its total equals its lines (acceptance 5)');
++select is((select array_agg(status order by id) from commission_lines where payout_id is not null), array['paid', 'paid'], 'its lines are paid');
++select is((select array[method, reference, (created_by = (select g from fx))::text] from payouts), array['check', 'Check 1042', 'true'], 'how, the reference and who');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000, current_date, 'check', null)$$,
++  '22023', null, 'a line is in one payout only (acceptance 5)');
++select throws_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 1'))$$, '22023', null, 'a paid line is not cancelled');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[]::bigint[], 0, current_date, 'check', null)$$,
++  '22023', null, 'a payout needs lines');
++
++-- ---------------------------------------------------------------- a fee voided after the payout
++
++reset role;
++select pg_temp.as((select m from fx));
++select pg_temp.void('Deal 4');
++reset role;
++select is((select array_agg(kind || ':' || status || ':' || amount_cents order by id) from commission_lines
++           where opportunity_id = (select opportunity_id from deal_fees where id = pg_temp.fee('Deal 4'))),
++  array['earned:paid:30000', 'reversal:pending:-30000'], 'a void after payout makes a -$300.00 reversal line (acceptance 3)');
++select pg_temp.as((select g from fx));
++select lives_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 4', 'reversal'))$$, 'the reversal is approved');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 4', 'reversal')], -30000, current_date, 'check', null)$$,
++  '22023', null, 'a payout is above zero');
++select lives_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4', 'reversal'))$$, 'an approved line can be cancelled');
++select is((select status from commission_lines where id = pg_temp.line('Deal 4', 'reversal')), 'void', 'and reads cancelled');
++
++-- the rate changes and the partner's own rate is cleared
++select lives_ok($$select public.commission_rule_save((select a from fx), null, 'percent', 1200, null)$$, 'the program rate goes to 12%');
++select lives_ok($$select public.commission_rule_clear((select a from fx), (select p1 from fx))$$, 'Lakeshore goes back to the program rate');
++reset role;
++select is((select array_agg(coalesce(partner_id::text, 'program') || ':' || rate_bp) from commission_rules), array['program:1200'], 'one rate left');
++
++-- ---------------------------------------------------------------- every change audited (acceptance 8)
++
++select is((select array_agg(distinct action order by action) from audit_log where action like 'money.commission%' or action like 'money.payouts%'),
++  array['money.commission_lines.insert', 'money.commission_lines.update', 'money.commission_rules.delete', 'money.commission_rules.insert',
++        'money.commission_rules.update', 'money.payouts.insert'], 'rates, lines and payouts are audited');
++select is((select array[before ->> 'rate_bp', after ->> 'rate_bp', (actor_user_id = (select g from fx))::text] from audit_log where action = 'money.commission_rules.update'),
++  array['1000', '1200', 'true'], 'a rate change keeps the old and the new rate and who');
++select is((select count(*) from audit_log where action = 'money.commission_lines.update' and before ->> 'status' = 'pending' and after ->> 'status' = 'approved'),
++  3::bigint, 'each approval is audited');
++select is((select count(*) from audit_log where action = 'money.commission_lines.update' and after ->> 'status' = 'paid'), 2::bigint, 'each paid line is audited');
++select is((select after ->> 'reference' from audit_log where action = 'money.payouts.insert'), 'changed', 'the reference is audited as changed, not copied');
++
++-- ---------------------------------------------------------------- the partner's own view (acceptance 7)
++
++set local role service_role;
++create temp table e1 as select public.partner_earnings_read((select code from fx), pg_temp.h('s1'), null) as e;
++create temp table e2 as select public.partner_earnings_read((select code from fx), pg_temp.h('s2'), null) as e;
++select is((select array[(e ->> 'earns'), (e ->> 'ready'), (e ->> 'owed_cents'), (e ->> 'paid_year_cents'), jsonb_array_length(e -> 'lines')::text,
++                        jsonb_array_length(e -> 'payouts')::text] from e1),
++  array['true', 'true', '0', '55000', '4', '1'], 'Lakeshore reads its lines and its payout');
++select is((select array_agg(distinct k order by k) from e1, jsonb_array_elements(e -> 'lines') l, jsonb_object_keys(l) k),
++  array['amount_cents', 'business', 'date', 'kind', 'paid_on', 'status'], 'each line is a date, the business, an amount and a status');
++select is((select array_agg(distinct k order by k) from e1, jsonb_array_elements(e -> 'payouts') l, jsonb_object_keys(l) k),
++  array['method', 'paid_on', 'total_cents'], 'each payout is a date, the way and the total');
++select is((select e::text ~* 'rate|fee|base|value|250000|2500000|98765432|Check 1042|1200' from e1), false,
++  'no rate, fee, base, deal value or reference');
++select is((select array[(e ->> 'earns'), jsonb_array_length(e -> 'lines')::text] from e2), array['false', '0'], 'Northgate earns nothing and reads nothing');
++select is((select jsonb_array_length(e -> 'lines') from (select public.partner_earnings_read((select code from fx), pg_temp.h('s1'), '2001-01') as e) x), 0,
++  'a month with nothing reads no line');
++select is(public.partner_earnings_read((select code from fx), pg_temp.h('nobody'), null), null, 'no session reads nothing');
++select is((select public.partner_session_read((select code from fx), pg_temp.h('s1')) ->> 'earns'), 'true', 'the session says whether the partner earns commission');
++reset role;
++
++-- ---------------------------------------------------------------- after a change of person
++
++select pg_temp.as((select m from fx));
++select public.partner_user_update((select a from fx), (select id from partner_users where email = 'dana@example.com'), 'Sam Ortiz', 'sam@example.com');
++select is((select array[agreement, w9, tin] from public.partner_documents_on_file((select a from fx)) where partner_id = (select p1 from fx)),
++  array[false, false, false], 'the former person''s documents do not count for Sam');
++select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000, current_date, 'check', null)$$,
++  'PD011', null, 'and no payout is recorded for Sam until he signs');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/partner_portal.test.sql b/supabase/tests/partner_portal.test.sql
+index 57c5b5e3..eac5d0b3 100644
+--- a/supabase/tests/partner_portal.test.sql
++++ b/supabase/tests/partner_portal.test.sql
+@@ -149,8 +149,9 @@ select ok((select last_sign_in_at is not null from partner_users where id = (sel
+ -- the session reads only its own partner
+ set local role service_role;
+ select is(public.partner_session_read((select code from px), pg_temp.h('s1')),
+-  '{"email": "dana@example.com", "person": "Dana Whitfield", "partner": "Lakeshore Capital Advisors", "program": "Trifecta Funding", "partner_code": "P-0001"}'::jsonb,
+-  'the session reads its own person, partner and program');
++  '{"email": "dana@example.com", "person": "Dana Whitfield", "partner": "Lakeshore Capital Advisors", "program": "Trifecta Funding", "partner_code": "P-0001",
++    "earns": false}'::jsonb,
++  'the session reads its own person, partner and program, and (Task 94d) whether the partner earns commission');
+ select is(public.partner_session_read((select code2 from px), pg_temp.h('s1')), null, 'never on another program''s address');
+ select is(public.partner_session_read((select code from px), pg_temp.h('s-unknown')), null, 'an unknown cookie reads nothing');
+ 
+diff --git a/supabase/tests/rls.test.sql b/supabase/tests/rls.test.sql
+index e6f0c891..0d7e6a59 100644
+--- a/supabase/tests/rls.test.sql
++++ b/supabase/tests/rls.test.sql
+@@ -147,6 +147,11 @@ insert into partner_users (client_id, partner_id, name, email) select client_id,
+ -- referrals (Task 94b; written by the partner side's definers): one per partner
+ insert into referrals (client_id, partner_id, source, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
+   select client_id, id, 'form', 'Owner', 'One', 'Business', 'Equipment', 'created', 'v2', repeat('a', 64) from partners;
++-- partner commissions (Task 94d; written by the money definers and the fee trigger): the program rate, a payout and its paid line
++insert into commission_rules (client_id, kind, rate_bp) select id, 'percent', 1000 from clients;
++insert into payouts (client_id, partner_id, total_cents, paid_on, method) select client_id, id, 100, '2026-10-01', 'check' from partners;
++insert into commission_lines (client_id, partner_id, referral_id, kind, amount_cents, status, payout_id)
++  select r.client_id, r.partner_id, r.id, 'earned', 100, 'paid', p.id from referrals r join payouts p on p.client_id = r.client_id and p.partner_id = r.partner_id;
+ -- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
+ insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
+   select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
+@@ -488,7 +493,7 @@ select is(
+                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
+                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
+                                  'review_settings', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
+-                                 'partner_users', 'referrals') then 'SELECT'
++                                 'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts') then 'SELECT'
+               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
+               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
+               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
+diff --git a/supabase/tests/schema.test.sql b/supabase/tests/schema.test.sql
+index 19e8e3ea..e6999953 100644
+--- a/supabase/tests/schema.test.sql
++++ b/supabase/tests/schema.test.sql
+@@ -161,7 +161,8 @@ select is(
+                                  'client_plans', 'usage_counters', 'workflows', 'workflow_folders', 'workflow_versions', 'enrollments', 'step_runs', 'messages', 'connections',
+                                  'messaging_settings', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'a2p_registrations', 'notifications', 'calls',
+                                  'payment_settings', 'invoices', 'payments', 'review_locations', 'reviews', 'review_settings',
+-                                 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners', 'partner_users', 'referrals')
++                                 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners', 'partner_users', 'referrals',
++                                 'commission_rules', 'commission_lines', 'payouts')
+                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')
+                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+@@ -178,7 +179,7 @@ select is(
+                 then 'authenticated:DELETE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+             end),
+-  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, connections, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users and referrals (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications and payment_settings (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; anon nothing');
++  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, connections, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines and payouts (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications and payment_settings (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; anon nothing');
+ select is(
+   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
+   false, 'private schema is closed to API roles');
+diff --git a/supabase/tests/sensitive_guard.test.sql b/supabase/tests/sensitive_guard.test.sql
+index cd03957c..9c21f68f 100644
+--- a/supabase/tests/sensitive_guard.test.sql
++++ b/supabase/tests/sensitive_guard.test.sql
+@@ -132,8 +132,8 @@ select is(array[private.luhn('79927398713'), private.luhn('79927398710'), privat
+   'luhn: digits only, the standard check');
+ select is(
+   (select array_agg(tgrelid::regclass::text order by tgrelid::regclass::text) from pg_trigger where tgname = 'reject_sensitive' and not tgisinternal),
+-  '{activities,appointments,authorizations,client_messages,companies,contacts,document_requests,invoices,opportunities,payments,referrals,tasks}',
+-  'the guard runs on activities, appointments (titles, engine Task 22), authorizations (revocation notes, Funding Task 10), client_messages (values; the title has its own trigger, engine Task 72), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), invoices (descriptions) and payments (notes, engine Task 24), opportunities, referrals (partners'' notes, Task 94b) and tasks');
++  '{activities,appointments,authorizations,client_messages,companies,contacts,document_requests,invoices,opportunities,payments,payouts,referrals,tasks}',
++  'the guard runs on activities, appointments (titles, engine Task 22), authorizations (revocation notes, Funding Task 10), client_messages (values; the title has its own trigger, engine Task 72), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), invoices (descriptions) and payments (notes, engine Task 24), opportunities, payouts (references, Task 94d), referrals (partners'' notes, Task 94b) and tasks');
+ select is(
+   (select array_agg(p.proname::text order by p.proname) from pg_proc p
+    where p.pronamespace = 'private'::regnamespace and p.proname in ('luhn', 'sensitive_kind', 'json_strings', 'reject_sensitive')
+diff --git a/tests/e2e/partners.spec.ts b/tests/e2e/partners.spec.ts
+index 5dbfd230..88372661 100644
+--- a/tests/e2e/partners.spec.ts
++++ b/tests/e2e/partners.spec.ts
+@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
+ import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
+ import { RESEND_MOCK_PORT } from "./app-url";
+ import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
+-import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender, seedKnownContact, setDealValues } from "./users";
++import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender, seedKnownContact, seedPaidReferralFee, setDealValues } from "./users";
+ 
+ // The partner portal (Task 94a; spec ledger design/partner-portal-spec.md): an owner starts the program on a funding client and adds a
+ // partner; the partner opens the emailed link (a scanner's GET before them does not use it up), presses Sign in and sees the empty home;
+@@ -16,6 +16,7 @@ const PARTNER_EMAIL = "dana@lakeshore.example.com";
+ const SHOTS_DIR = "docs/screenshots/partners"; // untracked: never staged
+ const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
+ const SHOTS_94C = "docs/screenshots/partners-94c"; // untracked: never staged
++const SHOTS_94D = "docs/screenshots/partners-94d"; // untracked: never staged
+ const MARCUS = "marcus@northgate.example.net";
+ const PRIYA = "priya@meridianbooks.example.com";
+ const MARIA = "maria@gonzalezlandscaping.example.com";
+@@ -43,6 +44,11 @@ async function shot94c(page: Page, name: string) {
+   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+   await page.screenshot({ path: `${SHOTS_94C}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+ }
++async function shot94d(page: Page, name: string) {
++  mkdirSync(SHOTS_94D, { recursive: true });
++  await page.evaluate(() => document.fonts.ready.then(() => undefined));
++  await page.screenshot({ path: `${SHOTS_94D}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
+ const linkIn = (text: string) => /https?:\/\/\S+\/partners\/[a-z0-9]+\/sign-in\/[A-Za-z0-9_-]{43}/.exec(text)?.[0] ?? null;
+ 
+ test.describe.serial("partner portal", () => {
+@@ -525,8 +531,99 @@ test.describe.serial("partner portal", () => {
+     await shot94c(phone, "partner-documents-done-390");
+     await phone.setViewportSize({ width: 1440, height: 900 });
+     await shot94c(phone, "partner-documents-done-1440");
++
++    // Task 94d: the program rate; a paid fee from Northgate's referral makes a line; staff approve it and record the payout; the partner
++    // reads amounts and words only (never the rate, the fee, its base or the deal value)
++    const partnerUrl = page.url();
++    await page.goto(`/clients/${clientId}/funding/partners/commissions`);
++    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Commissions");
++    await hydrated(page);
++    const rate = page.getByRole("region", { name: "Program rate" });
++    await expect(rate).toContainText("Now: No rate set");
++    await rate.getByRole("textbox", { name: "Percent" }).fill("10");
++    await rate.getByRole("button", { name: "Save rate" }).click();
++    await expect(rate).toContainText("Now: 10% of the fee");
++    await seedPaidReferralFee(clientId, "Northgate Growth", "Harbor Street Bakery", 2_500_000, 98_765_432); // a $2,500.00 fee
++    await page.reload();
++    await hydrated(page);
++    const toApprove = page.getByRole("region", { name: "To approve" });
++    const line = toApprove.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" });
++    await expect(line).toContainText("$250.00");
++    await expect(line).toContainText("To approve");
++    await axe(page);
++    await shot94d(page, "staff-commissions-to-approve-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94d(page, "staff-commissions-to-approve-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await line.getByRole("button", { name: "Approve Northgate Growth's line for Harbor Street Bakery" }).click();
++    await expect(toApprove).toContainText("Nothing to approve.");
++    const ready = page.getByRole("region", { name: "Ready to pay" });
++    await expect(ready).toContainText("Ready for payouts");
++    await axe(page);
++    await shot94d(page, "staff-commissions-ready-1440");
++    const payout = ready.getByRole("form", { name: "Record a payout to Northgate Growth" });
++    await payout.getByLabel("How").selectOption({ label: "Check" });
++    await payout.getByLabel("Reference (optional)").fill("Check 1042");
++    await payout.getByRole("button", { name: "Record payout of $250.00" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "Payout of" })).toHaveText("Payout of $250.00 to Northgate Growth recorded.");
++    await expect(ready).toContainText("Nothing to pay.");
++    const payouts = page.getByRole("region", { name: "Payouts" });
++    await expect(payouts.getByRole("listitem").filter({ hasText: "Northgate Growth" })).toContainText("Check 1042");
++    await expect(payouts).toContainText("$250.00");
++    await axe(page);
++    await shot94d(page, "staff-commissions-paid-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94d(page, "staff-commissions-paid-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
++    const yearEnd = await page.request.get(`/clients/${clientId}/funding/partners/commissions/year-end?year=${new Date().getFullYear()}`);
++    expect(yearEnd.status()).toBe(200);
++    expect(await yearEnd.text()).toMatch(/\r\nNorthgate Growth,P-\d{4},250\.00,1,Yes\r\n/);
++
++    // the partner's Earnings: a fifth portal link, amounts and words only
++    await phone.setViewportSize({ width: 390, height: 844 });
++    await phone.goto(`/partners/${code}`);
++    await portal.getByRole("link", { name: "Earnings" }).click();
++    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Earnings");
++    for (const link of await portal.getByRole("link").all()) await expect(link).toBeInViewport();
++    const statement = phone.getByRole("region", { name: "Statement" });
++    await expect(statement).toContainText("Harbor Street Bakery");
++    await expect(statement).toContainText("$250.00");
++    await expect(statement).toContainText("Paid");
++    await expect(phone.getByRole("region", { name: "Payments to you" })).toContainText("Check");
++    const earningsText = await phone.locator("main").innerText();
++    expect(earningsText).not.toMatch(/%|\bfees?\b|\brates?\b|\bbase\b|2,500|25,000|987,654|Check 1042/i); // EN182: never the rate, the fee, its base, the deal value or the reference
++    await axe(phone);
++    await fits(phone, 390);
++    await shot94d(phone, "partner-earnings-390");
++    await phone.setViewportSize({ width: 1440, height: 900 });
++    await shot94d(phone, "partner-earnings-1440");
++    const csv = await phone.request.get(`/partners/${code}/earnings/statement`);
++    expect(csv.headers()["content-type"]).toContain("text/csv");
++    const csvText = await csv.text();
++    expect(csvText).toContain("Harbor Street Bakery,250.00,Paid,");
++    expect(csvText).not.toMatch(/fee|rate|base|2500|25000|98765432|Check 1042/i);
+     await context.close();
+ 
++    // staff: the partner's Commission card, and the Documents column on Partners
++    await page.goto(partnerUrl);
++    await hydrated(page);
++    const card = page.getByRole("region", { name: "Commission" });
++    await expect(card).toContainText("Rate: 10% of the fee (the program rate)");
++    await expect(card).toContainText("Payouts can be recorded.");
++    await expect(card.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" })).toContainText("Paid");
++    await axe(page);
++    await shot94d(page, "staff-partner-commission-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94d(page, "staff-partner-commission-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto(`/clients/${clientId}/funding/partners`);
++    await expect(page.getByRole("row").filter({ hasText: "Northgate Growth" })).toContainText("Ready for payouts");
++    await shot94d(page, "staff-partners-documents-1440");
++    await page.goto(partnerUrl);
++
+     // staff: both signed, the last 4 only, and the full number only through the vault's dialog
+     await page.reload();
+     await hydrated(page);
+@@ -556,11 +653,16 @@ test.describe.serial("partner portal", () => {
+     await signIn.getByRole("button", { name: "Save person" }).click();
+     await expect(signIn.getByRole("definition").filter({ hasText: "ana@northgate.example.net" })).toBeVisible();
+     await expect(agreementRow).toContainText(`by ${MARCUS}`);
++    // Task 94d (94c carry): the former person's taxpayer ID no longer reads "On file"
++    await expect(documents.getByRole("listitem").filter({ hasText: "Taxpayer ID" })).toContainText(`Needs a new W-9: the one on file is from ${MARCUS}, not ana@northgate.example.net.`);
+     await expect(agreementRow.getByRole("button", { name: "Send a new one" })).toBeVisible();
+     await expect(w9Row.getByRole("button", { name: "Send a new one" })).toBeVisible();
+     await shot94c(page, "staff-partner-documents-new-person-1440");
+     await agreementRow.getByRole("button", { name: "Send a new one" }).click();
+     await expect(agreementRow).toContainText("to ana@northgate.example.net");
+     await expect(agreementRow.getByRole("button", { name: "Send a new one" })).toHaveCount(0);
++    // Task 94d: no payout until Ana signs
++    await expect(page.getByRole("region", { name: "Commission" })).toContainText("Needs the agreement, the W-9 and the taxpayer ID before a payout can be recorded.");
++    await shot94d(page, "staff-partner-new-person-1440");
+   });
+ });
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index 1d248cc4..c0d6cd3a 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -1579,3 +1579,32 @@ export async function seedKnownContact(clientId: number, email: string): Promise
+ export async function setDealValues(clientId: number, cents: number): Promise<void> {
+   must(await adminClient().from("opportunities").update({ value_cents: cents }).eq("client_id", clientId).select("id"), "set the deal values");
+ }
++
++// Task 94d: a referral from the partner (by name) whose deal's fee is paid, the way a money holder or a paid invoice marks it: a contact, a
++// deal in the program's first pipeline worth `valueCents`, the referral, and a fee of 10% of `baseCents` moved to invoiced, then paid. The
++// fee trigger then makes the partner's commission line. Returns the deal's id.
++export async function seedPaidReferralFee(clientId: number, partnerName: string, business: string, baseCents: number, valueCents: number): Promise<number> {
++  const db = adminClient();
++  const partner = must(await db.from("partners").select("id").eq("client_id", clientId).eq("name", partnerName).single(), "find the partner");
++  const stage = must(
++    await db.from("pipeline_stages").select("id, pipeline_id, pipelines!inner(key)").eq("client_id", clientId).eq("pipelines.key", "business_funding").eq("key", "closing").single(),
++    "find the closing stage",
++  );
++  const contact = must(await db.from("contacts").insert({ client_id: clientId, first_name: "Owner", last_name: business, email: `owner-${randomUUID().slice(0, 8)}@example.test` }).select("id").single(), "make a contact");
++  const deal = must(
++    await db.from("opportunities").insert({ client_id: clientId, pipeline_id: stage.pipeline_id, stage_id: stage.id, contact_id: contact.id, name: business, value_cents: valueCents }).select("id").single(),
++    "make a deal",
++  );
++  must(
++    await db
++      .from("referrals")
++      .insert({ client_id: clientId, partner_id: partner.id, source: "form", contact_id: contact.id, opportunity_id: deal.id, first_name: "Owner", last_name: "One", business_name: business, purpose: "Equipment", outcome: "created", consent_version: "v2", consent_sha256: "a".repeat(64) })
++      .select("id"),
++    "make the referral",
++  );
++  const fee = must(await db.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents, rate_bp: 1000 }).select("id, amount_cents").single(), "make the fee");
++  must(await db.from("deal_fees").update({ status: "invoiced" }).eq("id", fee.id).select("id"), "invoice the fee");
++  const today = new Date().toISOString().slice(0, 10);
++  must(await db.from("deal_fees").update({ status: "paid", paid_on: today, paid_cents: fee.amount_cents }).eq("id", fee.id).select("id"), "pay the fee");
++  return deal.id;
++}
+diff --git a/tests/integration/partner-refusals.test.ts b/tests/integration/partner-refusals.test.ts
+index 9b2cd51c..77d57dab 100644
+--- a/tests/integration/partner-refusals.test.ts
++++ b/tests/integration/partner-refusals.test.ts
+@@ -63,6 +63,12 @@ test("documents: no template chosen, no W-9 without commission, a paused partner
+   expect((await owner.client.rpc("partner_set_status", { p_client_id: funding, p_partner_id: partnerId, p_status: "active" })).error).toBeNull();
+ });
+ 
++test("commissions: no rate for a partner who earns none, no payout before the documents (Task 94d)", async () => {
++  await refused(() => owner.client.rpc("commission_rule_save", { p_client_id: funding, p_partner_id: partnerId, p_kind: "flat", p_rate_bp: null as unknown as number, p_flat_cents: 30000 }), "PD010");
++  const today = new Date().toISOString().slice(0, 10);
++  await refused(() => owner.client.rpc("payout_record", { p_client_id: funding, p_partner_id: partnerId, p_line_ids: [1], p_total_cents: 100, p_paid_on: today, p_method: "check", p_reference: null as unknown as string }), "PD011");
++});
++
+ test("the portal side: a 4th live link, a program whose pipeline is missing", async () => {
+   for (let i = 0; i < 3; i += 1) ok(await admin.rpc("partner_link_issue", { p_client_id: funding, p_user_id: userId, p_token_hash: hash(), p_actor: owner.id }), "issue a link");
+   await refused(() => admin.rpc("partner_link_issue", { p_client_id: funding, p_user_id: userId, p_token_hash: hash(), p_actor: owner.id }), "PD007");
+diff --git a/tests/unit/audit/labels.test.ts b/tests/unit/audit/labels.test.ts
+index f861a611..30b2dd06 100644
+--- a/tests/unit/audit/labels.test.ts
++++ b/tests/unit/audit/labels.test.ts
+@@ -36,6 +36,8 @@ const CODES = [
+   "partner.claim_approved", "partner.claim_declined",
+   // partner agreement and W-9 (Task 94c)
+   "partner.documents_set", "partner.document_sent", "partner.tin_saved", "partner.commission_set",
++  // partner commissions and payouts (Task 94d): the money audit trigger on their three tables
++  ...["commission_rules", "commission_lines", "payouts"].flatMap((table) => ["insert", "update", "delete"].map((op) => `money.${table}.${op}`)),
+ ];
+ 
+ test("every action code the database writes has a label in words, and no label is left over", () => {
+@@ -57,6 +59,8 @@ test("every action code the database writes has a label in words, and no label i
+   expect(auditLabel("settings.signing_templates.update")).toBe("Changed a signing template"); // its archive too
+   expect(auditLabel("settings.signing_fields.delete")).toBe("Deleted a field of a signing template");
+   expect(auditLabel("grant.removed")).toBe("Removed access");
++  expect(auditLabel("money.payouts.insert")).toBe("Recorded a partner payout"); // Task 94d
++  expect(auditLabel("money.commission_lines.insert")).toBe("Partner earned a commission");
+   expect(auditLabel("vault.legal_hold")).toBe("Changed a legal hold");
+   expect(auditLabel("authorization_text.published")).toBe("Published an authorization text");
+   expect(auditLabel("authorization.granted")).toBe("Authorization given");
+diff --git a/tests/unit/automation/gallery.test.ts b/tests/unit/automation/gallery.test.ts
+index 7f6976f6..d163db80 100644
+--- a/tests/unit/automation/gallery.test.ts
++++ b/tests/unit/automation/gallery.test.ts
+@@ -171,6 +171,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
+   "document.signed": { params: {}, reads: "Starts when a document sent for signature is signed." },
+   "document.declined": { params: {}, reads: "Starts when a signer declines to sign a document sent for signature." },
+   "referral.received": { params: {}, reads: "Starts when a partner sends a referral." },
++  "partner.commission_earned": { params: {}, reads: "Starts when a partner earns a commission." },
+   "payment.received": { params: {}, reads: "Starts when a payment is received." },
+   "payment.failed": { params: {}, reads: "Starts when a payment fails." },
+   "payment.refunded": { params: {}, reads: "Starts when a payment is refunded." },
+diff --git a/tests/unit/automation/registry.test.ts b/tests/unit/automation/registry.test.ts
+index e02d1448..534c1e63 100644
+--- a/tests/unit/automation/registry.test.ts
++++ b/tests/unit/automation/registry.test.ts
+@@ -55,6 +55,8 @@ const CORE_TRIGGERS = {
+   "document.declined": "Document declined",
+   // Task 94b
+   "referral.received": "Partner referral received",
++  // Task 94d
++  "partner.commission_earned": "Partner commission earned",
+ };
+ // Task 24: the payment seam (core steps that need the client's payment provider)
+ const PAYMENT_ACTIONS = { "payment.create_link": "Create a payment link", "payment.refund": "Refund the payment" };
+@@ -477,6 +479,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
+   ["document.signed", {}],
+   ["document.declined", {}],
+   ["referral.received", {}],
++  ["partner.commission_earned", {}],
+   ["payment.received", {}],
+   ["payment.failed", {}],
+   ["payment.refunded", {}],
+diff --git a/tests/unit/automation/trigger-picker.test.ts b/tests/unit/automation/trigger-picker.test.ts
+index 7f3e3c12..d349d12c 100644
+--- a/tests/unit/automation/trigger-picker.test.ts
++++ b/tests/unit/automation/trigger-picker.test.ts
+@@ -29,8 +29,9 @@ test("a search matches the title, the sentence, the group and the words people u
+   expect(kinds("Money")).toContain("invoice.overdue");
+   expect(kinds("  ")).toHaveLength(picks.length);
+   expect(kinds("zzz")).toEqual([]);
+-  expect(kinds("partner referral")).toEqual(["referral.received"]); // Task 94b
+-  expect(kinds("affiliate")).toEqual(["referral.received"]);
++  expect(kinds("partner referral")).toEqual(["referral.received", "partner.commission_earned"]); // Task 94b, 94d
++  expect(kinds("affiliate")).toEqual(["referral.received", "partner.commission_earned"]);
++  expect(kinds("commission")).toEqual(["partner.commission_earned"]); // Task 94d
+ });
+ 
+ test("a workflow started from a trigger is named after it, and a schedule starts at 9:00 every day", () => {
+@@ -39,6 +40,7 @@ test("a workflow started from a trigger is named after it, and a schedule starts
+   expect(triggerWorkflowName("schedule")).toBe("On a schedule");
+   expect(triggerWorkflowName("manual")).toBe("Started by hand");
+   expect(triggerWorkflowName("referral.received")).toBe("When a partner sends a referral");
++  expect(triggerWorkflowName("partner.commission_earned")).toBe("When a partner earns a commission");
+   expect(triggerWorkflowName("nothing.here")).toBe("New workflow");
+   expect(newTriggerParams("schedule")).toEqual({ daily_at: "09:00" });
+   expect(newTriggerParams("lead.received")).toEqual({});
+diff --git a/tests/unit/partners/commissions.test.ts b/tests/unit/partners/commissions.test.ts
+new file mode 100644
+index 00000000..8f406854
+--- /dev/null
++++ b/tests/unit/partners/commissions.test.ts
+@@ -0,0 +1,59 @@
++import { expect, test } from "vitest";
++import { earningsCsv, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
++
++// Task 94d: the words and spreadsheets of partner commissions. Partners read amounts and words only (EN182): never a rate, a fee, a base,
++// a deal value or a payout's reference.
++
++test("a line reads one word, for the partner and for staff", () => {
++  expect(lineWord({ kind: "earned", status: "pending" }, "partner")).toBe("In review");
++  expect(lineWord({ kind: "earned", status: "pending" }, "staff")).toBe("To approve");
++  expect(lineWord({ kind: "earned", status: "approved" }, "partner")).toBe("Approved");
++  expect(lineWord({ kind: "earned", status: "paid" }, "partner")).toBe("Paid");
++  expect(lineWord({ kind: "earned", status: "void" }, "partner")).toBe("Cancelled");
++  expect(lineWord({ kind: "reversal", status: "pending" }, "partner")).toBe("Reversed");
++  expect(lineWord({ kind: "reversal", status: "pending" }, "staff")).toBe("Reversal to approve");
++  expect(lineWord({ kind: "reversal", status: "void" }, "partner")).toBe("Cancelled");
++});
++
++test("a rate in words, for staff only", () => {
++  expect(rateWords({ kind: "percent", rate_bp: 1000, flat_cents: null })).toBe("10% of the fee");
++  expect(rateWords({ kind: "percent", rate_bp: 1250, flat_cents: null })).toBe("12.5% of the fee");
++  expect(rateWords({ kind: "flat", rate_bp: null, flat_cents: 30000 })).toBe("$300.00 for each paid fee");
++  expect(rateWords(null)).toBe("No rate set");
++});
++
++test("what is on file reads what a payout still needs", () => {
++  expect(onFileWords({ agreement: true, w9: true, tin: true }, true)).toEqual({ ready: true, words: "Ready for payouts" });
++  expect(onFileWords({ agreement: true, w9: false, tin: true }, true)).toEqual({ ready: false, words: "Needs the W-9" });
++  expect(onFileWords({ agreement: false, w9: false, tin: false }, true)).toEqual({ ready: false, words: "Needs the agreement, the W-9 and the taxpayer ID" });
++  expect(onFileWords({ agreement: true, w9: false, tin: false }, false)).toEqual({ ready: false, words: "Agreement signed" });
++  expect(onFileWords({ agreement: false, w9: false, tin: false }, false)).toEqual({ ready: false, words: "Agreement not signed" });
++  expect(onFileWords(undefined, true)).toEqual({ ready: false, words: "Needs the agreement, the W-9 and the taxpayer ID" });
++});
++
++test("the payout methods are the database's", () => {
++  expect(PAYOUT_METHODS.map(([k]) => k)).toEqual(["check", "ach", "wire", "other"]);
++});
++
++test("the partner's statement is dates, businesses, amounts and words, with a total", () => {
++  const csv = earningsCsv([
++    { date: "2026-10-12", business: "=Ridgeline, Auto", kind: "earned", amount_cents: 30000, status: "pending", paid_on: null },
++    { date: "2026-10-01", business: "Bayview", kind: "reversal", amount_cents: -30000, status: "approved", paid_on: null },
++    { date: "2026-09-20", business: "Westfield", kind: "earned", amount_cents: 42000, status: "paid", paid_on: "2026-10-01" },
++  ]);
++  expect(csv).toBe(
++    'Date,Business,Amount,Status,Paid on\r\n2026-10-12,"\'=Ridgeline, Auto",300.00,In review,\r\n2026-10-01,Bayview,-300.00,Reversed,\r\n2026-09-20,Westfield,420.00,Paid,2026-10-01\r\n' +
++      "Total,,420.00,,\r\n",
++  );
++  expect(csv).not.toMatch(/rate|fee|base|value/i);
++});
++
++test("the year-end report is one line per partner paid in the year, with whether a taxpayer ID is on file and never its digits", () => {
++  const csv = yearEndCsv(2026, [
++    { name: "Northgate Accounting", code: "P-0002", paid_cents: 102000, payouts: 3, tin: true },
++    { name: "Lakeshore Capital", code: "P-0001", paid_cents: 55000, payouts: 1, tin: false },
++  ]);
++  expect(csv).toBe(
++    "Partner,Partner code,Paid in 2026,Payouts,Taxpayer ID on file\r\nLakeshore Capital,P-0001,550.00,1,No\r\nNorthgate Accounting,P-0002,1020.00,3,Yes\r\n",
++  );
++});

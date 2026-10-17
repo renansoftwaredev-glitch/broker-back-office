@@ -1,0 +1,1152 @@
+diff --git a/packs/shared/workflows.json b/packs/shared/workflows.json
+index 6c3481d8..7f353147 100644
+--- a/packs/shared/workflows.json
++++ b/packs/shared/workflows.json
+@@ -771,10 +771,10 @@
+           "kind": "send_sms",
+           "purpose": "transactional",
+           "params": {
+-            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your plan renews on {{event.renews_on}}. Reply here if you have a question.",
++            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your next payment for your plan is on {{event.renews_on}}. Reply here if you have a question.",
+             "email_fallback": {
+-              "subject": "Your plan with {{business.name}} renews on {{event.renews_on}}",
+-              "body": "Hi {{contact.first_name}},\n\nA reminder that your plan with {{business.name}} renews on {{event.renews_on}}.\n\nIf you have a question, reply to this email."
++              "subject": "Your next payment to {{business.name}} is on {{event.renews_on}}",
++              "body": "Hi {{contact.first_name}},\n\nA reminder that your next payment for your plan with {{business.name}} is on {{event.renews_on}}.\n\nIf you have a question, reply to this email."
+             }
+           },
+           "on_fail": { "mode": "task" }
+diff --git a/src/app/(app)/clients/[clientId]/invoices/page.tsx b/src/app/(app)/clients/[clientId]/invoices/page.tsx
+index d16e0e58..3fe454f0 100644
+--- a/src/app/(app)/clients/[clientId]/invoices/page.tsx
++++ b/src/app/(app)/clients/[clientId]/invoices/page.tsx
+@@ -186,7 +186,7 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
+       {subscriptions.length > 0 && (
+         <section aria-labelledby="subscriptions-title" className="flex flex-col gap-2">
+           <h2 id="subscriptions-title" className="section-title">Subscriptions</h2>
+-          <p className="meta">Plans at your payment provider, which charges the saved card. Cancel one on its customer&apos;s page. Repeating invoices are in the list above.</p>
++          <p className="meta">Plans at your payment provider, which charges the saved card. Cancel one on its customer&apos;s page. Repeating invoices are different: this app sends them, and they are under Invoices.</p>
+           <div className="card relative overflow-x-auto">
+             <table className="data-table">
+               <caption className="sr-only">Subscriptions, running first</caption>
+@@ -208,8 +208,8 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
+                       <th scope="row" className="font-normal">
+                         {sub.contacts && sub.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${sub.contact_id}#subscriptions`}>{contactName(sub.contacts)}</AppLink> : "No contact"}
+                       </th>
+-                      <td className="[overflow-wrap:anywhere]">{planName(sub)}</td>
+-                      <td className="num whitespace-nowrap">{priceWords(sub)}</td>
++                      <td className="min-w-36 break-words">{planName(sub)}</td>
++                      <td className="num min-w-24">{priceWords(sub)}</td>
+                       <td>
+                         <Chip tone={state.tone} dot>
+                           {state.words}
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index a12d3330..1a577612 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -1547,16 +1547,20 @@ export async function cancelSubscription(input: { subscription_id: number; when:
+     if (error) throw dbFailure(error, "cancel the subscription");
+     const db = scopedDb(createAdminSupabase(), row.client_id);
+     const name = isPaymentProvider(row.provider) ? PROVIDER_NAMES[row.provider] : "The provider";
++    let changed: boolean;
+     try {
+-      await cancelAtProvider({ clientId: row.client_id, db }, row, atPeriodEnd, `subscription:${row.client_id}:${row.id}:${data.when}`, userId);
++      changed = await cancelAtProvider({ clientId: row.client_id, db }, row, atPeriodEnd, `subscription:${row.client_id}:${row.id}:${data.when}`, userId);
+     } catch (failure) {
+       const code = failure instanceof ProviderError || failure instanceof DbError ? failure.code : "UNEXPECTED";
+       console.error("subscription: not cancelled", { code, clientId: row.client_id, subscriptionId: row.id });
+       if (code === "CONNECTION_MISSING" || code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING")
+         throw fail(`${name} is not connected, so this cannot be cancelled there. Connect it again on the Connections page, or cancel it in ${name}.`);
+       if (code === "CANCEL_IN_PROGRESS") throw fail("A cancel of this subscription is being sent right now. Refresh the page in a minute.");
++      if (code === "CANCEL_OUT_OF_DATE") throw fail(`${name} has changed this subscription since this page was loaded. Refresh the page, then try again.`);
+       throw fail(`${name} did not cancel this. Please try again, or cancel it in ${name}.`);
+     }
++    // fix round 1 (I-3): a success sentence only when something changed
++    if (!changed) throw fail(atPeriodEnd ? "Nothing to change: this subscription already ends at the end of its period." : "Nothing to change: this subscription is already cancelled.");
+     return { ok: true, data: { id: row.id } };
+   });
+ }
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 51dec6fc..eae0ee3d 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -257,6 +257,8 @@ export const REASON_TEXT: Record<string, string> = {
+   RETRY_NOT_SUPPORTED: "the invoice's provider cannot charge the saved card again",
+   PAYMENT_DECLINED: "the card was declined again",
+   STRIPE_UNKNOWN_STATUS: "Stripe gave the subscription a status this app does not know yet",
++  PROVIDER_RETRYING: "the payment provider will try this payment again itself, so the card was not charged twice", // EN230
++  CANCEL_OUT_OF_DATE: "the subscription changed at the payment provider since; the next run sees it as it is now",
+   // the daily summary (Task 23)
+   DIGEST_EMPTY: "there was nothing to report for the day",
+   NO_EMAIL_SENDER: "no email is connected for this client",
+diff --git a/src/lib/automation/executors.ts b/src/lib/automation/executors.ts
+index 276a6ec0..567eec00 100644
+--- a/src/lib/automation/executors.ts
++++ b/src/lib/automation/executors.ts
+@@ -504,8 +504,9 @@ async function runSubscription(ctx: StepContext): Promise<SubscriptionRow | null
+   return (data as SubscriptionRow | null) ?? null;
+ }
+ 
+-// "Cancel the subscription": the run's subscription, or (older_active) the contact's running subscriptions at the same provider mirrored
+-// before it (an upgrade ends the old plan), each cancelled at its provider once (cancelAtProvider), keyed per subscription. The step names
++// "Cancel the subscription": the run's subscription, or (older_active) the contact's running subscriptions at the same provider that
++// started there before it (an upgrade ends the old plan, add-ons too), each cancelled at its provider once (cancelAtProvider), keyed per
++// subscription and renewal. The step names
+ // the provider's connection, so a refusal for access holds it (CONNECTION_INVALID).
+ const cancelSubscription: Executor = async (ctx, node, key, step) => {
+   const { at_period_end: atPeriodEnd, which } = node.params as { at_period_end: boolean; which: "this" | "older_active" };
+@@ -514,13 +515,16 @@ const cancelSubscription: Executor = async (ctx, node, key, step) => {
+   let targets = [sub];
+   if (which === "older_active") {
+     if (sub.contact_id === null) return { status: "done", code: "NO_OTHER_SUBSCRIPTION" };
++    // fix round 1 (I-2): "older" is Stripe's own start, not the order the mirror saw them in
++    if (!sub.provider_started_at) return { status: "done", code: "NO_OTHER_SUBSCRIPTION" };
+     const { data, error } = await ctx.db
+       .select("subscriptions", SUBSCRIPTION_COLUMNS)
+       .eq("contact_id", sub.contact_id)
+       .eq("provider", sub.provider)
+-      .lt("id", sub.id)
++      .neq("id", sub.id)
++      .lt("provider_started_at", sub.provider_started_at)
+       .in("status", RUNNING)
+-      .order("id")
++      .order("provider_started_at")
+       .limit(20);
+     if (error) throw new DbError("read the contact's subscriptions", error.code);
+     targets = (data ?? []) as SubscriptionRow[];
+@@ -533,7 +537,9 @@ const cancelSubscription: Executor = async (ctx, node, key, step) => {
+ };
+ 
+ // "Try the payment again", when the provider keeps the customer's card (step.ts sends the pay link otherwise): the run's subscription
+-// renewal charged again under the step's key. One paid since is done with nothing sent.
++// renewal read again at the provider (EN230), then charged under the step's key only when the provider has stopped retrying it. One paid
++// since is done (ALREADY_PAID); one the provider will retry itself is done with nothing charged (PROVIDER_RETRYING: step.ts sends the
++// hosted page in that case, so this is only a race between its read and this one).
+ const retryPayment: Executor = async (ctx, _node, key, step) => {
+   const invoice = await loadInvoice(ctx.db, ctx.run);
+   if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
+@@ -542,10 +548,21 @@ const retryPayment: Executor = async (ctx, _node, key, step) => {
+   const provider = isPaymentProvider(invoice.provider) ? paymentProvider(invoice.provider) : null;
+   if (!provider?.retryCharge || !invoice.provider_invoice_id) throw new ProviderError("RETRY_NOT_SUPPORTED", 400, false, null);
+   step.connection = provider.key;
++  const state = provider.retryState ? await provider.retryState(payContext(ctx), invoice.provider_invoice_id) : "chargeable";
++  if (state === "paid") return { status: "done", code: "ALREADY_PAID" };
++  if (state === "provider_retrying") return { status: "done", code: "PROVIDER_RETRYING" };
++  if (state === "closed") throw new ProviderError("INVOICE_CLOSED", 400, false, null);
+   await provider.retryCharge(payContext(ctx), invoice.provider_invoice_id, key);
+   return { status: "done", providerRef: invoice.provider_invoice_id };
+ };
+ 
++/** EN230: where a renewal that charges a saved card stands at its provider now (null when it charges no saved card here). */
++export async function renewalRetryState(ctx: StepContext, invoice: { provider: string; provider_invoice_id: string | null; subscription_id: number | null } | null) {
++  if (!chargesSavedCard(invoice) || !invoice?.provider_invoice_id || !isPaymentProvider(invoice.provider)) return null;
++  const provider = paymentProvider(invoice.provider);
++  return provider?.retryState ? provider.retryState(payContext(ctx), invoice.provider_invoice_id) : "chargeable";
++}
++
+ /** Whether "Try the payment again" charges the saved card (Task 37): a subscription renewal kept here, at a provider that retries off
+  *  session. Anything else gets its pay link again. */
+ export function chargesSavedCard(invoice: { provider: string; subscription_id: number | null } | null): boolean {
+diff --git a/src/lib/automation/goals.ts b/src/lib/automation/goals.ts
+index bac13e86..f4313875 100644
+--- a/src/lib/automation/goals.ts
++++ b/src/lib/automation/goals.ts
+@@ -92,13 +92,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
+     goal: "Get paid",
+     title: "Remind before each renewal",
+     when: "When a subscription renews in 3 days",
+-    rest: ", text the customer the day it renews, or email it when a text cannot go.",
++    rest: ", text the customer the day of their next payment, or email it when a text cannot go.",
+   },
+   plan_change: {
+     goal: "Get paid",
+     title: "End the old plan on an upgrade",
+     when: "When a subscription starts",
+-    rest: ", cancel the contact's older subscriptions at the same provider when their paid period ends.",
++    rest: ", cancel every other plan of that contact at the same provider that started before it, add-ons too, when its paid period ends.",
+   },
+   agency_dunning: {
+     goal: "Get paid",
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index 042ec575..1ceae0a5 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -29,7 +29,7 @@ import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow
+ import { failureTitle } from "./describe";
+ import { buildEffect, type Effect, loadRecord } from "./effects";
+ import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
+-import { type ActionNode, chargesSavedCard, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
++import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor, renewalRetryState } from "./executors";
+ import { linkToken } from "./links";
+ import { connectionProviders } from "./needs";
+ import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
+@@ -76,7 +76,7 @@ type RunContext = Pick<StepContext, "db" | "run" | "now" | "random"> & { version
+ type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: { node: string; count: number }; vars?: Record<string, string> };
+ type Detail = Record<string, string | number | boolean | null>;
+ type Texts = { subject?: string; body: string };
+-type StepRow = { id: number; status: string; error_code: string | null };
++type StepRow = { id: number; status: string; error_code: string | null; provider: string | null };
+ type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none" };
+ type Begun = { applied: false } | { existing: string } | GateDecision | { go: true; step_run_id: number; message_id: number | null; first_sms: boolean; to: Json };
+ 
+@@ -258,7 +258,7 @@ async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provi
+ 
+ async function stepAt(ctx: StepContext, visitNo = ctx.run.visit_no): Promise<StepRow | null> {
+   const { data, error } = await ctx.db
+-    .select("step_runs", "id, status, error_code")
++    .select("step_runs", "id, status, error_code, provider")
+     .eq("enrollment_id", ctx.run.id)
+     .eq("node_id", ctx.run.node_id)
+     .eq("visit_no", visitNo)
+@@ -796,11 +796,24 @@ async function sendEstimate(ctx: StepContext, node: ActionNode, spec: ActionSpec
+ // step's key); any other open invoice gets its pay link again through the same path as every message: the provider's pay page when the
+ // invoice has one (Task 36 re-review carry: never a second link), else its own /i/ page. A funding client's goes by email whatever the
+ // step says (the funding offer policy). One already paid or closed sends nothing.
++// EN230 (fix round 1, I-1): a renewal at a provider that keeps the card is read again there first: paid → the executor ends it as
++// ALREADY_PAID with no call; the provider will retry it itself (its next attempt is set) → the hosted page by message, never a second
++// charge; open with no next attempt → the charge. On a resumed step the kind it began as is kept (a message has a sending provider, the
++// charge is the core connector's), so a step never changes its way half done.
+ async function retryPayment(ctx: StepContext, node: ActionNode, spec: ActionSpec, chosen: "sms" | "email") {
+   const invoice = await loadInvoice(ctx.db, ctx.run);
+-  if (chargesSavedCard(invoice)) return runOutside(ctx, node, { ...spec, delivery: "idempotent_key" }); // the step's key makes a retry safe
++  const charge = { ...spec, delivery: "idempotent_key" as const }; // the step's key makes a retried charge safe
++  const begun = await stepAt(ctx);
++  if (begun) {
++    if (begun.provider === spec.connector) return runOutside(ctx, node, charge);
++  } else {
++    // a read that fails goes the charge's way: the executor reads again, and its failure is handled as a provider's (held, retried)
++    const state = ctx.demo ? null : await renewalRetryState(ctx, invoice).catch(() => "chargeable" as const); // a demo client reaches no provider
++    if (state === "paid" || state === "chargeable") return runOutside(ctx, node, charge);
++    if (state === "closed") return fail(ctx, node, spec, "INVOICE_CLOSED", {});
++  }
+   const channel = ctx.statusOnly ? "email" : chosen;
+-  if (!(await stepAt(ctx)) && (!invoice || !invoiceOpen(invoice) || invoice.status === "draft"))
++  if (!begun && (!invoice || !invoiceOpen(invoice) || invoice.status === "draft"))
+     return fail(ctx, node, spec, invoice?.status === "paid" ? "ALREADY_PAID" : "NO_INVOICE", {}, { channel });
+   const texts = invoice?.hosted_url ? RETRY_TEXTS.pay : RETRY_TEXTS.page;
+   // a text falls back to the same words by email when it cannot go (as a text step's email fallback does)
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index ea09b1fe..e202411e 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -2547,14 +2547,14 @@ isOneToOne: false
+                   ]
+                 },"subscriptions": {
+                   Row: {
+-                    "amount_cents": number,"cancel_at_period_end": boolean,"canceled_at": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"description": string | null,"id": number,"interval": string,"interval_count": number,"next_charge_on": string | null,"provider": string,"provider_customer_id": string | null,"provider_subscription_id": string,"reminded_for": string | null,"started_at": string | null,"status": string,"trial_ends_on": string | null,"updated_at": string
++                    "amount_cents": number,"amount_varies": boolean,"cancel_at_period_end": boolean,"canceled_at": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"description": string | null,"id": number,"interval": string,"interval_count": number,"next_charge_on": string | null,"provider": string,"provider_customer_id": string | null,"provider_started_at": string | null,"provider_subscription_id": string,"reminded_for": string | null,"started_at": string | null,"status": string,"synced_at": string | null,"trial_ends_on": string | null,"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "amount_cents": number,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval": string,"interval_count"?: number,"next_charge_on"?: string | null,"provider": string,"provider_customer_id"?: string | null,"provider_subscription_id": string,"reminded_for"?: string | null,"started_at"?: string | null,"status": string,"trial_ends_on"?: string | null,"updated_at"?: string
++                    "amount_cents": number,"amount_varies"?: boolean,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval": string,"interval_count"?: number,"next_charge_on"?: string | null,"provider": string,"provider_customer_id"?: string | null,"provider_started_at"?: string | null,"provider_subscription_id": string,"reminded_for"?: string | null,"started_at"?: string | null,"status": string,"synced_at"?: string | null,"trial_ends_on"?: string | null,"updated_at"?: string
+                   }
+                   Update: {
+-                    "amount_cents"?: number,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval"?: string,"interval_count"?: number,"next_charge_on"?: string | null,"provider"?: string,"provider_customer_id"?: string | null,"provider_subscription_id"?: string,"reminded_for"?: string | null,"started_at"?: string | null,"status"?: string,"trial_ends_on"?: string | null,"updated_at"?: string
++                    "amount_cents"?: number,"amount_varies"?: boolean,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval"?: string,"interval_count"?: number,"next_charge_on"?: string | null,"provider"?: string,"provider_customer_id"?: string | null,"provider_started_at"?: string | null,"provider_subscription_id"?: string,"reminded_for"?: string | null,"started_at"?: string | null,"status"?: string,"synced_at"?: string | null,"trial_ends_on"?: string | null,"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+@@ -3825,7 +3825,7 @@ isOneToOne: false
+ { Args: { "p_actor": string,"p_at_period_end": boolean,"p_client_id": number,"p_subscription_id": number }; Returns: boolean
+                            },
+ "subscription_from_provider":
+-{ Args: { "p_amount_cents": number,"p_cancel_at_period_end": boolean,"p_canceled_at": string,"p_client_id": number,"p_customer_id": string,"p_description": string,"p_email": string,"p_interval": string,"p_interval_count": number,"p_next_charge_at": string,"p_provider": string,"p_status": string,"p_subscription_id": string,"p_trial_ends_at": string }; Returns: number
++{ Args: { "p_amount_cents": number,"p_amount_varies": boolean,"p_cancel_at_period_end": boolean,"p_canceled_at": string,"p_client_id": number,"p_customer_id": string,"p_description": string,"p_email": string,"p_interval": string,"p_interval_count": number,"p_next_charge_at": string,"p_provider": string,"p_started_at": string,"p_status": string,"p_subscription_id": string,"p_synced_at": string,"p_trial_ends_at": string }; Returns: number
+                            },
+ "subscription_invoice_keep":
+ { Args: { "p_client_id": number,"p_hosted_url": string,"p_invoice_id": string,"p_number": string,"p_provider": string,"p_subscription_id": string,"p_total_cents": number }; Returns: number
+diff --git a/src/lib/payments/provider.ts b/src/lib/payments/provider.ts
+index c4cc582f..18dbe230 100644
+--- a/src/lib/payments/provider.ts
++++ b/src/lib/payments/provider.ts
+@@ -36,8 +36,14 @@ export type ProviderSubscription = {
+   trialEndsAt: string | null;
+   cancelAtPeriodEnd: boolean;
+   canceledAt: string | null;
++  startedAt: string | null; // when it started at the provider (fix round 1, I-2)
++  syncedAt: string; // when this copy was fetched: an older copy never overwrites a newer one (M-1)
++  amountVaries: boolean; // a metered or tiered price has no fixed amount (M-4)
+ };
+ 
++/** Where a failed invoice stands at its provider, read just before a retry (EN230). */
++export type RetryState = "paid" | "provider_retrying" | "chargeable" | "closed";
++
+ /** One part of a hosted invoice (Task 35): a line (quantity × unit price), or an amount (a discount or coupon below 0, a tax above). The
+  *  parts add up to the invoice total; a provider that cannot show parts shows the total only. */
+ export type InvoiceItem = { description: string; amountCents: number; quantity?: number; unitCents?: number };
+@@ -67,6 +73,10 @@ export type PaymentProvider = {
+   retryCharge?(ctx: PayContext, providerInvoiceId: string, key: string): Promise<void>;
+   // Task 37: a subscription ended now, or at the end of its period; the provider's subscription as it is after the change
+   cancelSubscription?(ctx: PayContext, providerSubscriptionId: string, atPeriodEnd: boolean, key: string): Promise<ProviderSubscription>;
++  // Task 37 fix round 1: the subscription as the provider has it now (null: not found), to settle a cancel whose outcome was lost (I-3)
++  fetchSubscription?(ctx: PayContext, providerSubscriptionId: string): Promise<ProviderSubscription | null>;
++  // EN230: the invoice as the provider has it now: paid, retried by the provider itself (its next attempt is set), or open to charge
++  retryState?(ctx: PayContext, providerInvoiceId: string): Promise<RetryState>;
+   parseWebhook(raw: string, headers: Headers, secret: string, now: number): Promise<PaymentEvent[] | null>;
+ };
+ 
+diff --git a/src/lib/payments/providers/stripe.ts b/src/lib/payments/providers/stripe.ts
+index 0029b774..c49bd685 100644
+--- a/src/lib/payments/providers/stripe.ts
++++ b/src/lib/payments/providers/stripe.ts
+@@ -9,7 +9,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
+ import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
+ import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
+ import { stripSensitive } from "@/lib/funding/sensitive";
+-import type { PayContext, PaymentEvent, PaymentProvider, ProviderSubscription } from "../provider";
++import type { PayContext, PaymentEvent, PaymentProvider, ProviderSubscription, RetryState } from "../provider";
+ 
+ /**
+  * The client's connected account: a missing connection (or one that never finished) is CONNECTION_MISSING; one Stripe stopped (or a
+@@ -143,6 +143,30 @@ export const stripeProvider: PaymentProvider = {
+     return mirrorOf(changed, null);
+   },
+ 
++  // Fix round 1 (I-3): the subscription now, to settle a cancel whose answer was lost or whose run stopped half way
++  async fetchSubscription(ctx, providerSubscriptionId) {
++    if (!/^sub_[A-Za-z0-9]{1,250}$/.test(providerSubscriptionId)) throw new ProviderError("NO_SUBSCRIPTION", 400, false, null);
++    const account = await connectedAccount(ctx);
++    try {
++      return mirrorOf(await stripeClient().subscriptions.retrieve(providerSubscriptionId, { expand: PLAN_EXPAND }, { stripeAccount: account }), null);
++    } catch (error) {
++      if (error instanceof Stripe.errors.StripeError && error.statusCode === 404) return null;
++      throw error instanceof ProviderError ? error : stripeFailure(error);
++    }
++  },
++
++  // EN230: the failed renewal read again just before a retry (a GET, no key). Paid: nothing to do. next_payment_attempt set: Stripe will
++  // retry it itself, so the workflow sends the hosted page instead of charging the card a second time. Open with no next attempt: the
++  // workflow may charge it. Anything else (void, uncollectible, draft) is closed.
++  async retryState(ctx, providerInvoiceId): Promise<RetryState> {
++    if (!/^in_[A-Za-z0-9]{1,250}$/.test(providerInvoiceId)) throw new ProviderError("NO_INVOICE", 400, false, null);
++    const account = await connectedAccount(ctx);
++    const invoice = await onAccount(() => stripeClient().invoices.retrieve(providerInvoiceId, {}, { stripeAccount: account }));
++    if (invoice.status === "paid") return "paid";
++    if (invoice.status !== "open") return "closed";
++    return invoice.next_payment_attempt ? "provider_retrying" : "chargeable";
++  },
++
+   // The interface's webhook reader: the event checked on its exact text, then connectEffects on its account. The Connect route
+   // (api/hooks/stripe/connect) does the same with its event-id dedupe and the client lookup around it.
+   async parseWebhook(raw, headers, secret) {
+@@ -186,7 +210,7 @@ const isoOf = (seconds: number | null | undefined) => (typeof seconds === "numbe
+  */
+ // The first item's product, so the plan has its product's name (4 levels, Stripe's expand limit).
+ const PLAN_EXPAND = ["items.data.price.product"];
+-export function mirrorOf(sub: Stripe.Subscription, email: string | null): ProviderSubscription {
++export function mirrorOf(sub: Stripe.Subscription, email: string | null, fetchedAt: Date = new Date()): ProviderSubscription {
+   const items = sub.items?.data ?? [];
+   const first = items[0];
+   const recurring = first?.price?.recurring;
+@@ -203,12 +227,15 @@ export function mirrorOf(sub: Stripe.Subscription, email: string | null): Provid
+     status,
+     description: words ? stripSensitive(words).text.slice(0, 200) : null,
+     amountCents: items.reduce((sum, item) => sum + (item.price?.unit_amount ?? 0) * (item.quantity ?? 1), 0),
++    amountVaries: items.some((item) => typeof item.price?.unit_amount !== "number"), // metered or tiered: no fixed amount (M-4)
+     interval: recurring && INTERVALS.has(recurring.interval) ? (recurring.interval as ProviderSubscription["interval"]) : "month",
+     intervalCount: Math.min(Math.max(recurring?.interval_count ?? 1, 1), 365),
+     nextChargeAt: ends.length > 0 ? isoOf(Math.min(...ends)) : null,
+     trialEndsAt: isoOf(sub.trial_end),
+     cancelAtPeriodEnd: sub.cancel_at_period_end === true,
+     canceledAt: isoOf(sub.canceled_at),
++    startedAt: isoOf(sub.start_date),
++    syncedAt: fetchedAt.toISOString(),
+   };
+ }
+ 
+@@ -251,9 +278,12 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
+       case "invoice.payment_failed": {
+         const invoice = await stripe.invoices.retrieve(id, {}, opts);
+         if (invoice.status !== "open" || invoice.attempt_count < 1) return NOTHING;
+-        // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored
++        // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored;
++        // fix round 1 (M-2): the subscription is re-fetched too, so one not mirrored yet (events come in any order) is mirrored first
+         const subscription = idOf(invoice.parent?.subscription_details?.subscription);
++        const mirrored = subscription ? await subscriptionWithEmail(stripe, subscription, opts) : null;
+         return {
++          ...(mirrored && { subscription: mirrored }),
+           payments: [{ type: "failed", providerPaymentId: `${id}:attempt:${invoice.attempt_count}`, providerInvoiceId: id, amountCents: invoice.amount_due, method: "other", failureCode: "STRIPE_PAYMENT_FAILED", occurredAt: at(event.created) }],
+           ...(subscription && { subscriptionInvoice: { providerSubscriptionId: subscription, providerInvoiceId: id, number: invoice.number ?? null, totalCents: invoice.amount_due, url: invoice.hosted_invoice_url ?? null } }),
+         };
+@@ -264,12 +294,8 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
+       case "customer.subscription.deleted":
+       case "customer.subscription.paused":
+       case "customer.subscription.resumed": {
+-        const sub = await stripe.subscriptions.retrieve(id, { expand: PLAN_EXPAND }, opts);
+-        if (!SUB_STATUS[sub.status]) return NOTHING;
+-        const customerId = idOf(sub.customer);
+-        const customer = customerId ? await stripe.customers.retrieve(customerId, {}, opts) : null;
+-        const email = customer && !customer.deleted ? (customer.email ?? null) : null;
+-        return { payments: [], subscription: mirrorOf(sub, email) };
++        const mirrored = await subscriptionWithEmail(stripe, id, opts);
++        return mirrored ? { payments: [], subscription: mirrored } : NOTHING;
+       }
+       case "invoice.voided":
+       case "invoice.marked_uncollectible": {
+@@ -302,6 +328,17 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
+   }
+ }
+ 
++// A subscription re-fetched on its account, with its customer's email (to find the contact); null for a status Stripe adds later.
++async function subscriptionWithEmail(stripe: Stripe, id: string, opts: { stripeAccount: string }): Promise<ProviderSubscription | null> {
++  const sub = await stripe.subscriptions.retrieve(id, { expand: PLAN_EXPAND }, opts);
++  if (!SUB_STATUS[sub.status]) return null;
++  const fetchedAt = new Date();
++  const customerId = idOf(sub.customer);
++  const customer = customerId ? await stripe.customers.retrieve(customerId, {}, opts) : null;
++  const email = customer && !customer.deleted ? (customer.email ?? null) : null;
++  return mirrorOf(sub, email, fetchedAt);
++}
++
+ // The paid events a payload alone can record (Task 26 re-review carry, Task 34a).
+ export const PAID_EVENTS: ReadonlySet<string> = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded", "invoice.paid"]);
+ 
+diff --git a/src/lib/payments/spec.ts b/src/lib/payments/spec.ts
+index 728465b6..33a45eba 100644
+--- a/src/lib/payments/spec.ts
++++ b/src/lib/payments/spec.ts
+@@ -79,8 +79,8 @@ export const paymentActions: ActionSpec[] = [
+     describe: (params) => `Send the estimate by ${(params as { channel?: string } | null)?.channel === "sms" ? "text" : "email"}`,
+   }),
+   // Task 37: a subscription at its provider (the run's own: the event's, else its invoice's, else the contact's newest running one) ended at
+-  // the end of the period it is paid for, or now; "older_active" ends the contact's other running subscriptions at the same provider, so
+-  // an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
++  // the end of the period it is paid for, or now; "older_active" ends every other running plan of the contact at the same provider that
++  // started there before this one, add-ons too, so an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
+   defineAction({
+     kind: "payment.cancel_subscription",
+     connector: "core",
+@@ -99,7 +99,7 @@ export const paymentActions: ActionSpec[] = [
+         label: "Which subscription",
+         input: "select",
+         options: ["this", "older_active"],
+-        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. Repeating invoices are not subscriptions: stop those on the contact's page.",
++        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The contact's other subscriptions means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
+       },
+       { key: "at_period_end", label: "Let it run to the end of the period already paid", input: "checkbox", checked: true, help: "Untick it to end it now." },
+     ],
+diff --git a/src/lib/payments/subscription-view.ts b/src/lib/payments/subscription-view.ts
+index 4eddc909..8eb1c8c1 100644
+--- a/src/lib/payments/subscription-view.ts
++++ b/src/lib/payments/subscription-view.ts
+@@ -6,7 +6,7 @@ import { formatMoney } from "@/lib/money";
+ import { isPaymentProvider, PROVIDER_NAMES } from "./capabilities";
+ 
+ export const SUBSCRIPTION_VIEW_COLUMNS =
+-  "id, contact_id, provider, status, description, amount_cents, interval, interval_count, next_charge_on, trial_ends_on, cancel_at_period_end, canceled_at";
++  "id, contact_id, provider, status, description, amount_cents, amount_varies, interval, interval_count, next_charge_on, trial_ends_on, cancel_at_period_end, canceled_at";
+ export type SubscriptionView = {
+   id: number;
+   contact_id: number | null;
+@@ -14,6 +14,7 @@ export type SubscriptionView = {
+   status: string;
+   description: string | null;
+   amount_cents: number;
++  amount_varies: boolean; // a metered or tiered price: no fixed amount
+   interval: string;
+   interval_count: number;
+   next_charge_on: string | null;
+@@ -26,10 +27,10 @@ export const planName = (s: Pick<SubscriptionView, "description">) => s.descript
+ export const providerName = (key: string) => (isPaymentProvider(key) ? PROVIDER_NAMES[key] : key);
+ 
+ const UNITS: Record<string, string> = { day: "day", week: "week", month: "month", year: "year" };
+-/** "$49.00 a month", "$120.00 every 3 months". */
+-export function priceWords(s: Pick<SubscriptionView, "amount_cents" | "interval" | "interval_count">): string {
++/** "$49.00 a month", "$120.00 every 3 months"; "Varies a month" for a metered or tiered price (never $0.00). */
++export function priceWords(s: Pick<SubscriptionView, "amount_cents" | "amount_varies" | "interval" | "interval_count">): string {
+   const unit = UNITS[s.interval] ?? s.interval;
+-  return `${formatMoney(s.amount_cents)} ${s.interval_count > 1 ? `every ${s.interval_count} ${unit}s` : `a ${unit}`}`;
++  return `${s.amount_varies ? "Varies" : formatMoney(s.amount_cents)} ${s.interval_count > 1 ? `every ${s.interval_count} ${unit}s` : `a ${unit}`}`;
+ }
+ 
+ /** A running subscription can be cancelled here (owners and admins, at a provider that cancels). */
+diff --git a/src/lib/payments/subscriptions.ts b/src/lib/payments/subscriptions.ts
+index b4ed1b83..11b98d31 100644
+--- a/src/lib/payments/subscriptions.ts
++++ b/src/lib/payments/subscriptions.ts
+@@ -22,46 +22,108 @@ export async function keepSubscription(db: ScopedDb, provider: string, sub: Prov
+     p_trial_ends_at: sub.trialEndsAt as string,
+     p_cancel_at_period_end: sub.cancelAtPeriodEnd,
+     p_canceled_at: sub.canceledAt as string,
++    p_started_at: sub.startedAt as string,
++    p_synced_at: sub.syncedAt,
++    p_amount_varies: sub.amountVaries,
+   });
+   if (error) throw new DbError("keep the subscription", error.code);
+   return data as number;
+ }
+ 
+-export type SubscriptionRow = { id: number; contact_id: number | null; provider: string; provider_subscription_id: string; status: string; cancel_at_period_end: boolean };
+-export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end";
++export type SubscriptionRow = {
++  id: number;
++  contact_id: number | null;
++  provider: string;
++  provider_subscription_id: string;
++  status: string;
++  cancel_at_period_end: boolean;
++  next_charge_on: string | null;
++  synced_at: string | null;
++  provider_started_at: string | null;
++};
++export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end, next_charge_on, synced_at, provider_started_at";
++
++const shows = (now: ProviderSubscription, atPeriodEnd: boolean) => now.status === "canceled" || (atPeriodEnd && now.cancelAtPeriodEnd);
++
++/**
++ * The cancel's own request key (fix round 1, I-3): the subscription, the way, its renewal and the copy of it the cancel was asked on. A
++ * plan the customer kept at the provider since (its copy changed) gets a new key, so a second cancel is sent again; the same click or
++ * run twice on the same copy gets the same key, so the provider is asked once.
++ */
++export function cancelRequestKey(sub: Pick<SubscriptionRow, "provider_subscription_id" | "next_charge_on" | "synced_at">, atPeriodEnd: boolean): string {
++  const copy = sub.synced_at ? Date.parse(sub.synced_at) : 0;
++  return `subscription-cancel:${sub.provider_subscription_id}:${atPeriodEnd ? "period_end" : "now"}:${sub.next_charge_on ?? "none"}:${copy}`;
++}
+ 
+ /**
+- * One subscription cancelled at its provider, at most once per subscription and way (now, or at the period's end): the request is
+- * recorded first (provider_request_begin), so a second run, a retried step or a second click finds it done and the provider is not called
+- * again; a refusal or a lost answer frees it (the update carries the same idempotency key on the next try, so the provider applies it
+- * once). Then the cancel is recorded and audited (subscription_cancelled_here; actor null = an engine step), and the provider's answer
+- * written into the mirror.
+- * Returns false when there was nothing to do (already cancelled, or already ending at its period's end).
++ * One subscription cancelled at its provider, once per request key (cancelRequestKey). The request is recorded first
++ * (provider_request_begin). The crash rule (review I-3): both ways do the same if sent twice, so an outcome that is not known (a run that
++ * stopped half way, an answer that was lost, a refusal) is never final: the subscription is read at the provider, and when it already
++ * shows the cancel, the request is done and the cancel recorded; otherwise the request is freed (and, for one left half way, sent again).
++ * The provider's key carries the renewal and the copy too, so a retry within its 24 hours is applied once. Then the cancel is recorded
++ * and audited (subscription_cancelled_here; actor null = an engine step), and the provider's copy written into the mirror.
++ * Returns false when there was nothing to change (already cancelled, or already ending at its period's end).
+  */
+ export async function cancelAtProvider(ctx: PayContext, sub: SubscriptionRow, atPeriodEnd: boolean, key: string, actor: string | null): Promise<boolean> {
+   if (sub.status === "canceled" || (atPeriodEnd && sub.cancel_at_period_end)) return false;
+   const provider = isPaymentProvider(sub.provider) ? paymentProvider(sub.provider) : null;
+   if (!provider?.cancelSubscription || !isPaymentProvider(sub.provider) || !CAPABILITIES[sub.provider].cancelSubscription) throw new ProviderError("CANCEL_NOT_SUPPORTED", 400, false, null);
+-  const requestKey = `subscription-cancel:${sub.provider_subscription_id}:${atPeriodEnd ? "period_end" : "now"}`;
+-  const begun = await ctx.db.rpc("provider_request_begin", { p_provider: sub.provider, p_request_key: requestKey });
+-  if (begun.error) throw new DbError("start the cancel", begun.error.code);
+-  if (begun.data === "done") return false;
+-  if (begun.data !== "go") throw new ProviderError("CANCEL_IN_PROGRESS", 409, false, null);
++  const requestKey = cancelRequestKey(sub, atPeriodEnd);
++  const providerKey = `${key}:${sub.next_charge_on ?? "none"}:${sub.synced_at ? Date.parse(sub.synced_at) : 0}`;
++  const begin = async () => {
++    const { data, error } = await ctx.db.rpc("provider_request_begin", { p_provider: sub.provider, p_request_key: requestKey });
++    if (error) throw new DbError("start the cancel", error.code);
++    return data as string;
++  };
+   const finish = async (status: "done" | "failed") => {
+     const { error } = await ctx.db.rpc("provider_request_finish", { p_provider: sub.provider, p_request_key: requestKey, p_status: status });
+     if (error) throw new DbError("record the cancel", error.code);
+   };
++  const record = async (now: ProviderSubscription) => {
++    // the cancel recorded (audited, and subscription.cancelled for one ended now) before the provider's copy is written over it
++    const { error } = await ctx.db.rpc("subscription_cancelled_here", { p_subscription_id: sub.id, p_at_period_end: atPeriodEnd, p_actor: actor as string });
++    if (error) throw new DbError("record the cancel", error.code);
++    await keepSubscription(ctx.db, sub.provider, now);
++  };
++  const fetchNow = async () => (provider.fetchSubscription ? provider.fetchSubscription(ctx, sub.provider_subscription_id) : null);
++
++  let begun = await begin();
++  if (begun === "done") {
++    // asked and answered on this very copy, but the mirror did not follow (its write failed): settle it from the provider
++    const now = await fetchNow();
++    if (now && shows(now, atPeriodEnd)) {
++      await record(now);
++      return true;
++    }
++    throw new ProviderError("CANCEL_OUT_OF_DATE", 409, false, null);
++  }
++  if (begun !== "go") {
++    // left "sending" by a run that stopped half way (or one in flight): read the provider before anything is sent again
++    const now = await fetchNow();
++    if (now && shows(now, atPeriodEnd)) {
++      await finish("done");
++      await record(now);
++      return true;
++    }
++    await finish("failed");
++    begun = await begin();
++    if (begun !== "go") throw new ProviderError("CANCEL_IN_PROGRESS", 409, false, null);
++  }
+   let changed: ProviderSubscription;
+   try {
+-    changed = await provider.cancelSubscription(ctx, sub.provider_subscription_id, atPeriodEnd, key);
++    changed = await provider.cancelSubscription(ctx, sub.provider_subscription_id, atPeriodEnd, providerKey);
+   } catch (error) {
++    // refused, or done with its answer lost: the provider says which
++    const now = await fetchNow().catch(() => null);
++    if (now && shows(now, atPeriodEnd)) {
++      await finish("done");
++      await record(now);
++      return true;
++    }
+     await finish("failed");
+     throw error;
+   }
+   await finish("done");
+-  // the cancel recorded (audited, and subscription.cancelled for one ended now) before the provider's copy is written over it
+-  const { error } = await ctx.db.rpc("subscription_cancelled_here", { p_subscription_id: sub.id, p_at_period_end: atPeriodEnd, p_actor: actor as string });
+-  if (error) throw new DbError("record the cancel", error.code);
+-  await keepSubscription(ctx.db, sub.provider, changed);
++  await record(changed);
+   return true;
+ }
+diff --git a/supabase/migrations/20261015165814_subscriptions_fixes.sql b/supabase/migrations/20261015165814_subscriptions_fixes.sql
+new file mode 100644
+index 00000000..5abe2e43
+--- /dev/null
++++ b/supabase/migrations/20261015165814_subscriptions_fixes.sql
+@@ -0,0 +1,122 @@
++-- Engine Task 37 fix round 1 (task-37-review.md). 20261015152456_subscriptions.sql is committed and stays as it is; the functions changed here
++-- are re-created from their only bodies there, grants restated, no overloads (the old subscription_from_provider is dropped first).
++--  * I-2: subscriptions.provider_started_at, Stripe's own start. subscription.created is emitted only for a plan that started at the
++--    provider within the last 2 days [A]; a plan from before go-live, first seen at its next renewal, is marked started silently (a
++--    backfill), so "Plan change ends the old plan" never ends a long-time customer's other plan, and a welcome never greets them.
++--    "Older" (the plan change's older_active) is read from this column by the app.
++--  * M-1: subscriptions.synced_at, the time the provider's copy was fetched. A copy fetched earlier than the one kept is ignored, so a
++--    handler that read the subscription before a cancel and wrote after it cannot undo the cancel. canceled stays sticky.
++--  * M-4: subscriptions.amount_varies, true when a price has no unit amount (metered or tiered): the screen says "Varies", never $0.00.
++--  * I-4: subscription_invoice_keep keeps nothing for a credit-repair client (PY002 refuses its invoices while credit repair is on hold, and
++--    the Connect webhook would fail for that event for days); nothing kept means nothing to chase.
++
++alter table public.subscriptions add column provider_started_at timestamptz;
++alter table public.subscriptions add column synced_at timestamptz;
++alter table public.subscriptions add column amount_varies boolean not null default false;
++
++drop function public.subscription_from_provider(bigint, text, text, text, text, text, text, bigint, text, int, timestamptz, timestamptz, boolean, timestamptz);
++
++-- As in 20261015152456_subscriptions.sql, except: p_started_at (the provider's start), p_synced_at (when the copy was fetched; an older copy
++-- than the kept one changes nothing) and p_amount_varies; subscription.created only for a plan started within 2 days [A].
++create function public.subscription_from_provider(
++  p_client_id bigint, p_provider text, p_subscription_id text, p_customer_id text, p_email text, p_status text, p_description text,
++  p_amount_cents bigint, p_interval text, p_interval_count int, p_next_charge_at timestamptz, p_trial_ends_at timestamptz,
++  p_cancel_at_period_end boolean, p_canceled_at timestamptz, p_started_at timestamptz, p_synced_at timestamptz, p_amount_varies boolean) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_old public.subscriptions;
++  v_new public.subscriptions;
++  v_contact bigint;
++  v_zone text;
++begin
++  select c.timezone into v_zone from public.clients c where c.id = p_client_id;
++  if v_zone is null or not private.provider_args_ok(p_provider, p_subscription_id) or p_synced_at is null then
++    raise exception 'not a provider subscription' using errcode = '22023';
++  end if;
++  select * into v_old from public.subscriptions s
++  where s.client_id = p_client_id and s.provider = p_provider and s.provider_subscription_id = p_subscription_id for update;
++  -- M-1: a copy fetched before the one kept is older news
++  if v_old.id is not null and v_old.synced_at is not null and p_synced_at < v_old.synced_at then
++    return v_old.id;
++  end if;
++  v_contact := v_old.contact_id;
++  if v_contact is null and nullif(btrim(p_email), '') is not null then
++    select c.id into v_contact from public.contacts c
++    where c.client_id = p_client_id and lower(c.email) = lower(btrim(p_email)) order by c.id limit 1;
++  end if;
++  insert into public.subscriptions as s (client_id, contact_id, provider, provider_subscription_id, provider_customer_id, status, description,
++                                         amount_cents, interval, interval_count, next_charge_on, trial_ends_on, cancel_at_period_end, canceled_at,
++                                         provider_started_at, synced_at, amount_varies)
++  values (p_client_id, v_contact, p_provider, p_subscription_id, p_customer_id, p_status, nullif(btrim(p_description), ''), p_amount_cents,
++          p_interval, coalesce(p_interval_count, 1), (p_next_charge_at at time zone v_zone)::date, (p_trial_ends_at at time zone v_zone)::date,
++          coalesce(p_cancel_at_period_end, false), p_canceled_at, p_started_at, p_synced_at, coalesce(p_amount_varies, false))
++  on conflict (client_id, provider, provider_subscription_id) do update
++    set contact_id = excluded.contact_id, provider_customer_id = excluded.provider_customer_id,
++        -- a canceled subscription never comes back (Stripe: "You can't reactivate a canceled subscription")
++        status = case when s.status = 'canceled' then 'canceled' else excluded.status end,
++        description = excluded.description, amount_cents = excluded.amount_cents, interval = excluded.interval,
++        interval_count = excluded.interval_count, next_charge_on = excluded.next_charge_on, trial_ends_on = excluded.trial_ends_on,
++        cancel_at_period_end = excluded.cancel_at_period_end, canceled_at = coalesce(excluded.canceled_at, s.canceled_at),
++        provider_started_at = coalesce(excluded.provider_started_at, s.provider_started_at), synced_at = excluded.synced_at,
++        amount_varies = excluded.amount_varies
++  returning * into v_new;
++  if v_new.started_at is null and v_new.status in ('trialing', 'active', 'past_due') then
++    update public.subscriptions s set started_at = now() where s.id = v_new.id;
++    -- I-2: only a plan that started at the provider just now is new; an older one is a backfill
++    if v_new.contact_id is not null and v_new.provider_started_at is not null and v_new.provider_started_at >= now() - interval '2 days' then
++      perform private.engine_emit(p_client_id, 'subscription.created', 'contact', v_new.contact_id, v_new.contact_id,
++                                  jsonb_build_object('match', jsonb_build_object('provider', p_provider),
++                                                     'vars', jsonb_build_object('subscription_id', v_new.id::text)));
++    end if;
++  end if;
++  -- one seen running here, and cancelled now (a cancel made here emitted it already: the status was canceled)
++  if v_new.status = 'canceled' and v_old.status is distinct from 'canceled' and v_new.contact_id is not null and v_old.started_at is not null then
++    perform private.engine_emit(p_client_id, 'subscription.cancelled', 'contact', v_new.contact_id, v_new.contact_id,
++                                jsonb_build_object('match', jsonb_build_object('provider', p_provider),
++                                                   'vars', jsonb_build_object('subscription_id', v_new.id::text)));
++  end if;
++  return v_new.id;
++end;
++$$;
++revoke execute on function public.subscription_from_provider(bigint, text, text, text, text, text, text, bigint, text, int, timestamptz, timestamptz, boolean,
++  timestamptz, timestamptz, timestamptz, boolean) from public, anon, authenticated;
++grant execute on function public.subscription_from_provider(bigint, text, text, text, text, text, text, bigint, text, int, timestamptz, timestamptz, boolean,
++  timestamptz, timestamptz, timestamptz, boolean) to service_role;
++
++-- As in 20261015152456_subscriptions.sql, except: null for a credit-repair client (I-4).
++create or replace function public.subscription_invoice_keep(p_client_id bigint, p_provider text, p_subscription_id text, p_invoice_id text, p_number text,
++                                                            p_total_cents bigint, p_hosted_url text) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_sub public.subscriptions;
++  v_id bigint;
++begin
++  if p_client_id is null or not private.provider_args_ok(p_provider, p_subscription_id) or not private.provider_args_ok(p_provider, p_invoice_id)
++     or p_total_cents is null or p_total_cents < 0 then
++    raise exception 'not a provider invoice' using errcode = '22023';
++  end if;
++  if exists (select 1 from public.clients c where c.id = p_client_id and c.pack_key = 'credit-repair') then
++    return null;
++  end if;
++  select * into v_sub from public.subscriptions s
++  where s.client_id = p_client_id and s.provider = p_provider and s.provider_subscription_id = p_subscription_id;
++  if not found then
++    return null;
++  end if;
++  insert into public.invoices (client_id, contact_id, provider, provider_invoice_id, provider_number, description, kind, status, total_cents,
++                               hosted_url, subscription_id)
++  values (p_client_id, v_sub.contact_id, p_provider, p_invoice_id, nullif(left(btrim(p_number), 100), ''),
++          coalesce(v_sub.description, 'Subscription payment'), 'invoice', 'open', p_total_cents,
++          case when p_hosted_url ~ '^https://' and char_length(p_hosted_url) <= 2048 then p_hosted_url end, v_sub.id)
++  on conflict (client_id, provider, provider_invoice_id) do nothing
++  returning id into v_id;
++  if v_id is null then
++    select i.id into v_id from public.invoices i where i.client_id = p_client_id and i.provider = p_provider and i.provider_invoice_id = p_invoice_id;
++  end if;
++  return v_id;
++end;
++$$;
++revoke execute on function public.subscription_invoice_keep(bigint, text, text, text, text, bigint, text) from public, anon, authenticated;
++grant execute on function public.subscription_invoice_keep(bigint, text, text, text, text, bigint, text) to service_role;
+diff --git a/supabase/tests/subscriptions.test.sql b/supabase/tests/subscriptions.test.sql
+index b3449bfc..6506cbc3 100644
+--- a/supabase/tests/subscriptions.test.sql
++++ b/supabase/tests/subscriptions.test.sql
+@@ -42,25 +42,25 @@ grant select on fx to authenticated, service_role;
+ 
+ -- incomplete first (its first payment not made yet): mirrored, nothing emitted
+ select is(public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', 'ANA@example.test', 'incomplete', 'Gold plan', 4900,
+-                                            'month', 1, now() + interval '30 days', null, false, null) > 0, true, 'an incomplete subscription is mirrored');
++                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false) > 0, true, 'an incomplete subscription is mirrored');
+ create temp table one as select id from subscriptions where provider_subscription_id = 'sub_one';
+ grant select on one to authenticated, service_role;
+ select is((select contact_id from subscriptions where id = (select id from one)), (select ana from fx), 'the contact is found by the customer''s email, any case');
+ select is((select count(*) from private.automation_events where kind = 'subscription.created'), 0::bigint, 'an incomplete one emits nothing');
+ -- then active: subscription.created once, with the subscription in the run's vars
+ select lives_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', null, 'active', 'Gold plan', 4900,
+-                                            'month', 1, now() + interval '30 days', null, false, null)$$, 'the same subscription, now active');
++                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false)$$, 'the same subscription, now active');
+ select lives_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', null, 'active', 'Gold plan', 4900,
+-                                            'month', 1, now() + interval '30 days', null, false, null)$$, 'the same event again');
++                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false)$$, 'the same event again');
+ select is((select array_agg(format('%s %s %s', subject_type, subject_id = (select ana from fx), payload -> 'vars' ->> 'subscription_id' = (select id from one)::text))
+            from private.automation_events where kind = 'subscription.created'), array['contact t t'], 'subscription.created is emitted once, for the contact');
+ select is((select count(*) from subscriptions), 1::bigint, 'one row per provider subscription');
+ select is((select contact_id from subscriptions where id = (select id from one)), (select ana from fx), 'the contact found is kept when an event has no email');
+-select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'gone', null, 100, 'month', 1, null, null, false, null)$$,
++select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'gone', null, 100, 'month', 1, null, null, false, null, now(), now(), false)$$,
+   '23514', null, 'a status outside the provider''s words is refused');
+-select throws_ok($$select public.subscription_from_provider((select a from fx), 'manual', 'sub_x', null, null, 'active', null, 100, 'month', 1, null, null, false, null)$$,
++select throws_ok($$select public.subscription_from_provider((select a from fx), 'manual', 'sub_x', null, null, 'active', null, 100, 'month', 1, null, null, false, null, now(), now(), false)$$,
+   '22023', 'not a provider subscription', 'Manual has no subscriptions');
+-select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'active', null, -1, 'month', 1, null, null, false, null)$$,
++select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'active', null, -1, 'month', 1, null, null, false, null, now(), now(), false)$$,
+   '23514', null, 'amounts are whole cents from 0');
+ 
+ -- ---------------------------------------------------------------- renewal reminders
+@@ -123,7 +123,7 @@ select is(public.subscription_cancelled_here((select a from fx), (select id from
+ select is((select count(*) from private.automation_events where kind = 'subscription.cancelled'), 1::bigint, 'subscription.cancelled is emitted once');
+ -- the provider's later event says the same: no second event, and a canceled subscription stays canceled
+ select lives_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', null, 'active', 'Gold plan', 4900,
+-                                            'month', 1, now() + interval '30 days', null, false, null)$$, 'a late event');
++                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false)$$, 'a late event');
+ select is((select format('%s %s', status, (select count(*) from private.automation_events where kind = 'subscription.cancelled')) from subscriptions where id = (select id from one)),
+   'canceled 1', 'a canceled subscription stays canceled');
+ 
+diff --git a/supabase/tests/subscriptions_fixes.test.sql b/supabase/tests/subscriptions_fixes.test.sql
+new file mode 100644
+index 00000000..da3669f4
+--- /dev/null
++++ b/supabase/tests/subscriptions_fixes.test.sql
+@@ -0,0 +1,67 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(16);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 37 fix round 1 (I-2, I-4, M-1, M-4). Fixtures (superuser; rolled back at the end): agency 1 with clients A (no pack) and CR
++-- (credit-repair), Chicago; each has Ana (ana@example.test).
++insert into agencies (name) values ('agency-1');
++insert into clients (agency_id, name, pack_key, created_at, timezone)
++  select a.id, v.c, v.p, now() - interval '1 day', 'America/Chicago' from agencies a cross join (values ('A', null), ('CR', 'credit-repair')) v (c, p);
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, email) select id, 'Ana', 'ana@example.test' from clients;
++set local engine.bulk = off;
++create temp table fx as select (select id from clients where name = 'A') as a, (select id from clients where name = 'CR') as cr;
++
++-- the mirror with Stripe's start (p_started_at), the time the fetch returned (p_synced_at) and whether an amount varies
++create function pg_temp.mirror(p_client bigint, p_sub text, p_status text, p_started interval, p_synced timestamptz, p_end boolean default false,
++                               p_varies boolean default false) returns bigint language sql as $$
++  select public.subscription_from_provider(p_client, 'stripe', p_sub, 'cus_1', 'ana@example.test', p_status, 'Gold', 4900, 'month', 1,
++                                           now() + interval '20 days', null, p_end, null, now() - p_started, p_synced, p_varies);
++$$;
++create function pg_temp.created(p_sub text) returns bigint language sql as $$
++  select count(*) from private.automation_events e join public.subscriptions s on s.id::text = e.payload -> 'vars' ->> 'subscription_id'
++  where e.kind = 'subscription.created' and s.provider_subscription_id = p_sub;
++$$;
++
++-- ---------------------------------------------------------------- I-2: Stripe's own start drives subscription.created
++
++select lives_ok($$select pg_temp.mirror((select a from fx), 'sub_old', 'active', interval '30 days', now())$$, 'a plan from before go-live, first seen now');
++select is(pg_temp.created('sub_old'), 0::bigint, 'a plan that started 30 days ago at Stripe emits no subscription.created (a backfill)');
++select isnt((select started_at from subscriptions where provider_subscription_id = 'sub_old'), null, 'it is marked started all the same');
++select is((select provider_started_at from subscriptions where provider_subscription_id = 'sub_old')::date, (now() - interval '30 days')::date, 'Stripe''s start is kept');
++select lives_ok($$select pg_temp.mirror((select a from fx), 'sub_new', 'active', interval '1 hour', now())$$, 'a plan started an hour ago');
++select lives_ok($$select pg_temp.mirror((select a from fx), 'sub_new', 'active', interval '1 hour', now() + interval '1 second')$$, 'and its next event');
++select is(pg_temp.created('sub_new'), 1::bigint, 'a new plan emits subscription.created once');
++select lives_ok($$select pg_temp.mirror((select a from fx), 'sub_late', 'trialing', interval '47 hours', now())$$, 'a plan started 47 hours ago');
++select is(pg_temp.created('sub_late'), 1::bigint, 'within 2 days counts as new [A]');
++
++-- ---------------------------------------------------------------- M-1: an older fetch never overwrites a newer one
++
++select lives_ok($$select pg_temp.mirror((select a from fx), 'sub_new', 'active', interval '1 hour', now() + interval '1 minute', true)$$, 'the cancel''s answer (newer)');
++select lives_ok($$select pg_temp.mirror((select a from fx), 'sub_new', 'active', interval '1 hour', now() + interval '30 seconds', false)$$, 'a fetch from before the cancel, written late');
++select is((select cancel_at_period_end from subscriptions where provider_subscription_id = 'sub_new'), true, 'the older fetch is ignored: it still ends at its period''s end');
++
++-- ---------------------------------------------------------------- M-4: an amount that varies (metered or tiered prices)
++
++select lives_ok($$select pg_temp.mirror((select a from fx), 'sub_meter', 'active', interval '1 hour', now(), false, true)$$, 'a metered plan');
++select is((select amount_varies from subscriptions where provider_subscription_id = 'sub_meter'), true, 'its amount is marked as varying');
++
++-- ---------------------------------------------------------------- I-4: no invoice kept for a credit-repair client
++
++select lives_ok($$select pg_temp.mirror((select cr from fx), 'sub_cr', 'active', interval '30 days', now())$$, 'a credit-repair client''s subscription is mirrored');
++select is(public.subscription_invoice_keep((select cr from fx), 'stripe', 'sub_cr', 'in_cr1', 'CR-1', 4900, 'https://invoice.stripe.com/i/cr'), null,
++  'its failed renewal keeps no invoice (PY002 would refuse it, and the webhook would fail for days)');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index 97327627..a4947cda 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -1649,6 +1649,7 @@ export async function seedSubscription(clientId: number, email: string, provider
+     p_client_id: clientId, p_provider: "stripe", p_subscription_id: providerId, p_customer_id: "cus_e2e_subscriber", p_email: email, p_status: "active",
+     p_description: description, p_amount_cents: 4_900, p_interval: "month", p_interval_count: 1, p_next_charge_at: new Date(Date.now() + 20 * 86_400_000).toISOString(),
+     p_trial_ends_at: null as unknown as string, p_cancel_at_period_end: false, p_canceled_at: null as unknown as string,
++    p_started_at: new Date(Date.now() - 90 * 86_400_000).toISOString(), p_synced_at: new Date(Date.now() - 60_000).toISOString(), p_amount_varies: false, // Task 37 fix round 1
+   });
+   if (error) throw error;
+   return data as number;
+diff --git a/tests/integration/mocks/stripe.ts b/tests/integration/mocks/stripe.ts
+index 7dbc840b..27f6f878 100644
+--- a/tests/integration/mocks/stripe.ts
++++ b/tests/integration/mocks/stripe.ts
+@@ -44,6 +44,7 @@ export type MockSubscription = {
+   canceled_at?: number | null;
+   trial_end?: number | null;
+   description?: string | null;
++  start_date?: number; // Task 37 fix round 1 (I-2): when it started at Stripe
+ };
+ export type MockInvoice = {
+   id: string;
+@@ -51,6 +52,7 @@ export type MockInvoice = {
+   customer: string;
+   status: string;
+   attempt_count: number;
++  next_payment_attempt?: number | null; // Task 37 fix round 1 (EN230): Stripe will retry it itself at this time
+   hosted_invoice_url: string | null;
+   parent: { type: "subscription_details"; subscription_details: { subscription: string } } | null;
+   account?: string; // a connected account's (Task 26)
+diff --git a/tests/integration/payments-subscriptions.test.ts b/tests/integration/payments-subscriptions.test.ts
+index bc320489..48cfb990 100644
+--- a/tests/integration/payments-subscriptions.test.ts
++++ b/tests/integration/payments-subscriptions.test.ts
+@@ -16,10 +16,11 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import { STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
+ import type { Json } from "@/lib/database.types";
+ import { loadAllPacks } from "@/lib/packs/load";
++import { cancelRequestKey } from "@/lib/payments/subscriptions";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+ import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+-import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
++import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
+ import { startStripeMock, type StripeMock } from "./mocks/stripe";
+ 
+ const admin = localAdmin();
+@@ -46,6 +47,10 @@ const deliver = async (e: object) => {
+   expect(res.status).toBe(200);
+ };
+ const today = () => localDate(new Date(), ZONE);
++// A zone where the hour now is between 12:00 and 18:59 (a text goes now; templates-sms.test.ts's helper).
++const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
++const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
++const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18)!;
+ 
+ async function client(name: string, packKey: string | null = null): Promise<number> {
+   const id = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: ZONE, pack_key: packKey }).select("id").single(), "make a client").id;
+@@ -65,12 +70,13 @@ async function stripeShop(name: string) {
+   return { c, account };
+ }
+ // A subscription on the account: its customer (by email), one item, the period ending `days` from now; delivered as `type`.
+-function subscription(account: string, email: string, days: number, over: Partial<{ status: string; cents: number }> = {}) {
++// `started`: when it started at Stripe, in seconds (default: now, a new plan; I-2).
++function subscription(account: string, email: string, days: number, over: Partial<{ status: string; cents: number; started: number }> = {}) {
+   const customer = sid("cus");
+   stripe.customers.set(customer, { id: customer, object: "customer", email, name: "Ana Lopez", account });
+   const s = {
+     id: sid("sub"), object: "subscription" as const, customer, status: over.status ?? "active", account, cancel_at_period_end: false, canceled_at: null, trial_end: null,
+-    description: "Gold membership",
++    description: "Gold membership", start_date: over.started ?? Math.floor(Date.now() / 1000),
+     items: [{ ...stripe.item({}, over.cents ?? 4_900), current_period_end: Math.floor((Date.now() + days * DAY) / 1000), quantity: 1 }],
+   };
+   stripe.subscriptions.set(s.id, s);
+@@ -189,8 +195,11 @@ test("cancel at period end calls the provider once even when retried", async ()
+ test("a new subscription for a contact with an active one cancels the old one once", async () => {
+   const { c, account } = await stripeShop("Upgrade gym");
+   const ana = await contact(c);
+-  const old = subscription(account, "ana@example.test", 12, { cents: 2_900 });
++  const old = subscription(account, "ana@example.test", 12, { cents: 2_900, started: Math.floor((Date.now() - 400 * DAY) / 1000) });
+   await deliver(event("customer.subscription.created", { id: old.id, object: "subscription" }, account));
++  // I-2: a plan mirrored before the upgrade but started at Stripe after it is not "older" (the order is Stripe's start, not ours)
++  const later = subscription(account, "ana@example.test", 12, { cents: 1_900, started: Math.floor((Date.now() + 60_000) / 1000) });
++  await deliver(event("customer.subscription.created", { id: later.id, object: "subscription" }, account));
+   await drain();
+   const { workflowId } = await publishWorkflow(fx, { id: c }, template("plan_change"));
+   // an upgrade: the new plan starts incomplete (nothing yet), then active (subscription.created, once, however often Stripe says so)
+@@ -206,6 +215,7 @@ test("a new subscription for a contact with an active one cancels the old one on
+   expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
+   expect(cancels(old.id)).toHaveLength(1);
+   expect(cancels(upgrade.id)).toHaveLength(0);
++  expect(cancels(later.id)).toHaveLength(0);
+   expect(await mirror(old.id)).toMatchObject({ contact_id: ana, cancel_at_period_end: true, status: "active" });
+   expect(await mirror(upgrade.id)).toMatchObject({ contact_id: ana, cancel_at_period_end: false, status: "active" });
+   // Stripe ends the old plan at its period's end: subscription.cancelled, the old plan canceled here; nothing is cancelled again
+@@ -217,7 +227,7 @@ test("a new subscription for a contact with an active one cancels the old one on
+   expect(cancels(old.id)).toHaveLength(1);
+ });
+ 
+-test("Stripe's retry pays the open invoice with the step's idempotency key", async () => {
++test("Stripe's retry pays the open invoice with the step's idempotency key once Stripe has stopped retrying", async () => {
+   const { c, account } = await stripeShop("Retry gym");
+   const ana = await contact(c);
+   const s = subscription(account, "ana@example.test", 30);
+@@ -227,7 +237,7 @@ test("Stripe's retry pays the open invoice with the step's idempotency key", asy
+   // the renewal's charge fails at Stripe: the invoice is kept here (ours to chase), payment.failed starts the template
+   const inv = sid("in");
+   stripe.invoices.set(inv, {
+-    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, amount_due: 4_900, amount_paid: 0, number: "GOLD-0007",
++    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 4, next_payment_attempt: null, amount_due: 4_900, amount_paid: 0, number: "GOLD-0007",
+     hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
+   });
+   await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
+@@ -249,12 +259,88 @@ test("Stripe's retry pays the open invoice with the step's idempotency key", asy
+   expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]); // Stripe charges the saved card: no message
+ });
+ 
++// EN230 (fix round 1, I-1): a renewal Stripe will still retry itself (next_payment_attempt set) is never charged by the workflow too: the
++// customer gets the hosted page through the send gate instead; one Stripe already says is paid is done, with no call.
++async function failedRenewal(name: string, invoice: { next_payment_attempt: number | null; status?: string }) {
++  const { c, account } = await stripeShop(name);
++  await contact(c);
++  const s = subscription(account, "ana@example.test", 30);
++  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
++  await drain();
++  const { workflowId } = await publishWorkflow(fx, { id: c }, template("failed_payment"));
++  const inv = sid("in");
++  stripe.invoices.set(inv, {
++    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, next_payment_attempt: invoice.next_payment_attempt, amount_due: 4_900, amount_paid: 0,
++    number: "GOLD-0009", hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
++  });
++  await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
++  if (invoice.status) stripe.invoices.get(inv)!.status = invoice.status; // paid at Stripe since; invoice.paid has not reached us yet
++  await drain();
++  const email = fakeEmail();
++  await ticks(email, 2);
++  const [run] = await runsOf(workflowId);
++  await due(run!.id);
++  await ticks(email, 2);
++  const pays = stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`);
++  const step = ok(await admin.from("step_runs").select("status, provider_ref, error_code, message_id").eq("enrollment_id", run!.id).eq("node_id", "n_fpretry1").maybeSingle(), "read the step");
++  return { inv, account, pays, email, step, runId: run!.id };
++}
++
++test("EN230: while Stripe will retry the renewal itself, the workflow sends the hosted page instead of charging the card", async () => {
++  const { inv, account, pays, email, step } = await failedRenewal("Stripe retrying gym", { next_payment_attempt: Math.floor((Date.now() + 2 * DAY) / 1000) });
++  expect(pays).toEqual([]);
++  const sent = email.sent.filter((m) => m.to === "ana@example.test");
++  expect(sent).toHaveLength(1);
++  expect(sent[0]!.body).toContain(`https://invoice.stripe.com/i/${account}/${inv}`);
++  expect(sent[0]!.body).not.toMatch(/\$|49\.00/);
++  expect(step).toMatchObject({ status: "done" });
++  expect(step!.message_id).not.toBeNull();
++});
++
++test("EN230: once Stripe has stopped retrying, the workflow charges the card once under the step's key", async () => {
++  const { pays, email, step, runId } = await failedRenewal("Stripe stopped gym", { next_payment_attempt: null });
++  expect(pays).toHaveLength(1);
++  const { visit_no } = ok(await admin.from("step_runs").select("visit_no").eq("enrollment_id", runId).eq("node_id", "n_fpretry1").single(), "read the step");
++  expect(pays[0]!.idempotencyKey).toBe(`${runId}:n_fpretry1:${visit_no}:pay`);
++  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
++  expect(step).toMatchObject({ status: "done", message_id: null });
++});
++
++test("EN230: a renewal Stripe says is paid already is done with no charge and no message", async () => {
++  const { pays, email, step } = await failedRenewal("Stripe paid gym", { next_payment_attempt: null, status: "paid" });
++  expect(pays).toEqual([]);
++  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
++  expect(step).toMatchObject({ status: "done", error_code: "ALREADY_PAID" });
++});
++
++// M-2: Stripe sends events in any order; a failed renewal of a subscription not mirrored yet mirrors it first, so the failure is kept
++test("a failed renewal that arrives before its subscription is mirrored is kept all the same", async () => {
++  const { c, account } = await stripeShop("Out of order gym");
++  const ana = await contact(c);
++  const s = subscription(account, "ana@example.test", 30, { started: Math.floor((Date.now() - 200 * DAY) / 1000) });
++  const inv = sid("in");
++  stripe.invoices.set(inv, {
++    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, next_payment_attempt: null, amount_due: 4_900, amount_paid: 0, number: "GOLD-0010",
++    hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
++  });
++  await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
++  expect(await mirror(s.id)).toMatchObject({ contact_id: ana, status: "active" });
++  const kept = ok(await admin.from("invoices").select("id, status").eq("provider_invoice_id", inv).single(), "the kept invoice");
++  expect(ok(await admin.from("payments").select("status").eq("invoice_id", kept.id), "the failure")).toEqual([{ status: "failed" }]);
++});
++
+ test("a provider without off-session retry gets the pay link again", async () => {
+-  // Authorize.net (hosted page only, no saved card: CAPABILITIES offSessionRetry false) and a funding client, whose retry is email only
++  // Authorize.net (hosted page only, no saved card: CAPABILITIES offSessionRetry false). Both clients text through Twilio and Ana agreed to
++  // texts: the plain shop's step texts her; the funding client's goes by email whatever the step says (the funding offer policy; M-5)
+   for (const pack of [null, "funding"]) {
+     const c = await client(`Link again ${pack ?? "shop"}`, pack);
++    ok(await admin.from("messaging_settings").update({ sms_provider: "twilio", a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", c).select("client_id"), "text through Twilio");
+     const ana = await contact(c);
+-    ok(await admin.from("contacts").update({ phone: "+13125550142" }).eq("id", ana).select("id"), "give Ana a phone");
++    ok(await admin.from("contacts").update({ phone: "+13125550142", timezone: openZone() }).eq("id", ana).select("id"), "give Ana a phone");
++    ok(
++      await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
++      "Ana agreed to texts",
++    );
+     const pay = `${APP}/pay/${randomBytes(12).toString("hex")}`;
+     const ref = `T${randomBytes(9).toString("hex")}`;
+     const inv = ok(
+@@ -275,12 +361,15 @@ test("a provider without off-session retry gets the pay link again", async () =>
+     expect(recorded.error).toBeNull();
+     await drain();
+     const email = fakeEmail();
+-    await ticks(email);
++    const sms = fakeSms();
++    for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender, sms: sms.sender }, log: quiet });
+     const runs = await runsOf(workflowId);
+     expect(runs.map((r) => r.status), `${pack}`).toEqual(["completed"]);
+-    // no SMS provider here, so even the plain shop's text goes by its email fallback; the funding client's goes by email by rule
+-    const sent = email.sent.filter((m) => m.to === "ana@example.test");
+-    expect(sent, `${pack}`).toHaveLength(1);
++    const texts = sms.sent.map((m) => m.body);
++    const emails = email.sent.filter((m) => m.to === "ana@example.test");
++    if (pack === "funding") expect([texts.length, emails.length], "funding: email only").toEqual([0, 1]);
++    else expect([texts.length, emails.length], "plain: a text").toEqual([1, 0]);
++    const sent = pack === "funding" ? emails : sms.sent;
+     expect(sent[0]!.body).toContain(pay);
+     expect(sent[0]!.body).toContain(inv.number);
+     expect(sent[0]!.body).not.toMatch(/\$120|12,000/);
+@@ -336,6 +425,58 @@ test("failed payment: tag, retries on days 1, 4 and 9, a task after the second f
+   expect(await tagsOf(ana)).not.toContain("past_due");
+ });
+ 
++// I-3: one cancel per renewal and state of the plan, never a silent "cancelled", and the crash rule (re-read Stripe, done when it shows it)
++test("after the customer keeps the plan at Stripe, a second cancel is sent again", async () => {
++  const { c, account } = await stripeShop("Uncancel gym");
++  await contact(c);
++  const s = subscription(account, "ana@example.test", 20);
++  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
++  const row = (await mirror(s.id))!;
++  session.client = owner.client;
++  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: true, data: { id: row.id } });
++  // Ana keeps her plan from Stripe's customer portal: the flag goes back to false, and Stripe says so
++  stripe.subscriptions.get(s.id)!.cancel_at_period_end = false;
++  await deliver(event("customer.subscription.updated", { id: s.id, object: "subscription" }, account));
++  expect(await mirror(s.id)).toMatchObject({ cancel_at_period_end: false });
++  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: true, data: { id: row.id } });
++  expect(cancels(s.id)).toHaveLength(2);
++  expect(stripe.subscriptions.get(s.id)!.cancel_at_period_end).toBe(true);
++});
++
++test("a cancel left half done is finished from what Stripe shows, without a second call", async () => {
++  const { c, account } = await stripeShop("Crash gym");
++  await contact(c);
++  const s = subscription(account, "ana@example.test", 20);
++  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
++  const row = (await mirror(s.id))!;
++  // a run sent the cancel and crashed before recording it: Stripe has the flag, our request still says "sending"
++  stripe.subscriptions.get(s.id)!.cancel_at_period_end = true;
++  superuserQuery(`insert into private.provider_requests (client_id, provider, request_key) values (${c}, 'stripe', '${cancelRequestKey(row, true)}') returning 1 as n`);
++  session.client = owner.client;
++  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: true, data: { id: row.id } });
++  expect(cancels(s.id)).toHaveLength(0);
++  expect(await mirror(s.id)).toMatchObject({ cancel_at_period_end: true });
++  // and when there is nothing left to change, it says so in words
++  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: false, error: "This subscription already ends at the end of its period." });
++});
++
++test("a cancel now whose answer is lost ends done, not \"did not cancel\"", async () => {
++  const { c, account } = await stripeShop("Lost delete gym");
++  await contact(c);
++  const s = subscription(account, "ana@example.test", 20);
++  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
++  const row = (await mirror(s.id))!;
++  stripe.failOn.push({ path: new RegExp(`^/v1/subscriptions/${s.id}`), times: 1, lose: true }); // Stripe cancels it, the answer is lost
++  session.client = owner.client;
++  expect(await cancelSubscription({ subscription_id: row.id, when: "now" })).toEqual({ ok: true, data: { id: row.id } });
++  expect(stripe.subscriptions.get(s.id)!.status).toBe("canceled");
++  expect(await mirror(s.id)).toMatchObject({ status: "canceled" });
++  // the client library tried the DELETE again and Stripe refused it (already canceled); the read after it settled the cancel as done
++  const calls = stripe.requests.filter((r) => r.path.startsWith(`/v1/subscriptions/${s.id}`)).map((r) => r.method);
++  expect(calls.at(-1)).toBe("GET");
++  expect(calls.filter((m) => m === "DELETE").length).toBeGreaterThanOrEqual(1);
++});
++
+ test("an owner cancels a subscription from its contact page, in words; staff cannot", async () => {
+   const { c, account } = await stripeShop("Owner cancel gym");
+   await contact(c);
+diff --git a/tests/unit/payments/subscriptions.test.ts b/tests/unit/payments/subscriptions.test.ts
+index 03f7f99b..17dbe0d6 100644
+--- a/tests/unit/payments/subscriptions.test.ts
++++ b/tests/unit/payments/subscriptions.test.ts
+@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
+ 
+ import { chargesSavedCard } from "@/lib/automation/executors";
+ import { RETRY_TEXTS } from "@/lib/payments/spec";
++import { priceWords } from "@/lib/payments/subscription-view";
+ import { mirrorOf } from "@/lib/payments/providers/stripe";
+ 
+ const item = (cents: number, quantity: number, end: number, interval = "month", count = 1) => ({
+@@ -50,3 +51,14 @@ test("the pay link sent again names no amount and uses the provider's page when
+   expect(RETRY_TEXTS.pay.sms.body).toContain("{{invoice.pay_link}}");
+   expect(RETRY_TEXTS.page.email.body).toContain("{{invoice.link}}");
+ });
++
++// Task 37 fix round 1: Stripe's start (I-2), when the copy was read (M-1), and a price with no fixed amount (M-4)
++test("the mirror keeps Stripe's start and when it was read, and marks a metered or tiered price as varying", () => {
++  const at = new Date("2026-10-15T12:00:00Z");
++  const metered = { ...item(0, 1, 1_800_000_000), price: { unit_amount: null, nickname: null, recurring: { interval: "month", interval_count: 1 } } };
++  const m = mirrorOf(sub({ start_date: 1_700_000_000, items: { data: [item(4_900, 1, 1_800_000_000), metered] } }), null, at);
++  expect(m).toMatchObject({ startedAt: new Date(1_700_000_000_000).toISOString(), syncedAt: at.toISOString(), amountVaries: true });
++  expect(mirrorOf(sub({ items: { data: [item(4_900, 1, 1_800_000_000)] } }), null).amountVaries).toBe(false);
++  expect(priceWords({ amount_cents: 0, amount_varies: true, interval: "month", interval_count: 1 })).toBe("Varies a month");
++  expect(priceWords({ amount_cents: 4_900, amount_varies: false, interval: "month", interval_count: 3 })).toBe("$49.00 every 3 months");
++});

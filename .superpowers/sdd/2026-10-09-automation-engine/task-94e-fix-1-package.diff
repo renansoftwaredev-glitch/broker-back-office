@@ -1,0 +1,794 @@
+diff --git a/docs/partner-portal-cutover.md b/docs/partner-portal-cutover.md
+index cd81e111..f10b66c3 100644
+--- a/docs/partner-portal-cutover.md
++++ b/docs/partner-portal-cutover.md
+@@ -7,7 +7,7 @@ quiet time.
+ In the commands below:
+ 
+ - **SERVER** is the server address in `partner-portal/scripts/push-secrets.sh` (the `HOST=` line), the same one you used to set up the
+-  old portal.
++  old portal. Only read that line; do not run the script (it starts the old portal again).
+ - **CLIENT** is the number of the Trifecta Funding client in the CRM. Open the client; it is the number after `/clients/` in the address bar.
+ - Run the commands in **Git Bash** on your PC, unless a step says "on the server".
+ 
+@@ -42,6 +42,12 @@ exit
+ 
+ This only reads the old database. The copy goes into a folder only you can open.
+ 
++If it fails:
++
++- It says `File exists` or the copy cannot be made: an earlier try left the folder. Run `rm -r ~/pp-export`, then the three lines again.
++- It says it cannot open the database file: run `sudo grep DB_PATH /var/lib/partner-portal/app.env` and, in the second line, put the path
++  it shows in place of `/var/lib/partner-portal/portal.db`.
++
+ ## 4. Bring the copy to your PC and remove it from the server
+ 
+ ```bash
+@@ -56,14 +62,14 @@ The copy holds partners' names and emails. Keep it in that folder, and do not em
+ 
+ Open Git Bash in the CRM folder (the one that has `scripts/import-partner-portal.ts`). The script talks to the live CRM database only
+ when you name it, so you type its address and key for this one window. Find both in the Supabase dashboard of the live project:
+-**Project Settings → API** (the project URL, and the `service_role` key).
++**Project Settings → API Keys** (the project URL, and the `secret` key; on the "Legacy API keys" tab it is called `service_role`).
+ 
+ ```bash
+ export NEXT_PUBLIC_SUPABASE_URL="https://YOUR-PROJECT.supabase.co"
+ read -rs SUPABASE_SERVICE_ROLE_KEY && export SUPABASE_SERVICE_ROLE_KEY
+ ```
+ 
+-After the second line, paste the key and press Enter. Nothing shows while you paste, and the key is not saved in your command history.
++After the second line, paste the key with **right-click → Paste** (or Shift+Insert; Ctrl+V does not paste in Git Bash) and press Enter. Nothing shows while you paste, and the key is not saved in your command history.
+ 
+ First a dry run. It writes nothing; it only says what it would do:
+ 
+@@ -77,6 +83,7 @@ Read what it prints. It shows numbers and old row numbers only, never a name, em
+ - **Referrals: N to add.**
+ - **Kept without a contact.** Old referrals whose GoHighLevel contact is not in the CRM. They still come over and show in the partner's
+   list. If there are many, the GoHighLevel import in step 1 probably did not finish. Run it again, then run the dry run again.
++- **For credit repair only.** Old referrals for credit repair. They come over for the record and never link to a funding deal.
+ - **Not imported.** Rows that do not fit the new portal, by old row number. Tell Claude the numbers if you want them looked at.
+ 
+ If it looks right, run the same command with `--apply` at the end:
+@@ -87,32 +94,46 @@ npx tsx scripts/import-partner-portal.ts ~/Documents/partner-portal-export/porta
+ 
+ Running it twice is safe: the second run adds nothing. If it stops halfway (for example the internet drops), run it again.
+ 
+-Close the Git Bash window when done, so the key is gone.
++When it is done, clear the key, then close the Git Bash window:
++
++```bash
++unset SUPABASE_SERVICE_ROLE_KEY NEXT_PUBLIC_SUPABASE_URL
++```
++
++Never start the app or another script in a window that still has them: it would work on the live database.
+ 
+ ## 6. Send old addresses to the new portal (on the server)
+ 
++First keep a copy of the old site file, then open it:
++
+ ```bash
+ ssh -i ~/.ssh/content_intel_oracle SERVER
++sudo cp /etc/caddy/sites/partner-portal.caddy ~/partner-portal.caddy.bak
+ sudo nano /etc/caddy/sites/partner-portal.caddy
+ ```
+ 
+-Replace everything in the file with these lines, putting the address you copied in step 1 after `redir`:
++Replace everything in the file with these lines, putting the address you copied in step 1 after `redir`. That address already starts with
++`https://`; do not type it twice:
+ 
+ ```
+ partners.trifectacreditsolutions.com {
+-	redir https://THE-ADDRESS-YOU-COPIED
++	redir THE-ADDRESS-YOU-COPIED
+ }
+ ```
+ 
+-Save (Ctrl+O, Enter, Ctrl+X), then:
++Save (Ctrl+O, Enter, Ctrl+X). Then check the file before Caddy uses it. This Caddy also serves the other sites on that server, so only
++reload when the check says `Valid configuration`:
+ 
+ ```bash
++sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+ sudo systemctl reload caddy
+ exit
+ ```
+ 
+-Open partners.trifectacreditsolutions.com in your browser. It should land on the new partner sign-in page. Do not run the old portal's
+-`deploy/setup.sh` again: it would put the old site back.
++If the check shows an error, open the file again and fix the lines (or put the copy back, as in "Going back" below) before reloading.
++
++Open partners.trifectacreditsolutions.com in your browser. It should land on the new partner sign-in page. Never run the old portal's
++`deploy/setup.sh` again.
+ 
+ ## 7. Send everyone a fresh sign-in link
+ 
+@@ -120,7 +141,8 @@ Old sign-in links and sessions are not carried over, so every partner signs in f
+ 
+ 1. Open **Funding → Partners**. The imported partners are there with their old codes (TP-...). Partners who were turned off in the old
+    portal show as **Paused**.
+-2. Open each active partner and press **Send a sign-in link**.
++2. Press **Send a sign-in link to all active partners**, then **Send the links**. Each active partner gets one link by email; paused
++   partners get none. The line under the button says how many went. If it says some did not go, press it again a few minutes later.
+ 3. If a partner should earn commission, set **Earns commission** to Yes on their page. Everyone starts on No, because the old portal
+    recorded no payments.
+ 4. Send each partner their agreement (and the W-9 if they earn commission) from their page. Nothing they signed before is carried over.
+@@ -139,11 +161,28 @@ Old sign-in links and sessions are not carried over, so every partner signs in f
+ - It writes no consent. The old checkbox was the partner's word, not the business owner's own confirmation, so no one is marked as agreeing
+   to marketing. You may still call them by hand.
+ - It sends no email, alert or workflow. Old referrals are history, not new leads.
+-- Referrals that were for credit repair only come over for the record, but are never linked to a funding deal.
+-- Old referrals that the old portal marked as "already a contact" show under **Referrals to check** on the Partners page. Choose **Give
+-  credit** or **No credit** for each when you have time.
++- Referrals that were for credit repair only come over for the record, marked "Credit repair (old portal)", and are never linked to a
++  funding deal. Those the old portal marked as "already a contact" come in as already decided (no credit), so they never show under
++  **Referrals to check**.
++- Other old referrals that the old portal marked as "already a contact" get no deal yet. They show under **Referrals to check** on the
++  Partners page. Choose **Give credit** or **No credit** for each when you have time.
++- Staff see "Confirmation email not sent" on imported referrals. That is expected: the old portal never asked the owner to confirm.
+ 
+ ## When it is all done
+ 
+-After a week with no problems, delete `~/Documents/partner-portal-export` on your PC. You can also delete the old portal's server files
+-then; until you do, turning it back on is: put the old Caddy file back by running the old portal's `deploy/setup.sh` again.
++After a week with no problems, delete `~/Documents/partner-portal-export` on your PC, and `~/partner-portal.caddy.bak` on the server.
++
++## Going back (only if the new portal cannot be used)
++
++On the server, put the old site file back, check it, reload Caddy and start the old portal:
++
++```bash
++ssh -i ~/.ssh/content_intel_oracle SERVER
++sudo cp ~/partner-portal.caddy.bak /etc/caddy/sites/partner-portal.caddy
++sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
++sudo systemctl reload caddy
++sudo systemctl enable --now partner-portal
++exit
++```
++
++Referrals sent in the new portal meanwhile stay in the CRM; the old portal does not know them.
+diff --git a/scripts/import-partner-portal.ts b/scripts/import-partner-portal.ts
+index c0562899..a6686fed 100644
+--- a/scripts/import-partner-portal.ts
++++ b/scripts/import-partner-portal.ts
+@@ -11,14 +11,20 @@
+ // What it does (review §4.6, EN181, EN182, EN210, EN212b):
+ //  * Partners: admin rows are skipped (staff are CRM members). Each other row becomes a partner with its old TP code, kind "other",
+ //    active or paused, Earns commission = No (the old portal paid nobody), no agreement or W-9 (they sign again through the portal), and
+-//    one sign-in person with the old email (lower case). Sign-in links and sessions are not copied: everyone signs in fresh.
+-//  * Referrals: the contact comes from sync_map (the GoHighLevel import must run first); the deal is the contact's newest deal in a
+-//    program pipeline that no referral holds yet, never for a credit-repair-only referral. No contact found: kept with none, listed by
+-//    old id. The old consent was the partner's word, not the owner's double opt-in, so no consent is written (owner_consent_at stays
+-//    empty); its version and the hash of its text are kept. The old portal asked no business name or purpose: "Not recorded" and
+-//    "Not sure yet". The outcome is copied (an old existing_contact referral waits as a claim for staff).
++//    one sign-in person with the old email (lower case). Sign-in links and sessions are not copied: everyone signs in fresh. A person is
++//    added only with a partner this run adds, or to a partner that has none, so a re-run never gives a sign-in back to an email staff
++//    changed since (review I1).
++//  * Referrals: the contact comes from sync_map (the GoHighLevel import must run first). No contact found: kept with none, listed by old
++//    id. A deal is linked only to a referral the old portal created a contact for (outcome "created"; an old "existing_contact" waits as
++//    a claim, and the claim's decision links a deal, as in the new portal, review I2), and never to a credit-repair-only one: the
++//    contact's newest deal in a program pipeline that no referral holds yet. The old consent was the partner's word, not the owner's
++//    double opt-in, so no consent is written (owner_consent_at stays empty); its version and the hash of its text are kept. The old
++//    portal asked no business name or purpose: "Not recorded", and "Not sure yet", or "Credit repair (old portal)" for a
++//    credit-repair-only referral, so staff can tell (EN222). A credit-repair-only "existing_contact" referral comes in as a declined
++//    claim (decided at import), so no one can link it to a funding deal (review I3).
+ //  * No engine event, alert or email: these are history, not new referrals.
+-//  * Again with --apply adds nothing: a partner is found by its code, its person by email, a referral by partner, date and names.
++//  * Again with --apply adds nothing: a partner is found by its code, its person by email, a referral by partner, date and names
++//    (ceiling: two old referrals by one partner in the same second with the same names come in as one; in practice a double submit).
+ //  * The output is counts and old row ids only: never a name, an email or a partner code. A database error prints its code, not its text.
+ import { createHash } from "node:crypto";
+ import { DatabaseSync } from "node:sqlite";
+@@ -34,6 +40,7 @@ const OLD_CONSENT_TEXT = "This person asked me to refer them and agreed to be co
+ const OLD_CONSENT_SHA = createHash("sha256").update(OLD_CONSENT_TEXT, "utf8").digest("hex");
+ const NOT_RECORDED = "Not recorded";
+ const PURPOSE = "Not sure yet";
++const CREDIT_PURPOSE = "Credit repair (old portal)";
+ 
+ type OldPartner = { id: number; partner_code: string | null; name: string; email: string; is_admin: number; active: number };
+ type OldReferral = {
+@@ -88,7 +95,7 @@ const fitsEmail = (email: string) => email.length <= 254 && /^[^@\s]+@[^@\s]+\.[
+ 
+ // A database error: its code and the step, never its text (which can carry the row's values).
+ function dbError(step: string, error: { code?: string } | null): Error {
+-  return new Error(`The import stopped: database error ${error?.code ?? "unknown"} while ${step}. What was written before stays; run the same command again once it is fixed (nothing is added twice).`);
++  return new Error(`The import stopped: database error ${error?.code || "unknown"} while ${step}. Check the address and the key. What was written before stays; run the same command again once it is fixed (nothing is added twice).`);
+ }
+ async function must<T>(step: string, query: PromiseLike<{ data: T; error: { code?: string } | null }>): Promise<T> {
+   const { data, error } = await query;
+@@ -136,8 +143,14 @@ export async function importPartnerPortal(db: Db, clientId: number, old: ReturnT
+         partnerId = (await must(`adding old partner ${p.id}`, db.from("partners").insert(row).select("id").single()))!.id; // single(): a row, or an error
+       }
+     }
++    // I1: a person only with a partner this run adds, or for a partner that has none (a run that stopped between the two inserts); never
++    // again for a partner whose person staff changed since
+     let userId = user?.id ?? null;
+-    if (!user && apply) {
++    if (!user && partner) {
++      const people = await list("looking up a partner's person", db.from("partner_users").select("id").eq("client_id", clientId).eq("partner_id", partner.id).order("id").limit(1));
++      userId = people[0]?.id ?? null;
++    }
++    if (userId === null && apply) {
+       userId = (await must(`adding old partner ${p.id}'s person`, db.from("partner_users").insert({ client_id: clientId, partner_id: partnerId!, name, email }).select("id").single()))!.id;
+     }
+     imported.set(p.id, { partnerId, userId });
+@@ -182,9 +195,12 @@ export async function importPartnerPortal(db: Db, clientId: number, old: ReturnT
+     }
+     if (contactId === null) report.referrals.noContact.push(r.id);
+ 
++    // I2, I3: a deal only for a referral the old portal created a contact for, and never for credit repair only
++    const creditOnly = r.interest === "credit";
++    const outcome = creditOnly && r.outcome === "existing_contact" ? "claim_declined" : r.outcome;
++    if (creditOnly) report.referrals.creditOnly++;
+     let dealId: number | null = null;
+-    if (r.interest === "credit") report.referrals.creditOnly++;
+-    else if (contactId !== null && pipelineIds.length) {
++    if (!creditOnly && r.outcome === "created" && contactId !== null && pipelineIds.length) {
+       const deals = await list(
+         `finding old referral ${r.id}'s deal`,
+         db.from("opportunities").select("id").eq("client_id", clientId).eq("contact_id", contactId).in("pipeline_id", pipelineIds).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(20),
+@@ -209,8 +225,9 @@ export async function importPartnerPortal(db: Db, clientId: number, old: ReturnT
+         first_name: first,
+         last_name: last,
+         business_name: NOT_RECORDED,
+-        purpose: PURPOSE,
+-        outcome: r.outcome,
++        purpose: creditOnly ? CREDIT_PURPOSE : PURPOSE,
++        outcome,
++        decided_at: outcome === "claim_declined" ? new Date().toISOString() : null,
+         consent_version: "v1",
+         consent_sha256: OLD_CONSENT_SHA,
+         created_at: createdAt,
+@@ -232,7 +249,7 @@ export function formatReport(report: Report): string {
+     `Referrals: ${r.add} ${done}, ${r.already} already imported, ${r.orphans.length + r.skipped.length} not imported.`,
+   ];
+   if (r.noContact.length) lines.push(`  Kept without a contact (their GoHighLevel contact is not in the CRM), old referral ids: ${r.noContact.join(", ")}`);
+-  if (r.creditOnly) lines.push(`  For credit repair only (kept, never linked to a funding deal): ${r.creditOnly}`);
++  if (r.creditOnly) lines.push(`  For credit repair only (kept, never linked to a funding deal; one that was already a contact is filed as a declined claim): ${r.creditOnly}`);
+   if (r.orphans.length) lines.push(`  Not imported, referred by a row that was not imported (an admin or a skipped partner), old referral ids: ${r.orphans.join(", ")}`);
+   for (const why of [...p.skipped, ...r.skipped]) lines.push(`  Not imported: ${why}`);
+   return lines.join("\n");
+diff --git a/src/app/(app)/clients/[clientId]/funding/partners/page.tsx b/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
+index 9cfa5573..3cae96a5 100644
+--- a/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/partners/page.tsx
+@@ -3,7 +3,7 @@ import Link from "next/link";
+ import { notFound } from "next/navigation";
+ import { Collapsible } from "@/components/collapsible";
+ import { EmptyState } from "@/components/empty-state";
+-import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, ProgramForm } from "@/components/funding/partner-forms";
++import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, ProgramForm, SendAllLinks } from "@/components/funding/partner-forms";
+ import { type PartnerRow, PartnersTable } from "@/components/funding/partner-list";
+ import { PageHeader } from "@/components/page-header";
+ import { buttonVariants } from "@/components/ui/button";
+@@ -135,6 +135,7 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
+         </span>
+       </p>
+       <ClaimsSection clientId={client.id} claims={claims} canDecide={powers.admin} />
++      {powers.admin && active > 0 && <SendAllLinks clientId={client.id} active={active} />}
+       {partners.length > 0 ? (
+         <PartnersTable clientId={client.id} partners={partners} />
+       ) : (
+diff --git a/src/components/funding/partner-forms.tsx b/src/components/funding/partner-forms.tsx
+index 984843f2..0a5915b4 100644
+--- a/src/components/funding/partner-forms.tsx
++++ b/src/components/funding/partner-forms.tsx
+@@ -9,9 +9,23 @@ import { VaultOpenDialog } from "@/components/funding/vault-open-dialog";
+ import { FormError, SelectField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+-import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerDocuments, savePartnerProgram, sendPartnerSignInLink, setPartnerCommission, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
++import {
++  addPartner,
++  type BulkLinks,
++  decidePartnerClaim,
++  type LinkOutcome,
++  savePartnerDocuments,
++  savePartnerProgram,
++  sendAllPartnerSignInLinks,
++  sendPartnerSignInLink,
++  setPartnerCommission,
++  setPartnerStatus,
++  updatePartner,
++  updatePartnerPerson,
++} from "@/lib/actions/partners";
+ import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
+ import type { DocumentKind } from "@/lib/partners/documents";
++import { plural } from "@/lib/format";
+ import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
+ 
+ // The partner portal's staff forms (Task 94a; mockups mock-partners-list and mock-partner-detail). Each says what happened in a status
+@@ -270,6 +284,79 @@ export function SendLinkButton({ clientId, userId, email, paused }: { clientId:
+   );
+ }
+ 
++/** What "Send a sign-in link to all active partners" did, in counts only (never who). */
++export function bulkWords(result: BulkLinks): string {
++  if (result.noSender) return "No email went: connect an email account in Settings, Connections, then try again.";
++  const words = [`Sent ${plural(result.sent, "sign-in link")}.`];
++  if (result.limited) words.push(`${plural(result.limited, "partner")} already had 3 links that still work, so got no new one.`);
++  if (result.failed) words.push(`${plural(result.failed, "email")} did not go. Try again in a few minutes.`);
++  return words.join(" ");
++}
++
++/** "Send a sign-in link to all active partners" (EN222; owners and admins): one confirm step, then one fresh link to the person of each
++ *  active partner, with the same limits as one link. Focus never falls to the page: Cancel, Escape and a finished send put it back on the
++ *  button. */
++export function SendAllLinks({ clientId, active }: { clientId: number; active: number }) {
++  const { busy, error, submit } = useSubmit();
++  const [asking, setAsking] = useState(false);
++  const [status, setStatus] = useState("");
++  const openRef = useRef<HTMLButtonElement>(null);
++  const confirmRef = useRef<HTMLButtonElement>(null);
++  const close = () => {
++    setAsking(false);
++    requestAnimationFrame(() => openRef.current?.focus());
++  };
++  async function send() {
++    setStatus("");
++    const done = await submit(() => sendAllPartnerSignInLinks({ client_id: clientId }));
++    if (!done) return;
++    setStatus(bulkWords(done));
++    close();
++  }
++  return (
++    <div className="flex flex-col gap-2">
++      {asking ? (
++        <div
++          role="group"
++          aria-labelledby="send-all-question"
++          className="flex flex-col gap-2 rounded-lg border bg-card p-3"
++          onKeyDown={(event) => {
++            if (event.key === "Escape" && !busy) close();
++          }}
++        >
++          <p id="send-all-question" className="text-sm font-medium">{`Email a sign-in link to all ${plural(active, "active partner")}? Each link works once, for 15 minutes.`}</p>
++          <div className="flex flex-wrap gap-2">
++            <Button ref={confirmRef} type="button" disabled={busy} onClick={send}>
++              Send the links
++            </Button>
++            <Button type="button" variant="outline" disabled={busy} onClick={close}>
++              Cancel
++            </Button>
++          </div>
++        </div>
++      ) : (
++        <div>
++          <Button
++            ref={openRef}
++            type="button"
++            variant="outline"
++            onClick={() => {
++              setStatus("");
++              setAsking(true);
++              requestAnimationFrame(() => confirmRef.current?.focus());
++            }}
++          >
++            <Send aria-hidden="true" />
++            Send a sign-in link to all active partners
++          </Button>
++        </div>
++      )}
++      <FormError id="send-all-error" message={error} />
++      <Status message={status} />
++    </div>
++  );
++}
++
+ /** Pause (after a confirm step) or resume a partner. Focus never falls to the page (WCAG 2.4.3): Cancel, Escape and a finished change put
+  *  it on the Pause partner or Resume partner button that is shown next. */
+ export function StatusButton({ clientId, partner }: { clientId: number; partner: { id: number; name: string; status: string } }) {
+diff --git a/src/lib/actions/partners.ts b/src/lib/actions/partners.ts
+index 78efd8e2..ab6c0302 100644
+--- a/src/lib/actions/partners.ts
++++ b/src/lib/actions/partners.ts
+@@ -5,7 +5,9 @@ import { requireFundingClient } from "@/lib/data/lenders";
+ import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
+ import { sendPartnerLink } from "@/lib/partners/mail";
+ import { newLinkToken } from "@/lib/proposals/token";
++import { businessEmail } from "@/lib/signing/mail";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
++import { scopedDb } from "@/lib/sync/scoped-db";
+ import { attempt, begin, dbFailure, fail, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+ import type { ActionResult } from "./result";
+ 
+@@ -43,19 +45,31 @@ export async function savePartnerProgram(input: z.input<typeof programSchema>):
+   });
+ }
+ 
+-// Issues a fresh sign-in link for the person (the service role, after the admin check) and emails it.
+-async function emailLink(supabase: Supabase, clientId: number, userId: number, actor: string, invite: boolean): Promise<LinkOutcome> {
+-  const { data: program, error: programError } = await supabase.from("partner_programs").select("code").eq("client_id", clientId).maybeSingle();
+-  if (programError) throw dbFailure(programError, "read the partner program");
++async function programCode(supabase: Supabase, clientId: number): Promise<string> {
++  const { data: program, error } = await supabase.from("partner_programs").select("code").eq("client_id", clientId).maybeSingle();
++  if (error) throw dbFailure(error, "read the partner program");
+   if (!program) throw fail("Start the partner program first.");
++  return program.code;
++}
++
++// Issues a fresh sign-in link for the person (the service role, after the admin check) and emails it. partner_link_issue keeps its limits
++// (an active partner only, PD002; at most 3 live links per person, PD007): those refusals come back as words for the caller to handle.
++async function issueAndMail(clientId: number, code: string, userId: number, actor: string, invite: boolean): Promise<LinkOutcome | "PD002" | "PD007"> {
+   const { token, hash } = newLinkToken();
+   const { data, error } = await createAdminSupabase().rpc("partner_link_issue", { p_client_id: clientId, p_user_id: userId, p_token_hash: hash, p_actor: actor });
++  if (error?.code === "PD002" || error?.code === "PD007") return error.code;
+   if (error) throw dbFailure(error, "make a sign-in link");
+   const issued = data as { to: string; name: string; program: string };
+-  const mail = await sendPartnerLink({ clientId, to: issued.to, name: issued.name, program: issued.program, code: program.code, token, invite });
++  const mail = await sendPartnerLink({ clientId, to: issued.to, name: issued.name, program: issued.program, code, token, invite });
+   return mail.sent ? "sent" : mail.code === "NO_EMAIL_SENDER" ? "no_sender" : "failed";
+ }
+ 
++async function emailLink(supabase: Supabase, clientId: number, userId: number, actor: string, invite: boolean): Promise<LinkOutcome> {
++  const outcome = await issueAndMail(clientId, await programCode(supabase, clientId), userId, actor, invite);
++  if (outcome === "PD002" || outcome === "PD007") throw dbFailure({ code: outcome }, "make a sign-in link");
++  return outcome;
++}
++
+ const addSchema = z.object({
+   client_id: recordId(),
+   name: plain("partner's name", 200),
+@@ -138,6 +152,46 @@ export async function sendPartnerSignInLink(input: z.input<typeof linkSchema>):
+   });
+ }
+ 
++const clientSchema = z.object({ client_id: recordId() });
++
++/** What "Send a sign-in link to all active partners" did: counts only, never who. */
++export type BulkLinks = { sent: number; limited: number; failed: number; noSender: boolean };
++
++/** "Send a sign-in link to all active partners" (EN222; owners and admins, after one confirm): one fresh link to the person of each active
++ *  partner, with partner_link_issue's own limits (a person who has 3 links that still work gets none). With no email account connected,
++ *  nothing is issued. */
++export async function sendAllPartnerSignInLinks(input: z.input<typeof clientSchema>): Promise<ActionResult<BulkLinks>> {
++  return attempt(async () => {
++    const { data, supabase, userId } = await begin(clientSchema, input);
++    await requireClientAdmin(supabase, userId, data.client_id);
++    const code = await programCode(supabase, data.client_id);
++    const result: BulkLinks = { sent: 0, limited: 0, failed: 0, noSender: false };
++    if (!(await businessEmail(scopedDb(createAdminSupabase(), data.client_id))).sender) return { ok: true, data: { ...result, noSender: true } };
++    const { data: partners, error } = await supabase
++      .from("partners")
++      .select("id, partner_users(id)")
++      .eq("client_id", data.client_id)
++      .eq("status", "active")
++      .order("id");
++    if (error) throw dbFailure(error, "load the partners");
++    // ponytail: one email after another inside the request; a background job if a program ever has hundreds of active partners
++    for (const partner of partners) {
++      const person = partner.partner_users.map((u) => u.id).sort((a, b) => a - b)[0]; // one link per partner
++      if (person === undefined) continue;
++      let outcome: Awaited<ReturnType<typeof issueAndMail>>;
++      try {
++        outcome = await issueAndMail(data.client_id, code, person, userId, false);
++      } catch {
++        outcome = "failed";
++      }
++      if (outcome === "sent") result.sent++;
++      else if (outcome === "PD007") result.limited++;
++      else if (outcome !== "PD002") result.failed++; // paused since the list was read: not active any more, nothing to send
++    }
++    return { ok: true, data: result };
++  });
++}
++
+ const claimSchema = z.object({ client_id: recordId(), id: recordId(), approve: z.boolean() });
+ 
+ /** A referral of a contact the client already had (Task 94b; spec §9.3): give the partner credit (the contact's open deal in the program
+diff --git a/tests/e2e/partners.spec.ts b/tests/e2e/partners.spec.ts
+index 9198c346..c0924b2e 100644
+--- a/tests/e2e/partners.spec.ts
++++ b/tests/e2e/partners.spec.ts
+@@ -17,6 +17,7 @@ const SHOTS_DIR = "docs/screenshots/partners"; // untracked: never staged
+ const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
+ const SHOTS_94C = "docs/screenshots/partners-94c"; // untracked: never staged
+ const SHOTS_94D = "docs/screenshots/partners-94d"; // untracked: never staged
++const SHOTS_94E = "docs/screenshots/partners-94e"; // untracked: never staged
+ const MARCUS = "marcus@northgate.example.net";
+ const PRIYA = "priya@meridianbooks.example.com";
+ const MARIA = "maria@gonzalezlandscaping.example.com";
+@@ -49,6 +50,11 @@ async function shot94d(page: Page, name: string) {
+   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+   await page.screenshot({ path: `${SHOTS_94D}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+ }
++async function shot94e(page: Page, name: string) {
++  mkdirSync(SHOTS_94E, { recursive: true });
++  await page.evaluate(() => document.fonts.ready.then(() => undefined));
++  await page.screenshot({ path: `${SHOTS_94E}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
+ const linkIn = (text: string) => /https?:\/\/\S+\/partners\/[a-z0-9]+\/sign-in\/[A-Za-z0-9_-]{43}/.exec(text)?.[0] ?? null;
+ 
+ test.describe.serial("partner portal", () => {
+@@ -734,4 +740,38 @@ test.describe.serial("partner portal", () => {
+     await expect(page.getByRole("region", { name: "Commission" })).toContainText("Needs the agreement, the W-9 and the taxpayer ID before a payout can be recorded.");
+     await shot94d(page, "staff-partner-new-person-1440");
+   });
++
++  // EN222 (Task 94e fix round 1, I6): one confirm, then a fresh link to each active partner; the paused one gets none; the status says
++  // counts only. Lakeshore was paused in the first test; Meridian (Priya) and Northgate (Ana) are active.
++  test("an owner sends a sign-in link to all active partners at once", async ({ page }) => {
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/funding/partners`);
++    await hydrated(page);
++    const before = { priya: account.emails.filter((e) => e.to.includes(PRIYA)).length, ana: account.emails.filter((e) => e.to.includes("ana@northgate.example.net")).length, dana: account.emails.filter((e) => e.to.includes("dana.w@lakeshore.example.com")).length };
++    const open = page.getByRole("button", { name: "Send a sign-in link to all active partners" });
++    await open.click();
++    const question = page.getByRole("group", { name: "Email a sign-in link to all 2 active partners? Each link works once, for 15 minutes." });
++    await expect(question.getByRole("button", { name: "Send the links" })).toBeFocused();
++    await axe(page);
++    await shot94e(page, "send-all-confirm-1440");
++    await page.keyboard.press("Escape");
++    await expect(open).toBeFocused();
++    await open.click();
++    await question.getByRole("button", { name: "Send the links" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "Sent 2 sign-in links." })).toHaveText("Sent 2 sign-in links.");
++    await expect(open).toBeFocused();
++    expect(account.emails.filter((e) => e.to.includes(PRIYA))).toHaveLength(before.priya + 1);
++    expect(account.emails.filter((e) => e.to.includes("ana@northgate.example.net"))).toHaveLength(before.ana + 1);
++    expect(account.emails.filter((e) => e.to.includes("dana.w@lakeshore.example.com"))).toHaveLength(before.dana); // paused
++    await axe(page);
++    await shot94e(page, "send-all-done-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fits(page, 390);
++    await shot94e(page, "send-all-done-390");
++    await open.click();
++    await expect(question).toBeVisible();
++    await fits(page, 390);
++    await shot94e(page, "send-all-confirm-390");
++  });
+ });
+diff --git a/tests/integration/partner-import.test.ts b/tests/integration/partner-import.test.ts
+index 4ca46b01..871f0499 100644
+--- a/tests/integration/partner-import.test.ts
++++ b/tests/integration/partner-import.test.ts
+@@ -2,7 +2,10 @@
+ // fixture SQLite file built here with known fake strings, never Renan's own. Acceptance (1) the dry run writes nothing, (2) --apply twice adds
+ // nothing the second time, (3) the output holds no email, name or partner code, (4) admin rows are skipped, (5) a referral whose GoHighLevel
+ // id is not in sync_map is kept with no contact and listed by its old id, (6) old TP codes are kept. Plus: no consent is written (EN210),
+-// partners import with Earns commission = No (EN212b), and a non-local Supabase is refused unless --target names it.
++// partners import with Earns commission = No (EN212b), and a non-local Supabase is refused unless --target names it. Fix round 1: a re-run
++// adds no person to a partner whose email staff changed (I1); an old "already a contact" referral gets no deal until its claim is decided
++// (I2); a credit-repair-only referral says so in its purpose and, when it was already a contact, comes in as a declined claim (I3); an
++// email used by another partner and a row that does not fit are listed, not imported (M4).
+ import { spawnSync } from "node:child_process";
+ import { createHash, randomUUID } from "node:crypto";
+ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+@@ -21,6 +24,8 @@ let clientId = 0;
+ let dealId = 0;
+ let contactA = 0;
+ let contactB = 0;
++let contactC = 0;
++let base: Awaited<ReturnType<typeof counts>>;
+ let oldHash = "";
+ const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+ 
+@@ -42,8 +47,19 @@ const SECRET = {
+   r3Last: "Blackthornfixture",
+   r4First: `Cornelius${stamp}`,
+   r4Last: "Ashdownfixture",
++  r5First: `Theodosia${stamp}`,
++  r5Last: "Fairweatherfixture",
++  r6First: `Barnabas${stamp}`,
++  r6Last: "Hollowayfixture",
++  p3Name: `Cassius Conflictfixture${stamp}`,
++  p3Email: `taken-${stamp}@example.test`,
++  p3Code: "TP-0555",
++  p4Name: `Bad\u0007Name${stamp}`,
++  p4Email: `badname-${stamp}@example.test`,
++  p4Code: "TP-0600",
++  newEmail: `zeb-new-${stamp}@example.test`,
+ };
+-const GHL = { matched: `ghl-a-${stamp}`, existing: `ghl-b-${stamp}`, missing: `ghl-missing-${stamp}` };
++const GHL = { matched: `ghl-a-${stamp}`, existing: `ghl-b-${stamp}`, existingFunding: `ghl-c-${stamp}`, missing: `ghl-missing-${stamp}` };
+ 
+ // The old portal's tables (partners and referrals as in its src/db.js), filled with fake rows.
+ function buildOldDb() {
+@@ -61,6 +77,8 @@ function buildOldDb() {
+   partner.run(1, null, SECRET.adminName, null, SECRET.adminEmail, 1, 1);
+   partner.run(7, SECRET.p1Code, SECRET.p1Name, SECRET.p1Name, SECRET.p1Email, 0, 1);
+   partner.run(9, SECRET.p2Code, SECRET.p2Name, SECRET.p2Name, SECRET.p2Email, 0, 0);
++  partner.run(11, SECRET.p3Code, SECRET.p3Name, SECRET.p3Name, SECRET.p3Email, 0, 1); // its email already signs in for a CRM partner
++  partner.run(12, SECRET.p4Code, SECRET.p4Name, SECRET.p4Name, SECRET.p4Email, 0, 1); // a control character in the name
+   db.prepare("INSERT INTO login_tokens VALUES ('h1', 7, '2026-09-25T00:00:00Z', NULL)").run();
+   db.prepare("INSERT INTO sessions VALUES ('s1', 7, 'c1', '2026-09-30T00:00:00Z')").run();
+   const referral = db.prepare(
+@@ -70,6 +88,9 @@ function buildOldDb() {
+   referral.run(22, 7, GHL.missing, SECRET.r2First, SECRET.r2Last, "both", "created", "2026-09-25T15:00:00Z", "2026-09-25T15:00:00Z");
+   referral.run(23, 9, GHL.existing, SECRET.r3First, SECRET.r3Last, "credit", "existing_contact", "2026-09-25T16:00:00Z", "2026-09-25T16:00:00Z");
+   referral.run(24, 1, null, SECRET.r4First, SECRET.r4Last, "funding", "created", "2026-09-25T17:00:00Z", "2026-09-25T17:00:00Z");
++  referral.run(25, 7, GHL.existingFunding, SECRET.r5First, SECRET.r5Last, "funding", "existing_contact", "2026-09-25T18:00:00Z", "2026-09-25T18:00:00Z");
++  referral.run(26, 11, null, SECRET.r6First, SECRET.r6Last, "funding", "created", "2026-09-25T19:00:00Z", "2026-09-25T19:00:00Z");
++  referral.run(27, 7, null, "<b>Bold", SECRET.r6Last, "funding", "created", "2026-09-25T20:00:00Z", "2026-09-25T20:00:00Z");
+   db.close();
+ }
+ 
+@@ -113,13 +134,21 @@ beforeAll(async () => {
+   // the GoHighLevel import already ran: two of the three GHL ids are in sync_map
+   contactA = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "A" }).select("id").single(), "make contact A").id;
+   contactB = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "B" }).select("id").single(), "make contact B").id;
++  contactC = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "C" }).select("id").single(), "make contact C").id;
+   ok(await admin.from("sync_map").insert([
+     { client_id: clientId, record_type: "contact", local_id: contactA, ghl_id: GHL.matched },
+     { client_id: clientId, record_type: "contact", local_id: contactB, ghl_id: GHL.existing },
++    { client_id: clientId, record_type: "contact_alias", local_id: contactC, ghl_id: GHL.existingFunding },
+   ]).select("id"), "map the GHL ids");
+   dealId = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactA, name: "Deal A" }).select("id").single(), "make a deal").id;
+   // contact B has a funding deal too, but its old referral was for credit repair only: it is never linked to a funding deal
+   ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactB, name: "Deal B" }).select("id"), "make deal B");
++  // contact C has an open funding deal, but its old referral was "already a contact": no deal until staff decide the claim (I2)
++  ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactC, name: "Deal C" }).select("id"), "make deal C");
++  // a partner made in the CRM already signs in with old partner 11's email
++  const made = ok(await admin.from("partners").insert({ client_id: clientId, code: "P-0001", name: "Existing CRM partner", kind: "iso" }).select("id").single(), "make a CRM partner").id;
++  ok(await admin.from("partner_users").insert({ client_id: clientId, partner_id: made, name: "Existing person", email: SECRET.p3Email }).select("id"), "make its person");
++  base = await counts();
+ }, 60_000);
+ 
+ afterAll(async () => {
+@@ -127,13 +156,14 @@ afterAll(async () => {
+   rmSync(dir, { recursive: true, force: true });
+ });
+ 
+-test("a missing or wrong --client is refused before anything is read", () => {
++test("a missing --client, or a client with no partner program, is refused and nothing is written", async () => {
+   const missing = run([]);
+   expect(missing.code).toBe(1);
+   expect(missing.text).toContain("--client");
+   const unknown = run(["--client", "999999999"]);
+   expect(unknown.code).toBe(1);
+   expect(unknown.text).toContain("No partner program");
++  expect(await counts()).toEqual(base);
+ });
+ 
+ test("a Supabase that is not on this machine is refused unless --target names it", async () => {
+@@ -145,35 +175,39 @@ test("a Supabase that is not on this machine is refused unless --target names it
+   const wrong = run(["--client", String(clientId), "--apply", "--target", "other.supabase.co"], away);
+   expect(wrong.code).toBe(1);
+   expect(wrong.text).toContain("does not match");
+-  expect(await counts()).toEqual({ partners: 0, users: 0, referrals: 0, consents: 0 });
++  expect(await counts()).toEqual(base);
+ });
+ 
+ test("the dry run writes nothing and says what it would do, with no name, email or code", async () => {
+   const dry = run(["--client", String(clientId)]);
+   expect(dry.code, dry.text).toBe(0);
+   expect(dry.text).toContain("Dry run");
+-  expect(dry.text).toMatch(/Partners: 2 to add, 0 already imported, 1 admin row skipped/);
+-  expect(dry.text).toMatch(/Referrals: 3 to add, 0 already imported/);
+-  expect(dry.text).toMatch(/without a contact[^\n]*: 22\b/);
+-  expect(dry.text).toMatch(/referred by a row that was not imported[^\n]*: 24\b/);
++  expect(dry.text).toMatch(/Partners: 2 to add, 0 already imported, 1 admin row skipped, 2 not imported/);
++  expect(dry.text).toMatch(/Referrals: 4 to add, 0 already imported, 3 not imported/);
++  expect(dry.text).toMatch(/without a contact[^\n]*: 22\n/);
++  expect(dry.text).toMatch(/referred by a row that was not imported[^\n]*: 24, 26\n/);
++  expect(dry.text).toContain("Not imported: old partner 11 (its email already signs in for another partner of this program)");
++  expect(dry.text).toContain("Not imported: old partner 12 (its code, name or email does not fit the new portal)");
++  expect(dry.text).toContain("Not imported: old referral 27 (its names, date, consent version or outcome do not fit the new portal)");
++  expect(dry.text).toMatch(/For credit repair only[^\n]*: 1\n/);
+   expectNothingPrivate(dry.text);
+-  expect(await counts()).toEqual({ partners: 0, users: 0, referrals: 0, consents: 0 });
++  expect(await counts()).toEqual(base);
+ });
+ 
+ test("--apply imports partners with their old codes, skips admins, keeps an unmatched referral, invents no consent", async () => {
+   const first = run(["--client", String(clientId), "--apply"]);
+   expect(first.code, first.text).toBe(0);
+-  expect(first.text).toMatch(/Partners: 2 added, 0 already imported, 1 admin row skipped/);
+-  expect(first.text).toMatch(/Referrals: 3 added, 0 already imported/);
++  expect(first.text).toMatch(/Partners: 2 added, 0 already imported, 1 admin row skipped, 2 not imported/);
++  expect(first.text).toMatch(/Referrals: 4 added, 0 already imported, 3 not imported/);
+   expect(first.text).toMatch(/without a contact[^\n]*: 22\b/);
+   expectNothingPrivate(first.text);
+ 
+-  const partners = ok(await admin.from("partners").select("id, code, name, kind, status, earns_commission, contact_id").eq("client_id", clientId).order("code"), "read partners");
++  const partners = ok(await admin.from("partners").select("id, code, name, kind, status, earns_commission, contact_id").eq("client_id", clientId).like("code", "TP-%").order("code"), "read partners");
+   expect(partners.map((p) => [p.code, p.name, p.kind, p.status, p.earns_commission])).toEqual([
+     [SECRET.p1Code, SECRET.p1Name, "other", "active", false],
+     [SECRET.p2Code, SECRET.p2Name, "other", "paused", false],
+   ]);
+-  const users = ok(await admin.from("partner_users").select("partner_id, name, email, last_sign_in_at").eq("client_id", clientId).order("email"), "read users");
++  const users = ok(await admin.from("partner_users").select("partner_id, name, email, last_sign_in_at").eq("client_id", clientId).in("partner_id", partners.map((p) => p.id)), "read users");
+   expect(users.map((u) => u.email).sort()).toEqual([SECRET.p1Email.toLowerCase(), SECRET.p2Email.toLowerCase()].sort());
+   expect(users.every((u) => u.last_sign_in_at === null)).toBe(true);
+   expect(users.map((u) => u.email)).not.toContain(SECRET.adminEmail.toLowerCase());
+@@ -183,31 +217,45 @@ test("--apply imports partners with their old codes, skips admins, keeps an unma
+   expect([links.count, sessions.count]).toEqual([0, 0]);
+ 
+   const referrals = ok(
+-    await admin.from("referrals").select("partner_id, first_name, contact_id, opportunity_id, outcome, source, consent_version, consent_sha256, owner_consent_at, confirm_hash, business_name, purpose, created_at").eq("client_id", clientId).order("created_at"),
++    await admin.from("referrals").select("partner_id, first_name, contact_id, opportunity_id, outcome, source, consent_version, consent_sha256, owner_consent_at, confirm_hash, business_name, purpose, decided_at, decided_by, created_at").eq("client_id", clientId).order("created_at"),
+     "read referrals",
+   );
+   const byFirst = Object.fromEntries(referrals.map((r) => [r.first_name, r]));
+   const p1 = partners.find((p) => p.code === SECRET.p1Code)!.id;
+   expect(byFirst[SECRET.r1First]).toMatchObject({ partner_id: p1, contact_id: contactA, opportunity_id: dealId, outcome: "created", source: "form" });
+   expect(byFirst[SECRET.r2First]).toMatchObject({ partner_id: p1, contact_id: null, opportunity_id: null, outcome: "created" });
+-  expect(byFirst[SECRET.r3First]).toMatchObject({ contact_id: contactB, opportunity_id: null, outcome: "existing_contact" });
++  // I3: credit repair only, already a contact: a declined claim, never in the queue, never linked; its purpose says so
++  expect(byFirst[SECRET.r3First]).toMatchObject({ contact_id: contactB, opportunity_id: null, outcome: "claim_declined", decided_by: null, purpose: "Credit repair (old portal)" });
++  expect(byFirst[SECRET.r3First]!.decided_at).not.toBeNull();
++  // I2: already a contact (funding): the contact, no deal; the claim waits for staff
++  expect(byFirst[SECRET.r5First]).toMatchObject({ partner_id: p1, contact_id: contactC, opportunity_id: null, outcome: "existing_contact", decided_at: null });
++  const queue = ok(await admin.from("referrals").select("first_name").eq("client_id", clientId).eq("outcome", "existing_contact"), "read the claims");
++  expect(queue.map((q) => q.first_name)).toEqual([SECRET.r5First]);
+   expect(byFirst[SECRET.r4First]).toBeUndefined(); // referred by the admin row
++  expect(byFirst[SECRET.r6First]).toBeUndefined(); // referred by the partner whose email was taken
++  expect(referrals.map((r) => r.first_name)).not.toContain("<b>Bold"); // does not fit
+   expect(new Date(byFirst[SECRET.r1First]!.created_at).toISOString()).toBe("2026-09-25T14:03:11.000Z");
+   for (const r of referrals) {
+-    expect(r).toMatchObject({ consent_version: "v1", owner_consent_at: null, confirm_hash: null, business_name: "Not recorded", purpose: "Not sure yet" });
++    expect(r).toMatchObject({ consent_version: "v1", owner_consent_at: null, confirm_hash: null, business_name: "Not recorded" });
++    if (r.first_name !== SECRET.r3First) expect(r.purpose).toBe("Not sure yet");
+     expect(r.consent_sha256).toMatch(/^[0-9a-f]{64}$/);
+   }
+   expect((await counts()).consents).toBe(0);
+ });
+ 
+-test("--apply a second time adds nothing", async () => {
++test("--apply a second time adds nothing, not even a person for a partner whose email staff changed", async () => {
++  // staff changed partner TP-0417's sign-in email after the first run (I1)
++  const p1 = ok(await admin.from("partners").select("id").eq("client_id", clientId).eq("code", SECRET.p1Code).single(), "read TP-0417").id;
++  ok(await admin.from("partner_users").update({ email: SECRET.newEmail }).eq("client_id", clientId).eq("partner_id", p1).select("id"), "change the email");
+   const before = await counts();
+   const second = run(["--client", String(clientId), "--apply"]);
+   expect(second.code, second.text).toBe(0);
+-  expect(second.text).toMatch(/Partners: 0 added, 2 already imported, 1 admin row skipped/);
+-  expect(second.text).toMatch(/Referrals: 0 added, 3 already imported/);
++  expect(second.text).toMatch(/Partners: 0 added, 2 already imported, 1 admin row skipped, 2 not imported/);
++  expect(second.text).toMatch(/Referrals: 0 added, 4 already imported, 3 not imported/);
+   expectNothingPrivate(second.text);
+   expect(await counts()).toEqual(before);
++  const people = ok(await admin.from("partner_users").select("email").eq("client_id", clientId).eq("partner_id", p1), "read TP-0417's people");
++  expect(people.map((u) => u.email)).toEqual([SECRET.newEmail]);
+   // the old database was only read: the file is unchanged and no journal file was made beside it
+   expect(hashOf(oldDb)).toBe(oldHash);
+   expect(readdirSync(dir)).toEqual(["portal-export.db"]);
+diff --git a/tests/integration/partner-portal.test.ts b/tests/integration/partner-portal.test.ts
+index c445066c..f67b616c 100644
+--- a/tests/integration/partner-portal.test.ts
++++ b/tests/integration/partner-portal.test.ts
+@@ -166,3 +166,44 @@ test("a malformed address or email gets plain answers", async () => {
+   expect((await ask("not-an-email")).headers.get("location")).toBe(`/partners/${code}/sign-in?error=email`);
+   expect((await confirm("short")).headers.get("location")).toBe(`/partners/${code}/sign-in?error=expired`);
+ });
++
++// EN222 (Task 94e fix round 1, I6): "Send a sign-in link to all active partners". One link per active partner, with the same limits as one
++// link (a person with 3 live links gets none; a paused partner gets none); owners and admins only; the answer is counts, never who.
++test("send a sign-in link to all active partners", async () => {
++  const bEmail = `bulk-b-${stamp}@example.test`;
++  const cEmail = `bulk-c-${stamp}@example.test`;
++  const dEmail = `bulk-d-${stamp}@example.test`;
++  for (const [name, email] of [["Bulk B", bEmail], ["Bulk C", cEmail], ["Bulk D", dEmail]] as const) {
++    expect(await addPartner({ client_id: clientId, name, kind: "iso", person: name, email, earns_commission: false })).toMatchObject({ ok: true });
++  }
++  const users = ok(await admin.from("partner_users").select("id, partner_id, email").eq("client_id", clientId), "read the people");
++  const by = (email: string) => users.find((u) => u.email === email)!;
++  expect((await owner.client.rpc("partner_set_status", { p_client_id: clientId, p_partner_id: by(cEmail).partner_id, p_status: "paused" })).error).toBeNull();
++  // start clean: only D keeps live links (its invite plus two more: 3 that still work)
++  ok(await admin.from("partner_login_links").delete().eq("client_id", clientId).neq("partner_user_id", by(dEmail).id).select("id"), "clear links");
++  for (const n of [1, 2]) {
++    ok(await admin.from("partner_login_links").insert({ client_id: clientId, partner_user_id: by(dEmail).id, token_hash: tokenHash(`bulk-${stamp}-${n}`), expires_at: new Date(Date.now() + 600_000).toISOString() }).select("id"), "add a live link");
++  }
++  const { sendAllPartnerSignInLinks } = await import("@/lib/actions/partners");
++
++  // staff may not
++  const staff = await fx.member("staff", [clientId]);
++  session.client = staff.client;
++  const refused = await sendAllPartnerSignInLinks({ client_id: clientId });
++  session.client = owner.client;
++  expect(refused.ok).toBe(false);
++
++  const before = { dana: emailsTo(realEmail).length, b: emailsTo(bEmail).length, c: emailsTo(cEmail).length, d: emailsTo(dEmail).length };
++  const sent = await sendAllPartnerSignInLinks({ client_id: clientId });
++  expect(sent).toEqual({ ok: true, data: { sent: 2, limited: 1, failed: 0, noSender: false } }); // Dana and B; D has 3; C is paused
++  expect(JSON.stringify(sent)).not.toMatch(/@|Bulk|Lakeshore|Dana/);
++  expect(emailsTo(realEmail)).toHaveLength(before.dana + 1);
++  expect(emailsTo(bEmail)).toHaveLength(before.b + 1);
++  expect(emailsTo(cEmail)).toHaveLength(before.c);
++  expect(emailsTo(dEmail)).toHaveLength(before.d);
++  const live = ok(await admin.from("partner_login_links").select("partner_user_id").eq("client_id", clientId).is("used_at", null).gt("expires_at", new Date().toISOString()), "read the links");
++  const count = (id: number) => live.filter((l) => l.partner_user_id === id).length;
++  expect([count(by(realEmail).id), count(by(bEmail).id), count(by(cEmail).id), count(by(dEmail).id)]).toEqual([1, 1, 0, 3]);
++  const audit = ok(await admin.from("audit_log").select("action").eq("client_id", clientId).eq("action", "partner.link_sent"), "read the audit");
++  expect(audit.length).toBeGreaterThanOrEqual(2);
++});

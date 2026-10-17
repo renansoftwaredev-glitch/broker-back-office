@@ -1,0 +1,448 @@
+696bd463 test(loading): the Settings loading state's words are checked exactly (Task 92-12 fix round 1: N1)
+48fb4e23 fix(signing): after Send again, focus goes to its words, not the top of the page (Task 92-12 fix round 1: M4)
+ef40180f test(redaction): every scheme pattern's 255 cap is pinned in both twins (Task 92-12 fix round 1: M3)
+ddafefd3 test(e2e): the warm-up stops the run on a failing page and has its own time limits (Task 92-12 fix round 1: M1, M2)
+c6c656e9 fix(payments): the editor's tax room is two lines on a phone, so Repeat stays put there too (Task 92-12 fix round 1: I1)
+ src/components/invoice-editor.tsx    |  8 ++++---
+ src/components/signing-buttons.tsx   | 16 +++++++++++--
+ supabase/tests/send_gate.test.sql    | 12 +++++++++-
+ tests/e2e/global-setup.ts            | 45 ++++++++++++++++++++++++++++--------
+ tests/e2e/invoices.spec.ts           | 45 +++++++++++++++++++++++++-----------
+ tests/e2e/loading.spec.ts            |  5 +++-
+ tests/e2e/signing.spec.ts            |  1 +
+ tests/unit/automation/redact.test.ts | 20 ++++++++++++++++
+ 8 files changed, 122 insertions(+), 30 deletions(-)
+diff --git a/src/components/invoice-editor.tsx b/src/components/invoice-editor.tsx
+index bac9ae64..33a5e000 100644
+--- a/src/components/invoice-editor.tsx
++++ b/src/components/invoice-editor.tsx
+@@ -449,23 +449,25 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
+                 <FormError id="coupon-error" message={couponError ?? fieldErrors.coupon_code ?? null} />
+               </div>
+             </div>
+ 
+             {/* review I-4: a fee invoice is not taxed (its payment is the fee, and the partner's commission is worked out from it) */}
+             {invoice?.fee ? (
+               <p className="meta">A fee invoice is not taxed.</p>
+             ) : (
+             <fieldset className="flex min-w-0 flex-col gap-1.5">
+               <legend className="mb-1.5 text-sm font-medium">Tax</legend>
+-              {/* its line is there before the editor's options arrive (Task 92-12, C99): the rates or the "no rates" words fill it, so
+-                  "How it is paid" below never moves under a click */}
+-              <div className="flex min-h-6 flex-wrap items-center gap-x-5 gap-y-1">
++              {/* its room is there before the editor's options arrive (Task 92-12, C99): the rates or the "no rates" words fill it, so
++                  "How it is paid" below never moves under a click. A phone gets two lines (fix round 1, I1): the "no rates" words wrap
++                  there, and so do two rates beside "Prices include tax".
++                  ponytail: the room is two lines on a phone and one from 640 px; more rates than fit in it still move the block below. */}
++              <div className="flex min-h-6 flex-wrap items-center gap-x-5 gap-y-1 max-sm:min-h-13">
+                 {options && options.taxRates.length === 0 && <p className="meta">No tax rates yet. Owners and admins add them in Settings → Payments.</p>}
+                 {options?.taxRates.map((rate) => (
+                   <label key={rate.label} className="flex min-h-6 items-center gap-2 text-sm">
+                     <input
+                       type="checkbox"
+                       className="size-4"
+                       checked={labels.includes(rate.label)}
+                       onChange={(e) => setLabels((all) => (e.target.checked ? [...all, rate.label] : all.filter((label) => label !== rate.label)))}
+                     />
+                     {rate.label} {rateWords(rate.rate_ppm)}
+diff --git a/src/components/signing-buttons.tsx b/src/components/signing-buttons.tsx
+index e5121ea3..0dd15b64 100644
+--- a/src/components/signing-buttons.tsx
++++ b/src/components/signing-buttons.tsx
+@@ -13,44 +13,56 @@ import { archiveSigningTemplate, pauseBulkSend, replaceSigner, sendSigningAgain,
+ const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
+ 
+ /** Send again: a fresh link to the contact's current email; the earlier link stops working (EN152). In a list, `waiting` says whether the
+  *  request still waits for its email: the button shows only then, but the component stays, so what it said survives the refresh that ends
+  *  the wait (Task 92-12: the list's row then had no Send again, and "Sent again" went with it). */
+ export function SendAgainButton({ clientId, requestId, title, waiting = true }: { clientId: number; requestId: number; title: string; waiting?: boolean }) {
+   const router = useRouter();
+   const [busy, setBusy] = useState(false);
+   const [status, setStatus] = useState("");
+   const [error, setError] = useState<string | null>(null);
++  // Focus never falls to the page (WCAG 2.4.3; Task 92-12 fix round 1, M4): the button is disabled while it sends, and in a list the
++  // refresh then takes it away, so a send ends on its words; a refused one goes back to the button. Moved once React has drawn the change.
++  const statusRef = useRef<HTMLSpanElement>(null);
++  const buttonRef = useRef<HTMLButtonElement>(null);
++  const focusNext = useRef<"status" | "button" | null>(null);
++  useEffect(() => {
++    const next = focusNext.current;
++    focusNext.current = null;
++    (next === "status" ? statusRef : next === "button" ? buttonRef : null)?.current?.focus();
++  });
+ 
+   async function again() {
+     setBusy(true);
+     setError(null);
+     setStatus("Sending…");
+     const result = await sendSigningAgain({ client_id: clientId, request_id: requestId }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+     setBusy(false);
+     if (!result.ok) {
+       setStatus("");
++      focusNext.current = "button";
+       return setError(result.error);
+     }
+     setStatus(result.data.emailed ? "Sent again. The earlier link no longer works." : "Saved, but the email has not gone yet. It is tried again within the hour.");
++    focusNext.current = "status";
+     router.refresh();
+   }
+ 
+   if (!waiting && !status && !error) return null;
+   return (
+     <span className="flex flex-col items-start gap-1">
+       {waiting && (
+-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
++        <Button ref={buttonRef} type="button" variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
+           Send again<span className="sr-only"> {title}</span>
+         </Button>
+       )}
+-      <span role="status" className="meta min-h-5">
++      <span ref={statusRef} role="status" tabIndex={-1} className="meta min-h-5 rounded-sm outline-offset-2">
+         {status}
+       </span>
+       <FormError id={`send-again-${requestId}-error`} message={error} />
+     </span>
+   );
+ }
+ 
+ /**
+  * The signed copy for staff with the vault power (Ruling EN149): the route checks it, a fresh MFA and logs the open for review. When the
+  * server asks for a fresh code, the code form shows here, then the download is asked for again. The file is saved, never shown in the page.
+diff --git a/supabase/tests/send_gate.test.sql b/supabase/tests/send_gate.test.sql
+index 675fb2df..f1404bee 100644
+--- a/supabase/tests/send_gate.test.sql
++++ b/supabase/tests/send_gate.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(123);
++select plan(124);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -432,20 +432,30 @@ select is(private.redact_text('a x.test%252Fd%252F' || repeat('A', 43) || ' b lo
+ select is(private.redact_json(jsonb_build_object('s', 'x.test%252Fs%252F' || repeat('S', 43), 'n', 3)), '{"n": 3, "s": "[signing link]"}'::jsonb,
+   'a JSON value with a twice-encoded link keeps no token');
+ select is(private.redact_json(jsonb_build_object('u', 'https://x.test/u/eyJjIjoxfQ.' || repeat('U', 43), 'r', 'x.test/r/eyJjIjoxfQ.' || repeat('R', 43))),
+   '{"r": "[review link]", "u": "[unsubscribe link]"}'::jsonb, 'a JSON value holding only an unsubscribe or a review link keeps no token');
+ -- Ruling EN233 (fix round 1): the pay link (/pay/<body>.<tag>, Task 41) is masked like the invoice and estimate links.
+ select is(private.redact_text('a https://x.test/pay/TjEy.' || repeat('P', 43) || ' b x.test/pay/TjEy.' || repeat('Q', 43) || ' c x.test%2Fpay%2FTjEy.' || repeat('R', 43)
+                               || ' d login.test/?next=https%253A%252F%252Fx.test%252Fpay%252FTjEy.' || repeat('S', 43) || ' e x.test/pay/short.tag'),
+   'a [payment link] b [payment link] c [payment link] d login.test/[payment link] e x.test/pay/short.tag', 'a pay link keeps no token (EN233)');
+ select is(private.redact_json(jsonb_build_object('p', 'x.test/pay/TjEy.' || repeat('P', 43))), '{"p": "[payment link]"}'::jsonb,
+   'a JSON value holding only a pay link keeps no token');
++-- Task 92-12 (C127, fix round 1 M3): each kind's scheme pattern is capped at 255 characters, as in the TypeScript twin. A host of 255 is one
++-- scheme link; a host of 256 leaves its start ("https://hhh") to the bare pattern. Any one pattern without its cap would take all 256.
++select is((select array_agg(private.redact_text('https://' || repeat('h', w.n) || '/' || v.k || '/' || v.t) order by v.k collate "C", w.n)
++           from (values ('d', repeat('T', 43)), ('p', repeat('T', 43)), ('s', repeat('T', 43)), ('i', repeat('T', 43)), ('e', repeat('T', 43)),
++                        ('u', 'eyJjIjoxfQ.' || repeat('T', 43)), ('r', 'eyJjIjoxfQ.' || repeat('T', 43)), ('pay', 'TjEy.' || repeat('T', 43))) v (k, t)
++           cross join (values (255), (256)) w (n)),
++  array['[document link]', 'https://hhh[document link]', '[estimate link]', 'https://hhh[estimate link]', '[invoice link]', 'https://hhh[invoice link]',
++        '[proposal link]', 'https://hhh[proposal link]', '[payment link]', 'https://hhh[payment link]', '[review link]', 'https://hhh[review link]',
++        '[signing link]', 'https://hhh[signing link]', '[unsubscribe link]', 'https://hhh[unsubscribe link]'],
++  'each kind''s scheme link is capped at 255 characters before its marker (C127)');
+ 
+ -- ---------------------------------------------------------------- connection secrets (service role only)
+ select ok(not has_function_privilege('authenticated', 'public.connection_secret_read(bigint, text)', 'execute'), 'secrets are read by the service role only');
+ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+            from unnest(array['public.connection_secret_store(bigint, text, text)', 'public.connection_secret_read(bigint, text)',
+                              'public.engine_closed_until(bigint, timestamptz)']) f,
+                 unnest(array['anon', 'authenticated', 'service_role']) r),
+   array[false, false, true, false, false, true, false, false, true], 'the secret functions and the closed-day wrapper are for the service role only');
+ set local role service_role;
+ select isnt(connection_secret_store((select a from fx), 'conn_twilio_' || (select a from fx), 'tok-1'), null, 'the engine stores a connection secret');
+diff --git a/tests/e2e/global-setup.ts b/tests/e2e/global-setup.ts
+index 37409d8f..18bf4fdb 100644
+--- a/tests/e2e/global-setup.ts
++++ b/tests/e2e/global-setup.ts
+@@ -1,14 +1,14 @@
+ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+ import { chromium } from "@playwright/test";
+ import { APP_URL } from "./app-url";
+-import { type Credentials, deleteE2eAuthorizations, loginWithMfa } from "./helpers";
++import { type Credentials, deleteE2eAuthorizations, localQuery, loginWithMfa } from "./helpers";
+ import { createMember, deleteStaleEmptyAgency, enrollTotp } from "./users";
+ 
+ // Creates the e2e owner (fresh random password and TOTP secret on every run) and saves the credentials
+ // to tests/e2e/.auth/totp.json (gitignored), together with the id of the agency when this run had to create it,
+ // so global-teardown.ts removes exactly what this setup added. Then warms every page (below).
+ export default async function globalSetup() {
+   deleteE2eAuthorizations(); // a crashed run's consents would block every client and agency delete (FR26), pgTAP's included
+   await deleteStaleEmptyAgency(); // a second agency left by a crashed run would make createMember refuse
+   const { email, password, createdAgencyId } = await createMember("e2e-owner@example.com");
+   const totpSecret = await enrollTotp(email, password);
+@@ -27,32 +27,59 @@ export function pageRoutes(appDir = "src/app"): string[] {
+       const segments = file.split("/").slice(0, -1).filter((s) => !/^\(.*\)$/.test(s) && !s.startsWith("@"));
+       return `/${segments.map((s) => (s.startsWith("[") ? "0" : s)).join("/")}`;
+     })
+     .sort();
+ }
+ 
+ // Ruling EN258 (Task 92-12): the suite runs on `next dev` (playwright.config.ts webServer), which builds each route on its first visit; under
+ // a full run's load that build is what pushed a page past an assertion's 5 s. The web server is up before global setup (Playwright starts
+ // it first), so every page is asked for once here, signed in (the proxy sends a guest to /login before the page is built), a few at a
+ // time. A 404 still builds the route. Only the server answers: no page script runs here.
++// Fix round 1 (M1): a page that fails stops the run, named. A 5xx answer is one; a page behind a loading state answers 200 and fails while
++// it streams, so the app's own error list (public.app_errors, written by src/instrumentation.ts) is read too, for rows the warm-up added.
++// Its limits (M2), each a page load's sense, not a guess at load:
++// - PAGE_MS: a first build took a few seconds here (82 pages in 76 s, four at a time, on a cold cache at 100% CPU); a page that takes 30 s is
++//   stuck, not building, and its spec waits for it anyway. It is left, named.
++// - TOTAL_MS: the warm-up is there to save the run time. Past two minutes (a cold cache on a busy machine) the rest is left to the specs'
++//   own first visits, named; no new page starts after it (one already asked for may take its PAGE_MS more).
++const PAGE_MS = 30_000;
++const TOTAL_MS = 120_000;
+ async function warmUp(owner: Credentials) {
+   const started = Date.now();
+   const routes = pageRoutes();
++  const since = localQuery<{ since: string }>("select now()::text as since")[0]!.since;
+   const browser = await chromium.launch();
++  const failed: string[] = [];
++  const slow: string[] = [];
++  const queue = [...routes];
++  let slowest = { route: "", ms: 0 };
+   try {
+     const context = await browser.newContext({ baseURL: APP_URL });
+-    const page = await context.newPage();
+-    await loginWithMfa(page, owner);
+-    const odd: string[] = [];
+-    const queue = [...routes];
++    await loginWithMfa(await context.newPage(), owner);
+     const worker = async () => {
+-      for (let route = queue.shift(); route !== undefined; route = queue.shift()) {
+-        const response = await context.request.get(route, { maxRedirects: 0, timeout: 180_000 });
+-        if (response.status() >= 500) odd.push(`${route} ${response.status()}`);
++      while (queue.length > 0 && Date.now() - started < TOTAL_MS) {
++        const route = queue.shift()!;
++        const asked = Date.now();
++        try {
++          const response = await context.request.get(route, { maxRedirects: 0, timeout: PAGE_MS });
++          if (response.status() >= 500) failed.push(`${route} answered ${response.status()}`);
++        } catch (error) {
++          if (!(error instanceof Error && /Timeout/i.test(error.message))) throw error; // the server is gone: the run cannot go on
++          slow.push(route);
++        }
++        if (Date.now() - asked > slowest.ms) slowest = { route, ms: Date.now() - asked };
+       }
+     };
+     await Promise.all(Array.from({ length: 4 }, worker));
+-    console.log(`Warmed ${routes.length} pages in ${Math.round((Date.now() - started) / 1000)} s${odd.length ? `; server errors: ${odd.join(", ")}` : ""}`);
+   } finally {
+     await browser.close();
+   }
++  await new Promise((resolve) => setTimeout(resolve, 2_000)); // an error a page streamed is recorded as its answer ends; give it a moment
++  for (const row of localQuery<{ route: string; name: string }>(`select route, name from public.app_errors where updated_at >= '${since}' order by route`)) {
++    failed.push(`${row.route} recorded ${row.name} in the app's errors`);
++  }
++  const seconds = Math.round((Date.now() - started) / 1000);
++  if (failed.length) throw new Error(`Warm-up: ${failed.length} page(s) failed, so the run stops:\n  ${failed.join("\n  ")}`);
++  if (slow.length) console.warn(`Warm-up: ${slow.join(", ")} took over ${PAGE_MS / 1000} s and were left to their specs`);
++  if (queue.length) console.warn(`Warm-up: stopped at its ${TOTAL_MS / 1000} s limit; not warmed (their specs build them on first visit): ${queue.join(", ")}`);
++  console.log(`Warmed ${routes.length - queue.length - slow.length} of ${routes.length} pages in ${seconds} s (slowest ${slowest.route}, ${(slowest.ms / 1000).toFixed(1)} s)`);
+ }
+diff --git a/tests/e2e/invoices.spec.ts b/tests/e2e/invoices.spec.ts
+index 02c424a8..0391428b 100644
+--- a/tests/e2e/invoices.spec.ts
++++ b/tests/e2e/invoices.spec.ts
+@@ -28,20 +28,38 @@ let number = "";
+ async function open(page: Page, path: string) {
+   await page.goto(path);
+   await hydrated(page);
+ }
+ async function axe(page: Page) {
+   const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+   expect(violations.map((v) => v.id)).toEqual([]);
+ }
+ const invoicesOf = (page: Page) => page.getByRole("region", { name: "Invoices" });
+ 
++// C99 (Task 92-12): at this width, "How it is paid" does not move when the editor's options arrive, so a click on Repeat while it loads
++// takes. The options are held back (the test-only slow header) so the editor is measured before and after they arrive. Leaves it open.
++async function steadyWhileLoading(page: Page, width: 390 | 1440) {
++  await page.setViewportSize(width === 390 ? { width, height: 844 } : { width, height: 900 });
++  await page.setExtraHTTPHeaders({ "x-test-slow-render": "5000" });
++  await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
++  const editor = page.getByRole("dialog", { name: "New invoice" });
++  const repeat = editor.getByText("Repeat", { exact: true });
++  await expect(repeat).toBeVisible();
++  const loading = await repeat.boundingBox();
++  await expect(editor.getByLabel("Title", { exact: true }), "measured before the options arrived").toHaveCount(0);
++  // the hold is 5 s, so this wait gets more than that
++  await expect(editor.getByLabel("Title", { exact: true })).toBeVisible({ timeout: 15_000 });
++  await page.setExtraHTTPHeaders({});
++  expect(await repeat.boundingBox(), `Repeat at ${width} px`).toEqual(loading);
++  return editor;
++}
++
+ test.describe.serial("invoices", () => {
+   test.beforeAll(async () => {
+     await deleteClientsNamed(CLIENT);
+     await deleteClientsNamed(FUNDING);
+     resend = await startResendMock({ port: RESEND_MOCK_PORT });
+     account = resend.addAccount();
+     account.domains.push({ id: "00000000-0000-4000-8000-000000000341", name: DOMAIN, status: "verified", records: [], dnsAdded: true, verifyCalls: 0 });
+     const made = await createMember(ownerEmail, { role: "owner" });
+     owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+     clientId = await createPackClient(owner, CLIENT, "hvac");
+@@ -92,20 +110,26 @@ test.describe.serial("invoices", () => {
+     await menuAction(page, /^More actions for /, "Edit contact"); // Task 98-2b: in the header's ⋮, opened under the header
+     const edit = await headerPanel(page, "Edit contact");
+     await edit.getByLabel("Street").fill("9 Elm St");
+     await edit.getByLabel("City").fill("Austin");
+     await edit.getByLabel("State").fill("TX");
+     await edit.getByLabel("ZIP code").fill("78701");
+     await edit.getByRole("button", { name: "Save changes" }).click();
+     await expect(details).toContainText("9 Elm St, Austin, TX 78701");
+ 
+     const invoices = invoicesOf(page);
++    // C99 fix round 1 (I1): on a phone, with no tax rates yet, their words wrap to two lines; their room is kept while the editor loads
++    const phone = await steadyWhileLoading(page, 390);
++    await expect(phone.getByText("No tax rates yet. Owners and admins add them in Settings → Payments.")).toBeVisible();
++    await phone.getByRole("button", { name: "Close" }).click();
++    await expect(phone).toBeHidden();
++    await page.setViewportSize({ width: 1280, height: 720 });
+     // Task 34b: "New invoice" opens the invoice editor
+     await invoices.getByRole("button", { name: "New invoice" }).click();
+     const editor = page.getByRole("dialog", { name: "New invoice" });
+     await expect(editor.getByLabel("Line 1: what it is")).toBeFocused();
+     await editor.getByLabel("Line 1: what it is").fill("Boiler service");
+     await editor.getByLabel("Line 1: price").fill("450");
+     await editor.getByRole("button", { name: "Save draft" }).click();
+     await expect(invoices.getByText(/^ACME-\d{4} saved as a draft \(\$450\.00\)\.$/)).toBeFocused();
+     const row = invoices.getByRole("listitem").filter({ hasText: "Boiler service" }).first();
+     number = (await row.textContent())!.match(/ACME-\d{4}/)![0]; // the new prefix, on the client's own sequence
+@@ -414,34 +438,27 @@ test.describe.serial("invoices", () => {
+     } finally {
+       await fresh.close();
+     }
+   });
+ 
+   // Task 35: Repeat shows the next invoices' dates and amounts before sending; the list says how often and when the next is due, and it
+   // can be stopped.
+   test("an owner repeats an invoice every month, sees the next invoices before sending, then stops it", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/contacts/${contactId}`);
+-    // C99 (Task 92-12): "How it is paid" does not move when the editor's options arrive, so a click on Repeat while it loads takes. The
+-    // options are held back (the test-only slow header) so the editor is measured before and after they arrive.
+-    await page.setExtraHTTPHeaders({ "x-test-slow-render": "5000" });
+-    await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
+-    const editor = page.getByRole("dialog", { name: "New invoice" });
+-    const repeat = editor.getByText("Repeat", { exact: true });
+-    await expect(repeat).toBeVisible();
+-    const loading = await repeat.boundingBox();
+-    await expect(editor.getByLabel("Title", { exact: true }), "measured before the options arrived").toHaveCount(0);
+-    // C99 (Task 92-5 fix round 1): the editor's options first (the Title field comes with them); under load, Repeat chosen before they
+-    // arrived did not take, and the test timed out on "First due date"
+-    await expect(editor.getByLabel("Title", { exact: true })).toBeVisible({ timeout: 15_000 });
+-    await page.setExtraHTTPHeaders({});
+-    expect(await repeat.boundingBox()).toEqual(loading);
++    // C99: with two tax rates, which wrap beside "Prices include tax" on a phone, then on a computer. The helper also waits for the editor's
++    // options (the Title field comes with them; Task 92-5 fix round 1: Repeat chosen before they arrived did not take)
++    const phone = await steadyWhileLoading(page, 390);
++    await expect(phone.getByRole("checkbox", { name: /^City tax/ })).toBeVisible();
++    await phone.getByRole("button", { name: "Close" }).click();
++    await expect(phone).toBeHidden();
++    const editor = await steadyWhileLoading(page, 1440);
+     await editor.getByLabel("Line 1: what it is").fill("Maintenance plan");
+     await editor.getByLabel("Line 1: price").fill("49");
+     await editor.getByRole("checkbox", { name: "Line 1: taxed" }).uncheck();
+     await editor.getByText("Repeat", { exact: true }).click();
+     await editor.getByLabel("First due date (optional)").fill("2027-01-31");
+     await editor.getByLabel("After a number of invoices").check();
+     await editor.getByLabel("Invoices in all").fill("6");
+     const next = editor.getByRole("table", { name: "The next invoices" });
+     await expect(next.getByRole("row").nth(1)).toContainText(/Jan 31, 2027.*Now.*\$49\.00/);
+     await expect(next.getByRole("row").nth(2)).toContainText(/Feb 28, 2027.*Feb 21, 2027.*\$49\.00/); // the month's last day, sent 7 days before
+diff --git a/tests/e2e/loading.spec.ts b/tests/e2e/loading.spec.ts
+index 8084618d..5e4a0e92 100644
+--- a/tests/e2e/loading.spec.ts
++++ b/tests/e2e/loading.spec.ts
+@@ -111,18 +111,21 @@ test.describe.serial("loading states", () => {
+       await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
+       await hydrated(page);
+       await page.goto(from());
+       await hydrated(page);
+       await page.setExtraHTTPHeaders(SLOW);
+       await click(page).click();
+       const busy = page.locator('[aria-busy="true"]');
+       // waitFor watches the page itself (each frame), so `shown` is when the loading state appeared, not when a poll noticed it
+       await (inside ? busy.getByRole("status").filter({ hasText: `Loading ${inside}` }) : busy.getByRole("heading", { level: 1, name: title, exact: true })).waitFor({ timeout: 15_000 });
+       const shown = Date.now();
+-      if (inside) await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
++      if (inside) {
++        await expect(busy.getByRole("status")).toHaveText(`Loading ${inside}`); // the exact words (the wait above matched part of them)
++        await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
++      }
+       // then the page takes its place
+       await busy.first().waitFor({ state: "detached", timeout: 15_000 });
+       expect(Date.now() - shown, `${title}'s loading state was up before its data`).toBeGreaterThan(1_000);
+     }
+     await page.setExtraHTTPHeaders({});
+   });
+ });
+diff --git a/tests/e2e/signing.spec.ts b/tests/e2e/signing.spec.ts
+index 82a5810b..550dd9bd 100644
+--- a/tests/e2e/signing.spec.ts
++++ b/tests/e2e/signing.spec.ts
+@@ -158,20 +158,21 @@ test.describe.serial("signing for staff", () => {
+     const sent = account.emails.length;
+     await row.getByRole("button", { name: "Send again E2E Typed agreement" }).click();
+     // Task 92-12: a timeout is the cause of this wait's budget. Send again makes a new link and emails it (a server round trip, then the
+     // list's refresh), which under a full run's load passed 5 s. Its words stay after the refresh, which ends the row's wait.
+     await expect(row.getByRole("status")).toHaveText("Sent again. The earlier link no longer works.", { timeout: PAGE_LOAD_MS });
+     expect(account.emails.length).toBe(sent + 1);
+     // the refreshed row no longer waits for its email (no Send again, no "Not sent yet"), and the words are still there
+     await expect(row.getByRole("button", { name: "Send again E2E Typed agreement" })).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+     await expect(row).not.toContainText("Not sent yet");
+     await expect(row.getByRole("status")).toHaveText("Sent again. The earlier link no longer works.");
++    await expect(row.getByRole("status")).toBeFocused(); // fix round 1 (M4): focus is on the words, not back at the top of the page
+   });
+ 
+   test("the Documents tab, send form and request page pass axe at 375 px", async ({ page }) => {
+     await page.setViewportSize({ width: 375, height: 812 });
+     await loginWithMfa(page, owner);
+     for (const path of [`/clients/${clientId}/documents`, `/clients/${clientId}/opportunities/${dealId}`, requestPath]) {
+       await page.goto(path);
+       await hydrated(page);
+       if (path.includes("/opportunities/")) {
+         const form = await expand(page, "Send for signature");
+diff --git a/tests/unit/automation/redact.test.ts b/tests/unit/automation/redact.test.ts
+index c975f577..c53799a1 100644
+--- a/tests/unit/automation/redact.test.ts
++++ b/tests/unit/automation/redact.test.ts
+@@ -62,10 +62,30 @@ test("a long value with no space or slash is read quickly", () => {
+ test("a long run of http:// is read quickly", () => {
+   const run = "http://".repeat(7_000);
+   let start = performance.now();
+   expect(redact(run)).toBe(run);
+   expect(performance.now() - start).toBeLessThan(100);
+   // with a link at its end, every link pattern runs: still linear, and the link is still redacted
+   start = performance.now();
+   expect(redact(`${run}https://app.example.test/d/${"S".repeat(43)}`)).toMatch(/http:\/\/\[document link\]$/);
+   expect(performance.now() - start).toBeLessThan(1000);
+ });
++
++// Fix round 1 (M3): the cap on each kind's own scheme pattern. A host of 255 is one scheme link; a host of 256 is past the cap, so the bare
++// pattern takes the tail and leaves the start ("https://hhh"). Any one pattern without its cap (or with a larger one) takes all 256.
++test("each kind's scheme link is capped at 255 characters before its marker", () => {
++  const tag = "T".repeat(43);
++  const kinds: [string, string, string][] = [
++    ["d", tag, "[document link]"],
++    ["p", tag, "[proposal link]"],
++    ["s", tag, "[signing link]"],
++    ["i", tag, "[invoice link]"],
++    ["e", tag, "[estimate link]"],
++    ["u", `eyJjIjoxfQ.${tag}`, "[unsubscribe link]"],
++    ["r", `eyJjIjoxfQ.${tag}`, "[review link]"],
++    ["pay", `TjEy.${tag}`, "[payment link]"],
++  ];
++  for (const [kind, token, words] of kinds) {
++    expect(redact(`https://${"h".repeat(255)}/${kind}/${token}`), `${kind} at 255`).toBe(words);
++    expect(redact(`https://${"h".repeat(256)}/${kind}/${token}`), `${kind} at 256`).toBe(`https://hhh${words}`);
++  }
++});

@@ -1,0 +1,772 @@
+diff --git a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
+index 3d475050..d9108e51 100644
+--- a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
+@@ -298,7 +298,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
+             />
+           </Section>
+ 
+-          <Section id="invoices" title="Invoices">
++          <Section id="invoices" title={invoiceRows.invoices.some((x) => x.kind === "estimate") ? "Invoices and estimates" : "Invoices"}>
+             <InvoiceList
+               clientId={clientId}
+               contactId={contactId}
+diff --git a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
+index d33cdecb..41c43b9e 100644
+--- a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
+@@ -475,7 +475,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
+             />
+           </Section>
+ 
+-          <Section id="invoices" title="Invoices">
++          <Section id="invoices" title={invoiceRows.invoices.some((x) => x.kind === "estimate") ? "Invoices and estimates" : "Invoices"}>
+             <InvoiceList
+               clientId={clientId}
+               contactId={deal.contact_id}
+diff --git a/src/app/(app)/clients/[clientId]/settings/payments/page.tsx b/src/app/(app)/clients/[clientId]/settings/payments/page.tsx
+index 3d9dc877..eeaa48d6 100644
+--- a/src/app/(app)/clients/[clientId]/settings/payments/page.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/payments/page.tsx
+@@ -22,7 +22,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
+   const [settings, live, location, coupons, items] = await Promise.all([
+     supabase
+       .from("payment_settings")
+-      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee")
++      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee, estimate_prefix, estimate_expiry_days")
+       .eq("client_id", clientId)
+       .maybeSingle(),
+     supabase.from("connections").select("provider").eq("client_id", clientId).eq("status", "connected"),
+@@ -58,6 +58,8 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
+           business_address: stored?.business_address ?? null,
+           business_phone: stored?.business_phone ?? null,
+           logo_url: stored?.logo_url ?? null,
++          estimate_prefix: stored?.estimate_prefix ?? "EST-",
++          estimate_expiry_days: stored?.estimate_expiry_days ?? 30,
+         }}
+         fallback={{ name: client.name, address: first?.address ?? null, phone: first?.phone ?? null }}
+       />
+@@ -70,7 +72,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
+             ...c,
+             kind: kind as "percent" | "fixed",
+             duration: duration as "once" | "forever" | "months",
+-            used: coupon_redemptions.filter((use) => use.invoices?.status !== "void").length, // as the limit counts (review M-2)
++            used: coupon_redemptions.filter((use) => !["void", "declined", "expired"].includes(use.invoices?.status ?? "")).length, // as the limit counts (review M-2; Task 36 review I-3)
+           }))}
+         />
+         <SavedItemsCard clientId={clientId} items={rows(items, "load the saved items")} />
+diff --git a/src/app/(public)/e/[token]/answer/route.ts b/src/app/(public)/e/[token]/answer/route.ts
+index 42faceb1..5cb4a452 100644
+--- a/src/app/(public)/e/[token]/answer/route.ts
++++ b/src/app/(public)/e/[token]/answer/route.ts
+@@ -6,24 +6,27 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { smallBody } from "@/lib/vault/link";
+ 
+-const MAX_BODY = 4096; // [A]: a reason of 500 characters, form-encoded
++const MAX_BODY = 8192; // [A]: a reason of 500 characters in any script, form-encoded (review M-1: 4 KB refused accents, CJK and emoji)
+ const MAX_REASON = 500;
+ const CONTROL = /(?![\t\n\r])\p{Cc}/u; // a reason keeps its line breaks
++const INVISIBLE = /(?!\u200d)\p{Cf}/gu; // review M-6: direction overrides and other invisible marks go; the joiner inside an emoji stays
+ 
+ // The customer's Accept or Decline on the estimate page /e/<token> (engine Task 36). Only a POST decides, so a link scanner or preview that
+ // opens the page changes nothing. The token is the only check: estimate_decide (service role) finds the estimate by the token's hash,
+ // locks it and answers it once; a repeat, a race or a late answer changes nothing. An acceptance then makes its invoice at the provider and
+-// opens it; if that fails, the invoice stays a draft and the owners and admins are told to send it from the contact page. The answer is a
++// opens it; if that fails, or the deal already has a payment request (review I-1), the invoice stays a draft and the owners and admins are
++// told why. The answer is a
+ // 303 back to the page, which says what happened (the address holds only the token). Posts are limited per link; the log keeps codes only.
+ export async function POST(request: Request, { params }: RouteContext<"/e/[token]/answer">) {
+   const { token } = await params;
+-  if (!isLinkToken(token) || !smallBody(request, MAX_BODY)) return reply("Link not active", "This estimate link does not open an estimate. Ask the business that sent it for a new link.", 404);
++  if (!isLinkToken(token)) return reply("Link not active", "This estimate link does not open an estimate. Ask the business that sent it for a new link.", 404);
+   if (answerLimited(token)) return reply("Too many tries", "Wait a minute, then go back to the estimate and try again.", 429, { "Retry-After": "60" });
++  if (!smallBody(request, MAX_BODY)) return reply("Shorten the reason", `Go back to the estimate and use ${MAX_REASON} characters or fewer.`, 400);
+   const form = await request.formData().catch(() => null);
+   const choice = form?.get("choice");
+-  const reason = String(form?.get("reason") ?? "").trim();
++  const reason = String(form?.get("reason") ?? "").replace(INVISIBLE, "").trim();
+   if (choice !== "accept" && choice !== "decline") return reply("Choose an answer", "Go back to the estimate and choose Accept or Decline.", 400);
+-  if (reason.length > MAX_REASON || CONTROL.test(reason)) return reply("Shorten the reason", `Go back to the estimate and use ${MAX_REASON} characters or fewer.`, 400);
++  if ([...reason].length > MAX_REASON || CONTROL.test(reason)) return reply("Shorten the reason", `Go back to the estimate and use ${MAX_REASON} characters or fewer.`, 400);
+ 
+   const admin = createAdminSupabase();
+   const { data, error } = await admin.rpc("estimate_decide", { p_token: token, p_choice: choice, p_reason: reason || (null as unknown as string) });
+@@ -31,8 +34,12 @@ export async function POST(request: Request, { params }: RouteContext<"/e/[token
+     console.error("estimate link: the answer was not recorded", { code: error.code });
+     return reply("Please try again", "Your answer was not recorded. Go back to the estimate and try again in a minute.", 500);
+   }
+-  const answer = data as { outcome?: string; client_id?: number; invoice_id?: number } | null;
+-  if (answer?.outcome === "accepted" && answer.client_id && answer.invoice_id) await finish(admin, answer.client_id, answer.invoice_id);
++  const answer = data as { outcome?: string; client_id?: number; invoice_id?: number; review?: boolean } | null;
++  if (answer?.outcome === "accepted" && answer.client_id && answer.invoice_id) {
++    // review I-1: the deal already has a payment request, so the invoice stays a draft for the owners and admins to check
++    if (answer.review) await tell(admin, answer.client_id, answer.invoice_id, "review");
++    else await finish(admin, answer.client_id, answer.invoice_id);
++  }
+   return NextResponse.redirect(new URL(`/e/${token}`, request.url), 303);
+ }
+ 
+@@ -45,17 +52,26 @@ async function finish(admin: ReturnType<typeof createAdminSupabase>, clientId: n
+     await openAcceptedInvoice(db, invoiceId, client?.pack_key ?? null);
+   } catch (failure) {
+     console.error("estimate link: the invoice was not opened", { code: (failure as { code?: unknown })?.code ?? (failure instanceof Error ? failure.message : "UNEXPECTED"), clientId });
+-    try {
+-      const { data: invoice } = await db.select("invoices", "number, contact_id").eq("id", invoiceId).maybeSingle();
+-      const row = invoice as { number: string | null; contact_id: number | null } | null;
+-      const { data: users } = await db.rpc("engine_owners_and_admins", {});
+-      const link = row?.contact_id ? `/clients/${clientId}/contacts/${row.contact_id}` : `/clients/${clientId}/invoices`;
+-      for (const user of (users as string[] | null) ?? []) {
+-        await db.rpc("notification_add", { p_user_id: user, p_text: `Invoice ${row?.number ?? ""} from an accepted estimate is a draft. Open it to send it.`, p_link: link, p_engine_key: `estimate-invoice:${invoiceId}:${user}` });
+-      }
+-    } catch {
+-      console.error("estimate link: the owners were not told", { clientId });
++    await tell(admin, clientId, invoiceId, "failed");
++  }
++}
++
++// The owners and admins told the accepted estimate's invoice is a draft, and why (no amount, EN10). A failure here is logged only.
++async function tell(admin: ReturnType<typeof createAdminSupabase>, clientId: number, invoiceId: number, why: "review" | "failed") {
++  const db = scopedDb(admin, clientId);
++  try {
++    const { data: invoice } = await db.select("invoices", "number, contact_id, estimate_id").eq("id", invoiceId).maybeSingle();
++    const row = invoice as { number: string | null; contact_id: number | null; estimate_id: number | null } | null;
++    const { data: estimate } = row?.estimate_id ? await db.select("invoices", "number").eq("id", row.estimate_id).maybeSingle() : { data: null };
++    const from = `Invoice ${row?.number ?? ""} from accepted estimate ${(estimate as { number: string | null } | null)?.number ?? ""}`;
++    const text = why === "review" ? `${from} is a draft: this deal already has a payment request. Check it before sending.` : `${from} is a draft. Open it to send it.`;
++    const { data: users } = await db.rpc("engine_owners_and_admins", {});
++    const link = row?.contact_id ? `/clients/${clientId}/contacts/${row.contact_id}` : `/clients/${clientId}/invoices`;
++    for (const user of (users as string[] | null) ?? []) {
++      await db.rpc("notification_add", { p_user_id: user, p_text: text, p_link: link, p_engine_key: `estimate-invoice:${invoiceId}:${user}` });
+     }
++  } catch {
++    console.error("estimate link: the owners were not told", { clientId });
+   }
+ }
+ 
+diff --git a/src/components/invoice-editor.tsx b/src/components/invoice-editor.tsx
+index ececd92b..ec88b61f 100644
+--- a/src/components/invoice-editor.tsx
++++ b/src/components/invoice-editor.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { FileText, Package, Plus, Send, Tag, X } from "lucide-react";
+ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+-import { initialPlan, PlanFields, planInput, planSummary, type PlanState } from "@/components/invoice-plan";
++import { dayWords, initialPlan, PlanFields, planInput, planSummary, type PlanState } from "@/components/invoice-plan";
+ import { Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payment";
+ import { FormError, TextAreaField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+@@ -494,7 +494,7 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
+                   type="date"
+                   value={expires}
+                   onChange={(e) => setExpires(e.target.value)}
+-                  hint={options ? `Left blank, it is valid for ${options.estimateDays} days. After that its link says it expired.` : undefined}
++                  hint={options ? `Left blank, it is valid until ${dayWords(addDays(localDate(new Date(), options.timezone), options.estimateDays))}. After that its link says it expired.` : undefined}
+                   error={fieldErrors.expires_on}
+                 />
+               ) : plan.kind !== "split" && (
+diff --git a/src/components/invoice-list.tsx b/src/components/invoice-list.tsx
+index 04fce80a..f9d90985 100644
+--- a/src/components/invoice-list.tsx
++++ b/src/components/invoice-list.tsx
+@@ -180,7 +180,7 @@ export function InvoiceList(props: {
+     <div className="flex min-w-0 flex-col gap-3">
+       {invoices.length === 0 && <p className="meta">No invoices yet.</p>}
+       {invoices.length > 0 && (
+-        <ul aria-label="Invoices" className="flex flex-col divide-y text-sm">
++        <ul aria-label={invoices.some((x) => x.kind === "estimate") ? "Invoices and estimates" : "Invoices"} className="flex flex-col divide-y text-sm">
+           {shown.map((invoice) => {
+             const name = invoice.number ?? "Invoice";
+             const due = invoice.total_cents - invoice.amount_paid_cents;
+diff --git a/src/components/invoice-settings-form.tsx b/src/components/invoice-settings-form.tsx
+index ca7e639e..d4c99fb3 100644
+--- a/src/components/invoice-settings-form.tsx
++++ b/src/components/invoice-settings-form.tsx
+@@ -9,7 +9,8 @@ import { saveInvoiceSettings } from "@/lib/actions/payments";
+ 
+ // The client's invoice defaults (engine Task 34a, ghl-gaps #6, #7), owners and admins: the number prefix (future invoices only; the
+ // sequence goes on), the days until an invoice is due, its title and terms, and the business details every invoice and its page show.
+-// A blank business detail uses the client's name and its first location's address and phone (`fallback`, shown as the hint).
++// A blank business detail uses the client's name and its first location's address and phone (`fallback`, shown as the hint). Task 36: the
++// estimates' own number prefix and how many days a new estimate is valid.
+ 
+ export type InvoiceSettings = {
+   invoice_prefix: string;
+@@ -20,9 +21,11 @@ export type InvoiceSettings = {
+   business_address: string | null;
+   business_phone: string | null;
+   logo_url: string | null;
++  estimate_prefix: string; // Task 36
++  estimate_expiry_days: number;
+ };
+ 
+-const FIELDS = ["invoice_prefix", "invoice_due_days", "invoice_title", "invoice_terms", "business_name", "business_address", "business_phone", "logo_url"] as const;
++const FIELDS = ["invoice_prefix", "invoice_due_days", "invoice_title", "invoice_terms", "business_name", "business_address", "business_phone", "logo_url", "estimate_prefix", "estimate_expiry_days"] as const;
+ 
+ export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId: number; settings: InvoiceSettings; fallback: { name: string; address: string | null; phone: string | null } }) {
+   const router = useRouter();
+@@ -53,6 +56,15 @@ export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId
+       <TextAreaField label="Terms and notes (optional)" id="invoice_terms" maxLength={2000} defaultValue={settings.invoice_terms ?? ""}
+         hint="Copied onto each new invoice, for example how to pay by check." error={fieldErrors.invoice_terms}
+       />
++      <fieldset className="flex flex-col gap-4">
++        <legend className="mb-2 font-medium">Estimates</legend>
++        <TextField label="Estimate number prefix" id="estimate_prefix" autoComplete="off" maxLength={12} defaultValue={settings.estimate_prefix}
++          hint="Letters, digits and dashes, like EST- or Q-, different from the invoice prefix. Only new estimates get a new prefix." error={fieldErrors.estimate_prefix}
++        />
++        <TextField label="Days an estimate is valid" id="estimate_expiry_days" type="number" inputMode="numeric" min={1} max={365} defaultValue={settings.estimate_expiry_days}
++          hint="A new estimate is valid this many days from when it is saved, unless you choose a date. After that its link says it expired." error={fieldErrors.estimate_expiry_days}
++        />
++      </fieldset>
+       <fieldset className="flex flex-col gap-4">
+         <legend className="mb-2 font-medium">Business details on invoices</legend>
+         <TextField label="Business name (optional)" id="business_name" autoComplete="off" maxLength={120} defaultValue={settings.business_name ?? ""} hint={uses(fallback.name)} error={fieldErrors.business_name} />
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index cdb20377..05869262 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -332,10 +332,11 @@ async function findCoupon(supabase: Supabase, clientId: number, typed: string):
+   return data as CouponRow;
+ }
+ 
+-// Its uses that count (not on a void invoice), in all and by this contact, for the editor's check before saving; coupon_redeem decides.
++// Its uses that count (not on a void invoice, nor on a declined or expired estimate, Task 36 review I-3), in all and by this contact, for the
++// editor's check before saving; coupon_redeem decides.
+ async function couponUses(supabase: Supabase, couponId: number, contactId: number, invoiceId: number | null) {
+   const count = async (contact: boolean) => {
+-    let query = supabase.from("coupon_redemptions").select("id, invoices!inner(status)", { count: "exact", head: true }).eq("coupon_id", couponId).neq("invoices.status", "void");
++    let query = supabase.from("coupon_redemptions").select("id, invoices!inner(status)", { count: "exact", head: true }).eq("coupon_id", couponId).not("invoices.status", "in", "(void,declined,expired)");
+     if (contact) query = query.eq("contact_id", contactId);
+     if (invoiceId) query = query.neq("invoice_id", invoiceId);
+     const { count: n, error } = await query;
+@@ -1286,15 +1287,24 @@ const settingsSchema = z.object({
+   business_address: blankOr(300),
+   business_phone: blankOr(40),
+   logo_url: blankOr(2048).refine((v) => v === null || /^https:\/\/\S+$/.test(v), "Use a link that starts with https://"),
++  // Task 36 review I-2: an estimate's own prefix (never the invoice prefix) and how long a new one is valid
++  estimate_prefix: z
++    .string()
++    .trim()
++    .transform((v) => v.toUpperCase())
++    .pipe(z.string().regex(/^[A-Z0-9-]{1,12}$/, "Use 1 to 12 letters, digits or dashes, like EST-")),
++  estimate_expiry_days: z.coerce.number("Enter a number of days").int("Enter whole days").min(1, "Enter 1 to 365 days").max(365, "Enter 1 to 365 days"),
+ });
+ export type InvoiceSettingsInput = { [K in keyof z.input<typeof settingsSchema>]: K extends "client_id" ? number : string };
+ 
+ /** The invoice defaults (#6, #7), owners and admins: the prefix (future numbers only), due-after days, title, terms, and the business details
+- *  shown on every invoice (each blank falls back to the client's name and first location). */
++ *  shown on every invoice (each blank falls back to the client's name and first location). Task 36: the estimate prefix and how many days a
++ *  new estimate is valid. */
+ export async function saveInvoiceSettings(input: InvoiceSettingsInput): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(settingsSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
++    if (data.estimate_prefix === data.invoice_prefix) throw invalid({ estimate_prefix: "Use a prefix different from the invoice prefix." });
+     const { client_id, ...values } = data;
+     return saveSettings(supabase, client_id, values, "save the invoice settings");
+   });
+diff --git a/src/lib/automation/executors.ts b/src/lib/automation/executors.ts
+index a214f0a5..85a34221 100644
+--- a/src/lib/automation/executors.ts
++++ b/src/lib/automation/executors.ts
+@@ -19,7 +19,7 @@ import { newLinkToken } from "@/lib/proposals/token";
+ import { missingPrefill, prefillValues } from "@/lib/signing/fields";
+ import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
+ import { localDate } from "@/lib/time";
+-import { appointmentOpen, loadAppointment, loadInvoice } from "./conditions";
++import { appointmentOpen, loadAppointment, loadInvoice, loadInvoiceById } from "./conditions";
+ import { contentCheck } from "./content";
+ import type { WorkflowNode } from "./definition";
+ import { DbError, ProviderError } from "./errors";
+@@ -385,7 +385,15 @@ async function runDeal(ctx: StepContext): Promise<{ id: number; value_cents: num
+ const createLink: Executor = async (ctx, node, key, step) => {
+   if (ctx.client.packKey === "credit-repair") throw new ProviderError("CREDIT_REPAIR_CHARGE_ONLY", 400, false, null);
+   const { amount, description } = node.params as { amount: PayAmount; description: string };
+-  const invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
++  let invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
++  // Task 36 review C-1: an estimate never takes money; its total is billed on the invoice its acceptance made (none yet: nothing to link)
++  if (invoice?.kind === "estimate") {
++    const { data, error } = await ctx.db.select("invoices", "id").eq("estimate_id", invoice.id).neq("status", "void").maybeSingle();
++    if (error) throw new DbError("read the estimate's invoice", error.code);
++    const made = data ? await loadInvoiceById(ctx.db, ctx.run.client_id, (data as { id: number }).id) : null;
++    if (!made) throw new ProviderError("NO_INVOICE", 400, false, null);
++    invoice = made;
++  }
+   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
+   // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it), nor (Task 36) on one whose
+   // accepted estimate made its invoice (that invoice bills the deposit the estimate named); the run ends here, said in words
+diff --git a/supabase/migrations/20261015131633_estimates_fixes.sql b/supabase/migrations/20261015131633_estimates_fixes.sql
+new file mode 100644
+index 00000000..7da7ef59
+--- /dev/null
++++ b/supabase/migrations/20261015131633_estimates_fixes.sql
+@@ -0,0 +1,174 @@
++-- Engine Task 36, fix round 1 (task-36-review.md).
++--  * C-1: an estimate never holds a provider invoice or a pay link (invoices_estimate_shape gains both), so no path can take money against
++--    the estimate itself; "Create a payment link" for an estimate's total links the invoice it made (executors.ts).
++--  * I-1: public.estimate_decide re-created from 20261015113101_estimates.sql: an acceptance on a deal that already has another invoice or
++--    payment link answers review = true, so the page leaves the made invoice a draft and the owners and admins check it.
++--  * I-3: on acceptance the estimate's coupon use moves to the invoice it made; public.coupon_redeem re-created from its newest body
++--    (20261015062201_invoice_money.sql) counts only uses that hold (not on a void, declined or expired invoice or estimate). Grants restated.
++--  * M-2: a status-only client's decline note leaves the reason (which may name amounts) on the estimate (EN10).
++
++alter table public.invoices drop constraint invoices_estimate_shape;
++alter table public.invoices add constraint invoices_estimate_shape check (
++  case when kind = 'estimate'
++       then status in ('draft', 'open', 'accepted', 'declined', 'expired', 'void') and amount_paid_cents = 0 and repeat_plan is null
++            and deal_fee_id is null and estimate_id is null and installment_of is null and parent_invoice_id is null
++            and provider_invoice_id is null and hosted_url is null
++       else status not in ('accepted', 'declined', 'expired') and expires_on is null and decided_at is null and decline_reason is null end);
++
++-- As in 20261015062201_invoice_money.sql; a use on a void invoice, or on a declined or expired estimate, no longer counts.
++create or replace function public.coupon_redeem(p_coupon_id bigint, p_contact_id bigint, p_invoice_id bigint) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  k public.coupons;
++  v_today date;
++begin
++  select * into k from public.coupons x where x.id = p_coupon_id;
++  if not found or not private.has_client_access(k.client_id) or not k.client_id = any (array(select private.payment_reader_ids())) then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  if not exists (select 1 from public.invoices i where i.client_id = k.client_id and i.id = p_invoice_id and i.status = 'draft'
++                 and i.contact_id is not distinct from p_contact_id) then
++    raise exception 'not a draft invoice of this contact' using errcode = '22023';
++  end if;
++  select * into k from public.coupons x where x.id = p_coupon_id for update;
++  if exists (select 1 from public.coupon_redemptions r where r.coupon_id = k.id and r.invoice_id = p_invoice_id) then
++    return true;
++  end if;
++  select (now() at time zone c.timezone)::date into v_today from public.clients c where c.id = k.client_id;
++  if not k.active or k.starts_on > v_today or k.ends_on < v_today
++     or k.max_redemptions <= (select count(*) from public.coupon_redemptions r join public.invoices i on i.client_id = r.client_id and i.id = r.invoice_id
++                              where r.coupon_id = k.id and i.status not in ('void', 'declined', 'expired'))
++     or (p_contact_id is not null
++         and k.limit_per_contact <= (select count(*) from public.coupon_redemptions r join public.invoices i on i.client_id = r.client_id and i.id = r.invoice_id
++                                     where r.coupon_id = k.id and r.contact_id = p_contact_id and i.status not in ('void', 'declined', 'expired'))) then
++    return false;
++  end if;
++  insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (k.client_id, k.id, p_contact_id, p_invoice_id);
++  return true;
++end;
++$$;
++revoke execute on function public.coupon_redeem(bigint, bigint, bigint) from public, anon, service_role;
++grant execute on function public.coupon_redeem(bigint, bigint, bigint) to authenticated;
++
++-- As in 20261015113101_estimates.sql, with the review flag (I-1), the coupon's use moved to the made invoice (I-3) and a status-only
++-- client's decline note (M-2).
++create or replace function public.estimate_decide(p_token text, p_choice text, p_reason text) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  e public.invoices;
++  c public.clients;
++  s public.payment_settings;
++  v_today date;
++  v_plan jsonb;
++  v_inv bigint;
++  v_reason text;
++  v_deal public.opportunities;
++  v_won bigint;
++  v_status_only boolean;
++  v_review boolean;
++begin
++  if p_choice is null or p_choice not in ('accept', 'decline') then
++    raise exception 'Accept or decline.' using errcode = '22023';
++  end if;
++  if p_token is null or p_token !~ '^[A-Za-z0-9_-]{43}$' then
++    return jsonb_build_object('outcome', 'not_found');
++  end if;
++  select * into e from public.invoices x where x.link_token_hash = sha256(convert_to(p_token, 'UTF8')) and x.kind = 'estimate' for update;
++  if not found or e.status = 'draft' then
++    return jsonb_build_object('outcome', 'not_found');
++  end if;
++  select * into c from public.clients x where x.id = e.client_id and x.deleted_at is null;
++  if not found then
++    return jsonb_build_object('outcome', 'not_found');
++  end if;
++  if e.status = 'void' then
++    return jsonb_build_object('outcome', 'void');
++  end if;
++  if e.status <> 'open' then
++    return jsonb_build_object('outcome', 'already', 'status', e.status, 'client_id', e.client_id,
++                              'invoice_id', (select x.id from public.invoices x where x.client_id = e.client_id and x.estimate_id = e.id));
++  end if;
++  v_today := (now() at time zone c.timezone)::date;
++  if e.expires_on < v_today then
++    update public.invoices x set status = 'expired' where x.id = e.id;
++    perform private.engine_emit(e.client_id, 'estimate.expired', 'invoice', e.id, e.contact_id, '{"match": {"kind": "estimate"}}'::jsonb);
++    return jsonb_build_object('outcome', 'expired');
++  end if;
++  select * into s from public.payment_settings x where x.client_id = e.client_id;
++  v_status_only := c.pack_key in ('funding', 'credit-repair');
++
++  if p_choice = 'decline' then
++    v_reason := nullif(left(btrim(private.redact_text(left(coalesce(p_reason, ''), 2000))), 500), '');
++    update public.invoices x set status = 'declined', decided_at = now(), decline_reason = v_reason where x.id = e.id;
++    perform private.engine_emit(e.client_id, 'estimate.declined', 'invoice', e.id, e.contact_id, '{"match": {"kind": "estimate"}}'::jsonb);
++    if e.contact_id is not null or e.opportunity_id is not null then
++      insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++      values (e.client_id, e.contact_id, e.opportunity_id, 'note',
++              jsonb_build_object('text', format('Estimate %s declined. %s', e.number,
++                case when v_reason is null then 'No reason given.'
++                     -- review M-2: every member reads notes; a status-only client's reason (it may name amounts) stays on the estimate (EN10)
++                     when v_status_only then 'Their reason is on the estimate.'
++                     else 'Their reason: ' || v_reason end)));
++    end if;
++    perform private.estimate_tell(e, format('Estimate %s was declined', e.number));
++    perform private.audit(c.agency_id, e.client_id, 'estimate.declined', 'invoice', e.id::text, null, null, null);
++    return jsonb_build_object('outcome', 'declined', 'client_id', e.client_id);
++  end if;
++
++  update public.invoices x set status = 'accepted', decided_at = now() where x.id = e.id;
++  -- review I-1: the deal already has another payment request (an invoice or payment link, a deposit_on_won link among them): the invoice is
++  -- made but held as a draft for the owners to check, never opened by the page, so the customer is not billed twice
++  v_review := e.opportunity_id is not null and exists (
++    select 1 from public.invoices x where x.client_id = e.client_id and x.opportunity_id = e.opportunity_id and x.kind in ('invoice', 'payment_link')
++    and x.status <> 'void' and x.estimate_id is distinct from e.id);
++  -- the plan it names counts from the day it is accepted
++  v_plan := case when e.split_plan is not null then jsonb_set(e.split_plan, '{first_due}', to_jsonb(v_today::text)) end;
++  insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, kind, total_cents, subtotal_cents, lines, description,
++                               discount, discount_cents, coupon_id, coupon_code, coupon_cents, taxes, tax_cents, tax_inclusive, due_on, title,
++                               terms, split_plan, estimate_id)
++  values (e.client_id, e.contact_id, e.opportunity_id, e.provider, 'draft', 'invoice', e.total_cents, e.subtotal_cents, e.lines, e.description,
++          e.discount, e.discount_cents, e.coupon_id, e.coupon_code, e.coupon_cents, e.taxes, e.tax_cents, e.tax_inclusive,
++          case when v_plan is null then v_today + coalesce(s.invoice_due_days, 30) end, coalesce(s.invoice_title, 'Invoice'), e.terms, v_plan, e.id)
++  returning id into v_inv;
++  -- review I-3: the coupon's one use follows the money to the invoice
++  update public.coupon_redemptions r set invoice_id = v_inv where r.client_id = e.client_id and r.invoice_id = e.id;
++  if v_plan is not null then
++    perform private.installments_make(v_inv, null);
++  end if;
++  perform private.engine_emit(e.client_id, 'estimate.accepted', 'invoice', e.id, e.contact_id, '{"match": {"kind": "estimate"}}'::jsonb);
++
++  -- its open deal is won, as a paid invoice's is (payment_effects): never a funding pipeline's; a status-only client's value stays (EN159)
++  if e.opportunity_id is not null then
++    select * into v_deal from public.opportunities o where o.client_id = e.client_id and o.id = e.opportunity_id for update;
++    if v_deal.status = 'open'
++       and not exists (select 1 from public.pipelines pl where pl.id = v_deal.pipeline_id and pl.key in ('business_funding', 'personal_funding')) then
++      select st.id into v_won from public.pipeline_stages st where st.pipeline_id = v_deal.pipeline_id and st.kind = 'won' order by st.position, st.id limit 1;
++      if v_won is not null then
++        begin
++          update public.opportunities o
++          set stage_id = v_won, status = 'won', closed_at = now(), value_cents = case when v_status_only then o.value_cents else e.total_cents end
++          where o.id = v_deal.id;
++          insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++          values (e.client_id, v_deal.contact_id, v_deal.id, 'stage_change', jsonb_build_object('from_stage_id', v_deal.stage_id, 'to_stage_id', v_won));
++        exception when others then
++          -- the acceptance stands and the deal stays where it was; the funding guard's refusal is expected, anything else is said
++          if sqlstate <> 'CR024' then
++            raise warning 'estimate_decide: the deal % was not moved (%)', v_deal.id, sqlstate;
++          end if;
++        end;
++      end if;
++    end if;
++  end if;
++  if e.contact_id is not null or e.opportunity_id is not null then
++    insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++    values (e.client_id, e.contact_id, e.opportunity_id, 'system', jsonb_build_object('text', format('Estimate %s accepted', e.number)));
++  end if;
++  perform private.estimate_tell(e, format('Estimate %s was accepted', e.number));
++  perform private.audit(c.agency_id, e.client_id, 'estimate.accepted', 'invoice', e.id::text, null, jsonb_build_object('invoice_id', v_inv), null);
++  return jsonb_build_object('outcome', 'accepted', 'client_id', e.client_id, 'invoice_id', v_inv, 'review', v_review);
++end;
++$$;
++revoke execute on function public.estimate_decide(text, text, text) from public, anon, authenticated;
++grant execute on function public.estimate_decide(text, text, text) to service_role;
+diff --git a/supabase/tests/estimates.test.sql b/supabase/tests/estimates.test.sql
+index 28fb63fe..c923689b 100644
+--- a/supabase/tests/estimates.test.sql
++++ b/supabase/tests/estimates.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(55);
++select plan(68);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -190,5 +190,70 @@ select is(estimate_decide(pg_temp.tok('f'), 'accept', null) ->> 'outcome', 'acce
+ select is((select format('%s %s', o.status, o.value_cents) from opportunities o where o.id = (select fdeal from fx)), 'open 100',
+   'a funding deal is never moved by an estimate, and its value stays (EN159)');
+ 
++
++-- ---------------------------------------------------------------- fix round 1 (task-36-review.md)
++
++-- C-1: no path can put a pay link on an estimate
++select throws_ok($$update invoices set provider_invoice_id = 'in_x' where id = (select id from e2)$$, '23514', null, 'an estimate never holds a provider invoice');
++select throws_ok($$update invoices set hosted_url = 'https://pay.example.test/x' where id = (select id from e2)$$, '23514', null, 'an estimate never holds a pay link');
++
++-- M-4: an answer after Withdraw changes nothing
++create temp table e8 as select pg_temp.est(a, ana, null, 'open', null) as id from fx;
++select pg_temp.issue((select id from e8), 'g');
++update invoices set status = 'void' where id = (select id from e8);
++select is(estimate_decide(pg_temp.tok('g'), 'accept', null) ->> 'outcome', 'void', 'a withdrawn estimate is not accepted');
++select is((select count(*) from invoices where estimate_id = (select id from e8)), 0::bigint, 'it makes no invoice');
++
++-- I-1: a deal that already has another payment request is held for review; one with none is not
++select is((select r ->> 'review' from acc), 'false', 'a deal with no other payment request is not held');
++create temp table e12 as select pg_temp.est(a, ana, deal, 'open', null) as id from fx;
++select pg_temp.issue((select id from e12), 'h');
++select is(estimate_decide(pg_temp.tok('h'), 'accept', null) ->> 'review', 'true', 'a deal that already has an invoice is held for review');
++
++-- I-3 and M-4: the coupon's use follows the money; the made invoice carries every money part exactly; declined uses stop counting
++insert into coupons (client_id, code, kind, value, max_redemptions) select a, 'SAVE5', 'fixed', 500, 1 from fx;
++create function pg_temp.money_est(p_n text) returns bigint language sql as $$
++  with e as (
++    insert into invoices (client_id, contact_id, provider, status, kind, total_cents, subtotal_cents, lines, description, title, discount,
++                          discount_cents, coupon_id, coupon_code, coupon_cents, taxes, tax_cents, tax_inclusive, sent_at)
++    select a, ana, 'manual', 'open', 'estimate', 97443, 100000, '[{"description": "Furnace", "quantity": 1, "unit_cents": 100000, "taxable": true}]',
++           'Furnace', 'Estimate', '{"kind": "percent", "bp": 1000}', 10000, (select id from coupons), 'SAVE5', 500,
++           '[{"label": "State", "rate_ppm": 88750, "cents": 7943}]', 7943, false, now()
++    from fx returning id)
++  select id from e;
++$$;
++create temp table e9 as select pg_temp.money_est('i') as id;
++create temp table e10 as select pg_temp.money_est('j') as id;
++insert into coupon_redemptions (client_id, coupon_id, contact_id, invoice_id)
++  select a, (select id from coupons), ana, x.id from fx cross join (select id from e9 union all select id from e10) x;
++select pg_temp.issue((select id from e9), 'i');
++select pg_temp.issue((select id from e10), 'j');
++select is(estimate_decide(pg_temp.tok('i'), 'accept', null) ->> 'outcome', 'accepted', 'an estimate with a discount, coupon and tax is accepted');
++select is((select format('%s %s %s %s %s %s %s %s %s', v.discount, v.discount_cents, v.coupon_id = (select id from coupons), v.coupon_code, v.coupon_cents,
++                         v.taxes, v.tax_cents, v.tax_inclusive, v.total_cents)
++           from invoices v where v.estimate_id = (select id from e9)),
++  format('%s 10000 t SAVE5 500 %s 7943 f 97443', '{"bp": 1000, "kind": "percent"}', '[{"cents": 7943, "label": "State", "rate_ppm": 88750}]'),
++  'its invoice carries the discount, the coupon, each tax and the total exactly');
++select is((select array_agg(r.invoice_id) from coupon_redemptions r where r.coupon_id = (select id from coupons) and r.invoice_id in
++            (select id from e9 union all select v.id from invoices v where v.estimate_id = (select id from e9))),
++  array[(select v.id from invoices v where v.estimate_id = (select id from e9))], 'the coupon''s use moves to the invoice the estimate made');
++select is(estimate_decide(pg_temp.tok('j'), 'decline', null) ->> 'outcome', 'declined', 'the other estimate is declined');
++update coupons set max_redemptions = 2;
++insert into invoices (client_id, contact_id, provider, status, total_cents, description) select a, ana, 'manual', 'draft', 1000, 'Draft' from fx;
++create temp table d1 as select max(id) as id from invoices where description = 'Draft';
++grant select on d1, e9, e10 to authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++set local role authenticated;
++select is(coupon_redeem((select id from coupons), (select ana from fx), (select id from d1)), true,
++  'a declined estimate''s use no longer counts toward the coupon''s limit');
++reset role;
++
++-- M-2: a status-only client's decline note keeps the reason on the estimate (EN10)
++create temp table e11 as select pg_temp.est(fd, fana, fdeal, 'open', null) as id from fx;
++select pg_temp.issue((select id from e11), 'k');
++select is(estimate_decide(pg_temp.tok('k'), 'decline', '$4,800 is too much') ->> 'outcome', 'declined', 'a funding client''s estimate is declined');
++select ok(exists (select 1 from activities where opportunity_id = (select fdeal from fx) and type = 'note'
++                  and body ->> 'text' = 'Estimate EST-0002 declined. Their reason is on the estimate.'), 'its note leaves the reason on the estimate');
++
+ select * from finish();
+ rollback;
+diff --git a/tests/e2e/invoices.spec.ts b/tests/e2e/invoices.spec.ts
+index 16083cb5..b3427942 100644
+--- a/tests/e2e/invoices.spec.ts
++++ b/tests/e2e/invoices.spec.ts
+@@ -63,14 +63,25 @@ test.describe.serial("invoices", () => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/settings/payments`);
+     const form = page.locator("form").filter({ has: page.getByRole("heading", { name: "Invoices" }) });
+-    await form.getByLabel("Number prefix").fill("acme-");
++    await form.getByLabel("Number prefix", { exact: true }).fill("acme-");
+     await form.getByLabel("Days until due").fill("14");
+     await form.getByLabel("Terms and notes (optional)").fill("Pay by check to Acme Heating.");
+     await form.getByLabel("Business name (optional)").fill("Acme Heating");
+     await form.getByRole("button", { name: "Save the invoice settings" }).click();
+     await expect(form.getByRole("status")).toHaveText("Saved.");
+     await page.reload();
+-    await expect(form.getByLabel("Number prefix")).toHaveValue("ACME-");
++    await expect(form.getByLabel("Number prefix", { exact: true })).toHaveValue("ACME-");
++    // Task 36 review I-2: the estimates' own prefix (never the invoice prefix) and how long a new estimate is valid
++    await form.getByLabel("Estimate number prefix").fill("acme-");
++    await form.getByRole("button", { name: "Save the invoice settings" }).click();
++    await expect(form.getByText("Use a prefix different from the invoice prefix.")).toBeVisible();
++    await form.getByLabel("Estimate number prefix").fill("q-");
++    await form.getByLabel("Days an estimate is valid").fill("21");
++    await form.getByRole("button", { name: "Save the invoice settings" }).click();
++    await expect(form.getByRole("status")).toHaveText("Saved.");
++    await page.reload();
++    await expect(form.getByLabel("Estimate number prefix")).toHaveValue("Q-");
++    await expect(form.getByLabel("Days an estimate is valid")).toHaveValue("21");
+     await axe(page);
+   });
+ 
+diff --git a/tests/integration/invoices-run.test.ts b/tests/integration/invoices-run.test.ts
+index 562f2893..5d64953a 100644
+--- a/tests/integration/invoices-run.test.ts
++++ b/tests/integration/invoices-run.test.ts
+@@ -252,7 +252,7 @@ test("a copy is a new draft; a new prefix numbers only the invoices after it", a
+   expect(firstNumber).toMatch(/^INV-\d{4}$/);
+   session.client = owner.client;
+   expect(
+-    await saveInvoiceSettings({ client_id: c, invoice_prefix: "acme-", invoice_due_days: "7", invoice_title: "Invoice", invoice_terms: "", business_name: "", business_address: "", business_phone: "", logo_url: "" }),
++    await saveInvoiceSettings({ client_id: c, invoice_prefix: "acme-", invoice_due_days: "7", invoice_title: "Invoice", invoice_terms: "", business_name: "", business_address: "", business_phone: "", logo_url: "", estimate_prefix: "EST-", estimate_expiry_days: "30" }),
+   ).toEqual({ ok: true, data: { id: c } });
+   const copied = await copyInvoice({ invoice_id: first });
+   if (!copied.ok) throw new Error(copied.error);
+diff --git a/tests/integration/payments-estimates.test.ts b/tests/integration/payments-estimates.test.ts
+index c3f23635..4bd90912 100644
+--- a/tests/integration/payments-estimates.test.ts
++++ b/tests/integration/payments-estimates.test.ts
+@@ -284,3 +284,138 @@ test("a job won by its accepted estimate gets no deposit link on top", async ()
+   expect(links).toEqual([]);
+   expect(await runOf(workflowId)).toMatchObject({ status: "completed" });
+ });
++
++// ---------------------------------------------------------------- fix round 1 (task-36-review.md)
++
++const stepReasons = (workflowId: number) =>
++  (superuserQuery(`select reason_code from public.enrollment_events e join public.enrollments r on r.id = e.enrollment_id where r.workflow_id = ${workflowId} and reason_code is not null`) as { reason_code: string }[]).map((r) => r.reason_code);
++
++// C-1: "Create a payment link" for the run's invoice total, on a workflow that starts from an estimate, links the invoice the estimate made;
++// the estimate itself never holds a provider link (so its payment is always recorded on the invoice)
++test("a payment link for an accepted estimate's total links the invoice it made, never the estimate", async () => {
++  const c = await client("Estimate link");
++  const { ana } = await customer(c);
++  const links: { cents: number }[] = [];
++  const provider = {
++    key: "stripe",
++    async createLink(_ctx: unknown, input: { amountCents: number }) {
++      links.push({ cents: input.amountCents });
++      return { providerInvoiceId: sid("plink"), url: "https://pay.example.test/estimate" };
++    },
++  } as unknown as PaymentProvider;
++  const payments: PaymentRegistry = { forClient: async () => provider };
++  const def = {
++    schema: 1,
++    triggers: [{ id: "t_eacc0001", kind: "estimate.accepted", params: {} }],
++    settings: { subject: "invoice", reentry: "never", stop_on_reply: false, pause_on_closed_days: false },
++    goals: [],
++    nodes: [{ id: "n_plink001", type: "action", kind: "payment.create_link", params: { amount: "invoice_total", description: "Your job" }, on_fail: { mode: "task" } }],
++  } as unknown as WorkflowDefinition;
++  const { workflowId } = await publishWorkflow(fx, { id: c }, def);
++  const est = await sent(c, ana, null);
++  expect((await answer(est.token, "accept")).status).toBe(303);
++  await drain();
++  await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
++  expect(links).toEqual([{ cents: 300_000 }]);
++  expect(ok(await admin.from("invoices").select("provider_invoice_id, hosted_url").eq("id", est.id).single(), "read the estimate")).toEqual({ provider_invoice_id: null, hosted_url: null });
++  expect(ok(await admin.from("invoices").select("hosted_url").eq("estimate_id", est.id).single(), "read its invoice").hosted_url).toBe("https://pay.example.test/estimate");
++  expect(await runOf(workflowId)).toMatchObject({ status: "completed" });
++
++  // a declined one has no invoice to link: the step fails before any provider call
++  const declined = await sent(c, ana, null);
++  const second = await publishWorkflow(fx, { id: c }, { ...def, triggers: [{ id: "t_edec0001", kind: "estimate.declined", params: {} }] } as WorkflowDefinition);
++  expect((await answer(declined.token, "decline")).status).toBe(303);
++  await drain();
++  await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
++  expect(links).toHaveLength(1);
++  expect(stepReasons(second.workflowId)).toContain("NO_INVOICE");
++});
++
++// I-1: the deal already has a payment request (here a deposit link made when it was won): the acceptance makes the invoice but holds it as a
++// draft, starts nothing, and tells the owners why
++test("an estimate accepted on a deal that already has a payment request leaves its invoice a draft for the owners to check", async () => {
++  const shop = await stripeShop("Held");
++  const { ana, deal } = await customer(shop.c);
++  ok(
++    await admin
++      .from("invoices")
++      .insert({ client_id: shop.c, contact_id: ana, opportunity_id: deal, provider: "stripe", provider_invoice_id: sid("plink"), kind: "payment_link", status: "open", total_cents: 90_000, description: "Deposit" })
++      .select("id"),
++    "a deposit link already on the deal",
++  );
++  const est = await sent(shop.c, ana, deal);
++  expect((await answer(est.token, "accept")).status).toBe(303);
++  const made = ok(await admin.from("invoices").select("id, number, status, sent_at, provider_invoice_id").eq("estimate_id", est.id).single(), "read the invoice");
++  expect(made).toMatchObject({ status: "draft", sent_at: null, provider_invoice_id: null });
++  expect(shop.onStripe()).toEqual([]); // nothing reached Stripe
++  expect(fx.automationEventRows({ id: shop.c }).filter((e) => e.kind === "invoice.sent")).toEqual([]);
++  const alerts = ok(await admin.from("notifications").select("text").eq("client_id", shop.c), "read the alerts").map((a) => a.text);
++  expect(alerts).toContain(`Invoice ${made.number} from accepted estimate ${est.number} is a draft: this deal already has a payment request. Check it before sending.`);
++  const view = ok(await admin.rpc("estimate_view", { p_token: est.token }), "read the page") as { status: string; invoice: { open: boolean } };
++  expect(view).toMatchObject({ status: "accepted", invoice: { open: false } }); // the page says the business will send it
++});
++
++// M-3: "Send an estimate" in a workflow: the contact's draft estimate goes by email, opened once; a run with no estimate fails NO_ESTIMATE;
++// a funding client's by text fails before any send
++test("the Send an estimate step sends the contact's draft once, needs an estimate, and refuses a funding client's text", async () => {
++  const step = (channel: "email" | "sms") =>
++    ({
++      schema: 1,
++      triggers: [{ id: "t_quote001", kind: "contact.tag_added", params: { tag: "quote" } }],
++      settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
++      goals: [],
++      nodes: [{ id: "n_est00001", type: "action", kind: "estimate.send", purpose: "transactional", params: { channel }, on_fail: { mode: "task" } }],
++    }) as unknown as WorkflowDefinition;
++
++  const c = await client("Estimate step");
++  const { ana } = await customer(c);
++  session.client = owner.client;
++  const draft = await saveInvoiceDraft(estimateOf(c, ana, null));
++  if (!draft.ok) throw new Error(draft.error);
++  const { workflowId } = await publishWorkflow(fx, { id: c }, step("email"));
++  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", ana).select("id"), "tag Ana");
++  const email = fakeEmail();
++  await drain();
++  await tick({ providers: { email: email.sender }, log: quiet });
++  expect(email.sent).toHaveLength(1);
++  expect(email.sent[0]!.subject).toBe(`Estimate ${draft.data.number} from ${ok(await admin.from("clients").select("name").eq("id", c).single(), "the name").name}`);
++  const token = tokenIn(email.sent[0]!.body)!;
++  expect(ok(await admin.from("invoices").select("status, sent_at").eq("id", draft.data.id).single(), "read it")).toMatchObject({ status: "open", sent_at: expect.any(String) });
++  expect((ok(await admin.rpc("estimate_view", { p_token: token }), "read the page") as { status: string }).status).toBe("open"); // its link opens
++  expect(fx.automationEventRows({ id: c }).filter((e) => e.kind === "estimate.sent")).toHaveLength(1);
++  expect(await runOf(workflowId)).toMatchObject({ status: "completed" });
++
++  // no estimate: the step fails in words, nothing goes
++  const bare = await client("Estimate step none");
++  const nobody = await customer(bare);
++  const none = await publishWorkflow(fx, { id: bare }, step("email"));
++  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", nobody.ana).select("id"), "tag the contact");
++  await drain();
++  await tick({ providers: { email: email.sender }, log: quiet });
++  expect(email.sent).toHaveLength(1);
++  expect(stepReasons(none.workflowId)).toContain("NO_ESTIMATE");
++
++  // a funding client's estimate by text: refused before any send
++  const fund = await client("Estimate step funding", "funding");
++  const fana = await customer(fund);
++  ok(await admin.from("contacts").update({ phone: "+13125550142" }).eq("id", fana.ana).select("id"), "give the contact a phone");
++  const fdraft = await saveInvoiceDraft(estimateOf(fund, fana.ana, null));
++  if (!fdraft.ok) throw new Error(fdraft.error);
++  const text = await publishWorkflow(fx, { id: fund }, step("sms"));
++  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", fana.ana).select("id"), "tag the contact");
++  await drain();
++  await tick({ providers: { email: email.sender }, log: quiet });
++  expect(stepReasons(text.workflowId)).toContain("ESTIMATE_BY_EMAIL");
++  expect(ok(await admin.from("invoices").select("status").eq("id", fdraft.data.id).single(), "read it").status).toBe("draft");
++});
++
++// M-1, M-6: a long reason in another script is never a dead link; invisible direction marks are taken out (a joiner in an emoji stays)
++test("a long reason in another script is accepted up to 500 characters, and direction marks are removed", async () => {
++  const c = await client("Reason");
++  const { ana, deal } = await customer(c);
++  const est = await sent(c, ana, deal);
++  expect((await answer(est.token, "decline", "あ".repeat(501))).status).toBe(400); // too long: said as such, never "link not active"
++  expect((await answer(est.token, "decline", `${"é".repeat(480)}‮abc 👩‍🔧`)).status).toBe(303);
++  const reason = ok(await admin.from("invoices").select("decline_reason").eq("id", est.id).single(), "read it").decline_reason!;
++  expect(reason).toBe(`${"é".repeat(480)}abc 👩‍🔧`);
++});
+diff --git a/tests/unit/actions/payments.test.ts b/tests/unit/actions/payments.test.ts
+index b2025821..80b1148e 100644
+--- a/tests/unit/actions/payments.test.ts
++++ b/tests/unit/actions/payments.test.ts
+@@ -202,10 +202,18 @@ test("the invoice settings: a prefix of capitals, digits and dashes (typed in an
+   fake.ok("payment_settings.update", [{ client_id: 7 }]);
+   const settings = {
+     client_id: 7, invoice_prefix: "acme-", invoice_due_days: "14", invoice_title: "Invoice", invoice_terms: "", business_name: "Acme Air", business_address: "", business_phone: "", logo_url: "",
++    estimate_prefix: "q-", estimate_expiry_days: "21",
+   };
+   expect(await saveInvoiceSettings(settings)).toEqual({ ok: true, data: { id: 7 } });
+   expect(fake.one("payment_settings.update").payload).toEqual({
+     invoice_prefix: "ACME-", invoice_due_days: 14, invoice_title: "Invoice", invoice_terms: null, business_name: "Acme Air", business_address: null, business_phone: null, logo_url: null,
++    estimate_prefix: "Q-", estimate_expiry_days: 21,
++  });
++  // Task 36 review I-2: the estimate prefix is its own, and an estimate is valid 1 to 365 days
++  expect(await saveInvoiceSettings({ ...settings, estimate_prefix: "Acme-" })).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { estimate_prefix: "Use a prefix different from the invoice prefix." } });
++  expect(await saveInvoiceSettings({ ...settings, estimate_prefix: "E S", estimate_expiry_days: "0" })).toMatchObject({
++    ok: false,
++    fieldErrors: { estimate_prefix: "Use 1 to 12 letters, digits or dashes, like EST-", estimate_expiry_days: "Enter 1 to 365 days" },
+   });
+   expect(await saveInvoiceSettings({ ...settings, invoice_prefix: "IN V", invoice_due_days: "1.5", logo_url: "http://x.test/logo.png" })).toMatchObject({
+     ok: false,

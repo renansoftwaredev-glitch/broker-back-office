@@ -1,0 +1,362 @@
+93f2ed20 fix(messaging): Task 102: a customer's text reply shows on the contact page
+ .../20261016214710_inbound_text_activity.sql       | 44 ++++++++++++
+ supabase/tests/inbound_text_activity.test.sql      | 80 ++++++++++++++++++++++
+ tests/e2e/clients-contacts.spec.ts                 | 18 ++++-
+ tests/e2e/users.ts                                 |  8 +++
+ tests/integration/connectors-ghl-sms.test.ts       |  5 ++
+ .../integration/connectors-twilio-inbound.test.ts  | 10 +++
+ 6 files changed, 164 insertions(+), 1 deletion(-)
+diff --git a/supabase/migrations/20261016214710_inbound_text_activity.sql b/supabase/migrations/20261016214710_inbound_text_activity.sql
+new file mode 100644
+index 00000000..4899a37f
+--- /dev/null
++++ b/supabase/migrations/20261016214710_inbound_text_activity.sql
+@@ -0,0 +1,44 @@
++-- Task 102 (C138, hotfix): a customer's text shows on the contact page. handleInboundSms (Twilio's route and GoHighLevel's poll)
++-- stores an inbound text in messages but wrote no activity, and the timeline reads activities, so staff never saw a reply.
++--  * private.inbound_message_activity, after insert on messages for an inbound message with a contact: the contact's timeline line,
++--    as message_finish writes an outbound one ({"message_id": n}, type the channel), at the time the message was stored. Every inbound
++--    text is stored before it is read, so STOP, START and HELP show as they came; the timeline shows the stored body, masked by
++--    redact_message (Task 5). A duplicate (provider, provider id) is refused by the insert, so it writes nothing. A text from a number no
++--    contact has (contact_id null) has no timeline to show on. Outbound lines stay message_finish's and engine_finish's alone.
++--    A definer, so the line is written wherever the message is (the service role today); RLS is unchanged.
++--  * private.inbound_message_activities_backfill: the line of every inbound text stored before this, once (a text that has its line
++--    gets no second); run below, and again changes nothing. Returns how many lines it added.
++
++create function private.inbound_message_activity() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  insert into public.activities (client_id, contact_id, type, body, created_at)
++  values (new.client_id, new.contact_id, new.channel, jsonb_build_object('message_id', new.id), new.created_at);
++  return null;
++end;
++$$;
++revoke execute on function private.inbound_message_activity() from public, anon, authenticated, service_role;
++
++create trigger inbound_message_activity after insert on public.messages
++  for each row when (new.direction = 'in' and new.contact_id is not null) execute function private.inbound_message_activity();
++
++create function private.inbound_message_activities_backfill() returns integer
++language sql set search_path = ''
++as $$
++  with added as (
++    insert into public.activities (client_id, contact_id, type, body, created_at)
++    select m.client_id, m.contact_id, m.channel, jsonb_build_object('message_id', m.id), m.created_at
++    from public.messages m
++    where m.direction = 'in' and m.contact_id is not null
++      and not exists (select 1 from public.activities a
++                      where a.client_id = m.client_id and a.contact_id = m.contact_id and a.type = m.channel
++                        and a.body -> 'message_id' = to_jsonb(m.id))
++    order by m.id
++    returning 1
++  )
++  select count(*)::integer from added;
++$$;
++revoke execute on function private.inbound_message_activities_backfill() from public, anon, authenticated, service_role;
++
++select private.inbound_message_activities_backfill();
+diff --git a/supabase/tests/inbound_text_activity.test.sql b/supabase/tests/inbound_text_activity.test.sql
+new file mode 100644
+index 00000000..4512874a
+--- /dev/null
++++ b/supabase/tests/inbound_text_activity.test.sql
+@@ -0,0 +1,80 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(12);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 102 (C138): a customer's text is a line on the contact's timeline ({"message_id": n}, as message_finish writes an outbound one),
++-- written by the inbound_message_activity trigger where the text is stored; the backfill adds the lines of texts stored before, once.
++-- Fixtures (superuser; rolled back at the end): client A with contact k.
++insert into agencies (name) values ('agency-1');
++insert into clients (agency_id, name) select id, 'A' from agencies;
++insert into contacts (client_id, first_name, phone) select id, 'k', '+12125550123' from clients;
++create temp table fx as select (select id from clients) as a, (select id from contacts) as k;
++grant select on fx to service_role;
++
++-- the timeline lines that point at the message with this provider id
++create function pg_temp.lines(p_provider_id text) returns setof activities language sql as $$
++  select a.* from activities a join messages m on a.body -> 'message_id' = to_jsonb(m.id) where m.provider_id = p_provider_id
++$$;
++
++-- texts as handleInboundSms stores them (service role): a reply, the opt-out keywords as they came, one with a number to mask, one from a
++-- number no contact has
++set local role service_role;
++insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body)
++  select a, k, 'sms', 'in', 'received', 'twilio', v.id, v.body from fx, (values ('SMr', 'Yes, Tuesday works'), ('SMstop', 'STOP'),
++    ('SMstart', 'START'), ('SMhelp', 'HELP'), ('SMssn', 'my SSN 078-05-1120')) v (id, body);
++insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body)
++  select a, null, 'sms', 'in', 'received', 'twilio', 'SMnone', 'Hi' from fx;
++reset role;
++
++select results_eq(
++  $$select client_id, contact_id, type, body, opportunity_id, actor_user_id, created_at from pg_temp.lines('SMr')$$,
++  $$select a, k, 'sms', jsonb_build_object('message_id', m.id), null::bigint, null::uuid, m.created_at from fx, messages m where m.provider_id = 'SMr'$$,
++  'an inbound text makes exactly one timeline line, as an outbound one is written, at the time it was stored');
++select is((select array_agg(m.provider_id || ':' || (select count(*) from pg_temp.lines(m.provider_id)) order by m.id) from messages m
++           where m.provider_id in ('SMstop', 'SMstart', 'SMhelp')),
++  array['SMstop:1', 'SMstart:1', 'SMhelp:1'], 'STOP, START and HELP show too');
++select is((select count(*) from pg_temp.lines('SMssn')), 1::bigint, 'a masked text still gets its line');
++select is((select body from messages where provider_id = 'SMssn'), 'my SSN [number removed]', 'and the line shows the stored, masked body');
++select is((select count(*) from pg_temp.lines('SMnone')), 0::bigint, 'a text from a number no contact has makes no line');
++
++-- outbound: the trigger writes nothing; a one-off message's line is message_finish's alone
++set local role service_role;
++insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, body, request_id)
++  select a, k, 'sms', 'out', 'transactional', 'sending', 'twilio', null, 'See you Tuesday', gen_random_uuid() from fx;
++reset role;
++select is((select count(*) from activities a, messages m where m.body = 'See you Tuesday' and a.body -> 'message_id' = to_jsonb(m.id)), 0::bigint,
++  'an outbound text makes no line when stored');
++set local role service_role;
++select ok(message_finish(a, (select id from messages where body = 'See you Tuesday'), 'sent', 'SMout', null), 'the send finishes') from fx;
++reset role;
++select is((select count(*) from pg_temp.lines('SMout')), 1::bigint, 'a sent outbound text has message_finish''s one line, none extra');
++
++-- the backfill: texts stored before the trigger (the trigger off, as before Task 102), one of them days ago
++alter table messages disable trigger inbound_message_activity;
++insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body, created_at)
++  select a, k, 'sms', 'in', 'received', 'ghl', v.id, v.body, now() - v.age from fx,
++    (values ('gold', 'Can you come Friday?', interval '3 days'), ('gstop', 'stop', interval '2 days')) v (id, body, age);
++alter table messages enable trigger inbound_message_activity;
++select is(private.inbound_message_activities_backfill(), 2, 'the backfill adds the two missing lines');
++select is(private.inbound_message_activities_backfill(), 0, 'run again, it adds nothing');
++select results_eq(
++  $$select provider_id, (select count(*) from pg_temp.lines(m.provider_id)), (select l.created_at from pg_temp.lines(m.provider_id) l) = m.created_at
++    from messages m where m.direction = 'in' and m.contact_id is not null order by m.id$$,
++  $$values ('SMr', 1::bigint, true), ('SMstop', 1, true), ('SMstart', 1, true), ('SMhelp', 1, true), ('SMssn', 1, true), ('gold', 1, true),
++           ('gstop', 1, true)$$,
++  'every inbound text has exactly one line, at the time it came');
++select is((select count(*) from pg_temp.lines('SMout')), 1::bigint, 'the backfill leaves outbound lines alone');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/clients-contacts.spec.ts b/tests/e2e/clients-contacts.spec.ts
+index ad4c0392..c0717e72 100644
+--- a/tests/e2e/clients-contacts.spec.ts
++++ b/tests/e2e/clients-contacts.spec.ts
+@@ -1,14 +1,14 @@
+ import { expect, test, type Page } from "@playwright/test";
+ import { expectColor } from "./helpers/color";
+ import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
+-import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
++import { deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
+ 
+ const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
+ const clientName = `E2E HVAC ${Date.now()}`;
+ const contactName = "Pat Rivera";
+ const note = "Called about the spring tune-up";
+ let member: Credentials;
+ let contactsUrl = ""; // set by the first test, used by the rest
+ 
+ // Opens a page and waits until its forms are live, so nothing is typed into a form that is not hydrated yet.
+ async function open(page: Page, path: string) {
+@@ -181,20 +181,36 @@ test.describe.serial("clients and contacts", () => {
+     await page.getByRole("button", { name: "Mark done: Send the quote" }).click();
+     await expect(page.getByText(/^Done /)).toBeVisible();
+     await expect(page.getByRole("button", { name: "Mark done: Send the quote" })).toBeHidden();
+ 
+     await openForm(page, "Record consent");
+     await page.getByLabel("Status", { exact: true }).selectOption("granted");
+     await page.getByRole("button", { name: "Record consent" }).click();
+     await expect(page.getByRole("list", { name: "Consent in force" })).toContainText("Granted"); // Task 98-2b: in the Contact rules card
+   });
+ 
++  // Task 102: a customer's text, stored as the inbound route stores it, is on the timeline as received; a STOP shows as it came
++  test("a customer's text reply shows on the timeline as received", async ({ page }) => {
++    await open(page, contactsUrl);
++    await page.getByRole("link", { name: contactName }).click();
++    await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
++    const [, clientId, contactId] = /\/clients\/(\d+)\/contacts\/(\d+)/.exec(page.url())!;
++    await seedInboundText(Number(clientId), Number(contactId), "Yes, Tuesday works");
++    await seedInboundText(Number(clientId), Number(contactId), "STOP");
++    await page.reload();
++    const timeline = page.getByRole("region", { name: "Activity" });
++    const reply = timeline.getByRole("listitem").filter({ hasText: "Yes, Tuesday works · Received" });
++    await expect(reply).toContainText("Text message, ");
++    await expect(reply.locator("time")).toBeVisible();
++    await expect(timeline.getByRole("listitem").filter({ hasText: "STOP · Received" })).toHaveCount(1);
++  });
++
+   test("deleting a contact asks first, then removes it", async ({ page }) => {
+     await open(page, contactsUrl);
+     await page.getByRole("link", { name: contactName }).click();
+     await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
+ 
+     await hydrated(page);
+     // Task 98-2b: no Delete button on the page; Send a message is the first action, Delete contact waits in the header's ⋮ menu
+     await expect(page.getByRole("button", { name: "Delete contact" })).toHaveCount(0);
+     const actions = page.locator('[data-slot="page-header"]').getByRole("button");
+     await expect(actions.first()).toHaveText("Send a message");
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index ebdb5571..3a252a06 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -1436,20 +1436,28 @@ export async function seedVoicemail(clientId: number, recordingSid: string, seco
+     started_at: new Date(Date.now() - 120_000).toISOString(),
+     answered: false,
+     duration_seconds: 50,
+     voicemail_ref: recordingSid,
+     voicemail_seconds: seconds,
+   };
+   const callId = must(await admin.rpc("call_record", { p_client_id: clientId, p_call: call }), "record the call");
+   return { contactId: contact.id, callId };
+ }
+ 
++// ---- texts (Task 102)
++
++// A customer's text to the client, stored as the inbound route stores it (service role); the database writes its timeline line.
++export async function seedInboundText(clientId: number, contactId: number, body: string): Promise<void> {
++  const text = { client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SM${randomBytes(16).toString("hex")}`, body };
++  must(await adminClient().from("messages").insert(text).select("id"), "store the text");
++}
++
+ // ---- payments (engine Task 24)
+ 
+ // One contact with two deals in the client's first pipeline (its first stage), and one open manual invoice on each deal, made as server
+ // code makes them (the service role). Returns the ids and the invoices' numbers (INV-0001 and INV-0002: numbered per client, EN158).
+ export async function seedInvoicedDeals(clientId: number): Promise<{ contactId: number; deals: [number, number]; numbers: [string, string] }> {
+   const admin = adminClient();
+   const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Pia", last_name: "Payments" }).select("id").single(), "add the contact");
+   const stage = must(await admin.from("pipeline_stages").select("id, pipeline_id").eq("client_id", clientId).eq("kind", "open").order("position").order("id").limit(1).single(), "find a stage");
+   const deal = (name: string) => ({ client_id: clientId, pipeline_id: stage.pipeline_id, stage_id: stage.id, contact_id: contact.id, name });
+   const [first, second] = must(await admin.from("opportunities").insert([deal("Furnace repair"), deal("AC install")]).select("id").order("id"), "make the deals");
+diff --git a/tests/integration/connectors-ghl-sms.test.ts b/tests/integration/connectors-ghl-sms.test.ts
+index 5d386149..6fde92da 100644
+--- a/tests/integration/connectors-ghl-sms.test.ts
++++ b/tests/integration/connectors-ghl-sms.test.ts
+@@ -266,20 +266,25 @@ test("an inbound STOP read by the GHL poll suppresses the number and blocks the
+   expect(ghl.sent).toEqual([]);
+   expect(ok(await admin.from("contact_dnd").select("source").eq("contact_id", contactId), "read the switch")).toEqual([{ source: "sms_stop" }]);
+   const stored = await messagesOf(c.id);
+   expect(stored).toEqual([{ channel: "sms", direction: "in", status: "received", provider: "ghl", provider_id: ghl.texts[0]!.id, error_code: null }]);
+   // the poll keeps where it got to; read again, the same text is a duplicate
+   const cursor = (await textingOf(c.id))!.poll_cursor!;
+   expect(Date.parse(cursor)).toBe(Date.parse(ghl.texts[0]!.dateAdded));
+   await pollNow(c.id);
+   await tick();
+   expect((await messagesOf(c.id)).filter((m) => m.direction === "in")).toHaveLength(1);
++  // Task 102: the STOP is one line on the contact's timeline, as an outbound text's ({"message_id": n}); the second read adds none
++  const [stop] = ok(await admin.from("messages").select("id").eq("client_id", c.id).eq("direction", "in"), "read the text");
++  expect(ok(await admin.from("activities").select("contact_id, type, body").eq("client_id", c.id), "read the timeline")).toEqual([
++    { contact_id: contactId, type: "sms", body: { message_id: stop!.id } },
++  ]);
+ });
+ 
+ test("a reply read by the GHL poll ends a run set to stop on reply", async () => {
+   const c = await textingClient("GHL reply");
+   const { workflowId } = await publishWorkflow(fx, c, flow([pause], { stop_on_reply: true }));
+   await contact(c.id);
+   await tick();
+   expect((await runOf(workflowId)).status).toBe("active");
+   ghl.texts.push({ id: "out-1", contactId: "x", body: "an outbound text", direction: "outbound", dateAdded: new Date().toISOString(), from: "+13125550100", to: PHONE });
+   inbound("Yes please, see you Tuesday");
+diff --git a/tests/integration/connectors-twilio-inbound.test.ts b/tests/integration/connectors-twilio-inbound.test.ts
+index 9225f329..0c0f05b9 100644
+--- a/tests/integration/connectors-twilio-inbound.test.ts
++++ b/tests/integration/connectors-twilio-inbound.test.ts
+@@ -75,20 +75,27 @@ async function consent(clientId: number, contactId: number, purpose = "transacti
+   );
+ }
+ const runOf = async (workflowId: number) =>
+   ok(await admin.from("enrollments").select("id, status, error_code, node_id").eq("workflow_id", workflowId).order("id").limit(1).single(), "read the run");
+ const blocked = async (runId: number) =>
+   ok(await admin.from("enrollment_events").select("reason_code").eq("enrollment_id", runId).eq("kind", "blocked"), "read the run log").map((e) => e.reason_code);
+ const due = async (workflowId: number) =>
+   ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("workflow_id", workflowId).select("id"), "make the run due");
+ const messages = async (clientId: number) =>
+   ok(await admin.from("messages").select("contact_id, direction, status, provider, provider_id, purpose, body").eq("client_id", clientId).order("id"), "read messages");
++// Task 102: each inbound text's one line on the contact's timeline, as an outbound one is written ({"message_id": n})
++async function expectTimelineLines(clientId: number, count: number) {
++  const texts = ok(await admin.from("messages").select("id, contact_id").eq("client_id", clientId).eq("direction", "in").order("id"), "read the texts");
++  const lines = ok(await admin.from("activities").select("contact_id, body").eq("client_id", clientId).eq("type", "sms").order("id"), "read the timeline");
++  expect(texts).toHaveLength(count);
++  expect(lines).toEqual(texts.map((t) => ({ contact_id: t.contact_id, body: { message_id: t.id } })));
++}
+ const consents = async (contactId: number) =>
+   ok(await admin.from("consents").select("purpose, status, source, evidence").eq("contact_id", contactId).order("id"), "read consents");
+ 
+ const sid = (prefix: string) => `${prefix}${randomBytes(16).toString("hex")}`;
+ // A text to the client's number as Twilio posts it (task-28-verify.md row 21), signed with `token` over the inbound address.
+ function inbound(c: Texting, body: string, opts: { from?: string; messageSid?: string; token?: string | null; extra?: Record<string, string>; drop?: string[] } = {}) {
+   const messageSid = opts.messageSid ?? sid("SM");
+   const fields: Record<string, string> = {
+     ToCountry: "US",
+     SmsMessageSid: messageSid,
+@@ -169,20 +176,21 @@ test("STOP blocks a queued SMS", async () => {
+   expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", contactId), "read the switches")).toEqual([{ channel: "sms", source: "sms_stop" }]);
+   // the open slot comes: the gate blocks (Do not disturb first, Task 28b), nothing goes
+   ok(await admin.from("contacts").update({ timezone: openZone() }).eq("id", contactId).select("id"), "move the contact's clock");
+   await due(workflowId);
+   await tick();
+   const run = await runOf(workflowId);
+   expect(await blocked(run.id)).toEqual(["DND"]);
+   expect(c.account.messages).toEqual([]); // nothing sent, no confirmation either (Twilio answered STOP)
+   // the STOP itself is on the contact's timeline, with no event for workflows
+   expect(await messages(c.clientId)).toEqual([{ contact_id: contactId, direction: "in", status: "received", provider: "twilio", provider_id: expect.stringMatching(/^SM/), purpose: null, body: "STOP" }]);
++  await expectTimelineLines(c.clientId, 1); // staff see the opt-out as it came (Task 102)
+   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(0);
+ });
+ 
+ test("a plain-language opt-out is honoured and confirmed once", async () => {
+   const c = await textingClient("Inbound phrase");
+   const contactId = await contact(c.clientId);
+   await consent(c.clientId, contactId);
+   await expectTwiml(inbound(c, "Please stop texting me."));
+   expect(fx.suppressions(c.clientId, PHONE)).toEqual([{ source: "opt_out_phrase", lifted: false }]);
+   expect((await consents(contactId)).filter((x) => x.status === "revoked").map((x) => x.purpose)).toEqual(["marketing", "transactional"]);
+@@ -240,20 +248,21 @@ test("a text from an unknown number creates a contact and a reply event", async
+   const messageSid = sid("SM");
+   await expectTwiml(inbound(c, "Hi, do you do roofs?", { from, messageSid }));
+   const made = ok(await admin.from("contacts").select("id, phone, source, imported_at").eq("client_id", c.clientId), "read contacts");
+   expect(made).toEqual([{ id: expect.any(Number), phone: from, source: "Text message", imported_at: null }]); // a new lead
+   expect(await messages(c.clientId)).toEqual([
+     { contact_id: made[0]!.id, direction: "in", status: "received", provider: "twilio", provider_id: messageSid, purpose: null, body: "Hi, do you do roofs?" },
+   ]);
+   expect(fx.automationEventRows({ id: c.clientId }).filter((e) => e.kind === "message.replied")).toEqual([
+     { kind: "message.replied", source: "twilio", external_id: messageSid, payload: { match: { channel: "sms" } } },
+   ]);
++  await expectTimelineLines(c.clientId, 1); // the reply is on the new lead's timeline (Task 102)
+   expect(await consents(made[0]!.id)).toEqual([]); // texting a business grants nothing
+   expect(c.account.messages).toEqual([]);
+ });
+ 
+ test("a reply ends runs set to stop on reply", async () => {
+   const c = await textingClient("Inbound reply");
+   const { workflowId } = await publishWorkflow(fx, { id: c.clientId }, flow([pause], { stop_on_reply: true }));
+   const contactId = await contact(c.clientId);
+   await tick();
+   expect((await runOf(workflowId)).status).toBe("active");
+@@ -305,20 +314,21 @@ test("a new form opt-in does not lift a STOP until counsel confirms", async () =
+ test("the same inbound message twice is handled once", async () => {
+   const c = await textingClient("Inbound twice");
+   await contact(c.clientId);
+   const reply = sid("SM");
+   await expectTwiml(inbound(c, "Is Tuesday ok?", { messageSid: reply }));
+   await expectTwiml(inbound(c, "Is Tuesday ok?", { messageSid: reply }));
+   const optOut = sid("SM");
+   await expectTwiml(inbound(c, "please stop texting", { messageSid: optOut }));
+   await expectTwiml(inbound(c, "please stop texting", { messageSid: optOut }));
+   expect((await messages(c.clientId)).map((m) => m.direction)).toEqual(["in", "in", "out"]);
++  await expectTimelineLines(c.clientId, 2); // one line a text, none for a repeat or the confirmation (Task 102)
+   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(1);
+   expect(c.account.messages).toHaveLength(1); // one confirmation
+ });
+ 
+ test("a bad signature is refused", async () => {
+   const c = await textingClient("Inbound bad signature");
+   expect((await inbound(c, "STOP", { token: "0".repeat(32) })).status).toBe(403);
+   expect((await inbound(c, "STOP", { token: null })).status).toBe(403);
+   // an AccountSid that is not the client's account: the answer of a service no client owns (Ruling EN236), nothing written
+   await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
