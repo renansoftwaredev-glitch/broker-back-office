@@ -24,6 +24,21 @@ let ghl: MockGhl;
 
 const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
 const hourIn = (timeZone: string, at = new Date()) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(at));
+// Ruling EN302: the first time a text may go after `at` in `timeZone`, by the send gate's default day rules (private.sms_open_at: Monday
+// to Saturday from 09:00, Sunday from 12:00, until 20:00), as local "YYYY-MM-DD HH:MM". A night that wakes on a Sunday opens at noon.
+const local = (at: Date, timeZone: string) =>
+  Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  );
+function firstOpening(at: Date, timeZone: string): string {
+  const now = local(at, timeZone);
+  let day = new Date(Date.UTC(Number(now.year), Number(now.month) - 1, Number(now.day)));
+  if (Number(now.hour) >= 20) day = new Date(day.getTime() + 86_400_000);
+  const start = day.getUTCDay() === 0 ? "12:00" : "09:00";
+  return `${day.toISOString().slice(0, 10)} ${start}`;
+}
 const zone = (open: boolean) => {
   // texts go from 09:00 to 19:59 in the contact's zone (the default sending rules)
   const found = ZONES.find((z) => (open ? hourIn(z) >= 12 && hourIn(z) <= 18 : hourIn(z) < 8 || hourIn(z) >= 21));
@@ -163,7 +178,18 @@ test("a message naming AI or the CRM becomes a staff task and nothing is sent", 
   expect(await tasksOf(c)).toEqual([{ title: "Send the client: One more item", contact_id: contactId, opportunity_id: dealId }]);
 });
 
-test("a text due at 21:00 local waits for 09:00", async () => {
+// EN302: the expected opening is the gate's own day rule, so the test passes on every day of the week; the clock is the database's (no
+// fixed clock), so the rule is pinned here on a fixed date for each weekday
+test("the first opening follows the gate's day rules on every day of the week", () => {
+  // Monday 2026-10-12 to Sunday 2026-10-18, 21:30 and 05:00 in Chicago
+  const at = (day: number, time: string) => new Date(`2026-10-${String(day).padStart(2, "0")}T${time}:00-05:00`);
+  const late = [12, 13, 14, 15, 16, 17, 18].map((d) => firstOpening(at(d, "21:30"), "America/Chicago"));
+  expect(late).toEqual(["2026-10-13 09:00", "2026-10-14 09:00", "2026-10-15 09:00", "2026-10-16 09:00", "2026-10-17 09:00", "2026-10-18 12:00", "2026-10-19 09:00"]);
+  const early = [12, 13, 14, 15, 16, 17, 18].map((d) => firstOpening(at(d, "05:00"), "America/Chicago"));
+  expect(early).toEqual(["2026-10-12 09:00", "2026-10-13 09:00", "2026-10-14 09:00", "2026-10-15 09:00", "2026-10-16 09:00", "2026-10-17 09:00", "2026-10-18 12:00"]);
+});
+
+test("a text due at 21:00 local waits for the next opening (09:00, or 12:00 on a Sunday)", async () => {
   const c = await fundingClient("Funding quiet");
   const timezone = zone(false);
   const { dealId } = await contactWithDeal(c, { timezone });
@@ -176,7 +202,8 @@ test("a text due at 21:00 local waits for 09:00", async () => {
   expect(row).toMatchObject({ status: "queued", reason_code: "QUIET_HOURS" });
   const until = new Date(row!.due_at);
   expect(until.getTime()).toBeGreaterThan(Date.now());
-  expect(new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(until)).toBe("09:00");
+  const shown = local(until, timezone);
+  expect(`${shown.year}-${shown.month}-${shown.day} ${shown.hour}:${shown.minute}`).toBe(firstOpening(new Date(), timezone)); // 12:00 when it wakes on a Sunday (EN302)
   await tick({ providers: { email: email.sender } });
   expect(ghl.sent).toEqual([]); // not due again before then
 });
