@@ -88,12 +88,13 @@ export const quietWords = (until: string, now: Date, timeZone: string) =>
 
 // The composer's fixed words, one place for the claims check
 export const COMPOSE_WORDS = {
-  noPhone: "No phone number",
-  noEmail: "No email address",
-  textsStopped: "They opted out of texts",
+  // why a channel is off, said after "Text is off:" or "Email is off:"
+  noPhone: "no phone number",
+  noEmail: "no email address",
+  textsStopped: "they opted out of texts",
   textsDnd: "Do not disturb is on for texts",
   emailDnd: "Do not disturb is on for email",
-  textingOff: "Texting is not connected",
+  textingOff: "texting is not connected",
   shortener: "Carriers often filter texts with public short links. Use the full address.",
   past: "Choose a time after now",
   noTime: "Choose a date and time",
@@ -101,6 +102,4 @@ export const COMPOSE_WORDS = {
   snippetsHint: "Type / to insert a saved reply. Placeholders such as {{contact.first_name}} are filled in when it sends.",
   draftRestored: "Your unsent draft is back.",
   scheduled: "Scheduled.",
-  cancelled: "Cancelled. It will not be sent.",
-  edited: "Saved. It goes at the new time.",
 } as const;

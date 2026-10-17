@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedBulkConversations, seedConversations, seedSigningSender, signedUp, textFromNewContact } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedBulkConversations, seedComposer, seedConversations, seedSigningSender, signedUp, textFromNewContact } from "./users";
 
 // The Conversations inbox (Task R4a-1, GHL-PARITY §E). This spec's owner joins the suite's single agency with an HVAC client on no plan (the
 // inbox is core, Ruling EN260) whose three
@@ -13,9 +13,12 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedBulkConver
 const ownerEmail = "e2e-conversations-owner@example.com";
 const CLIENT = "E2E Conversations";
 const BULK = "E2E Conversations Bulk"; // 55 conversations, for Load more
+const COMPOSER = "E2E Composer"; // Task R4a-2: texting on, Dex (texted in) and Cara (emailed last)
 let owner: Credentials;
 let clientId = 0;
 let people: Awaited<ReturnType<typeof seedConversations>>;
+let composerClient = 0;
+let composerPeople: Awaited<ReturnType<typeof seedComposer>>;
 
 const inbox = () => `/clients/${clientId}/conversations`;
 async function open(page: Page, path: string) {
@@ -28,18 +31,24 @@ const row = (page: Page, name: string) => list(page).getByRole("link", { name: n
 const shownNames = (page: Page) => page.locator("#inbox-rows a[aria-label]").evaluateAll((links) => links.map((l) => l.getAttribute("aria-label")!.split(",")[0]));
 const badge = (page: Page) => page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: /^Conversations/ });
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+const composerInbox = () => `/clients/${composerClient}/conversations`;
+const composerOf = (page: Page, name: string) => page.getByRole("form", { name: `Reply to ${name}` });
 
 test.describe.serial("conversations", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
     await deleteClientsNamed(BULK);
+    await deleteClientsNamed(COMPOSER);
     owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "hvac");
     people = await seedConversations(clientId, ownerEmail);
+    composerClient = await createPackClient(owner, COMPOSER, "hvac"); // the pack's saved replies come with it
+    composerPeople = await seedComposer(composerClient);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(BULK);
+    await deleteClientsNamed(COMPOSER);
     await deleteUserByEmail(ownerEmail);
   });
 
@@ -231,7 +240,7 @@ test.describe.serial("conversations", () => {
     await axe(page);
   });
 
-  test("a reply through the contact page's form shows in the thread", async ({ page }) => {
+  test("a reply through the composer shows in the thread, with its CC", async ({ page }) => {
     const resend = await startResendMock({ port: RESEND_MOCK_PORT });
     try {
       const domain = "mail.e2e-conversations.example.test";
@@ -241,10 +250,18 @@ test.describe.serial("conversations", () => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await loginWithMfa(page, owner);
       await open(page, `${inbox()}?c=${await conversationOf(page, "Uma Emailed")}`);
-      const reply = page.locator("form", { has: page.getByLabel("Message") });
+      const reply = page.getByRole("form", { name: "Reply to Uma Emailed" });
       await expect(reply.getByRole("radio", { name: "Email" })).toBeChecked(); // Uma has no phone
+      await expect(reply.getByRole("radio", { name: "Text" })).toBeDisabled();
+      await expect(reply).toContainText("Text is off: no phone number.");
+      await expect(reply.getByLabel("Subject")).toHaveValue("Re: Your estimate"); // a reply to the last email
       await reply.getByLabel("Subject").fill("Thursday visit");
+      await reply.getByRole("button", { name: "Add CC or BCC" }).click();
+      await reply.getByLabel("CC", { exact: true }).fill("nope");
       await reply.getByLabel("Message").fill("We can come Thursday at 9.");
+      await reply.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(reply.getByLabel("CC", { exact: true })).toHaveAccessibleDescription(/This is not an email address: nope/); // tied to its field
+      await reply.getByLabel("CC", { exact: true }).fill("office.e2e@example.test");
       await reply.getByRole("button", { name: "Send", exact: true }).click();
       await expect(reply.getByRole("status")).toHaveText("Sent.");
       const thread = page.getByRole("region", { name: /^Messages and calls with Uma Emailed/ });
@@ -252,6 +269,7 @@ test.describe.serial("conversations", () => {
       await expect(thread).toContainText(`Sent by ${ownerEmail}`);
       await expect(row(page, "Uma Emailed")).toContainText("We can come Thursday at 9.");
       expect(account.emails.at(-1)).toMatchObject({ to: ["uma.e2e@example.test"], subject: "Thursday visit" });
+      expect(JSON.parse(account.emails.at(-1)!.body)).toMatchObject({ cc: ["office.e2e@example.test"] });
       await axe(page);
     } finally {
       await resend.close();
@@ -307,6 +325,150 @@ test.describe.serial("conversations", () => {
     await expect(row(page, "Rosa Inbound")).toBeFocused();
   });
 
+  // ---------------------------------------------------------------- the composer (Task R4a-2)
+
+  test("the composer starts on the last channel; / inserts a saved reply; the counter counts; a draft survives leaving", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await open(page, `${composerInbox()}?c=${await conversationId(page, composerInbox(), "Dex Texter")}`);
+    const dex = composerOf(page, "Dex Texter");
+    await expect(dex.getByRole("radio", { name: "Text" })).toBeChecked(); // he texted last
+    await expect(dex.getByRole("radio", { name: "Email" })).toBeDisabled();
+    await expect(dex).toContainText("Email is off: no email address.");
+    await expect(dex.getByLabel("From")).toHaveValue(composerPeople.number); // the number he texted
+    const box = dex.getByRole("combobox", { name: "Message" });
+
+    // "/" at the start of a word opens the saved replies; the arrow keys move, Enter inserts, Escape closes
+    await box.click();
+    await box.pressSequentially("Hi /on");
+    const replies = page.getByRole("listbox", { name: "Saved replies" });
+    await expect(box).toHaveAttribute("aria-expanded", "true");
+    await expect(replies.getByRole("option")).toHaveText([/On our way/]);
+    await expect(box).toHaveAttribute("aria-activedescendant", (await replies.getByRole("option").first().getAttribute("id"))!);
+    await axe(page);
+    await box.press("Enter");
+    await expect(box).toHaveValue("Hi Hi {{contact.first_name}}, this is {{business.name}}. We are on our way now. See you soon.");
+    await expect(box).toHaveAttribute("aria-expanded", "false");
+    await box.pressSequentially(" /");
+    await expect(replies.getByRole("option")).toHaveCount(5); // every reply for texts (none of the pack's is for email only)
+    await box.press("ArrowDown");
+    await expect(box).toHaveAttribute("aria-activedescendant", (await replies.getByRole("option").nth(1).getAttribute("id"))!);
+    await box.press("Escape");
+    await expect(box).toHaveAttribute("aria-expanded", "false");
+    await expect(replies).toBeHidden();
+
+    // the counter, read out politely
+    const counter = dex.locator("[aria-live='polite']", { hasText: / texts?/ });
+    await box.fill("a".repeat(160));
+    await expect(counter).toHaveText("1 text · 0 left");
+    await box.press("End");
+    await box.pressSequentially("a");
+    await expect(counter).toHaveText("2 texts");
+    await box.fill("Thanks \u{1F600}");
+    await expect(counter).toHaveText("1 text · 61 left"); // an emoji makes it a UCS-2 text of 70
+    await box.fill("See bit.ly/x");
+    await expect(dex).toContainText("Carriers often filter texts with public short links.");
+
+    // a draft per conversation and channel, back after leaving
+    await box.fill("Draft for Dex");
+    await row(page, "Cara Both").click();
+    const cara = composerOf(page, "Cara Both");
+    await expect(cara.getByRole("radio", { name: "Email" })).toBeChecked(); // she was emailed last
+    await expect(cara.getByLabel("Subject")).toHaveValue("Re: Your estimate");
+    await expect(cara.getByRole("combobox", { name: "Message" })).toHaveValue("");
+    await row(page, "Dex Texter").click();
+    await expect(composerOf(page, "Dex Texter").getByRole("combobox", { name: "Message" })).toHaveValue("Draft for Dex");
+    await expect(composerOf(page, "Dex Texter").getByText("Your unsent draft is back.")).toBeVisible();
+    await page.reload();
+    await hydrated(page);
+    await expect(composerOf(page, "Dex Texter").getByRole("combobox", { name: "Message" })).toHaveValue("Draft for Dex");
+    await axe(page);
+  });
+
+  test("a refused text keeps its words and says why; Send later shows Scheduled for, and Cancel removes it", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await open(page, `${composerInbox()}?c=${await conversationId(page, composerInbox(), "Dex Texter")}`);
+    const dex = composerOf(page, "Dex Texter");
+    const box = dex.getByRole("combobox", { name: "Message" });
+    await box.fill("Can we do 3 PM?");
+    await box.press("Control+Enter"); // Send
+    await expect(dex.getByRole("alert")).toHaveText("This contact has not agreed to texts.");
+    await expect(box).toHaveValue("Can we do 3 PM?");
+    await axe(page);
+
+    await dex.getByRole("button", { name: "Send later" }).click();
+    const when = dex.getByLabel("Date and time (Chicago time)");
+    await expect(when).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:00$/);
+    await expect(dex.getByText(/^Goes (Today|Tomorrow) \d{1,2}:00 (AM|PM), Chicago time$/)).toBeVisible();
+    await dex.getByRole("button", { name: "Schedule", exact: true }).click();
+    await expect(dex.getByText("Scheduled.", { exact: true })).toBeVisible();
+    await expect(box).toHaveValue("");
+    const thread = page.getByRole("region", { name: /^Messages and calls with Dex Texter/ });
+    await expect(thread).toContainText("Can we do 3 PM?");
+    await expect(thread.getByText(/^Scheduled for (Today|Tomorrow) \d{1,2}:00 (AM|PM), Chicago time$/)).toBeVisible();
+    await expect(row(page, "Dex Texter")).toContainText("Is Friday open?"); // the list's preview waits until it is sent
+    await axe(page);
+
+    await thread.getByRole("button", { name: "Cancel the scheduled text to Dex" }).click();
+    await expect(thread).not.toContainText("Can we do 3 PM?");
+    await expect(thread.getByText(/^Scheduled for/)).toHaveCount(0);
+  });
+
+  test("Saved replies: add one in Settings, then / inserts it", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${composerClient}/settings/saved-replies`);
+    await hydrated(page);
+    await expect(page.getByRole("heading", { level: 2, name: "Saved replies" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "Visits" })).toContainText("On our way"); // the pack's own
+    const add = page.getByRole("form", { name: "Add a saved reply" });
+    await add.getByLabel("Name (required)").fill("Gate code");
+    await add.getByLabel("Folder").fill("Visits");
+    await add.getByLabel("Use it for").selectOption("sms");
+    await add.getByLabel("Reply (required)").fill("The gate code is 4321.");
+    await add.getByRole("button", { name: "Add saved reply" }).click();
+    await expect(page.getByRole("list", { name: "Visits" })).toContainText("The gate code is 4321.");
+    await add.getByLabel("Name (required)").fill("Gate code");
+    await add.getByLabel("Reply (required)").fill("Again");
+    await add.getByRole("button", { name: "Add saved reply" }).click();
+    await expect(add.getByLabel("Name (required)")).toHaveAccessibleDescription(/A saved reply already has this name/);
+    await page.getByRole("button", { name: "Edit Gate code" }).click();
+    const edit = page.getByRole("form", { name: "Edit Gate code" });
+    await edit.getByLabel("Reply (required)").fill("The gate code is 9876.");
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("list", { name: "Visits" })).toContainText("The gate code is 9876.");
+    await axe(page);
+
+    await open(page, `${composerInbox()}?c=${await conversationId(page, composerInbox(), "Dex Texter")}`);
+    const box = composerOf(page, "Dex Texter").getByRole("combobox", { name: "Message" });
+    await box.fill("");
+    await box.pressSequentially("/gate");
+    await page.getByRole("option", { name: /Gate code/ }).click();
+    await expect(box).toHaveValue("The gate code is 9876.");
+    await box.fill("");
+
+    await page.goto(`/clients/${composerClient}/settings/saved-replies`);
+    await hydrated(page);
+    await page.getByRole("button", { name: "Delete Gate code" }).click();
+    await page.getByRole("button", { name: "Delete Gate code: press again to confirm" }).click();
+    await expect(page.getByText("The gate code is 9876.")).toHaveCount(0);
+  });
+
+  test("the composer at 390: no sideways scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginWithMfa(page, owner);
+    await open(page, `${composerInbox()}?c=${await conversationId(page, composerInbox(), "Cara Both")}`);
+    const cara = composerOf(page, "Cara Both");
+    await expect(cara).toBeVisible();
+    await cara.getByRole("button", { name: "Add CC or BCC" }).click();
+    expect(await fits(page)).toBe(true);
+    await cara.getByRole("radio", { name: "Text" }).check();
+    await cara.getByRole("button", { name: "Send later" }).click();
+    expect(await fits(page)).toBe(true);
+    await axe(page);
+  });
+
   // review L1 / re-review R1-L2: Load more, then a refresh whose first page gains a row: no row falls between the pages
   test("Load more stays whole when a refresh brings a new conversation", async ({ page }) => {
     const bulk = await createPackClient(owner, BULK, "hvac");
@@ -330,6 +492,14 @@ test.describe.serial("conversations", () => {
     expect(names).toContain("Bulk 55");
   });
 });
+
+// The id of a contact's conversation in the inbox at `path`, from its row's link.
+async function conversationId(page: Page, path: string, name: string): Promise<string> {
+  await page.goto(path);
+  await hydrated(page);
+  const href = await row(page, name).getAttribute("href");
+  return /c=(\d+)/.exec(href ?? "")![1]!;
+}
 
 // The id of a contact's conversation, from its row's link.
 async function conversationOf(page: Page, name: string): Promise<string> {

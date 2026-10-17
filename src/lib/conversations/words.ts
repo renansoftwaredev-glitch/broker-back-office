@@ -106,12 +106,13 @@ export function whenWords(iso: string, now: Date, timeZone: string): string {
   return fmt(at, timeZone, { month: "short", day: "numeric", ...(sameYear(at, now, timeZone) ? {} : { year: "numeric" }) });
 }
 
-/** A day of the thread: "Today", "Yesterday", "Wed, Oct 14", "Tue, Dec 30, 2025". */
+/** A day of the thread: "Today", "Yesterday", "Wed, Oct 14", "Tue, Dec 30, 2025"; a scheduled message's day ahead: "Tomorrow", "Wed, Oct 21". */
 export function dayWords(iso: string, now: Date, timeZone: string): string {
   const at = new Date(iso);
   const days = localDay(now, timeZone) - localDay(at, timeZone);
-  if (days <= 0) return "Today";
+  if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
+  if (days === -1) return "Tomorrow";
   return fmt(at, timeZone, { weekday: "short", month: "short", day: "numeric", ...(sameYear(at, now, timeZone) ? {} : { year: "numeric" }) });
 }
 

@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { AppLink } from "@/components/app-link";
 import { DetailsPane, InboxDetails } from "@/components/conversations/details";
 import { InboxList } from "@/components/conversations/inbox-list";
+import type { ComposerProps } from "@/components/conversations/composer";
 import { ConversationThread } from "@/components/conversations/thread";
 import { NotInPlan } from "@/components/not-in-plan";
 import { OwnerForm } from "@/components/owner-form";
@@ -12,7 +13,8 @@ import { Chip } from "@/components/ui/chip";
 import { isStatusOnly } from "@/lib/automation/content";
 import { sendingReady } from "@/lib/automation/needs";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
-import { readCounts, readInbox, readThread, type Thread } from "@/lib/conversations/inbox";
+import { COMPOSE_WORDS } from "@/lib/conversations/compose";
+import { readComposer, readCounts, readInbox, readThread, type Thread } from "@/lib/conversations/inbox";
 import { EMPTY_WORDS, inboxHref, INTRO, readFilters } from "@/lib/conversations/words";
 import { canManageBilling, getClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -44,7 +46,11 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
     selected ? readThread(supabase, client.id, selected) : null,
     getClientTeam(client.id),
     getMemberRoles(),
-    supabase.from("clients").select("messaging_settings(email_provider, sms_provider), connections(provider, status, scopes)").eq("id", client.id).single(),
+    supabase
+      .from("clients")
+      .select("messaging_settings(email_provider, sms_provider), connections(provider, status, scopes), agencies!clients_agency_id_fkey(is_demo)")
+      .eq("id", client.id)
+      .single(),
     getUserId(),
   ]);
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
@@ -54,6 +60,15 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const admin = canManageBilling(roles, client.agency_id);
   const teamOptions = team.map((m) => ({ userId: m.userId, email: m.email }));
   const listHref = inboxHref(base, filters, {});
+  // the composer's own reads (Task R4a-2), for the open conversation only; a demo agency's sends are never sent, so it texts as if connected
+  const composer = thread
+    ? composerProps(thread, await readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null), {
+        userId,
+        timeZone: client.timezone,
+        texting: texting || one(setup?.agencies)?.is_demo === true,
+        statusOnly: isStatusOnly(client.pack_key),
+      })
+    : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -97,7 +112,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
                 thread={thread}
                 team={teamOptions}
                 listHref={listHref}
-                statusOnly={isStatusOnly(client.pack_key)}
+                composer={composer!}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -123,6 +138,42 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
       </InboxDetails>
     </div>
   );
+}
+
+// What the composer starts from (Task R4a-2): the last channel (a call counts as a text), why a channel is off, the number this contact last
+// texted with, "Re: <last subject>" on a reply.
+function composerProps(
+  thread: Thread,
+  data: Awaited<ReturnType<typeof readComposer>>,
+  { userId, timeZone, texting, statusOnly }: { userId: string; timeZone: string; texting: boolean; statusOnly: boolean },
+): ComposerProps {
+  const { contact, conversation, messages } = thread;
+  const sms = !contact.phone
+    ? COMPOSE_WORDS.noPhone
+    : !texting
+      ? COMPOSE_WORDS.textingOff
+      : data.stopped
+        ? COMPOSE_WORDS.textsStopped
+        : data.dnd.includes("sms")
+          ? COMPOSE_WORDS.textsDnd
+          : null;
+  const email = !contact.email ? COMPOSE_WORDS.noEmail : data.dnd.includes("email") ? COMPOSE_WORDS.emailDnd : null;
+  const subject = messages.find((m) => m.channel === "email" && m.subject?.trim())?.subject?.trim() ?? ""; // newest first
+  return {
+    contactId: contact.id,
+    conversationId: conversation.id,
+    userId,
+    timeZone,
+    defaultChannel: conversation.last_channel === "email" ? "email" : "sms",
+    off: { sms, email },
+    numbers: data.numbers,
+    defaultNumber: messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? null,
+    emailFrom: data.emailFrom,
+    replySubject: (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200),
+    snippets: data.snippets,
+    statusOnly,
+    name: contactName(contact),
+  };
 }
 
 // The contact (GHL's right pane): phone, email, tags, the owner (the contact page's OwnerForm, which is how a conversation is assigned), the

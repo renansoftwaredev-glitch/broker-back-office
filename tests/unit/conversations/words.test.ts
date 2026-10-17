@@ -40,6 +40,9 @@ describe("whenWords and dayWords (Chicago)", () => {
     expect(dayWords("2026-10-16T13:00:00Z", now, zone)).toBe("Today");
     expect(dayWords("2026-10-15T13:00:00Z", now, zone)).toBe("Yesterday");
     expect(dayWords("2026-10-14T13:00:00Z", now, zone)).toBe("Wed, Oct 14");
+    // a scheduled message's day ahead (Task R4a-2)
+    expect(dayWords("2026-10-17T14:00:00Z", now, zone)).toBe("Tomorrow");
+    expect(dayWords("2026-10-21T14:00:00Z", now, zone)).toBe("Wed, Oct 21");
     expect(dayWords("2025-12-30T18:00:00Z", now, zone)).toBe("Tue, Dec 30, 2025");
   });
 });

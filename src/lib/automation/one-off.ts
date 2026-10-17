@@ -158,7 +158,8 @@ function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders)
   const provider = (channel === "email" ? settings?.email_provider : settings?.sms_provider) ?? null;
   const sms = channel === "sms" ? (senders.sms ?? smsSenderFor(db, settings)) : null;
   const email = channel === "email" ? (senders.email ?? emailSenderFor(db, settings)) : null;
-  if (!client.demo && (!provider || (channel === "email" ? !email : !sms))) return refused("CONNECTION_MISSING", { emailInstead: channel === "sms" });
+  // the email is offered only to a contact who has an address (Task R4a-2: the composer never asks "by email instead?" of a contact with none)
+  if (!client.demo && (!provider || (channel === "email" ? !email : !sms))) return refused("CONNECTION_MISSING", { emailInstead: channel === "sms" && to.contact.email !== null });
   return { ok: true as const, out, stored, gate, provider, sms, email, statusOnly };
 }
 
@@ -195,7 +196,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   if (begun.existing) return { ok: true, status: begun.existing, messageId: begun.message_id! };
   if (!begun.go) {
     const reason = begun.reason ?? "GATE_ERROR";
-    const offer = channel === "sms" && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
+    const offer = channel === "sms" && to.contact.email !== null && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
     return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer });
   }
   const messageId = begun.message_id!;

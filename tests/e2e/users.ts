@@ -1796,3 +1796,36 @@ export async function textFromNewContact(clientId: number, firstName: string): P
   const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: firstName, phone: "+13125550169" }).select("id").single(), "add the new contact");
   must(await admin.from("messages").insert({ client_id: clientId, contact_id: contact.id, channel: "sms", direction: "in", status: "received", provider: "twilio", body: "Are you open today?" }).select("id"), "text from the new contact");
 }
+
+// Task R4a-2: the composer's client texts through a Twilio connection marked connected (texting on; nothing is sent: the gate refuses Dex's
+// text, he never agreed to texts, and Send later is cancelled before it goes) with one number. Dex texted in (the switch starts on Text);
+// Cara (a phone and an email) was emailed last (it starts on Email). Both live in a zone where it is afternoon now, so a text scheduled a
+// few minutes ahead is never in their quiet hours. Removed with the client.
+export async function seedComposer(clientId: number): Promise<{ dex: number; cara: number; number: string }> {
+  const admin = adminClient();
+  const zones = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+  const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const timezone = zones.find((z) => hourIn(z) >= 11 && hourIn(z) <= 17);
+  if (!timezone) throw new Error("no zone is in the afternoon now");
+  const number = `+1312555${String(clientId % 10000).padStart(4, "0")}`;
+  must(await admin.from("messaging_settings").upsert({ client_id: clientId, sms_provider: "twilio" }, { onConflict: "client_id" }).select("client_id"), "text through Twilio");
+  must(await admin.from("connections").upsert({ client_id: clientId, provider: "twilio", status: "connected", account_ref: "AC" + "0".repeat(32) }, { onConflict: "client_id,provider" }).select("id"), "connect Twilio");
+  must(await admin.from("phone_numbers").insert({ client_id: clientId, provider: "twilio", e164: number, provider_ref: `PN${String(clientId).padStart(32, "0")}` }).select("id"), "add the number");
+  const person = async (first: string, last: string, fields: { phone?: string; email?: string }) =>
+    must(await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: last, timezone, ...fields }).select("id").single(), `add ${first}`).id;
+  const dex = await person("Dex", "Texter", { phone: "+13125550171" });
+  const cara = await person("Cara", "Both", { phone: "+13125550172", email: "cara.e2e@example.test" });
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  must(
+    await admin.from("messages").insert({ client_id: clientId, contact_id: dex, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SMe2ecomposer${clientId}`, body: "Is Friday open?", created_at: ago(5), client_number: number }).select("id"),
+    "text from Dex",
+  );
+  must(
+    await admin
+      .from("messages")
+      .insert({ client_id: clientId, contact_id: cara, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: "Your estimate", body: "Here it is.", sent_at: ago(20), created_at: ago(20) })
+      .select("id"),
+    "email Cara",
+  );
+  return { dex, cara, number };
+}

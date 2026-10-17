@@ -79,16 +79,16 @@ const THREAD_LIMIT = 200;
  *  shows. null when the member cannot read it or it does not exist (the same answer). */
 export async function readThread(supabase: Supabase, clientId: number, conversationId: number) {
   const conversation = rows(
-    await supabase.from("conversations").select("id, contact_id, unread, archived_at, inbound_seq").eq("client_id", clientId).eq("id", conversationId).limit(1),
+    await supabase.from("conversations").select("id, contact_id, unread, archived_at, inbound_seq, last_channel").eq("client_id", clientId).eq("id", conversationId).limit(1),
     "load the conversation",
   )[0];
   if (!conversation) return null;
   const mine = { client_id: clientId, contact_id: conversation.contact_id };
-  const [contact, messages, calls, star, deals, tasks] = await Promise.all([
+  const [contact, messages, calls, star, deals, tasks, scheduled] = await Promise.all([
     supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).single(),
     supabase
       .from("messages")
-      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by")
+      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number")
       .match(mine)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
@@ -102,6 +102,18 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     supabase.from("conversation_stars").select("conversation_id").eq("conversation_id", conversationId),
     supabase.from("opportunities").select("id, name, pipelines(name), pipeline_stages(name)").match({ ...mine, status: "open" }).order("id"),
     supabase.from("tasks").select("id, title, due_at").match(mine).is("done_at", null).order("due_at", { nullsFirst: false }).limit(5),
+    // Send later (Task R4a-2): the ones still to go, and those that did not (failed, or cancelled by a STOP or Do not disturb); a sent one
+    // shows as its message, and one a person cancelled is gone
+    supabase
+      .from("scheduled_messages")
+      .select("id, channel, subject, body, cc, bcc, send_at, status, error_code, created_by, from_number")
+      .eq("client_id", clientId)
+      .eq("conversation_id", conversationId)
+      .is("sent_message_id", null)
+      .neq("status", "sent")
+      .or("status.neq.cancelled,error_code.not.is.null")
+      .order("send_at")
+      .limit(THREAD_LIMIT),
   ]);
   if (contact.error) throw new Error(`could not load the contact (${contact.error.code})`);
   const messageRows = rows(messages, "load the messages");
@@ -115,6 +127,29 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     starred: rows(star, "load the star").length > 0,
     deals: rows(deals, "load the deals"),
     tasks: rows(tasks, "load the tasks"),
+    scheduled: rows(scheduled, "load the scheduled messages"),
+  };
+}
+
+export type Snippet = { id: number; name: string; folder: string | null; body: string; channel: "sms" | "email" | "any" };
+
+/** What the composer offers for this contact (Task R4a-2): the client's texting numbers, its saved replies, the address email goes from, and
+ *  what stops each channel (Do not disturb per channel, a STOP for their number). */
+export async function readComposer(supabase: Supabase, clientId: number, contactId: number, emailProvider: string | null) {
+  const connection = emailProvider === "gmail" ? "google" : emailProvider;
+  const [numbers, snippets, from, dnd, stopped] = await Promise.all([
+    supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
+    supabase.from("snippets").select("id, name, folder, body, channel").eq("client_id", clientId).order("folder", { nullsFirst: true }).order("name"),
+    connection ? supabase.from("connections").select("account_ref").eq("client_id", clientId).eq("provider", connection).eq("status", "connected").limit(1) : null,
+    supabase.from("contact_dnd").select("channel").eq("client_id", clientId).eq("contact_id", contactId),
+    supabase.rpc("contact_texts_stopped", { p_contact_id: contactId }),
+  ]);
+  return {
+    numbers: rows(numbers, "load the business's numbers").map((n) => n.e164),
+    snippets: rows(snippets, "load the saved replies") as Snippet[],
+    emailFrom: (from ? rows(from, "load the email address")[0]?.account_ref : null) ?? null,
+    dnd: rows(dnd, "load Do not disturb").map((d) => d.channel),
+    stopped: rows(stopped, "load the STOP in force").length > 0,
   };
 }
 export type Thread = NonNullable<Awaited<ReturnType<typeof readThread>>>;

@@ -1,26 +1,32 @@
-import { Mail, MessageSquare, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
+import { CalendarClock, Mail, MessageSquare, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
+import { Composer, type ComposerProps } from "@/components/conversations/composer";
+import { ScheduledActions } from "@/components/conversations/scheduled";
 import { ThreadActions } from "@/components/conversations/thread-actions";
 import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
 import { type TeamOption } from "@/components/owner-form";
-import { SendMessageForm } from "@/components/request-payment";
 import { Chip } from "@/components/ui/chip";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
-import { deliveryWords } from "@/lib/conversations/status";
+import { deliveryWords, scheduledWords } from "@/lib/conversations/status";
 import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/words";
 
 // One conversation (Task R4a-1, GHL's middle pane): the header (name, phone, owner, then Star, Mark unread, Archive, Open contact and, below
 // 1280 px, Details), every text, email and call with the contact oldest first under a heading per day, and the contact page's "Send a
-// message" form under it (R4a-2 replaces it with the full composer). The entries' box starts scrolled to the newest (a column-reverse box
+// message" composer under it (Task R4a-2: Text or Email, saved replies, Send later). The entries' box starts scrolled to the newest (a column-reverse box
 // around them, no script). Each entry says its channel and direction in words, its time, who sent it (a workflow: "Automated"; a team
 // member: "Sent by <email>"), and how its delivery went; a call says whether it was answered, for how long, with players for its recording
 // and voicemail through the existing audio route (/clients/<id>/calls/<call>/voicemail, which checks the member again).
-type Entry = { at: string } & ({ kind: "message"; m: Thread["messages"][number] } | { kind: "call"; c: Thread["calls"][number] });
+// Task R4a-2: a scheduled message sits at its time (the newest end, while it is still to go), with Edit and Cancel; one that did not go says why
+type Entry = { at: string } & (
+  | { kind: "message"; m: Thread["messages"][number] }
+  | { kind: "call"; c: Thread["calls"][number] }
+  | { kind: "scheduled"; s: Thread["scheduled"][number] }
+);
 
-export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, statusOnly }: {
+export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer }: {
   clientId: number;
   userId: string;
   timeZone: string;
@@ -28,7 +34,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
   thread: Thread;
   team: TeamOption[];
   listHref: string;
-  statusOnly: boolean;
+  composer: ComposerProps;
 }) {
   const { conversation, contact } = thread;
   const name = contactName(contact);
@@ -38,7 +44,8 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
   const entries: Entry[] = [
     ...thread.messages.map((m): Entry => ({ kind: "message", at: m.created_at, m })),
     ...thread.calls.map((c): Entry => ({ kind: "call", at: c.created_at, c })),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+    ...thread.scheduled.map((s): Entry => ({ kind: "scheduled", at: s.send_at, s })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const contactHref = `/clients/${clientId}/contacts/${contact.id}`;
 
   return (
@@ -79,7 +86,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
               const day = dayKey(entry.at, timeZone);
               const newDay = i === 0 || dayKey(entries[i - 1]!.at, timeZone) !== day;
               return (
-                <Fragment key={`${entry.kind}-${entry.kind === "message" ? entry.m.id : entry.c.id}`}>
+                <Fragment key={`${entry.kind}-${entry.kind === "message" ? entry.m.id : entry.kind === "call" ? entry.c.id : entry.s.id}`}>
                   {newDay && (
                     <li aria-hidden="true" className="flex items-center gap-3 text-xs font-semibold text-muted-foreground before:flex-1 before:border-t after:flex-1 after:border-t">
                       {dayWords(entry.at, now, timeZone)}
@@ -87,8 +94,10 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
                   )}
                   {entry.kind === "message" ? (
                     <MessageEntry m={entry.m} first={first} timeZone={timeZone} day={dayWords(entry.at, now, timeZone)} sender={entry.m.sent_by ? (emails.get(entry.m.sent_by) ?? "someone no longer on this client") : null} />
-                  ) : (
+                  ) : entry.kind === "call" ? (
                     <CallEntry c={entry.c} clientId={clientId} timeZone={timeZone} day={dayWords(entry.at, now, timeZone)} />
+                  ) : (
+                    <ScheduledEntry s={entry.s} first={first} timeZone={timeZone} now={now} sender={emails.get(entry.s.created_by) ?? "someone no longer on this client"} />
                   )}
                 </Fragment>
               );
@@ -97,9 +106,9 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
         </div>
       </div>
 
-      <div className="border-t bg-surface-2 px-4 py-3 md:px-5 [&_fieldset]:flex-row [&_fieldset]:flex-wrap [&_fieldset]:gap-x-4 [&_textarea]:min-h-16">
+      <div className="border-t bg-surface-2 px-4 py-3 md:px-5">
         <h3 className="sr-only">Reply to {name}</h3>
-        <SendMessageForm contactId={contact.id} hasPhone={contact.phone !== null} statusOnly={statusOnly} />
+        <Composer {...composer} />
       </div>
     </>
   );
@@ -167,6 +176,33 @@ function CallEntry({ c, clientId, timeZone, day }: { c: Thread["calls"][number];
           </a>
         </div>
       ))}
+    </li>
+  );
+}
+
+function ScheduledEntry({ s, first, timeZone, now, sender }: { s: Thread["scheduled"][number]; first: string; timeZone: string; now: Date; sender: string }) {
+  const email = s.channel === "email";
+  const Icon = email ? Mail : MessageSquare;
+  const words = scheduledWords(s, now, timeZone);
+  const bad = s.status === "failed" || s.status === "cancelled";
+  return (
+    <li className="flex max-w-[min(34rem,88%)] flex-col items-end gap-1 self-end">
+      <p className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+        <Icon aria-hidden="true" className="size-3.5" />
+        <span>
+          {email ? "Email" : "Text"} to {first}
+        </span>
+        <span>Scheduled by {sender}</span>
+      </p>
+      <div className="rounded-2xl rounded-br-sm border border-dashed border-primary/60 bg-card px-3.5 py-2.5 text-sm leading-[1.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {email && s.subject && <p className="mb-1 font-semibold">{s.subject}</p>}
+        {s.body}
+      </div>
+      <p className={cn("flex items-center gap-1 text-xs", bad ? "text-destructive" : "text-muted-foreground")}>
+        {s.status === "scheduled" && <CalendarClock aria-hidden="true" className="size-3.5" />}
+        {words}
+      </p>
+      {s.status === "scheduled" && <ScheduledActions row={s} timeZone={timeZone} who={first} />}
     </li>
   );
 }
