@@ -1,4 +1,5 @@
 import { REASON_TEXT } from "@/lib/automation/describe";
+import { laterWords } from "./compose";
 
 // A message's delivery in words, under it in the thread (Task R4a-1): Sent, Delivered, "Failed: <why>", "Filtered by the carrier",
 // "Blocked: <why>". The reasons are the run log's (REASON_TEXT), so a failure reads the same everywhere. An inbound message says nothing.
@@ -20,4 +21,14 @@ export function deliveryWords(m: { direction: string; status: string; error_code
   }
   if (m.status === "blocked") return `Blocked: ${(m.error_code && REASON_TEXT[m.error_code]) || "the sending rules held it"}`;
   return WORDS[m.status] ?? null;
+}
+
+/** A scheduled message in the thread (Task R4a-2): "Scheduled for Tomorrow 9:00 AM, Chicago time" (and why the time moved), "Sending",
+ *  "Failed: <why>", "Cancelled: <why>". A sent one shows as its message instead. */
+export function scheduledWords(row: { send_at: string; status: string; error_code: string | null }, now: Date, timeZone: string): string {
+  const why = (row.error_code && REASON_TEXT[row.error_code]) || null;
+  if (row.status === "sending") return "Sending";
+  if (row.status === "failed") return `Failed: ${why ?? REASON_TEXT.SEND_FAILED}`;
+  if (row.status === "cancelled") return why ? `Cancelled: ${why}` : "Cancelled";
+  return `Scheduled for ${laterWords(row.send_at, now, timeZone)}${why ? ` (moved: ${why})` : ""}`;
 }

@@ -9,6 +9,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { placeholderKeys } from "@/lib/automation/placeholders";
 import { textValue } from "@/lib/automation/registry";
+import { GSM_BASIC, GSM_EXTENDED, SHORTENERS } from "@/lib/conversations/compose";
 import { loadAllPacks } from "@/lib/packs/load";
 import type { PackDefinition } from "@/lib/packs/schema";
 
@@ -176,9 +177,7 @@ const allText = (node: Action) => [smsBody(node), emailParts(node)?.subject ?? "
 
 // ---------------------------------------------------------------- text rules
 
-// GSM-7 (3GPP 23.038): the basic set, and the extension set whose characters count twice (S88)
-const GSM_BASIC = new Set([..."@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"]);
-const GSM_EXTENDED = new Set([..."^{}\\[~]|€\f"]);
+// GSM-7 (3GPP 23.038): the basic set, and the extension set whose characters count twice (S88): the composer's own (Task R4a-2)
 // 6.5: each value at its longest [A]
 const BUDGET: Record<string, number> = {
   "contact.first_name": 15, "contact.last_name": 20, "business.name": 35, "business.phone": 14, "appointment.when": 30, "event.caller": 15,
@@ -206,7 +205,6 @@ const INCENTIVE = words(["discount", "free", "gift card", "coupon", "$ off", "% 
 const THREAT = words(["lawsuit", "sue", "legal action", "attorney", "collections", "collections agency", "credit bureau", "credit report"]);
 const DEDUCTIBLE = words(["waive", "waived", "absorb", "rebate", "cover your deductible", "covered by insurance", "free roof", "no out-of-pocket", "covered"]);
 const LAW_FACTS = words(["what happened", "details", "detail", "describe", "facts", "injury", "injuries", "accident"]);
-const SHORTENERS = /\b(bit\.ly|tinyurl\.com|goo\.gl|t\.co|ow\.ly|is\.gd|buff\.ly|rebrand\.ly|cutt\.ly|shorturl\.at|tiny\.cc)\b/i;
 const LINK_KEYS = ["review.link", "invoice.link", "estimate.link", "invoice.pay_link", "business.booking_link", "business.review_link"];
 
 // Q19: the stages that mean the work is done or paid, by pipeline (review I1, M1: a stage named by key is not enough, "won" is not done)

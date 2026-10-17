@@ -86,7 +86,7 @@ export function callPreview(call: CallFacts): string {
 
 // ---- time, in the client's zone
 
-function localDay(at: Date, timeZone: string): number {
+export function localDay(at: Date, timeZone: string): number {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(at).map((x) => [x.type, x.value]));
   return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day)) / 86_400_000;
 }
