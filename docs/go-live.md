@@ -340,7 +340,7 @@ The commands are typed in Windows PowerShell. There, `curl` is typed `curl.exe`,
 
 ## 10. Delete a client: the `client-purge` job (EN100)
 
-An owner deletes a client from **All clients** (**Delete client**, then the client's name typed to confirm). The client leaves every list at once and waits under **All clients**, **Deleted**, for 30 days, where an owner can **Restore** it (the workflow runs the delete paused stay paused until the owner resumes them from each workflow's runs; what was queued for it stays set aside, a bulk add's waiting batches included, and deals that went stale meanwhile start no "deal has not moved" workflow, so no customer gets a late message); then the nightly job `client-purge` (03:41 UTC) removes it for good, with everything in it, through the same cascade and Vault-delete triggers as section 4. A client whose delete is refused (signed authorizations kept 5 years, a vault item under legal hold) stays in Deleted and says why, and is tried again each night.
+An owner deletes a client from **All clients** (**Delete client**, then the client's name typed to confirm). The client leaves every list at once and waits under **All clients**, **Deleted**, for 30 days, where an owner can **Restore** it (the workflow runs the delete paused stay paused until the owner resumes them from each workflow's runs; what was queued for it stays set aside, a bulk add's waiting batches included, and deals that went stale meanwhile start no "deal has not moved" workflow, so no customer gets a late message); then the nightly job `client-purge` (03:41 UTC) removes it for good, with everything in it, through the same cascade and Vault-delete triggers as section 4. Its vault files are listed for removal then, and the next `vault-dispose` run (04:23 UTC) removes them from Storage; once the last one is gone, the Audit log shows "Removed a deleted client's files" with their count (Task 92-11). A client whose delete is refused (signed authorizations kept 5 years, a vault item under legal hold) stays in Deleted and says why, and is tried again each night.
 
 The job comes with migration `20261012170749_client_trash`, so it is part of the **next database push**; nothing is set by hand. After that push (SQL editor):
 
@@ -431,11 +431,12 @@ Each job is listed once, `active` = `true`:
 | `reviews-purge` | `59 3 * * *` | Google reviews kept at most 30 days |
 | `signing-expire` | `17 * * * *` | Signing links past their end date expire |
 | `signing-stuck` | `47 * * * *` | A signing email stuck in sending for 15 minutes shows as unknown on its request |
+| `signing-written-sweep` | `11 4 * * *` | Earlier versions of written templates that no request uses leave the vault; their files go at the next `vault-dispose` |
 | `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows |
 | `state-deadlines` | `7 * * * *` | Funding clients' state filing deadlines: makes the task and alerts the owners |
 | `subscription-reminders` | `17 * * * *` | Starts the "Subscription charge upcoming" workflows 3 days before a subscription's next charge |
 | `sync-worker` | `* * * * *` | The GoHighLevel sync |
-| `vault-dispose` | `23 4 * * *` | Vault disposal (section 3) |
+| `vault-dispose` | `23 4 * * *` | Vault disposal (section 3), then the files listed for removal: a removed client's and earlier written versions' |
 | `workflow-purge` | `27 3 * * *` | Empties the workflows' Deleted after 90 days |
 
 `tests/unit/docs/go-live-lists.test.ts` checks this table against the migrations (every `cron.schedule`, the newest per name), so a release that adds, renames or reschedules a job fails `npm test` until its row is here. Right after a deploy that adds an hourly job (for example `state-deadlines`), Health (h) may flag that job once as late, until its first run within the hour; it clears by itself. The next day, check that each job's last run succeeded:
