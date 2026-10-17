@@ -48,6 +48,7 @@ const CODES = [
   "invoice.split",
   "estimate.accepted", "estimate.declined", // Task 36
   ...["insert", "update", "delete"].map((op) => `money.recurring_invoices.${op}`),
+  "conversation.exported", // Task R4a-3: Export conversation (CSV), the conversation id and the row count only
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

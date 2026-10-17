@@ -104,6 +104,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.recurring_invoices.insert": "Set an invoice to repeat",
   "money.recurring_invoices.update": "Changed a repeating invoice",
   "money.recurring_invoices.delete": "Removed a repeating invoice",
+  // Export conversation (CSV) in the inbox (Task R4a-3): the conversation id and the row count only
+  "conversation.exported": "Exported a conversation",
   // Documents & Contracts (engine Tasks 84a and 84b): ids only
   "signing.sent": "Sent a document for signature",
   "signing.signed": "Document signed",
