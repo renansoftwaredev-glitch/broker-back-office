@@ -124,6 +124,10 @@ insert into messaging_settings (client_id) select id from clients;
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
 -- calls (Task 83; written by call_record only): one per client, on its number
 insert into calls (client_id, phone_number_id, provider, provider_call_id, direction) select client_id, id, 'twilio', 'CA' || md5(id::text), 'in' from phone_numbers;
+-- saved replies and Send later (Task R4a-2): one of each per client (the message above made a conversation per contact)
+insert into snippets (client_id, name, body) select id, 'Hello', 'Hi there' from clients;
+insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)
+  select client_id, id, contact_id, 'sms', 'Later', now() + interval '1 day', gen_random_uuid() from conversations;
 -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
 -- review and the switch per client
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
