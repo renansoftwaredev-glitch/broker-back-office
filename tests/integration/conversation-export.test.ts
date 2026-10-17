@@ -9,6 +9,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
 import { POST } from "@/app/(app)/clients/[clientId]/conversations/export/route";
+import type { Database } from "@/lib/database.types";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 
 const admin = localAdmin();
@@ -38,7 +39,7 @@ beforeAll(async () => {
   const other = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Other Co" }).select("id").single(), "make another client").id;
   outsider = await fx.member("staff", [other]);
   contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", last_name: "Ames", phone: "+13125550111", email: "ann@example.com" }).select("id").single(), "add Ann").id;
-  const msg = (fields: Record<string, unknown>) => ({ client_id: clientId, contact_id: contactId, provider: "twilio", ...fields });
+  const msg = (fields: Omit<Database["public"]["Tables"]["messages"]["Insert"], "client_id" | "contact_id">) => ({ client_id: clientId, contact_id: contactId, provider: "twilio", ...fields });
   ok(
     await admin
       .from("messages")
