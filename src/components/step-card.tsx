@@ -175,6 +175,7 @@ export type Builder = {
   choose(id: string): void; // opens "What starts this workflow?" for a trigger
   ai: BuilderAi; // the AI steps: the add-on and this month's use against the cap (Task 33)
   clientId: number; // for the links an AI step's panel gives (the Plan tab, the sending rules)
+  canManage: boolean; // owners and admins: only they can open the Plan tab (staff get a 404 there; Task 92-10b, C83)
 };
 export const BuilderContext = createContext<Builder | null>(null);
 export const useBuilder = () => useContext(BuilderContext)!;
@@ -1106,7 +1107,7 @@ export const aiNeedWords = (ai: BuilderAi): string | null =>
 
 // The top of an AI step's panel: what keeps it from running, or this month's AI spending against the cap (a native meter).
 function AiStatus({ id }: { id: string }) {
-  const { ai, clientId } = useBuilder();
+  const { ai, clientId, canManage } = useBuilder();
   const need = aiNeedWords(ai);
   if (need)
     return (
@@ -1117,8 +1118,8 @@ function AiStatus({ id }: { id: string }) {
           {ai?.access === "addon" ? (
             <>
               This step will not run until the client has AI Plus or AI Pro on its{" "}
-              <AppLink href={`/clients/${clientId}/settings/plan`}>plan</AppLink>
-              , or the AI add-on. You can still build it.
+              {canManage ? <AppLink href={`/clients/${clientId}/settings/plan`}>plan</AppLink> : "plan"}
+              , or the AI add-on. {canManage ? "" : "An owner or admin can change the plan. "}You can still build it.
             </>
           ) : (
             "This step will not run for this client."

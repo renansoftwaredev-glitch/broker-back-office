@@ -312,6 +312,15 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("button", { name: "Add a step after Create a task", exact: true })).toBeFocused();
     expect(questions).toEqual(["Delete this step and the 1 step inside it?", "Delete this step and the 1 step inside it?"]);
     await saved(page);
+
+    // Task 92-10b (C83): an AI step's note gives staff no link to the Plan tab, which only owners and admins can open
+    await addStep(page, "last", "Write a reply with AI");
+    const ai = await openCard(page, "Step 3: Write a reply with AI");
+    await expect(ai.getByRole("note")).toContainText("on its plan, or the AI add-on. An owner or admin can change the plan.");
+    await expect(ai.getByRole("note").getByRole("link")).toHaveCount(0);
+    await ai.getByRole("button", { name: "Delete step 3" }).click();
+    await expect(card(page, "Step 3: Write a reply with AI")).toHaveCount(0);
+    await saved(page);
   });
 
   test("an owner turns a workflow on in 2 clicks", async ({ page }) => {

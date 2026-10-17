@@ -199,6 +199,7 @@ function Editor({
     statusOnly: client.statusOnly,
     ai: client.ai,
     clientId,
+    canManage,
     timezone: client.timezone,
     counts,
     splits,
