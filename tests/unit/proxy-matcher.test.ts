@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 import { config } from "@/proxy";
 
@@ -11,11 +12,6 @@ test.each([
   "/clients/1/contacts/import",
   "/clients/xpng", // not a file extension: no dot
   "/clientspng",
-  "/api/workers",
-  "/api/other",
-  "/api/vaults",
-  "/api/vault/other",
-  "/api/vault/disposer",
   "/loginx",
   "/mfas",
   "/auth/confirmed",
@@ -37,16 +33,15 @@ test.each([
   "/payx", // only /pay/ itself skips the proxy (Task 41)
   "/payments",
   "/settings",
-  "/api/engines",
-  "/api/hooksx",
   "/users",
   "/reports",
   "/rx",
-  "/api/errorsx",
   "/manifest.webmanifestx",
   "/clients/manifest.webmanifest.json",
-  "/api/errors/x",
+  "/apix",
+  "/api/shell", // the app shell's reads: a member's session (Task 96)
   "/api/oauth/google/callback", // the OAuth callback needs the member's session: the state is bound to it (Task 20)
+  "/api/oauth/stripe/callback",
 ])("%s goes through the proxy", (path) => {
   expect(gated(path)).toBe(true);
 });
@@ -91,6 +86,50 @@ test.each([
   "/c/tok/start",
   "/c/callback/google",
   "/c/callback/stripe",
+  // an /api address with no route (Task 92-13, C137): the catch-all answers 404 JSON, never a redirect to /login
+  "/api/nope",
+  "/api/hooks/stripe-old-path-that-does-not-exist",
+  "/api/workers",
+  "/api/engines",
+  "/api/hooksx",
+  "/api/errorsx",
+  "/api/errors/x",
+  "/api/vault/other",
+  "/api/shellx",
+  "/api/shell/x",
+  "/api/oauth/other",
+  "/api/oauth/google/callbackx",
 ])("%s skips the proxy", (path) => {
   expect(gated(path)).toBe(false);
+});
+
+// Every /api route and whether the proxy's session check guards it. The matcher lets only the session routes through, so a new route skips
+// the proxy unless it is added there: a new route fails here until it is listed, which makes that a choice (Task 92-13, C137).
+const API_ROUTES: Record<string, boolean> = {
+  "/api/shell": true,
+  "/api/oauth/google/callback": true,
+  "/api/oauth/stripe/callback": true,
+  "/api/[...rest]": false, // no route: 404 JSON
+  "/api/engine": false, // pg_cron, with the worker secret
+  "/api/worker": false,
+  "/api/vault/dispose": false,
+  "/api/errors": false, // browser error reports, also from the public link pages
+  "/api/hooks/authorizenet/[hookKey]": false, // webhooks in: each checks its own signature or secret
+  "/api/hooks/calendly/[hookKey]": false,
+  "/api/hooks/in/[publicId]": false,
+  "/api/hooks/resend/[publicId]": false,
+  "/api/hooks/stripe/connect/[hookKey]": false,
+  "/api/hooks/stripe/platform/[hookKey]": false,
+  "/api/hooks/twilio/inbound": false,
+  "/api/hooks/twilio/status": false,
+  "/api/hooks/twilio/voice/[step]": false,
+};
+
+test("every /api route is listed, and only the session routes go through the proxy", () => {
+  const routes = (readdirSync("src/app/api", { recursive: true }) as string[])
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file === "route.ts" || file.endsWith("/route.ts"))
+    .map((file) => `/api/${file.slice(0, -"/route.ts".length)}`);
+  expect(routes.sort()).toEqual(Object.keys(API_ROUTES).sort());
+  for (const [route, viaProxy] of Object.entries(API_ROUTES)) expect(gated(route.replace(/\[[^\]]+\]/g, "0")), route).toBe(viaProxy);
 });

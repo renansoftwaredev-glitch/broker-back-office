@@ -50,9 +50,11 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the worker, engine and vault disposal endpoints (pg_cron calls them with the worker secret), the browser error
-  // reports (`/api/errors`, Task 89: public link pages report too; the route checks the origin and keeps no personal data), the webhooks in
-  // (`/api/hooks/`: each checks its own signature or secret), the auth pages and link handler, the proposal and document link pages, the
+  // Everything except the /api routes that need no session (Task 92-13, C137: only `/api/shell` and the two OAuth callbacks go through; a
+  // new /api route is listed in tests/unit/proxy-matcher.test.ts, which fails until it is): the worker, engine and vault disposal endpoints
+  // (pg_cron calls them with the worker secret), the browser error reports (`/api/errors`, Task 89: public link pages report too; the route
+  // checks the origin and keeps no personal data), the webhooks in (`/api/hooks/`: each checks its own signature or secret), and an /api
+  // address with no route (its 404 JSON, never a redirect to /login); and the auth pages and link handler, the proposal and document link pages, the
   // unsubscribe and review links (`/u/`, `/r/`: their signed token is the only check), and Next/static assets.
   // `/p/` pages and their view action (it posts to the page's own path) run as anon, with no session: the proxy never reads or refreshes
   // a cookie there, and a prospect is never sent to /login. `/d/` (the client's document link and its routes) and `/s/` (the signer link
@@ -60,6 +62,6 @@ export const config = {
   // Task 41: its signed token is the only check). `/partners/` (the partner portal, Task 94a: partners have no CRM login; its own session cookie, checked in SQL, is the only check). `/c/` (the connect invite link, its start and the providers' callbacks for it, Task 69: the token, then the invite's state, is the only check). The web app manifest too (Task 90): browsers fetch it without cookies, and it holds no data.
   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
   matcher: [
-    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/errors$|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|e(?:/|$)|pay(?:/|$)|partners(?:/|$)|c(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/(?!shell$|oauth/(?:google|stripe)/callback$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|e(?:/|$)|pay(?:/|$)|partners(?:/|$)|c(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };
