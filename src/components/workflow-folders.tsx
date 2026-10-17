@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronRight, EllipsisVertical, Folder, FolderInput, FolderOpen, FolderPlus, Inbox, Layers } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ChangeEvent, type DragEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
+import { type DragEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -240,33 +240,44 @@ export function FolderTreeNav({
 
 // C66: on Windows Chrome an arrow key on a closed select sends a change at once, so a select that loads a page on change loaded one on every
 // press. A pick with the pointer (or a phone's own picker) goes at once; a change made by a key waits for Enter or for focus to leave.
+// A change counts as made by a key only in the same task as the key (fix round 1, M2): on macOS an arrow opens the menu instead, and the
+// pick made in it, later, goes at once.
 const CHOOSING_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
-export function useSelectCommit(commit: (select: HTMLSelectElement) => void) {
-  const keyed = useRef(false); // the last change came from a key
-  const waiting = useRef(false); // a change by key not yet gone to
+type CommitState = { keyed: boolean; waiting: boolean }; // keyed: the change came from a key; waiting: a change by key not yet gone to
+type Picked = { currentTarget: HTMLSelectElement };
+
+/** The select's handlers (exported for their test; the page uses useSelectCommit). */
+export function selectCommitHandlers(state: CommitState, commit: (select: HTMLSelectElement) => void) {
   const go = (select: HTMLSelectElement) => {
-    keyed.current = false;
-    waiting.current = false;
+    state.keyed = false;
+    state.waiting = false;
     commit(select);
   };
   return {
-    onPointerDown: () => {
-      keyed.current = false;
-    },
-    onKeyDown: (event: KeyboardEvent<HTMLSelectElement>) => {
-      if (event.key === "Enter" && waiting.current) {
+    onKeyDown: (event: Picked & Pick<KeyboardEvent<HTMLSelectElement>, "key" | "altKey" | "preventDefault">) => {
+      if (event.key === "Enter" && state.waiting) {
         event.preventDefault();
         go(event.currentTarget);
-      } else if (!event.altKey && (CHOOSING_KEYS.has(event.key) || (event.key.length === 1 && event.key !== " "))) keyed.current = true; // arrows, type-ahead
+      } else if (!event.altKey && (CHOOSING_KEYS.has(event.key) || (event.key.length === 1 && event.key !== " "))) {
+        state.keyed = true; // arrows, type-ahead: the change they make comes in this same task
+        setTimeout(() => {
+          state.keyed = false;
+        });
+      }
     },
-    onChange: (event: ChangeEvent<HTMLSelectElement>) => {
-      if (keyed.current) waiting.current = true;
+    onChange: (event: Picked) => {
+      if (state.keyed) state.waiting = true;
       else go(event.currentTarget);
     },
-    onBlur: (event: { currentTarget: HTMLSelectElement }) => {
-      if (waiting.current) go(event.currentTarget);
+    onBlur: (event: Picked) => {
+      if (state.waiting) go(event.currentTarget);
     },
   };
+}
+
+export function useSelectCommit(commit: (select: HTMLSelectElement) => void) {
+  const [state] = useState<CommitState>(() => ({ keyed: false, waiting: false }));
+  return selectCommitHandlers(state, commit);
 }
 
 // ---------------------------------------------------------------- the phone's "Folder" select
