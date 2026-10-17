@@ -20,6 +20,16 @@ export function SendAgainButton({ clientId, requestId, title, waiting = true }: 
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Focus never falls to the page (WCAG 2.4.3; Task 92-12 fix round 1, M4): the button is disabled while it sends, and in a list the
+  // refresh then takes it away, so a send ends on its words; a refused one goes back to the button. Moved once React has drawn the change.
+  const statusRef = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const focusNext = useRef<"status" | "button" | null>(null);
+  useEffect(() => {
+    const next = focusNext.current;
+    focusNext.current = null;
+    (next === "status" ? statusRef : next === "button" ? buttonRef : null)?.current?.focus();
+  });
 
   async function again() {
     setBusy(true);
@@ -29,9 +39,11 @@ export function SendAgainButton({ clientId, requestId, title, waiting = true }: 
     setBusy(false);
     if (!result.ok) {
       setStatus("");
+      focusNext.current = "button";
       return setError(result.error);
     }
     setStatus(result.data.emailed ? "Sent again. The earlier link no longer works." : "Saved, but the email has not gone yet. It is tried again within the hour.");
+    focusNext.current = "status";
     router.refresh();
   }
 
@@ -39,11 +51,11 @@ export function SendAgainButton({ clientId, requestId, title, waiting = true }: 
   return (
     <span className="flex flex-col items-start gap-1">
       {waiting && (
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
+        <Button ref={buttonRef} type="button" variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
           Send again<span className="sr-only"> {title}</span>
         </Button>
       )}
-      <span role="status" className="meta min-h-5">
+      <span ref={statusRef} role="status" tabIndex={-1} className="meta min-h-5 rounded-sm outline-offset-2">
         {status}
       </span>
       <FormError id={`send-again-${requestId}-error`} message={error} />

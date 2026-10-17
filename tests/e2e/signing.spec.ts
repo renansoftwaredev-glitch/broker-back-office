@@ -165,6 +165,7 @@ test.describe.serial("signing for staff", () => {
     await expect(row.getByRole("button", { name: "Send again E2E Typed agreement" })).toHaveCount(0, { timeout: PAGE_LOAD_MS });
     await expect(row).not.toContainText("Not sent yet");
     await expect(row.getByRole("status")).toHaveText("Sent again. The earlier link no longer works.");
+    await expect(row.getByRole("status")).toBeFocused(); // fix round 1 (M4): focus is on the words, not back at the top of the page
   });
 
   test("the Documents tab, send form and request page pass axe at 375 px", async ({ page }) => {
