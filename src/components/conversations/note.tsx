@@ -6,10 +6,29 @@ import { FormError, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { deleteConversationNote, editConversationNote } from "@/lib/actions/conversations";
+import { NOTE_WORDS } from "@/lib/conversations/notes";
 
 // An internal note's Edit and Delete in the thread (Task R4a-3): its author's only, for 15 minutes after it was written (the page shows them
 // only then; the database refuses after that with words). Edit opens the words in place; someone newly @mentioned gets an alert. Delete asks
-// once more, then leaves "Note deleted" in its place. Each change refreshes the thread (the actions call refresh).
+// once more, then leaves "Note deleted" in its place, and focus goes to that line (fix round 1, N-3: the buttons it was on are gone). Each
+// change refreshes the thread (the actions call refresh).
+let focusDeleted: number | null = null; // the note just deleted here, whose "Note deleted" line takes focus when it arrives
+
+/** "Note deleted" in a deleted note's place; it takes focus when it replaces the note this person just deleted. */
+export function DeletedNote({ id }: { id: number }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (focusDeleted !== id) return;
+    focusDeleted = null;
+    line.current?.focus();
+  }, [id]);
+  return (
+    <p ref={line} tabIndex={-1} className="text-sm text-muted-foreground italic">
+      {NOTE_WORDS.deleted}
+    </p>
+  );
+}
+
 export function NoteActions({ id, body }: { id: number; body: string }) {
   const router = useRouter();
   const formId = useId();
@@ -30,7 +49,9 @@ export function NoteActions({ id, body }: { id: number; body: string }) {
     }
   }
   async function remove() {
+    focusDeleted = id;
     if (await submit(() => deleteConversationNote({ id }))) router.refresh();
+    else focusDeleted = null;
   }
 
   if (editing) {

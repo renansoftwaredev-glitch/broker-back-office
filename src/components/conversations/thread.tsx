@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
 import { Composer, type ComposerProps } from "@/components/conversations/composer";
-import { NoteActions } from "@/components/conversations/note";
+import { DeletedNote, NoteActions } from "@/components/conversations/note";
 import { ScheduledActions } from "@/components/conversations/scheduled";
 import { ThreadActions } from "@/components/conversations/thread-actions";
 import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
@@ -238,7 +238,7 @@ function NoteEntry({ n, timeZone, day, author, changeable }: { n: Thread["notes"
         </span>
       </p>
       {n.deleted_at ? (
-        <p className="text-sm text-muted-foreground italic">{NOTE_WORDS.deleted}</p>
+        <DeletedNote id={n.id} />
       ) : (
         <p className="text-sm leading-[1.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]">{n.body}</p>
       )}

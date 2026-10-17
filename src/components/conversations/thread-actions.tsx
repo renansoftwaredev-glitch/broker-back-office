@@ -12,7 +12,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { archiveConversation, markConversationRead, markConversationUnread, starConversation } from "@/lib/actions/conversations";
 import type { ActionResult } from "@/lib/actions/result";
+import { exportProblem } from "@/lib/conversations/export";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
+import { OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 
 // The thread's header actions (Task R4a-1): Star (each person's own), Mark unread, Archive (or Bring back), Open contact, and Details below
 // 1280 px. Opening a thread marks it read once (GHL: one shared count), up to the inbound events the page showed (`seen`, Ruling EN261);
@@ -38,7 +40,6 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [star, setStar] = useState(starred);
-  const exportForm = useRef<HTMLFormElement>(null);
 
   // once per opened conversation, and again when a live update shows a new inbound text or call (`seen` grew) while the page is in view;
   // never on a refresh that brings nothing new in (Mark unread keeps `seen`): only an unread one is written to
@@ -59,6 +60,36 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
     setBusy(false);
     if (!result.ok) return setProblem(result.error);
     after?.();
+  }
+
+  // Export conversation (CSV), fix round 1 (M-4): fetched with the conversation in the body, then saved by the browser; a refusal is said
+  // in this alert and the page stays as it is (a form post put the route's words on a page of their own)
+  async function exportCsv() {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      const body = new FormData();
+      body.set("c", String(id));
+      const response = await fetch(exportHref, { method: "POST", body });
+      const type = response.headers.get("content-type") ?? "";
+      if (response.ok && type.startsWith("text/csv")) {
+        const file = URL.createObjectURL(await response.blob());
+        const link = Object.assign(document.createElement("a"), {
+          href: file,
+          download: /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "conversation.csv",
+        });
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(file), 60_000);
+      } else {
+        setProblem(exportProblem(response.status, type, type.startsWith("text/plain") ? await response.text() : ""));
+      }
+    } catch {
+      setProblem(OFFLINE_MESSAGE);
+    }
+    setBusy(false);
   }
 
   const icon = cn(buttonVariants({ variant: "ghost", size: "icon" }));
@@ -127,16 +158,12 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
           </DropdownMenuTrigger>
         </Tip>
         <DropdownMenuContent align="end" className="w-60">
-          <DropdownMenuItem onClick={() => exportForm.current?.requestSubmit()}>
+          <DropdownMenuItem onClick={() => void exportCsv()}>
             <FileDown aria-hidden="true" />
             Export conversation (CSV)
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {/* the download: the page stays, the browser saves the file */}
-      <form ref={exportForm} method="post" action={exportHref} hidden>
-        <input type="hidden" name="c" value={id} />
-      </form>
       <DetailsButton />
       {problem && (
         <p role="alert" className="basis-full text-right text-sm text-destructive">

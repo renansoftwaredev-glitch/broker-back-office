@@ -53,3 +53,19 @@ export function exportRows(entries: ExportEntry[], { timeZone, business, contact
   });
   return [HEADER(timeZone), ...rows, ...(capped ? [[CAPPED]] : [])];
 }
+
+// fix round 1, M-4: the thread's menu fetches the file, so a refusal is said in the inbox (its alert) and never replaces the page
+export const EXPORT_WORDS = {
+  notFound: "This conversation was not found. Open the inbox again.",
+  notAllowed: "The export could not start from this page. Reload it and try again.",
+  signIn: "Your session has ended. Sign in again, then export the conversation.",
+  failed: "Could not export the conversation. Please try again.",
+} as const;
+
+/** What a refused export says: the route's own plain words when it sent short ones, else words for its status. */
+export function exportProblem(status: number, contentType: string, text: string): string {
+  if (status === 404) return EXPORT_WORDS.notFound;
+  if (status === 403) return EXPORT_WORDS.notAllowed;
+  if (status < 300) return EXPORT_WORDS.signIn; // a page came back instead of the file: the proxy sent the request to sign in
+  return contentType.startsWith("text/plain") && text.trim() && text.length <= 200 ? text.trim() : EXPORT_WORDS.failed;
+}

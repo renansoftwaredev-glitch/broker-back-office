@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { exportRows, EXPORT_CAP, type ExportEntry } from "@/lib/conversations/export";
+import { EXPORT_WORDS, exportProblem, exportRows, EXPORT_CAP, type ExportEntry } from "@/lib/conversations/export";
 import { mentionAt, mentionsIn, NOTE_WORDS, noteLocked } from "@/lib/conversations/notes";
 import { searchTerms, snippetParts } from "@/lib/conversations/search";
 import { csvText } from "@/lib/payments/invoice-list";
@@ -123,4 +123,15 @@ test("an export at the cap says so on its last line", () => {
   const rows = exportRows(entries.slice(0, 1), { ...base, capped: true });
   expect(rows.at(-1)).toEqual(["This export stopped at the newest 10,000 entries. Older ones are not in it."]);
   expect(claimProblems(rows.at(-1)![0]!)).toEqual([]);
+});
+
+// fix round 1, M-4: a refused export is said in the inbox, never shown as a page of its own
+test("a refused export is said in plain words", () => {
+  expect(exportProblem(404, "text/plain; charset=utf-8", "Not found.")).toBe(EXPORT_WORDS.notFound);
+  expect(exportProblem(403, "text/plain; charset=utf-8", "Not allowed.")).toBe(EXPORT_WORDS.notAllowed);
+  expect(exportProblem(500, "text/plain; charset=utf-8", "Could not export the conversation. Please try again.")).toBe("Could not export the conversation. Please try again.");
+  expect(exportProblem(500, "text/html", "<html>…</html>")).toBe(EXPORT_WORDS.failed); // never a page's markup
+  expect(exportProblem(500, "text/plain", "x".repeat(400))).toBe(EXPORT_WORDS.failed); // nor a long text
+  expect(exportProblem(200, "text/html; charset=utf-8", "<html>sign in</html>")).toBe(EXPORT_WORDS.signIn); // the session ended: the sign-in page came back
+  for (const words of Object.values(EXPORT_WORDS)) expect(claimProblems(words), words).toEqual([]);
 });
