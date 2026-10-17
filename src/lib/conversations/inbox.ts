@@ -41,14 +41,13 @@ export async function readInbox(
       ...(filters.tag ? { p_tag: filters.tag } : {}),
       ...(q ? { p_q: q } : {}),
       ...(before ? { p_before: before.at, p_before_id: before.id } : {}),
-      p_limit: PAGE_SIZE,
+      p_limit: PAGE_SIZE + 1, // one row more than a page: it only says whether another page follows
     }),
     "load the conversations",
   );
   return {
-    // ponytail: a full page says "more"; when exactly 50 match, Load more finds none and says so
-    more: found.length === PAGE_SIZE,
-    rows: found.map((r) => ({
+    more: found.length > PAGE_SIZE,
+    rows: found.slice(0, PAGE_SIZE).map((r) => ({
       id: r.id,
       contactId: r.contact_id,
       // the generated types call every column of the function's table non-null; a contact may have no name, phone or email
