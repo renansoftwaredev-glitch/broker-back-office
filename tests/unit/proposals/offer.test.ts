@@ -228,6 +228,18 @@ test("a plan cannot list a core module, or one module twice", () => {
   expect(issues(withPlan("growth", { includes: ["nope"] }))).toEqual(["plans.growth.includes: Choose a module"]);
   expect(issues(withPlan("growth", { includes: ["calendar", "lender_hub", "white_label"] }))).toEqual([]); // a planned module may be ticked
 });
+// Ruling EN260: an offer saved while the inbox was a plan module (in a plan's or a tier's includes, or priced as an add-on) still reads; the
+// inbox is left out, since it is on for every client
+test("a saved offer that lists the inbox reads without it", () => {
+  const saved = {
+    ...stored,
+    plans: { ...stored.plans, starter: { ...stored.plans.starter, includes: ["calendar", "inbox", "courses"] } },
+    addons: { ...stored.addons, modules: { ...stored.addons.modules, inbox: { monthly_cents: 100, setup_cents: null } } },
+  };
+  const read = offerSchema.parse(saved);
+  expect(read.plans.starter.includes).toEqual(["calendar", "courses"]);
+  expect(Object.keys(read.addons.modules)).not.toContain("inbox");
+});
 test("an add-on price on a core module is refused", () => {
   expect(storedIssues({ ...stored, addons: { ...stored.addons, modules: { crm: { monthly_cents: 100, setup_cents: null } } } })).toEqual(["addons.modules.crm: Core modules are always included"]);
   expect(issues({ ...form, addon_prices: { ...form.addon_prices, automations: { monthly: "10", setup: "" } } })).toEqual(["addon_prices.automations: Core modules are always included"]);
@@ -293,13 +305,13 @@ test("a row saved before this feature still reads", () => {
 });
 test("form values round-trip includes, the AI tier, add-on and service prices with setup fees, and the AI add-on", () => {
   const typed: OfferFormValues = {
-    ...withPlan("starter", { includes: ["inbox", "calendar"], ai_tier: "unlimited" }),
+    ...withPlan("starter", { includes: ["courses", "calendar"], ai_tier: "unlimited" }),
     addon_prices: { ...form.addon_prices, lender_hub: { monthly: "97", setup: "297" }, white_label: { monthly: "", setup: "" } },
     service_prices: { ...form.service_prices, gated_connection: { monthly: "197", setup: "1500" } },
     ai: { growth: { name: "AI Plus", monthly: "50", includes: [], caps: { ai_messages: "1000", ai_voice_minutes: "" } }, unlimited: { ...form.ai.unlimited, name: " AI Max " } },
   };
   const o = offerFormSchema.parse(typed);
-  expect(o.plans.starter).toMatchObject({ includes: ["inbox", "calendar"], ai_tier: "unlimited" });
+  expect(o.plans.starter).toMatchObject({ includes: ["courses", "calendar"], ai_tier: "unlimited" });
   expect(o.plans.growth).toMatchObject({ includes: [], ai_tier: null });
   expect(o.addons.modules).toEqual({ ai_agents: { monthly_cents: null, setup_cents: 49_700 }, white_label: { monthly_cents: null, setup_cents: null }, lender_hub: { monthly_cents: 9_700, setup_cents: 29_700 } });
   expect(o.addons.services.gated_connection).toEqual({ monthly_cents: 19_700, setup_cents: 150_000 });

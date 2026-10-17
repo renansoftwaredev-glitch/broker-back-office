@@ -45,7 +45,7 @@ test.describe.serial("find your way", () => {
     await page.goto(`/clients/${clientId}`);
     const nav = page.getByRole("navigation", { name: "Main" });
     for (const [group, links] of [
-      ["Customers", ["Contacts", "Deals", "Reviews"]],
+      ["Customers", ["Contacts", "Deals", "Conversations", "Reviews"]], // Conversations is core (Ruling EN260)
       ["Automate", ["Workflows", "Approvals"]],
       ["Get paid", ["Payments", "Documents"]],
       ["Settings and agency", ["Settings", "Agency HQ"]],

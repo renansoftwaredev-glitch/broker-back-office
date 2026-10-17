@@ -56,7 +56,7 @@ export function clientMenu(clientId: number, { funding }: { funding: boolean }):
         { href: `${base}/contacts`, label: "Contacts", icon: Users, below: true },
         // "Deals" on screen; the board and its tables keep "pipelines" and "opportunities" (direction §3.1)
         { href: `${base}/pipelines`, label: "Deals", icon: SquareKanban, below: true, also: [`${base}/opportunities`] },
-        // the inbox (Task R4a-1): its count is the client's unread conversations; on every plan (the inbox module)
+        // the inbox (Task R4a-1): its count is the client's unread conversations; a core module (Ruling EN260), so every client has it
         { href: `${base}/conversations`, label: "Conversations", icon: MessageSquareText, module: "inbox", count: "unread" },
         { href: `${base}/reviews`, label: "Reviews", icon: Star, below: true },
       ],

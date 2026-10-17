@@ -87,20 +87,21 @@ test("loadEntitlements asks nothing for no clients, keeps only known modules, an
 test("moduleOn is true for a core key without asking the database", async () => {
   expect(await moduleOn(7, "crm")).toBe(true);
   expect(await moduleOn(7, "automations")).toBe(true);
+  expect(await moduleOn(7, "inbox")).toBe(true); // Ruling EN260
   expect(fake.calls).toHaveLength(0);
 });
 
 test("moduleOn follows the client's modules, and is false without a row", async () => {
   fake.ok("rpc.client_entitlements", [row(7, ["automations", "calendar", "crm"])]);
   expect(await moduleOn(7, "calendar")).toBe(true);
-  expect(await moduleOn(7, "inbox")).toBe(false);
+  expect(await moduleOn(7, "courses")).toBe(false);
   fake.ok("rpc.client_entitlements", []);
   expect(await moduleOn(7, "calendar")).toBe(false);
 });
 
 test("getEntitlements is the core only when the client has no row", async () => {
   fake.ok("rpc.client_entitlements", []);
-  expect(await getEntitlements(7)).toEqual({ client_id: 7, all: false, modules: ["crm", "automations"], usage: {} });
+  expect(await getEntitlements(7)).toEqual({ client_id: 7, all: false, modules: ["crm", "automations", "inbox"], usage: {} });
 });
 
 test("the Not in your plan page says it in the spec's words, and an owner or admin gets the link", () => {

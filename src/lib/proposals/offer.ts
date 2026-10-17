@@ -133,8 +133,14 @@ const groupSchema = z.strictObject({
   title: required(60, "Name this group"),
   lines: z.array(lineSchema).max(MAX_LINES, `Use ${MAX_LINES} lines or fewer in a group`),
 });
+// Ruling EN260: the inbox became core after offers were saved listing it in a plan or pricing it. A saved offer still reads: the key is left
+// out (it is on for every client anyway), never refused. The other core keys always were core, so they are still refused.
+const BECAME_CORE: readonly ModuleKey[] = ["inbox"];
 // What a plan or an AI tier includes: non-core modules, each once.
-const moduleList = z.array(z.enum(MODULE_KEYS, { error: "Choose a module" })).check((ctx) => {
+const moduleList = z
+  .array(z.enum(MODULE_KEYS, { error: "Choose a module" }))
+  .overwrite((keys) => keys.filter((key) => !BECAME_CORE.includes(key)))
+  .check((ctx) => {
   if (ctx.value.some(isCore)) ctx.issues.push({ code: "custom", message: CORE_MESSAGE, input: ctx.value });
   if (new Set(ctx.value).size !== ctx.value.length) ctx.issues.push({ code: "custom", message: "List each module once", input: ctx.value });
 });
@@ -156,6 +162,7 @@ const addonsSchema = z
   .strictObject({
     modules: z
       .partialRecord(z.enum(MODULE_KEYS, { error: "Choose a module" }), priceSchema)
+      .overwrite((prices) => Object.fromEntries(Object.entries(prices).filter(([key]) => !BECAME_CORE.includes(key as ModuleKey))))
       .check((ctx) => {
         for (const key of Object.keys(ctx.value) as ModuleKey[]) if (isCore(key)) ctx.issues.push({ code: "custom", message: CORE_MESSAGE, input: ctx.value, path: [key] });
       })

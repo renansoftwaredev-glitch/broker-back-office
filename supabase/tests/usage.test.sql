@@ -118,7 +118,7 @@ select is((select count(*) from client_entitlements(array[(select a from fx)])),
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select is((select row(all_modules, usage -> 'ai_messages' ->> 'included')::text from client_entitlements(array[(select f from fx)])), '(t,)', 'an own account has everything and no cap');
 select is((select usage -> 'ai_messages' ->> 'used' from client_entitlements(array[(select f from fx)])), '100000', 'an own account''s use is counted');
-select is((select modules from client_entitlements(array[(select n from fx)])), '{automations,calendar,crm}'::text[], 'the modules are the core and the plan''s, sorted');
+select is((select modules from client_entitlements(array[(select n from fx)])), '{automations,calendar,crm,inbox}'::text[], 'the modules are the core (the inbox too, Ruling EN260) and the plan''s, sorted');
 select is((select usage from client_entitlements(array[(select n from fx)])), '{"ai_messages": {"used": 0, "included": 0}, "ai_voice_minutes": {"used": 0, "included": 0}}'::jsonb,
   'a client with no AI tier shows a cap of 0 on every metric');
 select is((select count(*) from client_entitlements(array[(select a from fx), (select a from fx)])), 1::bigint, 'a listed client is returned once');

@@ -5,8 +5,9 @@ import { formatMoney } from "@/lib/money";
 import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
 import type { AgencyOffer, PlanKey } from "@/lib/proposals/offer";
 
-// In every plan, never gated, never offered as a choice (FR62).
-export const CORE_MODULE_KEYS = ["crm", "automations"] as const satisfies readonly ModuleKey[];
+// In every plan, never gated, never offered as a choice (FR62). Ruling EN260: Conversations (the inbox) is core, as in every GHL sub-account.
+// private.client_has_module, client_setup, client_entitlements and client_plan_set hold the same list (20261017031624_inbox_core.sql).
+export const CORE_MODULE_KEYS = ["crm", "automations", "inbox"] as const satisfies readonly ModuleKey[];
 export const isCore = (key: ModuleKey): boolean => (CORE_MODULE_KEYS as readonly ModuleKey[]).includes(key);
 
 // What costs Trifecta money per use, so an AI tier caps it per month (spec §7.1). `label` is for the agency; `clientLabel` is what the
@@ -38,7 +39,7 @@ function deepFreeze<T>(value: T): T {
 // The GoHighLevel defaults (FR67) at pricing.md's approved launch prices (FR72): plans include every non-core `included` module, both
 // AI tiers every `ai` module, each list sorted. The same literal is private.default_setup() (Task 2): change both or neither, with the
 // pinning tests in tests/unit/plans/setup.test.ts and supabase/tests/plans_entitlements.test.sql.
-const INCLUDED: ModuleKey[] = ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "inbox", "integrations", "online_store", "website_forms"];
+const INCLUDED: ModuleKey[] = ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"];
 export const DEFAULT_SETUP: Readonly<OfferSetup> = deepFreeze<OfferSetup>({
   plans: {
     starter: { monthly_cents: 49700, includes: INCLUDED, ai_tier: "growth" },

@@ -97,9 +97,10 @@ test("core modules show Always included with no checkbox", () => {
   for (const plan of ["starter", "growth", "complete"]) {
     expect(html).toContain("CRM and pipelines: Always included");
     expect(html).toContain("Workflows and automations: Always included");
-    for (const core of ["crm", "automations"]) expect(input(html, `plans.${plan}.includes.${core}`), `${plan} ${core}`).toBeUndefined();
+    expect(html).toContain("Conversations inbox and texting: Always included"); // Ruling EN260
+    for (const core of ["crm", "automations", "inbox"]) expect(input(html, `plans.${plan}.includes.${core}`), `${plan} ${core}`).toBeUndefined();
   }
-  expect(html.match(/: Always included/g)).toHaveLength(6); // two core modules on each of three plans, and none on an AI tier
+  expect(html.match(/: Always included/g)).toHaveLength(9); // three core modules on each of three plans, and none on an AI tier
 });
 
 test("a planned module's checkbox says Coming soon", () => {
@@ -118,7 +119,7 @@ test("the plan's includes are ticked from the saved values, with the AI tier sel
   values.plans.growth.includes = ["billing", "lender_hub"];
   values.plans.growth.ai_tier = "unlimited";
   const html = render(values);
-  const ticked = (plan: string) => ["inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations", "courses", "communities", "affiliates", "online_store", "gift_cards", "lender_hub", "white_label"]
+  const ticked = (plan: string) => ["ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations", "courses", "communities", "affiliates", "online_store", "gift_cards", "lender_hub", "white_label"]
     .filter((key) => input(html, `plans.${plan}.includes.${key}`)?.includes('checked=""'));
   expect(ticked("growth")).toEqual(["billing", "lender_hub"]);
   expect(html).toContain("What this plan includes");

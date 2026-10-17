@@ -88,19 +88,19 @@ describe("showDemoBadge", () => {
 });
 
 describe("clientNav", () => {
-  const items = [{ label: "Contacts" }, { label: "Calendar", module: "calendar" as const }, { label: "Inbox", module: "inbox" as const }];
+  const items = [{ label: "Contacts" }, { label: "Calendar", module: "calendar" as const }, { label: "Courses", module: "courses" as const }, { label: "Conversations", module: "inbox" as const }];
   const labels = (client: SidebarClient | undefined) => clientNav(items, client).map((item) => item.label);
   const planned = (entitlements: SidebarClient["entitlements"]): SidebarClient => ({ ...clients[0]!, entitlements });
 
   test("a client item with a module is hidden when the client's plan lacks it", () => {
-    expect(labels(planned({ ...noEntitlements(4), modules: ["crm", "automations", "calendar"] }))).toEqual(["Contacts", "Calendar"]);
-    expect(labels(planned(noEntitlements(4)))).toEqual(["Contacts"]);
+    expect(labels(planned({ ...noEntitlements(4), modules: ["crm", "automations", "calendar"] }))).toEqual(["Contacts", "Calendar", "Conversations"]);
+    expect(labels(planned(noEntitlements(4)))).toEqual(["Contacts", "Conversations"]); // a core item (Ruling EN260) shows with no plan
   });
   test("an own account sees every item", () => {
-    expect(labels(planned({ ...noEntitlements(4), all: true }))).toEqual(["Contacts", "Calendar", "Inbox"]);
+    expect(labels(planned({ ...noEntitlements(4), all: true }))).toEqual(["Contacts", "Calendar", "Courses", "Conversations"]);
   });
-  test("a client with no entitlements read, or not in the list yet, keeps only the items with no module", () => {
-    expect(labels(clients[0])).toEqual(["Contacts"]);
-    expect(labels(undefined)).toEqual(["Contacts"]);
+  test("a client with no entitlements read, or not in the list yet, keeps only the items with no module or a core one", () => {
+    expect(labels(clients[0])).toEqual(["Contacts", "Conversations"]);
+    expect(labels(undefined)).toEqual(["Contacts", "Conversations"]);
   });
 });

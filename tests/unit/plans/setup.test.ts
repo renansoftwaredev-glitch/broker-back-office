@@ -28,7 +28,7 @@ import { DEFAULT_OFFER, offerSchema, type AgencyOffer } from "@/lib/proposals/of
 import { live, offer as fixtureOffer } from "../../fixtures/proposal";
 
 // The same literal is pinned in supabase/tests/plans_entitlements.test.sql (Task 2): change both or neither.
-const INCLUDED = ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "inbox", "integrations", "online_store", "website_forms"];
+const INCLUDED = ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"];
 const PINNED = {   // FR72: docs/offers/pricing.md
   plans: {
     starter: { monthly_cents: 49700, includes: INCLUDED, ai_tier: "growth" },
@@ -49,8 +49,8 @@ const oldRow = (): AgencyOffer => {
   return offerSchema.parse(JSON.parse(JSON.stringify({ ...fixtureOffer, plans, addons: {} }))); // JSON drops the undefined parts
 };
 
-test("the core is crm and automations", () => expect(CORE_MODULE_KEYS).toEqual(["crm", "automations"]));
-test("isCore", () => expect(MODULE_KEYS.filter(isCore)).toEqual(["crm", "automations"]));
+test("the core is crm, automations and the inbox (Ruling EN260)", () => expect(CORE_MODULE_KEYS).toEqual(["crm", "automations", "inbox"]));
+test("isCore", () => expect(MODULE_KEYS.filter(isCore)).toEqual(["crm", "automations", "inbox"]));
 test("the default setup is pinned", () => expect(DEFAULT_SETUP).toEqual(PINNED));
 test("every plan includes each module GoHighLevel includes, and nothing else", () =>
   expect(DEFAULT_SETUP.plans.growth.includes).toEqual(MODULE_KEYS.filter((k) => MODULES[k].ghl === "included" && !isCore(k)).sort()));
@@ -262,14 +262,15 @@ test("no client-team label or notice names AI or a tool", () => {
 test("hasModule: core always, own account everything, otherwise only what is listed", () => {
   expect(hasModule(undefined, "crm")).toBe(true);
   expect(hasModule(undefined, "automations")).toBe(true);
+  expect(hasModule(undefined, "inbox")).toBe(true); // Ruling EN260: Conversations for every client, plan or no plan
   expect(hasModule(undefined, "calendar")).toBe(false);
   const ent: Entitlements = { client_id: 7, all: false, modules: ["crm", "automations", "calendar"], usage: {} };
   expect(hasModule(ent, "calendar")).toBe(true);
   expect(hasModule(ent, "lender_hub")).toBe(false);
   expect(hasModule({ ...ent, all: true, modules: [] }, "lender_hub")).toBe(true);
   const none = noEntitlements(9);
-  expect(none).toEqual({ client_id: 9, all: false, modules: ["crm", "automations"], usage: {} });
-  expect(MODULE_KEYS.filter((k) => hasModule(none, k))).toEqual(["crm", "automations"]);
+  expect(none).toEqual({ client_id: 9, all: false, modules: ["crm", "automations", "inbox"], usage: {} });
+  expect(MODULE_KEYS.filter((k) => hasModule(none, k))).toEqual(["crm", "automations", "inbox"]);
 });
 test("visibleNav drops items whose module is off and keeps items with no module", () => {
   const items: { href: string; module?: ModuleKey }[] = [{ href: "/a" }, { href: "/b", module: "lender_hub" }, { href: "/c", module: "crm" }, { href: "/d", module: "calendar" }];
