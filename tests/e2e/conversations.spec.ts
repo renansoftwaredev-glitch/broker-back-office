@@ -1,7 +1,8 @@
+import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import {
   createMemberInDemoAgency,
   createPackClient,
@@ -14,7 +15,9 @@ import {
   seedComposer,
   seedConversations,
   seedDemoConversation,
+  seedInboundText,
   seedSigningSender,
+  seedTeamInbox,
   signedUp,
   textFromNewContact,
 } from "./users";
@@ -225,10 +228,10 @@ test.describe.serial("conversations", () => {
     await expect.poll(() => shownNames(page)).toHaveLength(3);
 
     // the search (never in the address)
-    await page.getByLabel("Search conversations by name, phone or email").fill("555-0162");
+    await page.getByLabel("Search conversations by name, phone, email or message").fill("555-0162");
     await expect.poll(() => shownNames(page)).toEqual(["Theo Missed"]);
     expect(page.url()).not.toContain("0162");
-    await page.getByLabel("Search conversations by name, phone or email").fill("");
+    await page.getByLabel("Search conversations by name, phone, email or message").fill("");
     await expect.poll(() => shownNames(page)).toHaveLength(3);
 
     // archive Uma: she leaves All and shows under archived
@@ -613,3 +616,204 @@ async function conversationOf(page: Page, name: string): Promise<string> {
   const href = await row(page, name).getAttribute("href");
   return /c=(\d+)/.exec(href ?? "")![1]!;
 }
+
+// Task R4a-3 (GHL-PARITY E2, E10, E14, E17): notes with @mentions, message search, bulk actions with bulk assign, Export conversation (CSV)
+// and live updates. Its own owner, an assigned staff member to mention and assign, and an HVAC client whose four customers nobody owns: Ann,
+// Ben and Cy texted (unread), Dot was emailed (seedTeamInbox).
+const teamOwnerEmail = "e2e-conversations-team-owner@example.com";
+const teamStaffEmail = "e2e-conversations-team-staff@example.com";
+const TEAM = "E2E Conversations Team";
+
+test.describe.serial("conversations: notes, search, bulk actions, export, live updates", () => {
+  let teamOwner: Credentials;
+  let teamStaff: Credentials;
+  let teamClient = 0;
+  let team: Awaited<ReturnType<typeof seedTeamInbox>>;
+  const teamInbox = () => `/clients/${teamClient}/conversations`;
+
+  test.beforeAll(async () => {
+    await deleteClientsNamed(TEAM);
+    teamOwner = await signedUp(teamOwnerEmail, { role: "owner" });
+    teamClient = await createPackClient(teamOwner, TEAM, "hvac");
+    teamStaff = await signedUp(teamStaffEmail, { role: "staff", clientIds: [teamClient] });
+    team = await seedTeamInbox(teamClient);
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(TEAM);
+    await deleteUserByEmail(teamStaffEmail);
+    await deleteUserByEmail(teamOwnerEmail);
+  });
+
+  test("a note with an @mention shows in the thread as an internal note and in the mentioned person's bell", async ({ page, browser }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, teamOwner);
+    await open(page, `${teamInbox()}?c=${await conversationId(page, teamInbox(), "Ann Rattle")}`);
+    const ann = composerOf(page, "Ann Rattle");
+    await ann.locator("label", { hasText: /^Note$/ }).click(); // the switch's visible part (the radio is visually hidden)
+    await expect(ann.getByRole("radio", { name: "Note" })).toBeChecked();
+    const box = ann.getByRole("combobox", { name: "Note for your team" });
+    await box.fill("Call her back after 3 ");
+    await box.press("End");
+    await box.pressSequentially("@staff");
+    const people = ann.getByRole("listbox", { name: "Team members" });
+    await expect(people.getByRole("option", { name: teamStaffEmail })).toBeVisible();
+    await expect(box).toHaveAttribute("aria-activedescendant", /.+/);
+    await axe(page); // the open picker
+    await box.press("Enter");
+    await expect(box).toHaveValue(`Call her back after 3 @${teamStaffEmail} `);
+    await box.pressSequentially("about the rattle, please");
+    await ann.getByRole("button", { name: "Add note" }).click();
+    await expect(ann.getByRole("status")).toHaveText("Note added.");
+    const thread = page.getByRole("region", { name: /^Messages and calls with Ann Rattle/ });
+    const note = thread.getByRole("listitem").filter({ hasText: "Internal note" });
+    await expect(note).toContainText("by You");
+    await expect(note).toContainText(`Call her back after 3 @${teamStaffEmail} about the rattle, please`);
+    await expect(note.getByRole("button", { name: "Edit the note" })).toBeVisible(); // its author, within 15 minutes
+    // Ruling EN264: a note never moves the list (the row still shows the customer's text) and never goes to the customer
+    await expect(row(page, "Ann Rattle")).toContainText("My furnace makes a rattling noise");
+    await axe(page);
+
+    // the person mentioned sees it in their bell, linked to the conversation
+    const other = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const staffPage = await other.newPage();
+      await loginWithMfa(staffPage, teamStaff);
+      const bell = staffPage.getByRole("button", { name: "Alerts, 1 unread" });
+      await bell.click();
+      const alert = staffPage.getByRole("list", { name: "Latest alerts" }).getByRole("link", { name: new RegExp(`^${teamOwnerEmail} mentioned you in a note about Ann Rattle`) });
+      await expect(alert).toBeVisible();
+      await alert.click();
+      await expect(staffPage).toHaveURL(new RegExp(`/clients/${teamClient}/conversations\\?c=\\d+`), { timeout: PAGE_LOAD_MS }); // a page load
+      const theirs = staffPage.getByRole("region", { name: /^Messages and calls with Ann Rattle/ }).getByRole("listitem").filter({ hasText: "Internal note" });
+      await expect(theirs).toContainText(`by ${teamOwnerEmail}`);
+      await expect(staffPage.getByRole("button", { name: "Edit the note" })).toHaveCount(0); // not theirs to change
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("searching a word that is only in a message, or only in a note, finds the conversation with the words marked", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, teamOwner);
+    await open(page, teamInbox());
+    const search = page.getByLabel("Search conversations by name, phone, email or message");
+    await search.fill("rattl");
+    await expect.poll(() => shownNames(page)).toEqual(["Ann Rattle"]);
+    await expect(row(page, "Ann Rattle").locator("mark")).toHaveText(["rattle"]); // the newest text that matches: the note ("rattle")
+    await expect(page.getByRole("status").filter({ hasText: "1 conversation matches." })).toBeVisible();
+    await search.fill("rattling");
+    await expect(row(page, "Ann Rattle").locator("mark")).toHaveText(["rattling"]); // only her text has the whole word
+    await search.fill("come Tues");
+    await expect.poll(() => shownNames(page)).toEqual(["Ben Tuesday"]); // every word, the last a prefix
+    await search.fill("please");
+    await expect.poll(() => shownNames(page)).toEqual(["Ann Rattle"]); // only in the note
+    await expect(row(page, "Ann Rattle").locator("mark")).toHaveText(["please"]);
+    await axe(page);
+    await search.fill("");
+    await expect.poll(() => shownNames(page)).toHaveLength(4);
+  });
+
+  test("three chosen and marked read at once; then all on the page assigned, and one back to nobody", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, teamOwner);
+    await open(page, teamInbox());
+    const tabs = page.getByRole("tablist", { name: "Whose conversations" });
+    await expect(tabs.getByRole("tab", { name: "All, 2 unread" })).toBeVisible(); // Ben and Cy (Ann was read when the note was written)
+    await expect(badge(page)).toHaveAccessibleName("Conversations (2 unread)");
+    const bar = page.getByRole("toolbar", { name: "Act on the chosen conversations" });
+    for (const name of ["Ann Rattle", "Ben Tuesday", "Cy Thanks"]) await page.getByRole("checkbox", { name: `Select ${name}` }).check();
+    await expect(bar).toContainText("3 selected");
+    await axe(page); // the toolbar open
+    await bar.getByRole("button", { name: "Mark read" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "3 marked read." })).toBeVisible();
+    await expect(page.locator("#inbox-rows [data-slot=unread-dot]")).toHaveCount(0);
+    await expect(tabs.getByRole("tab", { name: "All" })).toHaveAccessibleName("All");
+    await expect(badge(page)).toHaveAccessibleName("Conversations");
+    await expect(bar.getByRole("checkbox", { name: "Select all on this page" })).toBeFocused(); // focus stays in the toolbar
+    await expect(bar.getByRole("button", { name: "Mark read" })).toHaveCount(0); // the choice is cleared
+
+    await bar.getByRole("checkbox", { name: "Select all on this page" }).check();
+    await expect(bar).toContainText("4 selected");
+    await bar.getByRole("button", { name: "Assign to…" }).click();
+    await page.getByRole("menuitem", { name: teamStaffEmail }).click();
+    await expect(page.getByRole("status").filter({ hasText: `4 assigned to ${teamStaffEmail}.` })).toBeVisible();
+    await tabs.getByRole("tab", { name: "Unassigned" }).click();
+    await expect(page.getByText("No conversations here")).toBeVisible();
+    await tabs.getByRole("tab", { name: "All" }).click();
+    await expect.poll(() => shownNames(page)).toHaveLength(4);
+    await row(page, "Dot Mailed").click();
+    const header = page.locator("header").filter({ has: page.getByRole("heading", { level: 2, name: "Dot Mailed" }) });
+    await expect(header).toContainText(`Owner: ${teamStaffEmail}`);
+    await page.getByRole("checkbox", { name: "Select Dot Mailed" }).check();
+    await bar.getByRole("button", { name: "Assign to…" }).click();
+    await page.getByRole("menuitem", { name: "Nobody" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "1 assigned to nobody." })).toBeVisible();
+    await expect(header).toContainText("No owner");
+  });
+
+  test("Export conversation downloads a CSV with the messages and the internal note", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, teamOwner);
+    await open(page, `${teamInbox()}?c=${await conversationId(page, teamInbox(), "Ann Rattle")}`);
+    await page.getByRole("button", { name: "More for this conversation" }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Export conversation (CSV)" }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^conversation-\d{4}-\d{2}-\d{2}\.csv$/);
+    const lines = (await readFile((await file.path())!, "utf8")).trimEnd().split("\r\n");
+    expect(lines[0]).toBe("Date and time (Chicago time),Direction,Channel,From,To,Status,Subject,Text,Who sent it");
+    expect(lines[1]).toContain(",Incoming,Text,(312) 555-0191,");
+    expect(lines[1]).toContain(",My furnace makes a rattling noise,Ann Rattle");
+    expect(lines[2]).toContain(`,Internal note,Note,${teamOwnerEmail},,Internal note,,"Call her back after 3 @${teamStaffEmail} about the rattle, please",${teamOwnerEmail}`);
+    expect(lines).toHaveLength(3);
+    expect(page.url()).not.toContain("export"); // the page stays where it was
+  });
+
+  test("a second browser sees a new text come in, in the list and the open thread, without reloading", async ({ page, browser }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, teamOwner);
+    const id = await conversationId(page, teamInbox(), "Ben Tuesday");
+    const other = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const watcher = await other.newPage();
+      await loginWithMfa(watcher, teamStaff);
+      await open(watcher, `${teamInbox()}?c=${id}`);
+      await watcher.evaluate(() => Object.assign(window, { notReloaded: true }));
+      await expect.poll(() => shownNames(watcher)).toEqual(["Ann Rattle", "Ben Tuesday", "Cy Thanks", "Dot Mailed"]);
+      await expect(watcher.locator("[data-live=on]")).toBeAttached({ timeout: 15_000 }); // the subscription is live
+      await seedInboundText(teamClient, team.cy, "Running ten minutes late");
+      await seedInboundText(teamClient, team.ben, "Is 9 too early?");
+      await expect(row(watcher, "Ben Tuesday")).toContainText("Is 9 too early?", { timeout: 15_000 });
+      await expect.poll(() => shownNames(watcher), { timeout: 15_000 }).toEqual(["Ben Tuesday", "Cy Thanks", "Ann Rattle", "Dot Mailed"]);
+      await expect(watcher.getByRole("region", { name: /^Messages and calls with Ben Tuesday/ })).toContainText("Is 9 too early?");
+      await expect(row(watcher, "Cy Thanks")).toHaveAttribute("data-unread", "true"); // the dot follows too
+      expect(await watcher.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded)).toBe(true);
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("at 390 the toolbar, a search's marked words and the Note tab fit with no sideways scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginWithMfa(page, teamOwner);
+    await open(page, teamInbox());
+    await page.getByRole("checkbox", { name: "Select Ann Rattle" }).check();
+    const bar = page.getByRole("toolbar", { name: "Act on the chosen conversations" });
+    await expect(bar.getByRole("button", { name: "Archive" })).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await bar.getByRole("button", { name: "Archive" }).focus();
+    await page.keyboard.press("ArrowLeft"); // the toolbar's arrow keys
+    await expect(bar.getByRole("button", { name: "Unstar" })).toBeFocused();
+    await axe(page);
+    await page.getByLabel("Search conversations by name, phone, email or message").fill("rattling noise");
+    await expect(row(page, "Ann Rattle").locator("mark")).toHaveText(["rattling", "noise"]);
+    expect(await fits(page)).toBe(true);
+    await axe(page);
+    await row(page, "Ann Rattle").click();
+    const ann = composerOf(page, "Ann Rattle");
+    await ann.locator("label", { hasText: /^Note$/ }).click();
+    await expect(ann.getByRole("button", { name: "Add note" })).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await axe(page);
+  });
+});

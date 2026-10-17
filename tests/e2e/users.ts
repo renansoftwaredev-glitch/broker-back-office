@@ -1863,6 +1863,34 @@ export async function seedDemoConversation(clientId: number): Promise<number> {
   return mara;
 }
 
+// Task R4a-3: four customers for notes, search, bulk actions, export and live updates. Ann, Ben and Cy texted (unread); Dot was emailed (read).
+// Nobody owns them. Removed with the client.
+export async function seedTeamInbox(clientId: number): Promise<{ ann: number; ben: number; cy: number; dot: number }> {
+  const admin = adminClient();
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const person = async (first: string, last: string, fields: { phone?: string; email?: string }) =>
+    must(await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: last, ...fields }).select("id").single(), `add ${first}`).id;
+  const dot = await person("Dot", "Mailed", { email: "dot.e2e@example.test" });
+  const cy = await person("Cy", "Thanks", { phone: "+13125550193" });
+  const ben = await person("Ben", "Tuesday", { phone: "+13125550192" });
+  const ann = await person("Ann", "Rattle", { phone: "+13125550191" });
+  must(
+    await admin
+      .from("messages")
+      .insert({ client_id: clientId, contact_id: dot, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: "Your visit", body: "See you soon.", sent_at: ago(40), created_at: ago(40) })
+      .select("id"),
+    "email Dot",
+  );
+  const text = (contact: number, body: string, minutes: number) => ({
+    client_id: clientId, contact_id: contact, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SMe2eteam${contact}`, body, created_at: ago(minutes),
+  });
+  must(
+    await admin.from("messages").insert([text(cy, "Thanks!", 30), text(ben, "Can you come Tuesday?", 20), text(ann, "My furnace makes a rattling noise", 10)]).select("id"),
+    "the customers' texts",
+  );
+  return { ann, ben, cy, dot };
+}
+
 // Fix round 4 (M5): the composer's client with its email account connected (Resend, marked connected, as seedComposer leaves it) or not
 // (no connection and no email provider), for the test that Email is off with why.
 export async function emailConnected(clientId: number, on: boolean): Promise<void> {
