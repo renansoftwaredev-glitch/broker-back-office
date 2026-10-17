@@ -101,10 +101,11 @@ test("a workflow named by its key is found in the run's own client only", async 
   const ana = await contact(c.id);
   await tick();
   expect((await runsOf(reminders, ana)).map((r) => r.status)).toEqual(["completed"]);
-  // another client's workflow is never started, by id or otherwise: the step fails into its task
+  // another client's workflow is never started, by id or otherwise: the step fails into its task, worded as one that no longer exists (Task
+  // 92-10b, C105: the same words as a gone one, so nothing tells whether it exists elsewhere)
   expect(ok(await admin.from("enrollments").select("id").eq("workflow_id", elsewhere), "read their runs")).toEqual([]);
   const tasks = ok(await admin.from("tasks").select("title").eq("client_id", c.id), "read the tasks");
-  expect(tasks).toEqual([{ title: "Could not add them to the other workflow: turn it on and give it a 'Started from a contact' trigger" }]);
+  expect(tasks).toEqual([{ title: "Could not add them to the other workflow: it no longer exists. Choose another in this step" }]);
 });
 
 test("a workflow that adds itself is stopped by the self-trigger guard", async () => {
