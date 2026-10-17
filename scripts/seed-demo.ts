@@ -43,6 +43,7 @@ import {
   type DemoRunStep,
   type DemoWorkflowPlan,
   demoConversations,
+  demoSendingRules,
   demoKek,
   demoFolders,
   demoWorkflows,
@@ -1083,6 +1084,10 @@ async function main() {
     console.log(`  Workflows: ${await seedWorkflows(db, owner, plan, workflows.get(plan.key)!, counts.ids)}`);
     console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
     console.log(`  Conversations: ${await seedConversations(db, owner, plan, counts.ids, now)}`);
+    // Ruling EN284: texting approved (demoSendingRules), set last, so the pack's workflows were published as before; nothing is connected
+    const rules = demoSendingRules(plan);
+    must(await db.from("messaging_settings").upsert({ client_id: counts.ids.clientId, ...rules }, { onConflict: "client_id" }).select("client_id"), `approve ${plan.name}'s texting`);
+    console.log(`  Texting: approved through ${rules.sms_provider === "ghl" ? "GoHighLevel" : "Twilio"} (no account connected; every text is recorded, never sent)`);
   }
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
 

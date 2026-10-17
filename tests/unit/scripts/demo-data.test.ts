@@ -28,6 +28,7 @@ import {
   demoConversations,
   demoFolders,
   demoKek,
+  demoSendingRules,
   demoWorkflows,
   generateDemo,
   placeholderPdf,
@@ -871,4 +872,16 @@ describe("stage checklists", () => {
     expect(funding.tasks.filter((x) => x.checklist).length).toBeGreaterThan(0);
     for (const x of funding.tasks.filter((x) => x.checklist)) expect([x.createdAt, x.unassigned]).toEqual([undefined, undefined]);
   });
+});
+
+// Ruling EN284 (Task R4a-2 fix round 3): every demo client's texting is approved, as demo.test.ts sets it up, so a demo text meets every gate
+// (consent first) and, let through, is recorded "Demo: not sent"; a status-only client (funding) texts through GoHighLevel (gate 2a).
+test("the demo plan gives every demo client approved texting, the funding client through GoHighLevel", () => {
+  const plans = plan(new Date("2026-10-17T12:00:00Z"));
+  expect(plans.length).toBeGreaterThan(0);
+  for (const p of plans) {
+    const provider = p.packKey === "funding" ? "ghl" : "twilio";
+    expect(demoSendingRules(p), p.key).toEqual({ sms_provider: provider, a2p_status: "approved", a2p_provider: provider });
+  }
+  expect(plans.some((p) => p.packKey === "funding")).toBe(true);
 });

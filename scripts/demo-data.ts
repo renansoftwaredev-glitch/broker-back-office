@@ -10,6 +10,7 @@
 // The workflow runs (demoWorkflows) are sample runs too: what the engine would have written for the switched-on templates, with every
 // message recorded "Demo: not sent", as a demo agency's sends always are.
 import { actionSpec } from "@/lib/automation/catalog";
+import { isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, walkNodes, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
 import { failureTitle } from "@/lib/automation/describe";
 import { type PlaceholderContext, renderText } from "@/lib/automation/placeholders";
@@ -1595,6 +1596,17 @@ export type DemoConversationEntry = { contact: number; at: string; read: boolean
   | { kind: "text"; direction: "in" | "out"; body: string }
   | { kind: "call"; answered: boolean; durationSeconds: number | null }
 );
+
+/**
+ * A demo client's sending rules (Ruling EN284, Task R4a-2 fix round 3): texting approved, as tests/integration/demo.test.ts sets it up, so a
+ * demo text meets every gate (consent, Do not disturb, STOP and quiet hours before the registration) and, let through, is recorded "Demo: not
+ * sent" like a demo email. A status-only client (funding) texts through GoHighLevel, the only provider gate 2a lets it use; its texts stay
+ * status updates (no offer by text). Nothing is connected: the Connections page still shows no account.
+ */
+export function demoSendingRules(client: Pick<DemoClient, "packKey">) {
+  const provider = isStatusOnly(client.packKey) ? "ghl" : "twilio";
+  return { sms_provider: provider, a2p_status: "approved", a2p_provider: provider } as const;
+}
 
 /**
  * The Conversations inbox the demo opens with (Task R4a-1): Northside's customers texting and calling back, three unread (a question waiting
