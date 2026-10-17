@@ -206,7 +206,7 @@ Environment variables (Production), from `.env.example`, plus the optional Googl
 
 `/api/engine` declares `maxDuration = 60` too. Check: `curl -X POST https://<app>/api/engine -H "Authorization: Bearer <WORKER_SECRET>"` answers `200` with `"started":0` and `"steps":0` while no workflow is on (`{"events":0,"started":0,"steps":0}` on a new database; on one with data, `events` can be above 0 the first times: changes made since `db push`, set aside), and without the header it answers 401.
 
-An `/api` address with no route (Task 92-13, C137): `curl.exe -i -X POST https://<app>/api/nope` answers `404` with `{"error":"Not found"}`, never 200 and never a redirect to `/login`, so a provider posting to an old or wrong webhook address sees a failure and retries.
+An `/api` address with no route (Task 92-13, C137): `curl.exe -i -X POST https://<app>/api/nope` answers `404` with `{"error":"Not found"}`, never 200 and never a redirect to `/login`, so a provider posting to an old or wrong webhook address sees a failure and retries. And `curl.exe -i -X POST https://<app>/api/shell` with no session answers `307` to `/login`: the session routes still go through the proxy on the host's router.
 
 Webhooks in and the public links of the automation engine (spec §11, abuse): if the Vercel plan offers Firewall rate limiting, add a rule on each of `/api/hooks/*` (webhooks from forms and providers), `/u/*` (unsubscribe links) and `/r/*` (review links), for example 60 requests a minute per IP. These paths skip the session check (`src/proxy.ts`); each checks its own signature, secret or signed token.
 
@@ -222,7 +222,12 @@ Pay links (`/pay/*`, engine Task 41) and estimate links (`/e/*`, Task 36): if th
 
 Invoice links (`/i/*`, Task 34a), signer links (`/s/*`, Task 84a) and the partner portal (`/partners/*`, Task 94a): the same Firewall rule on each (for example 60 requests a minute per IP; T89 security M5). Each skips the session check (`src/proxy.ts`): the link's token, or the partner's own sign-in, is the only check.
 
-**Hosted anywhere but Vercel** (C34): the host, or the proxy in front of the app, must set `x-forwarded-for` to the caller's address. The partner portal's limits (sign-in links and the referral link) count by that address; without it every caller is `unknown`, so all callers share one count and one busy caller blocks everyone. Vercel sets it.
+**Hosted anywhere but Vercel** (C34): the host, or the proxy in front of the app, must set `x-forwarded-for` to the caller's address. Three things read it:
+- the partner portal's limits (sign-in links and the referral link) count by that address;
+- the connect invite links' "Too many tries" limit (`/c/*`, 120 dead links a minute) counts by it, then by `x-real-ip`;
+- a document link's agreed authorizations (`/d/*`) record it as the signer's IP.
+
+Without it every caller of the two limits is `unknown`, so all callers share one count and one busy caller blocks everyone, and an authorization is recorded with no IP. Vercel sets it.
 
 The host's request log records `/d/`, `/p/` and `/c/` paths, and with them each link's token. This is accepted (ruling FR57) while access to the Vercel logs is limited to the owner (Renan); turning a link off takes one click. **If anyone else gets log access**, first move the token out of the path: the token in the URL fragment (never sent to the server, so never logged), read by the page and sent in a POST body. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
 

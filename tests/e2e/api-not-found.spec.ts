@@ -23,6 +23,10 @@ test("an unknown /api address answers 404 JSON for every method, with no session
 test("the real /api routes keep their answers", async ({ request }) => {
   // a hook route outside the proxy: no secret
   expect((await request.post("/api/engine", { maxRedirects: 0 })).status()).toBe(401);
+  // a dynamic route wins over the catch-all too: the webhooks-in route answers GET with its own 405 (fix round 1, N4)
+  const hookGet = await request.get("/api/hooks/in/x", { maxRedirects: 0 });
+  expect(hookGet.status()).toBe(405);
+  expect(await hookGet.json()).toEqual({ error: "Method not allowed" });
   // a session route: no session still goes to sign in
   const shell = await request.post("/api/shell", { maxRedirects: 0, data: "{}" });
   expect(shell.status()).toBe(307);

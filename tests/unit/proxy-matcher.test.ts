@@ -39,6 +39,7 @@ test.each([
   "/manifest.webmanifestx",
   "/clients/manifest.webmanifest.json",
   "/apix",
+  "/api", // bare /api: no route answers it (a catch-all needs a segment), so it stays gated: 307 to /login with no session (92-13 N5)
   "/api/shell", // the app shell's reads: a member's session (Task 96)
   "/api/oauth/google/callback", // the OAuth callback needs the member's session: the state is bound to it (Task 20)
   "/api/oauth/stripe/callback",
@@ -126,10 +127,12 @@ const API_ROUTES: Record<string, boolean> = {
 };
 
 test("every /api route is listed, and only the session routes go through the proxy", () => {
-  const routes = (readdirSync("src/app/api", { recursive: true }) as string[])
-    .map((file) => file.replaceAll("\\", "/"))
-    .filter((file) => file === "route.ts" || file.endsWith("/route.ts"))
-    .map((file) => `/api/${file.slice(0, -"/route.ts".length)}`);
+  // every route file of the app, in a route group or not, as its address (groups and slots dropped); those under /api (fix round 1, M1)
+  const routes = (readdirSync("src/app", { recursive: true }) as string[])
+    .map((file) => file.replaceAll("\\", "/").split("/"))
+    .filter((parts) => /^route\.(?:ts|tsx|js|jsx)$/.test(parts.at(-1)!))
+    .map((parts) => `/${parts.slice(0, -1).filter((s) => !/^\(.*\)$/.test(s) && !s.startsWith("@")).join("/")}`)
+    .filter((path) => path === "/api" || path.startsWith("/api/"));
   expect(routes.sort()).toEqual(Object.keys(API_ROUTES).sort());
   for (const [route, viaProxy] of Object.entries(API_ROUTES)) expect(gated(route.replace(/\[[^\]]+\]/g, "0")), route).toBe(viaProxy);
 });
