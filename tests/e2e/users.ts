@@ -1903,3 +1903,39 @@ export async function emailConnected(clientId: number, on: boolean): Promise<voi
   must(await admin.from("connections").delete().eq("client_id", clientId).eq("provider", "resend").select("id"), "disconnect Resend");
   must(await admin.from("messaging_settings").update({ email_provider: null }).eq("client_id", clientId).select("client_id"), "no email provider");
 }
+
+// Task R4b-1: a client calling through its own Twilio account (the mock's), as Connect and "Use these numbers" leave it: the account, its
+// Auth Token in Vault, the connection marked connected and one number; and Ann Caller with a phone. Returns Ann's id.
+export async function seedCallingClient(clientId: number, account: { sid: string; token: string }, number: string): Promise<number> {
+  const admin = adminClient();
+  must(await admin.from("messaging_settings").upsert({ client_id: clientId, sms_provider: "twilio", twilio_account_sid: account.sid }, { onConflict: "client_id" }).select("client_id"), "text through Twilio");
+  const name = `conn_twilio_${clientId}`; // the name connectTwilio gives it (connection_secret_name_check)
+  const { error } = await admin.rpc("connection_secret_store", { p_client_id: clientId, p_name: name, p_secret: account.token });
+  if (error) throw new Error(`Could not store the Twilio token: ${error.message}`);
+  must(await admin.from("connections").upsert({ client_id: clientId, provider: "twilio", status: "connected", account_ref: account.sid, vault_secret_name: name }, { onConflict: "client_id,provider" }).select("id"), "connect Twilio");
+  must(await admin.from("phone_numbers").insert({ client_id: clientId, provider: "twilio", e164: number, provider_ref: `PN${String(clientId).padStart(32, "0")}` }).select("id"), "add the number");
+  return must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", last_name: "Caller", phone: "+13125550111" }).select("id").single(), "add Ann").id;
+}
+
+// Task R4b-1: a published workflow, on, that tags the contact "booked_by_phone" After a call whose outcome is Booked.
+export async function seedOutcomeWorkflow(clientId: number): Promise<void> {
+  const admin = adminClient();
+  const definition = {
+    schema: 1,
+    triggers: [{ id: "t_outcome1", kind: "call.outcome", params: { outcome: "booked" } }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "booked_by_phone" } }],
+  } as unknown as { [key: string]: Json };
+  const workflow = must(await admin.from("workflows").insert({ client_id: clientId, name: "Tag a booked call", draft: definition, enabled: true }).select("id").single(), "make the workflow");
+  const version = must(await admin.from("workflow_versions").insert({ client_id: clientId, workflow_id: workflow.id, version: 1, definition }).select("id").single(), "publish it");
+  must(await admin.from("workflows").update({ current_version_id: version.id, trigger_kinds: ["call.outcome"] }).eq("id", workflow.id).select("id"), "make it current");
+}
+
+// Task R4b-1: what the contact page and the inbox read
+export async function contactTags(contactId: number): Promise<string[]> {
+  return must(await adminClient().from("contacts").select("tags").eq("id", contactId).single(), "read the tags").tags;
+}
+export async function conversationOf(contactId: number): Promise<number> {
+  return must(await adminClient().from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id;
+}

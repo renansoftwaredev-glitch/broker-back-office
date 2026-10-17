@@ -249,7 +249,7 @@ test.describe.serial("find your way", () => {
       "Import and sync",
     ]);
     await axe(page);
-    const hvac = ["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "payments", "access", "plan", "billing", "ghl", "sync"];
+    const hvac = ["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
     const funding = ["registrations", "fees", "authorizations", "vault-log"];
     for (const [id, slugs] of [[clientId, hvac], [fundingId, funding]] as const) {
       for (const slug of slugs) {
