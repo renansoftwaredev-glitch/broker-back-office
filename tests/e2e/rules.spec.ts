@@ -57,16 +57,26 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await page.getByRole("button", { name: "Load the rules from the research" }).click();
     await expect(page.locator("main").getByRole("status")).toHaveText("11 added; 0 already loaded, left as they are.");
 
+    // Task 98-4d: one row per rule (state, law, brokers register, offers covered, last verified); the state's name opens the rest of it
+    const rules = page.getByRole("table", { name: "State rules" });
+    const ruleRow = (state: string) => rules.getByRole("row").filter({ has: page.getByRole("rowheader", { name: state }) });
+    await expect(rules.getByRole("columnheader")).toHaveText(["State", "Law", "Brokers register", "Offers covered", "Last verified"]);
+    await expect(ruleRow("California")).toContainText("$500,000 or less");
+    await expect(ruleRow("California")).toContainText("Fin. Code 22800-22806 (SB 1235)");
+    await expect(ruleRow("California")).toContainText("Oct 8, 2026");
     const california = page.getByRole("region", { name: "California" });
-    await expect(california).toContainText("$500,000 or less");
-    await expect(california).toContainText("Fin. Code 22800-22806 (SB 1235)");
+    await expect(california).toHaveCount(0); // closed until asked
+    await hydrated(page);
+    const open = rules.getByRole("button", { name: "California", exact: true });
+    await open.click();
+    await expect(open).toHaveAttribute("aria-expanded", "true");
     await expect(california).toContainText("Last verified Oct 8, 2026");
     await expect(california.getByRole("link", { name: "dfpi.ca.gov" })).toHaveAttribute(
       "href",
       "https://dfpi.ca.gov/regulated-industries/california-financing-law/about-california-financing-law/california-financing-law-commercial-financing-disclosures/",
     );
-    await expect(page.getByRole("region", { name: "Texas" })).toContainText("Less than $1,000,000");
-    await expect(page.getByRole("region", { name: "Louisiana" })).toContainText("No dollar cap");
+    await expect(ruleRow("Texas")).toContainText("Less than $1,000,000");
+    await expect(ruleRow("Louisiana")).toContainText("No dollar cap");
     // facts with their source, never a warning (FR36)
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await axe(page);
@@ -76,9 +86,10 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await hydrated(page);
     await page.getByRole("button", { name: "Load the rules from the research" }).click();
     await expect(page.locator("main").getByRole("status")).toHaveText("0 added; 11 already loaded, left as they are.");
-    await expect(page.locator("main").getByRole("region")).toHaveCount(11);
-    await expect(california).toContainText("Fin. Code 22800-22806, as counsel reads it");
+    await expect(rules.getByRole("rowheader")).toHaveCount(11);
+    await expect(ruleRow("California")).toContainText("Fin. Code 22800-22806, as counsel reads it");
     // Texas's transaction-file rule is outside the research's summary table, so the row says so instead of a number
+    await rules.getByRole("button", { name: "Texas", exact: true }).click();
     await expect(page.getByRole("region", { name: "Texas" }).locator("dt", { hasText: "Disclosures kept" }).locator("+ dd")).toHaveText("Not in the summary table");
   });
 
@@ -117,15 +128,17 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await expect(add.getByRole("alert")).toHaveText("That already exists.");
   });
 
-  test("a client on another pack has no Registrations tab and gets a 404 at its address (FR7)", async ({ page }) => {
+  test("a client on another pack has no Registrations tab and is told it is only for funding clients at its address (FR7)", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${plainId}/settings/locations`);
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     await expect(tabs.getByRole("link", { name: "Access", exact: true })).toBeVisible(); // the page loaded, for an owner
     await expect(tabs.getByRole("link", { name: "State registrations", exact: true })).toHaveCount(0);
+    // Task 98-4e: the address says why it is empty, instead of a bare 404
     const response = await page.goto(`/clients/${plainId}/settings/registrations`);
-    expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    expect(response?.status()).toBe(200);
+    await expect(page.getByText("Only for funding clients", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to Settings" })).toHaveAttribute("href", `/clients/${plainId}/settings`);
   });
 
   test("an owner records an incident and sees each notice clock with its basis", async ({ page }) => {
@@ -195,6 +208,6 @@ test.describe.serial("state rules, registrations and incidents", () => {
     const response = await page.goto("/agency/incidents");
     expect(response?.status()).toBe(404);
     await page.goto("/agency/state-rules");
-    await expect(page.getByRole("region", { name: "California" })).toContainText("$500,000 or less"); // an admin reads the loaded rules
+    await expect(page.getByRole("table", { name: "State rules" }).getByRole("row").filter({ hasText: "California" })).toContainText("$500,000 or less"); // an admin reads the loaded rules
   });
 });

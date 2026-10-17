@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { ChevronRight, Plus } from "lucide-react";
+import { type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Collapsible } from "@/components/collapsible";
 import { PageHeader } from "@/components/page-header";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
@@ -49,6 +49,99 @@ export function LoadStateRules() {
         {status}
       </p>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------- the State rules table (Task 98-4d)
+
+/** One state rule as the page shows it: every value is the rule's own words, worked out on the server (capText, dayWords, stateName). */
+export type StateRuleRow = {
+  id: number;
+  state: string;
+  law: string;
+  brokers: string;
+  covered: string;
+  verified: string;
+  facts: [label: string, value: string][];
+  source: { url: string; host: string };
+};
+
+// One row per rule (state, law, whether brokers register, the offers it covers, when it was last verified); the state's name opens the
+// rest of the rule in a row under it, as a region named by the state. The words and data are the rules' own (Task 98-4d: unchanged).
+export function StateRulesTable({ rules }: { rules: StateRuleRow[] }) {
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const toggle = (id: number) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  return (
+    <div className="card relative overflow-x-auto max-md:overflow-x-visible">
+      <table role="table" className="data-table data-list">
+        <caption className="sr-only">State rules</caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            {["State", "Law", "Brokers register", "Offers covered", "Last verified"].map((heading) => (
+              <th key={heading} scope="col" role="columnheader">{heading}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {rules.map((rule) => {
+            const shown = open.has(rule.id);
+            const panel = `rule-${rule.id}-details`;
+            return (
+              <Fragment key={rule.id}>
+                <tr role="row">
+                  <th scope="row" role="rowheader" data-phone="title" className="whitespace-nowrap">
+                    <button
+                      type="button"
+                      aria-expanded={shown}
+                      aria-controls={panel}
+                      onClick={() => toggle(rule.id)}
+                      // row-link: the button's box stretches over the row, so a press anywhere on it opens the rule (globals.css)
+                      className="row-link -ml-1 inline-flex items-center gap-1 rounded-sm px-1"
+                    >
+                      <ChevronRight aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none${shown ? " rotate-90" : ""}`} />
+                      {rule.state}
+                    </button>
+                  </th>
+                  <td role="cell" data-phone="below" className="min-w-64 [overflow-wrap:anywhere]">{rule.law}</td>
+                  <td role="cell" data-phone="meta" className="whitespace-nowrap max-md:font-normal">
+                    <span className="md:hidden">Brokers register: </span>
+                    {rule.brokers}
+                  </td>
+                  <td role="cell" data-phone="meta" className="whitespace-nowrap max-md:font-normal">{rule.covered}</td>
+                  <td role="cell" data-phone="aside" className="whitespace-nowrap text-muted-foreground">{rule.verified}</td>
+                </tr>
+                <tr role="row" id={panel} hidden={!shown} className={shown ? "hover:bg-transparent" : "hidden"}>
+                  <td role="cell" colSpan={5} data-phone="below" className="bg-surface-2">
+                    <section aria-label={rule.state} className="flex max-w-4xl flex-col gap-3 py-2">
+                      <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[150px_minmax(0,1fr)]">
+                        {rule.facts.map(([label, value]) => (
+                          <div key={label} className="contents">
+                            <dt className="text-muted-foreground">{label}</dt>
+                            <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p className="meta">
+                        Source:{" "}
+                        <a href={rule.source.url} className="underline underline-offset-2">
+                          {rule.source.host}
+                        </a>
+                        {` · Last verified ${rule.verified}`}
+                      </p>
+                    </section>
+                  </td>
+                </tr>
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

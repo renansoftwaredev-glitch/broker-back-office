@@ -1,4 +1,4 @@
-import { LoadStateRules } from "@/components/funding/rules-forms";
+import { LoadStateRules, StateRulesTable } from "@/components/funding/rules-forms";
 import { PageHeader } from "@/components/page-header";
 import { administeredAgencies } from "@/lib/data/administered";
 import { rows } from "@/lib/data/load";
@@ -11,7 +11,7 @@ export const metadata = { title: "State rules" };
 const host = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
 
 // The agency's state commercial-financing disclosure rules (Funding Task 17): each one as the research states it, with its source and the
-// day it was last verified. Owners and admins read them and load them from the research; anyone else gets a 404. The page states facts:
+// day it was last verified; one table row per rule that opens the rest of it (Task 98-4d). Owners and admins read them and load them from the research; anyone else gets a 404. The page states facts:
 // it neither warns nor holds anything up (ruling FR36).
 export default async function StateRulesPage() {
   // ponytail: one agency per user today, so the first owner (else admin) membership is the agency; an agency picker comes with multi-agency users.
@@ -37,40 +37,28 @@ export default async function StateRulesPage() {
       {rules.length === 0 ? (
         <p className="meta">No state rules loaded yet.</p>
       ) : (
-        rules.map((rule) => {
-          const facts: [string, string][] = [
-            ["Law", rule.law],
-            ["Offers covered", capText(rule)],
-            ["Products", rule.products.map((p) => PRODUCT_LABELS[p as Product] ?? p).join(", ")],
-            ["Who discloses", rule.disclosure_by ?? "Not stated"],
-            ["Brokers register", rule.broker_registration ? "Yes" : "No"],
-            // a keep period is in the research's summary table for CA and NY only (Texas's transaction-file rule sits outside it, CD §3.2)
-            ["Disclosures kept", rule.retention_years === null ? "Not in the summary table" : `${rule.retention_years} years`],
-            ["Notes", rule.notes ?? "None"],
-          ];
-          return (
-            <section key={rule.id} aria-labelledby={`rule-${rule.id}`} className="card flex max-w-4xl flex-col gap-3 p-5">
-              <h2 id={`rule-${rule.id}`} className="section-title">
-                {stateName(rule.state)}
-              </h2>
-              <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[150px_minmax(0,1fr)]">
-                {facts.map(([label, value]) => (
-                  <div key={label} className="contents">
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="meta">
-                Source:{" "}
-                <a href={rule.source_url} className="underline underline-offset-2">
-                  {host(rule.source_url)}
-                </a>
-                {` · Last verified ${dayWords(rule.last_verified_on)}`}
-              </p>
-            </section>
-          );
-        })
+        // Task 98-4d: one row per rule, each opening its details; the words are the rules' own
+        <StateRulesTable
+          rules={rules.map((rule) => ({
+            id: rule.id,
+            state: stateName(rule.state),
+            law: rule.law,
+            brokers: rule.broker_registration ? "Yes" : "No",
+            covered: capText(rule),
+            verified: dayWords(rule.last_verified_on),
+            facts: [
+              ["Law", rule.law],
+              ["Offers covered", capText(rule)],
+              ["Products", rule.products.map((p) => PRODUCT_LABELS[p as Product] ?? p).join(", ")],
+              ["Who discloses", rule.disclosure_by ?? "Not stated"],
+              ["Brokers register", rule.broker_registration ? "Yes" : "No"],
+              // a keep period is in the research's summary table for CA and NY only (Texas's transaction-file rule sits outside it, CD §3.2)
+              ["Disclosures kept", rule.retention_years === null ? "Not in the summary table" : `${rule.retention_years} years`],
+              ["Notes", rule.notes ?? "None"],
+            ],
+            source: { url: rule.source_url, host: host(rule.source_url) },
+          }))}
+        />
       )}
     </div>
   );
