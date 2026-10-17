@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
+import type { DescribeNames } from "@/lib/automation/registry";
 import {
   atTime, bulkPreviewSentence, reviewSubject, bulkState, deliveryWords, describeEvent, leadSourceStatus, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
 } from "@/lib/automation/describe";
@@ -191,7 +192,7 @@ describe("startReason", () => {
   };
   const names = (id: string) => (id === "u1" ? "owner@example.com" : "a former team member");
   test("startReason names the trigger, the person who started it by hand, or a test run", () => {
-    expect(startReason({ trigger_id: "t_tagvip01", started_by: null, test: false }, def, names)).toBe("Started when: Tag added: vip");
+    expect(startReason({ trigger_id: "t_tagvip01", started_by: null, test: false }, def, names)).toBe('Started when: The tag "vip" is added to a contact');
     expect(startReason({ trigger_id: "t_manual01", started_by: "u1", test: false }, def, names)).toBe("Started by hand by owner@example.com");
     expect(startReason({ trigger_id: null, started_by: "u1", test: true }, def, names)).toBe("Test run");
     expect(startReason({ trigger_id: "t_gone0001", started_by: null, test: false }, null, names)).toBe("Started by a trigger");
@@ -250,9 +251,19 @@ describe("startReason", () => {
       "3 contacts. 1 does not match this workflow's start filter and will be skipped.",
     );
   });
-  test("a trigger's summary names its values in words", () => {
-    expect(triggerSummary({ id: "t_stage001", kind: "opportunity.stage_entered", params: { stage_kind: "won" } })).toBe("Deal entered a stage: Won");
-    expect(triggerSummary({ id: "t_lead0001", kind: "lead.received", params: { endpoint_id: 4 } }, [{ id: 4, name: "Site form" }])).toBe("New lead: Site form");
+  // Task 92-10b (C109): the trigger's own sentence in the client's names, never its keys ("Deal has not moved: 14, sales, quote_sent")
+  test("a trigger's summary is its sentence in the client's names, never its keys", () => {
+    const names: DescribeNames = {
+      pipeline: (key) => (key === "sales" ? { name: "Sales", stages: [{ key: "quote_sent", name: "Quote sent" }] } : undefined),
+      endpoint: (id) => (id === 4 ? "Site form" : undefined),
+    };
+    const stale = { id: "t_stale001", kind: "opportunity.stale", params: { days: 14, pipeline_key: "sales", stage_key: "quote_sent" } };
+    expect(triggerSummary(stale, names)).toBe("No stage change for 14 days in Sales · Quote sent");
+    expect(triggerSummary({ ...stale, params: { ...stale.params, stage_key: "gone" } }, names)).toBe("No stage change for 14 days in Sales · a stage this pipeline does not have");
+    expect(triggerSummary(stale)).toBe("No stage change for 14 days in one chosen stage");
+    expect(triggerSummary({ id: "t_stage001", kind: "opportunity.stage_entered", params: { stage_kind: "won" } })).toBe("A deal is won in any pipeline");
+    expect(triggerSummary({ id: "t_lead0001", kind: "lead.received", params: { endpoint_id: 4 } }, names)).toBe("A new lead arrives through the webhook “Site form”");
+    expect(triggerSummary({ id: "t_what0001", kind: "no.such_trigger", params: {} })).toBe("A trigger that is not available");
   });
 });
 

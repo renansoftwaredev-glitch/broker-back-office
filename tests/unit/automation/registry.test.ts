@@ -476,9 +476,9 @@ describe("Deal has not moved (Task 79)", () => {
     expect(stale?.describe({ days: 14, pipeline_key: "sales", stage_key: "quote_sent" }, names)).toBe("No stage change for 14 days in Sales · Quote sent");
     expect(stale?.describe({ days: 14, pipeline_key: "sales" }, names)).toBe("No stage change for 14 days in Sales");
     expect(stale?.describe({ days: 1 }, names)).toBe("No stage change for 1 day in any pipeline");
-    // a pipeline or stage deleted since reads as one that no longer exists, never as its key
-    expect(stale?.describe({ days: 7, pipeline_key: "sales", stage_key: "gone" }, names)).toBe("No stage change for 7 days in Sales · a stage that no longer exists");
-    expect(stale?.describe({ days: 7, pipeline_key: "old_sales", stage_key: "quote_sent" }, names)).toBe("No stage change for 7 days in a pipeline that no longer exists");
+    // a pipeline or stage deleted since (or a template's the client never had) reads as one it does not have, never as its key (C112)
+    expect(stale?.describe({ days: 7, pipeline_key: "sales", stage_key: "gone" }, names)).toBe("No stage change for 7 days in Sales · a stage this pipeline does not have");
+    expect(stale?.describe({ days: 7, pipeline_key: "old_sales", stage_key: "quote_sent" }, names)).toBe("No stage change for 7 days in a pipeline this client does not have");
     // without the client's pipelines (no builder), still no keys
     expect(stale?.describe({ days: 14, pipeline_key: "sales" })).toBe("No stage change for 14 days in one chosen pipeline");
     expect(stale?.describe({ days: 14, pipeline_key: "sales", stage_key: "quote_sent" })).toBe("No stage change for 14 days in one chosen stage");
@@ -493,7 +493,7 @@ describe("Deal has not moved (Task 79)", () => {
     // Task 92-10b (C121): a kind of stage beside the stage is said, not dropped (both must match)
     expect(stage?.describe({ pipeline_key: "sales", stage_key: "quote_sent", stage_kind: "won" }, names)).toBe("A deal enters the stage Quote sent in the Sales pipeline, only if it is a won stage");
     expect(stage?.describe({ pipeline_key: "sales", stage_key: "quote_sent", stage_kind: "open" }, names)).toBe("A deal enters the stage Quote sent in the Sales pipeline, only if it is an open stage");
-    expect(stage?.describe({ pipeline_key: "old", stage_key: "x" }, names)).toBe("A deal enters a stage that no longer exists in a pipeline that no longer exists");
+    expect(stage?.describe({ pipeline_key: "old", stage_key: "x" }, names)).toBe("A deal enters a stage this pipeline does not have in a pipeline this client does not have");
   });
 });
 

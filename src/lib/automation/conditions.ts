@@ -449,7 +449,7 @@ export function conditionLabel(field: string, custom: { object: string; key: str
   if (known) return known.label;
   const match = /^(contact|deal)\.custom\.([a-z0-9_]+)$/.exec(field);
   const def = match && custom.find((f) => f.object === (match[1] === "deal" ? "opportunity" : "contact") && f.key === match[2]);
-  if (!def) return "A field that no longer exists";
+  if (!def) return "A field this client does not have";
   return match[1] === "deal" ? `Deal ${lowerFirst(def.label)}` : def.label;
 }
 

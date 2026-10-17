@@ -212,7 +212,7 @@ test("describeWhen words every operator, and names choices the way the owner see
   // custom fields go by their labels; one that no longer exists says so
   const custom = (field: string) => conditionLabel(field, [{ object: "opportunity", key: "size", label: "Size" }]);
   expect(describeWhen(when([{ field: "deal.custom.size", op: "gte", value: 3 }, { field: "contact.custom.gone", op: "eq", value: "x" }]), custom)).toBe(
-    "Deal size is at least 3 and a field that no longer exists is x",
+    "Deal size is at least 3 and a field this client does not have is x",
   );
 });
 

@@ -4,7 +4,7 @@
 import { formatCount } from "@/lib/format";
 import { actionSpec, triggerSpec } from "./catalog";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
-import { type ActionSpec, OPTION_WORDS } from "./registry";
+import { type ActionSpec, type DescribeNames } from "./registry";
 
 // A run for a review (Task 31b), as the run log names it: by the review's date (in the client's zone) and stars, never by the reviewer's
 // name. `review` is undefined once the review is gone (the 30-day purge, a Google disconnect).
@@ -449,18 +449,11 @@ export function stepName(node: WorkflowNode): string {
   return stepLabel(node);
 }
 
-/** A trigger in a few words: its label, then the values it is limited to ("Tag added: vip"). */
-export function triggerSummary(trigger: WorkflowTrigger, endpoints: { id: number; name: string }[] = []): string {
-  const spec = triggerSpec(trigger.kind);
-  if (!spec) return "A trigger that is not available";
-  const params = paramsOf(trigger.params);
-  const values = spec.fields.flatMap((field) => {
-    const value = params[field.key];
-    if (field.input === "endpoint" && typeof value === "number") return [endpoints.find((e) => e.id === value)?.name ?? "a webhook"];
-    if (typeof value === "string" && value !== "") return [OPTION_WORDS[value] ?? value];
-    return typeof value === "number" ? [String(value)] : [];
-  });
-  return values.length ? `${spec.label}: ${values.join(", ")}` : spec.label;
+/** A trigger in a sentence, in the client's own names when `names` holds them ("No stage change for 14 days in Sales · Quote sent"), never
+ *  by its keys; one deleted since reads as one the client does not have (Task 92-10b, C109: it used to read "Deal has not moved: 14,
+ *  sales, quote_sent"). */
+export function triggerSummary(trigger: WorkflowTrigger, names?: DescribeNames): string {
+  return triggerSpec(trigger.kind)?.describe(trigger.params, names) ?? "A trigger that is not available";
 }
 
 /** The days of the week by their number in a recurring wait (0 = Sunday). */
@@ -509,6 +502,7 @@ export function startReason(
   def: Pick<WorkflowDefinition, "triggers"> | null,
   memberName: (userId: string) => string,
   jobLabel: (jobId: number) => string | undefined = () => undefined,
+  names?: DescribeNames,
 ): string {
   if (run.test) return "Test run";
   if (run.job_id != null) {
@@ -517,7 +511,7 @@ export function startReason(
   }
   if (run.started_by) return `Started by hand by ${memberName(run.started_by)}`;
   const trigger = run.trigger_id ? def?.triggers.find((t) => t.id === run.trigger_id) : undefined;
-  return trigger ? `Started when: ${triggerSummary(trigger)}` : "Started by a trigger";
+  return trigger ? `Started when: ${triggerSummary(trigger, names)}` : "Started by a trigger";
 }
 
 /** Where a bulk add stands (Task 77), in words. EN75: once the workflow is off, or was turned on again after the add was made, none of the

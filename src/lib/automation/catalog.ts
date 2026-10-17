@@ -57,8 +57,9 @@ const STAGE_KINDS = ["open", "won", "lost"] as const;
 const STAGE_KIND_SENTENCE = { open: "A deal enters an open stage", won: "A deal is won", lost: "A deal is lost" } as const;
 
 // A trigger's pipeline and stage, named by key, in the client's own names when the builder passes its pipelines (undefined without them);
-// one deleted since is null and reads as one that no longer exists, never as its key.
-const GONE = { pipeline: "a pipeline that no longer exists", stage: "a stage that no longer exists" } as const;
+// one deleted since (or never made: a template's) is null and reads as one the client does not have, never as its key (Task 92-10b, C112:
+// the gallery's words, "This client has no Sales pipeline", where "no longer exists" was false for a template).
+const GONE = { pipeline: "a pipeline this client does not have", stage: "a stage this pipeline does not have" } as const;
 function pipelineNamed(names: DescribeNames | undefined, pipelineKey: string, stageKey?: string): { pipeline: string | null; stage: string | null } | undefined {
   if (!names?.pipeline) return undefined;
   const pipeline = names.pipeline(pipelineKey);

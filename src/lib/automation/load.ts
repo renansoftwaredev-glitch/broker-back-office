@@ -543,7 +543,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
         .maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, team, versionRows, setAsideRows, jobRows] = await Promise.all([
+  const [client, powers, team, versionRows, setAsideRows, jobRows, pipelineRows, stageRows, endpointRows] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getClientTeam(clientId),
@@ -557,8 +557,16 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(BULK_ROWS),
+    // the client's names for what a run's trigger names, so "Started when" never shows keys (Task 92-10b, C109)
+    supabase.from("pipelines").select("id, key, name").eq("client_id", clientId),
+    supabase.from("pipeline_stages").select("pipeline_id, key, name").eq("client_id", clientId),
+    supabase.from("webhook_endpoints").select("id, name").eq("client_id", clientId),
   ]);
   const zone = client.timezone;
+  const stages = rows(stageRows, "load the stages");
+  const pipelines = rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, name: p.name, stages: stages.filter((s) => s.pipeline_id === p.id) }));
+  const endpoints = rows(endpointRows, "load the webhooks");
+  const triggerNames: DescribeNames = { pipeline: (key) => pipelines.find((p) => p.key === key), endpoint: (id) => endpoints.find((e) => e.id === id)?.name };
   const when = (iso: string) => formatDateTime(iso, zone);
   const versions = rows(versionRows, "load the versions");
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -698,7 +706,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
       contact: subjectOf(r),
       // a test run is stored completed whatever it found; it never sent or changed anything
       status: r.test ? "Test finished: nothing was sent" : runStatus(r, now),
-      reason: startReason(r, def, memberName, (id) => labels.get(id)),
+      reason: startReason(r, def, memberName, (id) => labels.get(id), triggerNames),
       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(def).title(r.node_id) : "—",
       // a next step whose time has come is due now (the engine takes it on its next minute)
       nextAt: r.status === "active" && r.next_run_at ? (Date.parse(r.next_run_at) <= now ? "Due now" : relativeTime(r.next_run_at, now, zone)) : "—",

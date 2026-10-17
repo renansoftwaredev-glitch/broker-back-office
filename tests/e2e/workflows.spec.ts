@@ -539,7 +539,7 @@ test.describe.serial("workflows", () => {
     await expect(wendy.getByRole("cell").nth(4)).toHaveText("Due now");
     await expect(wendy.getByRole("cell").nth(4).locator("time")).toHaveAttribute("title", /^\w{3} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M C[DS]T$/);
     await expect(wendy.getByRole("cell").nth(6)).toHaveText(/^(just now|\d+ (minute|hour)s? ago)$/);
-    await expect(rowOf(/^Vic Tagged/).getByRole("cell").nth(2)).toHaveText("Started when: Tag added: vip");
+    await expect(rowOf(/^Vic Tagged/).getByRole("cell").nth(2)).toHaveText('Started when: The tag "vip" is added to a contact'); // Task 92-10b (C109): the sentence, never keys
     const waiting = rowOf(/^Waiting/);
     await expect(waiting.getByRole("cell").nth(1)).toHaveText("Waiting");
     await expect(waiting.getByRole("cell").nth(4)).not.toHaveText("—");

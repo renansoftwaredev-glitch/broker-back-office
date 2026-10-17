@@ -341,9 +341,12 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
   const value = valueAt(params, field.key);
   const set = (next: unknown) => onChange(withValue(params, field.key, next));
   const text = typeof value === "string" ? value : "";
-  const choose = (items: [string, string][], blank = "Choose one") => (
+  // `gone`: what a saved value no option holds reads as (a stage deleted since, or a template's the client never had), never the blank
+  // choice (Task 92-10b, C109: a deleted stage showed "Choose a stage")
+  const choose = (items: [string, string][], blank = "Choose one", gone?: string) => (
     <SelectField id={id} label={field.label} hint={field.help} value={text} onChange={(event) => set(event.target.value)}>
       <option value="">{blank}</option>
+      {gone && text && !items.some(([v]) => v === text) && <option value={text}>{gone}</option>}
       {items.map(([v, words]) => (
         <option key={v} value={v}>{words}</option>
       ))}
@@ -376,13 +379,14 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
         return (
           <SelectField id={id} label={field.label} hint={field.help} value={text} onChange={(event) => onChange({ ...withoutKeys(params, ["pipeline_key", "stage_key"]), ...(event.target.value ? { pipeline_key: event.target.value } : {}) })}>
             <option value="">Choose a pipeline</option>
+            {text && !options.pipelines.some((p) => p.key === text) && <option value={text}>A pipeline this client does not have</option>}
             {options.pipelines.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
           </SelectField>
         );
-      return choose((options.pipelines.find((p) => p.key === params.pipeline_key)?.stages ?? []).map((s) => [s.key, s.name]), "Choose a stage");
+      return choose((options.pipelines.find((p) => p.key === params.pipeline_key)?.stages ?? []).map((s) => [s.key, s.name]), "Choose a stage", "A stage this pipeline does not have");
     case "field":
       // options, when given, are the field types it offers
-      return choose(options.fields.filter((f) => f.object === (params.object ?? "contact") && (!field.options || field.options.includes(f.type))).map((f) => [f.key, f.label]), "Choose a field");
+      return choose(options.fields.filter((f) => f.object === (params.object ?? "contact") && (!field.options || field.options.includes(f.type))).map((f) => [f.key, f.label]), "Choose a field", "A field this client does not have");
     case "endpoint": {
       const direction = where === "step" ? "out" : "in";
       return (
@@ -577,7 +581,7 @@ function CalcFields({ id, params, onChange }: { id: string; params: Params; onCh
         }}
       >
         <option value="">Choose a field</option>
-        {typeof params.field === "string" && params.field && !field && <option value={params.field}>A field that no longer exists</option>}
+        {typeof params.field === "string" && params.field && !field && <option value={params.field}>A field this client does not have</option>}
         {fields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
       </SelectField>
       <SelectField id={`${id}-op`} label="Operation" value={op ?? ""} onChange={(event) => set({ op: event.target.value })}>
@@ -755,7 +759,7 @@ function conditionFields(options: Pick<BuilderOptions, "fields">): ConditionFiel
 }
 
 // A choice field's values with the words the owner sees: the client's pipelines and stages, the workflow's own triggers, the options.
-function choicesOf(field: ConditionField | undefined, options: Pick<BuilderOptions, "pipelines" | "endpoints">, def: Pick<WorkflowDefinition, "triggers">): [string, string][] {
+function choicesOf(field: ConditionField | undefined, options: Pick<BuilderOptions, "pipelines">, def: Pick<WorkflowDefinition, "triggers">, names: DescribeNames): [string, string][] {
   if (field?.key === "deal.pipeline_key") return options.pipelines.map((p) => [p.key, p.name]);
   if (field?.key === "deal.stage_key") {
     // a stage key can be in more than one pipeline: one choice, naming them all
@@ -763,7 +767,7 @@ function choicesOf(field: ConditionField | undefined, options: Pick<BuilderOptio
     for (const p of options.pipelines) for (const s of p.stages) stages.set(s.key, { name: stages.get(s.key)?.name ?? s.name, pipelines: [...(stages.get(s.key)?.pipelines ?? []), p.name] });
     return [...stages].map(([key, s]) => [key, `${s.name} (${s.pipelines.join(", ")})`]);
   }
-  if (field?.key === "run.trigger") return def.triggers.map((t) => [t.id, triggerSummary(t, options.endpoints)]);
+  if (field?.key === "run.trigger") return def.triggers.map((t) => [t.id, triggerSummary(t, names)]);
   return (field?.options ?? []).map((o) => [o, (field?.record === "invoice" ? INVOICE_WORDS[o] : undefined) ?? CHOICE_WORDS[o] ?? o]);
 }
 
@@ -836,10 +840,10 @@ function AmountField({ id, label, name, value, money, onChange }: { id: string; 
 }
 
 function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: string; n: number; condition: Condition; fields: ConditionField[]; onChange: (c: Condition) => void; onRemove: () => void }) {
-  const { options, def, timezone } = useBuilder();
+  const { options, def, timezone, names } = useBuilder();
   const field = fields.find((f) => f.key === condition.field);
   const ops = opsFor(field);
-  const choices = choicesOf(field, options, def);
+  const choices = choicesOf(field, options, def, names);
   const value = condition.value;
   const set = (next: Condition["value"]) => onChange({ ...condition, value: next });
   let input: ReactNode = null;
@@ -856,7 +860,7 @@ function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: st
       const known = choices.some(([v]) => v === String(value));
       input = (
         <SelectField id={`${id}-value`} label="Value" aria-label={`Value of condition ${n}`} value={String(value ?? "")} onChange={(event) => set(event.target.value)}>
-          {!known && <option value={String(value ?? "")}>{value === "" || value === undefined ? "Choose one" : "A choice that no longer exists"}</option>}
+          {!known && <option value={String(value ?? "")}>{value === "" || value === undefined ? "Choose one" : "A choice that is not available"}</option>}
           {choices.map(([v, words]) => <option key={v} value={v}>{words}</option>)}
         </SelectField>
       );
@@ -890,10 +894,10 @@ function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: st
         value={condition.field}
         onChange={(event) => {
           const next = fields.find((f) => f.key === event.target.value);
-          onChange(fitted(next, opsFor(next)[0]!, condition, choicesOf(next, options, def), timezone));
+          onChange(fitted(next, opsFor(next)[0]!, condition, choicesOf(next, options, def, names), timezone));
         }}
       >
-        {!field && <option value={condition.field}>A field that no longer exists</option>}
+        {!field && <option value={condition.field}>A field this client does not have</option>}
         {RECORDS.map(([record, words]) => {
           const group = fields.filter((f) => f.record === record);
           return group.length ? (
@@ -918,7 +922,7 @@ function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: st
 // A path's (or a condition wait's) conditions: sets joined by OR, each a list of conditions joined by AND (GoHighLevel's If/Else groups),
 // and the sentence they make, after `lead`. Every control is a native field with its own name, so the whole editor works from the keyboard.
 function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legend: string; lead: string; when: BranchWhen; onChange: (when: BranchWhen) => void }) {
-  const { options, def } = useBuilder();
+  const { options, def, names } = useBuilder();
   const fields = conditionFields(options);
   const sets = when.any;
   const setSets = (next: BranchWhen["any"]) => onChange({ any: next });
@@ -926,7 +930,7 @@ function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legen
   // a value in the owner's words: a stage, a trigger or an option by its name, a custom money field in dollars
   const words = (key: string, value: string) => {
     const field = fields.find((f) => f.key === key);
-    if (field?.type === "choice") return choicesOf(field, options, def).find(([v]) => v === value)?.[1] ?? "a choice that no longer exists";
+    if (field?.type === "choice") return choicesOf(field, options, def, names).find(([v]) => v === value)?.[1] ?? "a choice that is not available";
     return field?.type === "money" && key !== "deal.value_cents" && !Number.isNaN(Number(value)) ? dollars(Number(value)) : undefined;
   };
   return (
