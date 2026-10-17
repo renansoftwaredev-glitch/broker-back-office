@@ -4,23 +4,30 @@
 --  * calls: placed_by (who pressed Call), status of a call out ('demo', 'ringing_agent', 'connecting', 'ended', 'not_connected'; null for
 --    calls in), out_key_sha256 (the hash of the outbound address's random key: the voice/out and status addresses carry the key, only
 --    its hash is kept), and the outcome a person chose (one of five), who chose it and when it was first chosen.
---  * public.call_start (members): reach first (CL001), then the contact's phone (CL003), the caller's cell (CL002, not for a demo agency),
---    the business's number (CL004), then the send gate on the voice channel (owner's pause, Do not disturb, a revoked call consent, a
---    closed day; no prior consent needed for a call a person makes, which the lawyer packet notes), and the call row with its timeline
---    line. A demo agency's call is recorded "demo" and goes nowhere (EN283).
---  * public.call_connect (service role): the voice/out route's one step, under the row's lock: ringing_agent -> connecting once, with
---    Twilio's call id; a replay, an unknown call or another call's id gets null (the route answers 404, never a second dial).
+--  * public.call_start (members): reach first (CL001); one ringing call per person (an advisory lock per person, CL008 while their call
+--    out from the last 45 seconds [A] still rings or connects; fix round 1, M-1); then the contact's phone (CL003), the caller's cell
+--    (CL002, not for a demo agency), the business's number (CL004), then the send gate on the voice channel (owner's pause, Do not disturb,
+--    a revoked call consent, a closed day; no prior consent needed for a call a person makes, which the lawyer packet notes), and the call
+--    row with its timeline line. A closed day (Ruling EN312) or the contact's quiet hours (EN313) ask first; p_anyway is the person's
+--    "Call anyway" and skips both, never Do not disturb. A demo agency's call is recorded "demo" and goes nowhere (EN283).
+--  * public.call_connect (service role): the voice/out route's connect step, after the person pressed 1 (Ruling EN310), under the row's
+--    lock: ringing_agent -> connecting once, with Twilio's call id; a replay, an unknown call or another call's id gets null (the route
+--    answers 404, never a second dial).
 --  * public.call_record re-created from its newest body (20261014131506_missed_call_consent_transactional.sql): call.missed and the
 --    missed-call consent only for a call IN (a call out nobody answered is no missed call); "ended" closes a call out (connecting -> ended,
 --    ringing_agent -> not_connected); call.missed carries the call's id in its vars, so a run reads its length (call.duration_seconds).
 --    Grants restated.
 --  * private.call_preview re-created from its newest body (20261017031025_conversations.sql): "Demo call" and "Call, not connected".
 --  * public.call_outcome_set (members): reach first (CL005, the same for another client's call and an unknown one), then the outcome; a
---    call made or answered only (CL006); changeable for 15 minutes [A] after it is first chosen (CL007); each change fires call.outcome once.
+--    finished call made or answered only, first chosen within a day [A] of its end (CL006; fix round 1, M-3); changeable for 15 minutes [A]
+--    after it is first chosen (CL007); each change fires call.outcome once.
 --  * private.send_gate re-created from its newest body (20261014131504_text_back.sql) with gate 1 reading call.outcome as no call trigger:
 --    a workflow After a call texts under the normal rules (consent for its purpose, STOP, DND, A2P, quiet hours, caps); the missed-call
---    exception stays for workflows that only Missed call starts, and a workflow with Missed call among its triggers is still blocked.
---    Revoke restated. private.enrollment_from_call re-created from its newest body (20261013131014_calls.sql) the same way.
+--    exception stays for workflows that only Missed call starts, and a workflow with Missed call among its triggers is still blocked. Gate
+--    3 does not count the missed-call reply's consent (source missed_call) for a workflow After a call (Ruling EN311: the exception is one
+--    reply). Revoke restated. private.enrollment_from_call re-created from its newest body (20261013131014_calls.sql) the same way.
+--  * private.calls_trim re-created from its newest body (20261013131014_calls.sql): a call out whose end never came (starting or
+--    connecting for more than 2 hours [A]) is closed as not connected first (fix round 1, M-2).
 
 -- ---------------------------------------------------------------- each person's call settings
 
@@ -63,22 +70,36 @@ alter table public.calls
 -- ---------------------------------------------------------------- ring my phone
 
 -- A call out by the caller (auth.uid()) to a contact of a client they reach, from one of its numbers. Returns {call_id, demo, cell} (cell:
--- the caller's own, for the app to ring), or {refused: <the gate's reason>, until} when the voice gate does not let it go now; nothing is
--- written then. p_key_sha256: the hash of the outbound address's random key (the app keeps the key only in the addresses it gives Twilio).
-create function public.call_start(p_client_id bigint, p_contact_id bigint, p_phone_number_id bigint, p_key_sha256 text) returns jsonb
+-- the caller's own, for the app to ring); {refused: <the gate's reason>, until} when the voice gate does not let it go; or {ask: true,
+-- closed, quiet, local, first_name} when it is a closed day (EN312) or the contact's quiet hours (EN313, the texting window in their zone;
+-- local: their time, null when their zone is not known), so the person may confirm (p_anyway). Nothing is written but the call.
+-- p_key_sha256: the hash of the outbound address's random key (the app keeps the key only in the addresses it gives Twilio).
+create function public.call_start(p_client_id bigint, p_contact_id bigint, p_phone_number_id bigint, p_key_sha256 text,
+                                  p_anyway boolean default false) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_phone text;
+  v_zone text;
+  v_first text;
   v_demo boolean;
   v_cell text;
   v_gate jsonb;
+  v_closed boolean := false;
+  v_quiet boolean := false;
   v_call bigint;
 begin
-  select k.phone into v_phone from public.contacts k
+  select k.phone, k.timezone, k.first_name into v_phone, v_zone, v_first from public.contacts k
   where k.id = p_contact_id and k.client_id = p_client_id and k.client_id = any (array(select private.accessible_client_ids()));
   if not found then
     raise exception 'contact not found' using errcode = 'CL001';
+  end if;
+  -- one ringing call per person (fix round 1, M-1): two tabs, Call and Call back, or a retry wait for each other here
+  perform pg_advisory_xact_lock(hashtextextended('call_start:' || (select auth.uid())::text, 0));
+  if exists (select 1 from public.calls x
+             where x.placed_by = (select auth.uid()) and x.direction = 'out' and x.status in ('ringing_agent', 'connecting')
+               and x.created_at > now() - interval '45 seconds') then
+    raise exception 'a call is ringing' using errcode = 'CL008';
   end if;
   if v_phone is null then
     raise exception 'no phone' using errcode = 'CL003';
@@ -94,10 +115,23 @@ begin
   if not v_demo and not exists (select 1 from public.phone_numbers n where n.id = p_phone_number_id and n.client_id = p_client_id and n.provider = 'twilio') then
     raise exception 'number not found' using errcode = 'CL004';
   end if;
-  -- every gate runs for a demo agency too (EN283)
-  v_gate := private.send_gate(p_client_id, p_contact_id, 'voice', 'transactional', null, 'call', null, false, now());
-  if v_gate ->> 'decision' is distinct from 'send' then
+  -- every gate runs for a demo agency too (EN283); "Call anyway" skips only the closed-day hold, as a member's own text does (EN187)
+  v_gate := private.send_gate(p_client_id, p_contact_id, 'voice', 'transactional', null, 'call', null, coalesce(p_anyway, false), now());
+  if v_gate ->> 'reason' = 'CLOSED_DAY' then
+    v_closed := true;
+  elsif v_gate ->> 'decision' is distinct from 'send' then
     return jsonb_strip_nulls(jsonb_build_object('refused', coalesce(v_gate ->> 'reason', 'GATE_ERROR'), 'until', v_gate -> 'until'));
+  end if;
+  if not coalesce(p_anyway, false) then
+    begin
+      v_quiet := private.quiet_until(v_zone, v_phone, now(), (select m from public.messaging_settings m where m.client_id = p_client_id)) is not null;
+    exception when others then
+      v_quiet := false; -- no texting window or zone to read: nothing to ask
+    end;
+    if v_closed or v_quiet then
+      return jsonb_build_object('ask', true, 'closed', v_closed, 'quiet', v_quiet, 'first_name', v_first,
+                                'local', case when v_quiet and private.is_zone_name(v_zone) then to_char(now() at time zone v_zone, 'FMHH12:MI AM') end);
+    end if;
   end if;
   insert into public.calls (client_id, contact_id, phone_number_id, provider, provider_call_id, direction, started_at, placed_by, status, out_key_sha256)
   values (p_client_id, p_contact_id, case when v_demo then null else p_phone_number_id end, case when v_demo then 'demo' else 'twilio' end,
@@ -108,10 +142,10 @@ begin
   return jsonb_build_object('call_id', v_call, 'demo', v_demo, 'cell', v_cell);
 end;
 $$;
-revoke execute on function public.call_start(bigint, bigint, bigint, text) from public, anon;
-grant execute on function public.call_start(bigint, bigint, bigint, text) to authenticated;
+revoke execute on function public.call_start(bigint, bigint, bigint, text, boolean) from public, anon;
+grant execute on function public.call_start(bigint, bigint, bigint, text, boolean) to authenticated;
 
--- The person answered their cell: the call moves from ringing_agent to connecting once, under the row's lock, with Twilio's call id, and
+-- The person answered their cell and pressed 1 (EN310): the call moves from ringing_agent to connecting once, under the row's lock, with Twilio's call id, and
 -- the route gets what it dials ({to, first_name, from, record_calls, record_notice}). null for an unknown call, one already connected (a
 -- replay), another call's id, or a contact, number or phone gone meanwhile: the route answers 404 and dials nothing.
 create function public.call_connect(p_client_id bigint, p_call_id bigint, p_call_sid text) returns jsonb
@@ -257,9 +291,10 @@ revoke execute on function private.call_preview(public.calls) from public, anon,
 
 -- ---------------------------------------------------------------- outcomes
 
--- The outcome of a call of a client the caller reaches (CL005 otherwise, and for an unknown id): a call out, or one in that was answered,
--- with a contact (CL006 otherwise). The same outcome again changes nothing; another one can be chosen until 15 minutes [A] after the first
--- was (CL007). Each change fires call.outcome once, for the contact, with {outcome, direction} to match a trigger's choices.
+-- The outcome of a call of a client the caller reaches (CL005 otherwise, and for an unknown id): a finished call out (ended, not connected,
+-- demo), or one in that was answered and has its length, with a contact, first chosen within a day [A] of the call's end (CL006 otherwise;
+-- fix round 1, M-3). The same outcome again changes nothing; another one can be chosen until 15 minutes [A] after the first was (CL007).
+-- Each change fires call.outcome once, for the contact, with {outcome, direction} to match a trigger's choices.
 create function public.call_outcome_set(p_call_id bigint, p_outcome text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -274,7 +309,10 @@ begin
   if p_outcome is null or p_outcome not in ('connected', 'left_voicemail', 'no_answer', 'wrong_number', 'booked') then
     raise exception 'not an outcome' using errcode = '22023';
   end if;
-  if c.contact_id is null or not (c.direction = 'out' or coalesce(c.answered, false)) then
+  if c.contact_id is null
+     or not (case when c.direction = 'out' then coalesce(c.status in ('ended', 'not_connected', 'demo'), false)
+                  else coalesce(c.answered, false) and c.duration_seconds is not null end)
+     or (c.outcome_at is null and c.created_at + make_interval(secs => coalesce(c.duration_seconds, 0)) < now() - interval '24 hours') then
     raise exception 'no outcome for this call' using errcode = 'CL006';
   end if;
   if c.outcome is not distinct from p_outcome then
@@ -317,7 +355,8 @@ revoke execute on function private.enrollment_from_call() from public, anon, aut
 
 -- ---------------------------------------------------------------- the gate (newest body: 20261014131504_text_back.sql)
 
--- As before, with gate 1's call triggers leaving out call.outcome (Task R4b-1). ponytail: gate 1 checks live runs of the workflow by
+-- As before, with gate 1's call triggers leaving out call.outcome (Task R4b-1), and gate 3 leaving out the missed-call reply's consent for a
+-- workflow After a call (EN311). ponytail: gate 1 checks live runs of the workflow by
 -- contact (Task 83 review M1): a from_call run on one deal or appointment also blocks texts in a sibling run of the same workflow for the
 -- same contact (it over-blocks, which fails safe). Upgrade: pass the run's id to the gate.
 create or replace function private.send_gate(p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint,
@@ -384,10 +423,12 @@ begin
       return private.gate_result('block', 'SMS_NOT_A_CLIENT', null, 'email', v_first);
     end if;
   end if;
-  -- 3
+  -- 3 (Ruling EN311: the missed-call reply's consent never counts for a workflow After a call; the exception is one reply)
   select c.status into v_consent
   from public.consents c
   where c.client_id = p_client_id and c.contact_id = p_contact_id and c.channel = p_channel and c.purpose = p_purpose
+    and not (c.source = 'missed_call' and exists (select 1 from public.workflows w
+                                                   where w.id = p_workflow_id and w.client_id = p_client_id and 'call.outcome' = any (w.trigger_kinds)))
   order by c.captured_at desc, c.id desc
   limit 1;
   if v_consent = 'revoked' then
@@ -459,3 +500,18 @@ $$;
 
 revoke execute on function private.send_gate(bigint, bigint, text, text, bigint, text, text, boolean, timestamptz)
   from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- the daily trim (newest body: 20261013131014_calls.sql)
+
+-- As before, after closing a call out whose end never came (fix round 1, M-2): one still starting or connecting 2 hours [A] after it began
+-- is not connected (its thread line and preview stop reading "in progress"; nothing can dial it, as only Twilio's own signed request can).
+create or replace function private.calls_trim() returns void
+language sql set search_path = ''
+as $$
+  update public.calls c set status = 'not_connected', answered = coalesce(c.answered, false)
+  where c.direction = 'out' and c.status in ('ringing_agent', 'connecting') and c.created_at < now() - interval '2 hours';
+  delete from public.calls c
+  where c.created_at < now() - interval '13 months'
+    and (c.created_at < now() - interval '5 years' or not private.status_only_sms(c.client_id));
+$$;
+revoke execute on function private.calls_trim() from public, anon, authenticated, service_role;

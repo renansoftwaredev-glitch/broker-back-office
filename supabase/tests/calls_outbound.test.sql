@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(83);
 
 -- Self-contained (as calls.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -30,7 +30,18 @@ insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
 insert into contacts (client_id, first_name, phone, timezone)
   select c.id, v.f, v.p, 'America/Chicago' from clients c
-  join (values ('A', 'Ann', '+13125550111'), ('A', 'Bo', '+13125550112'), ('A', 'Nil', null), ('C', 'Cy', '+13125550113')) v (cn, f, p) on v.cn = c.name;
+  join (values ('A', 'Ann', '+13125550111'), ('A', 'Bo', '+13125550112'), ('A', 'Nil', null), ('A', 'Mo', '+13125550114'), ('C', 'Cy', '+13125550113')) v (cn, f, p)
+    on v.cn = c.name;
+-- a zone where it is afternoon now (texts and calls go without a question) and one where it is night (EN313's question); one of these ten
+-- always is, whatever the hour
+create temp table zones as
+select (select z from unnest(array['Pacific/Honolulu', 'America/Los_Angeles', 'America/Chicago', 'America/Sao_Paulo', 'Europe/London', 'Europe/Moscow',
+                                   'Asia/Kolkata', 'Asia/Shanghai', 'Australia/Sydney', 'Pacific/Auckland']) z
+        where extract(hour from now() at time zone z) between 12 and 17 limit 1) as open,
+       (select z from unnest(array['Pacific/Honolulu', 'America/Los_Angeles', 'America/Chicago', 'America/Sao_Paulo', 'Europe/London', 'Europe/Moscow',
+                                   'Asia/Kolkata', 'Asia/Shanghai', 'Australia/Sydney', 'Pacific/Auckland']) z
+        where extract(hour from now() at time zone z) not between 7 and 20 limit 1) as quiet;
+update contacts set timezone = (select open from zones) where first_name in ('Ann', 'Cy');
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'voice', 'manual' from contacts where first_name = 'Bo';
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
 insert into messaging_settings (client_id, sms_provider, a2p_status, a2p_provider) select id, 'twilio', 'approved', 'twilio' from clients;
@@ -39,6 +50,7 @@ create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
        (select id from contacts where first_name = 'Ann') as k, (select id from contacts where first_name = 'Bo') as b,
        (select id from contacts where first_name = 'Nil') as nil, (select id from contacts where first_name = 'Cy') as cy,
+       (select id from contacts where first_name = 'Mo') as mo,
        (select n.id from phone_numbers n join clients c on c.id = n.client_id where c.name = 'A') as n,
        (select n.id from phone_numbers n join clients c on c.id = n.client_id where c.name = 'C') as nc,
        '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2,
@@ -51,14 +63,15 @@ create function pg_temp.as_user(p_user uuid, p_aal text default 'aal2') returns 
 $$;
 grant execute on function pg_temp.as_user(uuid, text) to authenticated, service_role;
 -- call_start as `p_user` for contact p_contact of client A from A's number
-create function pg_temp.start(p_user uuid, p_contact bigint, p_number bigint default null, p_aal text default 'aal2') returns jsonb language plpgsql as $$
+create function pg_temp.start(p_user uuid, p_contact bigint, p_number bigint default null, p_aal text default 'aal2', p_anyway boolean default false) returns jsonb
+language plpgsql as $$
 begin
   perform pg_temp.as_user(p_user, p_aal);
   set local role authenticated;
-  return public.call_start((select a from fx), p_contact, coalesce(p_number, (select n from fx)), (select key from fx));
+  return public.call_start((select a from fx), p_contact, coalesce(p_number, (select n from fx)), (select key from fx), p_anyway);
 end;
 $$;
-grant execute on function pg_temp.start(uuid, bigint, bigint, text) to authenticated;
+grant execute on function pg_temp.start(uuid, bigint, bigint, text, boolean) to authenticated;
 -- call_outcome_set as `p_user`
 create function pg_temp.outcome(p_user uuid, p_call bigint, p_outcome text, p_aal text default 'aal2') returns void language plpgsql as $$
 begin
@@ -114,6 +127,12 @@ select results_eq($$select last_direction, last_channel, preview, unread from co
   $$values ('out', 'call', 'Call in progress', 0)$$, 'the conversation shows the call, nothing unread');
 select is(pg_temp.start((select s from fx), (select k from fx)) ->> 'cell', '+13125550193', 'assigned staff call with their own cell');
 reset role;
+-- one ringing call per person (fix round 1, M-1): a second press while the first still rings is refused, whatever the contact
+select throws_ok($$select pg_temp.start((select m from fx), (select k from fx))$$, 'CL008', null, 'a second call while their first one rings: refused');
+reset role;
+select throws_ok($$select pg_temp.start((select m from fx), (select b from fx))$$, 'CL008', null, 'to another contact too');
+reset role;
+update calls set created_at = now() - interval '46 seconds' where placed_by in ((select m from fx), (select s from fx));
 select throws_ok($$select pg_temp.start((select s2 from fx), (select k from fx))$$, 'CL001', null, 'staff not on the client: the contact is not found');
 reset role;
 select throws_ok($$select pg_temp.start((select m from fx), (select k from fx), null, 'aal1')$$, 'CL001', null, 'before MFA: not found');
@@ -142,14 +161,33 @@ select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'refused', '
 reset role;
 delete from consents where channel = 'voice';
 insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Closed', (now() at time zone 'UTC')::date - 1, (now() at time zone 'UTC')::date + 1 from fx;
-select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'refused', 'CLOSED_DAY', 'a closed day');
+select is(pg_temp.start((select m from fx), (select k from fx)), '{"ask": true, "local": null, "quiet": false, "closed": true, "first_name": "Ann"}'::jsonb,
+  'a closed day asks first (EN312), and writes nothing');
+reset role;
+update contacts set timezone = (select quiet from zones) where first_name = 'Ann';
+select is(pg_temp.start((select m from fx), (select k from fx)) - 'local',
+  '{"ask": true, "quiet": true, "closed": true, "first_name": "Ann"}'::jsonb, 'a closed day in their quiet hours asks once for both');
+reset role;
+select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'local', to_char(now() at time zone (select quiet from zones), 'FMHH12:MI AM'),
+  'with their own time of day (EN313)');
 reset role;
 delete from client_closed_days;
+select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'quiet', 'true', 'their quiet hours alone ask too');
+reset role;
+update contacts set timezone = (select open from zones) where first_name = 'Ann';
 update messaging_settings set holds = '{"all": true}' where client_id = (select a from fx);
 select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'refused', 'COUNSEL_HOLD', 'the owner paused the client');
 reset role;
 update messaging_settings set holds = '{"all": false, "workflows": []}' where client_id = (select a from fx);
-select is((select count(*) from calls), (select calls from before_gate), 'a refused call writes nothing');
+select is((select count(*) from calls), (select calls from before_gate), 'a refused or asked call writes nothing');
+-- "Call anyway" (p_anyway) goes on a closed day, never through Do not disturb
+insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Closed', (now() at time zone 'UTC')::date - 1, (now() at time zone 'UTC')::date + 1 from fx;
+select is(pg_temp.start((select m from fx), (select b from fx), null, 'aal2', true), '{"refused": "DND"}'::jsonb, 'Call anyway never goes through Do not disturb');
+reset role;
+create temp table anyway as select pg_temp.start((select m from fx), (select k from fx), null, 'aal2', true) as r;
+reset role;
+select is((select status from calls where id = (select (r ->> 'call_id')::bigint from anyway)), 'ringing_agent', 'Call anyway on a closed day rings');
+delete from client_closed_days;
 -- a demo agency (EN283): no cell, no number; recorded, never rung
 create temp table demo (r jsonb);
 grant insert, select on demo to authenticated;
@@ -190,14 +228,14 @@ select public.call_record((select a from fx), jsonb_build_object('provider', 'tw
 reset role;
 select results_eq($$select status, answered, duration_seconds from calls where id = (select call from ids)$$, $$values ('ended', true, 185)$$,
   'answered, then ended: its length kept');
-select is((select preview from conversations where contact_id = (select k from fx)), 'Call, 4 min', 'the list says how long');
+select is((select private.call_preview(c) from calls c where c.id = (select call from ids)), 'Call, 4 min', 'the list says how long');
 -- staff's call: their cell never answered
 set local role service_role;
 update calls set provider_call_id = 'CA' || repeat('2', 32) where placed_by = (select s from fx);
 select public.call_record((select a from fx), jsonb_build_object('provider', 'twilio', 'provider_call_id', 'CA' || repeat('2', 32), 'answered', false, 'ended', true));
 reset role;
 select results_eq($$select status, answered from calls where placed_by = (select s from fx)$$, $$values ('not_connected', false)$$, 'never connected');
-select is((select preview from conversations where contact_id = (select k from fx)), 'Call, not connected', 'and says so');
+select is((select private.call_preview(c) from calls c where c.placed_by = (select s from fx)), 'Call, not connected', 'and says so');
 select is((select count(*) from private.automation_events where kind = 'call.missed'), 0::bigint, 'a call out nobody answered is no missed call');
 select is((select count(*) from consents where source = 'missed_call'), 0::bigint, 'and gives no texting consent');
 -- a call in is as before
@@ -248,7 +286,20 @@ reset role;
 set local role service_role;
 select public.call_record((select a from fx), jsonb_build_object('provider', 'twilio', 'provider_call_id', 'CAanswered', 'direction', 'in', 'contact_id', (select k from fx), 'answered', true));
 reset role;
+select throws_ok($$select pg_temp.outcome((select m from fx), (select id from calls where provider_call_id = 'CAanswered'), 'left_voicemail')$$, 'CL006', null,
+  'an answered call in that has not ended yet (no length) has none (fix round 1, M-3)');
+reset role;
+select throws_ok($$select pg_temp.outcome((select m from fx), (select (r ->> 'call_id')::bigint from anyway), 'booked')$$, 'CL006', null, 'nor a call out still ringing');
+reset role;
+set local role service_role;
+select public.call_record((select a from fx), jsonb_build_object('provider', 'twilio', 'provider_call_id', 'CAanswered', 'duration_seconds', 60, 'ended', true));
+reset role;
 select lives_ok($$select pg_temp.outcome((select m from fx), (select id from calls where provider_call_id = 'CAanswered'), 'left_voicemail')$$, 'an answered call in has one');
+reset role;
+insert into calls (client_id, contact_id, provider, provider_call_id, direction, answered, duration_seconds, created_at)
+  select a, k, 'twilio', 'CAold', 'in', true, 120, now() - interval '25 hours' from fx;
+select throws_ok($$select pg_temp.outcome((select m from fx), (select id from calls where provider_call_id = 'CAold'), 'booked')$$, 'CL006', null,
+  'a day after a call ended, no first outcome (M-3)');
 reset role;
 select is(pg_temp.outcome_events((select id from calls where provider_call_id = 'CAanswered')) -> 0 -> 'match', '{"outcome": "left_voicemail", "direction": "in"}'::jsonb,
   'its direction is in');
@@ -271,6 +322,16 @@ select is(pg_temp.gate('After', 'transactional'), null, 'with their consent it g
 select is(pg_temp.gate('After', 'marketing'), 'NO_CONSENT', 'a marketing text needs marketing consent');
 select is(pg_temp.gate('Mixed', 'transactional'), 'TEXT_BACK_BLOCKED', 'Missed call among its triggers: still blocked (the missed-call exception does not extend)');
 select is(pg_temp.gate('Missed', 'transactional'), null, 'the missed-call reply still goes');
+-- EN311 (the reviewer's probe): Mo's only text consent is the missed-call reply's
+insert into consents (client_id, contact_id, channel, purpose, status, source, evidence) select a, mo, 'sms', 'transactional', 'granted', 'missed_call', 'call 1' from fx;
+create function pg_temp.gate_mo(p_name text) returns text language sql as $$
+  select private.send_gate((select a from fx), (select mo from fx), 'sms', 'transactional', (select id from public.workflows where name = p_name), null, null, false,
+                           '2026-10-14 12:00 America/Chicago') ->> 'reason';
+$$;
+select is(pg_temp.gate_mo('After'), 'NO_CONSENT', 'After a call never texts on the missed-call reply''s consent (EN311)');
+select is(pg_temp.gate_mo('Missed'), null, 'the missed-call reply itself still goes on it');
+insert into consents (client_id, contact_id, channel, purpose, status, source) select a, mo, 'sms', 'transactional', 'granted', 'form' from fx;
+select is(pg_temp.gate_mo('After'), null, 'with a consent of their own, After a call texts');
 -- EN32b: a run added by an After a call run carries no call
 insert into workflows (client_id, name, draft, trigger_kinds) select a, v.n, '{}', '{manual}' from fx join (values ('ChildAfter'), ('ChildMissed')) v (n) on true;
 insert into workflow_versions (client_id, workflow_id, version, definition) select client_id, id, 1, '{}' from workflows where name in ('After', 'Missed', 'ChildAfter', 'ChildMissed');
@@ -285,10 +346,21 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
 select is((select array_agg(e.from_call order by x.external_id) from enrollments e join private.automation_events x on x.id = e.caused_by_event_id),
   array[false, true], 'added by After a call: no call carried; added by Missed call: carried (EN32b as before)');
 
+-- ---------------------------------------------------------------- the nightly close of calls out whose end never came (M-2)
+
+insert into calls (client_id, contact_id, provider, provider_call_id, direction, status, answered, created_at)
+  select a, k, 'twilio', v.sid, 'out', v.st, v.ans, now() - v.ago from fx
+  join (values ('CAstuck1', 'ringing_agent', null::boolean, interval '3 hours'), ('CAstuck2', 'connecting', true, interval '3 hours'),
+               ('CAyoung1', 'ringing_agent', null, interval '1 hour')) v (sid, st, ans, ago) on true;
+select private.calls_trim();
+select results_eq($$select provider_call_id, status, answered from calls where provider_call_id in ('CAstuck1', 'CAstuck2', 'CAyoung1') order by provider_call_id$$,
+  $$values ('CAstuck1', 'not_connected', false), ('CAstuck2', 'not_connected', true), ('CAyoung1', 'ringing_agent', null::boolean)$$,
+  'a call out still starting or connecting after 2 hours is closed as not connected; a younger one is left');
+
 -- ---------------------------------------------------------------- the functions
 
 select is((select count(*) from pg_proc p
-           where p.oid in ('public.call_start(bigint, bigint, bigint, text)'::regprocedure, 'public.call_connect(bigint, bigint, text)'::regprocedure,
+           where p.oid in ('public.call_start(bigint, bigint, bigint, text, boolean)'::regprocedure, 'public.call_connect(bigint, bigint, text)'::regprocedure,
                            'public.call_outcome_set(bigint, text)'::regprocedure, 'public.call_record(bigint, jsonb)'::regprocedure,
                            'private.enrollment_from_call()'::regprocedure)
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
@@ -298,12 +370,12 @@ select is((select count(*) from pg_proc p where p.oid in ('private.send_gate(big
              and not p.prosecdef and p.proconfig @> array['search_path=""']),
   2::bigint, 'the gate and the preview stay invokers with an empty search_path');
 select is((select array_agg(f || ':' || r order by f, r) from unnest(array['anon', 'authenticated', 'service_role']) r,
-             unnest(array['public.call_start(bigint, bigint, bigint, text)', 'public.call_connect(bigint, bigint, text)', 'public.call_outcome_set(bigint, text)',
+             unnest(array['public.call_start(bigint, bigint, bigint, text, boolean)', 'public.call_connect(bigint, bigint, text)', 'public.call_outcome_set(bigint, text)',
                           'public.call_record(bigint, jsonb)', 'private.send_gate(bigint, bigint, text, text, bigint, text, text, boolean, timestamptz)',
                           'private.call_preview(public.calls)', 'private.enrollment_from_call()']) f
            where has_function_privilege(r, f, 'execute')),
   array['public.call_connect(bigint, bigint, text):service_role', 'public.call_outcome_set(bigint, text):authenticated',
-        'public.call_record(bigint, jsonb):service_role', 'public.call_start(bigint, bigint, bigint, text):authenticated'],
+        'public.call_record(bigint, jsonb):service_role', 'public.call_start(bigint, bigint, bigint, text, boolean):authenticated'],
   'members start calls and choose outcomes; only the service role connects and records; the gate, the preview and the trigger are nobody''s');
 
 select * from finish();

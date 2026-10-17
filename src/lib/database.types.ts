@@ -3239,7 +3239,7 @@ isOneToOne: false
 { Args: { "p_call": Json,"p_client_id": number }; Returns: number
                            },
 "call_start":
-{ Args: { "p_client_id": number,"p_contact_id": number,"p_key_sha256": string,"p_phone_number_id": number }; Returns: Json
+{ Args: { "p_anyway"?: boolean,"p_client_id": number,"p_contact_id": number,"p_key_sha256": string,"p_phone_number_id": number }; Returns: Json
                            },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {
