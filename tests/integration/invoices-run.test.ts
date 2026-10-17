@@ -429,3 +429,59 @@ test("two sends of one draft at once: the second finds it claimed (or marked as 
 
   expect(email.sent).toEqual([]);
 });
+
+// Task C134: Mark as sent claims the draft as Send does and marks the row it claimed (the repeating rule is kept from it). Re-review R-5: a
+// draft another send claimed is "being sent", not "not Manual".
+test("Mark as sent claims the draft: a save between its read and its claim is what the rule keeps; one another send claimed is being sent", async () => {
+  const c = await client("Marked meanwhile");
+  const ana = await contact(c);
+  session.client = owner.client;
+  const repeat = { kind: "repeat" as const, frequency: "monthly" as const, interval: "1", ends: "never" as const, max_count: "", ends_on: "", send_days_before: "3" };
+  const saved = await saveInvoiceDraft({ client_id: c, contact_id: ana, lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "", tax_labels: [], tax_inclusive: false, due_on: addDays(today(), 10), title: "Invoice", plan: repeat });
+  if (!saved.ok) throw new Error(saved.error);
+  // another tab's save used STRAY5 and lost the race for the row: Mark as sent keeps no use of it
+  const stray = await saveCoupon({ client_id: c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+  if (!stray.ok) throw new Error(stray.error);
+  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${stray.data.id}, ${ana}, ${saved.data.id}) returning id`);
+  savedMeanwhile(
+    () =>
+      void superuserQuery(
+        `update public.invoices set lines = '[{"description":"Lawn care and edging","quantity":1,"unit_cents":9500,"taxable":false}]'::jsonb, subtotal_cents = 9500, total_cents = 9500, description = 'Lawn care and edging' where id = ${saved.data.id} returning id`,
+      ),
+  );
+  expect(await markInvoiceSent({ invoice_id: saved.data.id })).toEqual({ ok: true, data: { id: saved.data.id } });
+  expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([]);
+  expect(ok(await admin.from("recurring_invoices").select("active, description, money").eq("source_invoice_id", saved.data.id).single(), "read the rule")).toMatchObject({
+    active: true,
+    description: "Lawn care and edging",
+    money: { total_cents: 9500 },
+  });
+  expect(await row(saved.data.id)).toMatchObject({ status: "open", total_cents: 9500, sent_at: expect.any(String) });
+
+  // claimed by another send before the list was loaded again: being sent, so Send finishes it
+  const claimed = await draft(c, ana);
+  superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${claimed} returning id`);
+  expect(await markInvoiceSent({ invoice_id: claimed })).toEqual({ ok: false, error: "This invoice is being sent, so it cannot be changed. Send it again to finish it." });
+  // claimed between Mark as sent's read and its claim: the other send's claim stands, and nothing is marked
+  const racing = await draft(c, ana);
+  savedMeanwhile(() => void superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${racing} returning id`));
+  expect(await markInvoiceSent({ invoice_id: racing })).toEqual({ ok: false, error: "This invoice changed meanwhile. Reload the page and try again." });
+  expect(await row(racing)).toMatchObject({ status: "draft", sent_at: null, provider_tried_at: expect.any(String) });
+});
+
+// Task C134 (re-review R-3): the uses of a coupon the claimed row does not carry are freed only once the send cannot be let go any more. A
+// send refused before then leaves alone the use another tab's save has just recorded (and is about to put on the draft).
+test("a refused send leaves another tab's just-recorded coupon use alone", async () => {
+  const c = await client("Refused keeps the use");
+  const nobody = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo" }).select("id").single(), "a contact with no email").id;
+  session.client = owner.client;
+  const coupon = await saveCoupon({ client_id: c, code: "KEEP5", kind: "fixed", value: "5", max_redemptions: "1", limit_per_contact: "", starts_on: "", ends_on: "" });
+  if (!coupon.ok) throw new Error(coupon.error);
+  const saved = await saveInvoiceDraft({ client_id: c, contact_id: nobody, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
+  if (!saved.ok) throw new Error(saved.error);
+  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${coupon.data.id}, ${nobody}, ${saved.data.id}) returning id`);
+  fakes.email = fakeEmail().sender;
+  expect(await send(saved.data.id)).toMatchObject({ ok: false }); // no email address: refused, and the claim is let go
+  expect(await row(saved.data.id)).toMatchObject({ status: "draft", provider_tried_at: null });
+  expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ coupon_id: coupon.data.id }]);
+});

@@ -261,7 +261,8 @@ test("Mark as sent opens a Manual draft with no message, for owners and admins (
   fake.ok("rpc.invoice_issue_token", null);
   fake.ok("invoices.update", [{ id: 31 }]);
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
-  expect(fake.one("invoices.update").payload).toMatchObject({ status: "open", sent_at: expect.any(String) });
+  // Task C134: claimed first (as Send claims), then opened
+  expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ provider: "manual", provider_tried_at: expect.any(String) }, { status: "open", sent_at: expect.any(String) }]);
   fake.ok("invoices.select", { ...draft, provider: "stripe" });
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a Manual invoice can be marked as sent. Send this one instead." });
   vi.unstubAllEnvs();

@@ -12,11 +12,13 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
 import { POST } from "@/app/(public)/e/[token]/answer/route";
-import { copyInvoice, extendEstimate, type InvoiceDraftInput, saveInvoiceDraft, sendEstimate } from "@/lib/actions/payments";
+import { copyInvoice, extendEstimate, type InvoiceDraftInput, saveCoupon, saveInvoiceDraft, sendEstimate } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import type { Json } from "@/lib/database.types";
 import { loadAllPacks } from "@/lib/packs/load";
-import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
+import { openAcceptedInvoice } from "@/lib/payments/estimates";
+import { type PaymentProvider, type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
@@ -570,4 +572,80 @@ test("an estimate swept to expired while it is being extended keeps its day, and
   });
   expect(await extendEstimate({ invoice_id: est.id })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
   expect(ok(await admin.from("invoices").select("status, expires_on").eq("id", est.id).single(), "read the estimate")).toEqual({ status: "expired", expires_on: addDays(today(), 2) });
+});
+
+// Task C134: an estimate's Send claims the draft (as an invoice's Send does, Ruling EN250) and sends the row it claimed: a save that lands
+// between the send's first read and its claim is what the email says (amount, what it is for, valid-until day). A refused send lets the
+// claim go; a claimed draft says it is being sent; only the coupon the estimate carries keeps a use (the accepted invoice takes its uses).
+test("a save between an estimate send's read and its claim is what the email says; a refused send lets it go", async () => {
+  const c = await client("Estimate saved meanwhile");
+  const { ana, deal } = await customer(c);
+  session.client = owner.client;
+  const coupon = await saveCoupon({ client_id: c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+  if (!coupon.ok) throw new Error(coupon.error);
+  const saved = await saveInvoiceDraft(estimateOf(c, ana, deal));
+  if (!saved.ok) throw new Error(saved.error);
+  // another tab's save used STRAY5 and lost the race for the row
+  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${coupon.data.id}, ${ana}, ${saved.data.id}) returning id`);
+  const later = addDays(today(), 45);
+  const real = owner.client as unknown as { from: (table: string) => unknown };
+  let done = false;
+  session.client = new Proxy(real, {
+    get(target, key, receiver) {
+      if (key !== "from") return Reflect.get(target, key, receiver);
+      return (table: string) => {
+        // the send reads the client right after the estimate: the other tab's save lands in between
+        if (table === "clients" && !done) {
+          done = true;
+          superuserQuery(
+            `update public.invoices set lines = '[{"description":"Kitchen remodel, all phases","quantity":1,"unit_cents":450000,"taxable":false}]'::jsonb, subtotal_cents = 450000, total_cents = 450000, description = 'Kitchen remodel, all phases', expires_on = '${later}' where id = ${saved.data.id} returning id`,
+          );
+        }
+        return real.from(table);
+      };
+    },
+  });
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await sendEstimate({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const valid = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${later}T00:00:00Z`));
+  expect(email.sent[0]!.body).toContain(`for Kitchen remodel, all phases: $4,500.00, valid until ${valid}.`);
+  expect(ok(await admin.from("invoices").select("status, total_cents, expires_on").eq("id", saved.data.id).single(), "read the estimate")).toEqual({ status: "open", total_cents: 450_000, expires_on: later });
+  expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([]);
+
+  // refused (no email address): the claim is let go, so the draft can be changed again
+  session.client = owner.client;
+  const nobody = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo" }).select("id").single(), "a contact with no email").id;
+  const second = await saveInvoiceDraft(estimateOf(c, nobody, null));
+  if (!second.ok) throw new Error(second.error);
+  expect(await sendEstimate({ invoice_id: second.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: false });
+  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", second.data.id).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
+  expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toMatchObject({ ok: true });
+  // claimed by a send (one cut off, or another tab's): it is being sent, whatever its provider
+  superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${second.data.id} returning id`);
+  expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toEqual({ ok: false, error: "This estimate is being sent, so it cannot be changed. Send it again to finish it." });
+});
+
+// Task C134 (re-review R-2): the accepted estimate's invoice is made at the provider from the row hostInvoice claimed, never from its
+// caller's earlier read. The default provider is looked up between that read and the claim: a save lands there.
+test("the accepted estimate's invoice: a save between its read and the claim is what Stripe gets", async () => {
+  const shop = await stripeShop("Accepted saved meanwhile");
+  const { ana } = await customer(shop.c);
+  const id = ok(
+    await admin.from("invoices").insert({ client_id: shop.c, contact_id: ana, provider: "stripe", status: "draft", kind: "invoice", total_cents: 300_000, description: "Kitchen remodel" }).select("id").single(),
+    "the accepted estimate's invoice",
+  ).id;
+  let done = false;
+  const payments: PaymentRegistry = {
+    forClient: async (db, pack) => {
+      if (!done) {
+        done = true;
+        superuserQuery(`update public.invoices set total_cents = 310000, description = 'Kitchen remodel and permit' where id = ${id} returning id`);
+      }
+      return paymentRegistry.forClient(db, pack);
+    },
+  };
+  await openAcceptedInvoice(scopedDb(admin, shop.c), id, null, { payments });
+  expect(shop.onStripe().map((i) => [i.amount_due, i.items?.[0]?.description])).toEqual([[310_000, "Kitchen remodel and permit"]]);
+  expect(ok(await admin.from("invoices").select("status, total_cents").eq("id", id).single(), "read the invoice")).toEqual({ status: "open", total_cents: 310_000 });
 });

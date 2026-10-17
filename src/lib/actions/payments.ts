@@ -17,7 +17,7 @@ import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, 
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
 import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
 import { estimateMessage, estimateValues, issueEstimateLink } from "@/lib/payments/estimates";
-import { hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
+import { claimDraft, hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
 import { cancelAtProvider, SUBSCRIPTION_COLUMNS } from "@/lib/payments/subscriptions";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -90,10 +90,10 @@ async function notConnected(db: Db, pack: string | null): Promise<string> {
 }
 
 // A draft tried at its provider is no longer changed (the provider may hold it with these values). Task 92-5 fix round 1: a Manual draft is
-// claimed the same way while it is being sent.
-const triedWords = (invoice: { provider: string }) =>
-  invoice.provider === "manual"
-    ? "This invoice is being sent, so it cannot be changed. Send it again to finish it."
+// claimed the same way while it is being sent; Task C134: an estimate too (it never goes to a provider).
+const triedWords = (invoice: { provider: string; kind: string }) =>
+  invoice.provider === "manual" || invoice.kind === "estimate"
+    ? `This ${invoice.kind === "estimate" ? "estimate" : "invoice"} is being sent, so it cannot be changed. Send it again to finish it.`
     : `${PROVIDER_NAMES[invoice.provider as keyof typeof PROVIDER_NAMES] ?? "The provider"} may already have this invoice, so it cannot be changed. Remove it and make a new one.`;
 
 // The invoice as the member's own session reads it: row-level security applies the money rule (EN10), so one the member may not see is
@@ -828,12 +828,18 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
     }
     // Task 92-5 fix round 1 (review M-5, Ruling EN250): the draft is claimed first, and everything sent is worked out from the row the claim
     // returned, never from the first read. Until something reached a provider (Manual: until its message went, or its installments were
-    // made), a refusal lets the claim go, so the draft can be changed again.
-    const claim = toHost ? await claimDraft(db, read, provider!.key) : null;
+    // made), a refusal lets the claim go, so the draft can be changed again; from then on (noReturn), only the coupon that goes out keeps
+    // a use (re-review R-3).
+    const claim = toHost ? await claimDraft(db, read, provider!.key, INVOICE_COLUMNS) : null;
     const invoice = claim?.invoice ?? read;
     let letGo = !!claim;
     const release = async () => {
       if (letGo) await claim!.release();
+    };
+    const noReturn = async () => {
+      if (!letGo) return;
+      letGo = false;
+      await claim!.keep();
     };
     try {
       if (statusOnly && data.channel === "sms" && (invoice.split_plan || invoice.repeat_plan)) throw fail(PLAN_BY_EMAIL);
@@ -850,10 +856,10 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       }
       if (toHost) {
         if (invoice.split_plan) {
-          letGo = false;
+          await noReturn();
           await makeInstallments(supabase, db, invoice, provider!, to.contact);
         } else if (provider!.key !== "manual") {
-          letGo = false;
+          await noReturn();
           await hostInvoice(db, invoice, provider!, to.contact);
         }
         if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
@@ -874,7 +880,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       // a message that went (or may have gone: oneOffWords' SEND_UNKNOWN words) opens the invoice and records the first send; a refused one
       // leaves it as it was
       if (sent.ok || /not known whether/.test(sent.error)) {
-        letGo = false;
+        await noReturn();
         await markSent(db, invoice);
       } else await release();
       return sent;
@@ -883,40 +889,6 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       throw error;
     }
   });
-}
-
-// Task 92-5 fix round 1 (review M-5, Ruling EN250): a draft about to be sent is claimed (still a draft, not yet tried at a provider) on the
-// provider it goes out on, and the claim returns the row it took: a save that landed after the send's first read is what goes out, and none
-// lands after the claim (a draft tried at a provider is not saved). A draft tried before (a send cut off) is no longer saved, so it is used as
-// read. Every use of a coupon the claimed row does not carry is freed (two saves at once can each record one): the coupon that goes out is
-// the only one counted. release() lets the claim go while nothing reached a provider.
-async function claimDraft(db: Db, read: InvoiceRow, providerKey: string): Promise<{ invoice: InvoiceRow; release: () => Promise<void> }> {
-  let invoice = read;
-  let claimedAt: string | null = null;
-  if (!read.provider_tried_at) {
-    const { data: rows, error } = await db
-      .update("invoices", { provider: providerKey, provider_tried_at: new Date().toISOString() })
-      .eq("id", read.id)
-      .eq("status", "draft")
-      .is("provider_tried_at", null)
-      .select(INVOICE_COLUMNS);
-    if (error) throw dbFailure(error, "save the invoice");
-    if (!rows?.length) throw fail(CHANGED_MEANWHILE);
-    invoice = rows[0] as unknown as InvoiceRow;
-    claimedAt = invoice.provider_tried_at;
-  }
-  const release = async () => {
-    if (!claimedAt) return;
-    const { error } = await db.update("invoices", { provider_tried_at: null }).eq("id", invoice.id).eq("provider_tried_at", claimedAt).is("provider_invoice_id", null);
-    if (error) console.error("invoice: claim not let go", { code: error.code, clientId: invoice.client_id, invoiceId: invoice.id });
-  };
-  const stray = db.delete("coupon_redemptions").eq("invoice_id", invoice.id);
-  const { error: freeError } = await (invoice.coupon_id === null ? stray : stray.neq("coupon_id", invoice.coupon_id));
-  if (freeError) {
-    await release();
-    throw dbFailure(freeError, "save the invoice");
-  }
-  return { invoice, release };
 }
 
 // The invoice opened and its first send recorded (invoice.sent); a split one's installments first (each its own reminder), a repeating
@@ -1040,38 +1012,59 @@ export async function stopRepeating(input: { recurring_id: number }): Promise<Ac
 
 /** "Mark as sent" (review M5): a Manual draft opened with no message, for an invoice handed over another way (on paper, in person, or to a
  *  contact with no email or phone). Owners and admins (who hold the money power). Its link is made, so "Copy link" works after; sent_at
- *  is set (invoice.sent), so the sweep and the chaser count it from now. Task 35: a split one is split first; a repeating one starts. */
+ *  is set (invoice.sent), so the sweep and the chaser count it from now. Task 35: a split one is split first; a repeating one starts. Task C134
+ *  (Ruling EN250): the draft is claimed as Send claims it, and the row the claim took is what is marked; a refusal before it is split or
+ *  opened lets the claim go. A draft a send claimed (in flight, or cut off) is being sent: Send finishes it (re-review R-5). */
 export async function markInvoiceSent(input: { invoice_id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
-    const invoice = await readInvoice(supabase, data.invoice_id);
-    await requireClientAdmin(supabase, userId, invoice.client_id);
-    const client = await clientRow(supabase, invoice.client_id);
-    await requireMoney(supabase, invoice.client_id, client.pack_key);
-    if (invoice.installment_of) throw fail(PART_OF_PLAN);
-    if (invoice.kind !== "invoice" || invoice.status !== "draft") throw fail("Only a draft invoice can be marked as sent.");
-    if (staleRepeat(invoice, client.timezone)) throw fail(FIRST_DUE_PASSED);
-    if (invoice.provider !== "manual" || invoice.provider_invoice_id || (invoice.provider_tried_at && !invoice.split_plan)) throw fail("Only a Manual invoice can be marked as sent. Send this one instead.");
-    const db = scopedDb(createAdminSupabase(), invoice.client_id);
-    if (invoice.split_plan) await makeInstallments(supabase, db, invoice, paymentProvider("manual")!, { first_name: null, last_name: null, email: null });
-    if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
+    const read = await readInvoice(supabase, data.invoice_id);
+    await requireClientAdmin(supabase, userId, read.client_id);
+    const client = await clientRow(supabase, read.client_id);
+    await requireMoney(supabase, read.client_id, client.pack_key);
+    if (read.installment_of) throw fail(PART_OF_PLAN);
+    if (read.kind !== "invoice" || read.status !== "draft") throw fail("Only a draft invoice can be marked as sent.");
+    if (staleRepeat(read, client.timezone)) throw fail(FIRST_DUE_PASSED);
+    if (read.provider !== "manual" || read.provider_invoice_id) throw fail("Only a Manual invoice can be marked as sent. Send this one instead.");
+    // a split draft tried before was split by a Mark as sent cut off, which this one finishes
+    if (read.provider_tried_at && !read.split_plan) throw fail(triedWords(read));
+    const db = scopedDb(createAdminSupabase(), read.client_id);
+    const claim = await claimDraft(db, read, "manual", INVOICE_COLUMNS);
+    const invoice = claim.invoice;
+    let letGo = true;
+    const noReturn = async () => {
+      if (!letGo) return;
+      letGo = false;
+      await claim.keep();
+    };
     try {
-      await issueInvoiceLink(db, invoice.client_id, invoice.id);
+      if (invoice.split_plan) {
+        await noReturn();
+        await makeInstallments(supabase, db, invoice, paymentProvider("manual")!, { first_name: null, last_name: null, email: null });
+      }
+      if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
+      try {
+        await issueInvoiceLink(db, invoice.client_id, invoice.id);
+      } catch (error) {
+        console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
+        throw fail("The invoice link could not be made. Please try again.");
+      }
+      await noReturn();
+      const now = new Date().toISOString();
+      if (invoice.split_plan) await openInstallments(db, invoice.id, now);
+      const { data: rows, error } = await db
+        .update("invoices", { status: "open", sent_at: now })
+        .eq("id", invoice.id)
+        .eq("status", "draft")
+        .select("id");
+      if (error) throw dbFailure(error, "mark the invoice as sent");
+      if (!rows?.length) throw fail(CHANGED_MEANWHILE);
+      if (invoice.repeat_plan) await startRepeat(db, invoice.id);
+      return { ok: true, data: { id: invoice.id } };
     } catch (error) {
-      console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
-      throw fail("The invoice link could not be made. Please try again.");
+      if (letGo) await claim.release();
+      throw error;
     }
-    const now = new Date().toISOString();
-    if (invoice.split_plan) await openInstallments(db, invoice.id, now);
-    const { data: rows, error } = await db
-      .update("invoices", { status: "open", sent_at: now })
-      .eq("id", invoice.id)
-      .eq("status", "draft")
-      .select("id");
-    if (error) throw dbFailure(error, "mark the invoice as sent");
-    if (!rows?.length) throw fail(CHANGED_MEANWHILE);
-    if (invoice.repeat_plan) await startRepeat(db, invoice.id);
-    return { ok: true, data: { id: invoice.id } };
   });
 }
 
@@ -1101,40 +1094,58 @@ const STAND_IN_ESTIMATE_LINK = `https://app.example.test/e/${"x".repeat(43)}`; /
  * customer accepts or declines it. The message is checked before the link is made; one that went (or may have gone) opens the estimate
  * and records its first send (estimate.sent, which starts the follow-up). The link is the estimate's one link, so sending again sends the
  * same one. A funding client's estimate goes by email only (the funding offer policy); its stored copy leaves out the amount (EN10), and
- * every stored copy masks the link (EN14). One past its valid-until day is not sent.
+ * every stored copy masks the link (EN14). One past its valid-until day is not sent. Task C134 (Ruling EN250): a draft is claimed first, and
+ * the message is the row the claim took (its amount, lines and valid-until day); a refusal lets the claim go, and once the message may have
+ * gone only the coupon the estimate carries keeps a use (its accepted invoice takes the estimate's uses).
  */
 export async function sendEstimate(input: { invoice_id: number; channel: "sms" | "email"; request_id: string }): Promise<ActionResult<{ message_id: number; status: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
-    const estimate = await readInvoice(supabase, data.invoice_id);
-    const client = await clientRow(supabase, estimate.client_id);
-    await requireMoney(supabase, estimate.client_id, client.pack_key);
-    if (estimate.kind !== "estimate") throw fail("Only an estimate can be sent from here.");
-    if (!["draft", "open"].includes(estimate.status)) throw fail("This estimate was answered, expired or withdrawn, so it is not sent again.");
-    if (estimate.contact_id === null) throw fail("This estimate has no contact to send it to.");
+    const read = await readInvoice(supabase, data.invoice_id);
+    const client = await clientRow(supabase, read.client_id);
+    await requireMoney(supabase, read.client_id, client.pack_key);
+    if (read.kind !== "estimate") throw fail("Only an estimate can be sent from here.");
+    if (!["draft", "open"].includes(read.status)) throw fail("This estimate was answered, expired or withdrawn, so it is not sent again.");
+    if (read.contact_id === null) throw fail("This estimate has no contact to send it to.");
     const statusOnly = isStatusOnly(client.pack_key);
     if (statusOnly && data.channel === "sms") throw fail(ESTIMATE_BY_EMAIL);
-    if (estimate.expires_on && estimate.expires_on < localDate(new Date(), client.timezone)) throw fail("Its valid-until day has passed. Change it on the draft, or make a new estimate.");
-    const to = await recipientOf(supabase, estimate.contact_id);
-    const db = scopedDb(createAdminSupabase(), estimate.client_id);
-    const message = { ...estimateMessage(estimate, data.channel), requestId: data.request_id, userId };
-    const problem = oneOffProblem(db, to, { ...message, values: estimateValues(estimate, STAND_IN_ESTIMATE_LINK) });
-    if (problem) return problem;
-    let link: string;
+    if (read.expires_on && read.expires_on < localDate(new Date(), client.timezone)) throw fail("Its valid-until day has passed. Change it on the draft, or make a new estimate.");
+    const to = await recipientOf(supabase, read.contact_id);
+    const db = scopedDb(createAdminSupabase(), read.client_id);
+    const claim = read.status === "draft" ? await claimDraft(db, read, read.provider, INVOICE_COLUMNS) : null;
+    const estimate = claim?.invoice ?? read;
+    let letGo = !!claim;
+    const release = async () => {
+      if (letGo) await claim!.release();
+    };
     try {
-      link = await issueEstimateLink(db, estimate.client_id, estimate.id);
+      const message = { ...estimateMessage(estimate, data.channel), requestId: data.request_id, userId };
+      const problem = oneOffProblem(db, to, { ...message, values: estimateValues(estimate, STAND_IN_ESTIMATE_LINK) });
+      if (problem) {
+        await release();
+        return problem;
+      }
+      let link: string;
+      try {
+        link = await issueEstimateLink(db, estimate.client_id, estimate.id);
+      } catch (error) {
+        console.error("estimate: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: estimate.client_id });
+        throw fail("The estimate link could not be made. Please try again.");
+      }
+      const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked: { link: "[estimate link]", ...(statusOnly && { amount: "[amount]" }) } });
+      if (sent.ok || /not known whether/.test(sent.error)) {
+        letGo = false;
+        await claim?.keep(); // the point of no return
+        const opened = await db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
+        if (opened.error) throw dbFailure(opened.error, "open the estimate");
+        const first = await db.update("invoices", { sent_at: new Date().toISOString() }).eq("id", estimate.id).is("sent_at", null);
+        if (first.error) throw dbFailure(first.error, "record the send");
+      } else await release();
+      return sent;
     } catch (error) {
-      console.error("estimate: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: estimate.client_id });
-      throw fail("The estimate link could not be made. Please try again.");
+      await release();
+      throw error;
     }
-    const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked: { link: "[estimate link]", ...(statusOnly && { amount: "[amount]" }) } });
-    if (sent.ok || /not known whether/.test(sent.error)) {
-      const opened = await db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
-      if (opened.error) throw dbFailure(opened.error, "open the estimate");
-      const first = await db.update("invoices", { sent_at: new Date().toISOString() }).eq("id", estimate.id).is("sent_at", null);
-      if (first.error) throw dbFailure(first.error, "record the send");
-    }
-    return sent;
   });
 }
 

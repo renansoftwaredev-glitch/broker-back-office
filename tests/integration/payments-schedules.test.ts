@@ -16,7 +16,7 @@ import { type InvoiceDraftInput, markInvoiceSent, saveCoupon, saveInvoiceDraft, 
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { loadRecord } from "@/lib/automation/effects";
 import { loadAllPacks } from "@/lib/packs/load";
-import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
+import { type PaymentProvider, type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
 import { issueDate, splitInstallments } from "@/lib/payments/schedule";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
@@ -413,4 +413,65 @@ test("the deal's balance leaves out late fees", async () => {
   );
   const loaded = await loadRecord(scopedDb(admin, c), { subject_type: "opportunity", subject_id: job, contact_id: ana, workflow_id: 0 }, "create_deal", { value: "deal_balance" }, { timezone: ZONE, packKey: "hvac" });
   expect(loaded).toEqual({ ok: true, record: { timezone: ZONE, balance: 210_000 } });
+});
+
+// Task C134 (re-review R-2, concern 1): the engine's send of a repeating invoice's next one claims the draft and sends the row it claimed. A
+// member's save that lands between the engine's read and its claim (the default provider is looked up in between) is what Stripe, the email
+// and the row say; on Manual too. A refused Manual send lets the claim go, so the draft can still be changed.
+test("the engine's repeating send works from the row it claimed: Stripe, the email and the row carry a save made meanwhile", async () => {
+  for (const onStripe of [true, false]) {
+    const shop = onStripe ? await stripeShop("Repeat saved meanwhile") : { c: await client("Manual repeat saved meanwhile"), onStripe: () => [] };
+    const ana = await contact(shop.c);
+    session.client = owner.client;
+    const plan = { kind: "repeat" as const, frequency: "monthly" as const, interval: "1", ends: "never" as const, max_count: "", ends_on: "", send_days_before: "4" };
+    const saved = await saveInvoiceDraft(draftOf(shop.c, ana, { lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }], due_on: addDays(today(), 10), plan }));
+    if (!saved.ok) throw new Error(saved.error);
+    fakes.email = fakeEmail().sender;
+    expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+    const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
+    ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
+    expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
+    const issued = ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
+    // a member's save used STRAY5 on it and lost the race for the row: the send keeps no use of it
+    const stray = await saveCoupon({ client_id: shop.c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+    if (!stray.ok) throw new Error(stray.error);
+    superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${shop.c}, ${stray.data.id}, ${ana}, ${issued}) returning id`);
+    let done = false;
+    const payments: PaymentRegistry = {
+      forClient: async (db, pack) => {
+        if (!done) {
+          done = true;
+          superuserQuery(
+            `update public.invoices set lines = '[{"description":"Lawn care and edging","quantity":1,"unit_cents":9500,"taxable":false}]'::jsonb, subtotal_cents = 9500, total_cents = 9500, description = 'Lawn care and edging' where id = ${issued} returning id`,
+          );
+        }
+        return paymentRegistry.forClient(db, pack);
+      },
+    };
+    const email = fakeEmail();
+    await tick({ providers: { email: email.sender, payments }, log: quiet });
+    expect(email.sent).toHaveLength(1);
+    expect(email.sent[0]!.body).toContain("for Lawn care and edging: $95.00");
+    if (onStripe) expect(shop.onStripe().map((i) => i.amount_due)).toEqual([8_000, 9_500]);
+    expect(ok(await admin.from("invoices").select("status, total_cents").eq("id", issued).single(), "read it")).toEqual({ status: "open", total_cents: 9_500 });
+    expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", issued), "read the uses")).toEqual([]);
+  }
+
+  // refused (the contact has no email address): the owners are told, and the claim is let go
+  const c = await client("Manual repeat refused");
+  const ana = await contact(c);
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft(draftOf(c, ana, { due_on: addDays(today(), 10), plan: { kind: "repeat", frequency: "monthly", interval: "1", ends: "never", max_count: "", ends_on: "", send_days_before: "4" } }));
+  if (!saved.ok) throw new Error(saved.error);
+  fakes.email = fakeEmail().sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
+  ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
+  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
+  const issued = ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
+  ok(await admin.from("contacts").update({ email: null }).eq("id", ana).select("id"), "the contact's email is taken off");
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toEqual([]);
+  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
 });
