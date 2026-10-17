@@ -698,12 +698,12 @@ const coreTriggers: TriggerSpec[] = [
   defineTrigger({
     kind: "a2p.status_changed",
     connector: "core",
-    label: "A2P status changed",
+    label: "Texting registration changed",
     subjects: ["client", "opportunity"],
     params: z.strictObject({}),
     vars: ["status_label"],
     fields: [],
-    describe: () => "The A2P texting registration changes status",
+    describe: () => "The texting registration changes status",
   }),
   // Task 84b: a document sent for signature (its first email went), opened, or signed by everyone (Task 84a's signing_emit, once per
   // request). The subject is the deal the request was sent from, else the contact.

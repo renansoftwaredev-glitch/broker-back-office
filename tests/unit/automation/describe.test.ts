@@ -273,7 +273,7 @@ describe("describeEvent", () => {
   test("a block with a task fallback says so", () => {
     expect(describeEvent(event({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "task" } }), ctx)).toBe("Blocked: no SMS consent → task created");
     expect(describeEvent(event({ kind: "blocked", reason_code: "A2P_NOT_APPROVED", detail: { channel: "sms", then: "email" } }), ctx)).toBe(
-      "Blocked: texts wait for A2P approval → email instead",
+      "Blocked: texts wait until the texting registration is approved → email instead",
     );
     expect(describeEvent(event({ kind: "blocked", reason_code: "RUNS_PER_DAY", node_id: null }), ctx)).toBe("Not started again: 10 runs for this contact in 24 hours");
   });

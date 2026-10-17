@@ -115,7 +115,7 @@ test("a text-to-pay before A2P approval is refused with the reason and offers em
   Object.assign(fakes, { sms: sms.sender, email: email.sender, registry: payments.registry });
   const request = randomUUID();
 
-  expect(await pay(k, "sms", request)).toEqual({ ok: false, error: "Texts wait for A2P approval. Send it by email instead?", emailInstead: true });
+  expect(await pay(k, "sms", request)).toEqual({ ok: false, error: "Texts wait until the texting registration is approved. Send it by email instead?", emailInstead: true });
   expect(sms.sent).toEqual([]);
   expect(await messagesOf(c)).toEqual([]);
 

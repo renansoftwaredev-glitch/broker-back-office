@@ -115,8 +115,8 @@ test.describe.serial("workflows", () => {
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
     await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Connect Twilio to send texts",
-      "Texts wait for A2P approval",
+      "Set up texting for this client",
+      "Texts wait until the texting registration is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);
@@ -231,6 +231,8 @@ test.describe.serial("workflows", () => {
     await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
     await expect(page.getByText("Off, version 1", { exact: true })).toBeVisible(); // published and not switched on (acceptance 7)
+    // Task 92-10b (C103): nothing changed since, so Publish would make the same version again
+    await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
     await builderTab(page, "Versions");
     await expect(page.getByText(/^Version 1 \(live\), published /)).toBeVisible();
     // the draft's updated_at was read again after publishing: the next edit saves and the next publish is not refused (no false WF001)
@@ -1775,8 +1777,8 @@ test.describe.serial("workflows", () => {
     ]);
     await expect(speed.getByRole("list", { name: "To set up for this business" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Connect Twilio to send texts",
-      "Texts wait for A2P approval",
+      "Set up texting for this client",
+      "Texts wait until the texting registration is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
       "Add a pipeline in Settings → Pipelines",
@@ -1804,8 +1806,8 @@ test.describe.serial("workflows", () => {
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
     await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Connect Twilio to send texts",
-      "Texts wait for A2P approval",
+      "Set up texting for this client",
+      "Texts wait until the texting registration is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);

@@ -50,8 +50,8 @@ test("parseListParams keeps q, status, folder, subfolders and trigger and drops 
 test("Needs attention holds workflows with failed runs, or with needs while on", () => {
   expect(needsAttention(row({ failed: 2 }))).toBe(true); // failed runs, on or off
   expect(needsAttention(row({ enabled: true, failed: 1 }))).toBe(true);
-  expect(needsAttention(row({ enabled: true, needs: ["Connect Twilio to send texts"] }))).toBe(true);
-  expect(needsAttention(row({ enabled: false, needs: ["Connect Twilio to send texts"] }))).toBe(false); // nothing runs while it is off
+  expect(needsAttention(row({ enabled: true, needs: ["Set up texting for this client"] }))).toBe(true);
+  expect(needsAttention(row({ enabled: false, needs: ["Set up texting for this client"] }))).toBe(false); // nothing runs while it is off
   expect(needsAttention(row({ enabled: true, active: 4, waiting: 2 }))).toBe(false);
   expect(needsAttention(row({ failed: 3, deleted: "Deleted Oct 9 · removed for good Jan 7" }))).toBe(false); // the trash is not attention
 });

@@ -119,10 +119,10 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
     const emailed = texts.length > 0 && texts.every(hasFallback) && status.a2p !== "approved";
     if (texts.length) {
       // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a status-only client texts
-      // through it only
-      const connect = status.statusOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`;
+      // through it only. Task 92-10b (C103): the texting provider and A2P are not named (the owner's words: "texting", "texting registration")
+      const connect = status.statusOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : "Set up texting for this client";
       if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
-      if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until A2P is approved" : "Texts wait for A2P approval");
+      if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until the texting registration is approved" : "Texts wait until the texting registration is approved");
     }
     if (refused.length && refused.every(hasFallback)) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
     else if (refused.length) out.push("Only status, document, stip and appointment texts go to this client's customers");

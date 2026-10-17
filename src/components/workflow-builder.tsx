@@ -464,6 +464,7 @@ function Editor({
           name={name}
           setName={setName}
           changed={live !== null && !sameDefinition(def, live)}
+          upToDate={live !== null && sameDefinition(def, live)}
           status={message}
           statusError={status === "error"}
           canRetry={canRetry}
@@ -621,7 +622,7 @@ function Editor({
 // actions. Test and Publish move to a bar pinned to the bottom of a phone screen. Owners and admins see Publish and the switch; staff edit
 // the draft and test it. The switch of a workflow never published cannot be pressed, and says why.
 function BuilderHeader({
-  headRef, clientId, data, name, setName, changed, status, statusError, canRetry, retry, saved, publishing, published, fixes, onFixes, onPublish, missing, setPublished, onTest, onBulk, enqueue,
+  headRef, clientId, data, name, setName, changed, upToDate, status, statusError, canRetry, retry, saved, publishing, published, fixes, onFixes, onPublish, missing, setPublished, onTest, onBulk, enqueue,
   tab, tabHref,
 }: {
   headRef: RefObject<HTMLDivElement | null>;
@@ -630,6 +631,7 @@ function BuilderHeader({
   name: string;
   setName: (name: string) => void;
   changed: boolean;
+  upToDate: boolean; // the draft is the live version: publishing would make the same version again (Task 92-10b, C103)
   status: string;
   statusError: boolean;
   canRetry: boolean;
@@ -792,7 +794,7 @@ function BuilderHeader({
               Test with a contact
             </Button>
             {canManage && (
-              <Button type="button" disabled={!saved || publishing} onClick={() => publishDialog.current?.showModal()}>
+              <Button type="button" disabled={!saved || publishing || upToDate} title={upToDate ? "Nothing changed since the last publish" : undefined} onClick={() => publishDialog.current?.showModal()}>
                 Publish
               </Button>
             )}

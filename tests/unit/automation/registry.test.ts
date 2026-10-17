@@ -48,7 +48,7 @@ const CORE_TRIGGERS = {
   "appointment.no_show": "Appointment no-show",
   "appointment.completed": "Appointment completed",
   // Task 29
-  "a2p.status_changed": "A2P status changed",
+  "a2p.status_changed": "Texting registration changed",
   // Task 30
   "message.replied": "Reply received",
   "call.missed": "Missed call",

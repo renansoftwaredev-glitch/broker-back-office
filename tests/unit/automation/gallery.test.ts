@@ -183,7 +183,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "appointment.changed": { params: {}, reads: "Starts when an appointment's time changes." },
   "appointment.no_show": { params: {}, reads: "Starts when an appointment is marked no-show." },
   "appointment.completed": { params: {}, reads: "Starts when an appointment is marked completed." },
-  "a2p.status_changed": { params: {}, reads: "Starts when the A2P texting registration changes status." },
+  "a2p.status_changed": { params: {}, reads: "Starts when the texting registration changes status." },
   "message.replied": { params: {}, reads: "Starts when a contact replies." },
   "call.missed": { params: {}, reads: "Starts when a call to one of your numbers is not answered." },
   "document.sent": { params: {}, reads: "Starts when a document is sent for signature." },

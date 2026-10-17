@@ -31,7 +31,7 @@ export const REASON_TEXT: Record<string, string> = {
   NO_CONSENT: "no consent for this message",
   OPTED_OUT: "they opted out",
   DND: "Do not disturb is on for this channel", // Task 28b: the contact's switch for the message's channel
-  A2P_NOT_APPROVED: "texts wait for A2P approval",
+  A2P_NOT_APPROVED: "texts wait until the texting registration is approved",
   CLOSED_DAY: "the business is closed that day",
   CAP_MARKETING: "the daily limit of marketing texts",
   CAP_SMS: "the daily limit of texts",
