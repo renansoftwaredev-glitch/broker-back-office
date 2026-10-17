@@ -1808,7 +1808,9 @@ export async function seedComposer(clientId: number): Promise<{ dex: number; car
   const timezone = zones.find((z) => hourIn(z) >= 11 && hourIn(z) <= 17);
   if (!timezone) throw new Error("no zone is in the afternoon now");
   const number = `+1312555${String(clientId % 10000).padStart(4, "0")}`;
-  must(await admin.from("messaging_settings").upsert({ client_id: clientId, sms_provider: "twilio" }, { onConflict: "client_id" }).select("client_id"), "text through Twilio");
+  must(await admin.from("messaging_settings").upsert({ client_id: clientId, sms_provider: "twilio", email_provider: "resend" }, { onConflict: "client_id" }).select("client_id"), "text through Twilio, email through Resend");
+  // email on too (fix round 1, M5: Email is off when no email account is connected); no email is sent here
+  must(await admin.from("connections").upsert({ client_id: clientId, provider: "resend", status: "connected", account_ref: "hello@composer.example.test" }, { onConflict: "client_id,provider" }).select("id"), "connect Resend");
   must(await admin.from("connections").upsert({ client_id: clientId, provider: "twilio", status: "connected", account_ref: "AC" + "0".repeat(32) }, { onConflict: "client_id,provider" }).select("id"), "connect Twilio");
   must(await admin.from("phone_numbers").insert({ client_id: clientId, provider: "twilio", e164: number, provider_ref: `PN${String(clientId).padStart(32, "0")}` }).select("id"), "add the number");
   const person = async (first: string, last: string, fields: { phone?: string; email?: string }) =>

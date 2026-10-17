@@ -267,6 +267,7 @@ test.describe.serial("conversations", () => {
       const thread = page.getByRole("region", { name: /^Messages and calls with Uma Emailed/ });
       await expect(thread).toContainText("We can come Thursday at 9.");
       await expect(thread).toContainText(`Sent by ${ownerEmail}`);
+      await expect(thread).toContainText("CC: office.e2e@example.test"); // fix round 1, M2: kept on the sent message
       await expect(row(page, "Uma Emailed")).toContainText("We can come Thursday at 9.");
       expect(account.emails.at(-1)).toMatchObject({ to: ["uma.e2e@example.test"], subject: "Thursday visit" });
       expect(JSON.parse(account.emails.at(-1)!.body)).toMatchObject({ cc: ["office.e2e@example.test"] });
@@ -357,15 +358,20 @@ test.describe.serial("conversations", () => {
     await expect(box).toHaveAttribute("aria-expanded", "false");
     await expect(replies).toBeHidden();
 
-    // the counter, read out politely
-    const counter = dex.locator("[aria-live='polite']", { hasText: / texts?/ });
-    await box.fill("a".repeat(160));
-    await expect(counter).toHaveText("1 text · 0 left");
-    await box.press("End");
-    await box.pressSequentially("a");
-    await expect(counter).toHaveText("2 texts");
+    // the counter: Dex has had no text yet, so it counts the business name and STOP line the send adds (fix round 1, M1); a screen reader
+    // hears only the number of texts, when it changes (M6)
+    const counter = dex.locator("p.tabular-nums");
+    const heard = dex.locator("[data-slot='texts-live']");
+    await expect(heard).toHaveAttribute("aria-live", "polite");
+    await expect(counter).not.toHaveAttribute("aria-live");
+    await box.fill("Hi");
+    await expect(counter).toHaveText("1 text · 121 left (includes the business name and STOP line)"); // "E2E Composer: " + 2 + the STOP line
+    await expect(heard).toHaveText("1 text");
+    await box.fill("a".repeat(140));
+    await expect(counter).toHaveText("2 texts (includes the business name and STOP line)");
+    await expect(heard).toHaveText("2 texts");
     await box.fill("Thanks \u{1F600}");
-    await expect(counter).toHaveText("1 text · 61 left"); // an emoji makes it a UCS-2 text of 70
+    await expect(counter).toHaveText("1 text · 24 left (includes the business name and STOP line)"); // an emoji makes it a UCS-2 text of 70
     await box.fill("See bit.ly/x");
     await expect(dex).toContainText("Carriers often filter texts with public short links.");
 
@@ -401,8 +407,10 @@ test.describe.serial("conversations", () => {
     const when = dex.getByLabel("Date and time (Chicago time)");
     await expect(when).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:00$/);
     await expect(dex.getByText(/^Goes (Today|Tomorrow) \d{1,2}:00 (AM|PM), Chicago time$/)).toBeVisible();
-    await dex.getByRole("button", { name: "Schedule", exact: true }).click();
+    // fix round 1, I1: with Send later open, Ctrl+Enter schedules, as the Schedule button does; nothing goes now
+    await box.press("Control+Enter");
     await expect(dex.getByText("Scheduled.", { exact: true })).toBeVisible();
+    await expect(dex.getByRole("alert")).toHaveCount(0);
     await expect(box).toHaveValue("");
     const thread = page.getByRole("region", { name: /^Messages and calls with Dex Texter/ });
     await expect(thread).toContainText("Can we do 3 PM?");
@@ -410,8 +418,22 @@ test.describe.serial("conversations", () => {
     await expect(row(page, "Dex Texter")).toContainText("Is Friday open?"); // the list's preview waits until it is sent
     await axe(page);
 
-    await thread.getByRole("button", { name: "Cancel the scheduled text to Dex" }).click();
+    // fix round 1, M3: Edit changes the words and the time in place
+    await thread.getByRole("button", { name: "Edit the scheduled text to Dex" }).click();
+    const edit = thread.getByRole("form", { name: "Edit the scheduled text" });
+    const at = edit.getByLabel("Date and time (Chicago time)");
+    const later = new Date(Date.parse(`${await at.inputValue()}:00Z`) + 3_600_000).toISOString().slice(0, 16); // an hour later, as typed
+    const hour = Number(later.slice(11, 13));
+    await edit.getByLabel("Message").fill("Can we do 4 PM?");
+    await at.fill(later);
+    await axe(page);
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(thread).toContainText("Can we do 4 PM?");
     await expect(thread).not.toContainText("Can we do 3 PM?");
+    await expect(thread.getByText(new RegExp(`^Scheduled for (Today|Tomorrow) ${hour % 12 || 12}:00 ${hour < 12 ? "AM" : "PM"}, Chicago time$`))).toBeVisible();
+
+    await thread.getByRole("button", { name: "Cancel the scheduled text to Dex" }).click();
+    await expect(thread).not.toContainText("Can we do 4 PM?");
     await expect(thread.getByText(/^Scheduled for/)).toHaveCount(0);
   });
 
@@ -433,6 +455,11 @@ test.describe.serial("conversations", () => {
     await add.getByLabel("Reply (required)").fill("Again");
     await add.getByRole("button", { name: "Add saved reply" }).click();
     await expect(add.getByLabel("Name (required)")).toHaveAccessibleDescription(/A saved reply already has this name/);
+    // fix round 1, I2: a Social Security number is refused on the field that holds it
+    await add.getByLabel("Name (required)").fill("Gate code 2");
+    await add.getByLabel("Reply (required)").fill("My SSN is 078-05-1120");
+    await add.getByRole("button", { name: "Add saved reply" }).click();
+    await expect(add.getByLabel("Reply (required)")).toHaveAccessibleDescription(/Sensitive number: store it in the vault/);
     await page.getByRole("button", { name: "Edit Gate code" }).click();
     const edit = page.getByRole("form", { name: "Edit Gate code" });
     await edit.getByLabel("Reply (required)").fill("The gate code is 9876.");

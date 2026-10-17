@@ -88,7 +88,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).single(),
     supabase
       .from("messages")
-      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number")
+      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc")
       .match(mine)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })

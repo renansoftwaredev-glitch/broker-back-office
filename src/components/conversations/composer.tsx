@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import type { Snippet } from "@/lib/conversations/inbox";
-import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn } from "@/lib/conversations/compose";
+import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, textsWords } from "@/lib/conversations/compose";
 import { formatPhone } from "@/lib/contacts/phone";
 import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 
@@ -40,6 +40,8 @@ export type ComposerProps = {
   defaultNumber: string | null;
   emailFrom: string | null;
   replySubject: string;
+  // the business name when this will be the contact's first text (the send adds it and the STOP line), else null (fix round 1, M1)
+  firstFrom: string | null;
   snippets: Snippet[];
   statusOnly: boolean;
   name: string;
@@ -164,14 +166,16 @@ export function Composer(props: ComposerProps) {
         return;
       }
     }
+    // fix round 1, I1: the shortcut does what the form's main button does: Send, or Schedule while Send later is open
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      void send(channel);
+      formRef.current?.requestSubmit();
     }
   }
 
   const sent = (words: string) => {
-    writeDraft(draftKey(userId, conversationId, channel), EMPTY);
+    // fix round 1, M7: the words went, so no channel of this conversation keeps them as a draft
+    for (const c of ["sms", "email"] as const) writeDraft(draftKey(userId, conversationId, c), EMPTY);
     setDraft({ ...EMPTY, subject: props.replySubject });
     setLater(null);
     setNotice(words);
@@ -361,9 +365,15 @@ export function Composer(props: ComposerProps) {
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <p id={`${id}-hint`}>{snippets.length > 0 ? COMPOSE_WORDS.snippetsHint : "Placeholders such as {{contact.first_name}} are filled in when it sends."}</p>
           {channel === "sms" && (
-            <p id={counterId} aria-live="polite" className="tabular-nums">
-              {counterWords(draft.body)}
-            </p>
+            <>
+              <p id={counterId} className="tabular-nums">
+                {counterWords(draft.body, props.firstFrom)}
+              </p>
+              {/* fix round 1, M6: read out only when the number of texts changes, not on every key */}
+              <span className="sr-only" aria-live="polite" data-slot="texts-live">
+                {textsWords(draft.body, props.firstFrom)}
+              </span>
+            </>
           )}
         </div>
         {short && <p className="text-sm text-warning">{COMPOSE_WORDS.shortener}</p>}

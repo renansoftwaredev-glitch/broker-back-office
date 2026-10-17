@@ -139,6 +139,7 @@ function MessageEntry({ m, first, timeZone, day, sender }: { m: Thread["messages
         )}
       >
         {m.channel === "email" && m.subject && <p className="mb-1 font-semibold">{m.subject}</p>}
+        <Copies cc={m.cc} bcc={m.bcc} />
         {m.body || <span className="italic opacity-80">No text</span>}
       </div>
       {delivery && <p className={cn("text-xs", bad ? "text-destructive" : "text-muted-foreground")}>{delivery}</p>}
@@ -196,6 +197,7 @@ function ScheduledEntry({ s, first, timeZone, now, sender }: { s: Thread["schedu
       </p>
       <div className="rounded-2xl rounded-br-sm border border-dashed border-primary/60 bg-card px-3.5 py-2.5 text-sm leading-[1.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]">
         {email && s.subject && <p className="mb-1 font-semibold">{s.subject}</p>}
+        <Copies cc={s.cc} bcc={s.bcc} />
         {s.body}
       </div>
       <p className={cn("flex items-center gap-1 text-xs", bad ? "text-destructive" : "text-muted-foreground")}>
@@ -204,6 +206,17 @@ function ScheduledEntry({ s, first, timeZone, now, sender }: { s: Thread["schedu
       </p>
       {s.status === "scheduled" && <ScheduledActions row={s} timeZone={timeZone} who={first} />}
     </li>
+  );
+}
+
+// who an email was copied to (fix round 1, M2): a line each, above the words
+function Copies({ cc, bcc }: { cc: string[] | null; bcc: string[] | null }) {
+  if (!cc?.length && !bcc?.length) return null;
+  return (
+    <p className="mb-1 text-xs opacity-90 [overflow-wrap:anywhere]">
+      {cc?.length ? <span className="block">CC: {cc.join(", ")}</span> : null}
+      {bcc?.length ? <span className="block">BCC: {bcc.join(", ")}</span> : null}
+    </p>
   );
 }
 

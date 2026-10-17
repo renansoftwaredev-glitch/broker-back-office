@@ -52,7 +52,8 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
   const setup = row(sending, "load the texting setup");
   const settings = one(setup?.messaging_settings);
-  const texting = sendingReady(settings ? { email_provider: settings.email_provider, sms_provider: settings.sms_provider } : null, setup?.connections ?? []).sms;
+  const ready = sendingReady(settings ? { email_provider: settings.email_provider, sms_provider: settings.sms_provider } : null, setup?.connections ?? []);
+  const texting = ready.sms;
   const admin = canManageBilling(roles, client.agency_id);
   const teamOptions = team.map((m) => ({ userId: m.userId, email: m.email }));
   const listHref = inboxHref(base, filters, {});
@@ -62,7 +63,9 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
         userId,
         timeZone: client.timezone,
         texting,
+        emailing: ready.email, // fix round 1, M5: Email is off, with why, when no email account is connected
         statusOnly: isStatusOnly(client.pack_key),
+        business: client.name,
       })
     : null;
 
@@ -141,7 +144,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
 function composerProps(
   thread: Thread,
   data: Awaited<ReturnType<typeof readComposer>>,
-  { userId, timeZone, texting, statusOnly }: { userId: string; timeZone: string; texting: boolean; statusOnly: boolean },
+  { userId, timeZone, texting, emailing, statusOnly, business }: { userId: string; timeZone: string; texting: boolean; emailing: boolean; statusOnly: boolean; business: string },
 ): ComposerProps {
   const { contact, conversation, messages } = thread;
   const sms = !contact.phone
@@ -153,7 +156,9 @@ function composerProps(
         : data.dnd.includes("sms")
           ? COMPOSE_WORDS.textsDnd
           : null;
-  const email = !contact.email ? COMPOSE_WORDS.noEmail : data.dnd.includes("email") ? COMPOSE_WORDS.emailDnd : null;
+  const email = !contact.email ? COMPOSE_WORDS.noEmail : !emailing ? COMPOSE_WORDS.emailingOff : data.dnd.includes("email") ? COMPOSE_WORDS.emailDnd : null;
+  // the gate's first-text rule (EN189): no text to this contact went yet (sent, delivered or demo); the thread holds the newest 200
+  const first = !messages.some((m) => m.channel === "sms" && m.direction === "out" && ["sent", "delivered", "demo"].includes(m.status));
   const subject = messages.find((m) => m.channel === "email" && m.subject?.trim())?.subject?.trim() ?? ""; // newest first
   return {
     contactId: contact.id,
@@ -169,6 +174,7 @@ function composerProps(
     snippets: data.snippets,
     statusOnly,
     name: contactName(contact),
+    firstFrom: first ? business : null,
   };
 }
 
