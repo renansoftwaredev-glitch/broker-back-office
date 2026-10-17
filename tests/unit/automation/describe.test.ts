@@ -148,6 +148,18 @@ test("a run paused by a client's delete says so in its status and its history", 
   expect(reasonText("CLIENT_DELETED")).toBe("the client was deleted");
 });
 
+// Task 92-10b (C106, T76 review M5): the last try's failure never promises another try; a hold still does
+test("a failed, paused or task-making step never says it tries again", () => {
+  const ctx: LogContext = { stepLabel: () => "Calculate a value", zone: "America/Chicago" };
+  const line = (kind: string, reason_code: string): LogEvent => ({ kind, reason_code, detail: {}, node_id: "n_calc0001", created_at: "2026-10-09T14:00:00Z", test: false });
+  expect(describeEvent(line("step_failed", "DB_40001"), ctx)).toBe("Failed: the database was busy");
+  expect(describeEvent(line("failed", "GHL_UNREACHABLE"), ctx)).toBe("Failed: GoHighLevel could not be reached");
+  expect(describeEvent(line("paused", "STRIPE_LOCKED"), ctx)).toBe("Paused: Stripe was busy with this record");
+  expect(runStatus({ status: "failed", error_code: "DB_40001", next_run_at: null }, 0)).toBe("Failed: the database was busy");
+  expect(failureTitle({ label: "Calculate a value" }, "STRIPE_KEY_IN_USE", {}, undefined)).toBe('Step "Calculate a value" did not run: Stripe was still working on an earlier try.');
+  expect(describeEvent({ ...line("held", "DB_40001"), detail: {} }, ctx)).toBe("Held: the database was busy, so it tries again");
+});
+
 test("codes built from parts read as words too", () => {
   expect(reasonText("WEBHOOK_HTTP_500")).toBe("the other side answered with error 500");
   expect(reasonText("WEBHOOK_HTTP_0")).toBe("no answer"); // carry 4

@@ -135,6 +135,8 @@ export const REASON_TEXT: Record<string, string> = {
   // other workflows and calculations (Task 76): engine_effect's EN003 is recorded as TARGET_NOT_STARTABLE
   TARGET_NOT_STARTABLE: "the other workflow is off or cannot be started by hand",
   EN003: "the other workflow is off or cannot be started by hand",
+  TARGET_GONE: "the other workflow no longer exists", // Task 92-10b (C105): gone, or never this client's
+  TARGET_DELETED: "the other workflow is in Deleted",
   CALC_DIVIDE_BY_ZERO: "a calculation divided by zero",
   CALC_TYPE: "the calculation does not fit the field's type",
   CALC_EMPTY: "a field it calculates with is empty",
@@ -387,12 +389,18 @@ export function reasonText(code: string | null | undefined): string {
   return "something went wrong";
 }
 
+// A reason once the step or run has stopped (failed, paused, or left a person a task): "so it tries again" (a busy database, a provider
+// asking to wait) is no longer true there, so it is left out (Task 92-10b, C106; T76 review M5). A hold keeps it: that one does try again.
+const finalText = (code: string | null | undefined): string => reasonText(code).replace(/, so it tries again$/, "");
+
 // The task a failed or blocked step leaves when its on_fail makes one (Task 9; the test run shows the same words). `workflow`: the name of
 // the workflow "Add to another workflow" could not start (Task 76), read when the step ran.
 export function failureTitle(spec: Pick<ActionSpec, "label">, code: string, detail: Record<string, unknown>, channel: "sms" | "email" | undefined, workflow?: string): string {
   if (code === "NO_ASSIGNEE") return "Nobody to assign: check the people in this step";
   if (code === "TARGET_NOT_STARTABLE") return `Could not add them to ${workflow ?? "the other workflow"}: turn it on and give it a 'Started from a contact' trigger`;
-  let words = code === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : (REASON_TEXT[code] ?? "it could not be done");
+  if (code === "TARGET_GONE") return "Could not add them to the other workflow: it no longer exists. Choose another in this step";
+  if (code === "TARGET_DELETED") return `Could not add them to ${workflow ?? "the other workflow"}: it is in Deleted. Restore it, or choose another in this step`;
+  let words = code === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : Object.hasOwn(REASON_TEXT, code) ? finalText(code) : "it could not be done";
   if (typeof detail.key === "string") words += ` (${detail.key})`;
   return channel ? `${channel === "sms" ? "Text" : "Email"} not sent: ${words}. Contact them another way.` : `Step "${spec.label}" did not run: ${words}.`;
 }
@@ -564,9 +572,9 @@ export function runStatus(run: { status: string; error_code: string | null; next
     case "paused":
       // Retry or Skip would pause it again at once (it is at its 500th step): only Remove helps (carry 2)
       if (run.error_code === "LOOP_NODE_VISITS") return "Paused: the run reached 500 steps. Remove it; Retry and Skip would pause it again.";
-      return `Paused: ${reasonText(run.error_code)}`;
+      return `Paused: ${finalText(run.error_code)}`;
     case "failed":
-      return `Failed: ${reasonText(run.error_code)}`;
+      return `Failed: ${finalText(run.error_code)}`;
     case "completed":
       return "Completed";
     case "exited":
@@ -701,7 +709,7 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       if (typeof detail.dnd_removed === "string" && Object.hasOwn(DND_REMOVED, detail.dnd_removed)) return `Done: ${name} (${DND_REMOVED[detail.dnd_removed]})`;
       return e.test ? `Test: would do «${name}». Nothing was changed.` : `Done: ${name}`;
     case "step_failed":
-      return `Failed: ${reason}${key}${then}`;
+      return `Failed: ${finalText(e.reason_code)}${key}${then}`;
     case "step_unknown": {
       const why = e.reason_code === "INTERRUPTED" ? "the step was cut off before its outcome was known" : "the provider did not answer";
       return channel || detail.message_id !== undefined ? `Not sure it was sent: ${why}. It will not be sent again.` : `Not sure it ran: ${why}. It will not run again.`;
@@ -742,9 +750,9 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
     case "goal":
       return "Reached a goal";
     case "paused":
-      return `Paused: ${reason}`;
+      return `Paused: ${finalText(e.reason_code)}`;
     case "failed":
-      return `Failed: ${reason}`;
+      return `Failed: ${finalText(e.reason_code)}`;
     case "completed":
       return "Completed";
     case "exited":

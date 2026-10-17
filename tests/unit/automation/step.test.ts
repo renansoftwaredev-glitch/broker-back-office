@@ -1259,6 +1259,20 @@ describe("other workflows and calculations", () => {
     expect(db.lines.map((l) => l.reason_code)).toEqual(["TARGET_NOT_STARTABLE"]);
   });
 
+  // Task 92-10b (C105, T76 review M4): a workflow that is gone or in Deleted is said as such, never as "turn it on"
+  test("a workflow that is gone or in Deleted fails into a task that says so", async () => {
+    const trashed = { workflows: () => ({ data: { id: 9, name: "Reminders", enabled: true, deleted_at: "2026-10-01T00:00:00Z", trigger_kinds: ["manual"] } }) };
+    for (const [records, code, title] of [
+      [{ workflows: () => ({ data: null }) }, "TARGET_GONE", "Could not add them to the other workflow: it no longer exists. Choose another in this step"],
+      [trashed, "TARGET_DELETED", "Could not add them to Reminders: it is in Deleted. Restore it, or choose another in this step"],
+    ] as const) {
+      const db = stub({}, null, null, records);
+      await runStep(context(db.db, [startIn("n_add00001"), after]));
+      expect(db.rpcs.filter((r) => r.name === "engine_apply").map((r) => r.args.p_effect)).toEqual([{ kind: "task_create", title, due_at: iso(NOW) }]);
+      expect(db.lines.map((l) => l.reason_code)).toEqual([code]);
+    }
+  });
+
   test("an amount from a field of the wrong kind fails the step in words, and nothing is written (M2)", async () => {
     const records = {
       field_definitions: () => ({ data: [{ key: "visits", type: "number", options: null, required: false }, { key: "deposit", type: "money", options: null, required: false }] }),

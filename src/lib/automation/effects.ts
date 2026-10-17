@@ -90,9 +90,13 @@ export async function loadRecord(
     const { data, error } = await ("key" in ref ? query.eq("key", ref.key) : query.eq("id", ref.id)).maybeSingle();
     if (error) throw dbError("read the other workflow", error);
     const target = data as { id: number; name: string; enabled: boolean; deleted_at: string | null; trigger_kinds: string[] } | null;
-    // GoHighLevel's rule: only a workflow that is on and can be started from a contact takes them (engine_effect checks again, EN003)
-    if (kind === "workflow.start" && !(target && target.enabled && target.deleted_at === null && target.trigger_kinds.includes("manual"))) {
-      return { ok: false, code: "TARGET_NOT_STARTABLE", ...(target ? { workflow: target.name } : {}) };
+    // GoHighLevel's rule: only a workflow that is on and can be started from a contact takes them (engine_effect checks again, EN003).
+    // Task 92-10b (C105): one that is gone (or another client's: the same code, so no existence oracle) or in Deleted is said as such, never
+    // as "turn it on"
+    if (kind === "workflow.start") {
+      if (!target) return { ok: false, code: "TARGET_GONE" };
+      if (target.deleted_at !== null) return { ok: false, code: "TARGET_DELETED", workflow: target.name };
+      if (!target.enabled || !target.trigger_kinds.includes("manual")) return { ok: false, code: "TARGET_NOT_STARTABLE", workflow: target.name };
     }
     return { ok: true, record: target ? { ...record, workflowId: target.id, workflowName: target.name } : record };
   }
