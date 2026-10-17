@@ -1,0 +1,641 @@
+63ba4e1f fix(vault): listed files go one Storage call a batch within the run's 50 s; a removal failure keeps the disposal's 200 (Task 92-11 fix round 1: M-2, N-2, N-5, N-6)
+e9b9675b feat(vault): nightly orphan pass lists vault files whose client row is gone, once at deploy too (Task 92-11 fix round 1: M-1 EN307, N-1, N-4, N-7)
+ docs/go-live.md                                    |  7 +--
+ src/app/api/vault/dispose/route.ts                 | 19 ++++++--
+ src/lib/vault/dispose.ts                           | 56 +++++++++++++---------
+ .../migrations/20261017200203_vault_orphans.sql    | 32 +++++++++++++
+ supabase/tests/vault_removals.test.sql             | 54 ++++++++++++++++++---
+ tests/unit/admin-client-guard.test.ts              | 18 +++++++
+ tests/unit/api/vault-dispose-route.test.ts         | 49 +++++++++++++++++++
+ tests/unit/docs/go-live-lists.test.ts              |  2 +-
+ tests/unit/vault/dispose.test.ts                   | 24 +++++++---
+ 9 files changed, 216 insertions(+), 45 deletions(-)
+diff --git a/docs/go-live.md b/docs/go-live.md
+index 541e0a24..2ef8b072 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -81,21 +81,21 @@ select vault.create_secret('<the same value as WORKER_SECRET on Vercel>', 'worke
+ ```
+ 
+ Check, a few minutes after the deployment in section 6: `select status_code, created from net._http_response order by created desc limit 3;` shows `200`. While either secret is missing the job does nothing, and `401` means the two values differ.
+ 
+ The vault's daily disposal (job `vault-dispose`, 04:23 UTC) calls `POST /api/vault/dispose` with the same `worker_secret` and one more secret:
+ 
+ ```sql
+ select vault.create_secret('https://<app>/api/vault/dispose', 'vault_dispose_url');
+ ```
+ 
+-It deletes the keys of vault items whose retention date has passed (never one under a legal hold), keeps each item's row as the disposal record, removes the file through the Storage API, and removes uploads begun more than 2 hours ago that never finished. Check once in the SQL editor that `select count(*) from public.vault_dispose_due(1000);` runs without an error, and that `select rolbypassrls from pg_roles where rolname = 'postgres';` returns `true`: the disposal functions are owned by `postgres` and read `storage.objects`, which has row-level security, so without that attribute they would see no file and remove a begun upload's row while its file is still there. Versioning must stay disabled on the `vault` bucket: with it, a removal keeps the old version (and its `storage.objects` row), so a disposed file would survive and be listed again every night. The day after go-live, `select status, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'vault-dispose') order by start_time desc limit 1;` shows `succeeded`, and Vercel's logs show `POST /api/vault/dispose` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ).
++It deletes the keys of vault items whose retention date has passed (never one under a legal hold), keeps each item's row as the disposal record, removes the file through the Storage API, and removes uploads begun more than 2 hours ago that never finished. Check once in the SQL editor that `select count(*) from public.vault_dispose_due(1000);` runs without an error, and that `select rolbypassrls from pg_roles where rolname = 'postgres';` returns `true`: the disposal functions are owned by `postgres` and read `storage.objects`, which has row-level security, so without that attribute they would see no file and remove a begun upload's row while its file is still there. Versioning must stay disabled on the `vault` bucket: with it, a removal keeps the old version (and its `storage.objects` row), so a disposed file would survive and be listed again every night. The day after go-live, `select status, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'vault-dispose') order by start_time desc limit 1;` shows `succeeded`, and Vercel's logs show `POST /api/vault/dispose` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ). A `200` whose body says `"error": "Removal failed"` (and the log line `vault removals failed`) means the disposal worked and the files listed for removal (section 10) wait for the next night.
+ 
+ The automation engine (job `engine-tick`) calls `POST /api/engine` with the same `worker_secret` and one more secret:
+ 
+ ```sql
+ select vault.create_secret('https://<app>/api/engine', 'engine_url');
+ ```
+ 
+ While `engine_url` is missing the 30-second tick does nothing and no error shows anywhere. The engine then runs only for a few seconds after each webhook delivery (the kick), so runs, waits and schedules move only when a webhook arrives. Changes to contacts, deals and tasks queue as automation events meanwhile, which is harmless: an event older than a workflow's switch-on starts nothing in it. Check, a few minutes after the deployment in section 6:
+ 
+ 1. Versions (EN44): in Supabase, Database, Extensions, read the pg_cron version (or `select extversion from pg_extension where extname = 'pg_cron';`), and read the Postgres version the dashboard shows for the project (15.1.1.61 or later; section 1 already asks for PostgreSQL 16). The engine schedules four jobs; `select jobname, schedule from cron.job order by jobname;` must list each of them once (a job is scheduled by name, so a re-run replaces it): `engine-maintenance` `17 3 * * *`, `engine-tick` `30 seconds` (pg_cron 1.5 and later run jobs every few seconds), `stale-deal-sweep` `35 * * * *` and `workflow-purge` `27 3 * * *`, besides `sync-worker` and `vault-dispose`. If `engine-tick` says `* * * * *`, the project's pg_cron was older than 1.5 when the migration ran: stop and ask: the project's Postgres needs an upgrade (Settings, Infrastructure). Once it is upgraded, run `select cron.schedule('engine-tick', '30 seconds', 'select private.call_engine_tick()');` once.
+@@ -333,21 +333,21 @@ The commands are typed in Windows PowerShell. There, `curl` is typed `curl.exe`,
+        - Workflows, **Browse templates**: the Workflow templates page lists Speed to lead under "For every business", and the AI agency's checklist workflows under "AI agency".
+        - Create a new test client: its Workflows list shows Speed to lead, Off.
+        - Optional: post one test lead to its inbound webhook and switch Speed to lead on. With no email connection in E1, each email step becomes a task for the team ("Email not sent: …"); that is expected.
+     5. Optional: if the Vercel plan offers Firewall rate limiting, add the rule on `/api/hooks/*` from section 6 (the rules on `/u/*` and `/r/*` wait until those links exist).
+ 11. **The next day.**
+     - The nightly jobs: run the query of section 3, check 5. Expected: `engine-maintenance`, `workflow-purge` and `stale-deal-sweep` each `succeeded`. If `engine-maintenance` failed, read its `return_message` (section 3, check 5) and stop and ask.
+     - Vercel, Usage: the engine adds 2,880 calls a day to `/api/engine` (the sync worker makes 1,440 to `/api/worker`), each up to 60 seconds. Check that function calls and duration stay within the plan.
+ 
+ ## 10. Delete a client: the `client-purge` job (EN100)
+ 
+-An owner deletes a client from **All clients** (**Delete client**, then the client's name typed to confirm). The client leaves every list at once and waits under **All clients**, **Deleted**, for 30 days, where an owner can **Restore** it (the workflow runs the delete paused stay paused until the owner resumes them from each workflow's runs; what was queued for it stays set aside, a bulk add's waiting batches included, and deals that went stale meanwhile start no "deal has not moved" workflow, so no customer gets a late message); then the nightly job `client-purge` (03:41 UTC) removes it for good, with everything in it, through the same cascade and Vault-delete triggers as section 4. Its vault files are listed for removal then, and the next `vault-dispose` run (04:23 UTC) removes them from Storage; once the last one is gone, the Audit log shows "Removed a deleted client's files" with their count (Task 92-11). A client whose delete is refused (signed authorizations kept 5 years, a vault item under legal hold) stays in Deleted and says why, and is tried again each night.
++An owner deletes a client from **All clients** (**Delete client**, then the client's name typed to confirm). The client leaves every list at once and waits under **All clients**, **Deleted**, for 30 days, where an owner can **Restore** it (the workflow runs the delete paused stay paused until the owner resumes them from each workflow's runs; what was queued for it stays set aside, a bulk add's waiting batches included, and deals that went stale meanwhile start no "deal has not moved" workflow, so no customer gets a late message); then the nightly job `client-purge` (03:41 UTC) removes it for good, with everything in it, through the same cascade and Vault-delete triggers as section 4. Its vault files are listed for removal then, and the next `vault-dispose` run (04:23 UTC) removes them from Storage; once the last one is gone, the Audit log shows "Removed a deleted client's files" with their count (Task 92-11). The nightly `vault-orphans` job (04:05 UTC) also lists any vault file whose client no longer exists, for the same run to remove. Both listings read `storage.objects` as `postgres`: they need the `rolbypassrls` check of section 3 (`true`), or they list nothing and the files stay. A client whose delete is refused (signed authorizations kept 5 years, a vault item under legal hold) stays in Deleted and says why, and is tried again each night.
+ 
+ The job comes with migration `20261012170749_client_trash`, so it is part of the **next database push**; nothing is set by hand. After that push (SQL editor):
+ 
+ ```sql
+ select jobname, schedule, active from cron.job where jobname = 'client-purge';
+ ```
+ 
+ Expected: one row, `client-purge`, `41 3 * * *`, `true`. Then run the block of section 4 again: the purge deletes clients as `postgres`, as that block does. The day after the push, the job's last run succeeded:
+ 
+ ```sql
+@@ -429,21 +429,22 @@ Each job is listed once, `active` = `true`:
+ | `recurring-invoices` | `11 * * * *` | Makes and queues the next invoice of each repeating invoice that is due |
+ | `results-emails` | `7 * * * *` | Queues each client's monthly results email to the agency's owners (from the 2nd of the month) |
+ | `reviews-purge` | `59 3 * * *` | Google reviews kept at most 30 days |
+ | `signing-expire` | `17 * * * *` | Signing links past their end date expire |
+ | `signing-stuck` | `47 * * * *` | A signing email stuck in sending for 15 minutes shows as unknown on its request |
+ | `signing-written-sweep` | `11 4 * * *` | Earlier versions of written templates that no request uses leave the vault; their files go at the next `vault-dispose` |
+ | `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows |
+ | `state-deadlines` | `7 * * * *` | Funding clients' state filing deadlines: makes the task and alerts the owners |
+ | `subscription-reminders` | `17 * * * *` | Starts the "Subscription charge upcoming" workflows 3 days before a subscription's next charge |
+ | `sync-worker` | `* * * * *` | The GoHighLevel sync |
+-| `vault-dispose` | `23 4 * * *` | Vault disposal (section 3), then the files listed for removal: a removed client's and earlier written versions' |
++| `vault-dispose` | `23 4 * * *` | Vault disposal (section 3), then the files listed for removal: a removed client's, orphans' and earlier written versions' |
++| `vault-orphans` | `5 4 * * *` | Lists vault files whose client no longer exists, for `vault-dispose` to remove |
+ | `workflow-purge` | `27 3 * * *` | Empties the workflows' Deleted after 90 days |
+ 
+ `tests/unit/docs/go-live-lists.test.ts` checks this table against the migrations (every `cron.schedule`, the newest per name), so a release that adds, renames or reschedules a job fails `npm test` until its row is here. Right after a deploy that adds an hourly job (for example `state-deadlines`), Health (h) may flag that job once as late, until its first run within the hour; it clears by itself. The next day, check that each job's last run succeeded:
+ 
+ ```sql
+ select distinct on (j.jobname) j.jobname, d.status, d.start_time, d.return_message
+ from cron.job j left join cron.job_run_details d on d.jobid = j.jobid
+ order by j.jobname, d.start_time desc;
+ ```
+ 
+diff --git a/src/app/api/vault/dispose/route.ts b/src/app/api/vault/dispose/route.ts
+index 282aa89a..5c0aa9a8 100644
+--- a/src/app/api/vault/dispose/route.ts
++++ b/src/app/api/vault/dispose/route.ts
+@@ -1,31 +1,40 @@
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { bearerMatches, failureCode } from "@/lib/sync/worker";
+-import { disposeDue, removeListed } from "@/lib/vault/dispose";
++import { DISPOSE_BATCH, disposeDue, RUN_BUDGET_MS, removeListed } from "@/lib/vault/dispose";
+ 
+ // The daily vault disposal's endpoint (Funding Task 9). pg_cron calls it at 04:23 UTC (migration vault_dispose) with
+ // `Authorization: Bearer <WORKER_SECRET>`, the sync worker's secret. It is outside the proxy's session check (src/proxy.ts), so the secret
+ // is the only thing that guards it. A run stops starting work after DISPOSE_BUDGET_MS (40 s), then removes the files the database listed
+-// for removal (Task 92-11: a purged client's, superseded written versions) for up to REMOVE_BUDGET_MS (10 s).
++// for removal (Task 92-11: a purged client's, orphans', superseded written versions) until RUN_BUDGET_MS (50 s) from its start. A removal
++// failure after a disposal that worked is logged as its own step and answered 200 with both outcomes (fix round 1, N-2).
+ export const maxDuration = 60;
+ 
+ const reply = (error: string, status: number) => Response.json({ error }, { status });
+ 
+ export async function POST(request: Request) {
+   // Trimmed like the cron job trims the Vault secret it sends (as the worker route does).
+   const secret = process.env.WORKER_SECRET?.trim();
+   if (!secret) return reply("Worker not configured", 500); // nothing more: not which variable, not what the caller sent
+   if (!bearerMatches(request.headers.get("authorization"), secret)) return reply("Unauthorized", 401);
+ 
++  const started = Date.now();
++  let admin: ReturnType<typeof createAdminSupabase>;
++  let disposed: number;
+   try {
+-    const admin = createAdminSupabase();
+-    const { disposed } = await disposeDue(admin);
+-    return Response.json({ disposed, removed: await removeListed(admin) });
++    admin = createAdminSupabase();
++    ({ disposed } = await disposeDue(admin));
+   } catch (error) {
+     console.error("vault disposal failed", { code: failureCode(error) });
+     return reply("Disposal failed", 500);
+   }
++  try {
++    return Response.json({ disposed, removed: await removeListed(admin, DISPOSE_BATCH, started + RUN_BUDGET_MS) });
++  } catch (error) {
++    console.error("vault removals failed", { code: failureCode(error) });
++    return Response.json({ disposed, removed: null, error: "Removal failed" });
++  }
+ }
+ 
+ export function GET() {
+   return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: "POST" } });
+ }
+diff --git a/src/lib/vault/dispose.ts b/src/lib/vault/dispose.ts
+index 5bae3b38..19b032e3 100644
+--- a/src/lib/vault/dispose.ts
++++ b/src/lib/vault/dispose.ts
+@@ -15,22 +15,24 @@ import { checkPath } from "./server";
+ //      arrived is removed), logged as 'dispose' by the system. The database checks the legal hold and the date again under the row
+ //      lock; an item it refuses is skipped, and its file stays.
+ //   2. the file, through the Storage API (SQL cannot remove a file). A file that is not there counts as removed.
+ // A failure between the two leaves a disposed record whose file is still there; vault_dispose_due lists it again and the next run
+ // finishes it. Logs carry the item's kind, id and a code, never Storage's or the database's text.
+ 
+ /** Items per batch (vault_dispose_due's p_limit). */
+ export const DISPOSE_BATCH = 200;
+ /** No batch or item is started after this long: inside the route's 60 s and the lease's 180 s. */
+ export const DISPOSE_BUDGET_MS = 40_000;
+-/** The removal of listed files (removeListed) starts no batch after this long: it runs after the disposal, inside the route's 60 s. */
++/** removeListed's own budget when it is given no deadline. */
+ export const REMOVE_BUDGET_MS = 10_000;
++/** The daily run's whole budget from its start (fix round 1, M-2): the disposal, then the removal of listed files with whatever is left. */
++export const RUN_BUDGET_MS = 50_000;
+ 
+ type Admin = SupabaseClient<Database>;
+ type DueItem = Database["public"]["Functions"]["vault_dispose_due"]["Returns"][number];
+ 
+ export async function disposeDue(admin: Admin, limit = DISPOSE_BATCH): Promise<{ disposed: number }> {
+   const { data: lock, error: claimError } = await admin.rpc("vault_dispose_claim");
+   if (claimError) throw new Error(`vault disposal: could not take the lease (database error ${claimError.code})`);
+   if (!lock) return { disposed: 0 }; // another run is working
+ 
+   const deadline = Date.now() + DISPOSE_BUDGET_MS;
+@@ -72,59 +74,67 @@ async function disposeOne(admin: Admin, { client_id, kind, id, storage_path }: D
+     if (removeError) {
+       console.error("vault disposal could not remove a file", { kind, id, status: "status" in removeError ? removeError.status : undefined });
+       return false;
+     }
+   }
+   return true;
+ }
+ 
+ /**
+  * Removes the vault objects the database listed for removal (Task 92-11): a deleted client's folder (C115, listed when the purge deletes
+- * the client) and the superseded written-template files the nightly sweep deleted (C72). Per batch of vault_removals_due (every client's,
+- * never a path a vault document still has), per client: each path is checked against its client, the Storage API removes them (a file
+- * that is not there counts as removed), then vault_removals_done drops, for that client only, each path whose object is gone (and audits a
+- * deleted client's count once its last file is gone). A failure leaves the paths listed for the next run. It runs after disposeDue, outside
+- * its lease: running twice at once removes nothing twice and counts nothing twice. Logs carry the client id and a code, never a path.
++ * the client), objects whose client folder has no client row (fix round 1, EN307: the nightly orphan pass) and the superseded
++ * written-template files the nightly sweep deleted (C72). Per batch of vault_removals_due (every client's, never a path a vault document
++ * still has): each path is checked against its own client, one Storage API call removes the batch (a file that is not there counts as
++ * removed), then vault_removals_done drops, for each client only, its paths whose object is gone (and audits a deleted client's count once
++ * its last file is gone). A failure leaves the paths listed for the next run. No batch starts after `deadline` (the route passes its start
++ * plus RUN_BUDGET_MS, so the removal gets whatever the disposal left). It runs outside the disposal's lease: running twice at once removes
++ * nothing twice and counts nothing twice. Logs carry a client id, a status or a code, never a path.
+  */
+-export async function removeListed(admin: Admin, limit = DISPOSE_BATCH): Promise<number> {
+-  const deadline = Date.now() + REMOVE_BUDGET_MS;
++export async function removeListed(admin: Admin, limit = DISPOSE_BATCH, deadline = Date.now() + REMOVE_BUDGET_MS): Promise<number> {
+   let removed = 0;
+-  for (;;) {
++  while (Date.now() <= deadline) {
+     const { data: due, error } = await admin.rpc("vault_removals_due", { p_limit: limit });
+     if (error) throw new Error(`vault removals: could not list the files (database error ${error.code})`);
+-    const byClient = Map.groupBy(due, (d) => d.client_id);
+-    let dropped = 0;
+-    for (const [clientId, listed] of byClient) {
+-      if (Date.now() > deadline) break;
+-      const paths = listed.map((d) => d.storage_path).filter((path) => inClient(clientId, path));
+-      if (paths.length > 0) dropped += await removeFiles(admin, clientId, paths);
++    const byClient = new Map<number, string[]>();
++    for (const { client_id, storage_path } of due) {
++      if (!inClient(client_id, storage_path)) continue;
++      const own = byClient.get(client_id);
++      if (own) own.push(storage_path);
++      else byClient.set(client_id, [storage_path]);
++    }
++    if (byClient.size === 0) break;
++    const { error: removeError } = await admin.storage.from("vault").remove([...byClient.values()].flat());
++    if (removeError) {
++      console.error("vault removals could not remove files", { status: "status" in removeError ? removeError.status : undefined });
++      break;
+     }
++    let dropped = 0;
++    // ponytail: one vault_removals_done call per client of a batch (about 100 ms hosted), after one Storage call a batch: the 10 to 50 s the
++    // run leaves clears some hundreds of clients a night (a sweep or a purge lists about one client per file). If more clients than that are
++    // listed a day, the list grows (safely, it is idempotent): then give the removal its own cron call, or make done take every client of a
++    // batch in one call (cross-client, pinned like vault_removals_due).
++    for (const [clientId, paths] of byClient) dropped += await dropRemoved(admin, clientId, paths);
+     removed += dropped;
+-    // ponytail: a batch that drops nothing (Storage down, or objects it keeps) ends the run, so it never loops; the next run tries again
+-    if (due.length < limit || dropped === 0 || Date.now() > deadline) break;
++    // a batch that drops nothing (objects Storage keeps) ends the run, so it never loops; the next run tries again
++    if (due.length < limit || dropped === 0) break;
+   }
+   return removed;
+ }
+ 
+ function inClient(clientId: number, path: string): boolean {
+   try {
+     checkPath(clientId, path);
+     return true;
+   } catch {
+     console.error("vault removals skipped a file", { clientId, code: "PATH" });
+     return false;
+   }
+ }
+ 
+-async function removeFiles(admin: Admin, clientId: number, paths: string[]): Promise<number> {
+-  const { error: removeError } = await admin.storage.from("vault").remove(paths);
+-  if (removeError) {
+-    console.error("vault removals could not remove files", { clientId, status: "status" in removeError ? removeError.status : undefined });
+-    return 0;
+-  }
++async function dropRemoved(admin: Admin, clientId: number, paths: string[]): Promise<number> {
+   const { data, error } = await scopedDb(admin, clientId).rpc("vault_removals_done", { p_paths: paths });
+   if (error) {
+     console.error("vault removals could not drop removed files", { clientId, code: error.code });
+     return 0;
+   }
+   return data ?? 0;
+ }
+diff --git a/supabase/migrations/20261017200203_vault_orphans.sql b/supabase/migrations/20261017200203_vault_orphans.sql
+new file mode 100644
+index 00000000..0e333f85
+--- /dev/null
++++ b/supabase/migrations/20261017200203_vault_orphans.sql
+@@ -0,0 +1,32 @@
++-- Engine Task 92-11 fix round 1 (review M-1, Ruling EN307): the orphan pass. A vault object whose client folder has no client row any more
++-- (a client deleted before 20261017182834_vault_removals.sql reached the database, or a late upload to a client deleted outside the purge)
++-- was never listed by the delete's trigger. private.vault_list_orphans() lists every such object in private.vault_removals, the same
++-- idempotent list the daily vault run removes from (src/lib/vault/dispose.ts, removeListed). Scoped to the vault bucket and its path shape
++-- '<client id>/<uuid>'; a folder whose client row exists is never listed (client ids are never reused, and an object reaches a folder
++-- only through a vault row of that client, so a folder with no client row is one whose client is gone). An orphan has no agency on record,
++-- so it gets no client.files_removed audit row. Run once here, at deploy, and nightly at 04:05 UTC as vault-orphans (after the purge,
++-- before the 04:23 vault run). It reads storage.objects as postgres, which needs rolbypassrls (go-live §3), as the purge's listing does.
++
++create function private.vault_list_orphans() returns int
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_count int;
++begin
++  insert into private.vault_removals (storage_path, client_id)
++  select o.name, split_part(o.name, '/', 1)::bigint
++  from storage.objects o
++  where o.bucket_id = 'vault' and o.name ~ '^[1-9][0-9]{0,17}/[0-9a-f-]{36}$'
++    and not exists (select 1 from public.clients c where c.id = split_part(o.name, '/', 1)::bigint)
++  on conflict (storage_path) do nothing;
++  get diagnostics v_count = row_count;
++  return v_count;
++end;
++$$;
++revoke execute on function private.vault_list_orphans() from public, anon, authenticated, service_role;
++
++-- once, at deploy: the backlog
++select private.vault_list_orphans();
++
++-- Scheduling a name that exists replaces its schedule, so this can be applied again safely.
++select cron.schedule('vault-orphans', '5 4 * * *', 'select private.vault_list_orphans()');
+diff --git a/supabase/tests/vault_removals.test.sql b/supabase/tests/vault_removals.test.sql
+index ffc95948..1c542800 100644
+--- a/supabase/tests/vault_removals.test.sql
++++ b/supabase/tests/vault_removals.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(37);
++select plan(47);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -17,33 +17,34 @@ delete from private.vault_removals;
+ delete from private.purged_clients;
+ 
+ -- Engine Task 92-11: files the vault no longer needs leave Storage (C115: a purged client's folder; C72: superseded written-template
+ -- files no request uses), listed in private.vault_removals for the daily vault run to remove through the Storage API.
+ -- Fixtures (superuser; rolled back at the end). Agency 1 with owner M. P is purged (two vault objects, an object whose name is not a vault
+ -- path, and an object in the folder '<P>0', another client's folder that starts with P's id); K is kept (one document with its object);
+ -- E is purged with no objects. W (funding, so lenders and submissions are allowed) has contract files, all but u1 written ones:
+ --   w1 no template has it, nothing points at it (the one the sweep takes)   w2 a template's current file
+ --   w3 a sent request's original                                              w4 under a legal hold
+ --   w5 a registration's file (on delete set null)                             w6 in a submission (no foreign key)
+---   u1 an uploaded contract no one uses (not a written file)
++--   w8 a document request's file (on delete set null)                         u1 (contract-7) an uploaded contract no one uses (not written)
++-- Fix round 1 (EN307): the orphan pass lists vault objects whose client folder has no client row (see its block at the end).
+ insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
+ insert into agencies (name) values ('agency-1');
+ insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
+ insert into clients (agency_id, name, pack_key, created_at)
+   select a.id, v.n, v.p, now() - interval '40 days' from agencies a, (values ('P', null), ('K', null), ('E', null), ('W', 'funding')) v (n, p);
+ insert into public.client_plans (client_id, internal) select id, true from clients where name = 'W' on conflict (client_id) do update set internal = true;
+ insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, legal_hold, storage_path)
+   select c.id, 'contract', v.f, 'application/pdf', 100, 'stored', 'staff', v.f = 'contract-4.pdf', c.id || '/' || gen_random_uuid()
+   from clients c join (values ('K', 'contract-9.pdf'), ('W', 'contract-1.pdf'), ('W', 'contract-2.pdf'), ('W', 'contract-3.pdf'), ('W', 'contract-4.pdf'),
+-                              ('W', 'contract-5.pdf'), ('W', 'contract-6.pdf'), ('W', 'contract-7.pdf')) v (n, f) on v.n = c.name;
++                              ('W', 'contract-5.pdf'), ('W', 'contract-6.pdf'), ('W', 'contract-7.pdf'), ('W', 'contract-8.pdf')) v (n, f) on v.n = c.name;
+ insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
+-insert into signing_written_files (client_id, document_id) select client_id, id from vault_documents where file_name between 'contract-1.pdf' and 'contract-6.pdf';
++insert into signing_written_files (client_id, document_id) select client_id, id from vault_documents where file_name between 'contract-1.pdf' and 'contract-8.pdf' and file_name <> 'contract-7.pdf';
+ insert into storage.objects (bucket_id, name) select 'vault', storage_path from vault_documents;
+ insert into storage.objects (bucket_id, name)
+   select 'vault', c.id || '/' || gen_random_uuid() from clients c, generate_series(1, 2) where c.name = 'P'
+   union all select 'vault', c.id || '/notes.txt' from clients c where c.name = 'P'
+   union all select 'vault', c.id || '0/' || gen_random_uuid() from clients c where c.name = 'P';
+ 
+ create temp table fx as
+ select
+   (select id from clients where name = 'P') as p, (select id from clients where name = 'K') as k,
+   (select id from clients where name = 'E') as e, (select id from clients where name = 'W') as w,
+@@ -59,20 +60,23 @@ insert into signing_requests (client_id, title, source, original_document_id, or
+   select (select w from fx), 'Written agreement', 'text', id, sha256('three'), 1 from doc where n = 3;
+ insert into contacts (client_id, first_name) select w, 'cW' from fx;
+ insert into pipelines (client_id, key, name) select w, 'sales', 'Sales' from fx;
+ insert into pipeline_stages (client_id, pipeline_id, key, name, kind) select client_id, id, 'open', 'Open', 'open' from pipelines;
+ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+   select s.client_id, s.pipeline_id, s.id, c.id, 'deal' from pipeline_stages s join contacts c on c.client_id = s.client_id;
+ insert into lenders (client_id, name, class, status) select w, 'Example Capital (Demo)', 'term', 'active' from fx;
+ insert into registrations (client_id, state, kind, vault_document_id) select w, 'TX', 'commercial_broker', (select id from doc where n = 5) from fx;
+ insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, document_ids)
+   select o.client_id, o.id, l.id, 'Term loan', '{}', array[(select id from doc where n = 6)] from opportunities o join lenders l on l.client_id = o.client_id;
++insert into document_links (client_id, contact_id, token_hash, expires_at) select client_id, id, sha256('w'), now() + interval '1 day' from contacts where first_name = 'cW';
++insert into document_requests (client_id, link_id, kind, position, title, class, status, vault_document_id)
++  select client_id, id, 'document', 1, 'Signed contract', 'business_document', 'received', (select id from doc where n = 8) from document_links;
+ 
+ -- what is listed for removal: path:client, one per line, by path
+ create function pg_temp.listed() returns text language sql as $$
+   select coalesce(string_agg(r.storage_path || ':' || r.client_id, ',' order by r.storage_path), '') from private.vault_removals r;
+ $$;
+ -- the vault objects in a client's own folder, as the purge's listing must find them
+ create function pg_temp.folder(p_client bigint) returns text language sql as $$
+   select coalesce(string_agg(o.name || ':' || p_client, ',' order by o.name), '') from storage.objects o
+   where o.bucket_id = 'vault' and split_part(o.name, '/', 1) = p_client::text and o.name !~ 'notes';
+ $$;
+@@ -152,27 +156,65 @@ set local role service_role;
+ select is(public.vault_removals_done((select p from fx), (select a from p_paths)), 0, 'running again changes nothing');
+ reset role;
+ select is((select count(*) from audit_log where action = 'client.files_removed'), 1::bigint, 'and audits nothing again');
+ select is((select count(*) from storage.objects where bucket_id = 'vault' and (name like '%notes%' or split_part(name, '/', 1) in ((select p from fx) || '0', (select k from fx)::text))), 3::bigint,
+   'the other folders'' objects and the odd name are still there');
+ 
+ -- ---------------------------------------------------------------- C72: the written-files sweep
+ 
+ select is(private.signing_written_sweep(), 1, 'the sweep deletes one file');
+ select is((select array_agg(n order by n) from doc where id not in (select id from vault_documents)), array[1], 'w1, which nothing uses');
+-select is((select array_agg(n order by n) from doc d join vault_documents v using (id) where v.status = 'stored'), array[2, 3, 4, 5, 6, 7],
+-  'a template''s file, a request''s, one under hold, one a registration or a submission has, and an upload all stay');
++select is((select array_agg(n order by n) from doc d join vault_documents v using (id) where v.status = 'stored'), array[2, 3, 4, 5, 6, 7, 8],
++  'a template''s file, a request''s, one under hold, one a registration, a submission or a document request has, and an upload all stay');
+ select is((select count(*) from private.vault_secrets where document_id = (select id from doc where n = 1)), 0::bigint, 'its key went with the row');
+ select is(pg_temp.listed(), (select storage_path || ':' || (select w from fx) from doc where n = 1), 'its object is listed for removal, with its client');
+ select is((select string_agg(action || ':' || coalesce(user_id::text, 'system'), ',') from vault_access_log where item_kind = 'document' and item_id = (select id from doc where n = 1)),
+   'dispose:system', 'the disposal is logged, by the system');
+ select is(private.signing_written_sweep(), 0, 'a second sweep finds nothing');
+ -- a record the listing does not name (here a signer's signature) points at w2 once no template has it: the foreign key refuses the
+ -- delete, in its own subtransaction, and the file stays
+ insert into signing_signers (client_id, request_id, position, role, signature_document_id)
+   select r.client_id, r.id, 1, 'Client', (select id from doc where n = 2) from signing_requests r;
+ delete from signing_templates;
+ select is(private.signing_written_sweep(), 0, 'a file a foreign key still points at is never deleted');
+ select is((select status from vault_documents where id = (select id from doc where n = 2)), 'stored', 'and keeps its row, its key and its object');
+ 
++-- ---------------------------------------------------------------- fix round 1 (EN307): the orphan pass
++
++-- Now: P's two files are gone, its odd name stays; '<P>0' (no client row) still has its object. Added: an orphan vault folder, a stray
++-- object in K's folder (K's row exists), a non-vault name in an orphan folder, and an object in another bucket.
++insert into storage.buckets (id, name) values ('not-vault', 'not-vault');
++insert into storage.objects (bucket_id, name)
++  select 'vault', '999999993/' || gen_random_uuid()
++  union all select 'vault', (select k from fx) || '/' || gen_random_uuid()
++  union all select 'vault', '999999992/notes.txt'
++  union all select 'not-vault', '999999991/' || gen_random_uuid();
++create temp table orphans as
++  select array_agg(o.name order by o.name) as want from storage.objects o
++  where o.bucket_id = 'vault' and split_part(o.name, '/', 1) in ((select p from fx) || '0', '999999993');
++delete from private.vault_removals;
++-- (the delete of every agency at the top left the database's own vault objects without a client row too: they are orphans here as well)
++
++select is((select array_agg(has_function_privilege(r, 'private.vault_list_orphans()', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
++  array[false, false, false], 'no API role runs the orphan pass');
++select is((select schedule || ' ' || command from cron.job where jobname = 'vault-orphans'), '5 4 * * * select private.vault_list_orphans()',
++  'the orphan pass runs nightly at 04:05 UTC, before the vault run');
++create temp table first_pass as select private.vault_list_orphans() as n;
++select is((select n from first_pass), (select count(*)::int from private.vault_removals), 'the orphan pass says how many it listed');
++select ok((select array_agg(storage_path) from private.vault_removals) @> (select want from orphans) and cardinality((select want from orphans)) = 2,
++  'each orphan folder''s vault objects are listed (''<P>0'' and 999999993)');
++select is((select count(*) from private.vault_removals where split_part(storage_path, '/', 1)::bigint <> client_id), 0::bigint, 'each with its folder''s id as its client');
++select is((select count(*) from private.vault_removals r where exists (select 1 from clients c where c.id = r.client_id)), 0::bigint,
++  'never an object in a folder whose client row exists (K''s stray object, W''s and K''s documents)');
++select is((select count(*) from private.vault_removals where storage_path like '%notes%' or client_id = 999999991), 0::bigint,
++  'never a name that is not a vault path, nor another bucket''s object');
++select is(private.vault_list_orphans(), 0, 'a second pass lists nothing again');
++create temp table orphan_paths as select array_agg(storage_path) as a from private.vault_removals where client_id = 999999993;
++grant select on orphan_paths to service_role;
++select pg_temp.storage_removes(a[1]) from orphan_paths;
++set local role service_role;
++select is(public.vault_removals_done(999999993, (select a from orphan_paths)), 1, 'the daily run drops an orphan once its object is gone');
++reset role;
++select is((select count(*) from audit_log where action = 'client.files_removed'), 1::bigint, 'an orphan has no agency on record: no audit row (P''s stays the only one)');
++
+ select * from finish();
+ rollback;
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index 3641ba4b..9e9396c7 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -297,20 +297,38 @@ function serviceRoleUses(file: string, text: string): string[] {
+ }
+ 
+ test("ruling 53: the engine's files call the service-role client directly only for the cross-client calls", () => {
+   const files = globSync("src/**/*.{ts,tsx}")
+     .map((f) => f.replaceAll("\\", "/"))
+     .filter((f) => ENGINE_FILES.some((g) => matchesGlob(f, g)));
+   expect(files).toEqual(expect.arrayContaining(["src/lib/automation/run.ts", "src/lib/automation/kick.ts", "src/app/api/engine/route.ts"]));
+   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(ENGINE_DIRECT_CALLS);
+ });
+ 
++// Task 92-11 fix round 1 (N-6): the daily vault run's service-role uses, pinned as ENGINE_DIRECT_CALLS pins the engine's. Its cross-client
++// calls are the lease and the two listings (vault_dispose_due, vault_removals_due); each item's or client's write goes through scopedDb.
++const VAULT_RUN_DIRECT_CALLS = [
++  "src/lib/vault/dispose.ts: handed to disposeOne", // one due item, written through scopedDb for its client (vault_mark_disposed)
++  "src/lib/vault/dispose.ts: handed to dropRemoved", // one client's removed paths, dropped through scopedDb (vault_removals_done)
++  "src/lib/vault/dispose.ts: rpc vault_dispose_claim",
++  "src/lib/vault/dispose.ts: rpc vault_dispose_due",
++  "src/lib/vault/dispose.ts: rpc vault_dispose_release",
++  "src/lib/vault/dispose.ts: rpc vault_removals_due",
++  "src/lib/vault/dispose.ts: storage (not a literal name)", // the vault bucket's remove, after checkPath (disposeOne)
++  "src/lib/vault/dispose.ts: storage (not a literal name)", // the same, for a batch of listed paths each checked against its client (removeListed)
++];
++
++test("the daily vault run calls the service-role client directly only for the lease, the two listings and Storage", () => {
++  const file = "src/lib/vault/dispose.ts";
++  expect(serviceRoleUses(file, readFileSync(file, "utf8")).sort()).toEqual(VAULT_RUN_DIRECT_CALLS);
++});
++
+ test("the ruling 53 scan catches what it must", () => {
+   const uses = (code: string) => serviceRoleUses("x.ts", code);
+   // allowed: declarations, a property of something else, words in a string, scopedDb and the client row's read, the client made as `admin`
+   expect(
+     uses(`type D = { admin: Client };
+       async function readClient(admin: Client) {}
+       const { admin, now = Date.now } = deps;
+       const db = scopedDb(admin, 7);
+       readClient(admin, db, 7);
+       const ok = powers.admin && "an owner or admin";
+diff --git a/tests/unit/api/vault-dispose-route.test.ts b/tests/unit/api/vault-dispose-route.test.ts
+new file mode 100644
+index 00000000..04045d43
+--- /dev/null
++++ b/tests/unit/api/vault-dispose-route.test.ts
+@@ -0,0 +1,49 @@
++import { beforeEach, expect, test, vi } from "vitest";
++
++// POST /api/vault/dispose (Task 92-11 fix round 1, N-2): a failure of the removal step after a disposal that worked is logged as its own
++// step, and the answer says both (200: the disposal's count, and that the removal failed), never a 500 for the whole run.
++const run = vi.hoisted(() => ({ disposeDue: vi.fn(), removeListed: vi.fn() }));
++vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({}) }));
++vi.mock("@/lib/vault/dispose", () => ({ disposeDue: run.disposeDue, removeListed: run.removeListed, DISPOSE_BATCH: 200, RUN_BUDGET_MS: 50_000 }));
++const { POST } = await import("@/app/api/vault/dispose/route");
++
++const SECRET = "dispose-secret-for-unit-tests-0123456789";
++const post = () => POST(new Request("http://localhost/api/vault/dispose", { method: "POST", headers: { Authorization: `Bearer ${SECRET}` } }));
++
++beforeEach(() => {
++  vi.stubEnv("WORKER_SECRET", SECRET);
++  run.disposeDue.mockReset().mockResolvedValue({ disposed: 2 });
++  run.removeListed.mockReset().mockResolvedValue(5);
++});
++
++test("the disposal, then the removal of listed files within the run's 50 s from its start", async () => {
++  const started = Date.now();
++  const response = await post();
++  expect(response.status).toBe(200);
++  expect(await response.json()).toEqual({ disposed: 2, removed: 5 });
++  const [, limit, deadline] = run.removeListed.mock.calls[0]!;
++  expect(limit).toBe(200);
++  expect(deadline).toBeGreaterThanOrEqual(started + 50_000);
++  expect(deadline).toBeLessThanOrEqual(Date.now() + 50_000);
++});
++
++test("a removal failure after a disposal that worked is its own log line, and the answer says both", async () => {
++  const log = vi.spyOn(console, "error").mockImplementation(() => {});
++  run.removeListed.mockRejectedValue(new Error("vault removals: could not list the files (database error 57014)"));
++  const response = await post();
++  expect(response.status).toBe(200);
++  expect(await response.json()).toEqual({ disposed: 2, removed: null, error: "Removal failed" });
++  expect(log.mock.calls).toEqual([["vault removals failed", { code: "DB_57014" }]]);
++  log.mockRestore();
++});
++
++test("a disposal failure is still a 500, and nothing is removed", async () => {
++  const log = vi.spyOn(console, "error").mockImplementation(() => {});
++  run.disposeDue.mockRejectedValue(new Error("vault disposal: could not take the lease (database error 08006)"));
++  const response = await post();
++  expect(response.status).toBe(500);
++  expect(await response.json()).toEqual({ error: "Disposal failed" });
++  expect(run.removeListed).not.toHaveBeenCalled();
++  expect(log.mock.calls).toEqual([["vault disposal failed", { code: "DB_08006" }]]);
++  log.mockRestore();
++});
+diff --git a/tests/unit/docs/go-live-lists.test.ts b/tests/unit/docs/go-live-lists.test.ts
+index 23078d7b..56fb182c 100644
+--- a/tests/unit/docs/go-live-lists.test.ts
++++ b/tests/unit/docs/go-live-lists.test.ts
+@@ -16,21 +16,21 @@ function scheduledJobs(): Map<string, string | null> {
+     for (const m of sql.matchAll(/cron\.(schedule|unschedule)\(\s*'([^']+)'(?:\s*,\s*(?:'([^']*)')?)?/g)) {
+       if (m[1] === "unschedule") jobs.delete(m[2]!);
+       else jobs.set(m[2]!, m[3] ?? null);
+     }
+   }
+   return jobs;
+ }
+ 
+ test("go-live 11 (b) lists every scheduled job of the migrations, with its schedule", () => {
+   const jobs = scheduledJobs();
+-  expect(jobs.size).toBeGreaterThanOrEqual(23); // a sanity check of the scan: 23 on 2026-10-17
++  expect(jobs.size).toBeGreaterThanOrEqual(23); // a sanity check of the scan: 25 on 2026-10-17 (Task 92-11 added signing-written-sweep and vault-orphans)
+   const rows = [...section("### (b) The scheduled jobs", "### (c)").matchAll(/^\| `([a-z0-9-]+)` \| `([^`]+)` \|/gm)];
+   expect(rows.map((r) => r[1]).sort()).toEqual([...jobs.keys()].sort());
+   for (const [, name, schedule] of rows) if (jobs.get(name!) !== null) expect(schedule, name).toBe(jobs.get(name!));
+ });
+ 
+ test("the connected-accounts webhook's events: the brief's, EN168's and Release 3's five subscription events", () => {
+   expect([...CONNECT_EVENTS].sort()).toEqual(
+     [
+       "account.application.deauthorized",
+       "charge.dispute.closed",
+diff --git a/tests/unit/vault/dispose.test.ts b/tests/unit/vault/dispose.test.ts
+index a7684244..589485f6 100644
+--- a/tests/unit/vault/dispose.test.ts
++++ b/tests/unit/vault/dispose.test.ts
+@@ -136,51 +136,61 @@ function fakeRemovals({ listed, removeFails = [], keep = false }: { listed: List
+         remove: async (paths: string[]) => {
+           calls.push(["remove", bucket, paths]);
+           return paths.some((p) => removeFails.includes(p)) ? { data: null, error: { message: "Storage text", status: 503 } } : { data: [], error: null };
+         },
+       }),
+     },
+   };
+   return { admin: admin as unknown as SupabaseClient<Database>, calls };
+ }
+ 
+-test("listed files: each client's paths are removed through Storage, then dropped for that client only", async () => {
++test("listed files: one Storage call for the batch's checked paths, then each client's paths are dropped for that client only", async () => {
+   const { admin, calls } = fakeRemovals({ listed: [...P7.map((p) => ({ client_id: 7, storage_path: p })), { client_id: 8, storage_path: P8 }] });
+   expect(await removeListed(admin, 200)).toBe(3);
+   expect(calls).toEqual([
+     ["vault_removals_due", { p_limit: 200 }],
+-    ["remove", "vault", P7],
++    ["remove", "vault", [...P7, P8]],
+     ["vault_removals_done", { p_paths: P7, p_client_id: 7 }],
+-    ["remove", "vault", [P8]],
+     ["vault_removals_done", { p_paths: [P8], p_client_id: 8 }],
+   ]);
+ });
+ 
+ test("a listed path outside its client never reaches Storage, and is logged without the path", async () => {
+   const log = vi.spyOn(console, "error").mockImplementation(() => {});
+   const { admin, calls } = fakeRemovals({ listed: [{ client_id: 8, storage_path: P7[0]! }, { client_id: 8, storage_path: "8/../7/x" }] });
+   expect(await removeListed(admin, 200)).toBe(0);
+   expect(calls.map((c) => c[0])).toEqual(["vault_removals_due"]);
+   expect(log).toHaveBeenCalledWith("vault removals skipped a file", { clientId: 8, code: "PATH" });
+   expect(JSON.stringify(log.mock.calls)).not.toContain("0b6f7c1e");
+   log.mockRestore();
+ });
+ 
+-test("when Storage fails for one client nothing of it is dropped, Storage's words stay out of the log, and the next client goes on", async () => {
++test("when Storage fails nothing is dropped, the run stops for the next one, and Storage's words stay out of the log", async () => {
+   const log = vi.spyOn(console, "error").mockImplementation(() => {});
+   const { admin, calls } = fakeRemovals({ listed: [{ client_id: 7, storage_path: P7[0]! }, { client_id: 8, storage_path: P8 }], removeFails: [P7[0]!] });
+-  expect(await removeListed(admin, 200)).toBe(1);
+-  expect(calls.filter((c) => c[0] === "vault_removals_done")).toEqual([["vault_removals_done", { p_paths: [P8], p_client_id: 8 }]]);
+-  expect(log).toHaveBeenCalledWith("vault removals could not remove files", { clientId: 7, status: 503 });
++  expect(await removeListed(admin, 1)).toBe(0);
++  expect(calls.map((c) => c[0])).toEqual(["vault_removals_due", "remove"]);
++  expect(log).toHaveBeenCalledWith("vault removals could not remove files", { status: 503 });
+   expect(JSON.stringify(log.mock.calls)).not.toContain("Storage text");
+   log.mockRestore();
+ });
+ 
++test("fix round 1 (M-2): as many clients as fit in the run's time: one Storage call a batch, and nothing started after the deadline", async () => {
++  const listed = Array.from({ length: 50 }, (_, i) => ({ client_id: i + 1, storage_path: `${i + 1}/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f80` }));
++  const run = fakeRemovals({ listed });
++  expect(await removeListed(run.admin, 200)).toBe(50);
++  expect(run.calls.filter((c) => c[0] === "remove")).toHaveLength(1);
++  expect(run.calls.filter((c) => c[0] === "vault_removals_done")).toHaveLength(50);
++  const late = fakeRemovals({ listed });
++  expect(await removeListed(late.admin, 200, Date.now() - 1)).toBe(0); // the route's deadline already passed: nothing is listed or touched
++  expect(late.calls).toEqual([]);
++});
++
+ test("full batches are followed by the next one; a batch that drops nothing ends the run", async () => {
+   const listed = Array.from({ length: 3 }, (_, i) => ({ client_id: 7, storage_path: `7/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f9${i}` }));
+   const run = fakeRemovals({ listed });
+   expect(await removeListed(run.admin, 2)).toBe(3);
+   expect(run.calls.filter((c) => c[0] === "vault_removals_due")).toHaveLength(2);
+   const stuck = fakeRemovals({ listed, keep: true }); // Storage says removed, but the objects are still there: never a loop
+   expect(await removeListed(stuck.admin, 2)).toBe(0);
+   expect(stuck.calls.filter((c) => c[0] === "vault_removals_due")).toHaveLength(1);
+ });

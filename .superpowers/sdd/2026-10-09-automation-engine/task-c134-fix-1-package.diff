@@ -1,0 +1,633 @@
+d743013c test(payments): the engine tests' coupon-use helper is recordUse, not a hook-like name (lint, Task C134 fix round 1)
+f68a9bac fix(payments): a claim is let go only before the stray coupon uses are freed, Mark as sent passes its point of no return once open, and a tried draft is used only under the claim it was read with (Task C134 fix round 1)
+ src/lib/actions/payments.ts                  | 12 ++--
+ src/lib/payments/send.ts                     | 41 +++++++-------
+ tests/integration/invoices-run.test.ts       | 75 +++++++++++++++++++++++-
+ tests/integration/payments-estimates.test.ts | 23 ++++++++
+ tests/integration/payments-schedules.test.ts | 85 ++++++++++++++++++++--------
+ tests/unit/actions/payments.test.ts          | 24 ++++++++
+ 6 files changed, 210 insertions(+), 50 deletions(-)
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index e285119c..a425b42d 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -10,34 +10,33 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
+ import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
+ import type { Json, TablesUpdate } from "@/lib/database.types";
+ import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
+ import { isState } from "@/lib/funding/rules";
+ import { isPaymentProvider, PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
+ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
+ import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type LateFeePolicy, type Line, type TaxRate } from "@/lib/payments/invoice-math";
+ import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
+ import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
+ import { estimateMessage, estimateValues, issueEstimateLink } from "@/lib/payments/estimates";
+-import { claimDraft, hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
++import { CHANGED_MEANWHILE, changedWords, claimDraft, hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
+ import { cancelAtProvider, SUBSCRIPTION_COLUMNS } from "@/lib/payments/subscriptions";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+ import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalText, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+ import type { ActionResult } from "./result";
+ 
+ const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
+ const NO_MONEY = "Only owners, admins and staff with the money permission can see and change this client's invoices.";
+ const NOT_CONNECTED = "The default payment provider is not connected. An owner or admin can choose one in Settings → Payments.";
+ const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
+ const NOT_FOUND = "Invoice not found.";
+-const CHANGED_MEANWHILE = "This invoice changed meanwhile. Reload the page and try again.";
+ const PART_OF_PLAN = "This is one payment of an invoice paid in parts. Change, send or void that invoice instead."; // Task 35
+ // re-review N-2: a repeat draft sent after its first due date would bill the periods gone by (the sweep counts from that date)
+ const FIRST_DUE_PASSED = "The first due date has passed. Change it, then send.";
+ const staleRepeat = (invoice: InvoiceRow, timezone: string) => !!invoice.repeat_plan && invoice.status === "draft" && !!invoice.due_on && invoice.due_on < localDate(new Date(), timezone);
+ const STAND_IN_LINK = `https://pay.example.test/${"x".repeat(60)}`; // [A] longer than a provider's hosted link (Stripe's is about 45 characters)
+ const STAND_IN_INVOICE_LINK = `https://app.example.test/i/${"x".repeat(43)}`; // as long as an /i/ link on a short app address
+ 
+ type Db = ReturnType<typeof scopedDb>;
+ type Provider = NonNullable<Awaited<ReturnType<typeof paymentRegistry.forClient>>>;
+ 
+@@ -852,22 +851,25 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" |
+       const problem = oneOffProblem(db, to, { ...message, values: messageValues(invoice, STAND_IN_INVOICE_LINK, plan) });
+       if (problem) {
+         await release();
+         return problem;
+       }
+       if (toHost) {
+         if (invoice.split_plan) {
+           await noReturn();
+           await makeInstallments(supabase, db, invoice, provider!, to.contact);
+         } else if (provider!.key !== "manual") {
+-          await noReturn();
++          // fix round 1 (M-2): no let-go from here but hostInvoice's own (when nothing reached the provider), so the stray uses are freed
++          // only once it returned
++          letGo = false;
+           await hostInvoice(db, invoice, provider!, to.contact);
++          await claim!.keep();
+         }
+         if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
+       }
+ 
+       let link: string;
+       try {
+         link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
+       } catch (error) {
+         console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
+         throw fail("The invoice link could not be made. Please try again.");
+@@ -1042,30 +1044,30 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
+         await noReturn();
+         await makeInstallments(supabase, db, invoice, paymentProvider("manual")!, { first_name: null, last_name: null, email: null });
+       }
+       if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
+       try {
+         await issueInvoiceLink(db, invoice.client_id, invoice.id);
+       } catch (error) {
+         console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
+         throw fail("The invoice link could not be made. Please try again.");
+       }
+-      await noReturn();
+       const now = new Date().toISOString();
+       if (invoice.split_plan) await openInstallments(db, invoice.id, now);
+       const { data: rows, error } = await db
+         .update("invoices", { status: "open", sent_at: now })
+         .eq("id", invoice.id)
+         .eq("status", "draft")
+         .select("id");
+       if (error) throw dbFailure(error, "mark the invoice as sent");
+       if (!rows?.length) throw fail(CHANGED_MEANWHILE);
++      await noReturn(); // fix round 1 (M-3): one not split reached no one until it opened; a failed open lets the claim go
+       if (invoice.repeat_plan) await startRepeat(db, invoice.id);
+       return { ok: true, data: { id: invoice.id } };
+     } catch (error) {
+       if (letGo) await claim.release();
+       throw error;
+     }
+   });
+ }
+ 
+ /** The invoice's customer link, for "Copy link" (a sent invoice only: its link already went to the customer). */
+@@ -1158,21 +1160,21 @@ export async function extendEstimate(input: { invoice_id: number }): Promise<Act
+     const estimate = await readInvoice(supabase, data.invoice_id);
+     const client = await clientRow(supabase, estimate.client_id);
+     await requireMoney(supabase, estimate.client_id, client.pack_key);
+     if (estimate.kind !== "estimate" || estimate.status !== "open") throw fail("Only an open estimate can be extended. Make a copy of it instead.");
+     const today = localDate(new Date(), client.timezone);
+     const from = estimate.expires_on && estimate.expires_on > today ? estimate.expires_on : today;
+     const expires = addDays(from, (await invoiceDefaults(supabase, estimate.client_id)).estimateDays);
+     // answered or swept meanwhile (both lock the row): nothing changes
+     const { data: rows, error } = await scopedDb(createAdminSupabase(), estimate.client_id).update("invoices", { expires_on: expires }).eq("id", estimate.id).eq("status", "open").select("id");
+     if (error) throw dbFailure(error, "extend the estimate");
+-    if (!rows?.length) throw fail("This estimate changed meanwhile. Reload the page and try again.");
++    if (!rows?.length) throw fail(changedWords("estimate"));
+     return { ok: true, data: { expires_on: expires } };
+   });
+ }
+ 
+ /** The estimate's customer link, for "Copy link" (a sent estimate only: its link already went to the customer). */
+ export async function estimateLink(input: { invoice_id: number }): Promise<ActionResult<{ link: string }>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(z.object({ invoice_id: recordId() }), input);
+     const estimate = await readInvoice(supabase, data.invoice_id);
+     await requireMoney(supabase, estimate.client_id, await clientPack(supabase, estimate.client_id));
+diff --git a/src/lib/payments/send.ts b/src/lib/payments/send.ts
+index a97b42a7..7599e8b9 100644
+--- a/src/lib/payments/send.ts
++++ b/src/lib/payments/send.ts
+@@ -48,54 +48,56 @@ export type SendableInvoice = {
+  *  when the prices include it). None for an invoice that is one total. */
+ export function invoiceItems(invoice: SendableInvoice): InvoiceItem[] | undefined {
+   if (!invoice.lines.length) return undefined;
+   const items: InvoiceItem[] = invoice.lines.map((line) => ({ description: line.description, amountCents: line.quantity * line.unit_cents, quantity: line.quantity, unitCents: line.unit_cents }));
+   if (invoice.discount_cents > 0) items.push({ description: `Discount${invoice.discount?.kind === "percent" ? ` ${percentWords(invoice.discount.bp)}` : ""}`, amountCents: -invoice.discount_cents });
+   if (invoice.coupon_cents > 0) items.push({ description: `Coupon ${invoice.coupon_code ?? ""}`.trim(), amountCents: -invoice.coupon_cents });
+   if (!invoice.tax_inclusive) for (const tax of invoice.taxes) if (tax.cents > 0) items.push({ description: `${tax.label} ${rateWords(tax.rate_ppm)}`, amountCents: tax.cents });
+   return items;
+ }
+ 
+-const CHANGED_MEANWHILE = "This invoice changed meanwhile. Reload the page and try again.";
++/** The words when an invoice or an estimate changed between its read and its write (C134 fix round 1, N-1: the one definition). */
++export const changedWords = (kind: string) => `This ${kind === "estimate" ? "estimate" : "invoice"} changed meanwhile. Reload the page and try again.`;
++export const CHANGED_MEANWHILE = changedWords("invoice");
+ 
+ /**
+  * Ruling EN250 (Task 92-5), for every send (Task C134: Send, Mark as sent, an estimate's Send, the engine's repeating send and the provider's
+  * hosted invoice): a draft about to be sent is claimed (still a draft, not yet tried at a provider) on the provider it goes out on, in one
+  * guarded update that returns the row it took. A save that landed after the send's first read is what goes out, and none lands after the
+- * claim (a draft tried at a provider is not saved). A draft tried before (a send cut off) is no longer saved, so it is used as read; another
+- * send's claim made after the first read is "changed meanwhile".
++ * claim (a draft tried at a provider is not saved). A draft tried before (a send cut off, or another send in flight) is used only while that
++ * same claim holds: it is read again under that claim's time (C134 fix round 1, M-4, Ruling EN290), so a claim let go and a save made in
++ * between are "changed meanwhile", never an old amount sent. Another send's claim made after the first read is "changed meanwhile" too.
+  * - release() lets the claim go while nothing reached a provider or the customer, so the draft can be changed again.
+  * - keep() is the point of no return: every use of a coupon the claimed row does not carry is freed (two saves at once can each record one),
+  *   so the coupon that goes out is the only one counted. Not earlier (re-review R-3): a send refused before then leaves alone the use
+  *   another tab's save has just recorded. A failure here stops nothing: a use left counts its coupon once more (it can be used once
+  *   fewer), never a discount the invoice does not carry.
+  */
+-export async function claimDraft<T extends { id: number; client_id: number; provider_tried_at: string | null; coupon_id: number | null }>(
++export async function claimDraft<T extends { id: number; client_id: number; kind: string; provider_tried_at: string | null; coupon_id: number | null }>(
+   db: ScopedDb,
+   read: T,
+   providerKey: string,
+   columns: string,
+ ): Promise<{ invoice: T; release: () => Promise<void>; keep: () => Promise<void> }> {
+-  let invoice = read;
+   let claimedAt: string | null = null;
+-  if (!read.provider_tried_at) {
+-    const { data: rows, error } = await db
+-      .update("invoices", { provider: providerKey, provider_tried_at: new Date().toISOString() })
+-      .eq("id", read.id)
+-      .eq("status", "draft")
+-      .is("provider_tried_at", null)
+-      .select(columns);
+-    if (error) throw dbFailure(error, "save the invoice");
+-    if (!rows?.length) throw fail(CHANGED_MEANWHILE);
+-    invoice = { ...read, ...(rows[0] as unknown as T) };
+-    claimedAt = invoice.provider_tried_at;
+-  }
++  const { data: rows, error } = read.provider_tried_at
++    ? await db.select("invoices", columns).eq("id", read.id).eq("status", "draft").eq("provider_tried_at", read.provider_tried_at)
++    : await db
++        .update("invoices", { provider: providerKey, provider_tried_at: new Date().toISOString() })
++        .eq("id", read.id)
++        .eq("status", "draft")
++        .is("provider_tried_at", null)
++        .select(columns);
++  if (error) throw dbFailure(error, "save the invoice");
++  if (!rows?.length) throw fail(changedWords(read.kind));
++  const invoice: T = { ...read, ...(rows[0] as unknown as T) };
++  if (!read.provider_tried_at) claimedAt = invoice.provider_tried_at;
+   const ids = { clientId: invoice.client_id, invoiceId: invoice.id };
+   const release = async () => {
+     if (!claimedAt) return;
+     const { error } = await db.update("invoices", { provider_tried_at: null }).eq("id", invoice.id).eq("provider_tried_at", claimedAt).is("provider_invoice_id", null);
+     if (error) console.error("invoice: claim not let go", { code: error.code, ...ids });
+   };
+   const keep = async () => {
+     const stray = db.delete("coupon_redemptions").eq("invoice_id", invoice.id);
+     const { error } = await (invoice.coupon_id === null ? stray : stray.neq("coupon_id", invoice.coupon_id));
+     if (error) console.error("invoice: a stray coupon use not freed", { code: error.code, ...ids });
+@@ -222,25 +224,26 @@ export async function sendIssuedInvoice(
+   let invoice = read;
+   let claim: Awaited<ReturnType<typeof claimDraft<SendableInvoice>>> | null = null;
+   let payable = !!read.hosted_url;
+   if (read.status === "draft" && !read.provider_invoice_id) {
+     const provider = await (deps.payments ?? paymentRegistry).forClient(db, client.pack_key);
+     if (!provider || (provider.key !== "manual" && !provider.createInvoice)) return { outcome: "failed", code: "CONNECTION_MISSING" };
+     // claimed on the default provider (a draft not yet tried moves onto it); changed meanwhile goes up and the next try reads it again
+     claim = await claimDraft(db, read, provider.key, SEND_COLUMNS);
+     invoice = claim.invoice;
+     if (provider.key !== "manual") {
+-      await claim.keep(); // the point of no return
+-      claim = null;
++      const hosted = claim;
++      claim = null; // the point of no return: from here only hostInvoice lets the draft go (when nothing reached the provider)
+       // a failure here goes up: the claim is tried again (its keys are the invoice's, so nothing is made twice), and after its last try
+       // the owners and admins are told
+       await hostInvoice(db, { ...invoice, provider: provider.key }, provider, contact);
++      await hosted.keep(); // fix round 1 (M-2): only once hostInvoice can no longer let the draft go
+       payable = true;
+     }
+   }
+   const link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
+   const message = invoiceMessage(invoice, "email", payable);
+   const sent: OneOffResult = await sendOneOff(
+     db,
+     to,
+     {
+       ...message,
+diff --git a/tests/integration/invoices-run.test.ts b/tests/integration/invoices-run.test.ts
+index be0f1d88..3feec5f0 100644
+--- a/tests/integration/invoices-run.test.ts
++++ b/tests/integration/invoices-run.test.ts
+@@ -6,20 +6,21 @@
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ const fakes = vi.hoisted(() => ({ email: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
+ 
+ import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, recordPayment, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
++import { ProviderError } from "@/lib/automation/errors";
+ import { stripeProvider } from "@/lib/payments/providers/stripe";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+ import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { startStripeMock, type StripeMock } from "./mocks/stripe";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const ZONE = "America/Chicago";
+@@ -453,27 +454,44 @@ test("Mark as sent claims the draft: a save between its read and its claim is wh
+   );
+   expect(await markInvoiceSent({ invoice_id: saved.data.id })).toEqual({ ok: true, data: { id: saved.data.id } });
+   expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([]);
+   expect(ok(await admin.from("recurring_invoices").select("active, description, money").eq("source_invoice_id", saved.data.id).single(), "read the rule")).toMatchObject({
+     active: true,
+     description: "Lawn care and edging",
+     money: { total_cents: 9500 },
+   });
+   expect(await row(saved.data.id)).toMatchObject({ status: "open", total_cents: 9500, sent_at: expect.any(String) });
+ 
+-  // refused before it is opened (its link cannot be made): the claim is let go, so the draft can still be changed
++  // refused before it is opened (its link cannot be made): the claim is let go, so the draft can still be changed, and the use another
++  // tab's save has just recorded is left alone (fix round 1, M-1)
+   const unlinked = await draft(c, ana);
++  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${stray.data.id}, ${ana}, ${unlinked}) returning id`);
+   const secret = process.env.LINK_TOKEN_SECRET!;
+   vi.stubEnv("LINK_TOKEN_SECRET", "");
+   expect(await markInvoiceSent({ invoice_id: unlinked })).toEqual({ ok: false, error: "The invoice link could not be made. Please try again." });
+   vi.stubEnv("LINK_TOKEN_SECRET", secret);
+   expect(await row(unlinked)).toMatchObject({ status: "draft", provider_tried_at: null });
++  expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", unlinked), "read the uses")).toEqual([{ coupon_id: stray.data.id }]);
++
++  // split, then refused (its link cannot be made): its payments are made, so the claim is kept (the draft's total must stay theirs), and
++  // the next Mark as sent finishes it with the same payments
++  session.client = owner.client;
++  const split = await saveInvoiceDraft({ client_id: c, contact_id: ana, lines: [{ description: "Kitchen remodel", quantity: "1", price: "3,000", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice", plan: { kind: "split", deposit: "30", count: "2", first_due: today(), every_days: "30" } });
++  if (!split.ok) throw new Error(split.error);
++  vi.stubEnv("LINK_TOKEN_SECRET", "");
++  expect(await markInvoiceSent({ invoice_id: split.data.id })).toEqual({ ok: false, error: "The invoice link could not be made. Please try again." });
++  vi.stubEnv("LINK_TOKEN_SECRET", secret);
++  const parts = ok(await admin.from("invoices").select("id").eq("installment_of", split.data.id).order("id"), "read the payments");
++  expect(parts).toHaveLength(3);
++  expect(await row(split.data.id)).toMatchObject({ status: "draft", provider_tried_at: expect.any(String) });
++  expect(await markInvoiceSent({ invoice_id: split.data.id })).toEqual({ ok: true, data: { id: split.data.id } });
++  expect(ok(await admin.from("invoices").select("id, status").eq("installment_of", split.data.id).order("id"), "read them again")).toEqual(parts.map(({ id }) => ({ id, status: "open" })));
+ 
+   // claimed by another send before the list was loaded again: being sent, so Send finishes it
+   const claimed = await draft(c, ana);
+   superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${claimed} returning id`);
+   expect(await markInvoiceSent({ invoice_id: claimed })).toEqual({ ok: false, error: "This invoice is being sent, so it cannot be changed. Send it again to finish it." });
+   // claimed between Mark as sent's read and its claim: the other send's claim stands, and nothing is marked
+   const racing = await draft(c, ana);
+   savedMeanwhile(() => void superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${racing} returning id`));
+   expect(await markInvoiceSent({ invoice_id: racing })).toEqual({ ok: false, error: "This invoice changed meanwhile. Reload the page and try again." });
+   expect(await row(racing)).toMatchObject({ status: "draft", sent_at: null, provider_tried_at: expect.any(String) });
+@@ -487,11 +505,66 @@ test("a refused send leaves another tab's just-recorded coupon use alone", async
+   session.client = owner.client;
+   const coupon = await saveCoupon({ client_id: c, code: "KEEP5", kind: "fixed", value: "5", max_redemptions: "1", limit_per_contact: "", starts_on: "", ends_on: "" });
+   if (!coupon.ok) throw new Error(coupon.error);
+   const saved = await saveInvoiceDraft({ client_id: c, contact_id: nobody, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
+   if (!saved.ok) throw new Error(saved.error);
+   superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${coupon.data.id}, ${nobody}, ${saved.data.id}) returning id`);
+   fakes.email = fakeEmail().sender;
+   expect(await send(saved.data.id)).toMatchObject({ ok: false }); // no email address: refused, and the claim is let go
+   expect(await row(saved.data.id)).toMatchObject({ status: "draft", provider_tried_at: null });
+   expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ coupon_id: coupon.data.id }]);
++  // fix round 1 (N-2): tab A's save finishes. KEEP5 goes on with the use it holds, and its limit of one holds for another customer
++  session.client = owner.client;
++  const finished = await saveInvoiceDraft({ invoice_id: saved.data.id, client_id: c, contact_id: nobody, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "KEEP5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
++  expect(finished).toMatchObject({ ok: true, data: { total_cents: 29_500, couponDropped: false } });
++  expect(ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", coupon.data.id), "read the coupon's uses")).toEqual([{ invoice_id: saved.data.id }]);
++  const other = await saveInvoiceDraft({ client_id: c, contact_id: await contact(c), lines: [{ description: "Tune-up", quantity: "1", price: "100", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "KEEP5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
++  expect(other).toMatchObject({ ok: false, fieldErrors: { coupon_code: expect.any(String) } });
++});
++
++// C134 fix round 1 (M-2): on a provider, the stray uses are freed only once hostInvoice returned. A provider call that finds no connection
++// (removed after the send looked) lets the draft go, as nothing reached the provider; another tab's save then puts its coupon on and still
++// finds the coupon's one use, so the coupon never goes past its limit.
++test("a Stripe send that finds no connection lets the draft go with another tab's coupon use kept, so the coupon keeps its limit", async () => {
++  const shop = await stripeShop("No connection at the call");
++  const ana = await contact(shop.c);
++  session.client = owner.client;
++  const coupon = await saveCoupon({ client_id: shop.c, code: "ONCE5", kind: "fixed", value: "5", max_redemptions: "1", limit_per_contact: "", starts_on: "", ends_on: "" });
++  if (!coupon.ok) throw new Error(coupon.error);
++  const saved = await saveInvoiceDraft({ client_id: shop.c, contact_id: ana, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
++  if (!saved.ok) throw new Error(saved.error);
++  // tab A's save has recorded ONCE5's use and is about to put it on
++  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${shop.c}, ${coupon.data.id}, ${ana}, ${saved.data.id}) returning id`);
++  const call = vi.spyOn(stripeProvider, "createInvoice").mockRejectedValueOnce(new ProviderError("CONNECTION_MISSING", 400, false, null));
++  fakes.email = fakeEmail().sender;
++  expect(await send(saved.data.id)).toEqual({ ok: false, error: "The default payment provider is not connected. An owner or admin can choose one in Settings → Payments." });
++  call.mockRestore();
++  expect(shop.onStripe()).toEqual([]);
++  expect(await row(saved.data.id)).toMatchObject({ status: "draft", provider_tried_at: null });
++  // tab A's coupon update (it needs a draft not tried at a provider) now goes through: ONCE5 is on, still with its one use
++  expect(
++    superuserQuery(
++      `update public.invoices set coupon_id = ${coupon.data.id}, coupon_code = 'ONCE5', coupon_cents = 500, total_cents = 29500 where id = ${saved.data.id} and status = 'draft' and provider_tried_at is null returning id`,
++    ),
++  ).toHaveLength(1);
++  expect(ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", coupon.data.id), "read the coupon's uses")).toEqual([{ invoice_id: saved.data.id }]);
++  session.client = owner.client;
++  const other = await saveInvoiceDraft({ client_id: shop.c, contact_id: await contact(shop.c), lines: [{ description: "Tune-up", quantity: "1", price: "100", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "ONCE5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
++  expect(other).toMatchObject({ ok: false, fieldErrors: { coupon_code: expect.any(String) } });
++});
++
++// C134 fix round 1 (M-4, Ruling EN290): a draft read while another send held its claim is used only while that same claim holds. Here the
++// other send is refused and lets go, and a save lands, between this send's read and its claim: this send answers "changed meanwhile", and
++// Stripe never bills the old amount.
++test("a send that read the draft under another send's claim stops when that claim was let go and the draft saved meanwhile", async () => {
++  const shop = await stripeShop("Claim let go meanwhile");
++  const id = await draft(shop.c, await contact(shop.c));
++  superuserQuery(`update public.invoices set provider_tried_at = now() - interval '1 second' where id = ${id} returning id`); // the other send's claim
++  fakes.email = fakeEmail().sender;
++  savedMeanwhile(() => {
++    superuserQuery(`update public.invoices set provider_tried_at = null where id = ${id} returning id`); // refused, it lets go
++    changeTotal(id)(); // and a save lands
++  });
++  expect(await sendInvoice({ invoice_id: id, channel: "email", request_id: randomUUID() })).toEqual({ ok: false, error: "This invoice changed meanwhile. Reload the page and try again." });
++  expect(shop.onStripe()).toEqual([]);
++  expect(await row(id)).toMatchObject({ status: "draft", total_cents: 99_900, provider_tried_at: null, provider_invoice_id: null });
+ });
+diff --git a/tests/integration/payments-estimates.test.ts b/tests/integration/payments-estimates.test.ts
+index daa0233c..adc9eb3e 100644
+--- a/tests/integration/payments-estimates.test.ts
++++ b/tests/integration/payments-estimates.test.ts
+@@ -611,30 +611,53 @@ test("a save between an estimate send's read and its claim is what the email say
+   const valid = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${later}T00:00:00Z`));
+   expect(email.sent[0]!.body).toContain(`for Kitchen remodel, all phases: $4,500.00, valid until ${valid}.`);
+   expect(ok(await admin.from("invoices").select("status, total_cents, expires_on").eq("id", saved.data.id).single(), "read the estimate")).toEqual({ status: "open", total_cents: 450_000, expires_on: later });
+   expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([]);
+ 
+   // refused (no email address): the claim is let go, so the draft can be changed again
+   session.client = owner.client;
+   const nobody = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo" }).select("id").single(), "a contact with no email").id;
+   const second = await saveInvoiceDraft(estimateOf(c, nobody, null));
+   if (!second.ok) throw new Error(second.error);
++  // another tab's save has just recorded STRAY5's use on it: a refused send leaves that use alone (fix round 1, M-1)
++  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${coupon.data.id}, ${nobody}, ${second.data.id}) returning id`);
+   expect(await sendEstimate({ invoice_id: second.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: false });
+   expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", second.data.id).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
++  expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", second.data.id), "read the uses")).toEqual([{ coupon_id: coupon.data.id }]);
+   expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toMatchObject({ ok: true });
+   // refused before the message is made (no email sender): let go too
+   fakes.email = null;
+   expect(await sendEstimate({ invoice_id: second.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: false });
+   expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", second.data.id).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
+   // claimed by a send (one cut off, or another tab's): it is being sent, whatever its provider
+   superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${second.data.id} returning id`);
+   expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toEqual({ ok: false, error: "This estimate is being sent, so it cannot be changed. Send it again to finish it." });
++
++  // another send claims a draft between this send's read and its claim: changed meanwhile, in an estimate's words (fix round 1, N-1)
++  session.client = owner.client;
++  const third = await saveInvoiceDraft(estimateOf(c, ana, deal));
++  if (!third.ok) throw new Error(third.error);
++  let raced = false;
++  session.client = new Proxy(real, {
++    get(target, key, receiver) {
++      if (key !== "from") return Reflect.get(target, key, receiver);
++      return (table: string) => {
++        if (table === "clients" && !raced) {
++          raced = true;
++          superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${third.data.id} returning id`);
++        }
++        return real.from(table);
++      };
++    },
++  });
++  fakes.email = fakeEmail().sender;
++  expect(await sendEstimate({ invoice_id: third.data.id, channel: "email", request_id: randomUUID() })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
+ });
+ 
+ // Task C134 (re-review R-2): the accepted estimate's invoice is made at the provider from the row hostInvoice claimed, never from its
+ // caller's earlier read. The default provider is looked up between that read and the claim: a save lands there.
+ test("the accepted estimate's invoice: a save between its read and the claim is what Stripe gets", async () => {
+   const shop = await stripeShop("Accepted saved meanwhile");
+   const { ana } = await customer(shop.c);
+   const id = ok(
+     await admin.from("invoices").insert({ client_id: shop.c, contact_id: ana, provider: "stripe", status: "draft", kind: "invoice", total_cents: 300_000, description: "Kitchen remodel" }).select("id").single(),
+     "the accepted estimate's invoice",
+diff --git a/tests/integration/payments-schedules.test.ts b/tests/integration/payments-schedules.test.ts
+index 17945860..f0ae13f7 100644
+--- a/tests/integration/payments-schedules.test.ts
++++ b/tests/integration/payments-schedules.test.ts
+@@ -7,23 +7,25 @@
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ const fakes = vi.hoisted(() => ({ email: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
+ 
+ import { type InvoiceDraftInput, markInvoiceSent, saveCoupon, saveInvoiceDraft, saveTaxRates, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
++import { ProviderError } from "@/lib/automation/errors";
+ import { loadRecord } from "@/lib/automation/effects";
+ import { loadAllPacks } from "@/lib/packs/load";
+ import { type PaymentProvider, type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
++import { stripeProvider } from "@/lib/payments/providers/stripe";
+ import { issueDate, splitInstallments } from "@/lib/payments/schedule";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+ import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { startStripeMock, type StripeMock } from "./mocks/stripe";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const ZONE = "America/Chicago";
+@@ -408,70 +410,103 @@ test("the deal's balance leaves out late fees", async () => {
+   const job = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name: "Job", value_cents: 300_000 }).select("id").single(), "a deal").id;
+   const deposit = ok(await admin.from("invoices").insert({ client_id: c, contact_id: ana, opportunity_id: job, provider: "manual", status: "paid", total_cents: 90_000, amount_paid_cents: 90_000 }).select("id").single(), "a paid deposit").id;
+   ok(
+     await admin.from("invoices").insert({ client_id: c, contact_id: ana, opportunity_id: job, provider: "manual", status: "paid", total_cents: 2_500, amount_paid_cents: 2_500, parent_invoice_id: deposit, late_fee_seq: 1 }).select("id"),
+     "a paid late fee on it",
+   );
+   const loaded = await loadRecord(scopedDb(admin, c), { subject_type: "opportunity", subject_id: job, contact_id: ana, workflow_id: 0 }, "create_deal", { value: "deal_balance" }, { timezone: ZONE, packKey: "hvac" });
+   expect(loaded).toEqual({ ok: true, record: { timezone: ZONE, balance: 210_000 } });
+ });
+ 
++// A repeating invoice sent by the owner, and its next one made today by the hourly sweep for the engine to send: that one's id.
++async function nextRepeat(c: number, ana: number, over: Partial<InvoiceDraftInput> = {}): Promise<number> {
++  session.client = owner.client;
++  const plan = { kind: "repeat" as const, frequency: "monthly" as const, interval: "1", ends: "never" as const, max_count: "", ends_on: "", send_days_before: "4" };
++  const saved = await saveInvoiceDraft(draftOf(c, ana, { due_on: addDays(today(), 10), plan, ...over }));
++  if (!saved.ok) throw new Error(saved.error);
++  fakes.email = fakeEmail().sender;
++  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
++  const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
++  ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
++  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
++  return ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
++}
++// Another tab's save has just recorded this coupon's use on the invoice (it is about to put the coupon on): the coupon's id.
++async function recordUse(c: number, ana: number, invoiceId: number, code: string, max = ""): Promise<number> {
++  session.client = owner.client;
++  const coupon = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: max, limit_per_contact: "", starts_on: "", ends_on: "" });
++  if (!coupon.ok) throw new Error(coupon.error);
++  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${coupon.data.id}, ${ana}, ${invoiceId}) returning id`);
++  return coupon.data.id;
++}
++const usesOn = async (invoiceId: number) => ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", invoiceId), "read the uses");
++
+ // Task C134 (re-review R-2, concern 1): the engine's send of a repeating invoice's next one claims the draft and sends the row it claimed. A
+ // member's save that lands between the engine's read and its claim (the default provider is looked up in between) is what Stripe, the email
+ // and the row say; on Manual too. A refused Manual send lets the claim go, so the draft can still be changed.
+ test("the engine's repeating send works from the row it claimed: Stripe, the email and the row carry a save made meanwhile", async () => {
+   for (const onStripe of [true, false]) {
+     const shop = onStripe ? await stripeShop("Repeat saved meanwhile") : { c: await client("Manual repeat saved meanwhile"), onStripe: () => [] };
+     const ana = await contact(shop.c);
+-    session.client = owner.client;
+-    const plan = { kind: "repeat" as const, frequency: "monthly" as const, interval: "1", ends: "never" as const, max_count: "", ends_on: "", send_days_before: "4" };
+-    const saved = await saveInvoiceDraft(draftOf(shop.c, ana, { lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }], due_on: addDays(today(), 10), plan }));
+-    if (!saved.ok) throw new Error(saved.error);
+-    fakes.email = fakeEmail().sender;
+-    expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+-    const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
+-    ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
+-    expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
+-    const issued = ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
+-    // a member's save used STRAY5 on it and lost the race for the row: the send keeps no use of it
+-    const stray = await saveCoupon({ client_id: shop.c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+-    if (!stray.ok) throw new Error(stray.error);
+-    superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${shop.c}, ${stray.data.id}, ${ana}, ${issued}) returning id`);
++    const issued = await nextRepeat(shop.c, ana, { lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }] });
++    await recordUse(shop.c, ana, issued, "STRAY5"); // a member's save used it and lost the race for the row: the send keeps no use of it
+     let done = false;
+     const payments: PaymentRegistry = {
+       forClient: async (db, pack) => {
+         if (!done) {
+           done = true;
+           superuserQuery(
+             `update public.invoices set lines = '[{"description":"Lawn care and edging","quantity":1,"unit_cents":9500,"taxable":false}]'::jsonb, subtotal_cents = 9500, total_cents = 9500, description = 'Lawn care and edging' where id = ${issued} returning id`,
+           );
+         }
+         return paymentRegistry.forClient(db, pack);
+       },
+     };
+     const email = fakeEmail();
+     await tick({ providers: { email: email.sender, payments }, log: quiet });
+     expect(email.sent).toHaveLength(1);
+     expect(email.sent[0]!.body).toContain("for Lawn care and edging: $95.00");
+     if (onStripe) expect(shop.onStripe().map((i) => i.amount_due)).toEqual([8_000, 9_500]);
+     expect(ok(await admin.from("invoices").select("status, total_cents").eq("id", issued).single(), "read it")).toEqual({ status: "open", total_cents: 9_500 });
+-    expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", issued), "read the uses")).toEqual([]);
++    expect(await usesOn(issued)).toEqual([]);
+   }
+ 
+-  // refused (the contact has no email address): the owners are told, and the claim is let go
++  // refused (the contact has no email address): the owners are told, the claim is let go, and another tab's just-recorded use is left
++  // alone (fix round 1, M-1)
+   const c = await client("Manual repeat refused");
+   const ana = await contact(c);
+-  session.client = owner.client;
+-  const saved = await saveInvoiceDraft(draftOf(c, ana, { due_on: addDays(today(), 10), plan: { kind: "repeat", frequency: "monthly", interval: "1", ends: "never", max_count: "", ends_on: "", send_days_before: "4" } }));
+-  if (!saved.ok) throw new Error(saved.error);
+-  fakes.email = fakeEmail().sender;
+-  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+-  const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
+-  ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
+-  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
+-  const issued = ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
++  const issued = await nextRepeat(c, ana);
++  const kept = await recordUse(c, ana, issued, "KEEP5");
+   ok(await admin.from("contacts").update({ email: null }).eq("id", ana).select("id"), "the contact's email is taken off");
+   const email = fakeEmail();
+   await tick({ providers: { email: email.sender }, log: quiet });
+   expect(email.sent).toEqual([]);
+   expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
++  expect(await usesOn(issued)).toEqual([{ coupon_id: kept }]);
++});
++
++// C134 fix round 1 (M-2): the engine's Stripe send frees stray uses only once hostInvoice returned. A provider call that finds no
++// connection lets the draft go (nothing reached Stripe): another tab's save then puts its coupon on, still with the coupon's one use.
++test("the engine's Stripe send that finds no connection lets the draft go with another tab's coupon use kept", async () => {
++  const shop = await stripeShop("Repeat with no connection at the call");
++  const ana = await contact(shop.c);
++  const issued = await nextRepeat(shop.c, ana);
++  const once = await recordUse(shop.c, ana, issued, "ONCE5", "1");
++  const payments: PaymentRegistry = {
++    forClient: async () => ({
++      ...stripeProvider,
++      createInvoice: async () => {
++        throw new ProviderError("CONNECTION_MISSING", 400, false, null); // the connection was removed after the engine looked
++      },
++    }),
++  };
++  const email = fakeEmail();
++  await tick({ providers: { email: email.sender, payments }, log: quiet });
++  expect(email.sent).toEqual([]);
++  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
++  expect(
++    superuserQuery(
++      `update public.invoices set coupon_id = ${once}, coupon_code = 'ONCE5', coupon_cents = 500, total_cents = total_cents - 500 where id = ${issued} and status = 'draft' and provider_tried_at is null returning id`,
++    ),
++  ).toHaveLength(1);
++  expect(ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", once), "read the coupon's uses")).toEqual([{ invoice_id: issued }]);
+ });
+diff --git a/tests/unit/actions/payments.test.ts b/tests/unit/actions/payments.test.ts
+index 3dd1d5ec..ab205424 100644
+--- a/tests/unit/actions/payments.test.ts
++++ b/tests/unit/actions/payments.test.ts
+@@ -260,10 +260,34 @@ test("Mark as sent opens a Manual draft with no message, for owners and admins (
+   fake.ok("agency_members.select", { role: "admin" });
+   fake.ok("rpc.invoice_issue_token", null);
+   fake.ok("invoices.update", [{ id: 31 }]);
+   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
+   // Task C134: claimed first (as Send claims), then opened
+   expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ provider: "manual", provider_tried_at: expect.any(String) }, { status: "open", sent_at: expect.any(String) }]);
+   fake.ok("invoices.select", { ...draft, provider: "stripe" });
+   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a Manual invoice can be marked as sent. Send this one instead." });
+   vi.unstubAllEnvs();
+ });
++
++// Task C134 fix round 1 (M-3): a Mark as sent not split reaches no one until its open succeeds. An open that fails lets the claim go (the
++// draft is never left claimed with no message sent), and stray coupon uses are freed only once it is open.
++test("Mark as sent lets its claim go when the open fails, and frees stray coupon uses only once it is open", async () => {
++  vi.stubEnv("LINK_TOKEN_SECRET", "x".repeat(40));
++  vi.stubEnv("APP_URL", "https://app.example.test");
++  const claimed = { ...draft, provider_tried_at: "2026-10-17T12:00:00.000+00:00" };
++  fake.ok("invoices.select", draft);
++  fake.ok("agency_members.select", { role: "admin" });
++  fake.ok("rpc.invoice_issue_token", null);
++  fake.okOnce("invoices.update", [claimed]); // the claim
++  fake.failOnce("invoices.update", { code: "XX000" }); // the open
++  expect(await markInvoiceSent({ invoice_id: 31 })).toMatchObject({ ok: false });
++  expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ provider: "manual" }, { status: "open" }, { provider_tried_at: null }]);
++  expect(fake.all("coupon_redemptions.delete")).toHaveLength(0);
++
++  fake.calls = [];
++  fake.okOnce("invoices.update", [claimed]);
++  fake.ok("invoices.update", [{ id: 31 }]);
++  expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
++  const order = fake.calls.map((c) => c.key).filter((key) => key === "invoices.update" || key === "coupon_redemptions.delete");
++  expect(order).toEqual(["invoices.update", "invoices.update", "coupon_redemptions.delete"]); // claimed, opened, then the strays freed
++  vi.unstubAllEnvs();
++});
