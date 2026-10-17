@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 import { APP_URL } from "./app-url";
-import { type Credentials, deleteE2eAuthorizations, loginWithMfa } from "./helpers";
+import { type Credentials, deleteE2eAuthorizations, localQuery, loginWithMfa } from "./helpers";
 import { createMember, deleteStaleEmptyAgency, enrollTotp } from "./users";
 
 // Creates the e2e owner (fresh random password and TOTP secret on every run) and saves the credentials
@@ -34,25 +34,52 @@ export function pageRoutes(appDir = "src/app"): string[] {
 // a full run's load that build is what pushed a page past an assertion's 5 s. The web server is up before global setup (Playwright starts
 // it first), so every page is asked for once here, signed in (the proxy sends a guest to /login before the page is built), a few at a
 // time. A 404 still builds the route. Only the server answers: no page script runs here.
+// Fix round 1 (M1): a page that fails stops the run, named. A 5xx answer is one; a page behind a loading state answers 200 and fails while
+// it streams, so the app's own error list (public.app_errors, written by src/instrumentation.ts) is read too, for rows the warm-up added.
+// Its limits (M2), each a page load's sense, not a guess at load:
+// - PAGE_MS: a first build took a few seconds here (82 pages in 76 s, four at a time, on a cold cache at 100% CPU); a page that takes 30 s is
+//   stuck, not building, and its spec waits for it anyway. It is left, named.
+// - TOTAL_MS: the warm-up is there to save the run time. Past two minutes (a cold cache on a busy machine) the rest is left to the specs'
+//   own first visits, named; no new page starts after it (one already asked for may take its PAGE_MS more).
+const PAGE_MS = 30_000;
+const TOTAL_MS = 120_000;
 async function warmUp(owner: Credentials) {
   const started = Date.now();
   const routes = pageRoutes();
+  const since = localQuery<{ since: string }>("select now()::text as since")[0]!.since;
   const browser = await chromium.launch();
+  const failed: string[] = [];
+  const slow: string[] = [];
+  const queue = [...routes];
+  let slowest = { route: "", ms: 0 };
   try {
     const context = await browser.newContext({ baseURL: APP_URL });
-    const page = await context.newPage();
-    await loginWithMfa(page, owner);
-    const odd: string[] = [];
-    const queue = [...routes];
+    await loginWithMfa(await context.newPage(), owner);
     const worker = async () => {
-      for (let route = queue.shift(); route !== undefined; route = queue.shift()) {
-        const response = await context.request.get(route, { maxRedirects: 0, timeout: 180_000 });
-        if (response.status() >= 500) odd.push(`${route} ${response.status()}`);
+      while (queue.length > 0 && Date.now() - started < TOTAL_MS) {
+        const route = queue.shift()!;
+        const asked = Date.now();
+        try {
+          const response = await context.request.get(route, { maxRedirects: 0, timeout: PAGE_MS });
+          if (response.status() >= 500) failed.push(`${route} answered ${response.status()}`);
+        } catch (error) {
+          if (!(error instanceof Error && /Timeout/i.test(error.message))) throw error; // the server is gone: the run cannot go on
+          slow.push(route);
+        }
+        if (Date.now() - asked > slowest.ms) slowest = { route, ms: Date.now() - asked };
       }
     };
     await Promise.all(Array.from({ length: 4 }, worker));
-    console.log(`Warmed ${routes.length} pages in ${Math.round((Date.now() - started) / 1000)} s${odd.length ? `; server errors: ${odd.join(", ")}` : ""}`);
   } finally {
     await browser.close();
   }
+  await new Promise((resolve) => setTimeout(resolve, 2_000)); // an error a page streamed is recorded as its answer ends; give it a moment
+  for (const row of localQuery<{ route: string; name: string }>(`select route, name from public.app_errors where updated_at >= '${since}' order by route`)) {
+    failed.push(`${row.route} recorded ${row.name} in the app's errors`);
+  }
+  const seconds = Math.round((Date.now() - started) / 1000);
+  if (failed.length) throw new Error(`Warm-up: ${failed.length} page(s) failed, so the run stops:\n  ${failed.join("\n  ")}`);
+  if (slow.length) console.warn(`Warm-up: ${slow.join(", ")} took over ${PAGE_MS / 1000} s and were left to their specs`);
+  if (queue.length) console.warn(`Warm-up: stopped at its ${TOTAL_MS / 1000} s limit; not warmed (their specs build them on first visit): ${queue.join(", ")}`);
+  console.log(`Warmed ${routes.length - queue.length - slow.length} of ${routes.length} pages in ${seconds} s (slowest ${slowest.route}, ${(slowest.ms / 1000).toFixed(1)} s)`);
 }
