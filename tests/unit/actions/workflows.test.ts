@@ -972,30 +972,32 @@ test("restoring a version into a deleted workflow's draft says to restore the wo
 // Task 97: workflows move by folder id, one or many at once; folders are records owners and admins manage
 test("moving workflows to a folder writes the folder and nothing else; row-level security decides who may", async () => {
   fake.ok("workflows.update", [{ id: 5 }, { id: 6 }]);
-  expect(await moveToFolder({ ids: [5, 6], folder_id: 40 })).toEqual({ ok: true, data: { count: 2 } });
+  expect(await moveToFolder({ client_id: 7, ids: [5, 6], folder_id: 40 })).toEqual({ ok: true, data: { count: 2 } });
   const call = fake.one("workflows.update");
   expect(call.payload).toEqual({ folder_id: 40 });
-  expect(call.filters).toEqual(expect.arrayContaining([["in", "id", [5, 6]], ["is", "deleted_at", null]]));
+  expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "id", [5, 6]], ["is", "deleted_at", null]]));
   expect(fake.calls.map((c) => c.key)).toEqual(["workflows.update"]); // no admin check: whoever may edit the workflow may move it
   // out of its folder
   fake.reset();
   fake.ok("workflows.update", [{ id: 5 }]);
-  expect(await moveToFolder({ ids: [5], folder_id: null })).toEqual({ ok: true, data: { count: 1 } });
+  expect(await moveToFolder({ client_id: 7, ids: [5], folder_id: null })).toEqual({ ok: true, data: { count: 1 } });
   expect(fake.one("workflows.update").payload).toEqual({ folder_id: null });
-  // ids are checked, and a list repeats no id
-  expect(await moveToFolder({ ids: [], folder_id: 40 })).toMatchObject({ ok: false });
-  expect(await moveToFolder({ ids: [0], folder_id: 40 })).toMatchObject({ ok: false });
-  expect(await moveToFolder({ ids: Array.from({ length: 501 }, (_, i) => i + 1), folder_id: 40 })).toMatchObject({ ok: false });
+  // ids are checked, the client too, and a list repeats no id
+  expect(await moveToFolder({ client_id: 0, ids: [5], folder_id: 40 })).toMatchObject({ ok: false });
+  expect(await moveToFolder({ client_id: 7, ids: [], folder_id: 40 })).toMatchObject({ ok: false });
+  expect(await moveToFolder({ client_id: 7, ids: [0], folder_id: 40 })).toMatchObject({ ok: false });
+  expect(await moveToFolder({ client_id: 7, ids: Array.from({ length: 501 }, (_, i) => i + 1), folder_id: 40 })).toMatchObject({ ok: false });
   fake.reset();
   fake.ok("workflows.update", [{ id: 5 }]);
-  await moveToFolder({ ids: [5, 5], folder_id: 40 });
+  await moveToFolder({ client_id: 7, ids: [5, 5], folder_id: 40 });
   expect(fake.one("workflows.update").filters).toContainEqual(["in", "id", [5]]);
-  // none moved (in the trash, or not the member's to edit): not found; a folder of another client or gone, in words
+  // none moved (in the trash, not the member's to edit, or of another client: C64, a drag from another client's tab): not found; a folder
+  // of another client or gone, in words
   fake.reset();
   fake.ok("workflows.update", []);
-  expect(await moveToFolder({ ids: [5], folder_id: 40 })).toEqual({ ok: false, error: "Workflow not found." });
+  expect(await moveToFolder({ client_id: 7, ids: [5], folder_id: 40 })).toEqual({ ok: false, error: "Workflow not found." });
   fake.fail("workflows.update", failure("23503"));
-  expect(await moveToFolder({ ids: [5], folder_id: 99 })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
+  expect(await moveToFolder({ client_id: 7, ids: [5], folder_id: 99 })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
 });
 
 test("owners and admins create, rename and move folders; a taken name and a fourth level are said in words", async () => {
@@ -1029,12 +1031,16 @@ test("owners and admins create, rename and move folders; a taken name and a four
   fake.ok("workflow_folders.select", { client_id: 7 });
   member();
   fake.ok("workflow_folders.update", [{ id: 41 }]);
-  expect(await moveFolder({ id: 41, parent_id: null })).toEqual({ ok: true, data: { id: 41 } });
+  expect(await moveFolder({ client_id: 7, id: 41, parent_id: null })).toEqual({ ok: true, data: { id: 41 } });
   expect(fake.one("workflow_folders.update").payload).toEqual({ parent_id: null });
+  // C64: the folder is read and moved within the client of the tab it was dropped in, so another client's folder is not there
+  expect(fake.one("workflow_folders.select").filters).toEqual(expect.arrayContaining([["eq", "id", 41], ["eq", "client_id", 7]]));
+  expect(fake.one("workflow_folders.update").filters).toEqual(expect.arrayContaining([["eq", "id", 41], ["eq", "client_id", 7]]));
+  expect(await moveFolder({ client_id: 0, id: 41, parent_id: null })).toMatchObject({ ok: false });
   fake.fail("workflow_folders.update", failure("WF011"));
-  expect(await moveFolder({ id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder cannot go inside itself or one of its own subfolders." });
+  expect(await moveFolder({ client_id: 7, id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder cannot go inside itself or one of its own subfolders." });
   fake.fail("workflow_folders.update", failure("23505"));
-  expect(await moveFolder({ id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder with this name is already there. Rename one of them first." });
+  expect(await moveFolder({ client_id: 7, id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder with this name is already there. Rename one of them first." });
   fake.reset();
   fake.ok("workflow_folders.select", null);
   expect(await renameFolder({ id: 41, name: "Ads" })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
@@ -1045,7 +1051,7 @@ test("owners and admins create, rename and move folders; a taken name and a four
   expect(await createFolder({ client_id: 7, name: "Mine", parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
   fake.ok("workflow_folders.select", { client_id: 7 });
   expect(await renameFolder({ id: 41, name: "Mine" })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
-  expect(await moveFolder({ id: 41, parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(await moveFolder({ client_id: 7, id: 41, parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
   expect(fake.calls.filter((c) => c.key.endsWith(".insert") || c.key.endsWith(".update"))).toEqual([]);
 });
 

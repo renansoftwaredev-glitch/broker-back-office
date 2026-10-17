@@ -397,13 +397,18 @@ const NAME_TAKEN = "A folder with this name is already there. Choose another nam
 
 // Whoever may edit the workflows (row-level security decides) moves one or many: the folder and nothing else, so no version is made, the
 // draft and its stamp stay, and the builder's next save is not refused. null takes them out of any folder. The count is how many moved
-// (one in the trash, or not the member's to edit, does not).
-export async function moveToFolder(input: { ids: number[]; folder_id: number | null }): Promise<ActionResult<{ count: number }>> {
+// (one in the trash, or not the member's to edit, does not). C64: only the client's own, the one whose list the rows were dragged onto, so a
+// workflow dragged in from another client's tab is refused as an unknown one is.
+export async function moveToFolder(input: { client_id: number; ids: number[]; folder_id: number | null }): Promise<ActionResult<{ count: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(z.object({ ids: z.array(workflowId).min(1, "Choose a workflow").max(MOVE_MAX), folder_id: inFolder }), input);
+    const { data, supabase } = await begin(
+      z.object({ client_id: recordId("Choose a client"), ids: z.array(workflowId).min(1, "Choose a workflow").max(MOVE_MAX), folder_id: inFolder }),
+      input,
+    );
     const { data: rows, error } = await supabase
       .from("workflows")
       .update({ folder_id: data.folder_id })
+      .eq("client_id", data.client_id)
       .in("id", [...new Set(data.ids)])
       .is("deleted_at", null)
       .select("id");
@@ -414,9 +419,11 @@ export async function moveToFolder(input: { ids: number[]; folder_id: number | n
   });
 }
 
-// The folder's client, read through row-level security, then the caller must own or administer it.
-async function folderAdmin(supabase: Supabase, userId: string, id: number) {
-  const { data, error } = await supabase.from("workflow_folders").select("client_id").eq("id", id).maybeSingle();
+// The folder's client, read through row-level security, then the caller must own or administer it. `clientId` (C64): only a folder of
+// that client is there.
+async function folderAdmin(supabase: Supabase, userId: string, id: number, clientId?: number) {
+  const query = supabase.from("workflow_folders").select("client_id").eq("id", id);
+  const { data, error } = await (clientId === undefined ? query : query.eq("client_id", clientId)).maybeSingle();
   if (error) throw dbFailure(error, "load the folder");
   if (!data) throw fail(FOLDER_GONE);
   await requireClientAdmin(supabase, userId, data.client_id);
@@ -451,11 +458,17 @@ export async function renameFolder(input: { id: number; name: string }): Promise
 }
 
 // Owners and admins: into another folder, or to the top (null). Never inside itself or one of its own subfolders, never past 3 levels.
-export async function moveFolder(input: { id: number; parent_id: number | null }): Promise<ActionResult<{ id: number }>> {
+// C64: a folder of the client whose list it was dropped on only (one dragged in from another client's tab is not there).
+export async function moveFolder(input: { client_id: number; id: number; parent_id: number | null }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
-    const { data, supabase, userId } = await begin(z.object({ id: folderId, parent_id: inFolder }), input);
-    await folderAdmin(supabase, userId, data.id);
-    const { data: rows, error } = await supabase.from("workflow_folders").update({ parent_id: data.parent_id }).eq("id", data.id).select("id");
+    const { data, supabase, userId } = await begin(z.object({ client_id: recordId("Choose a client"), id: folderId, parent_id: inFolder }), input);
+    await folderAdmin(supabase, userId, data.id, data.client_id);
+    const { data: rows, error } = await supabase
+      .from("workflow_folders")
+      .update({ parent_id: data.parent_id })
+      .eq("id", data.id)
+      .eq("client_id", data.client_id)
+      .select("id");
     return folderWrite(rows, error, "move the folder", "move");
   });
 }

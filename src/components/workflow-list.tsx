@@ -152,7 +152,7 @@ export function WorkflowList({
   async function moveWorkflows(ids: number[], target: Target, done?: () => void): Promise<string | null> {
     setBusy(true);
     say("");
-    const result = await moveToFolder({ ids, folder_id: target }).catch(unreachable);
+    const result = await moveToFolder({ client_id: clientId, ids, folder_id: target }).catch(unreachable);
     setBusy(false);
     if (!result.ok) return result.error;
     const one = ids.length === 1 ? nameOf(ids[0]!) : undefined;
@@ -174,7 +174,7 @@ export function WorkflowList({
     if (!moved) return null;
     setBusy(true);
     say("");
-    const result = await moveFolder({ id, parent_id: target }).catch(unreachable);
+    const result = await moveFolder({ client_id: clientId, id, parent_id: target }).catch(unreachable);
     setBusy(false);
     if (!result.ok) return result.error;
     done?.();
