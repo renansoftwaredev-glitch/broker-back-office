@@ -1,17 +1,22 @@
 "use client";
 
-import { Check, ChevronDown, Inbox, Mail, MessageSquare, Phone, PhoneMissed, SearchX, Star, Voicemail } from "lucide-react";
+import {
+  Archive, ArchiveRestore, Check, ChevronDown, Inbox, Mail, MailCheck, MailOpen, MessageSquare, Phone, PhoneMissed, SearchX, Star, StarOff, UserRoundPlus, Voicemail,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
+import { type LiveRow, useLiveConversations } from "@/components/conversations/live";
 import { takeCameFrom, THREAD_CLOSED } from "@/components/conversations/thread-focus";
 import { EmptyState } from "@/components/empty-state";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { loadConversations } from "@/lib/actions/conversations";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { bulkConversations, loadConversations } from "@/lib/actions/conversations";
 import type { InboxCounts, InboxRow } from "@/lib/conversations/inbox";
-import { CHANNELS, CONVERSATIONS_CHANGED, EMPTY_WORDS, type InboxFilters, inboxHref, isFiltered, TABS } from "@/lib/conversations/words";
+import { snippetParts } from "@/lib/conversations/search";
+import { BULK_MAX, CHANNELS, CONVERSATIONS_CHANGED, EMPTY_WORDS, type InboxFilters, inboxHref, isFiltered, TABS } from "@/lib/conversations/words";
 import { humanize } from "@/lib/format";
 
 // The inbox's list (Task R4a-1, GHL's left pane): the tabs Mine / Unassigned / All with their unread counts, the chips (Unread, Starred,
@@ -20,9 +25,23 @@ import { humanize } from "@/lib/format";
 // the thread (?c=<id>); its name says whether it is unread or starred. The page gives the first 50 (and gives them again when it refreshes);
 // Load more and a search add to them here. When the thread marks a conversation read or unread, its "conversations:changed" event updates
 // the row's dot here at once.
+// Task R4a-3: the search also finds words in messages and notes, and such a row shows the matching text with the words marked. Each row has
+// a checkbox named for its contact, and "Select all on this page"; a toolbar then acts on up to 100 [A] at once: Mark read (each up to what
+// its row showed, EN261), Mark unread, Star, Unstar, Archive or Bring back, and Assign to a team member or nobody (the contact's owner, as
+// the contact page's owner field: any member who reaches the client). What happened is said politely, the choice is cleared and focus
+// stays in the toolbar. Live updates (useLiveConversations) refresh the page, keeping the choice, the scroll and the search.
 type Found = { q: string; rows: InboxRow[]; more: boolean };
+type BulkAction = "read" | "unread" | "star" | "unstar" | "archive" | "unarchive" | "assign";
+const DONE: Record<Exclude<BulkAction, "assign">, string> = {
+  read: "marked read",
+  unread: "marked unread",
+  star: "starred",
+  unstar: "unstarred",
+  archive: "archived",
+  unarchive: "brought back to the inbox",
+};
 
-export function InboxList({ clientId, base, filters, rows, more, counts, selected, tags }: {
+export function InboxList({ clientId, base, filters, rows, more, counts, selected, tags, team }: {
   clientId: number;
   base: string;
   filters: InboxFilters;
@@ -31,6 +50,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   counts: InboxCounts;
   selected: number | null;
   tags: string[];
+  team: { userId: string; email: string }[];
 }) {
   const router = useRouter();
   const [extra, setExtra] = useState<{ rows: InboxRow[]; more: boolean } | null>(null); // pages loaded after the first
@@ -38,6 +58,9 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   const [unread, setUnread] = useState<Map<number, number>>(new Map()); // what the thread said since, by conversation
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const [picked, setPicked] = useState<Set<number>>(new Set()); // the rows chosen for a bulk action (Task R4a-3)
+  const [acting, setActing] = useState(false);
+  const allBox = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState("");
   const latest = useRef(0);
   const query = useRef(""); // the search as typed, so a change of filters runs it again
@@ -45,8 +68,8 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     const heard = (event: Event) => {
-      const { id, unread: n } = (event as CustomEvent<{ id: number; unread: number }>).detail;
-      setUnread((m) => new Map(m).set(id, n));
+      const detail = (event as CustomEvent<{ id: number; unread: number } | null>).detail;
+      if (detail) setUnread((m) => new Map(m).set(detail.id, detail.unread)); // a bulk action or a live update says no row: the page has them
     };
     const closed = (event: Event) => setStatus((event as CustomEvent<string>).detail);
     window.addEventListener(CONVERSATIONS_CHANGED, heard);
@@ -60,8 +83,32 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   // the rows loaded here (Load more, a search), which no refresh brings
   const fresh = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
   const listed = useMemo(() => [...rows, ...(extra?.rows.filter((r) => !fresh.has(r.id)) ?? [])], [rows, extra, fresh]);
-  const shown = (found?.rows ?? listed).map((r) => fresh.get(r.id) ?? (unread.has(r.id) ? { ...r, unread: unread.get(r.id)! } : r));
+  // a search's row keeps the text it matched (Task R4a-3): the page's own rows come without a search
+  const shown = (found?.rows ?? listed).map((r) => {
+    const now = fresh.get(r.id);
+    return now ? { ...now, match: r.match } : unread.has(r.id) ? { ...r, unread: unread.get(r.id)! } : r;
+  });
   const hasMore = found ? found.more : (extra?.more ?? more);
+
+  // a live change (Task R4a-3): the page again (its rows, the counts, the open thread), the menu's badge, and an open search's rows; the
+  // choice, the scroll and the search box stay as they are. A change the page already shows (this person's own action, which refreshed it)
+  // reads nothing again.
+  const pageRows = useRef(fresh);
+  useEffect(() => {
+    pageRows.current = fresh;
+  });
+  const shows = (r: LiveRow) => {
+    const row = pageRows.current.get(r.id);
+    if ((r.archived_at !== null) !== (filters.tab === "archived")) return !row; // it belongs out of this view
+    return !!row && row.unread === r.unread && Date.parse(row.lastAt) === Date.parse(r.last_at) && row.inboundSeq === r.inbound_seq && row.preview === r.preview;
+  };
+  const live = useLiveConversations(clientId, (heard) => {
+    if (heard.every(shows)) return;
+    router.refresh();
+    window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED));
+    const q = query.current;
+    if (q) void fetchPage(q, undefined).then((page) => page && query.current === q && setFound({ q, ...page }));
+  });
 
   async function fetchPage(q: string, after: InboxRow | undefined) {
     const ticket = ++latest.current;
@@ -118,6 +165,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     setUi(filters);
     setExtra(null);
     setStatus("");
+    setPicked(new Set());
   }
   useEffect(() => {
     asked.current = filters;
@@ -159,6 +207,40 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     event.preventDefault();
     go(change);
   }
+  // ---- bulk actions (Task R4a-3)
+  const chosen = shown.filter((r) => picked.has(r.id));
+  const page = shown.slice(0, BULK_MAX);
+  const allPicked = page.length > 0 && page.every((r) => picked.has(r.id));
+  useEffect(() => {
+    if (allBox.current) allBox.current.indeterminate = chosen.length > 0 && !allPicked;
+  });
+  const pick = (id: number, on: boolean) =>
+    setPicked((now) => {
+      const next = new Set(now);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  async function act(action: BulkAction, owner: string | null = null) {
+    if (acting || chosen.length === 0) return;
+    if (chosen.length > BULK_MAX) return setProblem(`Choose ${BULK_MAX} conversations or fewer at a time.`);
+    setActing(true);
+    setProblem("");
+    const result = await bulkConversations({ clientId, action, rows: chosen.map((r) => ({ id: r.id, seen: r.inboundSeq })), owner });
+    setActing(false);
+    if (!result.ok) return setProblem(result.error);
+    const n = result.data.count;
+    const who = owner === null ? "nobody" : (team.find((m) => m.userId === owner)?.email ?? "them");
+    setStatus(n === 0 ? "Nothing changed: those conversations were not found." : `${n} ${action === "assign" ? `assigned to ${who}` : DONE[action]}.`);
+    setPicked(new Set());
+    setExtra(null); // pages after the first were read before the change; Load more reads them again
+    const q = query.current;
+    if (q) void fetchPage(q, undefined).then((found) => found && query.current === q && setFound({ q, ...found }));
+    window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED));
+    // focus stays in the toolbar (its first box), or the tabs when no row is left
+    requestAnimationFrame(() => (allBox.current ?? document.querySelector<HTMLElement>('[role="tab"][tabindex="0"]'))?.focus());
+  }
+
   const channelWords = CHANNELS.find((c) => c.key === ui.channel)?.words ?? "All channels";
   const tabIds = (key: string) => `inbox-tab-${key}`;
   const current = ui.tab === "archived" ? null : ui.tab;
@@ -175,7 +257,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
           : EMPTY_WORDS.tab;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" data-live={live ? "on" : undefined}>
       <div role="tablist" aria-label="Whose conversations" className="flex gap-5 border-b px-4" onKeyDown={arrowKeys}>
         {TABS.map((tab) => {
           const on = tab.key === current;
@@ -214,7 +296,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
             search(String(new FormData(e.currentTarget).get("q") ?? ""), 0);
           }}>
           <label htmlFor="inbox-q" className="sr-only">
-            Search conversations by name, phone or email
+            Search conversations by name, phone, email or message
           </label>
           <input
             id="inbox-q"
@@ -222,7 +304,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
             type="search"
             autoComplete="off"
             maxLength={100}
-            placeholder="Search name, phone or email"
+            placeholder="Search names, numbers and messages"
             onChange={(e) => search(e.target.value, 300)}
             className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm placeholder:text-muted-foreground"
           />
@@ -279,6 +361,68 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
         )}
       </div>
 
+      {shown.length > 0 && (
+        <div
+          role="toolbar"
+          aria-label="Act on the chosen conversations"
+          aria-controls="inbox-rows"
+          onKeyDown={toolbarKeys}
+          className="flex min-h-11 flex-wrap items-center gap-x-1 gap-y-1 border-b px-4 py-1.5"
+        >
+          <label className="mr-auto inline-flex min-h-8 items-center gap-2 text-sm">
+            <input
+              ref={allBox}
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={allPicked}
+              onChange={(e) => setPicked(e.target.checked ? new Set(page.map((r) => r.id)) : new Set())}
+            />
+            <span className={cn(chosen.length > 0 && "sr-only")}>Select all on this page</span>
+            {chosen.length > 0 && <span aria-hidden="true">{chosen.length} selected</span>}
+          </label>
+          {chosen.length > 0 && (
+            <>
+              <BulkButton words="Mark read" busy={acting} onPress={() => act("read")}>
+                <MailCheck aria-hidden="true" />
+              </BulkButton>
+              <BulkButton words="Mark unread" busy={acting} onPress={() => act("unread")}>
+                <MailOpen aria-hidden="true" />
+              </BulkButton>
+              <BulkButton words="Star" busy={acting} onPress={() => act("star")}>
+                <Star aria-hidden="true" />
+              </BulkButton>
+              <BulkButton words="Unstar" busy={acting} onPress={() => act("unstar")}>
+                <StarOff aria-hidden="true" />
+              </BulkButton>
+              {filters.tab === "archived" ? (
+                <BulkButton words="Bring back" busy={acting} onPress={() => act("unarchive")}>
+                  <ArchiveRestore aria-hidden="true" />
+                </BulkButton>
+              ) : (
+                <BulkButton words="Archive" busy={acting} onPress={() => act("archive")}>
+                  <Archive aria-hidden="true" />
+                </BulkButton>
+              )}
+              <DropdownMenu>
+                <Tip words="Assign to…">
+                  <DropdownMenuTrigger className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }))} aria-label="Assign to…" aria-disabled={acting || undefined}>
+                    <UserRoundPlus aria-hidden="true" />
+                  </DropdownMenuTrigger>
+                </Tip>
+                <DropdownMenuContent align="end" className="max-h-72 w-60">
+                  <DropdownMenuItem onClick={() => act("assign", null)}>Nobody</DropdownMenuItem>
+                  {team.map((m) => (
+                    <DropdownMenuItem key={m.userId} onClick={() => act("assign", m.userId)} className="[overflow-wrap:anywhere]">
+                      {m.email}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
+        </div>
+      )}
+
       <p role="status" className="meta px-4 empty:sr-only not-empty:pt-2">
         {status}
       </p>
@@ -298,8 +442,17 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
         ) : (
           <ul aria-label="Conversations" className="flex flex-col">
             {shown.map((row) => (
-              <li key={row.id}>
-                <InboxRowLink row={row} href={inboxHref(base, ui, { c: row.id })} current={row.id === selected} />
+              <li key={row.id} className="flex border-b">
+                <span className="flex items-center pr-1 pl-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${row.name}`}
+                    className="size-4 accent-primary"
+                    checked={picked.has(row.id)}
+                    onChange={(e) => pick(row.id, e.target.checked)}
+                  />
+                </span>
+                <InboxRowLink row={row} href={inboxHref(base, ui, { c: row.id })} current={row.id === selected} q={found?.q ?? null} />
               </li>
             ))}
           </ul>
@@ -320,6 +473,37 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
         )}
       </div>
     </div>
+  );
+}
+
+// The toolbar follows the arrow keys too (the ARIA toolbar pattern), with every control also in the Tab order.
+function toolbarKeys(event: KeyboardEvent<HTMLDivElement>) {
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>("input, button")];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: items.length - 1 }[event.key];
+  if (at < 0 || next === undefined) return;
+  event.preventDefault();
+  items[(next + items.length) % items.length]?.focus();
+}
+
+// An icon button of the toolbar with its words as its name and tooltip. While an action is on its way it stays focusable, marked
+// aria-disabled, and ignores presses (as the thread's buttons do).
+function BulkButton({ words, busy, onPress, children }: { words: string; busy: boolean; onPress: () => void; children: ReactElement }) {
+  return (
+    <Tip words={words}>
+      <button type="button" className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }))} aria-label={words} aria-disabled={busy || undefined} onClick={() => !busy && onPress()}>
+        {children}
+      </button>
+    </Tip>
+  );
+}
+
+function Tip({ words, children }: { words: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={children} />
+      <TooltipContent>{words}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -350,8 +534,10 @@ const initials = (name: string) =>
     .map((w) => Array.from(w)[0]!.toUpperCase())
     .join("") || "?";
 
-function InboxRowLink({ row, href, current }: { row: InboxRow; href: string; current: boolean }) {
+function InboxRowLink({ row, href, current, q }: { row: InboxRow; href: string; current: boolean; q: string | null }) {
   const unread = row.unread > 0;
+  // a search that matched words in a message or a note (Task R4a-3): that text, cut around the match, the words marked
+  const parts = q && row.match ? snippetParts(row.match, q) : null;
   const Icon = row.channel === "call" && row.preview === "Missed call" ? PhoneMissed : row.channel === "call" && row.preview.startsWith("Voicemail") ? Voicemail : CHANNEL_ICON[row.channel];
   const name = [row.name, unread ? "unread" : null, row.starred ? "starred" : null, `${CHANNEL_WORDS[row.channel]}, ${row.when}`].filter(Boolean).join(", ");
   return (
@@ -359,11 +545,11 @@ function InboxRowLink({ row, href, current }: { row: InboxRow; href: string; cur
       href={href}
       scroll={false}
       aria-current={current ? "page" : undefined}
-      aria-label={`${name}: ${row.preview}`}
+      aria-label={`${name}: ${row.preview}${parts ? `. Matches: ${parts.map((p) => p.text).join("")}` : ""}`}
       data-unread={unread || undefined}
       data-conversation={row.id}
       className={cn(
-        "grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b px-4 py-3 transition-colors hover:bg-accent",
+        "grid min-w-0 flex-1 grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 py-3 pr-4 pl-3 transition-colors hover:bg-accent",
         current && "bg-secondary",
       )}
     >
@@ -383,6 +569,19 @@ function InboxRowLink({ row, href, current }: { row: InboxRow; href: string; cur
         {row.starred && <Star aria-hidden="true" className="size-3.5 fill-current text-brand" />}
         {unread && <span aria-hidden="true" data-slot="unread-dot" className="size-2 rounded-full bg-brand" />}
       </span>
+      {parts && (
+        <span data-slot="match" className="col-span-2 col-start-2 line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {parts.map((p, i) =>
+            p.mark ? (
+              <mark key={i} className="rounded-sm bg-warning-soft px-0.5 text-foreground">
+                {p.text}
+              </mark>
+            ) : (
+              <span key={i}>{p.text}</span>
+            ),
+          )}
+        </span>
+      )}
     </Link>
   );
 }

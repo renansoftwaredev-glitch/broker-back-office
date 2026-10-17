@@ -15,8 +15,12 @@ export const CHANNELS: { key: Channel; words: string }[] = [
   { key: "call", words: "Calls" },
 ];
 
-/** The window event the inbox sends when it marks a conversation read or unread: the sidebar reads its unread count again. */
+/** The window event the inbox sends when it marks a conversation read or unread (detail: its id and unread count), when a bulk action or a
+ *  live update changes the list (no detail): the sidebar reads its unread count again. */
 export const CONVERSATIONS_CHANGED = "conversations:changed";
+
+/** At most this many conversations in one bulk action [A]; conversations_bulk holds the same (CV008). */
+export const BULK_MAX = 100;
 
 export const INTRO = "Every text, email and call with your customers, one thread per person.";
 

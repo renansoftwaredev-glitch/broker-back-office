@@ -1,15 +1,17 @@
 "use client";
 
-import { CalendarClock, Send } from "lucide-react";
+import { CalendarClock, NotebookPen, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { control, FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
+import { addConversationNote } from "@/lib/actions/conversations";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import type { Snippet } from "@/lib/conversations/inbox";
 import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, textsWords } from "@/lib/conversations/compose";
+import { mentionAt, NOTE_WORDS } from "@/lib/conversations/notes";
 import { formatPhone } from "@/lib/contacts/phone";
 import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 
@@ -26,8 +28,12 @@ import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 //   quiet hours says so and offers the next allowed time.
 // - Drafts: per person, conversation and channel, in this browser (localStorage, which a browser may block: every read and write is in a
 //   try), back when the person comes back, gone once sent or scheduled.
+// - Note (Task R4a-3; GHL-PARITY E10): a third choice beside Text and Email, open even when the contact can get neither. A note is for the
+//   team only: it passes no send gate and never reaches the contact. "@" at the start of a word opens the team members who can open this
+//   client (the same combobox as "/") and inserts "@<their email>"; each person mentioned gets an alert. Its draft is kept like the others.
 
 type Channel = "sms" | "email";
+type Mode = Channel | "note";
 export type ComposerProps = {
   contactId: number;
   conversationId: number;
@@ -47,12 +53,14 @@ export type ComposerProps = {
   snippets: Snippet[];
   statusOnly: boolean;
   name: string;
+  // the people a note may mention: the client's team but the person writing (Task R4a-3)
+  team: { userId: string; email: string }[];
 };
 type Draft = { body: string; subject: string; cc: string; bcc: string };
 const EMPTY: Draft = { body: "", subject: "", cc: "", bcc: "" };
 const MAX_OPTIONS = 8;
 
-const draftKey = (userId: string, conversationId: number, channel: Channel) => `trifecta:draft:${userId}:${conversationId}:${channel}`;
+const draftKey = (userId: string, conversationId: number, channel: Mode) => `trifecta:draft:${userId}:${conversationId}:${channel}`;
 function readDraft(key: string): Draft | null {
   try {
     const raw = window.localStorage.getItem(key);
@@ -78,8 +86,10 @@ function slashAt(text: string, caret: number): { start: number; query: string } 
   return match ? { start: caret - match[2]!.length - 1, query: match[2]! } : null;
 }
 
+type Option = { key: string; text: string; title: ReactNode; detail: string | null };
+
 export function Composer(props: ComposerProps) {
-  const { contactId, conversationId, userId, timeZone, off, numbers, emailFrom, snippets, statusOnly, name } = props;
+  const { contactId, conversationId, userId, timeZone, off, numbers, emailFrom, snippets, statusOnly, name, team } = props;
   const router = useRouter();
   const id = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -95,14 +105,19 @@ export function Composer(props: ComposerProps) {
   const body = useRef<HTMLTextAreaElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const bothOff = off.sms !== null && off.email !== null;
+  const [noting, setNoting] = useState(bothOff); // the Note tab (Task R4a-3); the only one open when neither channel is
+  const [note, setNote] = useState("");
+  const noteKey = draftKey(userId, conversationId, "note");
 
   // a draft left here before comes back (after the first render, so the server's page and this one agree)
   useEffect(() => {
     const kept = readDraft(draftKey(userId, conversationId, first));
-    if (!kept) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the browser's storage is read once, after hydration
-    setDraft({ ...kept, subject: kept.subject || props.replySubject });
-    setNotice(COMPOSE_WORDS.draftRestored);
+    const keptNote = readDraft(noteKey);
+    /* eslint-disable react-hooks/set-state-in-effect -- the browser's storage is read once, after hydration */
+    if (kept) setDraft({ ...kept, subject: kept.subject || props.replySubject });
+    if (keptNote) setNote(keptNote.body);
+    if (noting ? keptNote : kept) setNotice(COMPOSE_WORDS.draftRestored);
+    /* eslint-enable react-hooks/set-state-in-effect */
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per conversation (the page keys the composer by it)
   }, []);
 
@@ -111,8 +126,22 @@ export function Composer(props: ComposerProps) {
     setDraft(updated);
     writeDraft(draftKey(userId, conversationId, channel), updated);
   }
-  function switchTo(next: Channel) {
-    if (next === channel || off[next]) return;
+  function changeNote(text: string) {
+    setNote(text);
+    writeDraft(noteKey, { ...EMPTY, body: text });
+  }
+  // the message box holds the note on the Note tab, else the message
+  const box = noting ? note : draft.body;
+  const setBox = (text: string) => (noting ? changeNote(text) : change({ body: text }));
+  function switchTo(next: Mode) {
+    if (next === "note" || noting) {
+      setPicker(null);
+      setOffer(false);
+    }
+    if (next === "note") return setNoting(true);
+    if (off[next]) return;
+    if (noting) setNoting(false);
+    if (next === channel) return;
     writeDraft(draftKey(userId, conversationId, channel), draft);
     const kept = readDraft(draftKey(userId, conversationId, next));
     // the words go with the person to the other channel unless that channel has its own draft
@@ -123,27 +152,44 @@ export function Composer(props: ComposerProps) {
     setOffer(false);
   }
 
-  const options = picker
-    ? snippets
-        .filter((s) => s.channel === "any" || s.channel === channel)
-        .filter((s) => `${s.folder ?? ""} ${s.name}`.toLowerCase().includes(picker.query.toLowerCase()))
-        .slice(0, MAX_OPTIONS)
-    : [];
+  // "/" offers the saved replies for this channel; on the Note tab "@" offers the team
+  const options: Option[] = !picker
+    ? []
+    : noting
+      ? team
+          .filter((m) => m.email.toLowerCase().includes(picker.query.toLowerCase()))
+          .slice(0, MAX_OPTIONS)
+          .map((m) => ({ key: m.userId, text: `@${m.email} `, title: m.email, detail: null }))
+      : snippets
+          .filter((s) => s.channel === "any" || s.channel === channel)
+          .filter((s) => `${s.folder ?? ""} ${s.name}`.toLowerCase().includes(picker.query.toLowerCase()))
+          .slice(0, MAX_OPTIONS)
+          .map((s) => ({
+            key: String(s.id),
+            text: s.body,
+            title: (
+              <>
+                {s.folder ? <span className="text-muted-foreground">{s.folder} · </span> : null}
+                {s.name}
+              </>
+            ),
+            detail: s.body,
+          }));
   const open = picker !== null && options.length > 0;
   const listId = `${id}-snippets`;
   const optionId = (n: number) => `${id}-snippet-${n}`;
 
   function follow(text: string, caret: number) {
-    const at = slashAt(text, caret);
+    const at = (noting ? mentionAt : slashAt)(text, caret);
     setPicker(at ? { ...at, active: 0 } : null);
   }
-  function insert(snippet: Snippet) {
+  function insert(option: Option) {
     if (!picker) return;
-    const caret = body.current?.selectionStart ?? draft.body.length;
-    const text = draft.body.slice(0, picker.start) + snippet.body + draft.body.slice(caret);
-    change({ body: text });
+    const caret = body.current?.selectionStart ?? box.length;
+    const text = box.slice(0, picker.start) + option.text + box.slice(caret);
+    setBox(text);
     setPicker(null);
-    const end = picker.start + snippet.body.length;
+    const end = picker.start + option.text.length;
     requestAnimationFrame(() => {
       body.current?.focus();
       body.current?.setSelectionRange(end, end);
@@ -217,9 +263,22 @@ export function Composer(props: ComposerProps) {
     sent(COMPOSE_WORDS.scheduled);
   }
 
+  async function saveNote() {
+    if (busy) return;
+    setNotice("");
+    const done = await submit(() => addConversationNote({ conversationId, body: note }));
+    if (!done) return;
+    writeDraft(noteKey, EMPTY);
+    setNote("");
+    setNotice(NOTE_WORDS.added);
+    router.refresh();
+    status.current?.focus();
+  }
+
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (later) void schedule(later.at);
+    if (noting) void saveNote();
+    else if (later) void schedule(later.at);
     else void send(channel);
   }
 
@@ -227,17 +286,6 @@ export function Composer(props: ComposerProps) {
   const laterIso = later?.at ? wallClockToIso(later.at, timeZone) : null;
   const short = channel === "sms" ? shortenerIn(draft.body) : null;
   const counterId = `${id}-counter`;
-
-  if (bothOff) {
-    return (
-      <div className="flex flex-col gap-1 text-sm">
-        <p className="font-medium">{name} cannot get a text or an email from here.</p>
-        <p className="text-muted-foreground">
-          Text: {off.sms}. Email: {off.email}.
-        </p>
-      </div>
-    );
-  }
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate aria-label={`Reply to ${name}`} className="flex flex-col gap-2.5">
@@ -250,30 +298,36 @@ export function Composer(props: ComposerProps) {
           </Button>
         </p>
       )}
+      {bothOff && <p className="text-sm font-medium">{name} cannot get a text or an email from here.</p>}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div role="radiogroup" aria-label="Send by" className="inline-flex rounded-md border bg-card p-0.5">
-          {(["sms", "email"] as const).map((value) => (
-            <label
-              key={value}
-              className={cn(
-                "flex min-h-8 cursor-pointer items-center gap-1.5 rounded-[5px] px-3 text-sm font-medium has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-ring",
-                channel === value ? "bg-primary text-primary-foreground" : "text-muted-foreground",
-                off[value] && "cursor-not-allowed opacity-60",
-              )}
-            >
-              <input
-                type="radio"
-                name={`${id}-channel`}
-                value={value}
-                className="sr-only"
-                checked={channel === value}
-                disabled={off[value] !== null}
-                aria-describedby={off[value] ? `${id}-off-${value}` : undefined}
-                onChange={() => switchTo(value)}
-              />
-              {value === "sms" ? "Text" : "Email"}
-            </label>
-          ))}
+        <div role="radiogroup" aria-label="Write as" className="inline-flex rounded-md border bg-card p-0.5">
+          {(["sms", "email", "note"] as const).map((value) => {
+            const on = value === "note" ? noting : !noting && channel === value;
+            const closed = value !== "note" && off[value] !== null;
+            return (
+              <label
+                key={value}
+                className={cn(
+                  "flex min-h-8 cursor-pointer items-center gap-1.5 rounded-[5px] px-3 text-sm font-medium has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-ring",
+                  on ? (value === "note" ? "bg-warning-soft text-warning" : "bg-primary text-primary-foreground") : "text-muted-foreground",
+                  closed && "cursor-not-allowed opacity-60",
+                )}
+              >
+                <input
+                  type="radio"
+                  name={`${id}-channel`}
+                  value={value}
+                  className="sr-only"
+                  checked={on}
+                  disabled={closed}
+                  aria-describedby={closed ? `${id}-off-${value}` : undefined}
+                  onChange={() => switchTo(value)}
+                />
+                {value === "note" && <NotebookPen aria-hidden="true" className="size-3.5" />}
+                {value === "sms" ? "Text" : value === "email" ? "Email" : NOTE_WORDS.tab}
+              </label>
+            );
+          })}
         </div>
         {(["sms", "email"] as const).map((value) =>
           off[value] ? (
@@ -284,7 +338,7 @@ export function Composer(props: ComposerProps) {
         )}
       </div>
 
-      {channel === "sms" && (numbers.length > 0 || props.demo) && (
+      {!noting && channel === "sms" && (numbers.length > 0 || props.demo) && (
         <SelectField label="From" id={`${id}-from`} value={from} onChange={(e) => setFrom(e.target.value)} error={fieldErrors.from}>
           {(numbers.length > 0 ? numbers : [""]).map((n) => (
             <option key={n} value={n}>
@@ -293,7 +347,7 @@ export function Composer(props: ComposerProps) {
           ))}
         </SelectField>
       )}
-      {channel === "email" && (
+      {!noting && channel === "email" && (
         <>
           <p className="meta">From {emailFrom ?? "the connected email account"}</p>
           <TextField label="Subject" id={`${id}-subject`} autoComplete="off" maxLength={200} value={draft.subject} onChange={(e) => change({ subject: e.target.value })} error={fieldErrors.subject} />
@@ -312,7 +366,7 @@ export function Composer(props: ComposerProps) {
 
       <div className="relative flex flex-col gap-1.5">
         <label htmlFor={`${id}-body`} className="text-sm font-medium">
-          Message
+          {noting ? NOTE_WORDS.label : "Message"}
         </label>
         <textarea
           ref={body}
@@ -324,50 +378,55 @@ export function Composer(props: ComposerProps) {
           aria-controls={listId}
           aria-activedescendant={open ? optionId(picker!.active) : undefined}
           aria-invalid={fieldErrors.body ? true : undefined}
-          aria-describedby={[fieldErrors.body ? `${id}-body-error` : null, `${id}-hint`, channel === "sms" ? counterId : null].filter(Boolean).join(" ")}
+          aria-describedby={[fieldErrors.body ? `${id}-body-error` : null, `${id}-hint`, !noting && channel === "sms" ? counterId : null].filter(Boolean).join(" ")}
           maxLength={5000}
-          value={draft.body}
+          value={box}
           onChange={(e) => {
-            change({ body: e.target.value });
+            setBox(e.target.value);
             follow(e.target.value, e.target.selectionStart);
           }}
           onKeyDown={onKeyDown}
           onClick={(e) => follow(e.currentTarget.value, e.currentTarget.selectionStart)}
           onBlur={() => setPicker(null)}
-          className={cn("min-h-20 py-2", control)}
+          className={cn("min-h-20 py-2", control, noting && "border-warning/60 bg-warning-soft/30")}
         />
         <ul
           id={listId}
           role="listbox"
-          aria-label="Saved replies"
+          aria-label={noting ? NOTE_WORDS.people : "Saved replies"}
           hidden={!open}
           className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
         >
-          {options.map((s, n) => (
+          {options.map((o, n) => (
             <li
-              key={s.id}
+              key={o.key}
               id={optionId(n)}
               role="option"
               aria-selected={picker?.active === n}
               // keeps focus in the message box: the click inserts, the box stays the combobox
               onMouseDown={(e) => {
                 e.preventDefault();
-                insert(s);
+                insert(o);
               }}
               className={cn("flex cursor-pointer flex-col gap-0.5 rounded-sm px-2.5 py-1.5 text-sm", picker?.active === n && "bg-accent")}
             >
-              <span className="font-medium [overflow-wrap:anywhere]">
-                {s.folder ? <span className="text-muted-foreground">{s.folder} · </span> : null}
-                {s.name}
-              </span>
-              <span className="line-clamp-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{s.body}</span>
+              <span className="font-medium [overflow-wrap:anywhere]">{o.title}</span>
+              {o.detail !== null && <span className="line-clamp-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{o.detail}</span>}
             </li>
           ))}
         </ul>
         <FormError id={`${id}-body-error`} message={fieldErrors.body ?? null} />
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <p id={`${id}-hint`}>{snippets.length > 0 ? COMPOSE_WORDS.snippetsHint : "Placeholders such as {{contact.first_name}} are filled in when it sends."}</p>
-          {channel === "sms" && (
+          <p id={`${id}-hint`}>
+            {noting
+              ? team.length > 0
+                ? NOTE_WORDS.hint
+                : NOTE_WORDS.noTeam
+              : snippets.length > 0
+                ? COMPOSE_WORDS.snippetsHint
+                : "Placeholders such as {{contact.first_name}} are filled in when it sends."}
+          </p>
+          {!noting && channel === "sms" && (
             <>
               <p id={counterId} className="tabular-nums">
                 {counterWords(draft.body, props.firstFrom)}
@@ -379,11 +438,11 @@ export function Composer(props: ComposerProps) {
             </>
           )}
         </div>
-        {short && <p className="text-sm text-warning">{COMPOSE_WORDS.shortener}</p>}
-        {statusOnly && channel === "sms" && <p className="meta">Texts to this client&apos;s contacts are status updates only. Send offers by email.</p>}
+        {!noting && short && <p className="text-sm text-warning">{COMPOSE_WORDS.shortener}</p>}
+        {!noting && statusOnly && channel === "sms" && <p className="meta">Texts to this client&apos;s contacts are status updates only. Send offers by email.</p>}
       </div>
 
-      {later && (
+      {!noting && later && (
         <fieldset className="flex flex-col gap-2 rounded-md border bg-card p-3">
           <legend className="px-1 text-sm font-medium">Send later</legend>
           <TextField
@@ -412,7 +471,12 @@ export function Composer(props: ComposerProps) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {later ? (
+        {noting ? (
+          <Button type="submit" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter" title="Ctrl+Enter">
+            <NotebookPen aria-hidden="true" />
+            {NOTE_WORDS.add}
+          </Button>
+        ) : later ? (
           <>
             <Button type="submit" disabled={busy || !later.at}>
               <CalendarClock aria-hidden="true" />

@@ -8,9 +8,11 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { readInbox, type InboxRow } from "@/lib/conversations/inbox";
-import { CHANNELS } from "@/lib/conversations/words";
+import { mentionsIn } from "@/lib/conversations/notes";
+import { BULK_MAX, CHANNELS } from "@/lib/conversations/words";
 import { getClient } from "@/lib/data/load";
-import { attempt, begin, dbFailure, recordId } from "./common";
+import { getClientTeam } from "@/lib/data/team";
+import { attempt, begin, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const filters = z.object({
@@ -90,5 +92,86 @@ export async function starConversation(input: { id: number; on: boolean }): Prom
     if (error && error.code !== "23505") throw dbFailure(error.code === "42501" ? { code: "CV001" } : error, "star the conversation");
     refresh();
     return { ok: true, data: null };
+  });
+}
+
+// ---- internal notes (Task R4a-3; GHL-PARITY E10)
+
+// The words of a note: 1 to 5,000 characters, not only spaces; said under the note box
+const noteBody = z.string().max(5000, "Use 5,000 characters or fewer").refine((text) => text.trim().length > 0, "Write the note first");
+const noteSchema = z.object({ conversationId: recordId(), body: noteBody });
+const noteEditSchema = z.object({ id: recordId(), body: noteBody });
+
+// The people a note mentions: "@" and the email of someone on the client's team. The database keeps only those who reach the client, never
+// the author, and alerts each once.
+async function mentioned(supabase: Supabase, table: "conversations" | "conversation_notes", id: number, body: string, missing: string): Promise<string[]> {
+  const { data, error } = await supabase.from(table).select("client_id").eq("id", id).maybeSingle();
+  if (error) throw dbFailure(error, "read the conversation");
+  if (!data) throw dbFailure({ code: missing }, "read the conversation"); // not reached, or none: the database's own refusal words
+  return mentionsIn(body, await getClientTeam(data.client_id));
+}
+
+/** Adds an internal note to a conversation: never sent to the contact; the people it @mentions get an alert. */
+export async function addConversationNote(input: { conversationId: number; body: string }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(noteSchema, input);
+    const mentions = await mentioned(supabase, "conversations", data.conversationId, data.body, "CV001");
+    const { data: id, error } = await supabase.rpc("conversation_note_add", { p_conversation_id: data.conversationId, p_body: data.body, p_mentions: mentions });
+    if (error?.code === "22023") throw invalid({ body: "Write the note first, in 5,000 characters or fewer" });
+    if (error) throw dbFailure(error, "add the note");
+    refresh();
+    return { ok: true, data: { id: id! } };
+  });
+}
+
+/** The author's edit within 15 minutes; someone newly mentioned gets an alert. */
+export async function editConversationNote(input: { id: number; body: string }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(noteEditSchema, input);
+    const mentions = await mentioned(supabase, "conversation_notes", data.id, data.body, "CV006");
+    const { error } = await supabase.rpc("conversation_note_edit", { p_id: data.id, p_body: data.body, p_mentions: mentions });
+    if (error?.code === "22023") throw invalid({ body: "Write the note first, in 5,000 characters or fewer" });
+    if (error) throw dbFailure(error, "save the note");
+    refresh();
+    return { ok: true, data: null };
+  });
+}
+
+/** The author's delete within 15 minutes: "Note deleted" stays in its place. */
+export async function deleteConversationNote(input: { id: number }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idSchema, input);
+    const { error } = await supabase.rpc("conversation_note_delete", { p_id: data.id });
+    if (error) throw dbFailure(error, "delete the note");
+    refresh();
+    return { ok: true, data: null };
+  });
+}
+
+// ---- bulk actions (Task R4a-3; GHL-PARITY E14: bulk assign too)
+
+const bulkSchema = z.object({
+  clientId: recordId(),
+  action: z.enum(["read", "unread", "star", "unstar", "archive", "unarchive", "assign"]),
+  rows: z.array(z.object({ id: recordId(), seen: z.int().nonnegative() })).min(1, "Choose a conversation first").max(BULK_MAX, `Choose ${BULK_MAX} conversations or fewer at a time.`),
+  owner: z.guid().nullable().optional(),
+});
+
+/** One action on the chosen conversations of the client, in one call; returns how many were the member's. Mark read clears each only up to
+ *  the inbound events its row showed (`seen`, Ruling EN261). Assign sets the contacts' owner: someone on the client's team, or nobody. */
+export async function bulkConversations(input: z.input<typeof bulkSchema>): Promise<ActionResult<{ count: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(bulkSchema, input);
+    if (data.action === "assign" && data.owner === undefined) throw fail("Choose who to assign them to.");
+    const { data: count, error } = await supabase.rpc("conversations_bulk", {
+      p_client: data.clientId,
+      p_action: data.action,
+      p_ids: data.rows.map((r) => r.id),
+      p_seen: data.rows.map((r) => r.seen),
+      ...(data.action === "assign" && data.owner ? { p_owner: data.owner } : {}),
+    });
+    if (error) throw dbFailure(error, "change the conversations");
+    refresh();
+    return { ok: true, data: { count: count ?? 0 } };
   });
 }

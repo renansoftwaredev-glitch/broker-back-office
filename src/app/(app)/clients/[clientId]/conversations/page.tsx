@@ -74,6 +74,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
         demo,
         statusOnly: isStatusOnly(client.pack_key),
         business: client.name,
+        team: teamOptions.filter((m) => m.userId !== userId), // a note mentions others (Task R4a-3)
       })
     : null;
 
@@ -105,6 +106,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
               counts={counts}
               selected={selected}
               tags={client.tag_options}
+              team={teamOptions}
             />
           </section>
           <section aria-labelledby={thread ? "thread-name" : undefined} aria-label={thread ? undefined : "Conversation"} className={cn("flex min-h-0 min-w-0 flex-col md:overflow-y-auto md:border-l", !selected && "max-md:hidden")}>
@@ -152,7 +154,16 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
 function composerProps(
   thread: Thread,
   data: Awaited<ReturnType<typeof readComposer>>,
-  { userId, timeZone, texting, emailing, statusOnly, business, demo }: { userId: string; timeZone: string; texting: boolean; emailing: boolean; statusOnly: boolean; business: string; demo: boolean },
+  { userId, timeZone, texting, emailing, statusOnly, business, demo, team }: {
+    userId: string;
+    timeZone: string;
+    texting: boolean;
+    emailing: boolean;
+    statusOnly: boolean;
+    business: string;
+    demo: boolean;
+    team: ComposerProps["team"];
+  },
 ): ComposerProps {
   const { contact, conversation, messages } = thread;
   const sms = !contact.phone
@@ -184,6 +195,7 @@ function composerProps(
     name: contactName(contact),
     firstFrom: first ? business : null,
     demo,
+    team,
   };
 }
 

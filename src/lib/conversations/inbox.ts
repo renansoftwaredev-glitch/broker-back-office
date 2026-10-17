@@ -21,6 +21,10 @@ export type InboxRow = {
   when: string;
   unread: number;
   starred: boolean;
+  // Task R4a-3: the inbound events this row shows (a bulk Mark read sends it back, EN261), and the newest message or note text a search
+  // matched (masked as stored), for the snippet under the preview
+  inboundSeq: number;
+  match: string | null;
 };
 export type Cursor = { at: string; id: number };
 
@@ -59,6 +63,8 @@ export async function readInbox(
       when: whenWords(r.last_at, now, timeZone),
       unread: r.unread,
       starred: r.starred,
+      inboundSeq: r.inbound_seq,
+      match: r.match ?? null,
     })),
   };
 }
@@ -75,8 +81,8 @@ export async function readCounts(supabase: Supabase, clientId: number): Promise<
 
 const THREAD_LIMIT = 200;
 
-/** One conversation's thread: the conversation, its contact, their messages and calls (the newest 200 of each), and what the contact pane
- *  shows. null when the member cannot read it or it does not exist (the same answer). */
+/** One conversation's thread: the conversation, its contact, their messages, calls and internal notes (the newest 200 of each), and what the
+ *  contact pane shows. null when the member cannot read it or it does not exist (the same answer). */
 export async function readThread(supabase: Supabase, clientId: number, conversationId: number) {
   const conversation = rows(
     await supabase.from("conversations").select("id, contact_id, unread, archived_at, inbound_seq, last_channel").eq("client_id", clientId).eq("id", conversationId).limit(1),
@@ -84,7 +90,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
   )[0];
   if (!conversation) return null;
   const mine = { client_id: clientId, contact_id: conversation.contact_id };
-  const [contact, messages, calls, star, deals, tasks, scheduled] = await Promise.all([
+  const [contact, messages, calls, star, deals, tasks, scheduled, notes] = await Promise.all([
     supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).single(),
     supabase
       .from("messages")
@@ -114,20 +120,31 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
       .or("status.neq.cancelled,error_code.not.is.null")
       .order("send_at")
       .limit(THREAD_LIMIT),
+    // internal notes (Task R4a-3), in time order with the messages; a deleted one stays as "Note deleted"
+    supabase
+      .from("conversation_notes")
+      .select("id, author_user_id, body, created_at, edited_at, deleted_at")
+      .eq("client_id", clientId)
+      .eq("conversation_id", conversationId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(THREAD_LIMIT),
   ]);
   if (contact.error) throw new Error(`could not load the contact (${contact.error.code})`);
   const messageRows = rows(messages, "load the messages");
   const callRows = rows(calls, "load the calls");
+  const noteRows = rows(notes, "load the notes");
   return {
     conversation,
     contact: contact.data,
     messages: messageRows,
     calls: callRows,
-    capped: messageRows.length === THREAD_LIMIT || callRows.length === THREAD_LIMIT,
+    capped: messageRows.length === THREAD_LIMIT || callRows.length === THREAD_LIMIT || noteRows.length === THREAD_LIMIT,
     starred: rows(star, "load the star").length > 0,
     deals: rows(deals, "load the deals"),
     tasks: rows(tasks, "load the tasks"),
     scheduled: rows(scheduled, "load the scheduled messages"),
+    notes: noteRows,
   };
 }
 

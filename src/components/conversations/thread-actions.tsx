@@ -1,13 +1,14 @@
 "use client";
 
-import { Archive, ArchiveRestore, MailOpen, Star, UserRound } from "lucide-react";
+import { Archive, ArchiveRestore, EllipsisVertical, FileDown, MailOpen, Star, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { DetailsButton } from "@/components/conversations/details";
 import { leaveThread } from "@/components/conversations/thread-focus";
 import { buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { archiveConversation, markConversationRead, markConversationUnread, starConversation } from "@/lib/actions/conversations";
 import type { ActionResult } from "@/lib/actions/result";
@@ -18,9 +19,12 @@ import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 // Mark unread and Archive then close it, back to the list. The page keys this by conversation, so nothing carries over from the last one.
 // While a change is on its way the buttons stay where they are, focusable, marked aria-disabled, and ignore presses (review L5).
 // Each change tells the list and the sidebar's badge ("conversations:changed"); the page refreshes itself (the actions call refresh).
+// Task R4a-3: a text that comes in while the thread is open and in view (a live update brings it, with a higher `seen`) is marked read too,
+// up to what the page now shows. "More" holds Export conversation (CSV): a POST from a form here, so the conversation is in the body, never
+// in an address.
 const told = (id: number, unread: number) => window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED, { detail: { id, unread } }));
 
-export function ThreadActions({ id, unread, seen, starred, archived, contactHref, listHref }: {
+export function ThreadActions({ id, unread, seen, starred, archived, contactHref, listHref, exportHref }: {
   id: number;
   unread: number;
   seen: number;
@@ -28,18 +32,21 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
   archived: boolean;
   contactHref: string;
   listHref: string;
+  exportHref: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [star, setStar] = useState(starred);
+  const exportForm = useRef<HTMLFormElement>(null);
 
-  // once per opened conversation (not again when the page refreshes): only an unread one is written to
+  // once per opened conversation, and again when a live update shows a new inbound text or call (`seen` grew) while the page is in view;
+  // never on a refresh that brings nothing new in (Mark unread keeps `seen`): only an unread one is written to
   useEffect(() => {
-    if (unread === 0) return;
+    if (unread === 0 || document.visibilityState !== "visible") return;
     void markConversationRead({ id, seen }).then((result) => result.ok && told(id, result.data.unread));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a refresh with a new unread count is not a new opening
-  }, [id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a refresh with a new unread count but nothing new seen is not a new opening
+  }, [id, seen]);
 
   async function run(action: () => Promise<ActionResult<null>>, after?: () => void) {
     if (busy) return;
@@ -110,6 +117,23 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
           <UserRound aria-hidden="true" />
         </Link>
       </Tip>
+      <DropdownMenu>
+        <Tip words="More">
+          <DropdownMenuTrigger className={icon} aria-label="More for this conversation">
+            <EllipsisVertical aria-hidden="true" />
+          </DropdownMenuTrigger>
+        </Tip>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuItem onClick={() => exportForm.current?.requestSubmit()}>
+            <FileDown aria-hidden="true" />
+            Export conversation (CSV)
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {/* the download: the page stays, the browser saves the file */}
+      <form ref={exportForm} method="post" action={exportHref} hidden>
+        <input type="hidden" name="c" value={id} />
+      </form>
       <DetailsButton />
       {problem && (
         <p role="alert" className="basis-full text-right text-sm text-destructive">

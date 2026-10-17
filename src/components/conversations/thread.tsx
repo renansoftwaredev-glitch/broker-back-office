@@ -1,8 +1,9 @@
-import { CalendarClock, Mail, MessageSquare, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
+import { CalendarClock, Mail, MessageSquare, NotebookPen, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
 import { Composer, type ComposerProps } from "@/components/conversations/composer";
+import { NoteActions } from "@/components/conversations/note";
 import { ScheduledActions } from "@/components/conversations/scheduled";
 import { ThreadActions } from "@/components/conversations/thread-actions";
 import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
@@ -10,6 +11,7 @@ import { type TeamOption } from "@/components/owner-form";
 import { Chip } from "@/components/ui/chip";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
+import { NOTE_WORDS, noteLocked } from "@/lib/conversations/notes";
 import { deliveryWords, scheduledWords } from "@/lib/conversations/status";
 import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/words";
 
@@ -20,10 +22,13 @@ import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/wo
 // member: "Sent by <email>"), and how its delivery went; a call says whether it was answered, for how long, with players for its recording
 // and voicemail through the existing audio route (/clients/<id>/calls/<call>/voicemail, which checks the member again).
 // Task R4a-2: a scheduled message sits at its time (the newest end, while it is still to go), with Edit and Cancel; one that did not go says why
+// Task R4a-3: an internal note sits in time order too, marked "Internal note" with its author, so it is never taken for a message; its author
+// may edit or delete it for 15 minutes; a deleted one says "Note deleted"
 type Entry = { at: string } & (
   | { kind: "message"; m: Thread["messages"][number] }
   | { kind: "call"; c: Thread["calls"][number] }
   | { kind: "scheduled"; s: Thread["scheduled"][number] }
+  | { kind: "note"; n: Thread["notes"][number] }
 );
 
 export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer }: {
@@ -45,7 +50,9 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
     ...thread.messages.map((m): Entry => ({ kind: "message", at: m.created_at, m })),
     ...thread.calls.map((c): Entry => ({ kind: "call", at: c.created_at, c })),
     ...thread.scheduled.map((s): Entry => ({ kind: "scheduled", at: s.send_at, s })),
+    ...thread.notes.map((n): Entry => ({ kind: "note", at: n.created_at, n })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const keyOf = (e: Entry) => `${e.kind}-${e.kind === "message" ? e.m.id : e.kind === "call" ? e.c.id : e.kind === "scheduled" ? e.s.id : e.n.id}`;
   const contactHref = `/clients/${clientId}/contacts/${contact.id}`;
 
   return (
@@ -70,6 +77,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
           archived={conversation.archived_at !== null}
           contactHref={contactHref}
           listHref={listHref}
+          exportHref={`/clients/${clientId}/conversations/export`}
         />
       </header>
 
@@ -86,7 +94,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
               const day = dayKey(entry.at, timeZone);
               const newDay = i === 0 || dayKey(entries[i - 1]!.at, timeZone) !== day;
               return (
-                <Fragment key={`${entry.kind}-${entry.kind === "message" ? entry.m.id : entry.kind === "call" ? entry.c.id : entry.s.id}`}>
+                <Fragment key={keyOf(entry)}>
                   {newDay && (
                     <li aria-hidden="true" className="flex items-center gap-3 text-xs font-semibold text-muted-foreground before:flex-1 before:border-t after:flex-1 after:border-t">
                       {dayWords(entry.at, now, timeZone)}
@@ -96,6 +104,14 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
                     <MessageEntry m={entry.m} first={first} timeZone={timeZone} day={dayWords(entry.at, now, timeZone)} sender={entry.m.sent_by ? (emails.get(entry.m.sent_by) ?? "someone no longer on this client") : null} />
                   ) : entry.kind === "call" ? (
                     <CallEntry c={entry.c} clientId={clientId} timeZone={timeZone} day={dayWords(entry.at, now, timeZone)} />
+                  ) : entry.kind === "note" ? (
+                    <NoteEntry
+                      n={entry.n}
+                      timeZone={timeZone}
+                      day={dayWords(entry.at, now, timeZone)}
+                      author={entry.n.author_user_id === userId ? "You" : (emails.get(entry.n.author_user_id) ?? "Someone no longer on this client")}
+                      changeable={entry.n.author_user_id === userId && !noteLocked(entry.n, now)}
+                    />
                   ) : (
                     <ScheduledEntry s={entry.s} first={first} timeZone={timeZone} now={now} sender={emails.get(entry.s.created_by) ?? "someone no longer on this client"} />
                   )}
@@ -205,6 +221,28 @@ function ScheduledEntry({ s, first, timeZone, now, sender }: { s: Thread["schedu
         {words}
       </p>
       {s.status === "scheduled" && <ScheduledActions row={s} timeZone={timeZone} who={first} />}
+    </li>
+  );
+}
+
+function NoteEntry({ n, timeZone, day, author, changeable }: { n: Thread["notes"][number]; timeZone: string; day: string; author: string; changeable: boolean }) {
+  return (
+    <li className="flex w-full max-w-[min(40rem,100%)] flex-col gap-1 self-center rounded-lg border border-warning/40 bg-warning-soft/50 px-3.5 py-2.5">
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+        <NotebookPen aria-hidden="true" className="size-3.5 text-warning" />
+        <span className="font-semibold text-warning">{NOTE_WORDS.internal}</span>
+        <span>
+          by {author} · <time dateTime={n.created_at} title={day}>{timeWords(n.created_at, timeZone)}</time>
+          <span className="sr-only">, {day}</span>
+          {n.edited_at && !n.deleted_at ? ` · ${NOTE_WORDS.edited}` : null}
+        </span>
+      </p>
+      {n.deleted_at ? (
+        <p className="text-sm text-muted-foreground italic">{NOTE_WORDS.deleted}</p>
+      ) : (
+        <p className="text-sm leading-[1.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]">{n.body}</p>
+      )}
+      {changeable && !n.deleted_at && <NoteActions id={n.id} body={n.body} />}
     </li>
   );
 }
