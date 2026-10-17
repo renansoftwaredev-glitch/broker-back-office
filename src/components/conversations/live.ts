@@ -26,10 +26,16 @@ export function useLiveConversations(clientId: number, changed: (rows: LiveRow[]
     let rows: LiveRow[] = [];
     let supabase: SupabaseClient | null = null;
     let channel: RealtimeChannel | null = null;
-    void loadBrowserSupabase().then((make) => {
+    void loadBrowserSupabase().then(async (make) => {
       if (!make || gone) return;
       try {
         supabase = make() as unknown as SupabaseClient;
+        // the member's own token before joining: a channel that joins with the publishable key alone is refused by the database ("invalid
+        // column for filter", anon reads no conversation) and hears nothing; supabase-js keeps the token current after that
+        const { data } = await supabase.auth.getSession();
+        if (gone || !data.session) return;
+        await supabase.realtime.setAuth(data.session.access_token);
+        if (gone) return;
         channel = supabase
           .channel(`inbox:${clientId}`)
           .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: `client_id=eq.${clientId}` }, (payload) => {
