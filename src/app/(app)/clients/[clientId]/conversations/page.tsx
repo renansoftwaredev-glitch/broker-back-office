@@ -107,6 +107,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
               selected={selected}
               tags={client.tag_options}
               team={teamOptions}
+              drawnAt={new Date(now.getTime() - 5_000).toISOString()} // 5 s [A] early: the app's and the database's clocks may differ a little
             />
           </section>
           <section aria-labelledby={thread ? "thread-name" : undefined} aria-label={thread ? undefined : "Conversation"} className={cn("flex min-h-0 min-w-0 flex-col md:overflow-y-auto md:border-l", !selected && "max-md:hidden")}>

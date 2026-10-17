@@ -79,20 +79,42 @@ export function watchConversations(supabase: LiveClient, clientId: number, { cha
   };
 }
 
+// What changedSince reads with the browser's Supabase client
+type Reader = {
+  from: (table: "conversations") => {
+    select: (columns: "id") => {
+      eq: (column: "client_id", value: number) => { gt: (column: "updated_at", value: string) => { limit: (n: number) => PromiseLike<{ data: unknown[] | null; error: unknown }> } };
+    };
+  };
+};
+
+/** Whether any of the client's conversations changed after `since` (the page's drawing time, the database's clock). One small read under
+ *  row-level security, so a (re)subscription reads the whole page again only when something changed meanwhile; unanswered counts as
+ *  yes (gate finding, fix round 1: a full refresh on every inbox opened slowed the inbox). */
+export async function changedSince(supabase: Reader, clientId: number, since: string): Promise<boolean> {
+  const { data, error } = await supabase.from("conversations").select("id").eq("client_id", clientId).gt("updated_at", since).limit(1);
+  return error !== null || !data || data.length > 0;
+}
+
+/** The browser's Supabase client, as the live updates use it (null when it cannot load). */
+export async function liveClient(): Promise<(LiveClient & Reader) | null> {
+  const make = await loadBrowserSupabase();
+  return make ? (make() as unknown as LiveClient & Reader) : null;
+}
+
 export function useLiveConversations(clientId: number, changed: (change: LiveChange) => void): boolean {
   const onChange = useEffectEvent(changed);
   const [live, setLive] = useState(false);
   useEffect(() => {
     let gone = false;
     let stop = () => {};
-    void loadBrowserSupabase().then((make) => {
-      if (!make || gone) return;
-      try {
-        stop = watchConversations(make() as unknown as LiveClient, clientId, { changed: (change) => onChange(change), live: (on) => !gone && setLive(on) });
-      } catch {
-        // the browser client could not be made: no live updates
-      }
-    });
+    void liveClient().then(
+      (supabase) => {
+        if (!supabase || gone) return;
+        stop = watchConversations(supabase, clientId, { changed: (change) => onChange(change), live: (on) => !gone && setLive(on) });
+      },
+      () => {}, // the browser client could not be made: no live updates
+    );
     return () => {
       gone = true;
       stop();

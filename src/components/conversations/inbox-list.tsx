@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type KeyboardEvent, type MouseEvent, type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
-import { type LiveRow, useLiveConversations } from "@/components/conversations/live";
+import { changedSince, liveClient, type LiveRow, useLiveConversations } from "@/components/conversations/live";
 import { takeCameFrom, THREAD_CLOSED } from "@/components/conversations/thread-focus";
 import { EmptyState } from "@/components/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -41,7 +41,7 @@ const DONE: Record<Exclude<BulkAction, "assign">, string> = {
   unarchive: "brought back to the inbox",
 };
 
-export function InboxList({ clientId, base, filters, rows, more, counts, selected, tags, team }: {
+export function InboxList({ clientId, base, filters, rows, more, counts, selected, tags, team, drawnAt }: {
   clientId: number;
   base: string;
   filters: InboxFilters;
@@ -51,6 +51,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   selected: number | null;
   tags: string[];
   team: { userId: string; email: string }[];
+  drawnAt: string; // when the page was drawn (the server's clock), for the live updates' check after a (re)subscription
 }) {
   const router = useRouter();
   const [extra, setExtra] = useState<{ rows: InboxRow[]; more: boolean } | null>(null); // pages loaded after the first
@@ -102,12 +103,21 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     if ((r.archived_at !== null) !== (filters.tab === "archived")) return !row; // it belongs out of this view
     return !!row && row.unread === r.unread && Date.parse(row.lastAt) === Date.parse(r.last_at) && row.inboundSeq === r.inbound_seq && row.preview === r.preview;
   };
-  const live = useLiveConversations(clientId, (heard) => {
-    if (heard !== "all" && heard.every(shows)) return; // "all": the subscription (re)started, so read everything once (fix round 1, I-3)
+  // "all": the subscription (re)started (fix round 1, I-3), so read the page again if any conversation changed after it was drawn
+  const drawn = useRef(drawnAt);
+  useEffect(() => {
+    drawn.current = drawnAt;
+  });
+  const live = useLiveConversations(clientId, async (heard) => {
+    if (heard === "all") {
+      const supabase = await liveClient();
+      if (supabase && !(await changedSince(supabase, clientId, drawn.current).catch(() => true))) return;
+    } else if (heard.every(shows)) return;
     router.refresh();
     window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED));
+    // an open search runs again, unless the person's own search is on its way (its answer is newer and says how many matched)
     const q = query.current;
-    if (q) void fetchPage(q, undefined).then((page) => page && query.current === q && setFound({ q, ...page }));
+    if (q && !busy) void fetchPage(q, undefined).then((page) => page && query.current === q && setFound({ q, ...page }));
   });
 
   async function fetchPage(q: string, after: InboxRow | undefined) {

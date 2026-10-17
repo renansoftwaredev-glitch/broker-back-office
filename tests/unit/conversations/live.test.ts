@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type LiveChange, type LiveClient, watchConversations } from "@/components/conversations/live";
+import { changedSince, type LiveChange, type LiveClient, watchConversations } from "@/components/conversations/live";
 
 // Task R4a-3 fix round 1 (review I-3): the inbox's Realtime subscription against a fake client and channel. The member's token is set
 // before joining; every time the database confirms the subscription (the first join and each rejoin after a reconnect) the list reads
@@ -132,4 +132,26 @@ test("stopping removes the channel; nothing is heard after, and stopping before 
   watchConversations(early.client, 7, { changed: vi.fn(), live: vi.fn() })();
   await settle();
   expect(early.client.channel).not.toHaveBeenCalled();
+});
+
+// fix round 1, gate finding: on "all" the list asks one small question before reading the whole page again: did any of the client's
+// conversations change after the page was drawn? An unanswered question counts as yes.
+test("changedSince asks for one conversation of the client changed after the page was drawn", async () => {
+  const calls: string[] = [];
+  const reader = (rows: { id: number }[] | null, error: { code: string } | null = null) => ({
+    from(table: string) {
+      calls.push(`from ${table}`);
+      const q = {
+        select: (cols: string) => (calls.push(`select ${cols}`), q),
+        eq: (col: string, v: unknown) => (calls.push(`eq ${col} ${v}`), q),
+        gt: (col: string, v: unknown) => (calls.push(`gt ${col} ${v}`), q),
+        limit: async (n: number) => (calls.push(`limit ${n}`), { data: rows, error }),
+      };
+      return q;
+    },
+  });
+  expect(await changedSince(reader([{ id: 1 }]), 7, "2026-10-17T12:00:00.000Z")).toBe(true);
+  expect(calls).toEqual(["from conversations", "select id", "eq client_id 7", "gt updated_at 2026-10-17T12:00:00.000Z", "limit 1"]);
+  expect(await changedSince(reader([]), 7, "2026-10-17T12:00:00.000Z")).toBe(false);
+  expect(await changedSince(reader(null, { code: "PGRST" }), 7, "2026-10-17T12:00:00.000Z")).toBe(true);
 });
