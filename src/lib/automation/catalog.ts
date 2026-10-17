@@ -616,7 +616,9 @@ const coreTriggers: TriggerSpec[] = [
     describe: ({ pipeline_key, stage_key, stage_kind }, names) => {
       const known = pipeline_key ? pipelineNamed(names, pipeline_key, stage_key) : undefined;
       const pipeline = !pipeline_key ? "any pipeline" : !known ? `the ${pipeline_key} pipeline` : known.pipeline ? `the ${known.pipeline} pipeline` : GONE.pipeline;
-      if (stage_key) return `A deal enters ${!known ? `the stage ${stage_key}` : known.stage ? `the stage ${known.stage}` : GONE.stage} in ${pipeline}`;
+      // Task 92-10b (C121): a kind of stage set beside the stage is said too (both must match)
+      const only = stage_kind ? `, only if it is ${stage_kind === "open" ? "an open" : `a ${stage_kind}`} stage` : "";
+      if (stage_key) return `A deal enters ${!known ? `the stage ${stage_key}` : known.stage ? `the stage ${known.stage}` : GONE.stage} in ${pipeline}${only}`;
       if (stage_kind) return `${STAGE_KIND_SENTENCE[stage_kind]} in ${pipeline}`;
       return `A deal enters any stage of ${pipeline}`;
     },

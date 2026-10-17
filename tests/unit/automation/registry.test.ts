@@ -490,6 +490,9 @@ describe("Deal has not moved (Task 79)", () => {
     expect(stage?.describe({ pipeline_key: "sales", stage_key: "quote_sent" }, names)).toBe("A deal enters the stage Quote sent in the Sales pipeline");
     expect(stage?.describe({ pipeline_key: "sales" }, names)).toBe("A deal enters any stage of the Sales pipeline");
     expect(stage?.describe({ pipeline_key: "sales", stage_kind: "won" }, names)).toBe("A deal is won in the Sales pipeline");
+    // Task 92-10b (C121): a kind of stage beside the stage is said, not dropped (both must match)
+    expect(stage?.describe({ pipeline_key: "sales", stage_key: "quote_sent", stage_kind: "won" }, names)).toBe("A deal enters the stage Quote sent in the Sales pipeline, only if it is a won stage");
+    expect(stage?.describe({ pipeline_key: "sales", stage_key: "quote_sent", stage_kind: "open" }, names)).toBe("A deal enters the stage Quote sent in the Sales pipeline, only if it is an open stage");
     expect(stage?.describe({ pipeline_key: "old", stage_key: "x" }, names)).toBe("A deal enters a stage that no longer exists in a pipeline that no longer exists");
   });
 });
