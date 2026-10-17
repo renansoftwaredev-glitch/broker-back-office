@@ -30,10 +30,21 @@ export function FieldsEditor({
             <li key={field.id} className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-4">
               <div className="min-w-0">
                 <h3 className="font-medium break-words">{field.label}</h3>
-                <p className="text-sm text-muted-foreground">
-                  Key <code>{field.key}</code>, {fieldTypeLabel(field.type)}
-                  {field.required ? ", required" : ""}
-                </p>
+                {/* Task 98-4e (audit S7): the key is for imports and other tools, so it waits behind Details, on the type's own line */}
+                <div className="flex flex-wrap items-start gap-x-3 text-sm text-muted-foreground">
+                  <span>
+                    {fieldTypeLabel(field.type)}
+                    {field.required ? ", required" : ""}
+                  </span>
+                  <details>
+                    <summary aria-label={`Details of ${field.label}`} className="w-fit cursor-pointer rounded-sm underline-offset-4 hover:text-foreground hover:underline">
+                      Details
+                    </summary>
+                    <p className="mt-1 break-words text-foreground">
+                      Key <code>{field.key}</code>
+                    </p>
+                  </details>
+                </div>
                 {field.options.length > 0 && <p className="text-sm break-words">Options: {field.options.join(", ")}</p>}
               </div>
               {!readOnly && (

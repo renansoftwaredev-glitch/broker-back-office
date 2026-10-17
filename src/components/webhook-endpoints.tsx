@@ -1,5 +1,6 @@
 "use client";
 
+import { Check } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
@@ -158,8 +159,12 @@ export function SecretBox({ shown, say, onDone }: { shown: Shown; say: Say; onDo
         </div>
         <p id={`${id}-once`} className="text-sm font-medium">Copy it now: it will not be shown again.</p>
       </div>
+      {/* C124: a real button, as strong as Copy beside it, so the box is closed on purpose */}
       <div>
-        <Button type="button" variant="ghost" onClick={onDone}>I have copied it</Button>
+        <Button type="button" variant="secondary" onClick={onDone}>
+          <Check aria-hidden="true" />
+          I have copied it
+        </Button>
       </div>
     </section>
   );

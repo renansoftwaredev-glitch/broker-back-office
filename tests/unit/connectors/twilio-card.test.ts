@@ -15,7 +15,7 @@ type Row = { provider: string; status: string; last_error_code: string | null };
 const panel = (connections: Row[], opts: { admin?: boolean; packKey?: string; numbers?: string[]; a2p?: A2pStatus } = {}) =>
   renderToStaticMarkup(ConnectionsPanel({ facts: { connections, endpoints: [], numbers: opts.numbers, packKey: opts.packKey ?? "hvac", a2p: opts.a2p }, clientId: 7, admin: opts.admin ?? true }));
 const card = (html: string) => {
-  const start = html.indexOf('<h2 class="section-title">Twilio texting</h2>');
+  const start = html.search(/<h3[^>]*>Twilio texting<\/h3>/);
   return start < 0 ? "" : html.slice(start, html.indexOf("</li>", start));
 };
 
@@ -36,7 +36,7 @@ describe("the Twilio card", () => {
     expect(html).toContain("Connected");
     expect(html).toContain("Numbers texting through Trifecta: +13125550100");
     expect(html).not.toContain("<input");
-    expect(html).not.toContain("<button");
+    expect(html).not.toMatch(/<button[^>]*>(?!Details<)/);
   });
 
   test("an account Twilio stopped, or held for its business profile, says what to fix in words, never the code", () => {
@@ -60,7 +60,7 @@ describe("the Twilio card", () => {
     expect(card(panel(connected, { admin: false }))).toContain("Texting registration (A2P): Not registered yet");
     const staff = card(panel(connected, { admin: false, a2p: "approved" }));
     expect(staff).toContain("Approved: texts can go out.");
-    expect(staff).not.toMatch(/Submit|<button/);
+    expect(staff).not.toMatch(/Submit|<button[^>]*>(?!Details<)/);
     expect(card(panel([], { admin: false }))).not.toContain("Texting registration"); // nothing to say before Twilio is connected
   });
 
@@ -112,7 +112,7 @@ describe("calls", () => {
     );
     expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
     expect(html).not.toContain("<input");
-    expect(html).not.toContain("<button");
+    expect(html).not.toMatch(/<button[^>]*>(?!Details<)/);
   });
 
   test("the timeline reads a call in words and plays a voicemail from the app's own address", async () => {

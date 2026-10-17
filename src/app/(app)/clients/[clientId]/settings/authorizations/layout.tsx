@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { FundingOnly } from "@/components/funding-only";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { isFundingPack } from "@/lib/funding/authorizations";
 
@@ -7,6 +8,7 @@ import { isFundingPack } from "@/lib/funding/authorizations";
 // would come after the loading state had started the response with 200.
 export default async function Layout({ children, params }: LayoutProps<"/clients/[clientId]/settings/authorizations">) {
   const [client, roles] = await Promise.all([getClient(parseId((await params).clientId)), getMemberRoles()]);
-  if (!isFundingPack(client.pack_key) || !canManageBilling(roles, client.agency_id)) notFound();
+  if (!isFundingPack(client.pack_key)) return <FundingOnly clientId={client.id} what="Authorization texts" />; // Task 98-4e: said, not a 404
+  if (!canManageBilling(roles, client.agency_id)) notFound();
   return children;
 }

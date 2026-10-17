@@ -19,7 +19,7 @@ type Row = { provider: string; status: string; last_error_code: string | null };
 const panel = (connections: Row[], opts: { admin?: boolean; packKey?: string } = {}) =>
   renderToStaticMarkup(ConnectionsPanel({ facts: { connections, endpoints: [], packKey: opts.packKey ?? "hvac" }, clientId: 7, admin: opts.admin ?? true }));
 const card = (html: string, label: string) => {
-  const start = html.indexOf(`<h2 class="section-title">${label}</h2>`);
+  const start = html.search(new RegExp(`<h3[^>]*>${label}</h3>`));
   return start < 0 ? "" : html.slice(start, html.indexOf("</li>", start));
 };
 
@@ -38,7 +38,7 @@ describe("the Stripe card", () => {
     expect(card(panel(connected), "Stripe")).toMatch(/<button[^>]*>Disconnect<\/button>/);
     const staff = card(panel(connected, { admin: false }), "Stripe");
     expect(staff).toContain("Connected");
-    expect(staff).not.toContain("<button");
+    expect(staff).not.toMatch(/<button[^>]*>(?!Details<)/);
   });
 
   test("an account Stripe stopped says so in words, never the code", () => {
@@ -80,4 +80,17 @@ test("the deposit template needs a payment provider until one is connected, and 
   expect(workflowNeeds(hvac.invoice_chaser!.definition as WorkflowDefinition, status(false))).toEqual([]);
   expect(connectionProviders(["payment_provider", "email_provider"], { email_provider: "gmail", sms_provider: null, payment_provider: "stripe" })).toEqual(["google", "stripe"]);
   expect(connectionProviders(["payment_provider"], { email_provider: null, sms_provider: null, payment_provider: "manual" })).toEqual([]);
+});
+
+// C01 (Task 98-4e): a connected account is always disconnectable, even on a client whose pack hides the card (moved to funding or credit repair)
+test("a client whose pack hides Stripe keeps its row while an account is connected, with Disconnect only", () => {
+  const connected = [{ provider: "stripe", status: "connected", last_error_code: null }];
+  for (const packKey of ["funding", "credit-repair"]) {
+    expect(card(panel([], { packKey }), "Stripe"), packKey).toBe("");
+    const html = card(panel(connected, { packKey }), "Stripe");
+    expect(html, packKey).toMatch(/<button[^>]*>Disconnect<\/button>/);
+    expect(html, packKey).not.toMatch(/Connect Stripe|Send an invite link/);
+    expect(html, packKey).toContain("This client&#x27;s industry pack does not use Stripe. Disconnect it to remove the access it still has.");
+    expect(card(panel(connected, { packKey, admin: false }), "Stripe"), packKey).not.toMatch(/<button[^>]*>(?!Details<)/); // staff read it only
+  }
 });

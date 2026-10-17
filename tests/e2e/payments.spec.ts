@@ -6,7 +6,7 @@ import { startGoogleMock } from "../integration/mocks/google";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
 import { ANET_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
-import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa, menuAction } from "./helpers";
+import { type Credentials, expectInvoiceRow, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openConnection } from "./helpers";
 import {
   addContact, connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
   seedInvoicedDeals, seedProviderInvoice, seedSigningSender, seedSubscription,
@@ -26,6 +26,7 @@ let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
 let fundingId = 0; // made by the funding test below; Authorize.net's test uses it
+const MOVED = "E2E Payments moved to credit repair"; // C01's client
 let seeded: Awaited<ReturnType<typeof seedInvoicedDeals>>;
 let stripe: StripeMock;
 
@@ -44,6 +45,7 @@ test.describe.serial("payments", () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
     await deleteClientsNamed(FUNDING);
     await deleteClientsNamed(CREDIT);
+    await deleteClientsNamed(MOVED);
     stripe = await startStripeMock({ port: STRIPE_MOCK_PORT, key: STRIPE_TEST.key });
     const made = await createMember(ownerEmail, { role: "owner" });
     owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
@@ -56,6 +58,7 @@ test.describe.serial("payments", () => {
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(FUNDING);
     await deleteClientsNamed(CREDIT);
+    await deleteClientsNamed(MOVED);
     await stripe?.close();
     await deleteUserByEmail(staffEmail);
     await deleteUserByEmail(ownerEmail);
@@ -266,6 +269,33 @@ test.describe.serial("payments", () => {
     await expect(message).toContainText("Texts to this client's contacts are status updates only. Send offers by email.");
   });
 
+  // C01 (Task 98-4e): a client moved to credit repair after its Stripe account was connected. The pack hides Stripe, but a connected account
+  // must always be disconnectable: the row shows while it is connected, with only Disconnect (no Connect, no invite), and goes once it is gone.
+  test("a Stripe account still connected on a credit-repair client keeps its row, with Disconnect only", async ({ page }) => {
+    const account = "acct_e2ec01credit0001";
+    const moved = await createPackClient(owner, MOVED, "hvac");
+    stripe.connected.add(account);
+    await connectStripeAccount(moved, account);
+    localQuery(`update public.clients set pack_key = 'credit-repair' where id = ${moved} returning id`); // later moved to credit repair
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${moved}/settings/connections`);
+    const cards = page.getByRole("list", { name: "Connections" });
+    const card = cards.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stripe", exact: true }) });
+    await expect(card).toContainText("Connected");
+    await expect(card.getByRole("button", { name: /^Connect Stripe/ })).toHaveCount(0); // never offered to this pack
+    await openConnection(card);
+    await expect(card).toContainText("This client's industry pack does not use Stripe. Disconnect it to remove the access it still has.");
+    await expect(card.getByRole("button", { name: "Send an invite link" })).toHaveCount(0);
+    await axe(page);
+    await card.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await card.getByRole("button", { name: "Yes, disconnect Stripe" }).click();
+    await expect(card.getByRole("status").filter({ hasText: "Disconnected." })).toBeFocused();
+    expect(await connectionOf(moved, "stripe")).toBeNull();
+    expect(stripe.connected.has(account)).toBe(false); // Stripe was told
+    await open(page, `/clients/${moved}/settings/connections`);
+    await expect(cards.getByRole("heading", { name: "Stripe", exact: true })).toHaveCount(0); // hidden again, as there is nothing to remove
+  });
+
   // Task 41: the funding client's card route. The owner pastes the three keys in one form; Authorize.net becomes the default; the customer's
   // pay page names the business only and holds no card field, and its Pay button posts a fresh form token to Authorize.net's page (the mock)
   test("an owner connects Authorize.net for a funding client, and the customer's pay page holds no card field", async ({ page, browser }) => {
@@ -276,7 +306,7 @@ test.describe.serial("payments", () => {
       await loginWithMfa(page, owner);
       await open(page, `/clients/${funding}/settings/connections`);
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Authorize.net", exact: true }) });
-      await card.locator("summary").click(); // the credential fields open on demand (Task 96f)
+      await openConnection(card); // the forms open on demand (Task 96f; one row per account, Task 98-4e)
       await expect(card).toContainText("Card fees are charged by Authorize.net to your merchant account. Trifecta takes no fee.");
       await card.getByLabel("API Login ID").fill(account.loginId);
       await card.getByLabel("Transaction Key").fill(account.transactionKey);
@@ -367,6 +397,7 @@ test.describe.serial("payments", () => {
       await open(page, `/clients/${clientId}/settings/connections`);
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
       await expect(card).toContainText("Connected");
+      await openConnection(card); // Manage (Task 98-4e)
       await card.getByRole("button", { name: "Disconnect", exact: true }).click();
       const yes = card.getByRole("button", { name: "Yes, disconnect Google" });
       await expect(yes).toBeFocused();

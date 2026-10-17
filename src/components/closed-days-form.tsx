@@ -4,11 +4,12 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { RowMenu } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
 import { deleteClosedDay, saveClosedDay } from "@/lib/actions/connections";
 
 // A client's closed days (engine Task 15): the list for everyone, and for owners and admins a form (Label, From, To, Repeat every year) and
-// a Delete button on each. Christmas every year is three fields and Save: To may stay empty for one day.
+// Delete in each row's ⋮ (Task 98-4). Christmas every year is three fields and Save: To may stay empty for one day.
 
 export type ClosedDayRow = { id: number; label: string; starts_on: string; ends_on: string; repeats_yearly: boolean };
 
@@ -35,7 +36,7 @@ export function ClosedDays({ clientId, days, admin }: { clientId: number; days: 
                   <th scope="col">Name</th>
                   <th scope="col">Dates</th>
                   <th scope="col">Repeats</th>
-                  {admin && <th scope="col"><span className="sr-only">Delete</span></th>}
+                  {admin && <th scope="col"><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody>
@@ -112,25 +113,28 @@ function AddDay({ clientId, onAdded }: { clientId: number; onAdded: (message: st
   );
 }
 
+// Task 98-4 (audit S5): Delete waits in the row's ⋮, so no Delete sits in a list row; a refusal shows beside it.
 function DeleteDay({ row, onDeleted }: { row: ClosedDayRow; onDeleted: () => void }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   return (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={busy}
-        onClick={async () => {
-          if (!(await submit(() => deleteClosedDay({ id: row.id })))) return;
-          onDeleted();
-          router.refresh();
-        }}
-      >
-        Delete<span className="sr-only"> {row.label}</span>
-      </Button>
+    <div className="flex items-center justify-end gap-2">
       <FormError id={`closed-${row.id}-error`} message={error} />
-    </>
+      <RowMenu
+        label={`More actions for ${row.label}`}
+        disabled={busy}
+        items={[
+          {
+            label: "Delete closed day",
+            destructive: true,
+            run: async () => {
+              if (!(await submit(() => deleteClosedDay({ id: row.id })))) return;
+              onDeleted();
+              router.refresh();
+            },
+          },
+        ]}
+      />
+    </div>
   );
 }

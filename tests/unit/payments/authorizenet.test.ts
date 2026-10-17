@@ -161,7 +161,7 @@ describe("the provider and its card", () => {
   const panel = (connections: Row[], opts: { admin?: boolean; packKey?: string } = {}) =>
     renderToStaticMarkup(ConnectionsPanel({ facts: { connections, endpoints: [], packKey: opts.packKey ?? "funding" }, clientId: 7, admin: opts.admin ?? true }));
   const card = (html: string) => {
-    const start = html.indexOf('<h2 class="section-title">Authorize.net</h2>');
+    const start = html.search(/<h3[^>]*>Authorize\.net<\/h3>/);
     return start < 0 ? "" : html.slice(start, html.indexOf("</li>", start));
   };
 
@@ -184,7 +184,7 @@ describe("the provider and its card", () => {
     expect(card(panel(connected))).toMatch(/<button[^>]*>Disconnect<\/button>/);
     const staff = card(panel(connected, { admin: false }));
     expect(staff).toContain("Connected");
-    expect(staff).not.toContain("<button");
+    expect(staff).not.toMatch(/<button[^>]*>(?!Details<)/);
     expect(staff).not.toContain("<input");
     expect(card(panel([{ provider: "authorize_net", status: "invalid", last_error_code: "ANET_E00007" }]))).toContain("Authorize.net no longer accepts the saved keys.");
     expect(card(panel([{ provider: "authorize_net", status: "invalid", last_error_code: "ANET_E00011" }]))).toContain("Transaction Details API");

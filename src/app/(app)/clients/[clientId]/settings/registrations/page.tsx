@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { FundingOnly } from "@/components/funding-only";
 import { RegistrationsPanel } from "@/components/funding/rules-forms";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -16,7 +16,7 @@ export const metadata = { title: "Registration settings" };
 // deadline's "Mark as done" wrote says who marked it and on which day, in the client's zone (C25).
 export default async function RegistrationsPage({ params }: PageProps<"/clients/[clientId]/settings/registrations">) {
   const client = await getClient(parseId((await params).clientId));
-  if (!isFundingPack(client.pack_key)) notFound();
+  if (!isFundingPack(client.pack_key)) return <FundingOnly clientId={client.id} what="State registrations" />;
   const supabase = await createServerSupabase();
   const [roles, team, registrationRows] = await Promise.all([
     getMemberRoles(),

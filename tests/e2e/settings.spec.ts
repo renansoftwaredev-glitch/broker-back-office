@@ -78,7 +78,12 @@ test.describe.serial("client settings and packs", () => {
     // fields are grouped by the object they belong to
     for (const object of ["Contact", "Company", "Opportunity"]) await expect(page.getByRole("region", { name: `${object} fields` })).toBeVisible();
     const contactFields = page.getByRole("list", { name: "Contact fields" });
-    await expect(contactFields.getByRole("listitem").filter({ hasText: "Equipment brand" }).getByText("Key equipment_brand, Dropdown")).toBeVisible();
+    // Task 98-4e: the type shows; the key waits behind Details
+    const brand = contactFields.getByRole("listitem").filter({ hasText: "Equipment brand" });
+    await expect(brand).toContainText("Dropdown");
+    await expect(brand.getByText("Key equipment_brand")).toBeHidden();
+    await brand.getByText("Details", { exact: true }).click();
+    await expect(brand.getByText("Key equipment_brand")).toBeVisible();
     await expect(page.getByRole("list", { name: "Opportunity fields" }).getByRole("listitem").filter({ hasText: "Emergency call" })).toBeVisible();
 
     // a dropdown needs options
@@ -91,7 +96,9 @@ test.describe.serial("client settings and packs", () => {
     await add.getByLabel(/^Options/).fill("Morning\nEvening");
     await add.getByRole("button", { name: "Add field" }).click();
     const row = contactFields.getByRole("listitem").filter({ hasText: "Preferred contact time" });
-    await expect(row.getByText("Key preferred_time, Dropdown")).toBeVisible();
+    await expect(row).toContainText("Dropdown");
+    await row.getByText("Details", { exact: true }).click();
+    await expect(row.getByText("Key preferred_time")).toBeVisible();
     await expect(row.getByText("Options: Morning, Evening")).toBeVisible();
     await expect(add).toHaveJSProperty("open", false); // saved: the form closes
 
@@ -125,7 +132,9 @@ test.describe.serial("client settings and packs", () => {
     await edit.getByLabel("Required", { exact: true }).check();
     await edit.getByRole("button", { name: "Save changes" }).click();
     const renamed = contactFields.getByRole("listitem").filter({ hasText: "Best time to call" });
-    await expect(renamed.getByText("Key preferred_time, Dropdown, required")).toBeVisible(); // the key stays
+    await expect(renamed).toContainText("Dropdown, required");
+    await renamed.getByText("Details", { exact: true }).click();
+    await expect(renamed.getByText("Key preferred_time")).toBeVisible(); // the key stays
     await expect(renamed.getByText("Options: Morning, Evening, Afternoon")).toBeVisible();
 
     // the contact edit form offers the new field with its options
@@ -145,14 +154,33 @@ test.describe.serial("client settings and packs", () => {
     const before = await names(stages);
     expect(before.slice(0, 2)).toEqual(["New Lead", "Dispatched / Diagnostic Booked"]);
     await expect(stages.getByRole("listitem").filter({ hasText: "Sold" })).toContainText("Won stage"); // the kind is shown, not editable
+    // Task 98-4e: no Up, Down or Delete in a stage's row; they wait in its menu
+    await expect(stages.getByRole("button", { name: /^(Move|Delete|Up$|Down$)/ })).toHaveCount(0);
 
-    const down = pipeline.getByRole("button", { name: "Move New Lead down" });
-    await down.focus();
+    // with the keyboard: the menu, then Move down; the stage moves one place and its menu button keeps focus
+    const menu = pipeline.getByRole("button", { name: "More actions for stage New Lead" });
+    await menu.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Move up", "Move down", "Delete stage"]);
+    await expect(page.getByRole("menuitem", { name: "Move up" })).toHaveAttribute("aria-disabled", "true"); // first: it cannot go up
+    await page.getByRole("menuitem", { name: "Move down" }).focus();
     await page.keyboard.press("Enter");
     await expect.poll(() => names(stages)).toEqual(swapped(before, 0));
-    await expect(down).toBeFocused();
+    await expect(menu).toBeFocused();
     await expect(pipeline.getByRole("status")).toContainText("Moved New Lead down");
-    await expect(pipeline.getByRole("button", { name: "Move Dispatched / Diagnostic Booked up" })).toBeDisabled(); // first now
+    await pipeline.getByRole("button", { name: "More actions for stage Dispatched / Diagnostic Booked" }).click();
+    await expect(page.getByRole("menuitem", { name: "Move up" })).toHaveAttribute("aria-disabled", "true"); // first now
+    await page.keyboard.press("Escape");
+
+    // with a pointer: drag a stage by its row and drop it on the lower half of another; the new order is saved
+    const row = (name: string) => stages.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name, exact: true }) });
+    await row("New Lead").dragTo(row("Diagnostic Complete"), { targetPosition: { x: 40, y: 30 } });
+    await expect.poll(() => names(stages)).toEqual(["Dispatched / Diagnostic Booked", "Diagnostic Complete", "New Lead", ...before.slice(3)]);
+    await expect(pipeline.getByRole("status")).toContainText("Moved New Lead to 3 of");
+    await row("New Lead").dragTo(row("Dispatched / Diagnostic Booked"), { targetPosition: { x: 40, y: 2 } });
+    await expect.poll(() => names(stages)).toEqual(["New Lead", "Dispatched / Diagnostic Booked", "Diagnostic Complete", ...before.slice(3)]);
+    await menuAction(page, "More actions for stage New Lead", "Move down"); // back to the order the board check below reads
+    await expect.poll(() => names(stages)).toEqual(swapped(before, 0));
 
     await open(page, `${clientUrl}/pipelines`);
     const columns = page.locator("section[aria-labelledby^='column-'] h2");
@@ -168,14 +196,17 @@ test.describe.serial("client settings and packs", () => {
     await add.getByRole("button", { name: "Add stage" }).click();
     const added = stages.getByRole("listitem").filter({ hasText: "Warranty check" });
     await expect(added).toContainText("Open stage");
-    const rename = await expand(page, "Rename Warranty check");
+    await menuAction(page, "More actions for stage Warranty check", "Rename");
+    const rename = page.getByRole("region", { name: "Rename Warranty check" });
+    await expect(rename.getByLabel("Name (required)")).toBeFocused();
     await expect(rename.getByLabel("Stage type")).toHaveCount(0); // the kind is fixed once the stage exists
     await rename.getByLabel("Name (required)").fill("Warranty review");
     await rename.getByRole("button", { name: "Save name" }).click();
     await expect(stages.getByRole("listitem").filter({ hasText: "Warranty review" })).toContainText("Open stage");
     await expect(stages.getByRole("listitem").filter({ hasText: "Warranty check" })).toHaveCount(0);
 
-    await pipeline.getByRole("button", { name: "Delete stage Warranty review" }).click();
+    await expect(pipeline.getByRole("button", { name: "More actions for stage Warranty review" })).toBeFocused(); // the save gives focus back to the menu
+    await menuAction(page, "More actions for stage Warranty review", "Delete stage");
     const dialog = page.getByRole("dialog", { name: "Delete stage Warranty review?" });
     await dialog.getByRole("button", { name: "Delete stage", exact: true }).click();
     await expect(stages.getByRole("listitem").filter({ hasText: "Warranty review" })).toHaveCount(0);
@@ -186,15 +217,17 @@ test.describe.serial("client settings and packs", () => {
     await open(page, `${clientUrl}/settings/pipelines`);
     const pipeline = page.getByRole("region", { name: "Service and install", exact: true });
 
-    await pipeline.getByRole("button", { name: "Delete stage New Lead" }).click();
+    await menuAction(page, "More actions for stage New Lead", "Delete stage");
     let dialog = page.getByRole("dialog", { name: "Delete stage New Lead?" });
     await dialog.getByRole("button", { name: "Delete stage", exact: true }).click();
     await expect(dialog.getByRole("alert")).toHaveText("Move the 1 deal out of this stage first.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
+    await expect(pipeline.getByRole("button", { name: "More actions for stage New Lead" })).toBeFocused(); // Cancel gives focus back to the menu
     await expect(pipeline.getByRole("list", { name: "Stages of Service and install" })).toContainText("New Lead");
 
-    await pipeline.getByRole("button", { name: "Delete stage Sold" }).click();
+    await pipeline.getByRole("button", { name: "More actions for stage Sold" }).click(); // Unsold estimates has a Sold stage too
+    await page.getByRole("menuitem", { name: "Delete stage" }).click();
     dialog = page.getByRole("dialog", { name: "Delete stage Sold?" });
     await dialog.getByRole("button", { name: "Delete stage", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("only won stage");
@@ -208,7 +241,8 @@ test.describe.serial("client settings and packs", () => {
     await add.getByRole("button", { name: "Add pipeline" }).click();
     const created = page.getByRole("region", { name: "Referral program", exact: true });
     await expect(created).toContainText("no stages yet");
-    const rename = await expand(page, "Rename pipeline Referral program");
+    await menuAction(page, "More actions for pipeline Referral program", "Rename pipeline");
+    const rename = page.getByRole("region", { name: "Rename pipeline Referral program" });
     await rename.getByLabel("Name (required)").fill("Referral rewards");
     await rename.getByRole("button", { name: "Save name" }).click();
     await expect(page.getByRole("region", { name: "Referral rewards", exact: true })).toBeVisible();

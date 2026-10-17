@@ -281,7 +281,7 @@ describe("the Google card", () => {
     renderToStaticMarkup(ConnectionsPanel({ facts: { connections, endpoints: [] }, clientId: 7, admin }));
   // the Google card's own <li>: the HTML from its heading to the end of that item
   const card = (html: string) => {
-    const start = html.indexOf('<h2 class="section-title">Google</h2>');
+    const start = html.search(/<h3[^>]*>Google<\/h3>/);
     return start < 0 ? "" : html.slice(start, html.indexOf("</li>", start));
   };
 
@@ -289,11 +289,13 @@ describe("the Google card", () => {
     const html = card(panel([]));
     expect(html).toContain("Not connected");
     // M1 ruling: the card says only what works: Gmail sending (Task 21) with Google's limits and where bounces go; Calendar later, no date
-    expect(html).toContain("Sends workflow emails from the client&#x27;s own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client&#x27;s Google Calendar come in as appointments within about 5 minutes when a guest is one of the client&#x27;s contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.");
+    // Task 98-4e: the row says the first sentence; the rest opens under it
+    expect(html).toContain("Sends workflow emails from the client&#x27;s own Gmail.</p>");
+    expect(html).toContain("Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client&#x27;s Google Calendar come in as appointments within about 5 minutes when a guest is one of the client&#x27;s contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.");
     expect(html).toContain("Google does not charge for this.");
     expect(html).toMatch(/<form[^>]*method="post"/);
     expect(html).toMatch(/<button[^>]*>Connect Google<\/button>/);
-    expect(card(panel([], false))).not.toContain("<button"); // staff read the card only
+    expect(card(panel([], false))).not.toMatch(/<button[^>]*>(?!Details<)/); // staff read the card only
   });
 
   test("lists what Google allowed once connected", () => {

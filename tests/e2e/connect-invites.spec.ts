@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { startGoogleMock } from "../integration/mocks/google";
 import { APP_URL, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, openConnection } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // Connect invite links (engine Task 69): an owner sends an invite link in two clicks ("Send an invite link", Copy); a signed-out browser
@@ -56,6 +56,7 @@ test.describe.serial("connect invites", () => {
       await hydrated(page);
       const card = googleCard(page);
       await expect(card).toContainText("Or send the client a link to connect their own Google account. No password is shared.");
+      await openConnection(card); // the invite waits under the row's Details (Task 98-4e)
       await cardShot(card, "connections-invite-before-1440");
       await card.getByRole("button", { name: "Send an invite link", exact: true }).click(); // click 1
       const field = card.getByLabel("Invite link for the client: works once, for 7 days");
@@ -127,6 +128,7 @@ test.describe.serial("connect invites", () => {
       await page.reload();
       await hydrated(page);
       await expect(card).toContainText("Connected");
+      await openConnection(card);
       await expect(card).toContainText(new RegExp(`Connected through the invite on [A-Z][a-z]{2} \\d{1,2} \\(${google.accountEmail.replace(".", "\\.")}\\)\\.`));
       await expect(card.getByRole("button", { name: "Send an invite link", exact: true })).toBeVisible();
       await cardShot(card, "connections-invite-used-1440");
@@ -141,10 +143,12 @@ test.describe.serial("connect invites", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stripe", exact: true }) });
+    await openConnection(card);
     await card.getByRole("button", { name: "Send an invite link", exact: true }).click();
     const link = await card.getByLabel("Invite link for the client: works once, for 7 days").inputValue();
     await page.reload();
     await hydrated(page);
+    await openConnection(card);
     await expect(card).toContainText(/Invite sent on [A-Z][a-z]{2} \d{1,2}, not used yet\. It works until [A-Z][a-z]{2} \d{1,2}\./);
     await cardShot(card, "connections-invite-open-390");
     await card.getByRole("button", { name: "Cancel the invite", exact: true }).click();

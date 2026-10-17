@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { FundingOnly } from "@/components/funding-only";
 import { AppLink } from "@/components/app-link";
 import { getClient, getClientPowers, param, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -21,7 +22,8 @@ const MAX_PAGE = 1_000_000;
 export default async function VaultLogPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/vault-log">) {
   const id = parseId((await params).clientId);
   const [client, powers] = await Promise.all([getClient(id), getClientPowers(id)]); // the powers need only the id: one round trip, not two
-  if (!isFundingPack(client.pack_key) || !powers.admin) notFound();
+  if (!isFundingPack(client.pack_key)) return <FundingOnly clientId={client.id} what="Vault access logs" />;
+  if (!powers.admin) notFound();
   const page = Math.min(positiveInt(param((await searchParams).page)) ?? 1, MAX_PAGE) - 1; // the address counts pages from 1
   const supabase = await createServerSupabase();
   const [entries, team] = await Promise.all([

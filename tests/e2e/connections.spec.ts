@@ -4,7 +4,7 @@ import { signStandardWebhook } from "../../src/lib/automation/webhooks";
 import { startCalendlyMock } from "../integration/mocks/calendly";
 import { startGoogleMock } from "../integration/mocks/google";
 import { APP_URL, CALENDLY_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
-import { type Credentials, expand, headerPanel, hydrated, loginWithMfa, menuAction } from "./helpers";
+import { type Credentials, expand, headerPanel, hydrated, loginWithMfa, menuAction, openConnection, changeButtons } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, heldWorkflowIds, seedPublishedWorkflow, setWorkflowDeleted } from "./users";
 
 // A client's Connections and Closed days settings (engine Task 15). This spec's own owner and assigned staff member (each with a TOTP factor
@@ -259,7 +259,7 @@ test.describe.serial("connections", () => {
     await page.getByLabel("To", { exact: true }).fill("2026-11-12");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toHaveText("Added Inventory.");
-    await page.getByRole("button", { name: "Delete Inventory" }).click();
+    await menuAction(page, "More actions for Inventory", "Delete closed day"); // Task 98-4: in the row's menu
     await expect(page.getByRole("status")).toHaveText("Deleted Inventory.");
     await expect(page.getByRole("row", { name: /Inventory/ })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Closed days", exact: true })).toBeFocused();
@@ -273,7 +273,9 @@ test.describe.serial("connections", () => {
       await open(page, connections());
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
       await expect(card).toContainText("Not connected");
-      await expect(card).toContainText("Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.");
+      // Task 98-4e: the row says the first sentence; the rest opens under it
+      await expect(card).toContainText("Sends workflow emails from the client's own Gmail.");
+      await expect(card).toContainText("Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.");
       await expect(card).toContainText("Google does not charge for this.");
 
       await card.getByRole("button", { name: "Connect Google", exact: true }).click(); // click 1
@@ -286,6 +288,7 @@ test.describe.serial("connections", () => {
       await expect(page.getByRole("status").filter({ hasText: "Google connected." })).toBeVisible();
       await expect(card).toContainText("Connected");
       await expect(card).toContainText("Allowed: send email from Gmail, add events to Google Calendar.");
+      await openConnection(card); // Manage (Task 98-4e)
       await expect(card.getByRole("button", { name: "Connect Google again", exact: true })).toBeVisible();
       // Google was asked for offline access, the consent screen, both scopes and the state, and the code was sent back once
       expect(google.authorizations).toHaveLength(1);
@@ -321,7 +324,8 @@ test.describe.serial("connections", () => {
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Calendly", exact: true }) });
       await expect(card).toContainText("Not connected");
       await expect(card).toContainText("Invitees get no texts from your workflows until they agree to texts.");
-      await card.getByText("Connect Calendly", { exact: true }).click();
+      await expect(card.getByRole("button", { name: "Connect Calendly" })).toHaveAttribute("aria-expanded", "false");
+      await openConnection(card);
       const token = card.getByLabel("Personal access token");
       await token.fill(account.token);
       await card.getByRole("button", { name: "Connect", exact: true }).click();
@@ -345,6 +349,7 @@ test.describe.serial("connections", () => {
       await expect(card).toContainText("Connected");
       await expect(card).toContainText(/Last booking received [A-Z][a-z]{2} \d{1,2}, \d{4}/);
       await axe(page);
+      await openConnection(card); // Manage (Task 98-4e)
 
       await card.getByRole("button", { name: "Disconnect", exact: true }).click();
       await card.getByRole("button", { name: "Yes, disconnect Calendly", exact: true }).click();
@@ -369,7 +374,7 @@ test.describe.serial("connections", () => {
     const google = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
     await expect(google).toContainText("Connected");
     await expect(google).toContainText("Allowed: send email from Gmail, add events to Google Calendar.");
-    await expect(page.getByRole("list", { name: "Connections" }).getByRole("button")).toHaveCount(0);
+    await expect(changeButtons(page.getByRole("list", { name: "Connections" }))).toHaveCount(0); // only "Details for …", to read
     await expect(page.getByRole("region", { name: "Website form", exact: true })).toContainText("On");
     // an outbound address is a credential (EN59): staff see its host, never the address
     await expect(page.getByRole("region", { name: "Zapier", exact: true })).toContainText("Sends toexample.com");
@@ -377,10 +382,11 @@ test.describe.serial("connections", () => {
     await expect(page.getByRole("region", { name: "Sending rules" })).toContainText("9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact's time zone");
     await expect(page.getByRole("region", { name: "Workflows for this client" })).toContainText("Workflows run as usual.");
     await expect(page.getByRole("region", { name: "Links in messages" })).toContainText("Booking link");
-    // the only buttons in the settings are Copy buttons and the lead sources' setup to read (Task 45); nothing switches, saves, adds or deletes
+    // the only buttons in the settings are Copy buttons, the lead sources' setup to read (Task 45) and each account's Details (Task 98-4e);
+    // nothing switches, saves, adds or deletes
     const names = await page.locator("main section").getByRole("button").allInnerTexts();
     expect(names.length).toBeGreaterThan(0);
-    for (const name of names) expect(name).toMatch(/^(Copy|Set up|Show setup)/);
+    for (const name of names) expect(name).toMatch(/^(Copy|Set up|Show setup|Details)/);
     await expect(page.getByRole("switch")).toHaveCount(0);
     await expect(page.locator("main details").filter({ hasNotText: "Sample lead" })).toHaveCount(0);
     const zapier = page.getByRole("region", { name: "Bring in leads from other tools" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Zapier", exact: true }) });

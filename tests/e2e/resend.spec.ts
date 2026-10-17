@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, openConnection } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // The Resend card (engine Task 58): an owner pastes the client's own Full access key, its domain and the From address and presses Connect;
@@ -41,7 +41,7 @@ test.describe.serial("resend", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const resendCard = card(page);
-    await resendCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
+    await openConnection(resendCard); // the forms open on demand (Task 96f; one row per account, Task 98-4e)
     await expect(resendCard).toContainText("Not connected");
     await expect(resendCard).toContainText(BILLED);
 

@@ -1,12 +1,15 @@
-import { ChevronDown } from "lucide-react";
+import { CalendarDays, CreditCard, Mail, MessageSquareText, Plug, Send, Smartphone, Webhook } from "lucide-react";
+import type { ReactNode } from "react";
 import { AuthorizeNetConnect, CalendlyConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
 import { ConnectInvite, type InviteView } from "@/components/connect-invite";
+import { ConnectionRow } from "@/components/connection-row";
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
 import { ResendControls } from "@/components/resend-card";
 import { NumberCallSettings } from "@/components/phone-number-settings";
 import { TwilioControls } from "@/components/twilio-card";
+import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
 import { ANET_INVALID_WORDS, ANET_WEBHOOK_INACTIVE, ANET_WEBHOOK_INACTIVE_STATUS, ANET_WEBHOOK_INACTIVE_WORDS } from "@/lib/connectors/authorizenet/spec";
@@ -18,9 +21,10 @@ import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-ch
 import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
-// who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
+// who bills for it, and what must happen first (one row each since Task 98-4e). Every member sees them; owners and admins also get a card's own connect button (Google,
 // Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; "Send an invite link" on Google and Stripe, Task 69; Authorize.net's three keys, Task 41; Calendly's token, Task 48). What can be changed for webhooks lives in the cards below them. A card whose
-// hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
+// hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only), unless
+// an account is still connected there (C01: then only what removes it).
 
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
 // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
@@ -54,21 +58,6 @@ const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
 // The status chip's colour: a working connection, one that needs a person (stopped, or waiting for DNS), or none yet. Always with words.
 const statusTone = (status: string): ChipTone => (status === "Connected" ? "success" : status === "Not connected" ? "neutral" : "warning");
 
-// Task 96f (direction §3.5): a card whose controls take credentials (Twilio's SID and token, Resend's key, Authorize.net's keys) keeps them
-// closed until the owner asks: "Connect Twilio" (or "Manage Twilio" once there is a connection) opens them. Native <details>: keyboard
-// operable, and it stays open through the page's refresh after a save, so the next step (numbers, DNS records) is where the owner is.
-function Controls({ label, connected, children }: { label: string; connected: boolean; children: React.ReactNode }) {
-  return (
-    <details className="group mt-1">
-      <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-md border bg-card px-3 text-sm font-medium shadow-xs hover:bg-accent [&::-webkit-details-marker]:hidden">
-        {connected ? `Manage ${label}` : `Connect ${label}`}
-        <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
-      </summary>
-      <div className="mt-4 border-t pt-4">{children}</div>
-    </details>
-  );
-}
-
 // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
 // connection the provider stopped says so plainly (INVALID_WORDS), never with its code.
 function cardStatus(card: ConnectorCard, facts: Facts): string {
@@ -89,8 +78,6 @@ const connectionOf = (card: ConnectorCard, facts: Facts) => facts.connections.fi
 const webhookInactive = (card: ConnectorCard, connection: Connection | undefined) =>
   card.key === "authorize_net" && connection?.status === "connected" && connection.last_error_code === ANET_WEBHOOK_INACTIVE;
 
-// What must happen first for a webhook card; any other card says it in its own outsideWait.
-const ADD_A_WEBHOOK = "First: add one under Webhooks below. Nothing outside this app needs to happen.";
 const isWebhookCard = (card: ConnectorCard) => card.key === "webhooks_in" || card.key === "webhooks_out";
 
 // `alerts` (Task 21): whether this client sends the agency's daily "Workflow failing" emails, and whether the member is the agency's owner
@@ -115,80 +102,135 @@ export function ConnectionsPanel({ facts, clientId, admin, alerts }: { facts: Fa
   );
 }
 
+// Task 98-4e (direction §3.5, C125): one row per outside account: its name and what it does in one sentence, its status, and its action;
+// everything else (who bills it, what must happen first, its numbers, its forms) opens under the row on demand. Google and Stripe connect in
+// one press from the row (their own pages take it from there). C01: a card the client's pack hides still shows while an account is
+// connected, with only what removes it, so a client moved to funding or credit repair can always disconnect.
+const ICONS: Readonly<Record<string, ReactNode>> = {
+  webhooks_in: <Webhook />,
+  webhooks_out: <Webhook />,
+  google: <Mail />,
+  twilio: <Smartphone />,
+  ghl: <MessageSquareText />,
+  resend: <Send />,
+  stripe: <CreditCard />,
+  authorize_net: <CreditCard />,
+  calendly: <CalendarDays />,
+};
+// the cards whose connect is a form that takes keys, opened under the row
+const KEYED = new Set(["twilio", "resend", "authorize_net", "calendly"]);
+// The first sentence of what a card does is its line; the rest opens with the row.
+const firstSentence = (does: string) => /^.+?[.!?](?=\s|$)/.exec(does)?.[0] ?? does;
+
 function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
   return (
-    <ul aria-label="Connections" className="flex flex-col gap-3">
-      {CONNECTOR_CARDS.filter((card) => !(facts.packKey && card.hiddenForPacks?.includes(facts.packKey))).map((card) => {
-        const status = cardStatus(card, facts);
-        const first = card.outsideWait ?? (isWebhookCard(card) ? ADD_A_WEBHOOK : null);
-        const connection = connectionOf(card, facts);
-        const connected = card.key === "google" && connection?.status === "connected";
-        const allowed = connected ? allowedLine(connection.scopes ?? []) : null;
-        const notAllowed = connected ? notAllowedLine(connection.scopes ?? []) : null;
-        // GoHighLevel texting: one sentence on what is still missing, for every member (Task 70)
-        const ghlFacts = { ghl: facts.ghl?.sync ?? "none", texting: connection ? { status: connection.status, code: connection.last_error_code ?? null } : null, a2p: facts.ghl?.a2p ?? false };
-        const missing = card.key === "ghl" && connection?.status !== "invalid" ? ghlTextingMissing(ghlFacts) : null; // invalid: the status line says it
-        return (
-          <li key={card.key} className="card flex min-w-0 flex-col gap-2 p-5">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h2 className="section-title">{card.label}</h2>
-              <Chip tone={statusTone(status)} dot>{status}</Chip>
-            </div>
-            <p className="max-w-prose text-sm">{card.does}</p>
-            {allowed && <p className="text-sm">{allowed}</p>}
-            {notAllowed && <p className="text-sm">{notAllowed}</p>}
-            {card.key === "calendly" && connection?.status === "connected" && (
-              <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
-            )}
-            {card.key === "calendly" && <p className="meta">{CALENDLY_TEXTS}</p>}
-            {webhookInactive(card, connection) && <p className="text-sm">{ANET_WEBHOOK_INACTIVE_WORDS}</p>}
-            {card.billedBy && <p className="meta">{card.billedBy}</p>}
-            {first && <p className="meta">{first}</p>}
-            {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
-            {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
-            {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
-            {card.key === "twilio" && <p className="meta">{textBackLine(facts.business ?? "")}</p>}
-            {card.key === "twilio" &&
-              connection &&
-              facts.calls?.map((n) => (
-                <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} admin={admin && connection.status === "connected"} />
-              ))}
-            {missing && <p className="text-sm">Still needed: {missing}</p>}
-            {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
-            {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
-            {card.key === "stripe" && admin && <StripeConnect clientId={clientId} again={!!connection} />}
-            {(card.key === "google" || card.key === "stripe") && admin && (
-              <ConnectInvite clientId={clientId} provider={card.key} label={card.label} invite={facts.invites?.[card.key] ?? null} />
-            )}
-            {card.key === "authorize_net" && admin && (
-              <Controls label={card.label} connected={!!connection}>
-                <AuthorizeNetConnect clientId={clientId} again={!!connection} />
-              </Controls>
-            )}
-            {card.key === "calendly" && admin && (
-              <Controls label={card.label} connected={!!connection}>
-                <CalendlyConnect clientId={clientId} again={!!connection} />
-              </Controls>
-            )}
-            {admin && Object.hasOwn(DISCONNECT_QUESTIONS, card.key) && (
-              <DisconnectControl clientId={clientId} provider={card.key} name={card.label} connected={!!connection} question={DISCONNECT_QUESTIONS[card.key]!} />
-            )}
-            {card.key === "ghl" && admin && ghlFacts.ghl === "connected" && (
-              <GhlTextingControls clientId={clientId} connection={connection ? (connection.status === "connected" ? "connected" : "invalid") : null} a2p={ghlFacts.a2p} />
-            )}
-            {card.key === "resend" && admin && (
-              <Controls label={card.label} connected={!!connection}>
-                <ResendControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />
-              </Controls>
-            )}
-            {card.key === "twilio" && admin && (
-              <Controls label={card.label} connected={!!connection}>
-                <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />
-              </Controls>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <section aria-labelledby="connections-title" className="card flex min-w-0 flex-col">
+      <div className="px-5 pt-4 pb-3 max-md:px-4">
+        <h2 id="connections-title" className="section-title">Connections</h2>
+        <p className="meta">Each outside account this client uses, with its status. Connect opens what it needs.</p>
+      </div>
+      <ul aria-label="Connections" className="flex flex-col border-t">
+        {CONNECTOR_CARDS.map((card) => {
+          const connection = connectionOf(card, facts);
+          const hidden = !!facts.packKey && !!card.hiddenForPacks?.includes(facts.packKey);
+          if (hidden && !connection) return null;
+          return <Row key={card.key} card={card} connection={connection} hidden={hidden} facts={facts} clientId={clientId} admin={admin} />;
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function Row({ card, connection, hidden, facts, clientId, admin }: {
+  card: ConnectorCard;
+  connection: Connection | undefined;
+  hidden: boolean;
+  facts: Facts;
+  clientId: number;
+  admin: boolean;
+}) {
+  const status = cardStatus(card, facts);
+  const chip = <Chip tone={statusTone(status)} dot>{status}</Chip>;
+  const lead = firstSentence(card.does);
+  const rest = card.does.slice(lead.length).trim();
+  if (isWebhookCard(card)) {
+    // nothing to open: its webhooks are made in the Webhooks card below
+    return (
+      <ConnectionRow
+        name={card.label}
+        icon={ICONS[card.key]}
+        does={card.does}
+        status={chip}
+        action={admin && <a href="#webhooks-title" className={buttonVariants({ variant: "ghost" })}>Add below<span className="sr-only">: {card.label}</span></a>}
+      />
+    );
+  }
+  const googleOn = card.key === "google" && connection?.status === "connected";
+  const allowed = googleOn ? allowedLine(connection.scopes ?? []) : null;
+  const notAllowed = googleOn ? notAllowedLine(connection.scopes ?? []) : null;
+  // GoHighLevel texting: one sentence on what is still missing, for every member (Task 70); it stays on the row, as it is the status's reason
+  const ghlFacts = { ghl: facts.ghl?.sync ?? "none", texting: connection ? { status: connection.status, code: connection.last_error_code ?? null } : null, a2p: facts.ghl?.a2p ?? false };
+  const missing = card.key === "ghl" && connection?.status !== "invalid" ? ghlTextingMissing(ghlFacts) : null; // invalid: the status says it
+  const ghlControls = card.key === "ghl" && admin && !hidden && ghlFacts.ghl === "connected";
+  const redirect = card.key === "google" || card.key === "stripe";
+  const toggle = !admin ? "Details" : connection ? "Manage" : KEYED.has(card.key) || ghlControls ? "Connect" : "Details";
+  const disconnect = admin && Object.hasOwn(DISCONNECT_QUESTIONS, card.key) && (
+    <DisconnectControl clientId={clientId} provider={card.key} name={card.label} connected={!!connection} question={DISCONNECT_QUESTIONS[card.key]!} />
+  );
+  return (
+    <ConnectionRow
+      name={card.label}
+      icon={ICONS[card.key] ?? <Plug />}
+      does={lead}
+      status={chip}
+      note={missing && <p className="text-sm">Still needed: {missing}</p>}
+      action={admin && !hidden && redirect && !connection && (card.key === "google" ? <GoogleConnect clientId={clientId} again={false} /> : <StripeConnect clientId={clientId} again={false} />)}
+      toggle={toggle}
+    >
+      {hidden ? (
+        <>
+          <p className="text-sm">{`This client's industry pack does not use ${card.label}. Disconnect it to remove the access it still has.`}</p>
+          {disconnect}
+          {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
+        </>
+      ) : (
+        <>
+          {rest && <p className="max-w-prose text-sm">{rest}</p>}
+          {allowed && <p className="text-sm">{allowed}</p>}
+          {notAllowed && <p className="text-sm">{notAllowed}</p>}
+          {card.key === "calendly" && connection?.status === "connected" && (
+            <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
+          )}
+          {card.key === "calendly" && <p className="meta">{CALENDLY_TEXTS}</p>}
+          {webhookInactive(card, connection) && <p className="text-sm">{ANET_WEBHOOK_INACTIVE_WORDS}</p>}
+          {card.billedBy && <p className="meta">{card.billedBy}</p>}
+          {card.outsideWait && <p className="meta">{card.outsideWait}</p>}
+          {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
+          {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
+          {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
+          {card.key === "twilio" && <p className="meta">{textBackLine(facts.business ?? "")}</p>}
+          {card.key === "twilio" &&
+            connection &&
+            facts.calls?.map((n) => (
+              <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} admin={admin && connection.status === "connected"} />
+            ))}
+          {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
+          {admin && redirect && connection && (card.key === "google" ? <GoogleConnect clientId={clientId} again /> : <StripeConnect clientId={clientId} again />)}
+          {admin && redirect && <ConnectInvite clientId={clientId} provider={card.key as "google" | "stripe"} label={card.label} invite={facts.invites?.[card.key as "google" | "stripe"] ?? null} />}
+          {card.key === "authorize_net" && admin && <AuthorizeNetConnect clientId={clientId} again={!!connection} />}
+          {card.key === "calendly" && admin && <CalendlyConnect clientId={clientId} again={!!connection} />}
+          {disconnect}
+          {ghlControls && (
+            <GhlTextingControls clientId={clientId} connection={connection ? (connection.status === "connected" ? "connected" : "invalid") : null} a2p={ghlFacts.a2p} />
+          )}
+          {card.key === "resend" && admin && (
+            <ResendControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />
+          )}
+          {card.key === "twilio" && admin && (
+            <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />
+          )}
+        </>
+      )}
+    </ConnectionRow>
   );
 }

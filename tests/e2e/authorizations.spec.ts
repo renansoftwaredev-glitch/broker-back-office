@@ -75,14 +75,16 @@ test.describe.serial("authorization texts", () => {
     await axe(page);
   });
 
-  test("a client on another pack has no Authorizations tab and gets a 404 at its address (FR7)", async ({ page }) => {
+  test("a client on another pack has no Authorizations tab and is told it is only for funding clients at its address (FR7)", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${plainId}/settings/locations`);
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     await expect(tabs.getByRole("link", { name: "Access", exact: true })).toBeVisible(); // the page loaded, for an owner
     await expect(tabs.getByRole("link", { name: "Authorizations", exact: true })).toHaveCount(0);
+    // Task 98-4e: the address says why it is empty, instead of a bare 404
     const response = await page.goto(`/clients/${plainId}/settings/authorizations`);
-    expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    expect(response?.status()).toBe(200);
+    await expect(page.getByText("Only for funding clients", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to Settings" })).toHaveAttribute("href", `/clients/${plainId}/settings`);
   });
 });

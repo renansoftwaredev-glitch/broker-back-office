@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { FundingOnly } from "@/components/funding-only";
 import { getClient, getClientPowers, parseId } from "@/lib/data/load";
 import { isFundingPack } from "@/lib/funding/authorizations";
 
@@ -8,6 +9,7 @@ import { isFundingPack } from "@/lib/funding/authorizations";
 export default async function Layout({ children, params }: LayoutProps<"/clients/[clientId]/settings/vault-log">) {
   const id = parseId((await params).clientId);
   const [client, powers] = await Promise.all([getClient(id), getClientPowers(id)]);
-  if (!isFundingPack(client.pack_key) || !powers.admin) notFound();
+  if (!isFundingPack(client.pack_key)) return <FundingOnly clientId={client.id} what="Vault access logs" />; // Task 98-4e: said, not a 404
+  if (!powers.admin) notFound();
   return children;
 }

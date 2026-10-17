@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
 import { TWILIO_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, openConnection, changeButtons } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // A2P help (engine Task 29): an owner opens the Twilio card's registration form, already filled with what Trifecta holds, fixes what the
@@ -48,7 +48,7 @@ test.describe.serial("a2p", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
-    await twilioCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
+    await openConnection(twilioCard); // the forms open on demand (Task 96f; one row per account, Task 98-4e)
     await twilioCard.getByLabel("Account SID").fill(account.sid);
     await twilioCard.getByLabel("Auth Token").fill(account.token);
     await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
@@ -132,7 +132,7 @@ test.describe.serial("a2p", () => {
     await hydrated(page);
     const twilioCard = card(page);
     await expect(twilioCard).toContainText("Texting registration (A2P): Not registered yet: texts wait until the business is registered.");
-    await expect(twilioCard.getByRole("button")).toHaveCount(0);
+    await expect(changeButtons(twilioCard)).toHaveCount(0);
     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
     await expect(page.getByText("Twilio charges our Twilio account")).toHaveCount(0);
   });

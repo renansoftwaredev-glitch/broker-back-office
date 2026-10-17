@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { FundingOnly } from "@/components/funding-only";
 import { FeeDefaultForm } from "@/components/funding/fee-default-form";
 import { getClient, getClientPowers, parseId, row } from "@/lib/data/load";
 import { feePercent } from "@/lib/funding/money";
@@ -14,7 +15,7 @@ export const metadata = { title: "Fee settings" };
 export default async function FeeSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/fees">) {
   const id = parseId((await params).clientId);
   const [client, powers] = await Promise.all([getClient(id), getClientPowers(id)]); // the powers need only the id: one round trip, not two
-  if (client.pack_key !== "funding") notFound();
+  if (client.pack_key !== "funding") return <FundingOnly clientId={client.id} what="Default fees" />;
   if (!powers.admin || !powers.money) notFound();
   const supabase = await createServerSupabase();
   const saved = row(await supabase.from("client_fee_defaults").select("fee_bp").eq("client_id", client.id).maybeSingle(), "load the client fee");

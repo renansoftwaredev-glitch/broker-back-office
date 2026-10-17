@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { axe, hydrated, localQuery, loginWithMfa, owner } from "./helpers";
+import { axe, hydrated, localQuery, loginWithMfa, owner, openConnection } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // Task 96 ("Find your way", build plan acceptance tests 1–7): the menu by job, Find anything (Ctrl K), Home with Getting started, page
@@ -264,7 +264,7 @@ test.describe.serial("find your way", () => {
     await expect(page.getByLabel("Account SID")).toBeHidden(); // no credential field shows until it is asked for
     await expect(page.getByLabel("Transaction Key")).toBeHidden();
     const twilio = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Twilio texting", exact: true }) });
-    await twilio.locator("summary").click();
+    await openConnection(twilio);
     await expect(twilio.getByLabel("Account SID")).toBeVisible();
     await expect(resend.getByLabel("API key")).toBeHidden();
     await axe(page);

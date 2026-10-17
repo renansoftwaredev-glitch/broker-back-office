@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { FundingOnly } from "@/components/funding-only";
 import { Collapsible } from "@/components/collapsible";
 import { AuthorizationTextForm, type LatestText } from "@/components/funding/authorization-text-form";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
@@ -16,7 +17,8 @@ const review = (on: string | null) => (on ? `Counsel reviewed on ${dayWords(on)}
 export default async function AuthorizationSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/authorizations">) {
   const client = await getClient(parseId((await params).clientId));
   const roles = await getMemberRoles();
-  if (!isFundingPack(client.pack_key) || !canManageBilling(roles, client.agency_id)) notFound();
+  if (!isFundingPack(client.pack_key)) return <FundingOnly clientId={client.id} what="Authorization texts" />;
+  if (!canManageBilling(roles, client.agency_id)) notFound();
   const owner = roles.some((member) => member.agency_id === client.agency_id && member.role === "owner");
 
   const supabase = await createServerSupabase();

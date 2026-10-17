@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, openConnection, changeButtons } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, saveGhlConnection } from "./users";
 
@@ -47,7 +47,8 @@ test.describe.serial("ghl texting", () => {
     await expect(ghl).toContainText("Texts are billed by GoHighLevel to your GoHighLevel account.");
     await expect(ghl).toContainText("Still needed: Add the Conversations permissions (send and read) to the GoHighLevel key, then turn texting on.");
 
-    // click 1, click 2
+    // click 1, click 2 (the row's Connect opens them first, Task 98-4e)
+    await openConnection(ghl);
     await ghl.getByRole("button", { name: "Text through GoHighLevel" }).click();
     await expect(ghl.getByRole("button", { name: "Turn on", exact: true })).toBeFocused();
     await ghl.getByRole("button", { name: "Turn on", exact: true }).click();
@@ -81,6 +82,6 @@ test.describe.serial("ghl texting", () => {
     await expect(page.getByRole("heading", { name: "Twilio texting", exact: true })).toHaveCount(0);
     // with no GHL connection yet, the card says where to connect it
     await expect(card(page)).toContainText("Still needed: Connect GoHighLevel first, in Settings → GoHighLevel.");
-    await expect(card(page).getByRole("button")).toHaveCount(0);
+    await expect(changeButtons(card(page))).toHaveCount(0);
   });
 });

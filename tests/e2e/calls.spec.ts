@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { startTwilioMock, type MockAccount, type MockNumber, type TwilioMock } from "../integration/mocks/twilio";
 import { TWILIO_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, openConnection } from "./helpers";
 import { createMember, createMemberInEmptyAgency, createPackClient, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedVoicemail } from "./users";
 
 // Calls on the client's own Twilio numbers (engine Task 83): an owner switches calls on for a number with a forward number and the default
@@ -49,7 +49,7 @@ test.describe.serial("calls", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
-    await twilioCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
+    await openConnection(twilioCard); // the forms open on demand (Task 96f; one row per account, Task 98-4e)
     await twilioCard.getByLabel("Account SID").fill(account.sid);
     await twilioCard.getByLabel("Auth Token").fill(account.token);
     await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
@@ -84,6 +84,7 @@ test.describe.serial("calls", () => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
+    await openConnection(card(page));
     const calls = card(page).getByRole("group", { name: "Calls to +13125550188" });
     const record = calls.getByLabel("Record calls");
     await expect(record).not.toBeChecked(); // off by default
@@ -98,6 +99,7 @@ test.describe.serial("calls", () => {
     await expect(calls.getByRole("status").filter({ hasText: "Saved. Calls to +13125550188 come to Trifecta now." })).toBeVisible();
     await page.reload();
     await hydrated(page);
+    await openConnection(card(page));
     await expect(card(page).getByRole("group", { name: "Calls to +13125550188" }).getByLabel("Record calls")).toBeChecked();
     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(violations.map((v) => v.id)).toEqual([]);

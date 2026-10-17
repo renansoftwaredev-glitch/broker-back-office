@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
 import { TWILIO_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, openConnection, changeButtons } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // The Twilio card (engine Task 27): an owner connects the client's own Twilio account with two values and one button, ticks a number of
@@ -45,7 +45,7 @@ test.describe.serial("twilio", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
-    await twilioCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
+    await openConnection(twilioCard); // the forms open on demand (Task 96f; one row per account, Task 98-4e)
     await expect(twilioCard).toContainText("Not connected");
     await expect(twilioCard).toContainText(BILLED);
 
@@ -97,7 +97,7 @@ test.describe.serial("twilio", () => {
     await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
     await expect(twilioCard).toContainText(BILLED);
     await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550142, +13125550188");
-    await expect(twilioCard.getByRole("button")).toHaveCount(0);
+    await expect(changeButtons(twilioCard)).toHaveCount(0);
     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
     await expect(page.getByLabel("Auth Token")).toHaveCount(0);
   });
@@ -107,7 +107,7 @@ test.describe.serial("twilio", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
-    await twilioCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
+    await openConnection(twilioCard); // Manage opens the controls (Task 98-4e)
     await twilioCard.getByRole("button", { name: "Disconnect", exact: true }).focus();
     await page.keyboard.press("Enter");
     const yes = twilioCard.getByRole("button", { name: "Yes, disconnect Twilio" });

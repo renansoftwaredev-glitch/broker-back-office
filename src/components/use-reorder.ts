@@ -23,7 +23,8 @@ export function useReorder(prefix: string, items: { id: number; name: string }[]
     refocus.current = null;
   }, [order]);
 
-  async function move(index: number, by: -1 | 1) {
+  // `focus`: the id of what keeps focus once the new order is drawn (Task 98-4e: a stage's ⋮), else the Up or Down button pressed
+  async function move(index: number, by: -1 | 1, focus?: string) {
     const item = items[index];
     const to = index + by;
     if (busy || !item || to < 0 || to >= items.length) return;
@@ -32,10 +33,22 @@ export function useReorder(prefix: string, items: { id: number; name: string }[]
     [ids[index], ids[to]] = [ids[to]!, ids[index]!];
     if (!(await submit(() => save(ids)))) return;
     const atEnd = to === 0 || to === items.length - 1;
-    refocus.current = moveButtonId(prefix, item.id, (by < 0) !== atEnd ? "up" : "down");
+    refocus.current = focus ?? moveButtonId(prefix, item.id, (by < 0) !== atEnd ? "up" : "down");
     setAnnouncement(`Moved ${item.name} ${by < 0 ? "up" : "down"}, now ${to + 1} of ${items.length}.`);
     router.refresh();
   }
 
-  return { move, error, announcement };
+  // Task 98-4e: a drag puts an item at any place (`to`, its index once moved); a pointer only, so focus is left where it is
+  async function place(from: number, to: number) {
+    const item = items[from];
+    if (busy || !item || from === to || to < 0 || to >= items.length) return;
+    setAnnouncement("");
+    const ids = items.map((i) => i.id);
+    ids.splice(to, 0, ...ids.splice(from, 1));
+    if (!(await submit(() => save(ids)))) return;
+    setAnnouncement(`Moved ${item.name} to ${to + 1} of ${items.length}.`);
+    router.refresh();
+  }
+
+  return { move, place, busy, error, announcement };
 }
