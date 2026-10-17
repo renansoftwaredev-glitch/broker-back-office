@@ -168,6 +168,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     pages: [
       { slug: "connections", label: "Connections", does: "Texting, email, calendar, payments and webhooks, with phone numbers and texting registration." },
       { slug: "saved-replies", label: "Saved replies", does: "Short replies to insert by typing / when you write to a customer." },
+      { slug: "my-calls", label: "My calls", does: "The cell we ring when you press Call. Yours alone, on every client." },
     ],
   },
   {

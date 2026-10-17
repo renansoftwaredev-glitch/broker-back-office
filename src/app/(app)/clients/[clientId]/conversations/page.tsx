@@ -11,6 +11,7 @@ import { OwnerForm } from "@/components/owner-form";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
 import { isStatusOnly } from "@/lib/automation/content";
+import { callReadiness } from "@/lib/calls/ready";
 import { sendingReady } from "@/lib/automation/needs";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { COMPOSE_WORDS } from "@/lib/conversations/compose";
@@ -40,7 +41,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const base = `/clients/${client.id}/conversations`;
   const supabase = await createServerSupabase();
   const now = new Date();
-  const [list, counts, thread, team, roles, sending, userId] = await Promise.all([
+  const [list, counts, thread, team, roles, sending, userId, callReady] = await Promise.all([
     readInbox(supabase, client.id, filters, { timeZone: client.timezone, now }),
     readCounts(supabase, client.id),
     selected ? readThread(supabase, client.id, selected) : null,
@@ -52,6 +53,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
       .eq("id", client.id)
       .single(),
     getUserId(),
+    selected ? callReadiness(supabase, client.id) : null, // the Call button (Task R4b-1)
   ]);
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
   const setup = row(sending, "load the texting setup");
@@ -123,6 +125,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
                 team={teamOptions}
                 listHref={listHref}
                 composer={composer!}
+                calling={{ ready: callReady!, admin }}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">

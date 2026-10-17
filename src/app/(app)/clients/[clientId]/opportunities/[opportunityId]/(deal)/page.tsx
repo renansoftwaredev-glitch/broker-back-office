@@ -1,6 +1,7 @@
 import { Banknote } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { CallButton } from "@/components/calls";
 import { MoveNextButton } from "@/components/move-next-button";
 import { RecordHeader } from "@/components/record-header";
 import { StageRail } from "@/components/stage-rail";
@@ -45,7 +46,8 @@ import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
-import { contactName, formatCustomValue } from "@/lib/contacts/phone";
+import { callReadiness } from "@/lib/calls/ready";
+import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
 import { loadOffer } from "@/lib/proposals/load";
@@ -112,7 +114,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   for (const read of [teamRead, contractsRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates, callReady] = await Promise.all([
     getClient(clientId),
     getUserId(),
     getMemberRoles(),
@@ -137,6 +139,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("invoices").select(INVOICE_LIST_COLUMNS).match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
     getClientPowers(clientId),
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
+    callReadiness(supabase, clientId), // the Call button (Task R4b-1)
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const historyRows = rows(history, "load the history");
@@ -342,6 +345,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink>
               ) : (
                 <span>No contact</span>
+              )}
+              {contact?.phone && deal.contact_id && (
+                <CallButton clientId={clientId} contactId={deal.contact_id} phone={formatPhone(contact.phone)} ready={callReady} admin={payPowers.admin} />
               )}
               <span>{one(deal.pipelines)?.name}</span>
             </span>

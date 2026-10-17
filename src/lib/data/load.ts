@@ -284,6 +284,8 @@ export async function signingTemplates(supabase: Awaited<ReturnType<typeof creat
 // The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a
 // voicemail gets the address that plays it (the voicemail route, never Twilio's); a recorded call (Task 93) the same route's ?part=recording.
 export type TimelineCall = {
+  direction: string; // Task R4b-1: a call out (ring-my-phone) reads as one
+  status: string | null;
   answered: boolean | null;
   duration_seconds: number | null;
   voicemail_seconds: number | null;
@@ -302,7 +304,7 @@ export async function timelineCalls(
   });
   if (ids.length === 0) return new Map();
   const found = rows(
-    await supabase.from("calls").select("id, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref").eq("client_id", clientId).in("id", ids),
+    await supabase.from("calls").select("id, direction, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref").eq("client_id", clientId).in("id", ids),
     "load the timeline's calls",
   );
   return new Map(

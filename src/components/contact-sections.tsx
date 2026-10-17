@@ -172,10 +172,17 @@ function callLine(body: Record<string, unknown>, calls: ReadonlyMap<number, Time
   if (!call) return { text: "Call older than 13 months", audio: null, label: "", noun: "voicemail" };
   const seconds = call.voicemail_seconds ?? 0;
   const label = `Voicemail, ${clock(seconds)}`;
+  // Task R4b-1: a call out by ring-my-phone is never a missed call
+  if (call.direction === "out") {
+    if (call.status === "demo") return { text: "Demo call: not called", audio: null, label, noun: "voicemail" };
+    if (call.status === "not_connected") return { text: "Outgoing call, not connected", audio: null, label, noun: "voicemail" };
+    if (call.answered === null) return { text: "Outgoing call in progress", audio: null, label, noun: "voicemail" };
+    if (!call.answered) return { text: "Outgoing call, no answer", audio: null, label, noun: "voicemail" };
+  }
   if (call.answered === null) return { text: "Call in progress", audio: null, label, noun: "voicemail" };
   if (!call.answered) return { text: call.voicemail ? `Missed call, voicemail ${clock(seconds)}` : "Missed call", audio: call.voicemail, label, noun: "voicemail" };
   const d = call.duration_seconds;
-  const text = d === null ? "Call, answered" : `Call, ${d < 60 ? `${d} sec` : `${Math.ceil(d / 60)} min`}, answered`;
+  const text = `${call.direction === "out" ? "Outgoing call" : "Call"}${d === null ? "" : `, ${d < 60 ? `${d} sec` : `${Math.ceil(d / 60)} min`}`}, answered`;
   if (!call.recording) return { text, audio: null, label, noun: "voicemail" };
   return { text: `${text}, recorded`, audio: call.recording, label: `Call recording, ${clock(call.recording_seconds ?? 0)}`, noun: "recording" };
 }

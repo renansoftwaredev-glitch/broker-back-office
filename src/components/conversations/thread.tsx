@@ -2,12 +2,15 @@ import { CalendarClock, Mail, MessageSquare, NotebookPen, Phone, PhoneIncoming, 
 import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
+import { CallButton, CallOutcome } from "@/components/calls";
 import { Composer, type ComposerProps } from "@/components/conversations/composer";
 import { DeletedNote, NoteActions } from "@/components/conversations/note";
 import { ScheduledActions } from "@/components/conversations/scheduled";
 import { ThreadActions } from "@/components/conversations/thread-actions";
 import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
 import { type TeamOption } from "@/components/owner-form";
+import type { CallReady } from "@/lib/calls/ready";
+import { callStateWords, outcomeLocked, outcomeOffered, placedWords } from "@/lib/calls/words";
 import { Chip } from "@/components/ui/chip";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
@@ -24,6 +27,8 @@ import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/wo
 // Task R4a-2: a scheduled message sits at its time (the newest end, while it is still to go), with Edit and Cancel; one that did not go says why
 // Task R4a-3: an internal note sits in time order too, marked "Internal note" with its author, so it is never taken for a message; its author
 // may edit or delete it for 15 minutes; a deleted one says "Note deleted"
+// Task R4b-1: the header's Call rings the person's cell, then the contact (ring-my-phone); each call says who made it, where it stands, its
+// outcome buttons (a call made or answered; changeable for 15 minutes) and Call back
 type Entry = { at: string } & (
   | { kind: "message"; m: Thread["messages"][number] }
   | { kind: "call"; c: Thread["calls"][number] }
@@ -31,7 +36,7 @@ type Entry = { at: string } & (
   | { kind: "note"; n: Thread["notes"][number] }
 );
 
-export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer }: {
+export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer, calling }: {
   clientId: number;
   userId: string;
   timeZone: string;
@@ -40,6 +45,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
   team: TeamOption[];
   listHref: string;
   composer: ComposerProps;
+  calling: { ready: CallReady; admin: boolean };
 }) {
   const { conversation, contact } = thread;
   const name = contactName(contact);
@@ -68,6 +74,11 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
           <p className="meta">
             {[formatPhone(contact.phone) || "No phone", owner ? `Owner: ${owner}` : "No owner", conversation.archived_at ? "Archived" : null].filter(Boolean).join(" · ")}
           </p>
+          {contact.phone && (
+            <div className="mt-1.5">
+              <CallButton clientId={clientId} contactId={contact.id} phone={formatPhone(contact.phone)} ready={calling.ready} admin={calling.admin} />
+            </div>
+          )}
         </div>
         <ThreadActions
           id={conversation.id}
@@ -103,7 +114,17 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
                   {entry.kind === "message" ? (
                     <MessageEntry m={entry.m} first={first} timeZone={timeZone} day={dayWords(entry.at, now, timeZone)} sender={entry.m.sent_by ? (emails.get(entry.m.sent_by) ?? "someone no longer on this client") : null} />
                   ) : entry.kind === "call" ? (
-                    <CallEntry c={entry.c} clientId={clientId} timeZone={timeZone} day={dayWords(entry.at, now, timeZone)} />
+                    <CallEntry
+                      c={entry.c}
+                      clientId={clientId}
+                      contactId={contact.id}
+                      phone={contact.phone ? formatPhone(contact.phone) : null}
+                      timeZone={timeZone}
+                      now={now}
+                      day={dayWords(entry.at, now, timeZone)}
+                      placed={placedWords({ direction: entry.c.direction, placedBy: entry.c.placed_by }, userId, emails)}
+                      calling={calling}
+                    />
                   ) : entry.kind === "note" ? (
                     <NoteEntry
                       n={entry.n}
@@ -163,12 +184,29 @@ function MessageEntry({ m, first, timeZone, day, sender }: { m: Thread["messages
   );
 }
 
-function CallEntry({ c, clientId, timeZone, day }: { c: Thread["calls"][number]; clientId: number; timeZone: string; day: string }) {
-  const facts = { direction: c.direction === "out" ? ("out" as const) : ("in" as const), answered: c.answered, duration_seconds: c.duration_seconds, voicemail_seconds: c.voicemail_seconds, voicemail: c.voicemail_ref !== null };
+function CallEntry({ c, clientId, contactId, phone, timeZone, now, day, placed, calling }: {
+  c: Thread["calls"][number];
+  clientId: number;
+  contactId: number;
+  phone: string | null;
+  timeZone: string;
+  now: Date;
+  day: string;
+  placed: string;
+  calling: { ready: CallReady; admin: boolean };
+}) {
+  const facts = {
+    direction: c.direction === "out" ? ("out" as const) : ("in" as const),
+    answered: c.answered,
+    duration_seconds: c.duration_seconds,
+    voicemail_seconds: c.voicemail_seconds,
+    voicemail: c.voicemail_ref !== null,
+    status: c.status,
+  };
   const words = callPreview(facts);
-  const missed = c.answered === false;
-  const Icon = facts.voicemail && c.answered !== true ? Voicemail : missed ? PhoneMissed : c.answered === null ? Phone : c.direction === "out" ? PhoneOutgoing : PhoneIncoming;
-  const answered = c.answered === true ? "answered" : c.answered === false ? "not answered" : "in progress";
+  // a call in nobody answered is missed; a call out is never "missed" (Task R4b-1)
+  const missed = c.answered === false && c.direction === "in";
+  const Icon = facts.voicemail && c.answered !== true ? Voicemail : missed ? PhoneMissed : c.direction === "out" ? PhoneOutgoing : c.answered === null ? Phone : PhoneIncoming;
   const play = `/clients/${clientId}/calls/${c.id}/voicemail`;
   const players = [
     ...(c.recording_ref ? [{ src: `${play}?part=recording`, label: `Call recording, ${clock(c.recording_seconds ?? 0)}`, noun: "recording" }] : []),
@@ -181,7 +219,7 @@ function CallEntry({ c, clientId, timeZone, day }: { c: Thread["calls"][number];
         {words}
       </p>
       <p className="text-xs text-muted-foreground">
-        {c.direction === "out" ? "Outgoing" : "Incoming"} call, {answered} · <time dateTime={c.created_at} title={day}>{timeWords(c.created_at, timeZone)}</time>
+        {placed}, {callStateWords(c)} · <time dateTime={c.created_at} title={day}>{timeWords(c.created_at, timeZone)}</time>
         <span className="sr-only">, {day}</span>
       </p>
       {players.map((p) => (
@@ -193,6 +231,8 @@ function CallEntry({ c, clientId, timeZone, day }: { c: Thread["calls"][number];
           </a>
         </div>
       ))}
+      {outcomeOffered(c) && <CallOutcome callId={c.id} outcome={c.outcome} locked={outcomeLocked(c.outcome_at, now)} />}
+      {phone && !calling.ready.missing && <CallButton clientId={clientId} contactId={contactId} phone={phone} ready={calling.ready} admin={calling.admin} label="Call back" />}
     </li>
   );
 }

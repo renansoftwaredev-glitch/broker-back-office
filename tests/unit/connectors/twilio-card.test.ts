@@ -120,14 +120,19 @@ describe("calls", () => {
     const at = "2026-10-13T15:00:00Z";
     const html = renderToStaticMarkup(
       Timeline({
-        activities: [1, 2, 3, 4, 5, 6].map((n) => ({ id: n, type: "call", body: { call_id: n }, created_at: at })),
+        activities: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ id: n, type: "call", body: { call_id: n }, created_at: at })),
         timeZone: "America/Chicago",
         calls: new Map([
-          [1, { answered: true, duration_seconds: 170, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
-          [2, { answered: false, duration_seconds: 61, voicemail_seconds: 42, voicemail: "/clients/7/calls/2/voicemail", recording_seconds: null, recording: null }],
-          [3, { answered: false, duration_seconds: 4, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
-          [4, { answered: true, duration_seconds: 45, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
-          [6, { answered: true, duration_seconds: 190, voicemail_seconds: null, voicemail: null, recording_seconds: 185, recording: "/clients/7/calls/6/voicemail?part=recording" }],
+          [1, { direction: "in", status: null, answered: true, duration_seconds: 170, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
+          [2, { direction: "in", status: null, answered: false, duration_seconds: 61, voicemail_seconds: 42, voicemail: "/clients/7/calls/2/voicemail", recording_seconds: null, recording: null }],
+          [3, { direction: "in", status: null, answered: false, duration_seconds: 4, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
+          [4, { direction: "in", status: null, answered: true, duration_seconds: 45, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
+          [6, { direction: "in", status: null, answered: true, duration_seconds: 190, voicemail_seconds: null, voicemail: null, recording_seconds: 185, recording: "/clients/7/calls/6/voicemail?part=recording" }],
+          // Task R4b-1: calls out (ring-my-phone) are never missed calls
+          [7, { direction: "out", status: "ended", answered: true, duration_seconds: 185, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
+          [8, { direction: "out", status: "not_connected", answered: false, duration_seconds: 0, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
+          [9, { direction: "out", status: "ended", answered: false, duration_seconds: 30, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
+          [10, { direction: "out", status: "demo", answered: null, duration_seconds: null, voicemail_seconds: null, voicemail: null, recording_seconds: null, recording: null }],
         ]),
       }),
     );
@@ -147,5 +152,10 @@ describe("calls", () => {
     expect(html).toContain(">Open the voicemail</a>");
     expect(html).toContain("A new voicemail can take a minute to be ready.");
     expect(html.match(/Open the voicemail/g)).toHaveLength(1);
+    expect(html).toContain("Outgoing call, 4 min, answered");
+    expect(html).toContain("Outgoing call, not connected");
+    expect(html).toContain("Outgoing call, no answer");
+    expect(html).toContain("Demo call: not called");
+    expect(html.match(/>Missed call/g)).toHaveLength(2); // the two calls in only
   });
 });

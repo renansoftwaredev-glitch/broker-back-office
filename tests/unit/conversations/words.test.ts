@@ -19,6 +19,12 @@ describe("callPreview (the same words as private.call_preview in the conversatio
     [{ answered: true, duration_seconds: 60, direction: "out" as const }, "Call, 1 min"],
     [{ answered: true, duration_seconds: 61 }, "Call, 2 min"],
     [{ answered: true, duration_seconds: 260 }, "Call, 5 min"],
+    // Task R4b-1: calls out by ring-my-phone (calls_outbound.sql's call_preview)
+    [{ direction: "out" as const, status: "demo" }, "Demo call"],
+    [{ direction: "out" as const, status: "ringing_agent" }, "Call in progress"],
+    [{ direction: "out" as const, status: "not_connected", answered: false }, "Call, not connected"],
+    [{ direction: "out" as const, status: "ended", answered: false }, "Call, no answer"],
+    [{ direction: "out" as const, status: "ended", answered: true, duration_seconds: 185 }, "Call, 4 min"],
   ])("%j reads %s", (c, words) => expect(call(c)).toBe(words));
 });
 

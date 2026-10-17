@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { callRefusal, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords } from "@/lib/calls/words";
+import { callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords } from "@/lib/calls/words";
 import { maskPhone } from "@/lib/contacts/phone";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -54,6 +54,20 @@ test("who made a call, in words", () => {
   expect(placedWords({ direction: "out", placedBy: "u3" }, "u1", new Map())).toBe("Outgoing call by someone no longer on this client");
   expect(placedWords({ direction: "out", placedBy: null }, "u1", new Map())).toBe("Outgoing call");
   expect(placedWords({ direction: "in", placedBy: null }, "u1", new Map())).toBe("Incoming call");
+});
+
+test("where a call stands, in words", () => {
+  const out = (status: string, answered: boolean | null = null) => callStateWords({ direction: "out", status, answered });
+  expect([out("demo"), out("ringing_agent"), out("connecting"), out("connecting", true), out("ended", true), out("ended", false), out("not_connected", false)]).toEqual([
+    "Demo: not called",
+    "starting",
+    "connecting",
+    "answered",
+    "answered",
+    "not answered",
+    "not connected",
+  ]);
+  expect([true, false, null].map((answered) => callStateWords({ direction: "in", status: null, answered }))).toEqual(["answered", "not answered", "in progress"]);
 });
 
 test("a call the voice gate does not let go says why, in words", () => {

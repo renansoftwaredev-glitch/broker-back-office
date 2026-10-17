@@ -35,6 +35,18 @@ export function placedWords(call: { direction: string; placedBy: string | null }
   return `Outgoing call by ${call.placedBy === userId ? "you" : (emails.get(call.placedBy) ?? "someone no longer on this client")}`;
 }
 
+/** Where a call stands, after who made it: "answered", "not answered", "in progress"; a call out also "starting" (ringing the cell of the
+ *  person who made it), "connecting", "not connected" (that cell never answered, or the provider refused it) and "Demo: not called". */
+export function callStateWords(call: { direction: string; answered: boolean | null; status: string | null }): string {
+  if (call.direction === "out") {
+    if (call.status === "demo") return "Demo: not called";
+    if (call.status === "not_connected") return "not connected";
+    if (call.status === "ringing_agent") return "starting";
+    if (call.status === "connecting" && call.answered !== true) return "connecting";
+  }
+  return call.answered === true ? "answered" : call.answered === false ? "not answered" : "in progress";
+}
+
 /** Settings > My calls, and what the Call button says when something is missing (Ruling EN309: My phone only, until the browser works). */
 export const MY_CALLS_WORDS = {
   intro: "How you take calls. These settings are yours: they apply on every client you work on.",

@@ -1,6 +1,7 @@
 import { Mail, Phone } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CallButton } from "@/components/calls";
 import { ContactHeader } from "@/components/contact-header";
 import { Chip } from "@/components/ui/chip";
 import { ContactAppointments } from "@/components/contact-appointments";
@@ -27,6 +28,7 @@ import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
+import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
 import { getClient, getClientPowers, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
@@ -77,6 +79,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   // saved contracts (the vault power, then the files) take longer than the first round and must not hold it up. Who may countersign
   // (Task 85a), own the contact or take a task (Task 86); the contracts the send form offers.
   const teamRead = getClientTeam(clientId);
+  const callRead = callReadiness(supabase, clientId); // the Call button (Task R4b-1)
+  callRead.catch(() => {}); // awaited below; a contact that is not found returns first
   const contractsRead = Promise.all([getClientPowers(clientId), getUserId()]).then(([p, user]) => signingContracts(supabase, clientId, p.vault, user));
   for (const read of [teamRead, contractsRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
@@ -127,7 +131,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
@@ -135,6 +139,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     withPlanRows(supabase, invoiceList),
     teamRead,
     contractsRead,
+    callRead,
   ]);
   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
   const dndTeam = new Map(signTeam.map((m) => [m.userId, m.email]));
@@ -202,6 +207,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 <span className="sr-only">Phone: </span>
                 {formatPhone(contact.phone) || "No phone"}
               </span>
+              {contact.phone && <CallButton clientId={clientId} contactId={contactId} phone={formatPhone(contact.phone)} ready={callReady} admin={clientPowers.admin} />}
               <span className="inline-flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
                 <Mail aria-hidden="true" className="size-3.5 shrink-0" />
                 <span className="sr-only">Email: </span>

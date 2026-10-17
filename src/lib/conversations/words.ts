@@ -75,11 +75,14 @@ export const isFiltered = (f: InboxFilters) => f.unread || f.starred || f.awaiti
 
 // ---- calls
 
-export type CallFacts = { direction: "in" | "out"; answered: boolean | null; duration_seconds: number | null; voicemail_seconds: number | null; voicemail: boolean };
+// status: a call out's (Task R4b-1: demo, ringing_agent, connecting, ended, not_connected); none for a call in
+export type CallFacts = { direction: "in" | "out"; answered: boolean | null; duration_seconds: number | null; voicemail_seconds: number | null; voicemail: boolean; status?: string | null };
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 /** A call in words, as the list's preview and the thread say it. private.call_preview (the conversations migration) says the same. */
 export function callPreview(call: CallFacts): string {
+  if (call.status === "demo") return "Demo call";
+  if (call.status === "not_connected") return "Call, not connected";
   if (call.answered !== true && call.voicemail) return `Voicemail, ${clock(call.voicemail_seconds ?? 0)}`;
   if (call.answered === null) return "Call in progress";
   if (!call.answered) return call.direction === "in" ? "Missed call" : "Call, no answer";

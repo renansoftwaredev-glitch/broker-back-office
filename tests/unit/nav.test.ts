@@ -115,9 +115,9 @@ describe("settings", () => {
   });
   it("leaves out owner-and-admin pages for staff, and other packs' pages", () => {
     const staff = settingsFor({ admin: false, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(staff).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "ghl", "sync"]);
+    expect(staff).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "my-calls", "ghl", "sync"]);
     const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(admin).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    expect(admin).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"]);
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(funding).toEqual(expect.arrayContaining(["registrations", "fees", "authorizations", "vault-log"]));
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("fees");
