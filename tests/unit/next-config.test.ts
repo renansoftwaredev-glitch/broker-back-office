@@ -66,14 +66,27 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/ and /c/ routes send the privacy an
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token
 });
 
-test("next dev allows eval for React's dev tools, and fetches may go to Supabase's own address", async () => {
+test("next dev allows eval for React's dev tools, and fetches may go to Supabase's own address and its Realtime socket", async () => {
   vi.resetModules();
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:56321/");
   try {
     const { default: config } = await import("../../next.config"); // evaluated again after resetModules
     const [app] = await config.headers!();
-    expect(app!.headers[0]).toEqual({ key: "Content-Security-Policy", value: policy("'none'", true, " http://127.0.0.1:56321") });
+    // Task R4a-3: the inbox's live updates open a socket to Supabase Realtime (ws: beside http:, wss: beside https:)
+    expect(app!.headers[0]).toEqual({ key: "Content-Security-Policy", value: policy("'none'", true, " http://127.0.0.1:56321 ws://127.0.0.1:56321") });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("a hosted Supabase gets its secure Realtime socket", async () => {
+  vi.resetModules();
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://abc.supabase.co");
+  try {
+    const { default: config } = await import("../../next.config");
+    const [app] = await config.headers!();
+    expect(app!.headers[0]!.value).toContain("connect-src 'self' https://abc.supabase.co wss://abc.supabase.co;");
   } finally {
     vi.unstubAllEnvs();
   }

@@ -6,7 +6,9 @@ import type { NextConfig } from "next";
 // tools); a production build never.
 // ponytail: 'unsafe-inline' scripts, because Next writes inline scripts and a nonce would make every page dynamic (and the proxy skips the
 // link pages); it still refuses scripts from any other site and eval. Move to a nonce from the proxy when every page renders per request.
-const supabase = URL.canParse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "") ? ` ${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin}` : "";
+// Task R4a-3: the inbox's live updates open a socket to Supabase Realtime, which http(s): does not cover, so its ws(s): origin too.
+const origin = URL.canParse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "") ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin : null;
+const supabase = origin ? ` ${origin} ${origin.replace(/^http/, "ws")}` : "";
 const policy = (ancestors: "'none'" | "'self'", objects = "'none'") =>
   [
     "default-src 'self'",
