@@ -1,4 +1,4 @@
-// "Send text" through the client's own GoHighLevel account (engine Task 70; task-70-verify.md, EN131-EN135). The token is the core GHL
+// "Send a text" through the client's own GoHighLevel account (engine Task 70; task-70-verify.md, EN131-EN135). The token is the core GHL
 // connection's own, read from Vault through ghl_token_read for this call only, never copied, logged or put into an error. Before each
 // send the GHL contact is read: GoHighLevel's do-not-disturb (the whole contact, or texts active or permanent) turns on the contact's
 // texts switch as GoHighLevel's and fails the step GHL_DND, without recording an opt-out (EN133: GHL also sets it after carrier delivery

@@ -790,7 +790,7 @@ export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];
 // never in the page (Task 15).
 // `hiddenForPacks`: the packs whose clients never see the card (Task 26's interface; Twilio for funding and credit repair, whose texts go
 // through GoHighLevel only, gate 2a); `afterDisconnect`: the sentence shown after "Disconnect" (EN28 16), and a card with one has the
-// button. Twilio and GoHighLevel texting, Resend email and Stripe (Task 26) are cards, not step connectors: "Send text" and "Send email" are core steps whose
+// button. Twilio and GoHighLevel texting, Resend email and Stripe (Task 26) are cards, not step connectors: "Send a text" and "Send an email" are core steps whose
 // sender the sending settings name (Tasks 27, 70 and 58).
 export type ConnectorCard = {
   key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio" | "ghl" | "resend" | "stripe" | "authorize_net" | "calendly";

@@ -88,7 +88,7 @@ export const SCOPE_FAILURES: Readonly<Record<string, string>> = {
   GBP_HTTP_401: GOOGLE_SCOPES.gbp,
 };
 
-// Google's own steps (Task 31 adds the Business Profile's). Gmail sends through the core "Send email" step; the appointment triggers are core
+// Google's own steps (Task 31 adds the Business Profile's). Gmail sends through the core "Send an email" step; the appointment triggers are core
 // (an appointment booked by hand starts them too).
 export const googleActions: ActionSpec[] = [
   // Task 22: the run's appointment into the client's Google Calendar, its contact as the guest with no invite email (EN106). At most once:

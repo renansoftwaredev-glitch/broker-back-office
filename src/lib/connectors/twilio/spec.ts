@@ -1,6 +1,6 @@
 // The Twilio connector (engine Task 27): each client connects its own upgraded Twilio account (FR66, EN28) with its Account SID and Auth
 // Token, and pays Twilio directly; Trifecta holds no parent account and meters nothing. No server imports: the Connections card reads this
-// file. "Send text" is the core step (catalog.ts send_sms); this connector is its sender for clients whose sending settings name Twilio.
+// file. "Send a text" is the core step (catalog.ts send_sms); this connector is its sender for clients whose sending settings name Twilio.
 import type { ConnectorCard } from "@/lib/automation/catalog";
 
 // Twilio's own shapes (task-27-verify.md rows 15-16): an Account SID is AC and 32 hex characters, an Auth Token 32 hex characters.

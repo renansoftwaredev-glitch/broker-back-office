@@ -309,7 +309,7 @@ export type BuilderOptions = {
   // the client's other workflows not in the trash (Task 76): "Add to another workflow" can choose one that is on with a "Started from a
   // contact" trigger (`manual`, from its live version), "Remove from a workflow" any of them
   workflows: { id: number; key: string | null; name: string; enabled: boolean; manual: boolean }[];
-  // the client's signing templates not archived (Task 85b): "Send a document for signature" chooses one
+  // the client's signing templates not archived (Task 85b): "Send a document to sign" chooses one
   templates: { id: number; name: string }[];
 };
 
@@ -456,7 +456,7 @@ export function parseRunFilters(query: Record<string, string | string[] | undefi
   };
 }
 
-// A step by its place and words, from the definition the run is on: "Step 2: Send email «Thanks for your request»".
+// A step by its place and words, from the definition the run is on: "Step 2: Send an email «Thanks for your request»".
 function stepNames(def: WorkflowDefinition | null) {
   const list = def ? walkNodes(def).map(({ node }) => node) : [];
   const find = (id: string) => list.findIndex((node) => node.id === id);

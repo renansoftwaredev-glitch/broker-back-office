@@ -278,7 +278,7 @@ const gbpReply: Executor = async (ctx, node, _key, step) => {
   return { status: "done", providerRef: review.review_ref };
 };
 
-// ---------------------------------------------------------------- "Send a document for signature" (Task 85b)
+// ---------------------------------------------------------------- "Send a document to sign" (Task 85b)
 
 type SigningSend = { template_id: number; expires_in_days: number; remind_every_days: number };
 const DAY_MS = 86_400_000;

@@ -11,7 +11,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export const metadata = { title: "Templates" };
 
 // The client's signing templates (engine Task 85b): a saved document with who signs it and the fields each fills. Owners and admins make,
-// change and archive them; anyone on the client sends one from a contact or a deal, or a workflow does ("Send a document for signature").
+// change and archive them; anyone on the client sends one from a contact or a deal, or a workflow does ("Send a document to sign").
 // Row-level security limits the list to clients the member reaches.
 export default async function TemplatesPage({ params }: PageProps<"/clients/[clientId]/documents/templates">) {
   const clientId = parseId((await params).clientId);

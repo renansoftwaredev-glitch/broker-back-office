@@ -1,4 +1,4 @@
-// "Send text" through the client's own Twilio account (engine Task 27), and a text's delivery as Twilio reports it. A text goes through
+// "Send a text" through the client's own Twilio account (engine Task 27), and a text's delivery as Twilio reports it. A text goes through
 // the client's Messaging Service with a status address that carries our message id only (EF14). At most once: Twilio's Messages create
 // takes no idempotency key (task-27-verify.md row 45), so a lost answer stays unknown and is never sent again (step.ts).
 import "server-only";
