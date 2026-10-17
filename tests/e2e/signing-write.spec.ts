@@ -85,6 +85,23 @@ test.describe.serial("write your own document", () => {
     await page.getByRole("button", { name: "Insert a value" }).click();
     await page.getByRole("group", { name: "Insert a value" }).getByRole("button", { name: "First name" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Inserted Contact first name." })).toBeAttached();
+    // Task 92-11 (C75): a chip copied gives its label only, never its hidden words; the caret goes back after it
+    const copied = await page.evaluate(() => {
+      const chip = document.querySelector<HTMLElement>("[data-merge='contact.first_name']")!;
+      const selection = document.getSelection()!;
+      const range = document.createRange();
+      range.selectNode(chip);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const data = new DataTransfer();
+      chip.parentElement!.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+      range.setStartAfter(chip);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return data.getData("text/plain");
+    });
+    expect(copied).toBe("Contact first name");
     await page.keyboard.type(". ");
     await page.keyboard.press("Control+b");
     await page.keyboard.type("Payment is due on signing.");
@@ -120,6 +137,9 @@ test.describe.serial("write your own document", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Insert a value" })).toBeFocused();
     await expect(page.getByRole("group", { name: "Insert a value" })).toHaveCount(0);
+    // Task 92-11 (C74): and the toolbar's one tab stop moved there with it (Bold had it from the arrow key)
+    await expect(page.getByRole("button", { name: "Insert a value" })).toHaveAttribute("tabindex", "0");
+    await expect(page.getByRole("toolbar", { name: "Writing tools" }).locator('[data-tool][tabindex="0"]')).toHaveCount(1);
     // the tabs move with the arrow keys
     await page.getByRole("tab", { name: "Write" }).focus();
     await page.keyboard.press("ArrowRight");
@@ -170,7 +190,8 @@ test.describe.serial("write your own document", () => {
     const text = page.getByRole("textbox", { name: "Document text, part 1" });
     await text.click();
     await page.keyboard.type("Two pages of careful terms for Łódź.");
-    await expect(page.getByText("These characters cannot be printed in the PDF and will show as ?: Ł ź. Use other letters or symbols.")).toBeVisible();
+    // Task 92-11 (C75): the note is a polite live region
+    await expect(page.getByRole("status").filter({ hasText: "These characters cannot be printed in the PDF and will show as ?: Ł ź. Use other letters or symbols." })).toBeVisible();
     await page.getByLabel("Upload a PDF or photos").check();
     await expect(text).toBeHidden();
     await expect(page.getByLabel("Or photos or scans of the pages")).toBeVisible();

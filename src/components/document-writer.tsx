@@ -56,6 +56,10 @@ const LOGO_EDGE: [number, number] = [1200, 400];
 const CONTROL = /[\p{Cc}]/gu;
 const isKey = (key: string | undefined): key is PrefillKey => !!key && (PREFILL_KEYS as readonly string[]).includes(key);
 
+// a chip's words for screen readers only; never copied (copyWords) and never stored (readLines takes data-merge before any text)
+const HIDDEN = " (filled in from the record)";
+const HIDDEN_COPIED = /\s?\(filled in from the record\)/g; // as a selection gives it: the browser may drop the space before it
+
 function chip(key: PrefillKey): HTMLElement {
   const span = document.createElement("span");
   span.contentEditable = "false";
@@ -63,7 +67,7 @@ function chip(key: PrefillKey): HTMLElement {
   span.className = CHIP;
   span.textContent = PLACEHOLDERS[key]?.label ?? key;
   // read aloud as a value (fix round 1, Minor 3); readLines takes data-merge before any text, so this never reaches the document
-  span.append(Object.assign(document.createElement("span"), { className: "sr-only", textContent: " (filled in from the record)" }));
+  span.append(Object.assign(document.createElement("span"), { className: "sr-only", textContent: HIDDEN }));
   return span;
 }
 
@@ -226,6 +230,20 @@ async function logoPng(file: File): Promise<{ png: string } | { error: string }>
   }
 }
 
+// Task 92-11 (C75): what is copied or cut leaves out a chip's hidden words, so a chip copied and pasted back gives its label only (the paste
+// takes plain text); the HTML copy keeps the formatting for other programs.
+function copyWords(event: ClipboardEvent<HTMLDivElement>) {
+  const selection = document.getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+  const html = document.createElement("div");
+  html.append(selection.getRangeAt(0).cloneContents());
+  html.querySelectorAll("[data-merge] .sr-only").forEach((hidden) => hidden.remove());
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", selection.toString().replace(HIDDEN_COPIED, ""));
+  event.clipboardData.setData("text/html", html.innerHTML);
+  if (event.type === "cut") document.execCommand("delete");
+}
+
 // One section of text: drawn from its blocks once, when it mounts; from then on the browser edits it and React never touches its children.
 function Section({
   id,
@@ -264,6 +282,8 @@ function Section({
       aria-label={label}
       onFocus={onFocus}
       onPaste={onPaste}
+      onCopy={copyWords}
+      onCut={copyWords}
       onInput={onInput}
       onDrop={(event) => event.preventDefault()}
       className="min-h-8 outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring/60 [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-2xl [&_h3]:leading-8 [&_h3]:font-bold [&_h4]:mt-3 [&_h4]:mb-1.5 [&_h4]:text-lg [&_h4]:font-bold [&_li]:mb-1 [&_ol]:mb-3 [&_ol]:ml-6 [&_ol]:list-decimal [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:ml-6 [&_ul]:list-disc"
@@ -402,7 +422,12 @@ export function DocumentWriter({
   function closeMenu() {
     const opener = menu;
     setMenu(null);
-    if (opener) requestAnimationFrame(() => document.getElementById(`${menuId}-${opener}-button`)?.focus());
+    // Task 92-11 (C74): the toolbar's one tab stop moves to the button that opened the panel, with the focus
+    if (opener)
+      requestAnimationFrame(() => {
+        const button = document.getElementById(`${menuId}-${opener}-button`);
+        if (button) rove(button);
+      });
   }
 
   // Minor 1: the characters the PDF cannot print, from every section's text, as it is typed
@@ -533,8 +558,12 @@ export function DocumentWriter({
     if (at < 0) return;
     event.preventDefault();
     const to = event.key === "Home" ? 0 : event.key === "End" ? controls.length - 1 : (at + (event.key === "ArrowRight" ? 1 : -1) + controls.length) % controls.length;
-    controls.forEach((c, i) => c.setAttribute("tabindex", i === to ? "0" : "-1"));
-    controls[to]!.focus();
+    rove(controls[to]!);
+  }
+  // the toolbar keeps one tab stop: `to` takes it, and the focus
+  function rove(to: HTMLElement) {
+    toolbar.current?.querySelectorAll<HTMLElement>("[data-tool]").forEach((c) => c.setAttribute("tabindex", c === to ? "0" : "-1"));
+    to.focus();
   }
   const tool = (first = false) => ({ "data-tool": true, tabIndex: first ? 0 : -1, onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() });
 
@@ -592,11 +621,10 @@ export function DocumentWriter({
       <p role="status" aria-live="polite" className="sr-only">
         {announce}
       </p>
-      {odd.length > 0 && (
-        <p className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning">
-          {`These characters cannot be printed in the PDF and will show as ?: ${odd.slice(0, 12).join(" ")}${odd.length > 12 ? " …" : ""}. Use other letters or symbols.`}
-        </p>
-      )}
+      {/* Task 92-11 (C75): always there, so a screen reader hears the note when it appears or changes (hidden while empty) */}
+      <p role="status" aria-live="polite" className={odd.length > 0 ? "rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning" : "sr-only"}>
+        {odd.length > 0 ? `These characters cannot be printed in the PDF and will show as ?: ${odd.slice(0, 12).join(" ")}${odd.length > 12 ? " …" : ""}. Use other letters or symbols.` : ""}
+      </p>
 
       <div id="writer-panel-write" role="tabpanel" aria-labelledby="writer-tab-write" hidden={tab !== "write"} className="flex min-w-0 flex-col gap-3">
         <p className="text-sm text-muted-foreground">
