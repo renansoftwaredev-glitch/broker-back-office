@@ -13,6 +13,9 @@ const ALLOWED = [
   "src/lib/data/team.ts",
   "src/lib/vault/server.ts", // ruling 54 allows src/lib/vault/**; only this file of it needs the service role
   "src/app/(public)/d/**",
+  // Task 92-11 (C72, C115): the daily vault run (api/vault/dispose, src/lib/vault/dispose.ts removeListed) also removes the files the database
+  // listed for removal: vault_removals_due is its one other unscoped listing (paths no vault document has); each client's paths are
+  // checked against it, removed through Storage, then dropped through scopedDb (vault_removals_done)
   "src/app/api/vault/**",
   // ruling 53 (engine plan Task 10): the engine route and its kick, webhooks in, OAuth callbacks, the public unsubscribe and review
   // links. The action files ruling 53 names (connections.ts, payments.ts, reviews.ts) are added by the task that first imports the

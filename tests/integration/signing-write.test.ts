@@ -5,7 +5,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -28,6 +28,7 @@ import { previewWrittenDocument, saveSigningTemplate, sendFromTemplate } from "@
 import { signingContracts } from "@/lib/data/load";
 import { readSealed } from "@/lib/signing/store";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { removeListed } from "@/lib/vault/dispose";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
@@ -245,4 +246,37 @@ test("with 60 contracts whose newest 50 are written versions, the 10 uploads und
   } finally {
     ok(await admin.from("vault_documents").delete().in("id", made).select("id"), "remove the 60 contracts");
   }
+});
+
+// Task 92-11 (C72): the nightly sweep (signing-written-sweep, then the daily vault run's removal) takes a superseded written version no
+// request uses out of the vault and Storage; the template's current file and a version a request was sent with stay, and still open
+test("the nightly sweep removes a superseded written version no request uses, and keeps the current one and one a request was sent with", async () => {
+  const exists = async (path: string) => (await admin.storage.from("vault").exists(path)).data === true;
+  const file = async (id: number) => (await admin.from("vault_documents").select("status, storage_path").eq("id", id).maybeSingle()).data;
+  session.client = owner.client;
+  const saved = await saveSigningTemplate({ ...base, name: "Swept", content: content("First.") });
+  if (!saved.ok) throw new Error(saved.error);
+  const id = saved.data.template_id;
+  const v1 = (await template(id)).document_id;
+  session.client = staff.client;
+  const sent = await sendFromTemplate({ client_id: clientId, template_id: id, contact_id: contactId, opportunity_id: null });
+  if (!sent.ok) throw new Error(sent.error);
+  session.client = owner.client;
+  expect((await saveSigningTemplate({ ...base, name: "Swept", template_id: id, content: content("Second.") })).ok).toBe(true);
+  const v2 = (await template(id)).document_id;
+  const v2Path = (await file(v2))!.storage_path;
+  expect((await saveSigningTemplate({ ...base, name: "Swept", template_id: id, content: content("Third.") })).ok).toBe(true);
+  const v3 = (await template(id)).document_id;
+
+  superuserExec("select private.signing_written_sweep()");
+  expect(await file(v2)).toBeNull(); // the row, and its key with it
+  await removeListed(admin);
+  expect(await exists(v2Path)).toBe(false);
+  for (const kept of [v1, v3]) {
+    const row = await file(kept);
+    expect(row?.status, String(kept)).toBe("stored");
+    expect(await exists(row!.storage_path), String(kept)).toBe(true);
+    expect((await readSealed(scopedDb(admin, clientId), admin, kept, owner.id)).length).toBeGreaterThan(0);
+  }
+  expect((await sign(tokenFor("robin.w@example.com"), "Robin Writer")).status).toBe(200); // the request sent with version 1 still signs
 });

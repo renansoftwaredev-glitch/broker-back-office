@@ -17,7 +17,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 
 import { GET as disposeGet, POST as disposePost } from "@/app/api/vault/dispose/route";
 import { beginVaultUpload, finishVaultUpload, openVaultItem, saveVaultValue } from "@/lib/actions/vault";
-import { disposeDue } from "@/lib/vault/dispose";
+import { disposeDue, removeListed } from "@/lib/vault/dispose";
 import { objectExists, signedDownload, signedUpload } from "@/lib/vault/server";
 
 type Member = { id: string; client: SupabaseClient<Database> };
@@ -235,11 +235,49 @@ test("the dispose route answers 401 to a wrong bearer and 405 to GET", async () 
     }
     const response = await call(`Bearer ${secret}`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ disposed: 0 });
+    expect(await response.json()).toEqual({ disposed: 0, removed: expect.any(Number) }); // Task 92-11: and the files listed for removal
   } finally {
     vi.unstubAllEnvs();
   }
   const get = disposeGet();
   expect(get.status).toBe(405);
   expect(get.headers.get("Allow")).toBe("POST");
+});
+
+// Task 92-11 (C115): a purged client's vault files leave Storage through the Storage API, from the daily run; another client's stay. The
+// client row is deleted as the purge deletes it (one delete; the purge itself is pgTAP's vault_removals.test.sql). Counts only in the audit.
+test("a deleted client's vault files are removed by the daily run, a run that stopped part way is finished, and no other client's file is touched", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const gone = (await fx.client("Purged", { connect: false })).id;
+  const put = async (client: number) => {
+    const path = `${client}/${randomUUID()}`;
+    const { error } = await admin.storage.from("vault").upload(path, new Uint8Array([1, 2, 3]), { contentType: "application/octet-stream" });
+    if (error) throw new Error(`could not upload: ${error.message}`);
+    return path;
+  };
+  const files = [await put(gone), await put(gone), await put(gone)];
+  const kept = await put(otherClientId);
+  paths.push(kept, ...files);
+  ok(await admin.from("clients").delete().eq("id", gone).select("id"), "delete the client, as the purge does");
+  const audits = async () =>
+    ok(await admin.from("audit_log").select("actor_user_id, before, after").match({ client_id: gone, action: "client.files_removed" }), "read the audit");
+
+  // a run whose Storage calls fail removes nothing and drops nothing
+  const flaky = {
+    rpc: admin.rpc.bind(admin),
+    storage: { from: () => ({ remove: async () => ({ data: null, error: { message: "Storage is down", status: 503 } }) }) },
+  } as unknown as SupabaseClient<Database>;
+  await removeListed(flaky);
+  for (const path of files) expect(await stored(path)).toBe(true);
+  // a run stopped after Storage removed one file and before the database heard of it; the next run finishes the client
+  expect((await admin.storage.from("vault").remove([files[0]!])).error).toBeNull();
+  expect(await audits()).toEqual([]);
+  expect(await removeListed(admin, 2)).toBeGreaterThanOrEqual(3);
+  for (const path of files) expect(await stored(path)).toBe(false);
+  expect(await stored(kept)).toBe(true);
+  expect(await audits()).toEqual([{ actor_user_id: null, before: null, after: { files: 3 } }]); // by the system, the count only
+  await removeListed(admin);
+  expect(await audits()).toHaveLength(1); // running again changes nothing
+  expect(JSON.stringify(log.mock.calls)).not.toContain("Storage is down");
+  log.mockRestore();
 });

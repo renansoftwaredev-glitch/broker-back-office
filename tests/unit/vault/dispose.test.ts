@@ -5,7 +5,7 @@ import type { Database } from "@/lib/database.types";
 // disposeDue against a fake service-role client: the order of the steps per item, and what a refusal or a failure stops. The database
 // side is vault_dispose.test.sql; the real Storage is tests/integration/vault.test.ts.
 
-import { disposeDue } from "@/lib/vault/dispose";
+import { disposeDue, removeListed } from "@/lib/vault/dispose";
 
 const PATH = "7/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f80";
 type Item = { client_id: number; kind: string; id: number; storage_path: string | null };
@@ -106,4 +106,81 @@ test("items that always fail do not block the queue: 201 of them come first, and
   expect(marked).toHaveLength(202); // each item once: the run walks the due set once
   expect(marked.at(-1)).toEqual({ p_kind: "value", p_id: 999, p_client_id: 7 });
   log.mockRestore();
+});
+
+// ---------------------------------------------------------------- Task 92-11: the files the database listed for removal (C72, C115)
+
+const P7 = ["7/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f81", "7/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f82"];
+const P8 = "8/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f83";
+type Listed = { client_id: number; storage_path: string };
+
+// vault_removals_due returns the first p_limit listed paths; vault_removals_done drops the given paths of that client (as the SQL does once
+// Storage removed them) and returns how many, unless `keep` (Storage still has them)
+function fakeRemovals({ listed, removeFails = [], keep = false }: { listed: Listed[]; removeFails?: string[]; keep?: boolean }) {
+  const calls: unknown[][] = [];
+  let queue = [...listed];
+  const admin = {
+    rpc: async (name: string, args: Record<string, unknown> = {}) => {
+      calls.push([name, args]);
+      if (name === "vault_removals_due") return { data: queue.slice(0, args.p_limit as number), error: null };
+      if (name === "vault_removals_done") {
+        if (keep) return { data: 0, error: null };
+        const gone = queue.filter((l) => l.client_id === args.p_client_id && (args.p_paths as string[]).includes(l.storage_path));
+        queue = queue.filter((l) => !gone.includes(l));
+        return { data: gone.length, error: null };
+      }
+      return { data: null, error: null };
+    },
+    storage: {
+      from: (bucket: string) => ({
+        remove: async (paths: string[]) => {
+          calls.push(["remove", bucket, paths]);
+          return paths.some((p) => removeFails.includes(p)) ? { data: null, error: { message: "Storage text", status: 503 } } : { data: [], error: null };
+        },
+      }),
+    },
+  };
+  return { admin: admin as unknown as SupabaseClient<Database>, calls };
+}
+
+test("listed files: each client's paths are removed through Storage, then dropped for that client only", async () => {
+  const { admin, calls } = fakeRemovals({ listed: [...P7.map((p) => ({ client_id: 7, storage_path: p })), { client_id: 8, storage_path: P8 }] });
+  expect(await removeListed(admin, 200)).toBe(3);
+  expect(calls).toEqual([
+    ["vault_removals_due", { p_limit: 200 }],
+    ["remove", "vault", P7],
+    ["vault_removals_done", { p_paths: P7, p_client_id: 7 }],
+    ["remove", "vault", [P8]],
+    ["vault_removals_done", { p_paths: [P8], p_client_id: 8 }],
+  ]);
+});
+
+test("a listed path outside its client never reaches Storage, and is logged without the path", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { admin, calls } = fakeRemovals({ listed: [{ client_id: 8, storage_path: P7[0]! }, { client_id: 8, storage_path: "8/../7/x" }] });
+  expect(await removeListed(admin, 200)).toBe(0);
+  expect(calls.map((c) => c[0])).toEqual(["vault_removals_due"]);
+  expect(log).toHaveBeenCalledWith("vault removals skipped a file", { clientId: 8, code: "PATH" });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("0b6f7c1e");
+  log.mockRestore();
+});
+
+test("when Storage fails for one client nothing of it is dropped, Storage's words stay out of the log, and the next client goes on", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { admin, calls } = fakeRemovals({ listed: [{ client_id: 7, storage_path: P7[0]! }, { client_id: 8, storage_path: P8 }], removeFails: [P7[0]!] });
+  expect(await removeListed(admin, 200)).toBe(1);
+  expect(calls.filter((c) => c[0] === "vault_removals_done")).toEqual([["vault_removals_done", { p_paths: [P8], p_client_id: 8 }]]);
+  expect(log).toHaveBeenCalledWith("vault removals could not remove files", { clientId: 7, status: 503 });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("Storage text");
+  log.mockRestore();
+});
+
+test("full batches are followed by the next one; a batch that drops nothing ends the run", async () => {
+  const listed = Array.from({ length: 3 }, (_, i) => ({ client_id: 7, storage_path: `7/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f9${i}` }));
+  const run = fakeRemovals({ listed });
+  expect(await removeListed(run.admin, 2)).toBe(3);
+  expect(run.calls.filter((c) => c[0] === "vault_removals_due")).toHaveLength(2);
+  const stuck = fakeRemovals({ listed, keep: true }); // Storage says removed, but the objects are still there: never a loop
+  expect(await removeListed(stuck.admin, 2)).toBe(0);
+  expect(stuck.calls.filter((c) => c[0] === "vault_removals_due")).toHaveLength(1);
 });

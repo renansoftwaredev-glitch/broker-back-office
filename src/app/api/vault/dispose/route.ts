@@ -1,10 +1,11 @@
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { bearerMatches, failureCode } from "@/lib/sync/worker";
-import { disposeDue } from "@/lib/vault/dispose";
+import { disposeDue, removeListed } from "@/lib/vault/dispose";
 
 // The daily vault disposal's endpoint (Funding Task 9). pg_cron calls it at 04:23 UTC (migration vault_dispose) with
 // `Authorization: Bearer <WORKER_SECRET>`, the sync worker's secret. It is outside the proxy's session check (src/proxy.ts), so the secret
-// is the only thing that guards it. A run stops starting work after DISPOSE_BUDGET_MS (40 s).
+// is the only thing that guards it. A run stops starting work after DISPOSE_BUDGET_MS (40 s), then removes the files the database listed
+// for removal (Task 92-11: a purged client's, superseded written versions) for up to REMOVE_BUDGET_MS (10 s).
 export const maxDuration = 60;
 
 const reply = (error: string, status: number) => Response.json({ error }, { status });
@@ -16,7 +17,9 @@ export async function POST(request: Request) {
   if (!bearerMatches(request.headers.get("authorization"), secret)) return reply("Unauthorized", 401);
 
   try {
-    return Response.json(await disposeDue(createAdminSupabase()));
+    const admin = createAdminSupabase();
+    const { disposed } = await disposeDue(admin);
+    return Response.json({ disposed, removed: await removeListed(admin) });
   } catch (error) {
     console.error("vault disposal failed", { code: failureCode(error) });
     return reply("Disposal failed", 500);

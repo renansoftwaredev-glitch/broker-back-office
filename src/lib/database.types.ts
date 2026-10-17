@@ -4228,6 +4228,14 @@ isOneToOne: false
               "hour": string,"opens": number,"user_id": string
             }[]
                            },
+"vault_removals_done":
+{ Args: { "p_client_id": number,"p_paths": (string)[] }; Returns: number
+                           },
+"vault_removals_due":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"storage_path": string
+            }[]
+                           },
 "vault_value_set":
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
                            },
