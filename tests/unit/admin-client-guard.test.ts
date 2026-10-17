@@ -93,7 +93,7 @@ test("only the ruling 54 files reach the service-role client", () => {
     .map((f) => f.replaceAll("\\", "/"))
     .filter((f) => f !== ADMIN_MODULE && SERVICE_ROLE.test(readFileSync(f, "utf8")));
   expect(files.filter((f) => !ALLOWED.some((g) => matchesGlob(f, g)))).toEqual([]);
-});
+}, 30_000); // reads every src file: under 1 s alone, past Vitest's 5 s default at ~100% CPU in a full run (Merge 92-12 gate)
 
 test("the engine's service-role files are on the allow-list", () =>
   expect(ALLOWED).toEqual(expect.arrayContaining(["src/app/api/engine/route.ts", "src/lib/automation/kick.ts"])));
