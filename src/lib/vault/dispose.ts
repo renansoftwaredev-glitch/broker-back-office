@@ -22,8 +22,10 @@ import { checkPath } from "./server";
 export const DISPOSE_BATCH = 200;
 /** No batch or item is started after this long: inside the route's 60 s and the lease's 180 s. */
 export const DISPOSE_BUDGET_MS = 40_000;
-/** The removal of listed files (removeListed) starts no batch after this long: it runs after the disposal, inside the route's 60 s. */
+/** removeListed's own budget when it is given no deadline. */
 export const REMOVE_BUDGET_MS = 10_000;
+/** The daily run's whole budget from its start (fix round 1, M-2): the disposal, then the removal of listed files with whatever is left. */
+export const RUN_BUDGET_MS = 50_000;
 
 type Admin = SupabaseClient<Database>;
 type DueItem = Database["public"]["Functions"]["vault_dispose_due"]["Returns"][number];
@@ -79,28 +81,41 @@ async function disposeOne(admin: Admin, { client_id, kind, id, storage_path }: D
 
 /**
  * Removes the vault objects the database listed for removal (Task 92-11): a deleted client's folder (C115, listed when the purge deletes
- * the client) and the superseded written-template files the nightly sweep deleted (C72). Per batch of vault_removals_due (every client's,
- * never a path a vault document still has), per client: each path is checked against its client, the Storage API removes them (a file
- * that is not there counts as removed), then vault_removals_done drops, for that client only, each path whose object is gone (and audits a
- * deleted client's count once its last file is gone). A failure leaves the paths listed for the next run. It runs after disposeDue, outside
- * its lease: running twice at once removes nothing twice and counts nothing twice. Logs carry the client id and a code, never a path.
+ * the client), objects whose client folder has no client row (fix round 1, EN307: the nightly orphan pass) and the superseded
+ * written-template files the nightly sweep deleted (C72). Per batch of vault_removals_due (every client's, never a path a vault document
+ * still has): each path is checked against its own client, one Storage API call removes the batch (a file that is not there counts as
+ * removed), then vault_removals_done drops, for each client only, its paths whose object is gone (and audits a deleted client's count once
+ * its last file is gone). A failure leaves the paths listed for the next run. No batch starts after `deadline` (the route passes its start
+ * plus RUN_BUDGET_MS, so the removal gets whatever the disposal left). It runs outside the disposal's lease: running twice at once removes
+ * nothing twice and counts nothing twice. Logs carry a client id, a status or a code, never a path.
  */
-export async function removeListed(admin: Admin, limit = DISPOSE_BATCH): Promise<number> {
-  const deadline = Date.now() + REMOVE_BUDGET_MS;
+export async function removeListed(admin: Admin, limit = DISPOSE_BATCH, deadline = Date.now() + REMOVE_BUDGET_MS): Promise<number> {
   let removed = 0;
-  for (;;) {
+  while (Date.now() <= deadline) {
     const { data: due, error } = await admin.rpc("vault_removals_due", { p_limit: limit });
     if (error) throw new Error(`vault removals: could not list the files (database error ${error.code})`);
-    const byClient = Map.groupBy(due, (d) => d.client_id);
-    let dropped = 0;
-    for (const [clientId, listed] of byClient) {
-      if (Date.now() > deadline) break;
-      const paths = listed.map((d) => d.storage_path).filter((path) => inClient(clientId, path));
-      if (paths.length > 0) dropped += await removeFiles(admin, clientId, paths);
+    const byClient = new Map<number, string[]>();
+    for (const { client_id, storage_path } of due) {
+      if (!inClient(client_id, storage_path)) continue;
+      const own = byClient.get(client_id);
+      if (own) own.push(storage_path);
+      else byClient.set(client_id, [storage_path]);
     }
+    if (byClient.size === 0) break;
+    const { error: removeError } = await admin.storage.from("vault").remove([...byClient.values()].flat());
+    if (removeError) {
+      console.error("vault removals could not remove files", { status: "status" in removeError ? removeError.status : undefined });
+      break;
+    }
+    let dropped = 0;
+    // ponytail: one vault_removals_done call per client of a batch (about 100 ms hosted), after one Storage call a batch: the 10 to 50 s the
+    // run leaves clears some hundreds of clients a night (a sweep or a purge lists about one client per file). If more clients than that are
+    // listed a day, the list grows (safely, it is idempotent): then give the removal its own cron call, or make done take every client of a
+    // batch in one call (cross-client, pinned like vault_removals_due).
+    for (const [clientId, paths] of byClient) dropped += await dropRemoved(admin, clientId, paths);
     removed += dropped;
-    // ponytail: a batch that drops nothing (Storage down, or objects it keeps) ends the run, so it never loops; the next run tries again
-    if (due.length < limit || dropped === 0 || Date.now() > deadline) break;
+    // a batch that drops nothing (objects Storage keeps) ends the run, so it never loops; the next run tries again
+    if (due.length < limit || dropped === 0) break;
   }
   return removed;
 }
@@ -115,12 +130,7 @@ function inClient(clientId: number, path: string): boolean {
   }
 }
 
-async function removeFiles(admin: Admin, clientId: number, paths: string[]): Promise<number> {
-  const { error: removeError } = await admin.storage.from("vault").remove(paths);
-  if (removeError) {
-    console.error("vault removals could not remove files", { clientId, status: "status" in removeError ? removeError.status : undefined });
-    return 0;
-  }
+async function dropRemoved(admin: Admin, clientId: number, paths: string[]): Promise<number> {
   const { data, error } = await scopedDb(admin, clientId).rpc("vault_removals_done", { p_paths: paths });
   if (error) {
     console.error("vault removals could not drop removed files", { clientId, code: error.code });

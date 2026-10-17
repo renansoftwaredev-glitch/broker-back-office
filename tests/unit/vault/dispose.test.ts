@@ -143,14 +143,13 @@ function fakeRemovals({ listed, removeFails = [], keep = false }: { listed: List
   return { admin: admin as unknown as SupabaseClient<Database>, calls };
 }
 
-test("listed files: each client's paths are removed through Storage, then dropped for that client only", async () => {
+test("listed files: one Storage call for the batch's checked paths, then each client's paths are dropped for that client only", async () => {
   const { admin, calls } = fakeRemovals({ listed: [...P7.map((p) => ({ client_id: 7, storage_path: p })), { client_id: 8, storage_path: P8 }] });
   expect(await removeListed(admin, 200)).toBe(3);
   expect(calls).toEqual([
     ["vault_removals_due", { p_limit: 200 }],
-    ["remove", "vault", P7],
+    ["remove", "vault", [...P7, P8]],
     ["vault_removals_done", { p_paths: P7, p_client_id: 7 }],
-    ["remove", "vault", [P8]],
     ["vault_removals_done", { p_paths: [P8], p_client_id: 8 }],
   ]);
 });
@@ -165,14 +164,25 @@ test("a listed path outside its client never reaches Storage, and is logged with
   log.mockRestore();
 });
 
-test("when Storage fails for one client nothing of it is dropped, Storage's words stay out of the log, and the next client goes on", async () => {
+test("when Storage fails nothing is dropped, the run stops for the next one, and Storage's words stay out of the log", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const { admin, calls } = fakeRemovals({ listed: [{ client_id: 7, storage_path: P7[0]! }, { client_id: 8, storage_path: P8 }], removeFails: [P7[0]!] });
-  expect(await removeListed(admin, 200)).toBe(1);
-  expect(calls.filter((c) => c[0] === "vault_removals_done")).toEqual([["vault_removals_done", { p_paths: [P8], p_client_id: 8 }]]);
-  expect(log).toHaveBeenCalledWith("vault removals could not remove files", { clientId: 7, status: 503 });
+  expect(await removeListed(admin, 1)).toBe(0);
+  expect(calls.map((c) => c[0])).toEqual(["vault_removals_due", "remove"]);
+  expect(log).toHaveBeenCalledWith("vault removals could not remove files", { status: 503 });
   expect(JSON.stringify(log.mock.calls)).not.toContain("Storage text");
   log.mockRestore();
+});
+
+test("fix round 1 (M-2): as many clients as fit in the run's time: one Storage call a batch, and nothing started after the deadline", async () => {
+  const listed = Array.from({ length: 50 }, (_, i) => ({ client_id: i + 1, storage_path: `${i + 1}/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f80` }));
+  const run = fakeRemovals({ listed });
+  expect(await removeListed(run.admin, 200)).toBe(50);
+  expect(run.calls.filter((c) => c[0] === "remove")).toHaveLength(1);
+  expect(run.calls.filter((c) => c[0] === "vault_removals_done")).toHaveLength(50);
+  const late = fakeRemovals({ listed });
+  expect(await removeListed(late.admin, 200, Date.now() - 1)).toBe(0); // the route's deadline already passed: nothing is listed or touched
+  expect(late.calls).toEqual([]);
 });
 
 test("full batches are followed by the next one; a batch that drops nothing ends the run", async () => {

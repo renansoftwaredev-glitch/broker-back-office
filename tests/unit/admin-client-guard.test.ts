@@ -304,6 +304,24 @@ test("ruling 53: the engine's files call the service-role client directly only f
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(ENGINE_DIRECT_CALLS);
 });
 
+// Task 92-11 fix round 1 (N-6): the daily vault run's service-role uses, pinned as ENGINE_DIRECT_CALLS pins the engine's. Its cross-client
+// calls are the lease and the two listings (vault_dispose_due, vault_removals_due); each item's or client's write goes through scopedDb.
+const VAULT_RUN_DIRECT_CALLS = [
+  "src/lib/vault/dispose.ts: handed to disposeOne", // one due item, written through scopedDb for its client (vault_mark_disposed)
+  "src/lib/vault/dispose.ts: handed to dropRemoved", // one client's removed paths, dropped through scopedDb (vault_removals_done)
+  "src/lib/vault/dispose.ts: rpc vault_dispose_claim",
+  "src/lib/vault/dispose.ts: rpc vault_dispose_due",
+  "src/lib/vault/dispose.ts: rpc vault_dispose_release",
+  "src/lib/vault/dispose.ts: rpc vault_removals_due",
+  "src/lib/vault/dispose.ts: storage (not a literal name)", // the vault bucket's remove, after checkPath (disposeOne)
+  "src/lib/vault/dispose.ts: storage (not a literal name)", // the same, for a batch of listed paths each checked against its client (removeListed)
+];
+
+test("the daily vault run calls the service-role client directly only for the lease, the two listings and Storage", () => {
+  const file = "src/lib/vault/dispose.ts";
+  expect(serviceRoleUses(file, readFileSync(file, "utf8")).sort()).toEqual(VAULT_RUN_DIRECT_CALLS);
+});
+
 test("the ruling 53 scan catches what it must", () => {
   const uses = (code: string) => serviceRoleUses("x.ts", code);
   // allowed: declarations, a property of something else, words in a string, scopedDb and the client row's read, the client made as `admin`
