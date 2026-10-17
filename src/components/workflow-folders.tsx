@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronRight, EllipsisVertical, Folder, FolderInput, FolderOpen, FolderPlus, Inbox, Layers } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type DragEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
+import { type ChangeEvent, type DragEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -177,12 +177,13 @@ export function FolderTreeNav({
           onKeyDown={(event) => onKeyDown(event, item, index)}
           data-drop={over === item.key ? "" : undefined}
           className="folder-item"
-          style={{ paddingLeft: `${0.25 + (item.level - 1) * 1}rem` }}
+          style={{ paddingLeft: `${item.level - 1}rem` }}
           {...dropProps(item)}
         >
+          {/* a 24 px target (C62, WCAG 2.5.8); the row's padding gave way, so the chevron sits where it did */}
           <span
             aria-hidden="true"
-            className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+            className="flex size-6 shrink-0 items-center justify-center text-muted-foreground"
             onClick={(event) => {
               if (!hasKids) return;
               event.preventDefault(); // the chevron opens and closes; the name opens the folder
@@ -235,21 +236,62 @@ export function FolderTreeNav({
   );
 }
 
+// ---------------------------------------------------------------- a select that goes somewhere
+
+// C66: on Windows Chrome an arrow key on a closed select sends a change at once, so a select that loads a page on change loaded one on every
+// press. A pick with the pointer (or a phone's own picker) goes at once; a change made by a key waits for Enter or for focus to leave.
+const CHOOSING_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+export function useSelectCommit(commit: (select: HTMLSelectElement) => void) {
+  const keyed = useRef(false); // the last change came from a key
+  const waiting = useRef(false); // a change by key not yet gone to
+  const go = (select: HTMLSelectElement) => {
+    keyed.current = false;
+    waiting.current = false;
+    commit(select);
+  };
+  return {
+    onPointerDown: () => {
+      keyed.current = false;
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLSelectElement>) => {
+      if (event.key === "Enter" && waiting.current) {
+        event.preventDefault();
+        go(event.currentTarget);
+      } else if (!event.altKey && (CHOOSING_KEYS.has(event.key) || (event.key.length === 1 && event.key !== " "))) keyed.current = true; // arrows, type-ahead
+    },
+    onChange: (event: ChangeEvent<HTMLSelectElement>) => {
+      if (keyed.current) waiting.current = true;
+      else go(event.currentTarget);
+    },
+    onBlur: (event: { currentTarget: HTMLSelectElement }) => {
+      if (waiting.current) go(event.currentTarget);
+    },
+  };
+}
+
 // ---------------------------------------------------------------- the phone's "Folder" select
 
-/** Under 1280 px: one select of every place, by path, with counts. It opens the place it names. */
+/** Under 1280 px: one select of every place, by path, with counts. It opens the place it names (C66: a key's choice on Enter or on leaving). */
 export function FolderSelect({ tree, place, all, none, hrefOf }: { tree: FolderTree; place: FolderPlace; all: number; none: number; hrefOf: (place: FolderPlace) => string }) {
   const router = useRouter();
   const value = place.kind === "folder" ? String(place.id) : place.kind;
+  // what it shows: the place, or a choice made by key that has not been gone to yet (a new place shows itself)
+  const [shown, setShown] = useState({ place: value, choice: value });
+  if (shown.place !== value) setShown({ place: value, choice: value });
+  const commit = useSelectCommit((select) => {
+    const next = select.value;
+    if (next !== value) router.push(hrefOf(next === "all" || next === "none" ? { kind: next } : { kind: "folder", id: Number(next) }));
+  });
   return (
     <div className="min-w-0 flex-1">
       <SelectField
         id="folder-place"
         label="Folder"
-        value={value}
+        value={shown.choice}
+        {...commit}
         onChange={(event) => {
-          const next = event.target.value;
-          router.push(hrefOf(next === "all" || next === "none" ? { kind: next } : { kind: "folder", id: Number(next) }));
+          setShown({ place: value, choice: event.target.value });
+          commit.onChange(event);
         }}
       >
         <option value="all">All workflows ({formatCount(all)})</option>

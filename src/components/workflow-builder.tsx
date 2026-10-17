@@ -821,7 +821,8 @@ function BuilderHeader({
               <Switch
                 name={title}
                 on={on}
-                busy={busy || draft}
+                busy={busy}
+                locked={draft}
                 describedBy={draft ? `${ids}-why` : undefined}
                 onClick={() => {
                   if (on) return void turn(false);

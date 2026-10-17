@@ -4,7 +4,7 @@ import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   addContact, countBulkAdds, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedAppointments, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
-  seedReplyWait, seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact, workflowIdByKey,
+  seedReplyWait, seedSplitLines, seedStepResults, seedWorkflowFolder, seedWorkflowRuns, tagContact, workflowIdByKey,
 } from "./users";
 
 // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -139,6 +139,14 @@ test.describe.serial("workflows", () => {
       await expect(page.getByRole("link", { name: /^All/ })).toHaveCount(0);
       await expect(page.getByText("Recover a client's failed payment")).toHaveCount(0);
       await expect(page.getByRole("main").getByRole("link", { name: "New workflow" })).toHaveAttribute("href", `/clients/${bareId}/workflows/new`);
+      // C70: with a folder but still no workflow, the list and its folders show, and every place says there is nothing yet (never "Every
+      // workflow is in a folder.")
+      const leads = await seedWorkflowFolder(bareId, "Leads");
+      for (const place of ["", "?folder=none", `?folder=${leads}`]) {
+        await open(page, `/clients/${bareId}/workflows${place}`);
+        await expect(page.getByText("Nothing runs on its own yet. Pick what should.")).toBeVisible();
+        await expect(page.getByText(/^Every workflow is in a folder\.$|^Nothing in Leads yet\.$/)).toHaveCount(0);
+      }
     } finally {
       await deleteClientsNamed(bare);
     }
@@ -1438,6 +1446,18 @@ test.describe.serial("workflows", () => {
     await expect(workflowNames(page)).toHaveText(["Review ask"]);
     await find.getByLabel("Search workflows").fill("");
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows$`));
+    // C66: the trigger select applies a pick at once, but an arrow key only chooses (Windows Chrome sends a change on each press); Enter
+    // applies it, so it still works without a mouse
+    const trigger = find.getByLabel("Trigger");
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(trigger).not.toHaveValue("");
+    await page.waitForTimeout(600); // what an applied change would take to show in the address
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows$`));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?trigger=[a-z_.]+$`));
+    await trigger.selectOption("");
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows$`));
 
     // the Off view: the address holds the filters and nothing else, and a bookmark of it is a saved view
     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^Off \d+$/ }).click();
@@ -1546,7 +1566,7 @@ test.describe.serial("workflows", () => {
     await page.keyboard.press("Tab");
     await expect(move.getByRole("button", { name: "Move here" })).toBeFocused();
     await page.keyboard.press("Enter");
-    await said(page, "Moved Review ask to Leads › Facebook.");
+    await said(page, "Moved “Review ask” to Leads › Facebook.");
     await expect(move).toBeHidden();
     const reviewRow = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Review ask/ }) });
     await expect(reviewRow.getByRole("rowheader")).toContainText("In Facebook");
@@ -1573,7 +1593,7 @@ test.describe.serial("workflows", () => {
     // a drag onto the tree: a mouse shortcut for Move to…
     const speed = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
     await speed.dragTo(treeItem(page, "Leads"));
-    await said(page, "Moved Speed to lead to Leads.");
+    await said(page, "Moved “Speed to lead” to Leads.");
     await expect(treeItem(page, "Leads")).toHaveAccessibleName(/^Leads ?4 workflows$/);
 
     // inside Leads: its own workflow and its subfolders' (each saying where it is); without subfolders, its own only
@@ -1607,6 +1627,16 @@ test.describe.serial("workflows", () => {
     await expect(treeItem(page, "All workflows")).toBeFocused();
     await page.keyboard.press("End");
     await expect(treeItem(page, "Website form")).toBeFocused();
+    // C62: the chevron that opens and closes a folder is a 24 px target (WCAG 2.5.8); pressing it closes the folder and stays here
+    const chevron = treeItem(page, "Leads").locator("span").first();
+    const box = await chevron.boundingBox();
+    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(24);
+    const here = page.url();
+    await chevron.click();
+    await expect(treeItem(page, "Leads")).toHaveAttribute("aria-expanded", "false");
+    await expect(page).toHaveURL(here);
+    await chevron.click();
+    await expect(treeItem(page, "Facebook")).toBeVisible();
     await axe(page);
   });
 
@@ -1628,7 +1658,7 @@ test.describe.serial("workflows", () => {
       "No workflow is deleted.",
     ]);
     await question.getByRole("button", { name: "Move them up and delete the folder" }).click();
-    await said(page, "Deleted the folder Leads. Its workflows and subfolders moved up to the top.");
+    await said(page, "Deleted the folder Leads. Its 1 workflow went to Not in a folder. Facebook and Website form moved to the top of the folder list."); // C69
     await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();
     await expect(treeItem(page, "Leads")).toHaveCount(0);
     await expect(treeItem(page, "Facebook")).toHaveAttribute("aria-level", "1");
@@ -1659,6 +1689,19 @@ test.describe.serial("workflows", () => {
     await select.selectOption({ label: "Facebook (1)" });
     await expect(page.getByRole("heading", { name: "Facebook", level: 2 })).toBeVisible();
     await expect(workflowNames(page)).toHaveText(["Review ask"]);
+    // C66: an arrow key only chooses (Windows Chrome sends a change on each press, which loaded a folder and added a history entry each
+    // time); Enter goes there, once
+    const facebookUrl = page.url();
+    await select.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(select.locator("option:checked")).toHaveText("Website form (3)");
+    await page.waitForTimeout(600); // what a navigation would take to show in the address
+    await expect(page).toHaveURL(facebookUrl);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Website form", level: 2 })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Facebook", level: 2 })).toBeVisible();
+    await expect(select.locator("option:checked")).toHaveText("Facebook (1)");
     await expect(page.getByRole("button", { name: "Folder actions for Facebook" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
@@ -1678,7 +1721,7 @@ test.describe.serial("workflows", () => {
     await expect(move.getByRole("button", { name: "New folder here" })).toHaveCount(0);
     await move.getByRole("radio", { name: "Not in a folder" }).check();
     await move.getByRole("button", { name: "Move here" }).click();
-    await said(page, "Took Review ask out of its folder.");
+    await said(page, "Took “Review ask” out of its folder.");
     await expect(page.getByText("Nothing in Facebook yet.", { exact: true })).toBeVisible();
   });
 
@@ -1699,6 +1742,14 @@ test.describe.serial("workflows", () => {
     await expect(menu).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Actions for Review ask" })).toBeFocused();
 
+    // C104: a switch off that does not get through says so, and focus stays on the switch
+    const reviewSwitch = page.getByRole("switch", { name: "Review ask is on" });
+    await page.route("**/*", offline);
+    await reviewSwitch.click();
+    await expect(page.getByText(`“Review ask” is still on: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+    await expect(reviewSwitch).toBeFocused();
+    await page.unroute("**/*", offline);
+
     // a delete that does not get through is said in words, and focus is back on the row's menu button (carry 12)
     const actions = page.getByRole("button", { name: "Actions for Old promo" });
     const dialog = page.getByRole("dialog", { name: "Delete Old promo?" });
@@ -1707,7 +1758,7 @@ test.describe.serial("workflows", () => {
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await expect(dialog).toContainText("You can restore it for 90 days. 2 contacts still in it will be removed.");
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(page.getByText(`Old promo was not deleted: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`“Old promo” was not deleted: ${UNREACHABLE}`, { exact: true })).toBeVisible();
     await expect(dialog).toBeHidden();
     await expect(actions).toBeFocused();
     await page.unroute("**/*", offline);
@@ -1716,7 +1767,7 @@ test.describe.serial("workflows", () => {
     await actions.click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(page.getByText("Deleted Old promo. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
+    await expect(page.getByText("Deleted “Old promo”. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
     await expect(workflowNames(page).filter({ hasText: "Old promo" })).toHaveCount(0);
 
     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^Deleted/ }).click();
@@ -1728,11 +1779,11 @@ test.describe.serial("workflows", () => {
     const restore = row.getByRole("button", { name: "Restore Old promo" });
     await page.route("**/*", offline);
     await restore.click();
-    await expect(page.getByText(`Old promo was not restored: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`“Old promo” was not restored: ${UNREACHABLE}`, { exact: true })).toBeVisible();
     await expect(restore).toBeFocused();
     await page.unroute("**/*", offline);
     await restore.click(); // one click
-    await expect(page.getByText("Restored Old promo. It is off.", { exact: true })).toBeFocused();
+    await expect(page.getByText("Restored “Old promo”. It is off.", { exact: true })).toBeFocused();
     await expect(row).toHaveCount(0);
 
     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ }).click();
@@ -1906,7 +1957,7 @@ test.describe.serial("workflows", () => {
     await page.getByRole("button", { name: "Actions for Speed to lead" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("dialog", { name: "Delete Speed to lead?" }).getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(page.getByText("Deleted Speed to lead. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
+    await expect(page.getByText("Deleted “Speed to lead”. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
 
     await startPage(page, galleryId);
     const speed = goalCard(page, SPEED);

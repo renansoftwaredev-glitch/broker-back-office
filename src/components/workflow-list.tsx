@@ -14,12 +14,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
-  FolderMenu, FolderNameDialog, type FolderPlace, FolderSelect, FolderTreeNav, MoveDialog, placeWords, type Target, unreachable, WORKFLOWS_DRAG,
+  FolderMenu, FolderNameDialog, type FolderPlace, FolderSelect, FolderTreeNav, MoveDialog, placeWords, type Target, unreachable, useSelectCommit,
+  WORKFLOWS_DRAG,
 } from "@/components/workflow-folders";
 import { TriggerIcon } from "@/components/workflow-icons";
 import { deleteFolder, deleteWorkflow, duplicateWorkflow, moveFolder, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
 import {
-  buildFolderTree, canAddFolder, canMoveFolder, type FolderRecord, type FolderTree, deleteWords, folderPath, folderSummary,
+  buildFolderTree, canAddFolder, canMoveFolder, type FolderRecord, type FolderTree, deletedWords, deleteWords, folderPath, folderSummary,
 } from "@/lib/automation/folders";
 import { type ListParams, listHref } from "@/lib/automation/list-filter";
 import type { WorkflowRow } from "@/lib/automation/load";
@@ -77,6 +78,8 @@ const runsHref = (clientId: number, id: number, status?: string) => `/clients/${
 
 // `focus`: the row that was acted on is gone or has moved, so focus goes to the sentence (fix round 1, M2: never lost to the page)
 type Say = (text: string, error?: boolean, focus?: boolean) => void;
+// a workflow's name inside a sentence, so the sentence still reads when the name is words too ("Moved “Speed to lead” to Leads.", C63)
+const quoted = (name: string) => `“${name}”`;
 
 // `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
 // `problems`: every reason Agency HQ's "Workflow failing" counts for this client, each with where to act (EN61; problemLines).
@@ -156,7 +159,7 @@ export function WorkflowList({
     setBusy(false);
     if (!result.ok) return result.error;
     const one = ids.length === 1 ? nameOf(ids[0]!) : undefined;
-    const what = one ?? `${formatCount(result.data.count)} ${result.data.count === 1 ? "workflow" : "workflows"}`;
+    const what = one === undefined ? `${formatCount(result.data.count)} ${result.data.count === 1 ? "workflow" : "workflows"}` : quoted(one);
     const to = where(target);
     const left = ids.length - result.data.count;
     done?.();
@@ -217,7 +220,8 @@ export function WorkflowList({
         <DeletedTable rows={rows} canManage={canManage} say={say} />
       ) : total === 0 && empty ? (
         empty
-      ) : total === 0 && place.kind === "all" ? (
+      ) : total === 0 ? (
+        // no workflow at all, wherever the list is (C70: never "Every workflow is in a folder." then)
         <EmptyState icon={Workflow} title="Nothing runs on its own yet. Pick what should.">
           Start from a ready-made workflow, or build your own from what starts it. Press New workflow.
         </EmptyState>
@@ -413,13 +417,7 @@ export function WorkflowList({
                 if (!result.ok) return setDeleteError(result.error);
                 finish(deleteDialog);
                 const up: FolderPlace = node.parent_id === null ? { kind: "all" } : { kind: "folder", id: node.parent_id };
-                say(
-                  node.total > 0 || node.children.length > 0
-                    ? `Deleted the folder ${node.name}. Its workflows and subfolders moved up to ${node.parent_id === null ? "the top" : where(node.parent_id)}.`
-                    : `Deleted the folder ${node.name}.`,
-                  false,
-                  true,
-                );
+                say(deletedWords(tree, node), false, true); // what it held and where that went (C69)
                 router.push(hrefOf(up));
               }}
             >
@@ -469,6 +467,7 @@ export function ListFilters({
     }, wait);
   };
   const select = "h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-sm md:flex-none";
+  const triggerCommit = useSelectCommit(() => apply(0)); // C66: a key's choice applies on Enter or on leaving
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
@@ -519,7 +518,7 @@ export function ListFilters({
             />
           </div>
           <label htmlFor="trigger" className="sr-only">Trigger</label>
-          <select id="trigger" name="trigger" defaultValue={filters.trigger ?? ""} onChange={() => apply(0)} className={select}>
+          <select id="trigger" name="trigger" defaultValue={filters.trigger ?? ""} {...triggerCommit} className={select}>
             <option value="">Any trigger</option>
             {triggers.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
           </select>
@@ -686,7 +685,7 @@ function WorkflowTable({
     setBusy(false);
     if (!result.ok) {
       if (enabled) setError(result.error);
-      else say(`${row.name} is still on: ${result.error}`);
+      else say(`${quoted(row.name)} is still on: ${result.error}`);
       return false;
     }
     setSwitched((current) => ({ ...current, [row.id]: enabled }));
@@ -700,7 +699,7 @@ function WorkflowTable({
     const result = await duplicateWorkflow({ id: row.id }).catch(unreachable);
     if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}`); // leaving: the table stays busy
     setBusy(false);
-    say(`${row.name} was not copied: ${result.error}`);
+    say(`${quoted(row.name)} was not copied: ${result.error}`);
     focusMenu(row);
   }
 
@@ -711,10 +710,10 @@ function WorkflowTable({
     setBusy(false);
     if (!result.ok) {
       deleteDialog.current?.close(); // focus goes back to the row's menu button (afterDialog)
-      return say(`${row.name} was not deleted: ${result.error}`);
+      return say(`${quoted(row.name)} was not deleted: ${result.error}`);
     }
     closeSettled(deleteDialog);
-    say(`Deleted ${row.name}. You can restore it from Deleted for 90 days.`, false, true);
+    say(`Deleted ${quoted(row.name)}. You can restore it from Deleted for 90 days.`, false, true);
     router.refresh();
   }
 
@@ -782,7 +781,8 @@ function WorkflowTable({
             <Switch
               name={row.name}
               on={isOn(row)}
-              busy={busy || row.version === null}
+              busy={busy}
+              locked={row.version === null}
               word={false}
               describedBy={row.version === null ? draftNoteId : undefined}
               onClick={() => {
@@ -948,8 +948,8 @@ function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage
     say("");
     const result = await restoreWorkflow({ id: row.id }).catch(unreachable);
     setBusy(false);
-    if (!result.ok) return say(`${row.name} was not restored: ${result.error}`);
-    say(`Restored ${row.name}. It is off.`, false, true);
+    if (!result.ok) return say(`${quoted(row.name)} was not restored: ${result.error}`);
+    say(`Restored ${quoted(row.name)}. It is off.`, false, true);
     router.refresh();
   }
 
@@ -990,12 +990,15 @@ function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage
 
 // A 24 px switch: its name says the state in words ("Speed to lead is off"), and "On" or "Off" stands beside it unless the row says it
 // already (`word`: false, the list's status chip). `describedBy`: why it cannot be pressed (a draft never published).
+// `busy` (something is on its way) keeps it in the Tab order and keeps focus on it, so after a refusal focus is still there (C104);
+// `locked` (it cannot be pressed at all, a draft never published) takes it out.
 export function Switch({
-  name, on, busy, onClick, word = true, describedBy,
+  name, on, busy, locked = false, onClick, word = true, describedBy,
 }: {
   name: string;
   on: boolean;
   busy: boolean;
+  locked?: boolean;
   onClick: () => void;
   word?: boolean;
   describedBy?: string;
@@ -1008,9 +1011,10 @@ export function Switch({
         aria-checked={on}
         aria-label={`${name} is ${on ? "on" : "off"}`}
         aria-describedby={describedBy}
-        disabled={busy}
-        onClick={onClick}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${on ? "bg-primary" : "bg-input"}`}
+        aria-disabled={busy || undefined}
+        disabled={locked}
+        onClick={busy ? undefined : onClick}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 aria-disabled:opacity-50 ${on ? "bg-primary" : "bg-input"}`}
       >
         <span aria-hidden="true" className={`size-5 rounded-full bg-card shadow-xs transition-transform ${on ? "translate-x-5" : "translate-x-0"}`} />
       </button>
