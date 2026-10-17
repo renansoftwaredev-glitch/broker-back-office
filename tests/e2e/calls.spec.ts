@@ -24,16 +24,6 @@ let voicemailPath = "";
 const card = (page: Page) =>
   page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Twilio texting", exact: true }) });
 
-// Task 95k: Publish asks once ("Publish version n?"); a workflow that is off offers "Publish only" and "Publish and switch on", one that
-// is on just "Publish".
-async function publishIt(page: Page, how: "Publish only" | "Publish and switch on" = "Publish only") {
-  await page.getByRole("button", { name: "Publish", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: /^Publish version \d+\?$/ });
-  await expect(dialog).toBeVisible();
-  const choice = dialog.getByRole("button", { name: how, exact: true });
-  await ((await choice.count()) ? choice : dialog.getByRole("button", { name: "Publish", exact: true })).click();
-}
-
 test.describe.serial("calls", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
@@ -113,14 +103,15 @@ test.describe.serial("calls", () => {
     expect(violations.map((v) => v.id)).toEqual([]);
   });
 
-  test("an owner publishes the missed-call template and turns it on: its text is no longer held (Task 93)", async ({ page }) => {
+  test("an owner turns the missed-call template on as installed: its text is no longer held (Task 93)", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/workflows`);
     await hydrated(page);
     await page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Answer a missed call/ }) }).getByRole("link", { name: "Answer a missed call" }).click();
     await hydrated(page);
-    await publishIt(page);
-    await expect(page.getByText(/^Published version \d+$/)).toBeVisible(); // the pack installed version 1 already; this publish is the next
+    // the pack installs it as published version 1, so there is nothing to publish (Task 92-10b, C103; Ruling EN269): the owner turns it on
+    await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+    await expect(page.getByText("Nothing to publish: no changes since version 1")).toBeVisible();
     await expect(page.getByText(/only the missed-call reply can text/)).toHaveCount(0);
     await page.goto(`/clients/${clientId}/workflows`);
     await hydrated(page);
