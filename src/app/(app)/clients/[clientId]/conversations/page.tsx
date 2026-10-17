@@ -46,11 +46,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
     selected ? readThread(supabase, client.id, selected) : null,
     getClientTeam(client.id),
     getMemberRoles(),
-    supabase
-      .from("clients")
-      .select("messaging_settings(email_provider, sms_provider), connections(provider, status, scopes), agencies!clients_agency_id_fkey(is_demo)")
-      .eq("id", client.id)
-      .single(),
+    supabase.from("clients").select("messaging_settings(email_provider, sms_provider), connections(provider, status, scopes)").eq("id", client.id).single(),
     getUserId(),
   ]);
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
@@ -60,12 +56,12 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const admin = canManageBilling(roles, client.agency_id);
   const teamOptions = team.map((m) => ({ userId: m.userId, email: m.email }));
   const listHref = inboxHref(base, filters, {});
-  // the composer's own reads (Task R4a-2), for the open conversation only; a demo agency's sends are never sent, so it texts as if connected
+  // the composer's own reads (Task R4a-2), for the open conversation only; texting is on when the notice above is not shown
   const composer = thread
     ? composerProps(thread, await readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null), {
         userId,
         timeZone: client.timezone,
-        texting: texting || one(setup?.agencies)?.is_demo === true,
+        texting,
         statusOnly: isStatusOnly(client.pack_key),
       })
     : null;
@@ -100,7 +96,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
               tags={client.tag_options}
             />
           </section>
-          <section aria-labelledby={thread ? "thread-name" : undefined} aria-label={thread ? undefined : "Conversation"} className={cn("flex min-h-0 min-w-0 flex-col md:border-l", !selected && "max-md:hidden")}>
+          <section aria-labelledby={thread ? "thread-name" : undefined} aria-label={thread ? undefined : "Conversation"} className={cn("flex min-h-0 min-w-0 flex-col md:overflow-y-auto md:border-l", !selected && "max-md:hidden")}>
             {thread ? (
               // keyed by conversation: nothing (the Star, a message, the reply form) carries over to the next one (review M3)
               <ConversationThread

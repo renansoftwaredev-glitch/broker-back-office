@@ -74,7 +74,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
       </header>
 
       {/* focusable, so the keyboard scrolls it (WCAG 2.1.1) */}
-      <div role="region" aria-label={`Messages and calls with ${name}, oldest first`} tabIndex={0} className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto max-md:h-[60dvh] max-md:flex-none">
+      <div role="region" aria-label={`Messages and calls with ${name}, oldest first`} tabIndex={0} className="flex min-h-32 flex-1 flex-col-reverse overflow-y-auto max-md:h-[60dvh] max-md:flex-none">
         <div className="flex flex-col gap-4 p-4 md:p-5">
           {thread.capped && (
             <p className="meta text-center">
