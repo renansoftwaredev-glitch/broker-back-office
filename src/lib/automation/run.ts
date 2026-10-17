@@ -213,7 +213,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await heldSigningEmails();
   if (Date.now() < deadline) await bulkSends();
   if (Date.now() < deadline) await invoiceSends();
-  if (Date.now() < deadline) await drainScheduled({ admin, providers, deadline, log }); // Send later (Task R4a-2)
+  if (Date.now() < deadline) await drainScheduled(admin, { providers, deadline, log }); // Send later (Task R4a-2)
   if (alertEmails) await alerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
   return totals;

@@ -198,7 +198,8 @@ test("the check and the globs catch what they must", () => {
 // land in such a value or go straight to scopedDb. Anything else (another table or function, a name that is not a literal, passing it to
 // a step, an alias) is listed, and fails the test until it gets its own reviewed line.
 // Task 25: Trifecta's own Stripe account's webhook code is scanned too (the route hands it the client after the signature check).
-const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**", "src/lib/connectors/stripe/**"];
+// Task R4a-2: Send later's drain, which the engine's tick hands its client.
+const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**", "src/lib/connectors/stripe/**", "src/lib/conversations/drain.ts"];
 const ENGINE_DIRECT_CALLS = [
   // the owners' and admins' addresses for the daily alert, by user id, through the auth admin API in the engine route only (Task 21)
   "src/app/api/engine/route.ts: auth (not a literal name)",
@@ -230,6 +231,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
+  "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)
   "src/lib/automation/run.ts: rpc engine_claim_polls",
@@ -246,6 +248,8 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // an invoice event, by the invoice's subscription (Task 25)
   "src/lib/connectors/stripe/platform.ts: handed to recordProposalPayment", // a Checkout Session event (Task 25)
   "src/lib/connectors/stripe/platform.ts: rpc billing_from_stripe", // a client's billing row, by its Stripe customer id (Task 25)
+  "src/lib/conversations/drain.ts: handed to readRecipient", // a claimed row's contact and its client by id, checked against the row's client (Task R4a-2)
+  "src/lib/conversations/drain.ts: rpc scheduled_messages_claim", // the scheduled messages due across clients (Task R4a-2; claimed once each, a lease each)
 ];
 const HANDED_TO = new Set(["scopedDb", "readClient"]);
 

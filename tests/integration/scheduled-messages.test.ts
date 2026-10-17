@@ -64,7 +64,7 @@ async function scheduleDue(clientId: number, contactId: number, from: string, bo
   ok(await admin.from("scheduled_messages").update({ send_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", result.data.id).select("id"), "make it due");
   return result.data.id;
 }
-const drain = () => drainScheduled({ admin, providers: {}, deadline: Date.now() + 20_000, log: console });
+const drain = () => drainScheduled(admin, { providers: {}, deadline: Date.now() + 20_000, log: console });
 const sendsOf = (account: MockAccount) => twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /\/Messages\.json$/.test(r.path));
 
 beforeAll(async () => {

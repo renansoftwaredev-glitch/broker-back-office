@@ -1206,7 +1206,9 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
     // Task 100 fix round 2: appointment, visit and roofing again (visit's review, appointment's rebook, roofing's storm check-in);
     // Task 100 fix round 3: every pack again (the asked tags moved to just before the message); Task 92-8 every pack again (the asked
     // tags set by the message as it goes, EN245 a)
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 15 : p.key === "roofing" ? 14 : ["appointment", "visit", "funding"].includes(p.key) || JOB_ESTIMATE(p.key) ? 13 : 12); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    // Task R4a-2: every pack but the status-only ones (funding, credit repair) once more (the saved replies)
+    const before = p.key === "ai-agency" ? 15 : p.key === "roofing" ? 14 : ["appointment", "visit", "funding"].includes(p.key) || JOB_ESTIMATE(p.key) ? 13 : 12;
+    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1)); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });

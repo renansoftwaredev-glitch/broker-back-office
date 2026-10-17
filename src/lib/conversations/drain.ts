@@ -9,10 +9,10 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DbError } from "@/lib/automation/errors";
-import { readRecipient, sendOneOff, type OneOffResult } from "@/lib/automation/one-off";
+import { type OneOffResult, readRecipient, type Recipient, sendOneOff } from "@/lib/automation/one-off";
 import type { Providers } from "@/lib/automation/run";
 import type { Database, Tables } from "@/lib/database.types";
-import { scopedDb } from "@/lib/sync/scoped-db";
+import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 
 export const SCHEDULED_BATCH = 10; // [A] scheduled messages claimed per tick
@@ -20,7 +20,9 @@ const SCHEDULED_MS = 1_000; // [A] the budget one is given: a tick claims no mor
 
 type Row = Tables<"scheduled_messages">;
 
-export async function drainScheduled({ admin, providers, deadline, log }: { admin: SupabaseClient<Database>; providers: Providers; deadline: number; log: Pick<Console, "error"> }): Promise<number> {
+// The service-role client is used for the claim (a cross-client call), each row's scopedDb, and readRecipient's read of the row's contact
+// and its client by id (checked against the row's client below): the lines ruling 53's guard pins (tests/unit/admin-client-guard.test.ts).
+export async function drainScheduled(admin: SupabaseClient<Database>, { providers, deadline, log }: { providers: Providers; deadline: number; log: Pick<Console, "error"> }): Promise<number> {
   const limit = Math.min(SCHEDULED_BATCH, Math.floor((deadline - Date.now()) / SCHEDULED_MS));
   if (limit < 1) return 0;
   const { data, error } = await admin.rpc("scheduled_messages_claim", { p_limit: limit });
@@ -33,7 +35,7 @@ export async function drainScheduled({ admin, providers, deadline, log }: { admi
     if (Date.now() >= deadline) break; // the rest wait for their lease to run out
     const ids = { clientId: row.client_id, scheduledId: row.id };
     try {
-      if ((await sendScheduled(admin, providers, row)) === "sent") sent++;
+      if ((await sendScheduled(scopedDb(admin, row.client_id), await readRecipient(admin, row.contact_id), providers, row)) === "sent") sent++;
     } catch (failure) {
       log.error("engine: a scheduled message stopped", { code: failureCode(failure), ...ids }); // its lease runs out; the next claim tries again
     }
@@ -41,8 +43,7 @@ export async function drainScheduled({ admin, providers, deadline, log }: { admi
   return sent;
 }
 
-async function sendScheduled(admin: SupabaseClient<Database>, providers: Providers, row: Row): Promise<"sent" | "failed" | "scheduled"> {
-  const db = scopedDb(admin, row.client_id);
+async function sendScheduled(db: ScopedDb, to: Recipient | null, providers: Providers, row: Row): Promise<"sent" | "failed" | "scheduled"> {
   async function done(status: "sent" | "failed" | "scheduled", code: string | null, messageId: number | null = null, until: string | null = null) {
     const { error } = await db.rpc("scheduled_message_done", {
       p_id: row.id,
@@ -57,7 +58,6 @@ async function sendScheduled(admin: SupabaseClient<Database>, providers: Provide
     return status;
   }
 
-  const to = await readRecipient(admin, row.contact_id);
   if (!to || to.clientId !== row.client_id) return done("failed", "NO_CONTACT");
   let result: OneOffResult;
   try {
@@ -90,7 +90,7 @@ async function sendScheduled(admin: SupabaseClient<Database>, providers: Provide
   return done("failed", result.code === "SEND_FAILED" && result.key ? result.key : result.code, made); // the provider's own code when it gave one
 }
 
-async function messageOf(db: ReturnType<typeof scopedDb>, requestId: string): Promise<number | null> {
+async function messageOf(db: ScopedDb, requestId: string): Promise<number | null> {
   const { data, error } = await db.select("messages", "id").eq("request_id", requestId).maybeSingle();
   if (error) throw new DbError("read the scheduled message's send", error.code);
   return (data as { id: number } | null)?.id ?? null;
