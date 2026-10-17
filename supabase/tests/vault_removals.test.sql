@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(47);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -24,7 +24,8 @@ delete from private.purged_clients;
 --   w1 no template has it, nothing points at it (the one the sweep takes)   w2 a template's current file
 --   w3 a sent request's original                                              w4 under a legal hold
 --   w5 a registration's file (on delete set null)                             w6 in a submission (no foreign key)
---   u1 an uploaded contract no one uses (not a written file)
+--   w8 a document request's file (on delete set null)                         u1 (contract-7) an uploaded contract no one uses (not written)
+-- Fix round 1 (EN307): the orphan pass lists vault objects whose client folder has no client row (see its block at the end).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
@@ -34,9 +35,9 @@ insert into public.client_plans (client_id, internal) select id, true from clien
 insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, legal_hold, storage_path)
   select c.id, 'contract', v.f, 'application/pdf', 100, 'stored', 'staff', v.f = 'contract-4.pdf', c.id || '/' || gen_random_uuid()
   from clients c join (values ('K', 'contract-9.pdf'), ('W', 'contract-1.pdf'), ('W', 'contract-2.pdf'), ('W', 'contract-3.pdf'), ('W', 'contract-4.pdf'),
-                              ('W', 'contract-5.pdf'), ('W', 'contract-6.pdf'), ('W', 'contract-7.pdf')) v (n, f) on v.n = c.name;
+                              ('W', 'contract-5.pdf'), ('W', 'contract-6.pdf'), ('W', 'contract-7.pdf'), ('W', 'contract-8.pdf')) v (n, f) on v.n = c.name;
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
-insert into signing_written_files (client_id, document_id) select client_id, id from vault_documents where file_name between 'contract-1.pdf' and 'contract-6.pdf';
+insert into signing_written_files (client_id, document_id) select client_id, id from vault_documents where file_name between 'contract-1.pdf' and 'contract-8.pdf' and file_name <> 'contract-7.pdf';
 insert into storage.objects (bucket_id, name) select 'vault', storage_path from vault_documents;
 insert into storage.objects (bucket_id, name)
   select 'vault', c.id || '/' || gen_random_uuid() from clients c, generate_series(1, 2) where c.name = 'P'
@@ -66,6 +67,9 @@ insert into lenders (client_id, name, class, status) select w, 'Example Capital 
 insert into registrations (client_id, state, kind, vault_document_id) select w, 'TX', 'commercial_broker', (select id from doc where n = 5) from fx;
 insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, document_ids)
   select o.client_id, o.id, l.id, 'Term loan', '{}', array[(select id from doc where n = 6)] from opportunities o join lenders l on l.client_id = o.client_id;
+insert into document_links (client_id, contact_id, token_hash, expires_at) select client_id, id, sha256('w'), now() + interval '1 day' from contacts where first_name = 'cW';
+insert into document_requests (client_id, link_id, kind, position, title, class, status, vault_document_id)
+  select client_id, id, 'document', 1, 'Signed contract', 'business_document', 'received', (select id from doc where n = 8) from document_links;
 
 -- what is listed for removal: path:client, one per line, by path
 create function pg_temp.listed() returns text language sql as $$
@@ -159,8 +163,8 @@ select is((select count(*) from storage.objects where bucket_id = 'vault' and (n
 
 select is(private.signing_written_sweep(), 1, 'the sweep deletes one file');
 select is((select array_agg(n order by n) from doc where id not in (select id from vault_documents)), array[1], 'w1, which nothing uses');
-select is((select array_agg(n order by n) from doc d join vault_documents v using (id) where v.status = 'stored'), array[2, 3, 4, 5, 6, 7],
-  'a template''s file, a request''s, one under hold, one a registration or a submission has, and an upload all stay');
+select is((select array_agg(n order by n) from doc d join vault_documents v using (id) where v.status = 'stored'), array[2, 3, 4, 5, 6, 7, 8],
+  'a template''s file, a request''s, one under hold, one a registration, a submission or a document request has, and an upload all stay');
 select is((select count(*) from private.vault_secrets where document_id = (select id from doc where n = 1)), 0::bigint, 'its key went with the row');
 select is(pg_temp.listed(), (select storage_path || ':' || (select w from fx) from doc where n = 1), 'its object is listed for removal, with its client');
 select is((select string_agg(action || ':' || coalesce(user_id::text, 'system'), ',') from vault_access_log where item_kind = 'document' and item_id = (select id from doc where n = 1)),
@@ -173,6 +177,44 @@ insert into signing_signers (client_id, request_id, position, role, signature_do
 delete from signing_templates;
 select is(private.signing_written_sweep(), 0, 'a file a foreign key still points at is never deleted');
 select is((select status from vault_documents where id = (select id from doc where n = 2)), 'stored', 'and keeps its row, its key and its object');
+
+-- ---------------------------------------------------------------- fix round 1 (EN307): the orphan pass
+
+-- Now: P's two files are gone, its odd name stays; '<P>0' (no client row) still has its object. Added: an orphan vault folder, a stray
+-- object in K's folder (K's row exists), a non-vault name in an orphan folder, and an object in another bucket.
+insert into storage.buckets (id, name) values ('not-vault', 'not-vault');
+insert into storage.objects (bucket_id, name)
+  select 'vault', '999999993/' || gen_random_uuid()
+  union all select 'vault', (select k from fx) || '/' || gen_random_uuid()
+  union all select 'vault', '999999992/notes.txt'
+  union all select 'not-vault', '999999991/' || gen_random_uuid();
+create temp table orphans as
+  select array_agg(o.name order by o.name) as want from storage.objects o
+  where o.bucket_id = 'vault' and split_part(o.name, '/', 1) in ((select p from fx) || '0', '999999993');
+delete from private.vault_removals;
+-- (the delete of every agency at the top left the database's own vault objects without a client row too: they are orphans here as well)
+
+select is((select array_agg(has_function_privilege(r, 'private.vault_list_orphans()', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, false, false], 'no API role runs the orphan pass');
+select is((select schedule || ' ' || command from cron.job where jobname = 'vault-orphans'), '5 4 * * * select private.vault_list_orphans()',
+  'the orphan pass runs nightly at 04:05 UTC, before the vault run');
+create temp table first_pass as select private.vault_list_orphans() as n;
+select is((select n from first_pass), (select count(*)::int from private.vault_removals), 'the orphan pass says how many it listed');
+select ok((select array_agg(storage_path) from private.vault_removals) @> (select want from orphans) and cardinality((select want from orphans)) = 2,
+  'each orphan folder''s vault objects are listed (''<P>0'' and 999999993)');
+select is((select count(*) from private.vault_removals where split_part(storage_path, '/', 1)::bigint <> client_id), 0::bigint, 'each with its folder''s id as its client');
+select is((select count(*) from private.vault_removals r where exists (select 1 from clients c where c.id = r.client_id)), 0::bigint,
+  'never an object in a folder whose client row exists (K''s stray object, W''s and K''s documents)');
+select is((select count(*) from private.vault_removals where storage_path like '%notes%' or client_id = 999999991), 0::bigint,
+  'never a name that is not a vault path, nor another bucket''s object');
+select is(private.vault_list_orphans(), 0, 'a second pass lists nothing again');
+create temp table orphan_paths as select array_agg(storage_path) as a from private.vault_removals where client_id = 999999993;
+grant select on orphan_paths to service_role;
+select pg_temp.storage_removes(a[1]) from orphan_paths;
+set local role service_role;
+select is(public.vault_removals_done(999999993, (select a from orphan_paths)), 1, 'the daily run drops an orphan once its object is gone');
+reset role;
+select is((select count(*) from audit_log where action = 'client.files_removed'), 1::bigint, 'an orphan has no agency on record: no audit row (P''s stays the only one)');
 
 select * from finish();
 rollback;

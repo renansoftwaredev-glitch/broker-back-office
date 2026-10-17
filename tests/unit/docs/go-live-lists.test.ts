@@ -23,7 +23,7 @@ function scheduledJobs(): Map<string, string | null> {
 
 test("go-live 11 (b) lists every scheduled job of the migrations, with its schedule", () => {
   const jobs = scheduledJobs();
-  expect(jobs.size).toBeGreaterThanOrEqual(23); // a sanity check of the scan: 23 on 2026-10-17
+  expect(jobs.size).toBeGreaterThanOrEqual(23); // a sanity check of the scan: 25 on 2026-10-17 (Task 92-11 added signing-written-sweep and vault-orphans)
   const rows = [...section("### (b) The scheduled jobs", "### (c)").matchAll(/^\| `([a-z0-9-]+)` \| `([^`]+)` \|/gm)];
   expect(rows.map((r) => r[1]).sort()).toEqual([...jobs.keys()].sort());
   for (const [, name, schedule] of rows) if (jobs.get(name!) !== null) expect(schedule, name).toBe(jobs.get(name!));
