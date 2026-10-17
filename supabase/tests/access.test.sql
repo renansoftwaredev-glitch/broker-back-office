@@ -128,6 +128,8 @@ insert into calls (client_id, phone_number_id, provider, provider_call_id, direc
 insert into snippets (client_id, name, body) select id, 'Hello', 'Hi there' from clients;
 insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)
   select client_id, id, contact_id, 'sms', 'Later', now() + interval '1 day', gen_random_uuid() from conversations;
+-- internal notes (Task R4a-3): one per conversation
+insert into conversation_notes (client_id, conversation_id, author_user_id, body) select client_id, id, gen_random_uuid(), 'A note' from conversations;
 -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
 -- review and the switch per client
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;

@@ -145,6 +145,10 @@ insert into conversation_stars (user_id, conversation_id)
 insert into snippets (client_id, name, body) select id, 'Hello', 'Hi there' from clients;
 insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)
   select v.client_id, v.id, v.contact_id, 'sms', 'Later', now() + interval '1 day', '11111111-1111-1111-1111-111111111111' from conversations v;
+-- internal notes (Task R4a-3; written only through their definer functions): one per conversation, by the client's owner
+insert into conversation_notes (client_id, conversation_id, author_user_id, body)
+  select v.client_id, v.id, case c.name when 'A' then '11111111-1111-1111-1111-111111111111'::uuid else '22222222-2222-2222-2222-222222222222'::uuid end, 'A note'
+  from conversations v join clients c on c.id = v.client_id;
 -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
 -- review and the switch per client
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
@@ -528,7 +532,7 @@ select is(
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
                                  'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions', 'conversations',
-                                 'scheduled_messages') then 'SELECT'
+                                 'scheduled_messages', 'conversation_notes') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',

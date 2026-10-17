@@ -855,6 +855,32 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"conversation_notes": {
+                  Row: {
+                    "author_user_id": string,"body": string,"client_id": number,"conversation_id": number,"created_at": string,"deleted_at": string | null,"edited_at": string | null,"id": number,"mentions": (string)[],"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "author_user_id": string,"body": string,"client_id": number,"conversation_id": number,"created_at"?: string,"deleted_at"?: string | null,"edited_at"?: string | null,"id"?: never,"mentions"?: (string)[],"updated_at"?: string
+                  }
+                  Update: {
+                    "author_user_id"?: string,"body"?: string,"client_id"?: number,"conversation_id"?: number,"created_at"?: string,"deleted_at"?: string | null,"edited_at"?: string | null,"id"?: never,"mentions"?: (string)[],"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "conversation_notes_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "conversation_notes_conversation_id_fkey"
+      columns: ["conversation_id"]
+isOneToOne: false
+      referencedRelation: "conversations"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"conversation_stars": {
                   Row: {
                     "conversation_id": number,"created_at": string,"updated_at": string,"user_id": string
@@ -3378,16 +3404,31 @@ isOneToOne: false
 "conversation_counts":
 { Args: { "p_client": number }; Returns: Json
                            },
+"conversation_export_audit":
+{ Args: { "p_id": number,"p_rows": number }; Returns: undefined
+                           },
 "conversation_list":
 { Args: { "p_awaiting"?: boolean,"p_before"?: string,"p_before_id"?: number,"p_channel"?: string,"p_client": number,"p_limit"?: number,"p_q"?: string,"p_starred"?: boolean,"p_tab"?: string,"p_tag"?: string,"p_unread"?: boolean }; Returns: {
-              "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number
+              "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"match": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number
             }[]
+                           },
+"conversation_note_add":
+{ Args: { "p_body": string,"p_conversation_id": number,"p_mentions"?: (string)[] }; Returns: number
+                           },
+"conversation_note_delete":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"conversation_note_edit":
+{ Args: { "p_body": string,"p_id": number,"p_mentions"?: (string)[] }; Returns: undefined
                            },
 "conversation_read":
 { Args: { "p_id": number,"p_seen_seq": number }; Returns: number
                            },
 "conversation_unread":
 { Args: { "p_id": number }; Returns: undefined
+                           },
+"conversations_bulk":
+{ Args: { "p_action": string,"p_client": number,"p_ids": (number)[],"p_owner"?: string,"p_seen"?: (number)[] }; Returns: number
                            },
 "coupon_redeem":
 { Args: { "p_contact_id": number,"p_coupon_id": number,"p_invoice_id": number }; Returns: boolean

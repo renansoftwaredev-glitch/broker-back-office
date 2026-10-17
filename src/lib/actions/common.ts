@@ -146,6 +146,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   CV003: "Choose a time after now and within a year.",
   CV004: "This message is about to go or has gone, so it can no longer be changed. Cancel works until it starts to go.",
   CV005: "That number is not one of this business's texting numbers.",
+  // notes and bulk actions (Task R4a-3): a note the member may not change, the same for one that does not exist (no oracle); a note past
+  // its 15 minutes; more than 100 conversations at once
+  CV006: "This note was not found, or it is not yours to change.",
+  CV007: "Notes can be changed for 15 minutes after they are written. This one can no longer change.",
+  CV008: "Choose 100 conversations or fewer at a time.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

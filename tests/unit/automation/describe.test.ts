@@ -120,6 +120,11 @@ const NOT_REASONS: Record<string, string> = {
   CV003: "a send time not in the next year",
   CV004: "a scheduled message that can no longer change",
   CV005: "a number that is not the client's",
+  // Task R4a-3: a note the member may not change (another member's, another client's, unknown: no oracle), a note past its 15 minutes or
+  // deleted, and a bulk action on more than 100 conversations; said by CODE_MESSAGES; never a run's reason
+  CV006: "the no-oracle refusal of a note the member may not change",
+  CV007: "a note that can no longer change",
+  CV008: "a bulk action on more than 100 conversations",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 
