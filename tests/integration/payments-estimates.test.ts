@@ -578,7 +578,7 @@ test("an estimate swept to expired while it is being extended keeps its day, and
 // between the send's first read and its claim is what the email says (amount, what it is for, valid-until day). A refused send lets the
 // claim go; a claimed draft says it is being sent; only the coupon the estimate carries keeps a use (the accepted invoice takes its uses).
 test("a save between an estimate send's read and its claim is what the email says; a refused send lets it go", async () => {
-  const c = await client("Estimate saved meanwhile");
+  const c = (await stripeShop("Estimate saved meanwhile")).c; // on Stripe: a claimed estimate is still "being sent", never at Stripe
   const { ana, deal } = await customer(c);
   session.client = owner.client;
   const coupon = await saveCoupon({ client_id: c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
@@ -621,6 +621,10 @@ test("a save between an estimate send's read and its claim is what the email say
   expect(await sendEstimate({ invoice_id: second.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: false });
   expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", second.data.id).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
   expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toMatchObject({ ok: true });
+  // refused before the message is made (no email sender): let go too
+  fakes.email = null;
+  expect(await sendEstimate({ invoice_id: second.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: false });
+  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", second.data.id).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
   // claimed by a send (one cut off, or another tab's): it is being sent, whatever its provider
   superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${second.data.id} returning id`);
   expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toEqual({ ok: false, error: "This estimate is being sent, so it cannot be changed. Send it again to finish it." });

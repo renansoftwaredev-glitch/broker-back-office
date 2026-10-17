@@ -389,23 +389,25 @@ test("a Manual send claims the draft too: a save between its read and its claim 
   expect(await editInvoice({ invoice_id: second, description: "Furnace repair", amount: "1,300", due_on: "", title: "Invoice", terms: "" })).toMatchObject({ ok: true });
 });
 
+// Task C134: on Manual (freed before it is marked sent) and on Stripe (freed before Stripe is called)
 test("two coupons saved on one draft at once: the send keeps only the use of the coupon that goes out", async () => {
-  const c = await client("Two coupons");
-  const ana = await contact(c);
-  session.client = owner.client;
-  const coupon = async (code: string) => {
-    const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
-    if (!made.ok) throw new Error(made.error);
-    return made.data.id;
-  };
-  const [one, two] = [await coupon("ONE5"), await coupon("TWO5")];
-  const saved = await saveInvoiceDraft({ client_id: c, contact_id: ana, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "ONE5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
-  if (!saved.ok) throw new Error(saved.error);
-  // the other tab's save used TWO5 at the same time and lost the race for the row: both uses are recorded, ONE5 is on the invoice
-  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${two}, ${ana}, ${saved.data.id}) returning id`);
-  fakes.email = fakeEmail().sender;
-  expect(await send(saved.data.id)).toMatchObject({ ok: true });
-  expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ coupon_id: one }]);
+  for (const c of [await client("Two coupons"), (await stripeShop("Two coupons on Stripe")).c]) {
+    const ana = await contact(c);
+    session.client = owner.client;
+    const coupon = async (code: string) => {
+      const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+      if (!made.ok) throw new Error(made.error);
+      return made.data.id;
+    };
+    const [one, two] = [await coupon("ONE5"), await coupon("TWO5")];
+    const saved = await saveInvoiceDraft({ client_id: c, contact_id: ana, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "ONE5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
+    if (!saved.ok) throw new Error(saved.error);
+    // the other tab's save used TWO5 at the same time and lost the race for the row: both uses are recorded, ONE5 is on the invoice
+    superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${two}, ${ana}, ${saved.data.id}) returning id`);
+    fakes.email = fakeEmail().sender;
+    expect(await send(saved.data.id)).toMatchObject({ ok: true });
+    expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ coupon_id: one }]);
+  }
 });
 
 // Task 92-5 fix round 2 (re-review R-1): the claim is one send at a time. Another tab's send claims the draft (or marks it as sent) between
@@ -457,6 +459,14 @@ test("Mark as sent claims the draft: a save between its read and its claim is wh
     money: { total_cents: 9500 },
   });
   expect(await row(saved.data.id)).toMatchObject({ status: "open", total_cents: 9500, sent_at: expect.any(String) });
+
+  // refused before it is opened (its link cannot be made): the claim is let go, so the draft can still be changed
+  const unlinked = await draft(c, ana);
+  const secret = process.env.LINK_TOKEN_SECRET!;
+  vi.stubEnv("LINK_TOKEN_SECRET", "");
+  expect(await markInvoiceSent({ invoice_id: unlinked })).toEqual({ ok: false, error: "The invoice link could not be made. Please try again." });
+  vi.stubEnv("LINK_TOKEN_SECRET", secret);
+  expect(await row(unlinked)).toMatchObject({ status: "draft", provider_tried_at: null });
 
   // claimed by another send before the list was loaded again: being sent, so Send finishes it
   const claimed = await draft(c, ana);
