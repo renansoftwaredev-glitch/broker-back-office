@@ -659,13 +659,14 @@ test("addTemplate creates an off, unpublished workflow with the template key", a
   expect(fake.one("workflows.insert").payload).toMatchObject({ key: "agency_sales_checklists", name: "Sales stage checklists" });
 });
 
-test("adding the same template twice makes a copy with no key", async () => {
+// Task 92-10b (C111): a copy gets a key of its own, so a step can name it by key as it names the original
+test("adding the same template twice makes a copy under a copy's key", async () => {
   templateReads("hvac", [{ id: 3 }]);
   fake.ok("workflows.insert", [{ id: 33 }]);
   expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead" })).toEqual({ ok: true, data: { id: 33, name: "Speed to lead (copy)" } });
   const payload = fake.one("workflows.insert").payload as TemplateInsert;
-  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
-  expect(payload.name).toBe("Speed to lead (copy)");
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "key", "name"]);
+  expect(payload).toMatchObject({ name: "Speed to lead (copy)", key: "speed_to_lead_copy" });
   // the copy is the template as the strict schema reads it, like the first one
   const strict = parseDefinition(speedToLead(), "strict");
   expect(strict.ok && payload.draft).toEqual(strict.ok ? strict.def : null);
@@ -679,8 +680,48 @@ test("a template taken meanwhile lands as a copy, never as 'That already exists'
   expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead" })).toEqual({ ok: true, data: { id: 34, name: "Speed to lead (copy)" } });
   const [first, second] = fake.all("workflows.insert").map((call) => call.payload as TemplateInsert);
   expect(first).toMatchObject({ key: "speed_to_lead", name: "Speed to lead" });
-  expect(Object.keys(second!).sort()).toEqual(["client_id", "draft", "name"]);
-  expect(second!.name).toBe("Speed to lead (copy)");
+  expect(Object.keys(second!).sort()).toEqual(["client_id", "draft", "key", "name"]);
+  expect(second).toMatchObject({ name: "Speed to lead (copy)", key: "speed_to_lead_copy" });
+});
+
+// Task 92-10b (C111): a copy's key that is taken (an earlier copy, one in Deleted) moves on to the next number; a copy of a copy counts on
+// from the original's key, cut to fit 40 characters; past 20 taken keys the copy lands with none
+test("Duplicate gives a keyed workflow's copy the next free copy key", async () => {
+  const taken = () => failure("23505", 'duplicate key value violates unique constraint "workflows_client_id_key_key"');
+  const keyed = (key: string) => fake.ok("workflows.select", { id: 5, client_id: 7, key, name: "Nurture", draft: draftOf([task("Call them")]), folder_id: null, updated_at: BASE, clients: { pack_key: "hvac" } });
+  const keys = () => fake.all("workflows.insert").map((call) => (call.payload as TemplateInsert).key);
+
+  keyed("nurture");
+  member();
+  fake.failOnce("workflows.insert", taken());
+  fake.failOnce("workflows.insert", taken());
+  fake.ok("workflows.insert", [{ id: 23 }]);
+  expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: true, data: { id: 23 } });
+  expect(keys()).toEqual(["nurture_copy", "nurture_copy_2", "nurture_copy_3"]);
+
+  fake.reset();
+  keyed("nurture_copy_3");
+  member();
+  fake.ok("workflows.insert", [{ id: 24 }]);
+  await duplicateWorkflow({ id: 5 });
+  expect(keys()).toEqual(["nurture_copy"]);
+
+  fake.reset();
+  keyed("a_very_long_template_key_of_forty_chars1"); // 40 characters, the most a key holds
+  member();
+  fake.ok("workflows.insert", [{ id: 25 }]);
+  await duplicateWorkflow({ id: 5 });
+  expect(keys()).toEqual(["a_very_long_template_key_of_forty_c_copy"]);
+
+  fake.reset();
+  keyed("nurture");
+  member();
+  for (let i = 0; i < 20; i++) fake.failOnce("workflows.insert", taken());
+  fake.ok("workflows.insert", [{ id: 26 }]);
+  expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: true, data: { id: 26 } });
+  expect(keys()).toHaveLength(21);
+  expect(keys().at(-2)).toBe("nurture_copy_20");
+  expect(keys().at(-1)).toBeUndefined();
 });
 
 test("addTemplate refuses an unknown template and the funding and credit repair packs' templates for other clients, in words", async () => {

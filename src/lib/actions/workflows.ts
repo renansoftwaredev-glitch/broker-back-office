@@ -62,7 +62,7 @@ function refusal(errors: PublishError[]) {
 const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {});
 
 async function readWorkflow(supabase: Supabase, id: number) {
-  const { data, error } = await supabase.from("workflows").select("id, client_id, name, draft, folder_id, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
+  const { data, error } = await supabase.from("workflows").select("id, client_id, key, name, draft, folder_id, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
   if (error) throw dbFailure(error, "load the workflow");
   if (!data) throw fail(NOT_FOUND);
   return data;
@@ -125,18 +125,26 @@ const draftInput = z.object({ client_id: recordId("Choose a client"), name, draf
 const COPY = " (copy)";
 // "<name> (copy)", with the name cut so all of it fits (never leaving half of an emoji).
 const copyName = (original: string) => `${original.trim().slice(0, NAME_MAX - COPY.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}${COPY}`;
+// A copy's own key (Task 92-10b, C111): "<key>_copy", then "<key>_copy_2"…, cut to fit a key's 40 characters, so a step can name the copy
+// by key as it names the original. A copy of a copy counts on from the original's key. Only a copy of a keyed workflow (a template's) gets one.
+const COPY_TRIES = 20;
+const copyKey = (key: string, n: number) => {
+  const end = n === 1 ? "_copy" : `_copy_${n}`;
+  return `${key.replace(/_copy(_\d+)?$/, "").slice(0, 40 - end.length).replace(/_+$/, "")}${end}`;
+};
 
 // A new workflow from a draft, switched off and unpublished: the table's defaults (not enabled, no version) say so, and the insert grant
 // cannot change them. The caller has begun the action once (`begin`), checked who may (owners and admins for a duplicate or a describe-it
 // draft; any member who reaches the client for a template, EN81) and hands over the session and the checked input. `mode` is how the draft
 // is read: "strict" for a draft that comes from outside (the describe-it seam, a pack template), "draft" for a copy of work in progress that
 // auto-save already stored (EN66). `key` is a pack template's (Task 80): taken since the caller looked (another tab, another member), the
-// template lands as "<name> (copy)" without it, never as "That already exists". `mode` and `key` are arguments of this private function,
-// never of an exported action's input, so no caller from the browser can choose them. The data says the name the workflow got.
+// template lands as "<name> (copy)" under a copy's key, never as "That already exists". `copyOf` is the key a copy's own key comes from
+// (copyKey; `tries` counts the ones taken). `mode`, `key` and `copyOf` are arguments of this private function, never of an exported
+// action's input, so no caller from the browser can choose them. The data says the name the workflow got.
 async function insertDraft(
   mode: "draft" | "strict",
   supabase: Supabase,
-  data: z.output<typeof draftInput> & { folder_id?: number | null; key?: string },
+  data: z.output<typeof draftInput> & { folder_id?: number | null; key?: string; copyOf?: string; tries?: number },
 ): Promise<ActionResult<{ id: number; name: string }>> {
   const parsed = parseDefinition(data.draft, mode);
   if (!parsed.ok) {
@@ -145,6 +153,8 @@ async function insertDraft(
     return { ...failed, error: `Fix ${count} ${count === 1 ? "step" : "steps"} before creating this workflow.` };
   }
   if (tooLarge(parsed.def)) throw fail(TOO_LARGE);
+  const tries = data.tries ?? 1;
+  const key = data.copyOf !== undefined ? copyKey(data.copyOf, tries) : data.key;
   const { data: rows, error } = await supabase
     .from("workflows")
     .insert({
@@ -152,11 +162,15 @@ async function insertDraft(
       name: data.name,
       draft: parsed.def as unknown as NonNullable<Json>,
       ...withFolder(data.folder_id),
-      ...(data.key === undefined ? {} : { key: data.key }),
+      ...(key === undefined ? {} : { key }),
     })
     .select("id");
-  // workflows_client_id_key_key, the one unique key a member's insert can meet
-  if (error?.code === "23505" && data.key !== undefined) return insertDraft(mode, supabase, { ...data, key: undefined, name: copyName(data.name) });
+  // workflows_client_id_key_key, the one unique key a member's insert can meet: a copy's key taken tries the next one (and, past
+  // COPY_TRIES, lands with none); a template's taken since the caller looked lands as a copy
+  if (error?.code === "23505" && data.copyOf !== undefined) {
+    return insertDraft(mode, supabase, tries < COPY_TRIES ? { ...data, tries: tries + 1 } : { ...data, copyOf: undefined });
+  }
+  if (error?.code === "23505" && data.key !== undefined) return insertDraft(mode, supabase, { ...data, key: undefined, copyOf: data.key, name: copyName(data.name) });
   if (error && folderGone(error)) throw fail(FOLDER_GONE);
   if (error) throw writeFailure(error, "create the workflow");
   const { data: made } = writtenId(rows, null, "create the workflow", "Client not found.");
@@ -178,14 +192,16 @@ export async function createDraftWorkflow(input: { client_id: number; name: stri
 
 // Owners and admins. The draft of a workflow, as a new workflow named "<name> (copy)", off and unpublished, in the original's folder (EN79,
 // as GoHighLevel's copy). Work in progress copies as it is, an unfinished step included (the structure check auto-save uses, EN66); the
-// copy cannot be published until the publish checks pass. Versions, runs, the switch and the key stay with the original. The client is the
-// source row's, read through row-level security.
+// copy cannot be published until the publish checks pass. Versions, runs and the switch stay with the original; a keyed original's copy gets
+// a key of its own (copyKey, C111). The client is the source row's, read through row-level security.
 export async function duplicateWorkflow(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ id: workflowId }), input);
     const source = await readWorkflow(supabase, data.id);
     await requireClientAdmin(supabase, userId, source.client_id);
-    return idAlone(await insertDraft("draft", supabase, { client_id: source.client_id, name: copyName(source.name), draft: source.draft, folder_id: source.folder_id }));
+    return idAlone(
+      await insertDraft("draft", supabase, { client_id: source.client_id, name: copyName(source.name), draft: source.draft, folder_id: source.folder_id, ...(source.key ? { copyOf: source.key } : {}) }),
+    );
   });
 }
 
@@ -197,7 +213,7 @@ const UNKNOWN_TEMPLATE = "That template is not available. Reload the page to see
 // and admins publish it and switch it on as usual). The template is read here, from the newest version of every pack (EN64), never taken
 // from the browser: strict-parsed and passing the publish checks (galleryFor leaves out any that does not), it becomes a new workflow under
 // the template's key, so the list and a pack applied later know it. When the client already has a workflow with that key, in Deleted too
-// (a deleted workflow keeps its key for 90 days, Task 78), it lands as "<name> (copy)" with no key. The funding and credit repair packs'
+// (a deleted workflow keeps its key for 90 days, Task 78), it lands as "<name> (copy)" under a copy's key (C111). The funding and credit repair packs'
 // templates are for their own clients only (EN82). The data names the workflow made, so the page can say which.
 // Task 97: `folder_id` puts it straight into a folder (the start page's "Save in").
 export async function addTemplate(input: { client_id: number; template_key: string; folder_id?: number | null }): Promise<ActionResult<{ id: number; name: string }>> {
@@ -229,7 +245,7 @@ export async function addTemplate(input: { client_id: number; template_key: stri
       client_id: data.client_id,
       name: fresh ? template.name : copyName(template.name),
       draft: template.definition,
-      ...(fresh ? { key: template.key } : {}),
+      ...(fresh ? { key: template.key } : { copyOf: template.key }),
       ...withFolder(data.folder_id),
     });
   });
