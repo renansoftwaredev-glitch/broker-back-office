@@ -6,6 +6,7 @@ import { FormError, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { deleteConversationNote, editConversationNote } from "@/lib/actions/conversations";
+import type { ActionResult } from "@/lib/actions/result";
 import { NOTE_WORDS } from "@/lib/conversations/notes";
 
 // An internal note's Edit and Delete in the thread (Task R4a-3): its author's only, for 15 minutes after it was written (the page shows them
@@ -40,17 +41,27 @@ export function NoteActions({ id, body }: { id: number; body: string }) {
     if (confirming) yes.current?.focus();
   }, [confirming]);
 
+  // both actions answer `null` on success, which `submit` also returns on a failure: the result's own `ok` says which it was
+  async function run(action: () => Promise<ActionResult<null>>): Promise<boolean> {
+    let done = false;
+    await submit(async () => {
+      const result = await action();
+      done = result.ok;
+      return result;
+    });
+    return done;
+  }
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = String(new FormData(event.currentTarget).get(`${formId}-body`) ?? "");
-    if (await submit(() => editConversationNote({ id, body: text }))) {
+    if (await run(() => editConversationNote({ id, body: text }))) {
       setEditing(false);
       router.refresh();
     }
   }
   async function remove() {
     focusDeleted = id;
-    if (await submit(() => deleteConversationNote({ id }))) router.refresh();
+    if (await run(() => deleteConversationNote({ id }))) router.refresh();
     else focusDeleted = null;
   }
 
