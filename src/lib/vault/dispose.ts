@@ -112,7 +112,10 @@ export async function removeListed(admin: Admin, limit = DISPOSE_BATCH, deadline
     // run leaves clears some hundreds of clients a night (a sweep or a purge lists about one client per file). If more clients than that are
     // listed a day, the list grows (safely, it is idempotent): then give the removal its own cron call, or make done take every client of a
     // batch in one call (cross-client, pinned like vault_removals_due).
-    for (const [clientId, paths] of byClient) dropped += await dropRemoved(admin, clientId, paths);
+    for (const [clientId, paths] of byClient) {
+      if (Date.now() > deadline) break; // the rest stay listed; the next run drops them (their objects are already gone)
+      dropped += await dropRemoved(admin, clientId, paths);
+    }
     removed += dropped;
     // a batch that drops nothing (objects Storage keeps) ends the run, so it never loops; the next run tries again
     if (due.length < limit || dropped === 0) break;
