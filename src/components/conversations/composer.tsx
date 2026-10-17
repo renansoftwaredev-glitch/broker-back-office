@@ -10,7 +10,6 @@ import { useSubmit } from "@/components/use-submit";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import type { Snippet } from "@/lib/conversations/inbox";
 import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn } from "@/lib/conversations/compose";
-import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { formatPhone } from "@/lib/contacts/phone";
 import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 
@@ -176,7 +175,6 @@ export function Composer(props: ComposerProps) {
     setDraft({ ...EMPTY, subject: props.replySubject });
     setLater(null);
     setNotice(words);
-    window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED, { detail: { id: conversationId } }));
     router.refresh();
     status.current?.focus();
   };

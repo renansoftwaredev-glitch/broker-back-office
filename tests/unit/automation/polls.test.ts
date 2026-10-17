@@ -115,10 +115,10 @@ test("a poll saves its outcome through the scoped client of its connection's cli
     },
   ]);
   // the cross-client calls are the claims only (the signing reminders' too, Task 84b; the client messages', Task 72; the bulk sends', Task 87;
-  // the repeating invoices', Task 35)
+  // the repeating invoices', Task 35; Send later's, Task R4a-2)
   expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual([
-    "engine_claim", "engine_claim_client_messages", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "invoice_send_claim", "signing_bulk_claim", "signing_due_reminders",
-    "signing_held_due",
+    "engine_claim", "engine_claim_client_messages", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "invoice_send_claim", "scheduled_messages_claim",
+    "signing_bulk_claim", "signing_due_reminders", "signing_held_due",
   ]);
 });
 
