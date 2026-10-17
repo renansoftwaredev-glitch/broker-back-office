@@ -112,7 +112,10 @@ async function precheck(to: Recipient, m: { channel: "sms" | "email"; subject: s
   const { data, error } = await db.rpc("message_copies_check", { p_addresses: copies });
   if (error) throw dbFailure(error, "check the copies");
   const stop = data as { code?: string; address?: string } | null;
-  if (stop?.code) throw invalid({ cc: oneOffWords({ ok: false, code: stop.code, key: stop.address, emailInstead: false }, "email", to.client.timezone) });
+  if (!stop?.code) return;
+  // fix round 4 (R5): under the field that holds the address (the check answers the address as given, the first copy it refuses)
+  const field = (m.cc ?? []).includes(stop.address ?? "") ? "cc" : "bcc";
+  throw invalid({ [field]: oneOffWords({ ok: false, code: stop.code, key: stop.address, emailInstead: false }, "email", to.client.timezone) });
 }
 
 const answer = (data: unknown): Scheduled => {

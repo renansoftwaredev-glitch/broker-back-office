@@ -10,6 +10,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined })); // the composer's page refresh; no page here
 
+import { CODE_MESSAGES } from "@/lib/actions/common";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { drainScheduled } from "@/lib/conversations/drain";
@@ -147,6 +148,10 @@ test("an email's copies: a contact's opt-out is refused by name; another address
     ok: false,
     fieldErrors: { cc: refusedWords },
   });
+  // fix round 4, R5: an address in BCC is refused under BCC, not CC
+  const inBcc = await scheduleMessage({ contact_id: contactId, channel: "email", subject: "Visit", body: "See you Friday.", cc: "boss@else.example.test", bcc: "BEA.copies@example.test", at });
+  expect(inBcc).toMatchObject({ ok: false, fieldErrors: { bcc: refusedWords.replace("bea.copies", "BEA.copies") } });
+  expect(inBcc.ok === false && inBcc.fieldErrors?.cc).toBeFalsy();
   expect(await sendContactMessage({ contact_id: contactId, channel: "email", subject: "Visit", body: "See you Friday.", bcc: "bea.copies@example.test", request_id: randomUUID() })).toEqual({
     ok: false,
     error: refusedWords,
@@ -193,4 +198,43 @@ test("a demo agency's Send now and Send later call no provider and record Demo: 
   } finally {
     ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is no demo again");
   }
+});
+
+// Fix round 4, R1 (M4): a time more than a year out is refused under the date field before the database is asked; the database's own CV003
+// (a time it refuses) is shown there too, never as a form alert.
+test("Send later past a year is refused on the date field, and so is the database's CV003", async () => {
+  const { clientId, contactId, number } = await texting("Send later a year");
+  const { timezone } = ok(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the zone");
+  const asked: string[] = [];
+  // the member's own session, with scheduled_message_add counted, or answered CV003 when `refuse` is on
+  let refuse = false;
+  const member = owner.client;
+  session.client = new Proxy(member, {
+    get(target, key, receiver) {
+      if (key !== "rpc") return Reflect.get(target, key, receiver);
+      return (name: string, args: unknown) => {
+        if (name === "scheduled_message_add") {
+          asked.push(name);
+          if (refuse) return Promise.resolve({ data: null, error: { code: "CV003", message: "send_at is not in the next year" } });
+        }
+        return (target.rpc as (n: string, a: unknown) => unknown)(name, args);
+      };
+    },
+  });
+  const thirteenMonths = isoToWallClock(new Date(Date.now() + 395 * 86_400_000).toISOString(), timezone);
+  expect(await scheduleMessage({ contact_id: contactId, channel: "sms", subject: "", body: "Next year.", from: number, at: thirteenMonths })).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { at: CODE_MESSAGES.CV003 },
+  });
+  expect(asked).toEqual([]); // refused before the database was asked
+
+  refuse = true;
+  const soon = isoToWallClock(new Date(Date.now() + 120_000).toISOString(), timezone);
+  expect(await scheduleMessage({ contact_id: contactId, channel: "sms", subject: "", body: "Soon.", from: number, at: soon })).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { at: CODE_MESSAGES.CV003 },
+  });
+  expect(asked).toEqual(["scheduled_message_add"]);
 });
