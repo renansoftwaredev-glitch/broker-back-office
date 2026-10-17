@@ -17,7 +17,7 @@ import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, 
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
 import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
 import { estimateMessage, estimateValues, issueEstimateLink } from "@/lib/payments/estimates";
-import { claimDraft, hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
+import { CHANGED_MEANWHILE, changedWords, claimDraft, hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
 import { cancelAtProvider, SUBSCRIPTION_COLUMNS } from "@/lib/payments/subscriptions";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -30,7 +30,6 @@ const NO_MONEY = "Only owners, admins and staff with the money permission can se
 const NOT_CONNECTED = "The default payment provider is not connected. An owner or admin can choose one in Settings → Payments.";
 const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
 const NOT_FOUND = "Invoice not found.";
-const CHANGED_MEANWHILE = "This invoice changed meanwhile. Reload the page and try again.";
 const PART_OF_PLAN = "This is one payment of an invoice paid in parts. Change, send or void that invoice instead."; // Task 35
 // re-review N-2: a repeat draft sent after its first due date would bill the periods gone by (the sweep counts from that date)
 const FIRST_DUE_PASSED = "The first due date has passed. Change it, then send.";
@@ -859,8 +858,11 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
           await noReturn();
           await makeInstallments(supabase, db, invoice, provider!, to.contact);
         } else if (provider!.key !== "manual") {
-          await noReturn();
+          // fix round 1 (M-2): no let-go from here but hostInvoice's own (when nothing reached the provider), so the stray uses are freed
+          // only once it returned
+          letGo = false;
           await hostInvoice(db, invoice, provider!, to.contact);
+          await claim!.keep();
         }
         if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
       }
@@ -1049,7 +1051,6 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
         console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
         throw fail("The invoice link could not be made. Please try again.");
       }
-      await noReturn();
       const now = new Date().toISOString();
       if (invoice.split_plan) await openInstallments(db, invoice.id, now);
       const { data: rows, error } = await db
@@ -1059,6 +1060,7 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
         .select("id");
       if (error) throw dbFailure(error, "mark the invoice as sent");
       if (!rows?.length) throw fail(CHANGED_MEANWHILE);
+      await noReturn(); // fix round 1 (M-3): one not split reached no one until it opened; a failed open lets the claim go
       if (invoice.repeat_plan) await startRepeat(db, invoice.id);
       return { ok: true, data: { id: invoice.id } };
     } catch (error) {
@@ -1165,7 +1167,7 @@ export async function extendEstimate(input: { invoice_id: number }): Promise<Act
     // answered or swept meanwhile (both lock the row): nothing changes
     const { data: rows, error } = await scopedDb(createAdminSupabase(), estimate.client_id).update("invoices", { expires_on: expires }).eq("id", estimate.id).eq("status", "open").select("id");
     if (error) throw dbFailure(error, "extend the estimate");
-    if (!rows?.length) throw fail("This estimate changed meanwhile. Reload the page and try again.");
+    if (!rows?.length) throw fail(changedWords("estimate"));
     return { ok: true, data: { expires_on: expires } };
   });
 }

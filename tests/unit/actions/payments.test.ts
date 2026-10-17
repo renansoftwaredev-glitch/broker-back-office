@@ -267,3 +267,27 @@ test("Mark as sent opens a Manual draft with no message, for owners and admins (
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a Manual invoice can be marked as sent. Send this one instead." });
   vi.unstubAllEnvs();
 });
+
+// Task C134 fix round 1 (M-3): a Mark as sent not split reaches no one until its open succeeds. An open that fails lets the claim go (the
+// draft is never left claimed with no message sent), and stray coupon uses are freed only once it is open.
+test("Mark as sent lets its claim go when the open fails, and frees stray coupon uses only once it is open", async () => {
+  vi.stubEnv("LINK_TOKEN_SECRET", "x".repeat(40));
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  const claimed = { ...draft, provider_tried_at: "2026-10-17T12:00:00.000+00:00" };
+  fake.ok("invoices.select", draft);
+  fake.ok("agency_members.select", { role: "admin" });
+  fake.ok("rpc.invoice_issue_token", null);
+  fake.okOnce("invoices.update", [claimed]); // the claim
+  fake.failOnce("invoices.update", { code: "XX000" }); // the open
+  expect(await markInvoiceSent({ invoice_id: 31 })).toMatchObject({ ok: false });
+  expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ provider: "manual" }, { status: "open" }, { provider_tried_at: null }]);
+  expect(fake.all("coupon_redemptions.delete")).toHaveLength(0);
+
+  fake.calls = [];
+  fake.okOnce("invoices.update", [claimed]);
+  fake.ok("invoices.update", [{ id: 31 }]);
+  expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
+  const order = fake.calls.map((c) => c.key).filter((key) => key === "invoices.update" || key === "coupon_redemptions.delete");
+  expect(order).toEqual(["invoices.update", "invoices.update", "coupon_redemptions.delete"]); // claimed, opened, then the strays freed
+  vi.unstubAllEnvs();
+});

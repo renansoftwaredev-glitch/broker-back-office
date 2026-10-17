@@ -618,8 +618,11 @@ test("a save between an estimate send's read and its claim is what the email say
   const nobody = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo" }).select("id").single(), "a contact with no email").id;
   const second = await saveInvoiceDraft(estimateOf(c, nobody, null));
   if (!second.ok) throw new Error(second.error);
+  // another tab's save has just recorded STRAY5's use on it: a refused send leaves that use alone (fix round 1, M-1)
+  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${coupon.data.id}, ${nobody}, ${second.data.id}) returning id`);
   expect(await sendEstimate({ invoice_id: second.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: false });
   expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", second.data.id).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
+  expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", second.data.id), "read the uses")).toEqual([{ coupon_id: coupon.data.id }]);
   expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toMatchObject({ ok: true });
   // refused before the message is made (no email sender): let go too
   fakes.email = null;
@@ -628,6 +631,26 @@ test("a save between an estimate send's read and its claim is what the email say
   // claimed by a send (one cut off, or another tab's): it is being sent, whatever its provider
   superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${second.data.id} returning id`);
   expect(await saveInvoiceDraft({ ...estimateOf(c, nobody, null), invoice_id: second.data.id })).toEqual({ ok: false, error: "This estimate is being sent, so it cannot be changed. Send it again to finish it." });
+
+  // another send claims a draft between this send's read and its claim: changed meanwhile, in an estimate's words (fix round 1, N-1)
+  session.client = owner.client;
+  const third = await saveInvoiceDraft(estimateOf(c, ana, deal));
+  if (!third.ok) throw new Error(third.error);
+  let raced = false;
+  session.client = new Proxy(real, {
+    get(target, key, receiver) {
+      if (key !== "from") return Reflect.get(target, key, receiver);
+      return (table: string) => {
+        if (table === "clients" && !raced) {
+          raced = true;
+          superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${third.data.id} returning id`);
+        }
+        return real.from(table);
+      };
+    },
+  });
+  fakes.email = fakeEmail().sender;
+  expect(await sendEstimate({ invoice_id: third.data.id, channel: "email", request_id: randomUUID() })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
 });
 
 // Task C134 (re-review R-2): the accepted estimate's invoice is made at the provider from the row hostInvoice claimed, never from its

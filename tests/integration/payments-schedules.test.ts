@@ -14,9 +14,11 @@ vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<obje
 
 import { type InvoiceDraftInput, markInvoiceSent, saveCoupon, saveInvoiceDraft, saveTaxRates, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { ProviderError } from "@/lib/automation/errors";
 import { loadRecord } from "@/lib/automation/effects";
 import { loadAllPacks } from "@/lib/packs/load";
 import { type PaymentProvider, type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
+import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { issueDate, splitInstallments } from "@/lib/payments/schedule";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
@@ -415,6 +417,29 @@ test("the deal's balance leaves out late fees", async () => {
   expect(loaded).toEqual({ ok: true, record: { timezone: ZONE, balance: 210_000 } });
 });
 
+// A repeating invoice sent by the owner, and its next one made today by the hourly sweep for the engine to send: that one's id.
+async function nextRepeat(c: number, ana: number, over: Partial<InvoiceDraftInput> = {}): Promise<number> {
+  session.client = owner.client;
+  const plan = { kind: "repeat" as const, frequency: "monthly" as const, interval: "1", ends: "never" as const, max_count: "", ends_on: "", send_days_before: "4" };
+  const saved = await saveInvoiceDraft(draftOf(c, ana, { due_on: addDays(today(), 10), plan, ...over }));
+  if (!saved.ok) throw new Error(saved.error);
+  fakes.email = fakeEmail().sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
+  ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
+  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
+  return ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
+}
+// Another tab's save has just recorded this coupon's use on the invoice (it is about to put the coupon on): the coupon's id.
+async function useRecorded(c: number, ana: number, invoiceId: number, code: string, max = ""): Promise<number> {
+  session.client = owner.client;
+  const coupon = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: max, limit_per_contact: "", starts_on: "", ends_on: "" });
+  if (!coupon.ok) throw new Error(coupon.error);
+  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${coupon.data.id}, ${ana}, ${invoiceId}) returning id`);
+  return coupon.data.id;
+}
+const usesOn = async (invoiceId: number) => ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", invoiceId), "read the uses");
+
 // Task C134 (re-review R-2, concern 1): the engine's send of a repeating invoice's next one claims the draft and sends the row it claimed. A
 // member's save that lands between the engine's read and its claim (the default provider is looked up in between) is what Stripe, the email
 // and the row say; on Manual too. A refused Manual send lets the claim go, so the draft can still be changed.
@@ -422,20 +447,8 @@ test("the engine's repeating send works from the row it claimed: Stripe, the ema
   for (const onStripe of [true, false]) {
     const shop = onStripe ? await stripeShop("Repeat saved meanwhile") : { c: await client("Manual repeat saved meanwhile"), onStripe: () => [] };
     const ana = await contact(shop.c);
-    session.client = owner.client;
-    const plan = { kind: "repeat" as const, frequency: "monthly" as const, interval: "1", ends: "never" as const, max_count: "", ends_on: "", send_days_before: "4" };
-    const saved = await saveInvoiceDraft(draftOf(shop.c, ana, { lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }], due_on: addDays(today(), 10), plan }));
-    if (!saved.ok) throw new Error(saved.error);
-    fakes.email = fakeEmail().sender;
-    expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
-    const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
-    ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
-    expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
-    const issued = ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
-    // a member's save used STRAY5 on it and lost the race for the row: the send keeps no use of it
-    const stray = await saveCoupon({ client_id: shop.c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
-    if (!stray.ok) throw new Error(stray.error);
-    superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${shop.c}, ${stray.data.id}, ${ana}, ${issued}) returning id`);
+    const issued = await nextRepeat(shop.c, ana, { lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }] });
+    await useRecorded(shop.c, ana, issued, "STRAY5"); // a member's save used it and lost the race for the row: the send keeps no use of it
     let done = false;
     const payments: PaymentRegistry = {
       forClient: async (db, pack) => {
@@ -454,24 +467,46 @@ test("the engine's repeating send works from the row it claimed: Stripe, the ema
     expect(email.sent[0]!.body).toContain("for Lawn care and edging: $95.00");
     if (onStripe) expect(shop.onStripe().map((i) => i.amount_due)).toEqual([8_000, 9_500]);
     expect(ok(await admin.from("invoices").select("status, total_cents").eq("id", issued).single(), "read it")).toEqual({ status: "open", total_cents: 9_500 });
-    expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", issued), "read the uses")).toEqual([]);
+    expect(await usesOn(issued)).toEqual([]);
   }
 
-  // refused (the contact has no email address): the owners are told, and the claim is let go
+  // refused (the contact has no email address): the owners are told, the claim is let go, and another tab's just-recorded use is left
+  // alone (fix round 1, M-1)
   const c = await client("Manual repeat refused");
   const ana = await contact(c);
-  session.client = owner.client;
-  const saved = await saveInvoiceDraft(draftOf(c, ana, { due_on: addDays(today(), 10), plan: { kind: "repeat", frequency: "monthly", interval: "1", ends: "never", max_count: "", ends_on: "", send_days_before: "4" } }));
-  if (!saved.ok) throw new Error(saved.error);
-  fakes.email = fakeEmail().sender;
-  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
-  const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
-  ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
-  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
-  const issued = ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
+  const issued = await nextRepeat(c, ana);
+  const kept = await useRecorded(c, ana, issued, "KEEP5");
   ok(await admin.from("contacts").update({ email: null }).eq("id", ana).select("id"), "the contact's email is taken off");
   const email = fakeEmail();
   await tick({ providers: { email: email.sender }, log: quiet });
   expect(email.sent).toEqual([]);
   expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
+  expect(await usesOn(issued)).toEqual([{ coupon_id: kept }]);
+});
+
+// C134 fix round 1 (M-2): the engine's Stripe send frees stray uses only once hostInvoice returned. A provider call that finds no
+// connection lets the draft go (nothing reached Stripe): another tab's save then puts its coupon on, still with the coupon's one use.
+test("the engine's Stripe send that finds no connection lets the draft go with another tab's coupon use kept", async () => {
+  const shop = await stripeShop("Repeat with no connection at the call");
+  const ana = await contact(shop.c);
+  const issued = await nextRepeat(shop.c, ana);
+  const once = await useRecorded(shop.c, ana, issued, "ONCE5", "1");
+  const payments: PaymentRegistry = {
+    forClient: async () => ({
+      ...stripeProvider,
+      createInvoice: async () => {
+        throw new ProviderError("CONNECTION_MISSING", 400, false, null); // the connection was removed after the engine looked
+      },
+    }),
+  };
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender, payments }, log: quiet });
+  expect(email.sent).toEqual([]);
+  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
+  expect(
+    superuserQuery(
+      `update public.invoices set coupon_id = ${once}, coupon_code = 'ONCE5', coupon_cents = 500, total_cents = total_cents - 500 where id = ${issued} and status = 'draft' and provider_tried_at is null returning id`,
+    ),
+  ).toHaveLength(1);
+  expect(ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", once), "read the coupon's uses")).toEqual([{ invoice_id: issued }]);
 });

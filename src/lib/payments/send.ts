@@ -55,40 +55,42 @@ export function invoiceItems(invoice: SendableInvoice): InvoiceItem[] | undefine
   return items;
 }
 
-const CHANGED_MEANWHILE = "This invoice changed meanwhile. Reload the page and try again.";
+/** The words when an invoice or an estimate changed between its read and its write (C134 fix round 1, N-1: the one definition). */
+export const changedWords = (kind: string) => `This ${kind === "estimate" ? "estimate" : "invoice"} changed meanwhile. Reload the page and try again.`;
+export const CHANGED_MEANWHILE = changedWords("invoice");
 
 /**
  * Ruling EN250 (Task 92-5), for every send (Task C134: Send, Mark as sent, an estimate's Send, the engine's repeating send and the provider's
  * hosted invoice): a draft about to be sent is claimed (still a draft, not yet tried at a provider) on the provider it goes out on, in one
  * guarded update that returns the row it took. A save that landed after the send's first read is what goes out, and none lands after the
- * claim (a draft tried at a provider is not saved). A draft tried before (a send cut off) is no longer saved, so it is used as read; another
- * send's claim made after the first read is "changed meanwhile".
+ * claim (a draft tried at a provider is not saved). A draft tried before (a send cut off, or another send in flight) is used only while that
+ * same claim holds: it is read again under that claim's time (C134 fix round 1, M-4, Ruling EN290), so a claim let go and a save made in
+ * between are "changed meanwhile", never an old amount sent. Another send's claim made after the first read is "changed meanwhile" too.
  * - release() lets the claim go while nothing reached a provider or the customer, so the draft can be changed again.
  * - keep() is the point of no return: every use of a coupon the claimed row does not carry is freed (two saves at once can each record one),
  *   so the coupon that goes out is the only one counted. Not earlier (re-review R-3): a send refused before then leaves alone the use
  *   another tab's save has just recorded. A failure here stops nothing: a use left counts its coupon once more (it can be used once
  *   fewer), never a discount the invoice does not carry.
  */
-export async function claimDraft<T extends { id: number; client_id: number; provider_tried_at: string | null; coupon_id: number | null }>(
+export async function claimDraft<T extends { id: number; client_id: number; kind: string; provider_tried_at: string | null; coupon_id: number | null }>(
   db: ScopedDb,
   read: T,
   providerKey: string,
   columns: string,
 ): Promise<{ invoice: T; release: () => Promise<void>; keep: () => Promise<void> }> {
-  let invoice = read;
   let claimedAt: string | null = null;
-  if (!read.provider_tried_at) {
-    const { data: rows, error } = await db
-      .update("invoices", { provider: providerKey, provider_tried_at: new Date().toISOString() })
-      .eq("id", read.id)
-      .eq("status", "draft")
-      .is("provider_tried_at", null)
-      .select(columns);
-    if (error) throw dbFailure(error, "save the invoice");
-    if (!rows?.length) throw fail(CHANGED_MEANWHILE);
-    invoice = { ...read, ...(rows[0] as unknown as T) };
-    claimedAt = invoice.provider_tried_at;
-  }
+  const { data: rows, error } = read.provider_tried_at
+    ? await db.select("invoices", columns).eq("id", read.id).eq("status", "draft").eq("provider_tried_at", read.provider_tried_at)
+    : await db
+        .update("invoices", { provider: providerKey, provider_tried_at: new Date().toISOString() })
+        .eq("id", read.id)
+        .eq("status", "draft")
+        .is("provider_tried_at", null)
+        .select(columns);
+  if (error) throw dbFailure(error, "save the invoice");
+  if (!rows?.length) throw fail(changedWords(read.kind));
+  const invoice: T = { ...read, ...(rows[0] as unknown as T) };
+  if (!read.provider_tried_at) claimedAt = invoice.provider_tried_at;
   const ids = { clientId: invoice.client_id, invoiceId: invoice.id };
   const release = async () => {
     if (!claimedAt) return;
@@ -229,11 +231,12 @@ export async function sendIssuedInvoice(
     claim = await claimDraft(db, read, provider.key, SEND_COLUMNS);
     invoice = claim.invoice;
     if (provider.key !== "manual") {
-      await claim.keep(); // the point of no return
-      claim = null;
+      const hosted = claim;
+      claim = null; // the point of no return: from here only hostInvoice lets the draft go (when nothing reached the provider)
       // a failure here goes up: the claim is tried again (its keys are the invoice's, so nothing is made twice), and after its last try
       // the owners and admins are told
       await hostInvoice(db, { ...invoice, provider: provider.key }, provider, contact);
+      await hosted.keep(); // fix round 1 (M-2): only once hostInvoice can no longer let the draft go
       payable = true;
     }
   }
