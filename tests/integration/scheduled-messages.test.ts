@@ -13,6 +13,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the composer's p
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { drainScheduled } from "@/lib/conversations/drain";
+import { deliveryWords } from "@/lib/conversations/status";
 import { isoToWallClock } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
@@ -164,4 +165,32 @@ test("an email's copies: a contact's opt-out is refused by name; another address
     cc: ["boss@else.example.test"],
     bcc: ["files@else.example.test"],
   });
+});
+
+// Fix round 2, Ruling EN283: a demo agency's sends, Send now and Send later alike, go through every gate and then reach no provider: each is
+// recorded "Demo: not sent" (status demo), the same path the engine's tick takes for a demo client.
+test("a demo agency's Send now and Send later call no provider and record Demo: not sent", async () => {
+  const { clientId, contactId, account, number } = await texting("Send later demo");
+  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
+  try {
+    session.client = owner.client;
+    expect(await sendContactMessage({ contact_id: contactId, channel: "sms", subject: "", body: "Demo now.", from: number, request_id: randomUUID() })).toEqual({
+      ok: true,
+      data: { message_id: expect.any(Number), status: "demo" },
+    });
+    const id = await scheduleDue(clientId, contactId, number, "Demo later.");
+    const asked: string[] = [];
+    const sms = { send: async ({ body }: { body: string }) => (asked.push(body), { providerId: `fake-${randomUUID()}` }) };
+    expect(await drainScheduled(admin, { providers: { sms }, deadline: Date.now() + 20_000, log: console })).toBe(1);
+    expect(asked).toEqual([]); // no sender was called
+    expect(sendsOf(account)).toHaveLength(0); // nothing reached Twilio
+    const sent = ok(await admin.from("messages").select("id, status, error_code, provider_id, body").eq("client_id", clientId).eq("direction", "out").order("id"), "read the messages");
+    expect(sent.map((m) => [m.status, m.provider_id, deliveryWords({ direction: "out", status: m.status, error_code: m.error_code })])).toEqual([
+      ["demo", null, "Demo: not sent"],
+      ["demo", null, "Demo: not sent"],
+    ]);
+    expect(ok(await admin.from("scheduled_messages").select("status, sent_message_id").eq("id", id).single(), "read the row")).toEqual({ status: "sent", sent_message_id: sent[1]!.id });
+  } finally {
+    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is no demo again");
+  }
 });
