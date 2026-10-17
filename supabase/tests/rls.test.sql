@@ -149,6 +149,8 @@ insert into scheduled_messages (client_id, conversation_id, contact_id, channel,
 insert into conversation_notes (client_id, conversation_id, author_user_id, body)
   select v.client_id, v.id, case c.name when 'A' then '11111111-1111-1111-1111-111111111111'::uuid else '22222222-2222-2222-2222-222222222222'::uuid end, 'A note'
   from conversations v join clients c on c.id = v.client_id;
+-- each person's call settings (Task R4b-1): the owners' own rows. A row has no client_id: it is the person's alone, on every client
+insert into user_call_settings (user_id, cell_e164) values ('11111111-1111-1111-1111-111111111111', '+13125550190'), ('22222222-2222-2222-2222-222222222222', '+13125550191');
 -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
 -- review and the switch per client
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
@@ -321,7 +323,8 @@ select is(
   pg_temp.rows_of_client((select a from fx)),
   (select string_agg(tablename, ',' order by tablename) from pg_tables
    where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
-                                                     'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars')),
+                                                     'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars',
+                                                     'user_call_settings')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
