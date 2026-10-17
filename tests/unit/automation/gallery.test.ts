@@ -40,6 +40,33 @@ function withTemplate(packs: GalleryPack[], packKey: string, key: string, templa
   });
 }
 
+// Task 92-10b fix round 1 (M3): a "Workflow trigger" condition reads the trigger's sentence quoted and in lower case, as the builder does
+test("describeDefinition quotes the trigger's sentence in a Workflow trigger condition", () => {
+  const def = parseDefinition(
+    {
+      schema: 1,
+      triggers: [{ id: "t_tag00001", kind: "contact.tag_added", params: { tag: "vip" } }, { id: "t_manual01", kind: "manual", params: {} }],
+      nodes: [
+        {
+          id: "n_branch01",
+          type: "if_else",
+          branches: [
+            { label: "VIP", when: { any: [{ all: [{ field: "run.trigger", op: "eq", value: "t_tag00001" }] }] }, nodes: [{ id: "n_note0001", type: "action", kind: "add_note", params: { text: "Tagged" } }] },
+            { label: "Gone", when: { any: [{ all: [{ field: "run.trigger", op: "neq", value: "t_gone0001" }] }] }, nodes: [] },
+          ],
+          else: [],
+        },
+      ],
+    },
+    "draft",
+  );
+  expect(def.ok).toBe(true);
+  if (!def.ok) return;
+  const lines = describeDefinition(def.def).steps;
+  expect(lines[0]).toBe('If workflow trigger is “the tag "vip" is added to a contact”: add the note "Tagged"');
+  expect(lines[1]).toBe("If workflow trigger is not a trigger it no longer has: go on");
+});
+
 test("a shared template appears once, under For every business", () => {
   const packs = filePacks();
   const gallery = galleryFrom(packs);

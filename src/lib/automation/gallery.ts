@@ -4,7 +4,7 @@
 // pack in the packs table (EN64), never from the browser.
 import { z } from "zod";
 import { actionSpec, triggerSpec } from "./catalog";
-import { type BranchWhen, CONDITION_FIELDS, describeWhen } from "./conditions";
+import { type BranchWhen, CONDITION_FIELDS, describeWhen, triggerValue } from "./conditions";
 import { isStatusOnly } from "./content";
 import { childLists, parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { duration, recurringWords, stepLabel } from "./describe";
@@ -207,7 +207,7 @@ function conditionWords(def: WorkflowDefinition, names: GalleryNames) {
     if (field === "deal.stage_key") return names.stage?.(value);
     if (field === "run.trigger") {
       const trigger = def.triggers.find((t) => t.id === value);
-      return trigger ? lowerFirst(triggerSpec(trigger.kind)?.describe(trigger.params, names) ?? "a trigger") : "a trigger it no longer has";
+      return trigger ? triggerValue(triggerSpec(trigger.kind)?.describe(trigger.params, names) ?? "a trigger") : "a trigger it no longer has";
     }
     return undefined;
   };

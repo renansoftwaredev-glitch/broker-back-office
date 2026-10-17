@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, loadInvoice, matchesWhen, opWords, readsLatestDeal } from "@/lib/automation/conditions";
+import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, loadInvoice, matchesWhen, opWords, readsLatestDeal, triggerValue } from "@/lib/automation/conditions";
 
 // Sunday 2026-10-11 15:00 UTC (10:00 AM in Chicago)
 const NOW = Date.parse("2026-10-11T15:00:00Z");
@@ -188,6 +188,14 @@ test("tags, lists and yes or no fields", () => {
 
 test("describeWhen reads the conditions as one sentence with no codes", () =>
   expect(describeWhen(bigDealOrVip, label)).toBe('Deal value is at least $5,000.00, or tags include "vip"')); // Task 100c: a tag in quotes
+
+// Task 92-10b fix round 1 (M3): a trigger's sentence, as a condition's value, is quoted and starts in lower case
+test("a trigger's sentence in a condition is quoted and in lower case, never 'is A deal enters'", () => {
+  expect(triggerValue("A deal enters the stage Quote sent in the Sales pipeline")).toBe("“a deal enters the stage Quote sent in the Sales pipeline”");
+  expect(triggerValue('The tag "vip" is added to a contact')).toBe("“the tag \"vip\" is added to a contact”");
+  const words = (field: string) => (field === "run.trigger" ? triggerValue("A new lead arrives") : undefined);
+  expect(describeWhen(when([{ field: "run.trigger", op: "eq", value: "t_form01" }]), label, words)).toBe("Workflow trigger is “a new lead arrives”");
+});
 
 test("describeWhen words every operator, and names choices the way the owner sees them", () => {
   const words = (field: string, value: string) => (field === "run.trigger" && value === "t_form01" ? "New lead" : undefined);

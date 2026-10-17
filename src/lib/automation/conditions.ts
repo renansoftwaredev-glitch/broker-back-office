@@ -1,4 +1,4 @@
-// If/else conditions (Task 73): rows of field, operator and value on the run's records, joined by AND inside a set, sets joined by OR
+// If / else conditions (Task 73): rows of field, operator and value on the run's records, joined by AND inside a set, sets joined by OR
 // (GoHighLevel's If/Else). The operators and their value rules are the contact list's (segmentFilterSchema, contacts_in_segment), so a
 // branch on contact fields agrees with the list's filter (engine-branches.test.ts). Ruling 26: a missing, empty or blank value matches
 // only "is empty". No server imports (the builder reads this file); loadFacts reads through the client it is given.
@@ -436,6 +436,9 @@ export async function loadFacts(
 // ---------------------------------------------------------------- in words
 
 const lowerFirst = (text: string) => (/^[A-Z](?![A-Z])/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text); // a word in capitals stays
+/** A trigger's sentence as the value of a "Workflow trigger" condition: quoted, in lower case ("workflow trigger is “a deal enters a stage”"),
+ *  never "workflow trigger is A deal enters a stage" (Task 92-10b fix round 1, M3). The builder and the gallery say it the same way. */
+export const triggerValue = (summary: string): string => `“${lowerFirst(summary)}”`;
 const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // formatMoney's words (@/lib/format), without that module's phone library in the builder's bundle
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { CALC_OPS, type CalcOp, isCalcType, opsFor as calcOpsFor } from "@/lib/automation/calc";
 import { actionSpec, PLACEHOLDER_HELP } from "@/lib/automation/catalog";
 import {
-  BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
+  BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal, triggerValue,
 } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
@@ -548,7 +548,7 @@ const WORKFLOW_SCOPES = [
 // amount: money added or taken away in dollars (kept in cents), a count of days, months or years for a date, else a number. Three
 // selects and a number; the card's sentence above them reads it back ("Add 6 months to Last service").
 const UNIT_MAX: Record<string, number> = { days: 36_500, months: 1_200, years: 100 };
-function CalcFields({ id, params, onChange }: { id: string; params: Params; onChange: (params: Params) => void }) {
+export function CalcFields({ id, params, onChange }: { id: string; params: Params; onChange: (params: Params) => void }) {
   const { options } = useBuilder();
   const object = params.object === "contact" || params.object === "deal" ? params.object : "";
   const fields = options.fields.filter((f) => f.object === (object === "deal" ? "opportunity" : "contact") && isCalcType(f.type));
@@ -792,7 +792,7 @@ function opsFor(field: ConditionField | undefined): ConditionOp[] {
 }
 
 // A condition whose value fits its field and operator, so the draft always saves: the value is kept when it still fits, else a default.
-function fitted(field: ConditionField | undefined, op: ConditionOp, previous: Condition, choices: [string, string][], zone: string): Condition {
+export function fitted(field: ConditionField | undefined, op: ConditionOp, previous: Condition, choices: [string, string][], zone: string): Condition {
   const base = { field: field?.key ?? previous.field, op };
   if (NO_VALUE_OPS.includes(op)) return base;
   const value = previous.field === base.field ? previous.value : undefined;
@@ -938,7 +938,7 @@ function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: st
 
 // A path's (or a condition wait's) conditions: sets joined by OR, each a list of conditions joined by AND (GoHighLevel's If/Else groups),
 // and the sentence they make, after `lead`. Every control is a native field with its own name, so the whole editor works from the keyboard.
-function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legend: string; lead: string; when: BranchWhen; onChange: (when: BranchWhen) => void }) {
+export function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legend: string; lead: string; when: BranchWhen; onChange: (when: BranchWhen) => void }) {
   const { options, def, names } = useBuilder();
   const fields = conditionFields(options);
   const sets = when.any;
@@ -947,7 +947,11 @@ function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legen
   // a value in the owner's words: a stage, a trigger or an option by its name, a custom money field in dollars
   const words = (key: string, value: string) => {
     const field = fields.find((f) => f.key === key);
-    if (field?.type === "choice") return choicesOf(field, options, def, names).find(([v]) => v === value)?.[1] ?? "a choice that is not available";
+    if (field?.type === "choice") {
+      const found = choicesOf(field, options, def, names).find(([v]) => v === value)?.[1];
+      if (found === undefined) return "a choice that is not available";
+      return key === "run.trigger" ? triggerValue(found) : found; // the trigger's sentence is quoted here, as in the gallery (M3)
+    }
     return field?.type === "money" && key !== "deal.value_cents" && !Number.isNaN(Number(value)) ? dollars(Number(value)) : undefined;
   };
   return (
@@ -1400,7 +1404,7 @@ function PathName({ id, value, onChange }: { id: string; value: string; onChange
   );
 }
 
-// "Split": 2 to 5 paths, each with a share in percent and steps of its own. A contact takes one path by a hash of the workflow, the step and
+// "Split the traffic": 2 to 5 paths, each with a share in percent and steps of its own. A contact takes one path by a hash of the workflow, the step and
 // the contact (split.ts), so it always takes the same one again. The shares start equal and are shared out equally again whenever a path is
 // added or removed; they must add up to 100 before publishing, and the card says so as it stands. The runs per path of the last 30 days sit
 // under the paths.
