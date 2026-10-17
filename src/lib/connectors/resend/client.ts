@@ -94,17 +94,19 @@ const fromField = (address: string, name: string | undefined) => (name === undef
  */
 export function resendSender(db: ScopedDb): EmailSender {
   return {
-    async send({ clientId, to, subject, body, headers, fromName, replyTo, idempotencyKey }) {
+    async send({ clientId, to, subject, body, headers, fromName, replyTo, idempotencyKey, cc, bcc }) {
       const { key, from } = await resendKey(db);
       let extra: [string, string][];
       try {
-        extra = checkEmailParts({ from, to, subject, headers, fromName, replyTo });
+        extra = checkEmailParts({ from, to, subject, headers, fromName, replyTo, cc, bcc });
       } catch {
         throw new ProviderError("RESEND_BAD_MESSAGE", 400, false, null);
       }
       const message = {
         from: fromField(from, fromName),
         to: [to],
+        ...(cc?.length && { cc }),
+        ...(bcc?.length && { bcc }),
         subject,
         text: body,
         ...(replyTo !== undefined && { reply_to: replyTo }),

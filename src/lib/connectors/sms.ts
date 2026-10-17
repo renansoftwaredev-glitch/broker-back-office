@@ -8,7 +8,8 @@ import { ghlSmsSender } from "./ghl-sms/sms";
 import { twilioSender } from "./twilio/sms";
 
 // "Sent" means the provider accepted the text; its delivery comes later (Twilio's status callback, Task 27).
-export type SmsSender = { send(input: { clientId: number; to: string; body: string; messageId: number }): Promise<{ providerId: string }> };
+// from (Task R4a-2): one of the client's own numbers the composer chose; without it the provider picks (Twilio: the Messaging Service's sender pool)
+export type SmsSender = { send(input: { clientId: number; to: string; body: string; messageId: number; from?: string }): Promise<{ providerId: string }> };
 
 /** The sender the client's settings name, for the client of `db`; null when it is not built yet. */
 export function smsSenderFor(db: ScopedDb, settings: Pick<Tables<"messaging_settings">, "sms_provider"> | null): SmsSender | null {

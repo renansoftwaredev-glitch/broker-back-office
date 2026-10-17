@@ -23,6 +23,7 @@ import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner, resendHeld, sendBulkItem } from "@/lib/signing/mail";
 import { sendClientMessage } from "@/lib/connectors/client-messages";
 import { sendIssuedInvoice } from "@/lib/payments/send";
+import { drainScheduled } from "@/lib/conversations/drain";
 import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
@@ -212,6 +213,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await heldSigningEmails();
   if (Date.now() < deadline) await bulkSends();
   if (Date.now() < deadline) await invoiceSends();
+  if (Date.now() < deadline) await drainScheduled({ admin, providers, deadline, log }); // Send later (Task R4a-2)
   if (alertEmails) await alerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
   return totals;

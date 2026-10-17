@@ -10,7 +10,8 @@
 //   GET  /2010-04-01/Accounts/{AC}/Recordings/{RE}.mp3                    a voicemail's audio, only once it is completed (else 404; Task 83)
 //   POST /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers.json              buy one (PhoneNumber)
 //   GET  /2010-04-01/Accounts/{AC}/AvailablePhoneNumbers/US/Local.json    search by AreaCode
-//   POST /2010-04-01/Accounts/{AC}/Messages.json                          send (MessagingServiceSid, To, Body, StatusCallback)
+//   POST /2010-04-01/Accounts/{AC}/Messages.json                          send (MessagingServiceSid, To, Body, StatusCallback; From from the
+//                                                                         service's sender pool, else 21606)
 //   GET  /2010-04-01/Accounts/{AC}/Messages/{SM}.json                     a message's status
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
@@ -44,7 +45,8 @@ export type MockNumber = {
   trunk_sid: string;
 };
 export type MockService = { sid: string; friendly_name: string; inbound_request_url: string | null; use_inbound_webhook_on_number: boolean; numbers: string[] };
-export type MockMessage = { sid: string; to: string; body: string; messaging_service_sid: string; status_callback: string; status: string };
+// from: the number the send asked for (Task R4a-2), null when the service picked
+export type MockMessage = { sid: string; to: string; body: string; messaging_service_sid: string; status_callback: string; status: string; from: string | null };
 export type MockAccount = {
   sid: string;
   token: string;
@@ -267,7 +269,9 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       const service = account.services.find((s) => s.sid === form.MessagingServiceSid);
       if (!service) return error(response, 400, 21701, "The Messaging Service does not exist");
       if (service.numbers.length === 0) return error(response, 400, 21704, "The Messaging Service contains no phone numbers");
-      const message: MockMessage = { sid: sid("SM"), to: form.To ?? "", body: form.Body ?? "", messaging_service_sid: service.sid, status_callback: form.StatusCallback ?? "", status: "accepted" };
+      const pool = account.numbers.filter((n) => service.numbers.includes(n.sid)).map((n) => n.phone_number);
+      if (form.From && !pool.includes(form.From)) return error(response, 400, 21606, "The From phone number is not a valid, SMS-capable inbound phone number or short code for your account.");
+      const message: MockMessage = { sid: sid("SM"), to: form.To ?? "", body: form.Body ?? "", messaging_service_sid: service.sid, status_callback: form.StatusCallback ?? "", status: "accepted", from: form.From ?? null };
       account.messages.push(message);
       return json(response, 201, { ...message, account_sid: account.sid });
     }

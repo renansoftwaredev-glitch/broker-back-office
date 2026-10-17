@@ -45,6 +45,7 @@ export const REASON_TEXT: Record<string, string> = {
   SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
   GATE_ERROR: "the sending rules could not be checked",
   NO_CONTACT: "the run has no contact to send it to",
+  SCHEDULED_BY_GONE: "the person who scheduled it no longer works on this client", // Send later (Task R4a-2)
   NO_PHONE: "they have no phone number",
   NO_EMAIL: "they have no email address",
   // a one-off message's outcome (Task 38, one-off.ts): never stored, said in the form

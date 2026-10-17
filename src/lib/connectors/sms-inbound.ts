@@ -94,6 +94,8 @@ export const optOutConfirmation = (business: string) => `${business}: you will n
 export type InboundText = {
   provider: "twilio" | "telnyx" | "ghl";
   from: string;
+  /** The client's number it came in on (Twilio's To), kept so the composer answers from it (Task R4a-2); providers without one leave it out. */
+  to?: string;
   body: string;
   providerId: string;
   /** Twilio's OptOutType (START, STOP or HELP) when Twilio matched the text itself; providers without one leave it out. */
@@ -143,6 +145,7 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     provider: input.provider,
     provider_id: input.providerId,
     body: input.body,
+    client_number: input.to && E164.test(input.to) ? input.to : null,
   });
   if (stored.error?.code === "23505") return "duplicate";
   if (stored.error) throw new DbError("store the text", stored.error.code);

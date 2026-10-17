@@ -141,6 +141,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   PL003: "Only an owner can mark an account as Trifecta's own.",
   // the Conversations inbox (Task R4a-1): a conversation of a client the member does not reach, or one that does not exist (no oracle)
   CV001: "This conversation was not found. Open the inbox again.",
+  // Send later (Task R4a-2): a scheduled message of a client the member does not reach, or one that does not exist (no oracle)
+  CV002: "This scheduled message was not found. It may have been cancelled.",
+  CV003: "Choose a time after now and within a year.",
+  CV004: "This message is about to go or has gone, so it can no longer be changed. Cancel works until it starts to go.",
+  CV005: "That number is not one of this business's texting numbers.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

@@ -14,7 +14,7 @@ export const statusCallbackUrl = (messageId: number) => appUrl(`/api/hooks/twili
 /** The sender for the client of `db`: its connected Twilio account and Messaging Service. */
 export function twilioSender(db: ScopedDb): SmsSender {
   return {
-    async send({ to, body, messageId }) {
+    async send({ to, body, messageId, from }) {
       let callback: string;
       try {
         callback = statusCallbackUrl(messageId);
@@ -25,7 +25,8 @@ export function twilioSender(db: ScopedDb): SmsSender {
       if (!serviceSid) throw new ProviderError("TWILIO_NOT_CONNECTED", 401, false, null);
       const answer = await twilioCall<{ sid?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages.json`, {
         method: "POST",
-        form: { MessagingServiceSid: serviceSid, To: to, Body: body, StatusCallback: callback },
+        // a From from the service's own sender pool picks that number (Task R4a-2); without one Twilio picks
+        form: { MessagingServiceSid: serviceSid, ...(from && { From: from }), To: to, Body: body, StatusCallback: callback },
       }).catch((error: unknown) => {
         throw asHold(error);
       });

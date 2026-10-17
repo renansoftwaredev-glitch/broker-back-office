@@ -92,6 +92,10 @@ export type OneOff = {
   // not run on them, since the caller checked the template and the staff-typed values (messageProblems, EF7), never a record's name
   rendered?: boolean;
   sendAnyway?: boolean; // default true (review M7: a member's own send); false: a closed day holds it too (Task 72)
+  // Task R4a-2, the composer: a text's number (one of the client's own, checked by the caller) and an email's copies (checked addresses)
+  from?: string;
+  cc?: string[];
+  bcc?: string[];
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -195,6 +199,11 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer });
   }
   const messageId = begun.message_id!;
+  // the number this text goes from, so the composer starts from it next time (Task R4a-2); only a hint, so a failure never stops the send
+  if (channel === "sms" && message.from) {
+    const { error: numberError } = await db.update("messages", { client_number: message.from }).eq("id", messageId);
+    if (numberError) console.error("one-off message: its number was not recorded", { code: numberError.code, clientId: to.clientId, messageId });
+  }
 
   // the contact's first text gets the business name and the STOP line, in the sent text and the stored copy alike
   let body = out.body;
@@ -212,8 +221,10 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   let providerId: string;
   try {
     if (client.demo) providerId = "demo";
-    else if (email) providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}` })).providerId;
-    else providerId = (await sms!.send({ clientId: to.clientId, to: String(begun.to), body, messageId })).providerId;
+    else if (email) {
+      const copies = { ...(message.cc?.length && { cc: message.cc }), ...(message.bcc?.length && { bcc: message.bcc }) };
+      providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}`, ...copies })).providerId;
+    } else providerId = (await sms!.send({ clientId: to.clientId, to: String(begun.to), body, messageId, ...(message.from && { from: message.from }) })).providerId;
   } catch (failure) {
     const code = failure instanceof ProviderError && /^[A-Z0-9_]{1,64}$/.test(failure.code) ? failure.code : "UNEXPECTED";
     console.error("one-off message: the provider call failed", { code, clientId: to.clientId, messageId });

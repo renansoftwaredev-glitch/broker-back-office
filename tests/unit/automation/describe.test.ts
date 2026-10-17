@@ -115,6 +115,11 @@ const NOT_REASONS: Record<string, string> = {
   PHONE_NUMBER: "as above",
   // Task R4a-1: the inbox's refusal of a conversation the member does not reach (or that does not exist); a CODE_MESSAGES code, never a run's
   CV001: "conversation_read, conversation_unread and conversation_archive's no-oracle refusal, said by CODE_MESSAGES; never a run's reason",
+  // Task R4a-2: Send later's refusals (scheduled_message_add, _edit, _cancel), said by CODE_MESSAGES; never a run's reason
+  CV002: "the no-oracle refusal of a scheduled message the member does not reach",
+  CV003: "a send time not in the next year",
+  CV004: "a scheduled message that can no longer change",
+  CV005: "a number that is not the client's",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

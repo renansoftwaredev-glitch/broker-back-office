@@ -59,6 +59,16 @@ test("buildMime encodes a non-ASCII subject and base64url-encodes the message", 
   expect(values(parse(buildMime({ from: FROM, to: "a@example.test", subject: "Your visit", body: "x" })).headers, "Subject")).toEqual(["Your visit"]);
 });
 
+test("the composer's CC and BCC (Task R4a-2): one line each, every address checked", () => {
+  const parsed = parse(buildMime({ from: FROM, to: "a@example.test", subject: "S", body: "x", cc: ["b@example.test", "c@example.test"], bcc: ["d@example.test"] }));
+  expect(values(parsed.headers, "Cc")).toEqual(["b@example.test, c@example.test"]);
+  expect(values(parsed.headers, "Bcc")).toEqual(["d@example.test"]);
+  expect(values(parse(buildMime({ from: FROM, to: "a@example.test", subject: "S", body: "x" })).headers, "Cc")).toEqual([]);
+  const injected = ["b@example.test", "Bcc: e@x.test"].join(String.fromCharCode(13, 10));
+  expect(() => buildMime({ from: FROM, to: "a@example.test", subject: "S", body: "x", cc: [injected] })).toThrow();
+  expect(() => buildMime({ from: FROM, to: "a@example.test", subject: "S", body: "x", bcc: ["no"] })).toThrow();
+});
+
 test("marketing mail carries List-Unsubscribe and List-Unsubscribe-Post", () => {
   const url = "https://app.example.test/u/eyJjIjo3LCJrIjo0Mn0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
   const headers = { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };

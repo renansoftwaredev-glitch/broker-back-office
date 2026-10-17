@@ -21,6 +21,8 @@ export type EmailSender = {
     fromName?: string;
     replyTo?: string;
     idempotencyKey?: string;
+    cc?: string[]; // Task R4a-2: the composer's CC and BCC, each address checked (checkEmailParts)
+    bcc?: string[];
   }): Promise<{ providerId: string }>;
 };
 
