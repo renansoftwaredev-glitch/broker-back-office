@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(118);
 
 -- Self-contained (as conversations.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -61,18 +61,6 @@ grant select on fx to authenticated, service_role;
 create function pg_temp.as_user(p_user uuid, p_aal text default 'aal2') returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
 $$;
--- a statement's plan as text
-create function pg_temp.plan_of(p_sql text) returns text language plpgsql as $$
-declare
-  v_line text;
-  v_plan text := '';
-begin
-  for v_line in execute 'explain ' || p_sql loop
-    v_plan := v_plan || v_line || E'\n';
-  end loop;
-  return v_plan;
-end;
-$$;
 grant execute on function pg_temp.as_user(uuid, text) to authenticated, service_role;
 create temp table before_note as select id, preview, unread, last_at, last_direction, last_inbound_at, inbound_seq, archived_at, updated_at from conversations;
 
@@ -118,6 +106,9 @@ select throws_ok($$select public.conversation_note_add((select ann from fx), rep
 select lives_ok($$select public.conversation_note_add((select ann from fx), repeat('word ', 1000), '{}')$$, '5,000 characters is fine');
 select throws_ok($$select public.conversation_note_add((select ann from fx), 'hi', array_fill('44444444-4444-4444-4444-444444444444'::uuid, array[51]))$$,
   '22023', null, 'more than 50 mentions is refused');
+-- fix round 1, M-2: the stored (masked) words are what must fit: 4,992 characters with 312 SSNs grow to 6,552 once masked
+select throws_ok($$select public.conversation_note_add((select ann from fx), repeat('SSN 123-45-6789 ', 312), '{}')$$,
+  'CV009', 'note too long once masked', 'a note that masking would push over 5,000 characters is refused with its own code, never 23514');
 
 -- not yours = unknown, membership first, aal2
 select throws_ok($$select public.conversation_note_add((select dee from fx), 'hi', '{}')$$, 'CV001', 'conversation not found', 'another client''s conversation: CV001');
@@ -181,6 +172,8 @@ select is((select count(*) from notifications where user_id = (select d from fx)
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
 select throws_ok($$select public.conversation_note_edit((select id from added), '', '{}')$$, '22023', null, 'an edit to nothing is refused');
+select throws_ok($$select public.conversation_note_edit((select id from added), repeat('SSN 123-45-6789 ', 312), '{}')$$,
+  'CV009', 'note too long once masked', 'and so is an edit that masking would push over 5,000');
 reset role;
 -- 16 minutes later
 update conversation_notes set created_at = now() - interval '16 minutes' where id = (select id from added);
@@ -228,19 +221,102 @@ select results_eq($$select id, inbound_seq from public.conversation_list((select
 reset role;
 select pg_temp.as_user((select m2 from fx));
 set local role authenticated;
-select is((select count(*) from public.conversation_list((select a from fx), p_q => 'furnace')), 0::bigint, 'another agency finds nothing in A');
-select results_eq($$select id from public.conversation_list((select c from fx), p_q => 'furnace')$$, $$select dee from fx$$, 'and only its own in C');
+select is((select count(*) from public.conversation_list((select a from fx), p_q => 'furnace')), 0::bigint,
+  'another agency''s search of A finds nothing (its list of A is empty under RLS; the helper, called directly, refuses: below)');
+select is((select count(*) from public.conversation_list((select a from fx))), 0::bigint, 'its list of A without a search is empty (RLS)');
+select results_eq($$select id from public.conversation_list((select c from fx), p_q => 'furnace')$$, $$select dee from fx$$, 'and it finds only its own in C');
 reset role;
--- the search's own expressions are served by the two GIN indexes (sequential scans off: on these few rows a scan is cheaper; the report
--- shows the planner choosing the index unforced on a large table)
-set local enable_seqscan = off;
-select ok(pg_temp.plan_of($$select 1 from public.messages m where to_tsvector('simple'::regconfig, m.body) @@ (select 'furn:*'::tsquery)$$)
-            ~ 'Bitmap Index Scan on messages_body_search_idx', 'EXPLAIN: the message search uses messages_body_search_idx');
-select ok(pg_temp.plan_of($$select 1 from public.conversation_notes n where to_tsvector('simple'::regconfig, n.body) @@ (select 'furn:*'::tsquery)$$)
-            ~ 'Bitmap Index Scan on conversation_notes_body_search_idx', 'EXPLAIN: the note search uses conversation_notes_body_search_idx');
-reset enable_seqscan;
-select ok((select prosrc ~ $re$to_tsvector\('simple'::regconfig, m\.body\) @@$re$ and prosrc ~ $re$to_tsvector\('simple'::regconfig, n\.body\) @@$re$
-           from pg_proc where proname = 'conversation_list'), 'conversation_list searches with the indexes'' own expressions');
+
+-- Fix round 1, I-1 and I-2: the member's search reads the two GIN indexes (a definer helper: under RLS, @@ and to_tsvector are not
+-- leakproof, so a member's own query could only filter every message of the client), and a list without a search reads no message or
+-- note at all. Seed: 4,000 texts on A (Ann and Bo), one "zeppelin" text on A (Cal), 1,000 "zeppelin" texts on C (Dee) and 1,000 notes on
+-- A; user triggers off for the seed only (masking 6,000 bodies is slow and nothing here needs it), then the planner's statistics.
+alter table public.messages disable trigger user;
+alter table public.conversation_notes disable trigger user;
+insert into messages (client_id, contact_id, channel, direction, status, provider, body, created_at)
+  select k.client_id, k.id, 'sms', 'in', 'received', 'twilio', 'Routine question number ' || g, now() - interval '6 hours' - g * interval '1 second'
+  from contacts k, generate_series(1, 2000) g where k.first_name in ('Ann', 'Bo');
+insert into messages (client_id, contact_id, channel, direction, status, provider, body, created_at)
+  select k.client_id, k.id, 'sms', 'in', 'received', 'twilio', 'A zeppelin is overhead ' || g, now() - interval '6 hours' - g * interval '1 second'
+  from contacts k, generate_series(1, 1000) g where k.first_name = 'Dee';
+insert into messages (client_id, contact_id, channel, direction, status, provider, body, created_at)
+  select k.client_id, k.id, 'email', 'out', 'sent', 'resend', 'Is that a zeppelin on your roof?', now() - interval '6 hours'
+  from contacts k where k.first_name = 'Cal';
+insert into conversation_notes (client_id, conversation_id, author_user_id, body)
+  select a, ann, m, 'Routine note ' || g from fx, generate_series(1, 1000) g;
+alter table public.messages enable trigger user;
+alter table public.conversation_notes enable trigger user;
+analyze public.messages;
+analyze public.conversation_notes;
+-- reads of a table in this transaction: its sequential scans and every one of its index scans
+create function pg_temp.reads(p_table regclass) returns bigint language sql as $$
+  select pg_stat_get_xact_numscans(p_table) + coalesce((select sum(pg_stat_get_xact_numscans(i.indexrelid)) from pg_index i where i.indrelid = p_table), 0)::bigint;
+$$;
+-- a statement's execution time (EXPLAIN ANALYZE), run as whoever calls it
+create function pg_temp.ms(p_sql text) returns numeric language plpgsql as $$
+declare
+  v json;
+begin
+  execute 'explain (analyze, format json) ' || p_sql into v;
+  return (v -> 0 ->> 'Execution Time')::numeric;
+end;
+$$;
+-- a statement's plan as text, run as whoever calls it
+create function pg_temp.plan_as(p_sql text) returns text language plpgsql as $$
+declare
+  v_line text;
+  v_plan text := '';
+begin
+  for v_line in execute 'explain (analyze, costs off, timing off) ' || p_sql loop
+    v_plan := v_plan || v_line || E'\n';
+  end loop;
+  return v_plan;
+end;
+$$;
+grant execute on function pg_temp.ms(text), pg_temp.plan_as(text) to authenticated;
+create temp table gin_before as
+select pg_stat_get_xact_numscans('public.messages_body_search_idx'::regclass) as messages,
+       pg_stat_get_xact_numscans('public.conversation_notes_body_search_idx'::regclass) as notes;
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select results_eq($$select id, match from public.conversation_list((select a from fx), p_q => 'zeppelin')$$,
+  $$select cal, 'Is that a zeppelin on your roof?' from fx$$, 'the member finds the one text among 4,000 on A, never C''s 1,000');
+select cmp_ok(pg_temp.ms(format($$select * from public.conversation_list(%s, p_q => 'zeppelin')$$, (select a from fx))), '<', 1000::numeric,
+  'EXPLAIN ANALYZE as the member: the search is bounded (under a second; about 3 ms on an idle machine)');
+reset role;
+select ok((select pg_stat_get_xact_numscans('public.messages_body_search_idx'::regclass) > b.messages
+                  and pg_stat_get_xact_numscans('public.conversation_notes_body_search_idx'::regclass) > b.notes from gin_before b),
+  'the member''s search read messages_body_search_idx and conversation_notes_body_search_idx (index scans counted in this transaction)');
+-- the helper itself: the caller's reach first, then only that client's rows
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select results_eq($$select contact_id from public.conversation_search_hits((select a from fx), 'zeppelin')$$,
+  $$select id from contacts where first_name = 'Cal'$$, 'the helper returns A''s matches only');
+select throws_ok($$select * from public.conversation_search_hits((select c from fx), 'zeppelin')$$, '42501', null, 'never another client''s: C is refused');
+select is((select count(*) from public.conversation_search_hits((select a from fx), '')), 0::bigint, 'no search: no rows');
+reset role;
+select pg_temp.as_user((select m from fx), 'aal1');
+set local role authenticated;
+select throws_ok($$select * from public.conversation_search_hits((select a from fx), 'zeppelin')$$, '42501', null, 'without MFA: refused');
+reset role;
+select pg_temp.as_user((select s2 from fx));
+set local role authenticated;
+select throws_ok($$select * from public.conversation_search_hits((select a from fx), 'zeppelin')$$, '42501', null, 'staff not assigned to A: refused');
+reset role;
+-- I-2: with no search, the list reads no message and no note, and its search part never runs
+create temp table reads_before as select pg_temp.reads('public.messages') as messages, pg_temp.reads('public.conversation_notes') as notes;
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select is((select count(*) from public.conversation_list((select a from fx))), 3::bigint, 'the list without a search');
+select ok(pg_temp.plan_as(format($$select h.* from public.conversation_search_hits(%s, '') h where (select length('') >= 2)$$, (select a from fx)))
+            ~ 'Function Scan on conversation_search_hits h \(never executed\)', 'EXPLAIN as the member: the list''s search part, gated, never runs without a term');
+reset role;
+select ok((select pg_temp.reads('public.messages') = r.messages and pg_temp.reads('public.conversation_notes') = r.notes from reads_before r),
+  'and no message or note was read (no to_tsvector)');
+select ok((select prosrc ~ $re$(select length\(t\.q\) >= 2 from terms t)$re$ from pg_proc where proname = 'conversation_list'),
+  'conversation_list calls the helper only under that gate');
+select ok((select prosrc ~ $re$to_tsvector\('simple'::regconfig, m\.body\) @@ v_tsq$re$ and prosrc ~ $re$to_tsvector\('simple'::regconfig, n\.body\) @@ v_tsq$re$
+           from pg_proc where proname = 'conversation_search_hits'), 'the helper searches with the indexes'' own expressions');
 
 -- ---------------------------------------------------------------- bulk actions
 
@@ -393,20 +469,22 @@ select results_eq($$
   where (n.nspname, p.proname) in (('public', 'conversation_note_add'), ('public', 'conversation_note_edit'), ('public', 'conversation_note_delete'),
                                    ('public', 'conversations_bulk'), ('public', 'conversation_export_audit'), ('public', 'conversation_list'),
                                    ('private', 'redact_note'), ('private', 'note_mentions'), ('private', 'note_alerts'), ('private', 'note_body'),
-                                   ('private', 'note_mine'))
+                                   ('private', 'note_mine'), ('public', 'conversation_search_hits'), ('private', 'search_query'))
   order by 1$$,
   $$values ('conversation_export_audit', true, 'search_path=""', 'postgres', false, true, false),
            ('conversation_list', false, 'search_path=""', 'postgres', false, true, false),
            ('conversation_note_add', true, 'search_path=""', 'postgres', false, true, false),
            ('conversation_note_delete', true, 'search_path=""', 'postgres', false, true, false),
            ('conversation_note_edit', true, 'search_path=""', 'postgres', false, true, false),
+           ('conversation_search_hits', true, 'search_path=""', 'postgres', false, true, false),
            ('conversations_bulk', true, 'search_path=""', 'postgres', false, true, false),
            ('note_alerts', true, 'search_path=""', 'postgres', false, false, false),
            ('note_body', false, 'search_path=""', 'postgres', false, false, false),
            ('note_mentions', true, 'search_path=""', 'postgres', false, false, false),
            ('note_mine', true, 'search_path=""', 'postgres', false, false, false),
-           ('redact_note', true, 'search_path=""', 'postgres', false, false, false)$$,
-  'members call the five definers and the invoker list; the helpers are nobody''s; every one with an empty search_path');
+           ('redact_note', true, 'search_path=""', 'postgres', false, false, false),
+           ('search_query', false, 'search_path=""', 'postgres', false, false, false)$$,
+  'members call the six definers and the invoker list; the private helpers are nobody''s; every one with an empty search_path');
 select is((select count(*) from pg_proc where proname = 'conversation_list'), 1::bigint, 'conversation_list has one signature (no overload)');
 
 select * from finish();

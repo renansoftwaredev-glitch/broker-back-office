@@ -125,6 +125,8 @@ const NOT_REASONS: Record<string, string> = {
   CV006: "the no-oracle refusal of a note the member may not change",
   CV007: "a note that can no longer change",
   CV008: "a bulk action on more than 100 conversations",
+  // fix round 1, M-2: a note whose words, once private numbers are masked, would pass 5,000 characters
+  CV009: "a note too long once masked",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

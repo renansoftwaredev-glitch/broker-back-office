@@ -3424,6 +3424,11 @@ isOneToOne: false
 "conversation_read":
 { Args: { "p_id": number,"p_seen_seq": number }; Returns: number
                            },
+"conversation_search_hits":
+{ Args: { "p_client": number,"p_q": string }; Returns: {
+              "body": string,"contact_id": number
+            }[]
+                           },
 "conversation_unread":
 { Args: { "p_id": number }; Returns: undefined
                            },

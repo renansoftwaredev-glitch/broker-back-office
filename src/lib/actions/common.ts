@@ -151,6 +151,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   CV006: "This note was not found, or it is not yours to change.",
   CV007: "Notes can be changed for 15 minutes after they are written. This one can no longer change.",
   CV008: "Choose 100 conversations or fewer at a time.",
+  CV009: "This note is too long once private numbers are hidden. Shorten it.", // fix round 1, M-2: masking lengthens the stored words
 };
 
 // Plain messages only: the database error text is never passed on to the user.
