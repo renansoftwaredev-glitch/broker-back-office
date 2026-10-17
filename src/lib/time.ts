@@ -96,6 +96,19 @@ export function localDate(now: Date, timeZone: string): string {
 // The city a time zone names, for display: "America/New_York" is "New York", "UTC" stays "UTC".
 export const cityOf = (timeZone: string): string => (timeZone.split("/").pop() ?? timeZone).replaceAll("_", " ");
 
+// "Chicago (Central)": the city and the zone's own name, for a list (Task 98-4b, in place of "America/Chicago"). A zone with no name of its
+// own (UTC reads "GMT+00:00") or one Intl does not know is the city alone.
+export function zoneWords(timeZone: string): string {
+  let name = "";
+  try {
+    name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longGeneric" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? "";
+  } catch {
+    // RangeError: not a zone Intl knows
+  }
+  const words = name.replace(/ Time$/, "");
+  return words && !words.startsWith("GMT") ? `${cityOf(timeZone)} (${words})` : cityOf(timeZone);
+}
+
 // The zones a contact may have: Intl's Area/Location names in the shape the database's private.is_zone_name takes (engine Task 5): no
 // UTC, no Etc/ offsets, no abbreviations, which keep no daylight saving and would open the quiet window at the wrong hour. A client's own
 // zone may still be UTC (timeZone in actions/common.ts).

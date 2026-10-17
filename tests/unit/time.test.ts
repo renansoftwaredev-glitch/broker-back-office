@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { addDays, cityOf, daysBetween, isoToWallClock, localDate, localPeriod, wallClockToIso } from "@/lib/time";
+import { addDays, cityOf, daysBetween, isoToWallClock, localDate, localPeriod, wallClockToIso, zoneWords } from "@/lib/time";
 
 const NY = "America/New_York";
 
@@ -182,6 +182,17 @@ describe("cityOf", () => {
     expect(cityOf("America/New_York")).toBe("New York");
     expect(cityOf("America/Argentina/Buenos_Aires")).toBe("Buenos Aires");
     expect(cityOf("UTC")).toBe("UTC");
+  });
+});
+
+describe("zoneWords", () => {
+  it("is the city with the zone's own name in brackets, without the word Time; a zone with no name is the city alone", () => {
+    expect(zoneWords("America/Chicago")).toBe("Chicago (Central)");
+    expect(zoneWords("America/New_York")).toBe("New York (Eastern)");
+    expect(zoneWords("America/Denver")).toBe("Denver (Mountain)");
+    expect(zoneWords("America/Los_Angeles")).toBe("Los Angeles (Pacific)");
+    expect(zoneWords("UTC")).toBe("UTC");
+    expect(zoneWords("Not/A_Zone")).toBe("A Zone"); // Intl refuses it: the city alone, never a throw
   });
 });
 

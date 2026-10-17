@@ -41,7 +41,8 @@ test("the caller's own row says so and offers no control (TR8)", () => {
   // the other rows: an owner row an admin cannot touch says why; a staff row has its controls and Invite again
   expect(row(table(), OWNER.email)).toContain("Only an owner can change or remove an owner.");
   const staff = row(table(), STAFF.email);
-  for (const name of [`Change role of ${STAFF.email}`, `Assign clients to ${STAFF.email}`, `Remove ${STAFF.email}`, `Invite again: ${STAFF.email}`])
+  // Task 98-4: Remove waits in the row's ⋮
+  for (const name of [`Change role of ${STAFF.email}`, `Assign clients to ${STAFF.email}`, `More actions for ${STAFF.email}`, `Invite again: ${STAFF.email}`])
     expect(staff).toContain(`aria-label="${name}"`);
 });
 
@@ -51,7 +52,7 @@ test("an owner sees the last owner's row locked, and their own row as theirs", (
   expect(row(html, ME.email)).toContain(`aria-label="Change role of ${ME.email}"`);
   const second = member(4, "second@example.com", "owner");
   expect(row(table({ members: [OWNER, second, ME], canGiveOwner: true, selfMemberId: OWNER.memberId }), second.email)).toContain(
-    `aria-label="Remove ${second.email}"`,
+    `aria-label="More actions for ${second.email}"`,
   );
   expect(row(table({ members: [second, ME], canGiveOwner: true, selfMemberId: ME.memberId }), second.email)).toContain("The agency needs at least one owner.");
 });

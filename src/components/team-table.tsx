@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/page-header";
 import { FormError, SelectField } from "@/components/text-field";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { Button } from "@/components/ui/button";
+import { RowMenu } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
 import { changeMemberRole, inviteMember, removeMember, setAssignments } from "@/lib/actions/team";
 import { ROLES, type Role } from "@/lib/team/roles";
@@ -18,9 +19,11 @@ type Done = (message: string) => void;
 
 // A button that opens a modal <dialog> titled `title`. The browser traps focus in it, closes it on Escape and hands focus back to the
 // button. The content is rendered only while the dialog is open, so each opening starts fresh; `children` gets `close`.
+// `menu` (Task 98-4, audit S5): the action is a rare or destructive one, so it waits as the one item of a ⋮ with this name instead of a button
+// in the row; its dialog then gives focus back to ⋮.
 function DialogButton({
-  title, label, children, ...button
-}: { title: string; label: string; children: (close: () => void) => ReactNode } & Omit<ComponentProps<typeof Button>, "children">) {
+  title, label, menu, children, ...button
+}: { title: string; label: string; menu?: string; children: (close: () => void) => ReactNode } & Omit<ComponentProps<typeof Button>, "children">) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [open, setOpen] = useState(false);
@@ -31,9 +34,13 @@ function DialogButton({
   const close = () => setOpen(false);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" {...button} onClick={() => setOpen(true)}>
-        {label}
-      </Button>
+      {menu ? (
+        <RowMenu label={menu} items={[{ label, destructive: button.variant === "destructive", opens: true, run: () => setOpen(true) }]} />
+      ) : (
+        <Button type="button" variant="outline" size="sm" {...button} onClick={() => setOpen(true)}>
+          {label}
+        </Button>
+      )}
       <dialog
         ref={dialog}
         aria-labelledby={titleId}
@@ -229,7 +236,7 @@ export function TeamTable({
                 {(close) => <AssignForm member={member} clients={clients} onDone={done(close)} onCancel={close} />}
               </DialogButton>
             )}
-            <DialogButton title={`Remove ${member.email} from the team?`} aria-label={`Remove ${member.email}`} label="Remove" variant="destructive">
+            <DialogButton title={`Remove ${member.email} from the team?`} menu={`More actions for ${member.email}`} label="Remove from the team" variant="destructive">
               {(close) => <RemoveForm member={member} onDone={done(close, true)} onCancel={close} />}
             </DialogButton>
             {!member.confirmed && <InviteAgain member={member} onDone={done(() => {})} />}

@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa, menuAction } from "./helpers";
 import { createClientAsAdmin, createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // Ruling EN100: an owner deletes a client from All clients by typing its name. It leaves the client switcher and the list at once, waits
@@ -36,9 +36,13 @@ async function inSwitcher(page: Page): Promise<boolean> {
   return listed;
 }
 
+// Task 98-4b: Delete client waits in the row's ⋮
+const MENU = `More actions for ${CLIENT}`;
+const askDelete = (page: Page) => menuAction(page, MENU, "Delete client");
+
 // Delete client, the name typed, confirmed: the sentence that says so has focus and the row is gone.
 async function deleteByName(page: Page) {
-  await clientRow(page).getByRole("button", { name: `Delete client ${CLIENT}` }).click();
+  await askDelete(page);
   const dialog = page.getByRole("dialog", { name: `Delete ${CLIENT}?` });
   await dialog.getByLabel("Client name").fill(CLIENT);
   await dialog.getByRole("button", { name: "Delete client", exact: true }).click();
@@ -67,17 +71,21 @@ test.describe.serial("delete a client", () => {
     expect(await inSwitcher(page)).toBe(true);
 
     // the question says what goes and when; a name that is not the client's is refused on its field, and nothing is deleted
-    await clientRow(page).getByRole("button", { name: `Delete client ${CLIENT}` }).click();
+    // the row shows no Delete button of its own: it is in ⋮, with Open (Task 98-4b)
+    await expect(clientRow(page).getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+    await clientRow(page).getByRole("button", { name: MENU }).click();
+    await expect(page.getByRole("menuitem")).toHaveText(["Open", "Delete client"]);
+    await page.getByRole("menuitem", { name: "Delete client" }).click();
     const dialog = page.getByRole("dialog", { name: `Delete ${CLIENT}?` });
     await expect(dialog).toHaveAccessibleDescription(WARNING);
     await dialog.getByLabel("Client name").fill("E2E Trash");
     await dialog.getByRole("button", { name: "Delete client", exact: true }).click();
     await expect(dialog.getByText("Type the client's name exactly as it is shown.")).toBeVisible();
     await expect(dialog.getByLabel("Client name")).toBeFocused();
-    // Cancel: nothing changes, and focus is back on the row's button
+    // Cancel: nothing changes, and focus is back on the row's ⋮
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
-    await expect(clientRow(page).getByRole("button", { name: `Delete client ${CLIENT}` })).toBeFocused();
+    await expect(clientRow(page).getByRole("button", { name: MENU })).toBeFocused();
 
     await deleteByName(page);
     expect(await inSwitcher(page)).toBe(false);
@@ -85,7 +93,7 @@ test.describe.serial("delete a client", () => {
     expect((await page.goto(`/clients/${clientId}`))?.status()).toBe(404);
 
     await open(page, "/clients");
-    await page.getByRole("navigation", { name: "Client views" }).getByRole("link", { name: "Deleted", exact: true }).click();
+    await page.getByRole("navigation", { name: "Client views" }).getByRole("link", { name: /^Deleted \d+$/ }).click();
     await expect(page).toHaveURL(/\/clients\?status=deleted$/);
     await expect(deletedRow(page).getByRole("cell").nth(1)).toHaveText(/^Deleted on [A-Z][a-z]{2} \d{1,2}, \d{4} · removed for good on [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
     await axe(page);
@@ -93,7 +101,7 @@ test.describe.serial("delete a client", () => {
     await deletedRow(page).getByRole("button", { name: `Restore ${CLIENT}` }).click(); // one click
     await expect(page.getByText(`Restored ${CLIENT}. Workflow runs it had under way stay paused: resume them from each workflow's runs. Bulk adds that were waiting do not continue.`, { exact: true })).toBeFocused();
     await expect(deletedRow(page)).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Client views" }).getByRole("link", { name: "All", exact: true }).click();
+    await page.getByRole("navigation", { name: "Client views" }).getByRole("link", { name: /^All \d+$/ }).click();
     await expect(clientRow(page)).toHaveCount(1);
     expect(await inSwitcher(page)).toBe(true);
     expect((await page.goto(`/clients/${clientId}`))?.status()).toBe(200);
@@ -103,7 +111,7 @@ test.describe.serial("delete a client", () => {
     await loginWithMfa(page, staff);
     await open(page, "/clients");
     await expect(clientRow(page)).toHaveCount(1);
-    await expect(page.getByRole("button", { name: /^Delete client/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(Delete client|More actions for)/ })).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "Client views" })).toHaveCount(0);
     // the address alone shows the list, never the Deleted view
     await open(page, "/clients?status=deleted");
@@ -119,7 +127,7 @@ test.describe.serial("delete a client", () => {
     expect(await noSidewaysScroll()).toBe(true);
     await axe(page);
 
-    await clientRow(page).getByRole("button", { name: `Delete client ${CLIENT}` }).click();
+    await askDelete(page);
     const dialog = page.getByRole("dialog", { name: `Delete ${CLIENT}?` });
     await expect(dialog).toBeVisible();
     expect(await noSidewaysScroll()).toBe(true);

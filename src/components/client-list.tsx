@@ -1,13 +1,15 @@
 "use client";
 
 import { Building2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
-import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { type DataColumn, DataList } from "@/components/ui/data-list";
+import { RowMenu } from "@/components/ui/row-menu";
 import { deleteClient, restoreClient } from "@/lib/actions/clients";
 import { CLIENT_PURGE_DAYS, type DeletedClient, deletedWords, deleteWarning } from "@/lib/clients/trash";
 
@@ -54,7 +56,7 @@ export function ClientList({ view, admin, clients, deleted }: { view: "all" | "d
 function ClientTable({ rows, say }: { rows: ClientRow[]; say: Say }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
-  const buttons = useRef(new Map<number, HTMLElement>());
+  const menus = useRef(new Map<number, HTMLElement>());
   const settled = useRef(false); // the dialog closes after its delete went through: focus goes to the sentence, not back to the row
   const [target, setTarget] = useState<ClientRow | null>(null);
   const deletes = rows.some((row) => row.deletable);
@@ -73,71 +75,49 @@ function ClientTable({ rows, say }: { rows: ClientRow[]; say: Say }) {
     router.refresh();
   }
 
+  // Task 98-4b: the name is the row's link; Delete client waits in the row's ⋮ (owners only), with Open beside it
+  const columns: DataColumn<ClientRow>[] = [
+    { header: "Client", phone: "title", cell: (c) => <Link href={`/clients/${c.id}`} className="row-link [overflow-wrap:anywhere]">{c.name}</Link> },
+    { header: "Industry pack", phone: "meta", cell: (c) => c.pack, className: "whitespace-nowrap" },
+    { header: "Time zone", phone: "meta", cell: (c) => c.timezone, className: "whitespace-nowrap" },
+    { header: "Status", phone: "aside", cell: (c) => <StatusBadge status={c.status} /> },
+    ...(deletes
+      ? [{
+          header: <span className="sr-only">Actions</span>,
+          phone: "aside" as const,
+          className: "md:w-px",
+          cell: (c: ClientRow) =>
+            c.deletable && (
+              <span className="relative z-10 flex justify-end">
+                <RowMenu
+                  label={`More actions for ${c.name}`}
+                  triggerRef={(el) => {
+                    if (el) menus.current.set(c.id, el);
+                    else menus.current.delete(c.id);
+                  }}
+                  items={[
+                    { label: "Open", href: `/clients/${c.id}` },
+                    { label: "Delete client", destructive: true, opens: true, run: () => ask(c) },
+                  ]}
+                />
+              </span>
+            ),
+        }]
+      : []),
+  ];
+
   return (
     <>
-      {/* A short list that scrolls inside its card when a narrow window is too small for the columns. */}
-      <div className="card relative overflow-x-auto">
-        <table className="data-table">
-          <caption className="sr-only">Clients</caption>
-          <thead>
-            <tr>
-              {["Name", "Time zone", "Pack", "Status"].map((heading) => (
-                <th key={heading} scope="col">
-                  {heading}
-                </th>
-              ))}
-              {deletes && (
-                <th scope="col">
-                  <span className="sr-only">Delete</span>
-                </th>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((client) => (
-              <tr key={client.id}>
-                <th scope="row">
-                  <AppLink href={`/clients/${client.id}`} className="font-medium [overflow-wrap:anywhere]">{client.name}</AppLink>
-                </th>
-                <td>{client.timezone}</td>
-                {/* "hvac v2" stays on one line (the Delete column narrows the table; the long name wraps instead) */}
-                <td className="whitespace-nowrap">{client.pack}</td>
-                <td><StatusBadge status={client.status} /></td>
-                {deletes && (
-                  <td>
-                    {/* a flex box, so the button does not sit on the text baseline and the row keeps its 52 px */}
-                    {client.deletable && (
-                      <div className="flex">
-                        <Button
-                          ref={(el: HTMLElement | null) => {
-                            if (el) buttons.current.set(client.id, el);
-                            else buttons.current.delete(client.id);
-                          }}
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => ask(client)}
-                        >
-                          Delete client<span className="sr-only"> {client.name}</span>
-                        </Button>
-                      </div>
-                    )}
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataList caption="Clients" rows={rows} rowKey={(c) => c.id} columns={columns} />
       {deletes && (
         <DeleteDialog
           dialogRef={dialog}
           row={target}
           onDeleted={deleted}
           onClose={() => {
-            // Cancel, Escape or a refusal: back to the row's button; after a delete the row is gone and the sentence has focus
+            // Cancel, Escape or a refusal: back to the row's ⋮; after a delete the row is gone and the sentence has focus
             if (settled.current) settled.current = false;
-            else if (target) buttons.current.get(target.id)?.focus();
+            else if (target) menus.current.get(target.id)?.focus();
           }}
         />
       )}
