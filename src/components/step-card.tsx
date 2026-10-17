@@ -743,6 +743,9 @@ const RECORDS = [
 ] as const;
 const NEW_CONDITION: Condition = { field: "contact.tags", op: "contains", value: "" };
 const DAY_OPS: ConditionOp[] = ["older_than_days", "newer_than_days"];
+// The date fields whose value is an instant, where "now" (the moment the step runs) can be compared: a template's "the visit is still
+// ahead" (Task 30 N2). A calendar date (a due date, a custom date) compares by day only, so it is never offered there.
+const NOW_FIELDS = new Set(["appointment.starts_at"]);
 const NO_VALUE_OPS: ConditionOp[] = ["is_empty", "not_empty"];
 
 function conditionFields(options: Pick<BuilderOptions, "fields">): ConditionField[] {
@@ -799,7 +802,7 @@ function fitted(field: ConditionField | undefined, op: ConditionOp, previous: Co
     case "money":
       return { ...base, value: typeof value === "number" ? value : 0 };
     case "date":
-      return { ...base, value: typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : localDate(new Date(), zone) };
+      return { ...base, value: typeof value === "string" && (/^\d{4}-\d{2}-\d{2}$/.test(value) || value === "now") ? value : localDate(new Date(), zone) };
     case "choice":
       return { ...base, value: value !== undefined && choices.some(([v]) => v === String(value)) ? String(value) : (choices[0]?.[0] ?? "") };
     default:
@@ -855,7 +858,21 @@ function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: st
       const label = money ? "Amount in dollars" : "Number";
       input = <AmountField id={`${id}-value`} label={label} name={`${label} for condition ${n}`} money={money} value={typeof value === "number" ? value : undefined} onChange={set} />;
     } else if (field?.type === "date") {
-      input = <TextField id={`${id}-value`} label="Date" aria-label={`Date for condition ${n}`} type="date" value={typeof value === "string" ? value : ""} onChange={(event) => set(event.target.value)} />;
+      // Task 92-10b (C117): "now" is a choice of its own, never an empty date box that a fixed day silently replaces once filled in
+      const now = value === "now";
+      const date = <TextField id={`${id}-value`} label="Date" aria-label={`Date for condition ${n}`} type="date" value={typeof value === "string" && !now ? value : ""} onChange={(event) => set(event.target.value)} />;
+      input =
+        now || NOW_FIELDS.has(field.key) ? (
+          <>
+            <SelectField id={`${id}-when`} label="Compared with" aria-label={`Compared with, condition ${n}`} value={now ? "now" : "date"} onChange={(event) => set(event.target.value === "now" ? "now" : localDate(new Date(), timezone))}>
+              <option value="now">Now, when this step runs</option>
+              <option value="date">A date</option>
+            </SelectField>
+            {!now && date}
+          </>
+        ) : (
+          date
+        );
     } else if (field?.type === "choice") {
       const known = choices.some(([v]) => v === String(value));
       input = (

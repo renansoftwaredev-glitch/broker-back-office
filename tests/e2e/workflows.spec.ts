@@ -4,7 +4,7 @@ import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   addContact, countBulkAdds, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedAppointments, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
-  seedReplyWait, seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
+  seedReplyWait, seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact, workflowIdByKey,
 } from "./users";
 
 // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -2200,5 +2200,17 @@ test.describe.serial("workflows", () => {
     // nothing is left to mark: no open automation
     await expect(page.getByRole("region", { name: "Automations" }).getByRole("button", { name: "Mark replied" })).toHaveCount(0);
     await axe(page);
+  });
+
+  // Task 92-10b (C117): the pack's "the visit is still ahead" condition (Task 30 N2) shows Now as a choice, never an empty date box that a
+  // fixed day would silently replace
+  test("a date condition's now is a choice of its own, not an empty date", async ({ page }) => {
+    const reminders = await workflowIdByKey(clientId, "appointment_reminders");
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/${reminders}`);
+    const panel = await openCard(page, "Step 1: If / else");
+    await expect(panel.getByRole("combobox", { name: /^Compared with, condition \d+$/ }).first()).toHaveValue("now");
+    await expect(panel.getByRole("option", { name: "Now, when this step runs" }).first()).toBeAttached();
+    await expect(panel.getByLabel(/^Date for condition \d+$/)).toHaveCount(0);
   });
 });
