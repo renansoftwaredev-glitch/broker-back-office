@@ -12,7 +12,7 @@ import { mentionsIn } from "@/lib/conversations/notes";
 import { BULK_MAX, CHANNELS } from "@/lib/conversations/words";
 import { getClient } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { attempt, begin, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const filters = z.object({
@@ -111,14 +111,21 @@ async function mentioned(supabase: Supabase, table: "conversations" | "conversat
   return mentionsIn(body, await getClientTeam(data.client_id));
 }
 
+// A refusal of the note's words goes under its box: 22023 (empty or over 5,000), CV009 (over 5,000 once private numbers are masked, fix
+// round 1, M-2); anything else is the usual failure
+function noteFailure(error: { code?: string }, what: string) {
+  if (error.code === "22023") return invalid({ body: "Write the note first, in 5,000 characters or fewer" });
+  if (error.code === "CV009") return invalid({ body: CODE_MESSAGES.CV009! });
+  return dbFailure(error, what);
+}
+
 /** Adds an internal note to a conversation: never sent to the contact; the people it @mentions get an alert. */
 export async function addConversationNote(input: { conversationId: number; body: string }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(noteSchema, input);
     const mentions = await mentioned(supabase, "conversations", data.conversationId, data.body, "CV001");
     const { data: id, error } = await supabase.rpc("conversation_note_add", { p_conversation_id: data.conversationId, p_body: data.body, p_mentions: mentions });
-    if (error?.code === "22023") throw invalid({ body: "Write the note first, in 5,000 characters or fewer" });
-    if (error) throw dbFailure(error, "add the note");
+    if (error) throw noteFailure(error, "add the note");
     refresh();
     return { ok: true, data: { id: id! } };
   });
@@ -130,8 +137,7 @@ export async function editConversationNote(input: { id: number; body: string }):
     const { data, supabase } = await begin(noteEditSchema, input);
     const mentions = await mentioned(supabase, "conversation_notes", data.id, data.body, "CV006");
     const { error } = await supabase.rpc("conversation_note_edit", { p_id: data.id, p_body: data.body, p_mentions: mentions });
-    if (error?.code === "22023") throw invalid({ body: "Write the note first, in 5,000 characters or fewer" });
-    if (error) throw dbFailure(error, "save the note");
+    if (error) throw noteFailure(error, "save the note");
     refresh();
     return { ok: true, data: null };
   });
