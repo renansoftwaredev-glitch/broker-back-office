@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(103);
+select plan(105);
 
 -- Self-contained (as conversations.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -292,10 +292,24 @@ set local role authenticated;
 select is(public.conversations_bulk((select a from fx), 'unarchive', array[(select ann from fx), (select cal from fx)]), 2, 'Bring back');
 reset role;
 select is((select count(*) from conversations where archived_at is not null), 0::bigint, 'both back in the inbox');
+-- every action, by another agency on A's conversations and on an id that does not exist: 0 each, the same answer, and nothing changes
+create temp table before_bulk as
+select v.id, v.unread, v.archived_at, k.owner_user_id, (select count(*) from conversation_stars s where s.conversation_id = v.id) as stars
+from conversations v join contacts k on k.id = v.contact_id;
 select pg_temp.as_user((select m2 from fx));
 set local role authenticated;
-select is(public.conversations_bulk((select a from fx), 'unread', array[(select ann from fx)]), 0, 'another agency acts on nothing in A');
+select results_eq($$select x, public.conversations_bulk((select a from fx), x, array[(select ann from fx), (select bo from fx)], array[0, 0]::bigint[], (select m2 from fx))
+                    from unnest(array['read', 'unread', 'star', 'unstar', 'archive', 'unarchive', 'assign']) x$$,
+  $$select x, 0 from unnest(array['read', 'unread', 'star', 'unstar', 'archive', 'unarchive', 'assign']) x$$,
+  'another agency acts on nothing in A, whatever the action');
+select results_eq($$select x, public.conversations_bulk((select c from fx), x, array[9223372036854775807], array[0]::bigint[], null)
+                    from unnest(array['read', 'unread', 'star', 'unstar', 'archive', 'unarchive', 'assign']) x$$,
+  $$select x, 0 from unnest(array['read', 'unread', 'star', 'unstar', 'archive', 'unarchive', 'assign']) x$$,
+  'and an unknown id in its own client gets the same 0');
 reset role;
+select results_eq($$select v.id, v.unread, v.archived_at, k.owner_user_id, (select count(*) from conversation_stars s where s.conversation_id = v.id)
+                    from conversations v join contacts k on k.id = v.contact_id order by v.id$$,
+  $$select id, unread, archived_at, owner_user_id, stars from before_bulk order by id$$, 'nothing changed');
 select pg_temp.as_user((select s from fx), 'aal1');
 set local role authenticated;
 select is(public.conversations_bulk((select a from fx), 'archive', array[(select ann from fx)]), 0, 'without MFA, nothing');
