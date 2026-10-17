@@ -70,8 +70,9 @@ export function voiceAnswer(
 // ---------------------------------------------------------------- calls out (Task R4b-1, ring-my-phone)
 
 /** A call out's TwiML address: our call id and its random key, nothing else (EF14). The route compares the key's hash and verifies the
- *  signature over exactly this; `notice` is the recording notice the contact hears before the two are connected. */
-export const outUrl = (callId: number, key: string, part?: "notice") =>
+ *  signature over exactly this. No part: the person answered their cell (press 1); `connect`: what they pressed (Ruling EN310); `notice`:
+ *  the recording notice the contact hears before the two are connected. */
+export const outUrl = (callId: number, key: string, part?: "notice" | "connect") =>
   appUrl(`/api/hooks/twilio/voice/out?call=${callId}&k=${key}${part ? `&part=${part}` : ""}`);
 /** Where Twilio posts a call out's end: Task 83's status step, found by the same id and key (the call's To is the person's cell, no number
  *  of ours). */
@@ -80,11 +81,24 @@ export const outStatusUrl = (callId: number, key: string) => appUrl(`/api/hooks/
 /** [A] How long the person's cell rings before Twilio gives up (the Calls resource's Timeout; Twilio may add about 5 seconds). */
 export const RING_AGENT_SECONDS = 25;
 
+/** [A] How long the person has to press 1 once their cell answers (Twilio's <Gather> waits 5 seconds by default). */
+export const PRESS_ONE_SECONDS = 8;
+
+/**
+ * The person's cell answered (Ruling EN310, Twilio's <Gather> page): "Press 1 to call Ann.", one digit, sent to `connect`. A voicemail, a
+ * declined call or nobody pressing sends nothing (Gather falls to the next verb when it times out), so the call hangs up before the contact
+ * is ever dialed, and its end comes to the status step as not connected. The contact never hears the person's own greeting.
+ */
+export function pressOneTwiml(firstName: string | null, connect: string): string {
+  const name = firstName?.trim() || "your contact";
+  return twiml(`<Gather numDigits="1" timeout="${PRESS_ONE_SECONDS}" action="${esc(connect)}" method="POST">${say(`Press 1 to call ${name}.`)}</Gather><Hangup/>`);
+}
+
 /** What call_connect hands the route: the contact's number and first name, and the business number with its recording settings. */
 export type OutDial = { first_name: string | null; to: string; from: string; record_calls: boolean; record_notice: string };
 
 /**
- * The person answered their cell (Twilio's <Dial> and <Number> pages): they hear who they are connected to, then the Dial calls the contact
+ * The person answered their cell and pressed 1 (Twilio's <Dial> and <Number> pages): they hear who they are connected to, then the Dial calls the contact
  * from the business number (callerId: a Twilio number of the account), and the contact's answer reports to `leg` (Task 83's step), so a
  * call whose contact hangs up first still reads as answered. With recording on (Task 93's rule) the person hears the notice, the contact
  * hears it on their end after they answer and before the two are connected (<Number url>, which may hold only <Say> or <Play>), and the

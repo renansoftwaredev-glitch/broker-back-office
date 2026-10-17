@@ -61,7 +61,8 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "invoice.amount_paid_cents", label: "Invoice amount paid", record: "invoice", type: "money" },
   { key: "invoice.due_on", label: "Invoice due date", record: "invoice", type: "date" },
   // Task R4b-1 (F15 "Better"): the length of the call that started the run (Missed call or After a call: the event's call_id); no call otherwise
-  { key: "call.duration_seconds", label: "Call length (seconds)", record: "call", type: "number" },
+  // review N-4: Twilio's length of the whole call, so it counts the time it rang (and, for a call out, the press-1 question)
+  { key: "call.duration_seconds", label: "Call length, ringing included (seconds)", record: "call", type: "number" },
   { key: "run.trigger", label: "Workflow trigger", record: "run", type: "choice" },
 ];
 

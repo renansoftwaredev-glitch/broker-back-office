@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { defaultGreeting, outboundTwiml, outStatusUrl, outUrl, RECORD_NOTICE, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
+import { defaultGreeting, outboundTwiml, outStatusUrl, outUrl, pressOneTwiml, RECORD_NOTICE, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
 
 // The TwiML the voice route answers with (engine Task 83; task-83-verify.md rows 1-9, 19-23, 35-38): every forward number rings at once
 // inside one <Dial> for the number's ring time, and what the Dial did goes to `after`; with no forward number the greeting and the voicemail
@@ -82,6 +82,17 @@ test("recording off: no notice and no record attribute", () => {
 const OUT = { notice: "https://app.test/api/hooks/twilio/voice/out?call=7&k=K&part=notice", recording: URLS.recording, leg: URLS.leg };
 const dial = (first_name: string | null, record_calls = false, record_notice = RECORD_NOTICE) => ({ first_name, to: "+13125550111", from: "+13125550188", record_calls, record_notice });
 
+// Ruling EN310 (Twilio's <Gather> page): the person's cell answered; one digit goes to `connect`, and with none (a voicemail, a decline,
+// nobody pressing) the Gather falls through to the Hangup, so the contact is never dialed
+test("the person's cell answered: press 1 to call the contact, else the call hangs up", () => {
+  const connect = "https://app.test/api/hooks/twilio/voice/out?call=7&k=K&part=connect";
+  expect(pressOneTwiml("Ann", connect)).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Gather numDigits="1" timeout="8" action="https://app.test/api/hooks/twilio/voice/out?call=7&amp;k=K&amp;part=connect" method="POST">${say("Press 1 to call Ann.")}</Gather><Hangup/></Response>`,
+  );
+  expect(pressOneTwiml(null, connect)).toContain(say("Press 1 to call your contact."));
+  expect(pressOneTwiml("Jo & <Al>", connect)).toContain("Press 1 to call Jo &amp; &lt;Al&gt;.");
+});
+
 test("a call out: who they are connected to, then the Dial from the business's number to the contact", () => {
   expect(outboundTwiml(dial("Ann"), OUT)).toBe(
     `<?xml version="1.0" encoding="UTF-8"?><Response>${say("Connecting you to Ann.")}<Dial callerId="+13125550188"><Number statusCallbackEvent="answered" statusCallback="${URLS.leg}">+13125550111</Number></Dial></Response>`,
@@ -106,6 +117,7 @@ test("a call out's addresses carry its id and key only, on the app's own address
   vi.stubEnv("APP_URL", "https://app.test/");
   expect(outUrl(7, "k_ey-1")).toBe("https://app.test/api/hooks/twilio/voice/out?call=7&k=k_ey-1");
   expect(outUrl(7, "k_ey-1", "notice")).toBe("https://app.test/api/hooks/twilio/voice/out?call=7&k=k_ey-1&part=notice");
+  expect(outUrl(7, "k_ey-1", "connect")).toBe("https://app.test/api/hooks/twilio/voice/out?call=7&k=k_ey-1&part=connect");
   expect(outStatusUrl(7, "k_ey-1")).toBe("https://app.test/api/hooks/twilio/voice/status?call=7&k=k_ey-1");
   vi.unstubAllEnvs();
 });

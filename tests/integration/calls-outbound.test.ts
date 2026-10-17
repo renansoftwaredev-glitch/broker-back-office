@@ -36,7 +36,14 @@ const as = <T>(member: Member, run: () => Promise<T>): Promise<T> => {
   return run();
 };
 
-// A client with its own connected Twilio account and one number (as the Connections page leaves it), and Ann with a phone.
+const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+// a zone where it is afternoon now (no quiet-hours question), and one where it is night (EN313's question); one of the ten always is
+const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 17)!;
+const quietZone = () => ZONES.find((z) => hourIn(z) < 7 || hourIn(z) > 20)!;
+
+// A client with its own connected Twilio account and one number (as the Connections page leaves it), and Ann with a phone, where it is
+// afternoon now.
 async function callingClient(name: string) {
   const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}` }).select("id").single(), "make a client").id;
   const account = twilio.addAccount();
@@ -44,7 +51,7 @@ async function callingClient(name: string) {
   expect(await as(owner, () => connectTwilio({ client_id: clientId, account_sid: account.sid, auth_token: account.token }))).toEqual({ ok: true, data: { client_id: clientId } });
   expect((await as(owner, () => attachTwilioNumbers({ client_id: clientId, provider_refs: [number.sid] }))).ok).toBe(true);
   const numberId = ok(await admin.from("phone_numbers").select("id").eq("client_id", clientId).single(), "read the number").id;
-  const ann = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", phone: ANN }).select("id").single(), "add Ann").id;
+  const ann = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", phone: ANN, timezone: openZone() }).select("id").single(), "add Ann").id;
   return { clientId, account, number, numberId, ann };
 }
 
@@ -67,6 +74,10 @@ const answeredFields = (account: MockAccount, placed: MockCall) => ({
   ApiVersion: "2010-04-01",
 });
 const callRow = async (id: number) => ok(await admin.from("calls").select("*").eq("id", id).single(), "read the call");
+// Ruling EN310: the person's cell answered (the call's Url), then they pressed `digits` (the Gather's action, part=connect)
+const PRESS_ONE = (connect: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?><Response><Gather numDigits="1" timeout="8" action="${connect.replaceAll("&", "&amp;")}" method="POST"><Say voice="Polly.Joanna" language="en-US">Press 1 to call Ann.</Say></Gather><Hangup/></Response>`;
+const pressed = (account: MockAccount, placed: MockCall, digits?: string) => ({ ...answeredFields(account, placed), ...(digits !== undefined && { Digits: digits }) });
 
 beforeAll(async () => {
   vi.stubEnv("APP_URL", APP);
@@ -141,14 +152,21 @@ test("Call rings the person's cell from the business number with the call's own 
   expect((await post(outRoute, placed.url, { ...fields, AccountSid: `AC${"0".repeat(32)}` }, account.token)).status).toBe(404); // another account
   expect((await callRow(callId)).status).toBe("ringing_agent");
 
-  // Twilio's own request: who they are connected to, then the Dial from the business number to Ann
-  const answer = await post(outRoute, placed.url, fields, account.token);
+  // Twilio's own request: press 1 first (EN310); nothing is dialed or written, and asking again only asks again
+  const connect = `${placed.url}&part=connect`;
+  expect(await post(outRoute, placed.url, fields, account.token)).toEqual({ status: 200, body: PRESS_ONE(connect) });
+  expect(await post(outRoute, placed.url, fields, account.token)).toEqual({ status: 200, body: PRESS_ONE(connect) });
+  expect((await callRow(callId)).status).toBe("ringing_agent");
+  // they pressed 1: who they are connected to, then the Dial from the business number to Ann
+  expect((await post(outRoute, connect, pressed(account, placed, "1"), "0".repeat(32))).status).toBe(403);
+  const answer = await post(outRoute, connect, pressed(account, placed, "1"), account.token);
   expect(answer.status).toBe(200);
   expect(answer.body).toBe(
     `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna" language="en-US">Connecting you to Ann.</Say><Dial callerId="${number.phone_number}"><Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">${ANN}</Number></Dial></Response>`,
   );
   expect((await callRow(callId)).status).toBe("connecting");
-  // a replay (the same signed request again) gets 404: never a second dial
+  // a replay (the same signed request again) gets 404: never a second dial; nor is the question asked again
+  expect((await post(outRoute, connect, pressed(account, placed, "1"), account.token)).status).toBe(404);
   expect((await post(outRoute, placed.url, fields, account.token)).status).toBe(404);
   expect((await callRow(callId)).status).toBe("connecting");
 
@@ -178,6 +196,65 @@ test("a cell nobody answers: the call is not connected, the contact never dialed
   expect(fx.automationEvents({ id: clientId }, "call.missed")).toBe(0);
   // Twilio asks the Url after all (a late request): nothing is dialed
   expect((await post(outRoute, placed.url, answeredFields(account, placed), account.token)).status).toBe(404);
+  expect((await post(outRoute, `${placed.url}&part=connect`, pressed(account, placed, "1"), account.token)).status).toBe(404);
+});
+
+test("a voicemail, a decline or another key never dials the contact: the call hangs up and ends not connected (EN310)", async () => {
+  const { clientId, account, ann } = await callingClient("Calls Voicemail");
+  const started = await as(owner, () => startCall({ clientId, contactId: ann }));
+  const callId = (started as { data: { callId: number } }).data.callId;
+  const placed = account.calls[0]!;
+  const connect = `${placed.url}&part=connect`;
+  // the cell's voicemail answers: it hears the question, presses nothing, and the Gather falls to the Hangup (no request to connect)
+  expect((await post(outRoute, placed.url, answeredFields(account, placed), account.token)).body).toBe(PRESS_ONE(connect));
+  // a key other than 1, or a connect request with no digit: hang up, nothing dialed or written
+  const hangUp = '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>';
+  expect(await post(outRoute, connect, pressed(account, placed, "2"), account.token)).toEqual({ status: 200, body: hangUp });
+  expect(await post(outRoute, connect, pressed(account, placed), account.token)).toEqual({ status: 200, body: hangUp });
+  expect((await callRow(callId)).status).toBe("ringing_agent");
+  // the end: completed (the voicemail did answer) but never connected
+  expect((await post(stepRoute, placed.status_callback, { ...answeredFields(account, placed), CallStatus: "completed", CallDuration: "14" }, account.token, "status")).status).toBe(200);
+  expect(await callRow(callId)).toMatchObject({ status: "not_connected", answered: false, duration_seconds: 14 });
+  expect(fx.automationEvents({ id: clientId }, "call.missed")).toBe(0);
+});
+
+test("one ringing call per person: a second press while the first rings is refused (M-1)", async () => {
+  const { clientId, account, ann } = await callingClient("Calls Twice");
+  const bo = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Bo", phone: "+13125550112", timezone: openZone() }).select("id").single(), "add Bo").id;
+  expect(await as(owner, () => startCall({ clientId, contactId: ann }))).toMatchObject({ ok: true });
+  expect(await as(owner, () => startCall({ clientId, contactId: ann }))).toEqual({ ok: false, error: "You already have a call ringing. Finish it first." });
+  expect(await as(owner, () => startCall({ clientId, contactId: bo }))).toEqual({ ok: false, error: "You already have a call ringing. Finish it first." });
+  expect(account.calls).toHaveLength(1); // the cell rang once
+});
+
+test("a closed day and the contact's quiet hours ask first; Call anyway goes on, never through Do not disturb (EN312, EN313)", async () => {
+  const { clientId, account, ann } = await callingClient("Calls Closed");
+  const name = ok(await admin.from("clients").select("name").eq("id", clientId).single(), "the client").name;
+  const today = new Date().toISOString().slice(0, 10);
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  ok(await admin.from("client_closed_days").insert({ client_id: clientId, label: "Closed", starts_on: day(-1), ends_on: day(1) }).select("id"), `closed around ${today}`);
+  expect(await as(owner, () => startCall({ clientId, contactId: ann }))).toEqual({ ok: true, data: { ask: `${name} is closed today. Call anyway?` } });
+  expect(account.calls).toHaveLength(0);
+  expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "the calls")).toHaveLength(0); // asking writes nothing
+
+  // their quiet hours too: their own time of day
+  const zone = quietZone();
+  ok(await admin.from("contacts").update({ timezone: zone }).eq("id", ann).select("id"), "Ann lives where it is night");
+  const local = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date()).replace(/\u202f/g, " ");
+  const asked = await as(owner, () => startCall({ clientId, contactId: ann }));
+  expect(asked).toEqual({ ok: true, data: { ask: expect.stringMatching(new RegExp(`^${name} is closed today, and it's \\d{1,2}:\\d{2} [AP]M for Ann\\. Call anyway\\?$`)) } });
+  expect((asked as { data: { ask: string } }).data.ask).toContain(local.slice(0, local.indexOf(":"))); // their hour
+
+  // Call anyway rings
+  const started = await as(owner, () => startCall({ clientId, contactId: ann, anyway: true }));
+  expect(started).toMatchObject({ ok: true, data: { demo: false, cellEnding: "0190" } });
+  expect(account.calls).toHaveLength(1);
+
+  // never through Do not disturb
+  ok(await admin.from("calls").update({ status: "not_connected" }).eq("client_id", clientId).select("id"), "that call ended");
+  ok(await admin.from("contact_dnd").insert({ client_id: clientId, contact_id: ann, channel: "voice", source: "manual" }).select("id"), "Do not disturb on calls");
+  expect(await as(owner, () => startCall({ clientId, contactId: ann, anyway: true }))).toEqual({ ok: false, error: "Do not disturb is on for calls to this contact." });
+  expect(account.calls).toHaveLength(1);
 });
 
 test("a number that records: both hear the notice, the contact on their end before the two are connected", async () => {
@@ -192,7 +269,7 @@ test("a number that records: both hear the notice, the contact on their end befo
   const notice = `${placed.url}&part=notice`;
   // the notice is not answered before the person picked up
   expect((await post(outRoute, notice, { AccountSid: account.sid, CallSid: `CA${"1".repeat(32)}` }, account.token)).status).toBe(404);
-  const answer = await post(outRoute, placed.url, answeredFields(account, placed), account.token);
+  const answer = await post(outRoute, `${placed.url}&part=connect`, pressed(account, placed, "1"), account.token);
   expect(answer.body).toContain('<Say voice="Polly.Joanna" language="en-US">Connecting you to Ann.</Say><Say voice="Polly.Joanna" language="en-US">Calls are recorded.</Say>');
   expect(answer.body).toContain(`<Dial callerId="${number.phone_number}" record="record-from-answer-dual" recordingStatusCallback="${APP}/api/hooks/twilio/voice/recording"`);
   expect(answer.body).toContain(`url="${notice.replaceAll("&", "&amp;")}"`);
@@ -252,10 +329,10 @@ test("an outcome starts an After a call workflow (call.outcome, then add a tag),
   const started = await as(owner, () => startCall({ clientId, contactId: ann }));
   const callId = (started as { data: { callId: number } }).data.callId;
   const placed = account.calls[0]!;
-  await post(outRoute, placed.url, answeredFields(account, placed), account.token);
+  await post(outRoute, `${placed.url}&part=connect`, pressed(account, placed, "1"), account.token);
   await post(stepRoute, placed.status_callback, { ...answeredFields(account, placed), CallStatus: "completed", CallDuration: "185" }, account.token, "status");
 
-  expect(await as(owner, () => setCallOutcome({ callId, outcome: "no_answer" }))).toEqual({ ok: true, data: { outcome: "no_answer" } });
+  expect(await as(owner, () => setCallOutcome({ callId, outcome: "no_answer" }))).toEqual({ ok: true, data: { outcome: "no_answer" } }); // once it ended (M-3)
   await tick();
   expect(ok(await admin.from("contacts").select("tags").eq("id", ann).single(), "Ann").tags).toEqual([]); // another outcome: not started
   expect(await as(owner, () => setCallOutcome({ callId, outcome: "booked" }))).toEqual({ ok: true, data: { outcome: "booked" } }); // changed within 15 minutes

@@ -231,7 +231,7 @@ function CallEntry({ c, clientId, contactId, phone, timeZone, now, day, placed, 
           </a>
         </div>
       ))}
-      {outcomeOffered(c) && <CallOutcome callId={c.id} outcome={c.outcome} locked={outcomeLocked(c.outcome_at, now)} />}
+      {outcomeOffered(c, now) && <CallOutcome callId={c.id} outcome={c.outcome} locked={outcomeLocked(c.outcome_at, now)} />}
       {phone && !calling.ready.missing && <CallButton clientId={clientId} contactId={contactId} phone={phone} ready={calling.ready} admin={calling.admin} label="Call back" />}
     </li>
   );

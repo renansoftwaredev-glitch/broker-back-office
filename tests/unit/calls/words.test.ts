@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords } from "@/lib/calls/words";
+import { askWords, callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords } from "@/lib/calls/words";
 import { maskPhone } from "@/lib/contacts/phone";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -16,12 +16,23 @@ test("five outcomes, in the order the buttons show them", () => {
   ]);
 });
 
-test("an outcome is offered on a call made, or one in that was answered, never on a missed call", () => {
-  expect(outcomeOffered({ direction: "out", answered: null })).toBe(true);
-  expect(outcomeOffered({ direction: "out", answered: false })).toBe(true);
-  expect(outcomeOffered({ direction: "in", answered: true })).toBe(true);
-  expect(outcomeOffered({ direction: "in", answered: false })).toBe(false);
-  expect(outcomeOffered({ direction: "in", answered: null })).toBe(false);
+test("an outcome is offered once a call made, or one in that was answered, has ended, for a day after; never on a missed call (M-3)", () => {
+  const now = new Date("2026-10-17T15:00:00Z");
+  const at = "2026-10-17T14:00:00Z";
+  const call = (c: Partial<Parameters<typeof outcomeOffered>[0]>) =>
+    outcomeOffered({ direction: "out", answered: null, status: "ended", duration_seconds: 60, created_at: at, outcome_at: null, ...c }, now);
+  expect(call({ status: "ended", answered: true })).toBe(true);
+  expect(call({ status: "not_connected", answered: false, duration_seconds: null })).toBe(true);
+  expect(call({ status: "demo", duration_seconds: null })).toBe(true);
+  expect(call({ status: "ringing_agent", duration_seconds: null })).toBe(false); // not ended yet
+  expect(call({ status: "connecting" })).toBe(false);
+  expect(call({ direction: "in", status: null, answered: true })).toBe(true);
+  expect(call({ direction: "in", status: null, answered: true, duration_seconds: null })).toBe(false); // its end has not come
+  expect(call({ direction: "in", status: null, answered: false })).toBe(false); // missed
+  // a day after the end (its start plus its length): no first outcome; one chosen before stays shown (as a line once locked)
+  expect(call({ created_at: "2026-10-16T14:59:00Z", duration_seconds: 60 })).toBe(true);
+  expect(call({ created_at: "2026-10-16T14:58:59Z", duration_seconds: 60 })).toBe(false);
+  expect(call({ created_at: "2026-10-10T14:00:00Z", outcome_at: "2026-10-10T14:05:00Z" })).toBe(true);
 });
 
 test("an outcome can change for 15 minutes after it was first chosen, then it stays", () => {
@@ -59,7 +70,7 @@ test("who made a call, in words", () => {
 test("where a call stands, in words", () => {
   const out = (status: string, answered: boolean | null = null) => callStateWords({ direction: "out", status, answered });
   expect([out("demo"), out("ringing_agent"), out("connecting"), out("connecting", true), out("ended", true), out("ended", false), out("not_connected", false)]).toEqual([
-    "Demo: not called",
+    "demo: not called",
     "starting",
     "connecting",
     "answered",
@@ -68,6 +79,15 @@ test("where a call stands, in words", () => {
     "not connected",
   ]);
   expect([true, false, null].map((answered) => callStateWords({ direction: "in", status: null, answered }))).toEqual(["answered", "not answered", "in progress"]);
+});
+
+test("a closed day or the contact's quiet hours ask first, with their own time when it is known (EN312, EN313)", () => {
+  const ask = (closed: boolean, quiet: boolean, local: string | null, first: string | null = "Ann") => askWords({ business: "Northside Heating", first, closed, quiet, local });
+  expect(ask(true, false, null)).toBe("Northside Heating is closed today. Call anyway?");
+  expect(ask(false, true, "9:15 PM")).toBe("It's 9:15 PM for Ann. Call anyway?");
+  expect(ask(true, true, "9:15 PM")).toBe("Northside Heating is closed today, and it's 9:15 PM for Ann. Call anyway?");
+  expect(ask(false, true, null)).toBe("It may be late for Ann, whose time zone is not set. Call anyway?");
+  expect(ask(false, true, "6:05 AM", null)).toBe("It's 6:05 AM for this contact. Call anyway?");
 });
 
 test("a call the voice gate does not let go says why, in words", () => {
@@ -83,8 +103,10 @@ test("the words name no provider, promise nothing and pass the claims check", ()
     ...Object.values(MY_CALLS_WORDS),
     ...OUTCOMES.map((o) => o.words),
     ...["DND", "OPTED_OUT", "COUNSEL_HOLD", "CLOSED_DAY", "GATE_ERROR"].map((code) => callRefusal(code, "2026-10-19 05:00:00+00", "America/Chicago")),
+    askWords({ business: "Northside Heating", first: "Ann", closed: true, quiet: true, local: "9:15 PM" }),
+    askWords({ business: "Northside Heating", first: "Ann", closed: false, quiet: true, local: null }),
   ];
-  expect(MY_CALLS_WORDS.how).toBe("When you press Call, we ring your cell first. Answer, and we connect you to the contact from the business number.");
+  expect(MY_CALLS_WORDS.how).toBe("When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number.");
   for (const words of all) {
     expect(words).not.toMatch(/twilio|\bAI\b|openai|claude/i);
     expect(claimProblems(words), words).toEqual([]);

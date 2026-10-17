@@ -762,6 +762,8 @@ describe("other workflows and calculations (Task 76)", () => {
     expect(triggerSpec("call.missed")).toMatchObject({ label: "Missed call", subjects: ["contact"], vars: ["caller"] });
     expect(triggerSpec("call.outcome")).toMatchObject({ label: "After a call", subjects: ["contact"], vars: ["caller", "outcome"] });
     expect(triggerSpec("call.outcome")?.describe({ outcome: "booked", direction: "out" })).toBe(`A call's outcome is set to "Booked" (calls made only)`);
-    expect(triggerSpec("call.outcome")?.help).toBe("Starts when someone chooses a call's outcome. Changing the outcome within 15 minutes starts it again with the new one.");
+    expect(triggerSpec("call.outcome")?.help).toBe(
+      "Starts when someone chooses a call's outcome, once the call has ended. Changing the outcome within 15 minutes starts it again with the new one. A call's length counts the time it rang too.",
+    );
   });
 });

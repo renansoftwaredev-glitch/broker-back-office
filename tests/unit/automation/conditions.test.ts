@@ -271,6 +271,6 @@ test("call.duration_seconds: the length of the call that started the run", () =>
   expect(matchesWhen(one({ field: "call.duration_seconds", op: "is_empty" }), facts({ call: { duration_seconds: null } }))).toBe(true);
   expect(matchesWhen(one(long), facts())).toBe(false);
   expect(matchesWhen(one({ field: "call.duration_seconds", op: "is_empty" }), facts())).toBe(true);
-  expect(label("call.duration_seconds")).toBe("Call length (seconds)");
+  expect(label("call.duration_seconds")).toBe("Call length, ringing included (seconds)");
   expect(branchWhenSchema.safeParse(one(long)).success).toBe(true);
 });

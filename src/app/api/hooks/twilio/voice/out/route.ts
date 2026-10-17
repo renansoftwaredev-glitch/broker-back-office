@@ -3,7 +3,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { keyMatches } from "@/lib/automation/webhooks";
 import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
-import { type OutDial, outboundTwiml, outUrl, sayOnly, twiml, voiceStepUrl } from "@/lib/connectors/twilio/voice";
+import { HANG_UP, type OutDial, outboundTwiml, outUrl, pressOneTwiml, sayOnly, twiml, voiceStepUrl } from "@/lib/connectors/twilio/voice";
 import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -14,10 +14,13 @@ import { failureCode } from "@/lib/sync/worker";
 // must hold the hash of this key, be the client's (not in Deleted, EN100), and the form's AccountSid must be that client's account, else
 // 404 with nothing read or written: an unknown id, a wrong key and another account all get the same answer, after the same one lookup, so
 // outsiders learn nothing about which calls exist. Only then is the client's own Auth Token read, and X-Twilio-Signature must be the HMAC
-// of exactly this address and every field (403 otherwise; a signed one counts toward "webhooks failing"). call_connect then moves the call
-// from ringing_agent to connecting once, under the row's lock: a replay, or a call already connected, gets 404 and is never dialed again.
-// The answer says who they are connected to and dials the contact from the business number (outboundTwiml). part=notice is the recording
-// notice the contact hears before the two are connected (<Number url>), answered only while the call is connecting.
+// of exactly this address and every field (403 otherwise; a signed one counts toward "webhooks failing"). Then (Ruling EN310):
+//   (no part)    the person's cell answered: "Press 1 to call Ann." (pressOneTwiml), only while the call still rings them; nothing written. A
+//                voicemail, a decline or no press hangs up there, and the status step closes the call as not connected.
+//   connect      what they pressed: 1 runs call_connect, which moves the call from ringing_agent to connecting once, under the row's lock,
+//                and the answer dials the contact from the business number (outboundTwiml); a replay, or a call already connected, gets
+//                404 and is never dialed again; any other digit, or none, hangs up.
+//   notice       the recording notice the contact hears before the two are connected (<Number url>), only while the call is connecting.
 // Outside the proxy's session check (src/proxy.ts; the route list test, EN285): the key and the signature guard it. Logs hold codes and ids
 // only: never a number, the key or a token.
 export const maxDuration = 20;
@@ -25,6 +28,7 @@ export const maxDuration = 20;
 const MAX_BODY = 65_536; // [A] a voice request is a few kilobytes
 const ID = /^[1-9][0-9]{0,17}$/;
 const KEY = /^[A-Za-z0-9_-]{32}$/; // startCall's 24 random bytes, base64url
+const PARTS = new Set(["notice", "connect"]);
 const CALL = /^CA[0-9a-f]{32}$/;
 const xml = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
 const notFound = () => new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
@@ -32,6 +36,7 @@ const refused = () => new Response(null, { status: 403, headers: { "Cache-Contro
 
 type Found = {
   client_id: number;
+  contact_id: number | null;
   status: string | null;
   out_key_sha256: string | null;
   phone_number_id: number | null;
@@ -43,7 +48,7 @@ async function receive(request: Request) {
   try {
     const address = new URL(request.url).searchParams;
     const [call, key, part] = [address.get("call") ?? "", address.get("k") ?? "", address.get("part")];
-    if (!ID.test(call) || !KEY.test(key) || (part !== null && part !== "notice")) return notFound();
+    if (!ID.test(call) || !KEY.test(key) || (part !== null && !PARTS.has(part))) return notFound();
     const body = await readCapped(request);
     if (body === null) return notFound();
     const params = Object.fromEntries(new URLSearchParams(body));
@@ -53,7 +58,7 @@ async function receive(request: Request) {
     // client's only
     const { data, error } = await admin
       .from("calls")
-      .select("client_id, status, out_key_sha256, phone_number_id, clients(deleted_at, messaging_settings(twilio_account_sid))")
+      .select("client_id, contact_id, status, out_key_sha256, phone_number_id, clients(deleted_at, messaging_settings(twilio_account_sid))")
       .eq("id", Number(call))
       .eq("direction", "out")
       .maybeSingle();
@@ -74,7 +79,7 @@ async function receive(request: Request) {
       throw failure;
     }
     const signature = request.headers.get("x-twilio-signature");
-    if (!twilioSignatureMatches(token, outUrl(Number(call), key, part === "notice" ? "notice" : undefined), params, signature)) {
+    if (!twilioSignatureMatches(token, outUrl(Number(call), key, (part ?? undefined) as "notice" | "connect" | undefined), params, signature)) {
       if (signature) noteWebhook("twilio", String(found.client_id), true); // unsigned posts do not count
       return refused();
     }
@@ -88,6 +93,15 @@ async function receive(request: Request) {
       const recording = number.data as { record_calls: boolean; record_notice: string } | null;
       return answered(xml(recording?.record_calls ? sayOnly(recording.record_notice) : twiml("")));
     }
+    if (part === null) {
+      // the person's cell answered (or its voicemail did): ask them to press 1; nothing is dialed or written yet
+      if (found.status !== "ringing_agent" || found.contact_id === null) return notFound();
+      const contact = await db.select("contacts", "first_name").eq("id", found.contact_id).maybeSingle();
+      if (contact.error) throw new DbError("read the contact", contact.error.code);
+      const first = (contact.data as { first_name: string | null } | null)?.first_name ?? null;
+      return answered(xml(pressOneTwiml(first, outUrl(Number(call), key, "connect"))));
+    }
+    if (params.Digits !== "1") return answered(xml(HANG_UP)); // another key, or none: the contact is never dialed
     if (!CALL.test(params.CallSid ?? "")) return notFound();
     const connected = await db.rpc("call_connect", { p_call_id: Number(call), p_call_sid: params.CallSid! });
     if (connected.error) throw new DbError("connect the call", connected.error.code);

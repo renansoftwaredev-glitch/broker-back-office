@@ -173,7 +173,8 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       return xml(twiml(""));
     }
 
-    const call = { provider: "twilio", provider_call_id: callSid, direction: "in", ...(number && { phone_number_id: number.id }) };
+    // a by-call step (recording, leg) finds the row `in` or a call out made, so it never creates one and names no direction (R4b-1 review N-1)
+    const call = { provider: "twilio", provider_call_id: callSid, ...(!byCall && { direction: "in" }), ...(number && { phone_number_id: number.id }) };
     const record = async (fields: Record<string, Json>) => {
       const saved = await db.rpc("call_record", { p_call: { ...call, ...fields } });
       if (saved.error) throw new DbError("record the call", saved.error.code);

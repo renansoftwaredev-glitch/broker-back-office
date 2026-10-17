@@ -710,7 +710,7 @@ const coreTriggers: TriggerSpec[] = [
     subjects: ["contact"],
     params: z.strictObject({ outcome: z.enum(OUTCOME_KEYS).optional(), direction: z.enum(["out", "in"]).optional() }),
     vars: ["caller", "outcome"],
-    help: "Starts when someone chooses a call's outcome. Changing the outcome within 15 minutes starts it again with the new one.",
+    help: "Starts when someone chooses a call's outcome, once the call has ended. Changing the outcome within 15 minutes starts it again with the new one. A call's length counts the time it rang too.",
     fields: [
       { key: "outcome", label: "Only this outcome (optional)", input: "select", options: [...OUTCOME_KEYS], help: "Empty starts it for any outcome." },
       { key: "direction", label: "Only these calls (optional)", input: "select", options: ["out", "in"], help: "Empty starts it for calls made and calls answered." },

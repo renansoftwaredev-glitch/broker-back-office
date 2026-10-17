@@ -1,7 +1,7 @@
 "use client";
 
 import { Phone } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,11 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [problem, setProblem] = useState("");
+  const [asking, setAsking] = useState(false); // a closed day or their quiet hours: the question is in the status line (EN312, EN313)
+  const anyway = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asking) anyway.current?.focus();
+  }, [asking]);
   if (ready.missing === "cell") {
     return (
       <span className="text-xs text-muted-foreground">
@@ -42,15 +47,19 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
     );
   }
 
-  async function call() {
+  async function call(confirmed = false) {
     if (busy) return;
     setBusy(true);
     setStatus("");
     setProblem("");
+    setAsking(false);
     try {
-      const result = await startCall({ clientId, contactId });
+      const result = await startCall({ clientId, contactId, anyway: confirmed });
       if (!result.ok) setProblem(result.error);
-      else setStatus(result.data.demo ? MY_CALLS_WORDS.demo : `Calling your phone ending ${result.data.cellEnding}. Answer it, and we connect you.`);
+      else if ("ask" in result.data) {
+        setStatus(result.data.ask);
+        setAsking(true);
+      } else setStatus(result.data.demo ? MY_CALLS_WORDS.demo : `Calling your phone ending ${result.data.cellEnding}. Answer it and press 1, and we connect you.`);
     } catch {
       setProblem(OFFLINE);
     }
@@ -59,13 +68,32 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
 
   return (
     <span className="inline-flex max-w-full flex-col items-start gap-1">
-      <Button type="button" variant="outline" size="sm" onClick={call} aria-disabled={busy} aria-label={`${label} ${phone}`}>
+      <Button type="button" variant="outline" size="sm" onClick={() => call()} aria-disabled={busy} aria-label={`${label} ${phone}`}>
         <Phone aria-hidden="true" />
         {label}
       </Button>
-      <span role="status" className="text-xs text-muted-foreground empty:hidden">
+      {/* always in the page, so the first words are announced (review N-5) */}
+      <span role="status" className="text-xs text-muted-foreground">
         {status}
       </span>
+      {asking && (
+        <span className="flex flex-wrap gap-1.5">
+          <Button ref={anyway} type="button" size="xs" onClick={() => call(true)} aria-disabled={busy}>
+            Call anyway
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setAsking(false);
+              setStatus("Not called.");
+            }}
+          >
+            Cancel
+          </Button>
+        </span>
+      )}
       {problem && (
         <span role="alert" className="text-xs text-destructive">
           {problem}
@@ -111,7 +139,7 @@ export function CallOutcome({ callId, outcome, locked }: { callId: number; outco
           </Button>
         ))}
       </div>
-      <p role="status" className="text-xs text-muted-foreground empty:hidden">
+      <p role="status" className="text-xs text-muted-foreground">
         {status}
       </p>
       {problem && (
