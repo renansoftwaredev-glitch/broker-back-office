@@ -431,7 +431,7 @@ async function nextRepeat(c: number, ana: number, over: Partial<InvoiceDraftInpu
   return ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice").id;
 }
 // Another tab's save has just recorded this coupon's use on the invoice (it is about to put the coupon on): the coupon's id.
-async function useRecorded(c: number, ana: number, invoiceId: number, code: string, max = ""): Promise<number> {
+async function recordUse(c: number, ana: number, invoiceId: number, code: string, max = ""): Promise<number> {
   session.client = owner.client;
   const coupon = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: max, limit_per_contact: "", starts_on: "", ends_on: "" });
   if (!coupon.ok) throw new Error(coupon.error);
@@ -448,7 +448,7 @@ test("the engine's repeating send works from the row it claimed: Stripe, the ema
     const shop = onStripe ? await stripeShop("Repeat saved meanwhile") : { c: await client("Manual repeat saved meanwhile"), onStripe: () => [] };
     const ana = await contact(shop.c);
     const issued = await nextRepeat(shop.c, ana, { lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }] });
-    await useRecorded(shop.c, ana, issued, "STRAY5"); // a member's save used it and lost the race for the row: the send keeps no use of it
+    await recordUse(shop.c, ana, issued, "STRAY5"); // a member's save used it and lost the race for the row: the send keeps no use of it
     let done = false;
     const payments: PaymentRegistry = {
       forClient: async (db, pack) => {
@@ -475,7 +475,7 @@ test("the engine's repeating send works from the row it claimed: Stripe, the ema
   const c = await client("Manual repeat refused");
   const ana = await contact(c);
   const issued = await nextRepeat(c, ana);
-  const kept = await useRecorded(c, ana, issued, "KEEP5");
+  const kept = await recordUse(c, ana, issued, "KEEP5");
   ok(await admin.from("contacts").update({ email: null }).eq("id", ana).select("id"), "the contact's email is taken off");
   const email = fakeEmail();
   await tick({ providers: { email: email.sender }, log: quiet });
@@ -490,7 +490,7 @@ test("the engine's Stripe send that finds no connection lets the draft go with a
   const shop = await stripeShop("Repeat with no connection at the call");
   const ana = await contact(shop.c);
   const issued = await nextRepeat(shop.c, ana);
-  const once = await useRecorded(shop.c, ana, issued, "ONCE5", "1");
+  const once = await recordUse(shop.c, ana, issued, "ONCE5", "1");
   const payments: PaymentRegistry = {
     forClient: async () => ({
       ...stripeProvider,
