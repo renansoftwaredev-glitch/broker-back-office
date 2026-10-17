@@ -231,8 +231,25 @@ test.describe.serial("workflows", () => {
     await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
     await expect(page.getByText("Off, version 1", { exact: true })).toBeVisible(); // published and not switched on (acceptance 7)
-    // Task 92-10b (C103): nothing changed since, so Publish would make the same version again
-    await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+    // Task 92-10b (C103): nothing changed since, so Publish would make the same version again. Fix round 1 (M1): it says why in text beside
+    // the button, tied to it with aria-describedby, so a keyboard, screen-reader or phone user is not left with a button that does nothing
+    const publish = page.getByRole("button", { name: "Publish", exact: true });
+    const nothing = "Nothing to publish: no changes since version 1";
+    await expect(publish).toBeDisabled();
+    await expect(page.getByText(nothing)).toBeVisible();
+    await expect(publish).toHaveAccessibleDescription(nothing);
+    await publish.focus();
+    await expect(publish).toBeFocused(); // a keyboard user reaches it and hears the reason
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0); // and Enter does nothing
+    await axe(page);
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 }); // a phone: the reason sits inside the bar pinned to the bottom, whole
+    const reason = (await page.getByText(nothing).boundingBox())!;
+    expect(reason.x).toBeGreaterThanOrEqual(0);
+    expect(reason.x + reason.width).toBeLessThanOrEqual(390);
+    expect(reason.y + reason.height).toBeLessThanOrEqual(844);
+    if (desktop) await page.setViewportSize(desktop);
     await builderTab(page, "Versions");
     await expect(page.getByText(/^Version 1 \(live\), published /)).toBeVisible();
     // the draft's updated_at was read again after publishing: the next edit saves and the next publish is not refused (no false WF001)
@@ -2209,8 +2226,25 @@ test.describe.serial("workflows", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows/${reminders}`);
     const panel = await openCard(page, "Step 1: If / else");
-    await expect(panel.getByRole("combobox", { name: /^Compared with, condition \d+$/ }).first()).toHaveValue("now");
+    const comparedWith = panel.getByRole("combobox", { name: /^Compared with, condition \d+$/ }).first();
+    const dateBox = panel.getByLabel(/^Date for condition \d+$/);
+    await expect(comparedWith).toHaveValue("now");
     await expect(panel.getByRole("option", { name: "Now, when this step runs" }).first()).toBeAttached();
-    await expect(panel.getByLabel(/^Date for condition \d+$/)).toHaveCount(0);
+    await expect(dateBox).toHaveCount(0);
+    // fix round 1 (M2): changing the operator keeps "now" (and the draft puts the operator back, so the workflow is as it was)
+    const compare = panel.locator(`[id="${(await comparedWith.getAttribute("id"))!.replace(/-when$/, "-op")}"]`); // the Compare of that same condition
+    const first = await compare.inputValue();
+    await compare.selectOption(first === "lte" ? "gte" : "lte");
+    await expect(comparedWith).toHaveValue("now");
+    await expect(dateBox).toHaveCount(0);
+    // switching to a date shows a date box that is already filled; back to now, the box goes
+    await comparedWith.selectOption("date");
+    await expect(comparedWith).toHaveValue("date");
+    await expect(dateBox).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    await comparedWith.selectOption("now");
+    await expect(comparedWith).toHaveValue("now");
+    await expect(dateBox).toHaveCount(0);
+    await compare.selectOption(first);
+    await saved(page);
   });
 });

@@ -788,16 +788,32 @@ function BuilderHeader({
           {/* Test and Publish: in the header, and on a phone in a bar pinned to the bottom (the page keeps room for it) */}
           <div
             data-pinned-bar
-            className="flex gap-2 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:border-t max-md:bg-card max-md:px-4 max-md:py-3 max-md:shadow-[0_-6px_16px_-8px_oklch(0.205_0.032_262/0.15)] max-md:[&>button]:h-11 max-md:[&>button]:flex-1"
+            className="flex gap-2 max-md:flex-wrap max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:border-t max-md:bg-card max-md:px-4 max-md:py-3 max-md:shadow-[0_-6px_16px_-8px_oklch(0.205_0.032_262/0.15)] max-md:[&>button]:h-11 max-md:[&>button]:flex-1"
           >
             <Button id="builder-test" type="button" variant="outline" onClick={onTest}>
               <Play aria-hidden="true" />
               Test with a contact
             </Button>
             {canManage && (
-              <Button type="button" disabled={!saved || publishing || upToDate} title={upToDate ? "Nothing changed since the last publish" : undefined} onClick={() => publishDialog.current?.showModal()}>
-                Publish
-              </Button>
+              // focusableWhenDisabled: a keyboard or screen-reader user reaches Publish and hears why it does nothing (aria-describedby on the
+              // line beside it, which a phone shows too: there is no hover); Task 92-10b fix round 1, M1 (C103)
+              <>
+                <Button
+                  type="button"
+                  focusableWhenDisabled
+                  className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                  disabled={!saved || publishing || upToDate}
+                  aria-describedby={upToDate ? `${ids}-same` : undefined}
+                  onClick={() => publishDialog.current?.showModal()}
+                >
+                  Publish
+                </Button>
+                {upToDate && (
+                  <span id={`${ids}-same`} className="self-center text-[0.8125rem] text-muted-foreground max-md:basis-full max-md:text-center">
+                    Nothing to publish: no changes since version {workflow.currentVersion}
+                  </span>
+                )}
+              </>
             )}
           </div>
           {canManage && (
