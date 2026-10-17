@@ -1493,14 +1493,14 @@ isOneToOne: false
                   ]
                 },"messages": {
                   Row: {
-                    "body": string | null,"channel": string,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
+                    "body": string | null,"channel": string,"client_id": number,"client_number": string | null,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "body"?: string | null,"channel": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"channel": string,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "body"?: string | null,"channel"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"channel"?: string,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2217,6 +2217,44 @@ isOneToOne: false
       referencedColumns: ["client_id","location_ref"]
     }
                   ]
+                },"scheduled_messages": {
+                  Row: {
+                    "attempts": number,"bcc": (string)[],"body": string,"cc": (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at": string,"created_by": string,"error_code": string | null,"from_number": string | null,"id": number,"locked_until": string | null,"request_id": string,"send_at": string,"sent_message_id": number | null,"status": string,"subject": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempts"?: number,"bcc"?: (string)[],"body": string,"cc"?: (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at"?: string,"created_by": string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at": string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "attempts"?: number,"bcc"?: (string)[],"body"?: string,"cc"?: (string)[],"channel"?: string,"client_id"?: number,"contact_id"?: number,"conversation_id"?: number,"created_at"?: string,"created_by"?: string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at"?: string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "scheduled_messages_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "scheduled_messages_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "scheduled_messages_conversation_id_fkey"
+      columns: ["conversation_id"]
+isOneToOne: false
+      referencedRelation: "conversations"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "scheduled_messages_sent_message_id_fkey"
+      columns: ["sent_message_id"]
+isOneToOne: false
+      referencedRelation: "messages"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"score_events": {
                   Row: {
                     "automation_event_id": number,"client_id": number,"contact_id": number,"created_at": string,"event_kind": string,"id": number,"points": number,"rule_id": number | null,"updated_at": string
@@ -2583,6 +2621,26 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "vault_documents"
       referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"snippets": {
+                  Row: {
+                    "body": string,"channel": string,"client_id": number,"created_at": string,"created_by": string | null,"folder": string | null,"id": number,"name": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body": string,"channel"?: string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"folder"?: string | null,"id"?: never,"name": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "body"?: string,"channel"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"folder"?: string | null,"id"?: never,"name"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "snippets_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
     }
                   ]
                 },"state_rules": {
@@ -3887,6 +3945,47 @@ isOneToOne: false
 "save_readiness_inputs":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_inputs": Json }; Returns: number
                            },
+"scheduled_message_add":
+{ Args: { "p_bcc": (string)[],"p_body": string,"p_cc": (string)[],"p_channel": string,"p_contact_id": number,"p_from_number": string,"p_send_at": string,"p_subject": string }; Returns: Json
+                           },
+"scheduled_message_cancel":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"scheduled_message_done":
+{ Args: { "p_client_id": number,"p_error_code": string,"p_id": number,"p_lock": string,"p_message_id": number,"p_status": string,"p_until": string }; Returns: boolean
+                           },
+"scheduled_message_edit":
+{ Args: { "p_bcc": (string)[],"p_body": string,"p_cc": (string)[],"p_id": number,"p_send_at": string,"p_subject": string }; Returns: Json
+                           },
+"scheduled_messages_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "attempts": number,
+"bcc": (string)[],
+"body": string,
+"cc": (string)[],
+"channel": string,
+"client_id": number,
+"contact_id": number,
+"conversation_id": number,
+"created_at": string,
+"created_by": string,
+"error_code": string | null,
+"from_number": string | null,
+"id": number,
+"locked_until": string | null,
+"request_id": string,
+"send_at": string,
+"sent_message_id": number | null,
+"status": string,
+"subject": string,
+"updated_at": string
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "scheduled_messages"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "search_contacts":
 { Args: { "p_client_id": number,"p_leads_from"?: string,"p_leads_to"?: string,"p_no_owner"?: boolean,"p_no_source"?: boolean,"p_owner"?: string,"p_page": number,"p_q": string,"p_source_key"?: string,"p_tag": string }; Returns: {
               "email": string,"first_name": string,"id": number,"last_name": string,"owner_user_id": string,"phone": string,"source": string,"tags": (string)[]
