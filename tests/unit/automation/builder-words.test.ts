@@ -32,7 +32,7 @@ const WORDS = [
   failureTitle({ label: "Add to another workflow" }, "TARGET_GONE", {}, undefined),
   failureTitle({ label: "Add to another workflow" }, "TARGET_DELETED", {}, undefined, "Reminders"),
   triggerSpec("opportunity.stage_entered")!.describe({ pipeline_key: "sales", stage_key: "quote_sent", stage_kind: "won" }, { pipeline: () => undefined }),
-  "Nothing changed since the last publish",
+  "Nothing to publish: no changes since version 1",
   "An owner or admin can change the plan.",
   "A pipeline this client does not have",
   "A stage this pipeline does not have",
@@ -49,4 +49,11 @@ test("every sentence this task wrote passes the copy rules and names no tool", (
     expect(claimProblems(words), words).toEqual([]);
     expect(words).not.toMatch(/\b(?:Claude|Anthropic|Twilio|Telnyx|A2P)\b|[a-z]+_[a-z_]+/);
   }
+});
+
+// Fix round 1 (N4): the picker's sentence says what "its" refers to
+test("the partner triggers' picker sentences say whose texts and emails go to the business", () => {
+  expect(triggerPick("referral.received")!.does).toMatch(/\. Texts and emails from this workflow go to that business, not the partner$/);
+  expect(triggerPick("partner.commission_earned")!.does).toMatch(/\. Texts and emails from this workflow go to the referred business, not the partner$/);
+  for (const kind of ["referral.received", "partner.commission_earned"]) expect(triggerPick(kind)!.does).not.toMatch(/\bIts\b/);
 });
