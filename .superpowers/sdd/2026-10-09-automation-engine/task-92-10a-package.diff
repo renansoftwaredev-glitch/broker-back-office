@@ -1,0 +1,1437 @@
+3501f535 fix(folders): chevron target, quoted names, delete line, empty list, selects, switch focus (C62, C63, C66, C69, C70, C104)
+1001af2c feat(folders): deletedWords says what a deleted folder held and where it went (C69)
+cbb2e105 fix(workflows): key the elements the list page passes as props (C67)
+684100d4 fix(folders): delete locks rows before the client lock; drop workflows.folder (C61, C65)
+8662c625 fix(folders): moves stay within the list's client (C64)
+ .../clients/[clientId]/workflows/(list)/page.tsx   |  5 +-
+ src/components/workflow-builder.tsx                |  3 +-
+ src/components/workflow-folders.tsx                | 56 ++++++++++++++---
+ src/components/workflow-list.tsx                   | 54 ++++++++--------
+ src/lib/actions/workflows.ts                       | 33 +++++++---
+ src/lib/automation/folders.ts                      | 12 ++++
+ src/lib/database.types.ts                          |  6 +-
+ .../20261017082209_workflow_folders_polish.sql     | 52 ++++++++++++++++
+ supabase/tests/workflow_folders.test.sql           | 38 ++++++------
+ supabase/tests/workflow_list.test.sql              |  4 +-
+ tests/e2e/users.ts                                 |  5 ++
+ tests/e2e/workflows.spec.ts                        | 71 +++++++++++++++++++---
+ tests/unit/actions/workflows.test.ts               | 36 ++++++-----
+ tests/unit/automation/folders.test.ts              | 16 +++++
+ 14 files changed, 300 insertions(+), 91 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx b/src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx
+index af5995b7..1301e7f9 100644
+--- a/src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx
++++ b/src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx
+@@ -100,24 +100,26 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
+       />
+       <WorkflowList
+         clientId={clientId}
+         rows={shown}
+         total={live.length}
+         deleted={filters.status === "deleted"}
+         folders={startHere ? null : { records: folderRows, counts: [...counted], place, base, params: filters }}
+         canManage={powers.admin}
+         pausedReason={row(settings, "load the sending settings")?.paused_reason ?? null}
+         problems={[...problemLines(problemRows, live, clientId), ...needsLines(live, clientId)]}
++        // C67: the elements given as props carry a key. WorkflowList puts each beside others; when the page's data streams in, an element
++        // can arrive after the list renders, and React then checks it as a list child ("unique key" warning in development).
+         empty={
+           startHere && (
+             // Task 95m: nothing yet, so the start page is the list (direction §2.6)
+-            <section aria-labelledby="start-here" className="flex min-w-0 flex-col gap-5">
++            <section key="start-here" aria-labelledby="start-here" className="flex min-w-0 flex-col gap-5">
+               <div className="flex flex-col gap-1">
+                 <h2 id="start-here" className="font-heading text-xl leading-7 font-medium">
+                   Nothing runs on its own yet. Pick what should.
+                 </h2>
+                 <p className="meta">
+                   Start from a ready-made workflow, or build your own from what starts it. Nothing runs until you switch it on.{" "}
+                   <Link href={`${base}?status=deleted`} className="underline underline-offset-4 hover:no-underline">
+                     See deleted workflows
+                   </Link>
+                 </p>
+@@ -126,20 +128,21 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
+                 <TemplateGallery clientId={clientId} heading={`Ready-made ${industry}`} own={startHere.ready.own} other={startHere.ready.other} />
+                 <TriggerPicker clientId={clientId} agencyOwn={startHere.agencyOwn} />
+               </div>
+             </section>
+           )
+         }
+         more={more}
+         // nothing to filter yet: no views, search or trigger select above the start page (95-3 review m9)
+         filters={startHere ? null : (
+             <ListFilters
++              key="filters"
+               base={base}
+               filters={filters}
+               views={views}
+               triggers={kinds.map((kind) => ({ kind, label: label(kind) }))}
+               folder={node ? { name: node.name, subfolders: node.children.length > 0 } : null}
+             />
+           )}
+       />
+     </div>
+   );
+diff --git a/src/components/workflow-builder.tsx b/src/components/workflow-builder.tsx
+index d8cc675b..8f6a41e8 100644
+--- a/src/components/workflow-builder.tsx
++++ b/src/components/workflow-builder.tsx
+@@ -814,21 +814,22 @@ function BuilderHeader({
+                   </span>
+                 )}
+               </>
+             )}
+           </div>
+           {canManage && (
+             <span className="flex items-center gap-2 md:border-l md:pl-3" title={draft ? "Publish first to switch it on" : undefined}>
+               <Switch
+                 name={title}
+                 on={on}
+-                busy={busy || draft}
++                busy={busy}
++                locked={draft}
+                 describedBy={draft ? `${ids}-why` : undefined}
+                 onClick={() => {
+                   if (on) return void turn(false);
+                   setError(null);
+                   turnOn.current?.showModal();
+                 }}
+               />
+               {draft && (
+                 <span id={`${ids}-why`} className="sr-only">
+                   Publish first to switch it on
+diff --git a/src/components/workflow-folders.tsx b/src/components/workflow-folders.tsx
+index 55707eae..50bfb2fa 100644
+--- a/src/components/workflow-folders.tsx
++++ b/src/components/workflow-folders.tsx
+@@ -1,16 +1,16 @@
+ "use client";
+ 
+ import { ChevronDown, ChevronRight, EllipsisVertical, Folder, FolderInput, FolderOpen, FolderPlus, Inbox, Layers } from "lucide-react";
+ import Link from "next/link";
+ import { useRouter } from "next/navigation";
+-import { type DragEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
++import { type ChangeEvent, type DragEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
+ import { FormError, SelectField, TextField } from "@/components/text-field";
+ import { Button, buttonVariants } from "@/components/ui/button";
+ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+ import { createFolder, renameFolder } from "@/lib/actions/workflows";
+ import { buildFolderTree, canAddFolder, type FolderNode, type FolderRecord, type FolderTree, flattenTree, folderPath, pathWords } from "@/lib/automation/folders";
+ import { formatCount } from "@/lib/format";
+ 
+ // Workflow folders on the list (Task 97, ruling EN206; mock-workflow-folders.html): a folder tree beside the list on wide screens (tree and
+ // treeitem roles, arrow keys as a file tree), a "Folder" select at the top on narrower ones, breadcrumbs and the current folder's name above
+ // the list, and the dialogs that make, rename and move folders and move workflows. Dragging a workflow (or a ticked set) or a folder onto a
+@@ -170,26 +170,27 @@ export function FolderTreeNav({
+           draggable={canManage && !!node}
+           onDragStart={(event) => {
+             if (!node) return;
+             event.dataTransfer.setData(FOLDER_DRAG, String(node.id));
+             event.dataTransfer.effectAllowed = "move";
+           }}
+           onFocus={() => setFocusKey(item.key)}
+           onKeyDown={(event) => onKeyDown(event, item, index)}
+           data-drop={over === item.key ? "" : undefined}
+           className="folder-item"
+-          style={{ paddingLeft: `${0.25 + (item.level - 1) * 1}rem` }}
++          style={{ paddingLeft: `${item.level - 1}rem` }}
+           {...dropProps(item)}
+         >
++          {/* a 24 px target (C62, WCAG 2.5.8); the row's padding gave way, so the chevron sits where it did */}
+           <span
+             aria-hidden="true"
+-            className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
++            className="flex size-6 shrink-0 items-center justify-center text-muted-foreground"
+             onClick={(event) => {
+               if (!hasKids) return;
+               event.preventDefault(); // the chevron opens and closes; the name opens the folder
+               toggle(node.id);
+             }}
+           >
+             {hasKids && (isOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />)}
+           </span>
+           <Icon aria-hidden="true" className="folder-icon size-4 shrink-0" />
+           <span className="min-w-0 flex-1 truncate">{name}</span>
+@@ -228,35 +229,76 @@ export function FolderTreeNav({
+         {tree.roots.length > 0 && <li role="none" className="mx-2 my-1.5 h-px bg-border" />}
+         {tree.roots.map((root) => {
+           const at = items.findIndex((i) => i.key === `f${root.id}`);
+           return row(items[at]!, at, root.children);
+         })}
+       </ul>
+     </aside>
+   );
+ }
+ 
++// ---------------------------------------------------------------- a select that goes somewhere
++
++// C66: on Windows Chrome an arrow key on a closed select sends a change at once, so a select that loads a page on change loaded one on every
++// press. A pick with the pointer (or a phone's own picker) goes at once; a change made by a key waits for Enter or for focus to leave.
++const CHOOSING_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
++export function useSelectCommit(commit: (select: HTMLSelectElement) => void) {
++  const keyed = useRef(false); // the last change came from a key
++  const waiting = useRef(false); // a change by key not yet gone to
++  const go = (select: HTMLSelectElement) => {
++    keyed.current = false;
++    waiting.current = false;
++    commit(select);
++  };
++  return {
++    onPointerDown: () => {
++      keyed.current = false;
++    },
++    onKeyDown: (event: KeyboardEvent<HTMLSelectElement>) => {
++      if (event.key === "Enter" && waiting.current) {
++        event.preventDefault();
++        go(event.currentTarget);
++      } else if (!event.altKey && (CHOOSING_KEYS.has(event.key) || (event.key.length === 1 && event.key !== " "))) keyed.current = true; // arrows, type-ahead
++    },
++    onChange: (event: ChangeEvent<HTMLSelectElement>) => {
++      if (keyed.current) waiting.current = true;
++      else go(event.currentTarget);
++    },
++    onBlur: (event: { currentTarget: HTMLSelectElement }) => {
++      if (waiting.current) go(event.currentTarget);
++    },
++  };
++}
++
+ // ---------------------------------------------------------------- the phone's "Folder" select
+ 
+-/** Under 1280 px: one select of every place, by path, with counts. It opens the place it names. */
++/** Under 1280 px: one select of every place, by path, with counts. It opens the place it names (C66: a key's choice on Enter or on leaving). */
+ export function FolderSelect({ tree, place, all, none, hrefOf }: { tree: FolderTree; place: FolderPlace; all: number; none: number; hrefOf: (place: FolderPlace) => string }) {
+   const router = useRouter();
+   const value = place.kind === "folder" ? String(place.id) : place.kind;
++  // what it shows: the place, or a choice made by key that has not been gone to yet (a new place shows itself)
++  const [shown, setShown] = useState({ place: value, choice: value });
++  if (shown.place !== value) setShown({ place: value, choice: value });
++  const commit = useSelectCommit((select) => {
++    const next = select.value;
++    if (next !== value) router.push(hrefOf(next === "all" || next === "none" ? { kind: next } : { kind: "folder", id: Number(next) }));
++  });
+   return (
+     <div className="min-w-0 flex-1">
+       <SelectField
+         id="folder-place"
+         label="Folder"
+-        value={value}
++        value={shown.choice}
++        {...commit}
+         onChange={(event) => {
+-          const next = event.target.value;
+-          router.push(hrefOf(next === "all" || next === "none" ? { kind: next } : { kind: "folder", id: Number(next) }));
++          setShown({ place: value, choice: event.target.value });
++          commit.onChange(event);
+         }}
+       >
+         <option value="all">All workflows ({formatCount(all)})</option>
+         <option value="none">Not in a folder ({formatCount(none)})</option>
+         {flattenTree(tree.roots).map((node) => (
+           <option key={node.id} value={node.id}>
+             {placeWords(tree, node.id)} ({formatCount(node.total)})
+           </option>
+         ))}
+       </SelectField>
+diff --git a/src/components/workflow-list.tsx b/src/components/workflow-list.tsx
+index 39b289d5..b3b71cbd 100644
+--- a/src/components/workflow-list.tsx
++++ b/src/components/workflow-list.tsx
+@@ -7,26 +7,27 @@ import { type ComponentProps, type ReactNode, type RefObject, useEffect, useId,
+ import { AppLink } from "@/components/app-link";
+ import { EmptyState } from "@/components/empty-state";
+ import { FormError } from "@/components/text-field";
+ import { Button, buttonVariants } from "@/components/ui/button";
+ import { Chip, chipClass } from "@/components/ui/chip";
+ import {
+   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuSeparator, DropdownMenuTrigger,
+ } from "@/components/ui/dropdown-menu";
+ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+ import {
+-  FolderMenu, FolderNameDialog, type FolderPlace, FolderSelect, FolderTreeNav, MoveDialog, placeWords, type Target, unreachable, WORKFLOWS_DRAG,
++  FolderMenu, FolderNameDialog, type FolderPlace, FolderSelect, FolderTreeNav, MoveDialog, placeWords, type Target, unreachable, useSelectCommit,
++  WORKFLOWS_DRAG,
+ } from "@/components/workflow-folders";
+ import { TriggerIcon } from "@/components/workflow-icons";
+ import { deleteFolder, deleteWorkflow, duplicateWorkflow, moveFolder, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
+ import {
+-  buildFolderTree, canAddFolder, canMoveFolder, type FolderRecord, type FolderTree, deleteWords, folderPath, folderSummary,
++  buildFolderTree, canAddFolder, canMoveFolder, type FolderRecord, type FolderTree, deletedWords, deleteWords, folderPath, folderSummary,
+ } from "@/lib/automation/folders";
+ import { type ListParams, listHref } from "@/lib/automation/list-filter";
+ import type { WorkflowRow } from "@/lib/automation/load";
+ import type { ProblemLine } from "@/lib/automation/problems";
+ import { formatCount } from "@/lib/format";
+ 
+ // The Workflows list (engine Task 13; laid out again in Task 95b, direction §2.1): every workflow as one row with an icon for what starts it,
+ // its name, "When … · 6 steps", a status chip (On, Off or Draft), its runs, a setup chip ("2 to set up" opens the list of needs, or Ready),
+ // the switch (owners and admins; staff see the chip only) and a menu. Under 768 px a row stacks (globals.css, .wf-table). A new workflow
+ // starts on its own page (/workflows/new). Switching on asks once, because a live workflow sends real messages; a draft never published has
+@@ -70,20 +71,22 @@ export function ConfirmDialog({
+         </Button>
+       </div>
+     </dialog>
+   );
+ }
+ 
+ const runsHref = (clientId: number, id: number, status?: string) => `/clients/${clientId}/workflows/${id}/runs${status ? `?status=${status}` : ""}`;
+ 
+ // `focus`: the row that was acted on is gone or has moved, so focus goes to the sentence (fix round 1, M2: never lost to the page)
+ type Say = (text: string, error?: boolean, focus?: boolean) => void;
++// a workflow's name inside a sentence, so the sentence still reads when the name is words too ("Moved “Speed to lead” to Leads.", C63)
++const quoted = (name: string) => `“${name}”`;
+ 
+ // `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
+ // `problems`: every reason Agency HQ's "Workflow failing" counts for this client, each with where to act (EN61; problemLines).
+ // Task 78: `rows` are the ones the filters keep, `total` how many workflows the client has outside the trash, `deleted` the Deleted view
+ // and `filters` the views, search and selects the page renders above the list.
+ // Task 95b: `more` is the sentence under the list that leads to the start page (how many ready-made workflows the client has not added).
+ // Task 97: `folders` the client's folders, how many workflows each holds (outside the trash), where the list is, and its address (null
+ // while the start page stands in for the list).
+ export type ListFolders = { records: FolderRecord[]; counts: [number | null, number][]; place: FolderPlace; base: string; params: ListParams };
+ 
+@@ -145,43 +148,43 @@ export function WorkflowList({
+   };
+   const where = (target: Target) => (target === null ? null : placeWords(tree, target));
+   const nameOf = (id: number) => rows.find((row) => row.id === id)?.name;
+ 
+   // Workflows into a folder (null: out of any): from the dialog, a drop or a row. Says what moved; focus goes to that sentence, since the
+   // rows may leave this folder. The refusal comes back to the dialog that asked, or is said here after a drop. `done` closes the dialog
+   // first, so its own focus return does not take focus from the sentence.
+   async function moveWorkflows(ids: number[], target: Target, done?: () => void): Promise<string | null> {
+     setBusy(true);
+     say("");
+-    const result = await moveToFolder({ ids, folder_id: target }).catch(unreachable);
++    const result = await moveToFolder({ client_id: clientId, ids, folder_id: target }).catch(unreachable);
+     setBusy(false);
+     if (!result.ok) return result.error;
+     const one = ids.length === 1 ? nameOf(ids[0]!) : undefined;
+-    const what = one ?? `${formatCount(result.data.count)} ${result.data.count === 1 ? "workflow" : "workflows"}`;
++    const what = one === undefined ? `${formatCount(result.data.count)} ${result.data.count === 1 ? "workflow" : "workflows"}` : quoted(one);
+     const to = where(target);
+     const left = ids.length - result.data.count;
+     done?.();
+     say(
+       `${to === null ? `Took ${what} out of ${one || result.data.count === 1 ? "its folder" : "their folders"}.` : `Moved ${what} to ${to}.`}${left > 0 ? ` ${formatCount(left)} could not be moved: they were deleted or are not yours to edit.` : ""}`,
+       false,
+       true,
+     );
+     router.refresh();
+     return null;
+   }
+ 
+   async function moveFolderTo(id: number, target: Target, done?: () => void): Promise<string | null> {
+     const moved = tree.byId.get(id);
+     if (!moved) return null;
+     setBusy(true);
+     say("");
+-    const result = await moveFolder({ id, parent_id: target }).catch(unreachable);
++    const result = await moveFolder({ client_id: clientId, id, parent_id: target }).catch(unreachable);
+     setBusy(false);
+     if (!result.ok) return result.error;
+     done?.();
+     say(target === null ? `Moved the folder ${moved.name} to the top.` : `Moved the folder ${moved.name} into ${where(target)}.`, false, true);
+     router.refresh();
+     return null;
+   }
+ 
+   const openMove = (ids: number[], title: string, from: Target | undefined) => {
+     setMoving({ kind: "workflows", ids, title, from });
+@@ -210,21 +213,22 @@ export function WorkflowList({
+ 
+   const list = (
+     <div className="flex min-w-0 flex-col gap-2">
+       <p ref={noticeRef} tabIndex={-1} aria-live="polite" className={`text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>
+         {notice.text}
+       </p>
+       {deleted ? (
+         <DeletedTable rows={rows} canManage={canManage} say={say} />
+       ) : total === 0 && empty ? (
+         empty
+-      ) : total === 0 && place.kind === "all" ? (
++      ) : total === 0 ? (
++        // no workflow at all, wherever the list is (C70: never "Every workflow is in a folder." then)
+         <EmptyState icon={Workflow} title="Nothing runs on its own yet. Pick what should.">
+           Start from a ready-made workflow, or build your own from what starts it. Press New workflow.
+         </EmptyState>
+       ) : rows.length === 0 && folders && place.kind !== "all" && !folders.params.q && !folders.params.status && !folders.params.trigger ? (
+         <EmptyState icon={FolderOpen} title={node ? `Nothing in ${node.name} yet.` : "Every workflow is in a folder."}>
+           {node ? "Tick workflows in another folder and press Move to…, or drag them onto this folder." : "Workflows you take out of their folders show here."}
+         </EmptyState>
+       ) : rows.length === 0 ? (
+         <p className="meta">No workflows match. Change the search or the filters above.</p>
+       ) : (
+@@ -406,27 +410,21 @@ export function WorkflowList({
+               error={deleteError}
+               onClose={closed}
+               onConfirm={async () => {
+                 setBusy(true);
+                 setDeleteError(null);
+                 const result = await deleteFolder({ id: node.id }).catch(unreachable);
+                 setBusy(false);
+                 if (!result.ok) return setDeleteError(result.error);
+                 finish(deleteDialog);
+                 const up: FolderPlace = node.parent_id === null ? { kind: "all" } : { kind: "folder", id: node.parent_id };
+-                say(
+-                  node.total > 0 || node.children.length > 0
+-                    ? `Deleted the folder ${node.name}. Its workflows and subfolders moved up to ${node.parent_id === null ? "the top" : where(node.parent_id)}.`
+-                    : `Deleted the folder ${node.name}.`,
+-                  false,
+-                  true,
+-                );
++                say(deletedWords(tree, node), false, true); // what it held and where that went (C69)
+                 router.push(hrefOf(up));
+               }}
+             >
+               {/* what goes where, said apart: its own workflows, then its subfolders with what is in them (fix round 1, I1) */}
+               <div className="flex flex-col gap-2">
+                 {deleteWords(tree, node).map((sentence) => (
+                   <p key={sentence} className="[overflow-wrap:anywhere]">{sentence}</p>
+                 ))}
+               </div>
+             </ConfirmDialog>
+@@ -462,20 +460,21 @@ export function ListFilters({
+       if (!form) return;
+       const data = new FormData(form);
+       const read = (key: string) => String(data.get(key) ?? "").trim() || undefined;
+       const sub = form.elements.namedItem("sub");
+       router.replace(href({ q: read("q"), status: filters.status, folder: filters.folder, trigger: read("trigger"), sub: sub instanceof HTMLInputElement && !sub.checked ? false : undefined }), {
+         scroll: false,
+       });
+     }, wait);
+   };
+   const select = "h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-sm md:flex-none";
++  const triggerCommit = useSelectCommit(() => apply(0)); // C66: a key's choice applies on Enter or on leaving
+   return (
+     <div className="flex min-w-0 flex-col gap-3">
+       <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
+         <nav aria-label="Workflow views" className="max-w-full min-w-0 overflow-x-auto">
+           <ul className="flex gap-5 border-b">
+             {views.map(({ status, words, count }) => (
+               <li key={words} className="shrink-0">
+                 <Link
+                   href={href({ ...filters, status })}
+                   aria-current={filters.status === status ? "page" : undefined}
+@@ -512,21 +511,21 @@ export function ListFilters({
+               type="search"
+               autoComplete="off"
+               maxLength={80}
+               placeholder={folder ? `Search in ${folder.name}` : "Search workflows"}
+               defaultValue={filters.q ?? ""}
+               onChange={() => apply(300)}
+               className="h-9 w-full rounded-md border border-input bg-card pr-3 pl-8 text-sm placeholder:text-muted-foreground"
+             />
+           </div>
+           <label htmlFor="trigger" className="sr-only">Trigger</label>
+-          <select id="trigger" name="trigger" defaultValue={filters.trigger ?? ""} onChange={() => apply(0)} className={select}>
++          <select id="trigger" name="trigger" defaultValue={filters.trigger ?? ""} {...triggerCommit} className={select}>
+             <option value="">Any trigger</option>
+             {triggers.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
+           </select>
+           {folder?.subfolders && (
+             <label className="flex h-9 basis-full items-center gap-2 text-[0.8125rem] md:basis-auto">
+               <input type="checkbox" name="sub" value="1" defaultChecked={filters.sub !== false} onChange={() => apply(0)} className="size-4 accent-primary" />
+               Include subfolders
+             </label>
+           )}
+         </form>
+@@ -679,49 +678,49 @@ function WorkflowTable({
+   const elsewhere = (row: WorkflowRow) => (row.folderId !== null && row.folderId !== shownFolder ? tree.byId.get(row.folderId)?.name : undefined);
+ 
+   async function turn(row: WorkflowRow, enabled: boolean) {
+     setBusy(true);
+     setError(null);
+     say("");
+     const result = await setWorkflowEnabled({ id: row.id, enabled }).catch(unreachable);
+     setBusy(false);
+     if (!result.ok) {
+       if (enabled) setError(result.error);
+-      else say(`${row.name} is still on: ${result.error}`);
++      else say(`${quoted(row.name)} is still on: ${result.error}`);
+       return false;
+     }
+     setSwitched((current) => ({ ...current, [row.id]: enabled }));
+     router.refresh();
+     return true;
+   }
+ 
+   async function copy(row: WorkflowRow) {
+     setBusy(true);
+     say("");
+     const result = await duplicateWorkflow({ id: row.id }).catch(unreachable);
+     if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}`); // leaving: the table stays busy
+     setBusy(false);
+-    say(`${row.name} was not copied: ${result.error}`);
++    say(`${quoted(row.name)} was not copied: ${result.error}`);
+     focusMenu(row);
+   }
+ 
+   async function remove(row: WorkflowRow) {
+     setBusy(true);
+     say("");
+     const result = await deleteWorkflow({ id: row.id }).catch(unreachable);
+     setBusy(false);
+     if (!result.ok) {
+       deleteDialog.current?.close(); // focus goes back to the row's menu button (afterDialog)
+-      return say(`${row.name} was not deleted: ${result.error}`);
++      return say(`${quoted(row.name)} was not deleted: ${result.error}`);
+     }
+     closeSettled(deleteDialog);
+-    say(`Deleted ${row.name}. You can restore it from Deleted for 90 days.`, false, true);
++    say(`Deleted ${quoted(row.name)}. You can restore it from Deleted for 90 days.`, false, true);
+     router.refresh();
+   }
+ 
+   function ask(ref: RefObject<HTMLDialogElement | null>, row: WorkflowRow) {
+     setTarget(row);
+     ref.current?.showModal();
+   }
+ 
+   const rowOf = (row: WorkflowRow) => {
+     const draftNoteId = `${ids}-draft-${row.id}`;
+@@ -775,21 +774,22 @@ function WorkflowTable({
+           <RunsCell clientId={clientId} row={row} />
+         </td>
+         <td role="cell" className="wf-setup">
+           <SetupCell row={row} draftNoteId={draftNoteId} />
+         </td>
+         {canManage && (
+           <td role="cell" className="wf-switch">
+             <Switch
+               name={row.name}
+               on={isOn(row)}
+-              busy={busy || row.version === null}
++              busy={busy}
++              locked={row.version === null}
+               word={false}
+               describedBy={row.version === null ? draftNoteId : undefined}
+               onClick={() => {
+                 if (isOn(row)) return void turn(row, false);
+                 setAsking(row);
+                 setError(null);
+                 dialog.current?.showModal();
+               }}
+             />
+           </td>
+@@ -941,22 +941,22 @@ function WorkflowTable({
+ function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage: boolean; say: Say }) {
+   const router = useRouter();
+   const [busy, setBusy] = useState(false);
+   if (rows.length === 0) return <p className="meta">Nothing is in Deleted. A deleted workflow waits here for 90 days, then goes for good.</p>;
+ 
+   async function restore(row: WorkflowRow) {
+     setBusy(true);
+     say("");
+     const result = await restoreWorkflow({ id: row.id }).catch(unreachable);
+     setBusy(false);
+-    if (!result.ok) return say(`${row.name} was not restored: ${result.error}`);
+-    say(`Restored ${row.name}. It is off.`, false, true);
++    if (!result.ok) return say(`${quoted(row.name)} was not restored: ${result.error}`);
++    say(`Restored ${quoted(row.name)}. It is off.`, false, true);
+     router.refresh();
+   }
+ 
+   return (
+     <div className="card relative overflow-x-auto">
+       <table className="data-table">
+         <caption className="sr-only">Deleted workflows</caption>
+         <thead>
+           <tr>
+             <th scope="col">Name</th>
+@@ -983,38 +983,42 @@ function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage
+             </tr>
+           ))}
+         </tbody>
+       </table>
+     </div>
+   );
+ }
+ 
+ // A 24 px switch: its name says the state in words ("Speed to lead is off"), and "On" or "Off" stands beside it unless the row says it
+ // already (`word`: false, the list's status chip). `describedBy`: why it cannot be pressed (a draft never published).
++// `busy` (something is on its way) keeps it in the Tab order and keeps focus on it, so after a refusal focus is still there (C104);
++// `locked` (it cannot be pressed at all, a draft never published) takes it out.
+ export function Switch({
+-  name, on, busy, onClick, word = true, describedBy,
++  name, on, busy, locked = false, onClick, word = true, describedBy,
+ }: {
+   name: string;
+   on: boolean;
+   busy: boolean;
++  locked?: boolean;
+   onClick: () => void;
+   word?: boolean;
+   describedBy?: string;
+ }) {
+   return (
+     <div className="flex items-center gap-2">
+       <button
+         type="button"
+         role="switch"
+         aria-checked={on}
+         aria-label={`${name} is ${on ? "on" : "off"}`}
+         aria-describedby={describedBy}
+-        disabled={busy}
+-        onClick={onClick}
+-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${on ? "bg-primary" : "bg-input"}`}
++        aria-disabled={busy || undefined}
++        disabled={locked}
++        onClick={busy ? undefined : onClick}
++        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 aria-disabled:opacity-50 ${on ? "bg-primary" : "bg-input"}`}
+       >
+         <span aria-hidden="true" className={`size-5 rounded-full bg-card shadow-xs transition-transform ${on ? "translate-x-5" : "translate-x-0"}`} />
+       </button>
+       {word && <span aria-hidden="true" className="text-sm">{on ? "On" : "Off"}</span>}
+     </div>
+   );
+ }
+diff --git a/src/lib/actions/workflows.ts b/src/lib/actions/workflows.ts
+index 6aba54f6..004f6b45 100644
+--- a/src/lib/actions/workflows.ts
++++ b/src/lib/actions/workflows.ts
+@@ -390,40 +390,47 @@ const FOLDER_MAX = 60; // workflow_folders.name's check, in characters (an emoji
+ const MOVE_MAX = 500; // workflows moved at once
+ const folderName = z
+   .string()
+   .trim()
+   .min(1, "Enter a folder name")
+   .refine((folder) => Array.from(folder).length <= FOLDER_MAX, `Use ${FOLDER_MAX} characters or fewer`);
+ const NAME_TAKEN = "A folder with this name is already there. Choose another name.";
+ 
+ // Whoever may edit the workflows (row-level security decides) moves one or many: the folder and nothing else, so no version is made, the
+ // draft and its stamp stay, and the builder's next save is not refused. null takes them out of any folder. The count is how many moved
+-// (one in the trash, or not the member's to edit, does not).
+-export async function moveToFolder(input: { ids: number[]; folder_id: number | null }): Promise<ActionResult<{ count: number }>> {
++// (one in the trash, or not the member's to edit, does not). C64: only the client's own, the one whose list the rows were dragged onto, so a
++// workflow dragged in from another client's tab is refused as an unknown one is.
++export async function moveToFolder(input: { client_id: number; ids: number[]; folder_id: number | null }): Promise<ActionResult<{ count: number }>> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(z.object({ ids: z.array(workflowId).min(1, "Choose a workflow").max(MOVE_MAX), folder_id: inFolder }), input);
++    const { data, supabase } = await begin(
++      z.object({ client_id: recordId("Choose a client"), ids: z.array(workflowId).min(1, "Choose a workflow").max(MOVE_MAX), folder_id: inFolder }),
++      input,
++    );
+     const { data: rows, error } = await supabase
+       .from("workflows")
+       .update({ folder_id: data.folder_id })
++      .eq("client_id", data.client_id)
+       .in("id", [...new Set(data.ids)])
+       .is("deleted_at", null)
+       .select("id");
+     if (error && folderGone(error)) throw fail(FOLDER_GONE);
+     if (error) throw dbFailure(error, "move the workflows");
+     if (!rows?.length) throw fail(NOT_FOUND);
+     return { ok: true, data: { count: rows.length } };
+   });
+ }
+ 
+-// The folder's client, read through row-level security, then the caller must own or administer it.
+-async function folderAdmin(supabase: Supabase, userId: string, id: number) {
+-  const { data, error } = await supabase.from("workflow_folders").select("client_id").eq("id", id).maybeSingle();
++// The folder's client, read through row-level security, then the caller must own or administer it. `clientId` (C64): only a folder of
++// that client is there.
++async function folderAdmin(supabase: Supabase, userId: string, id: number, clientId?: number) {
++  const query = supabase.from("workflow_folders").select("client_id").eq("id", id);
++  const { data, error } = await (clientId === undefined ? query : query.eq("client_id", clientId)).maybeSingle();
+   if (error) throw dbFailure(error, "load the folder");
+   if (!data) throw fail(FOLDER_GONE);
+   await requireClientAdmin(supabase, userId, data.client_id);
+ }
+ 
+ // A write to a folder: a name taken among its new siblings (23505) and the database's level rules (WF010, WF011) in words.
+ function folderWrite(rows: { id: number }[] | null, error: { code?: string; message?: string } | null, what: string, taken: "field" | "move"): ActionResult<{ id: number }> {
+   if (error?.code === "23505" && taken === "field") return { ok: false, error: NAME_TAKEN, fieldErrors: { name: NAME_TAKEN } };
+   if (error?.code === "23505") throw fail("A folder with this name is already there. Rename one of them first.");
+   if (error && folderGone(error)) throw fail(FOLDER_GONE);
+@@ -444,25 +451,31 @@ export async function createFolder(input: { client_id: number; name: string; par
+ export async function renameFolder(input: { id: number; name: string }): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(z.object({ id: folderId, name: folderName }), input);
+     await folderAdmin(supabase, userId, data.id);
+     const { data: rows, error } = await supabase.from("workflow_folders").update({ name: data.name }).eq("id", data.id).select("id");
+     return folderWrite(rows, error, "rename the folder", "field");
+   });
+ }
+ 
+ // Owners and admins: into another folder, or to the top (null). Never inside itself or one of its own subfolders, never past 3 levels.
+-export async function moveFolder(input: { id: number; parent_id: number | null }): Promise<ActionResult<{ id: number }>> {
++// C64: a folder of the client whose list it was dropped on only (one dragged in from another client's tab is not there).
++export async function moveFolder(input: { client_id: number; id: number; parent_id: number | null }): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+-    const { data, supabase, userId } = await begin(z.object({ id: folderId, parent_id: inFolder }), input);
+-    await folderAdmin(supabase, userId, data.id);
+-    const { data: rows, error } = await supabase.from("workflow_folders").update({ parent_id: data.parent_id }).eq("id", data.id).select("id");
++    const { data, supabase, userId } = await begin(z.object({ client_id: recordId("Choose a client"), id: folderId, parent_id: inFolder }), input);
++    await folderAdmin(supabase, userId, data.id, data.client_id);
++    const { data: rows, error } = await supabase
++      .from("workflow_folders")
++      .update({ parent_id: data.parent_id })
++      .eq("id", data.id)
++      .eq("client_id", data.client_id)
++      .select("id");
+     return folderWrite(rows, error, "move the folder", "move");
+   });
+ }
+ 
+ // Owners and admins (the database checks the role). The folder's workflows and subfolders move up one level first; no workflow is deleted.
+ export async function deleteFolder(input: { id: number }): Promise<ActionResult<null>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(z.object({ id: folderId }), input);
+     const { error } = await supabase.rpc("workflow_folder_delete", { p_folder_id: data.id });
+     if (error?.code === "23505") throw fail("A subfolder has the same name as a folder one level up. Rename one of them first.");
+diff --git a/src/lib/automation/folders.ts b/src/lib/automation/folders.ts
+index 74276816..64f582d9 100644
+--- a/src/lib/automation/folders.ts
++++ b/src/lib/automation/folders.ts
+@@ -91,10 +91,22 @@ export function deleteWords(tree: FolderTree, node: FolderNode): string[] {
+   const words: string[] = [];
+   if (node.own > 0) words.push(`Its ${count(node.own)} ${node.own === 1 ? "goes" : "go"} ${parent === null ? "to Not in a folder" : `into ${parent}`}.`);
+   if (node.children.length > 0) {
+     const inside = node.children.reduce((sum, child) => sum + child.total, 0);
+     const one = node.children.length === 1;
+     const held = inside > 0 ? ` (with the ${count(inside)} in ${one ? "it" : "them"})` : "";
+     words.push(`${listWords(node.children.map((child) => child.name))}${held} ${one ? "moves" : "move"} ${parent === null ? "to the top of the folder list" : `into ${parent}`}.`);
+   }
+   return words.length ? [...words, "No workflow is deleted."] : ["It is empty."];
+ }
++
++/** The sentence after a delete (C69, Task 97 re-review n1): the folder, then what it held and where that went, from the same parts as
++ *  deleteWords; only the kinds it held are said. */
++export function deletedWords(tree: FolderTree, node: FolderNode): string {
++  const parent = node.parent_id === null ? null : pathWords(folderPath(tree, node.parent_id));
++  const words = [`Deleted the folder ${node.name}.`];
++  if (node.own > 0) words.push(`Its ${count(node.own)} went ${parent === null ? "to Not in a folder" : `into ${parent}`}.`);
++  if (node.children.length > 0) {
++    words.push(`${listWords(node.children.map((child) => child.name))} moved ${parent === null ? "to the top of the folder list" : `into ${parent}`}.`);
++  }
++  return words.join(" ");
++}
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 66698c62..e60a34d1 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3042,28 +3042,28 @@ isOneToOne: false
+     },{
+       foreignKeyName: "workflow_versions_client_id_workflow_id_fkey"
+       columns: ["client_id","workflow_id"]
+ isOneToOne: false
+       referencedRelation: "workflows"
+       referencedColumns: ["client_id","id"]
+     }
+                   ]
+                 },"workflows": {
+                   Row: {
+-                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"enabled_at": string | null,"folder": string | null,"folder_id": number | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
++                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"enabled_at": string | null,"folder_id": number | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
++                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                   }
+                   Update: {
+-                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
++                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+       foreignKeyName: "workflows_client_id_fkey"
+       columns: ["client_id"]
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
+     },{
+       foreignKeyName: "workflows_folder_fkey"
+diff --git a/supabase/migrations/20261017082209_workflow_folders_polish.sql b/supabase/migrations/20261017082209_workflow_folders_polish.sql
+new file mode 100644
+index 00000000..341efe5d
+--- /dev/null
++++ b/supabase/migrations/20261017082209_workflow_folders_polish.sql
+@@ -0,0 +1,52 @@
++-- Task 92-10a: workflow folders polish (rows C61 and C65).
++--  * C61: public.workflow_folder_delete row-locks the folder and its subfolders before the client's folder lock. That is the order a move
++--    takes them (its row, then the lock in private.workflow_folders_check), so a delete and a move no longer deadlock (40P01). It reads the
++--    folder after the locks, so a move of it that commits meanwhile is seen and its contents go where it is now (Task 97 review m6).
++--    Re-created from its newest body (20261014205808_workflow_folders.sql), grants restated.
++--  * C65: workflows.folder, the free-text label before folders (Task 97: read only, no longer written), goes, with
++--    private.workflow_folders_from_labels, which read it once to make the folders. Nothing else reads it (task-92-10a-report.md).
++
++alter table public.workflows drop column folder;
++drop function private.workflow_folders_from_labels();
++
++-- Owners and admins. The folder's subfolders and workflows (those in Deleted too, so a restore lands one level up) move up one level, to the
++-- folder's parent or, for a top-level folder, to the top and to no folder; then the folder goes. No workflow is deleted. A subfolder whose
++-- name is taken one level up stops it all (23505, unique): nothing has moved.
++create or replace function public.workflow_folder_delete(p_folder_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client bigint;
++  v_f public.workflow_folders;
++  v_subfolders int;
++  v_workflows int;
++begin
++  -- a folder never changes client, so its client is read before any lock
++  select f.client_id into v_client from public.workflow_folders f where f.id = p_folder_id;
++  perform private.require_client_admin(v_client); -- null (no such folder) is refused like a client out of reach
++  -- the rows first, then the client's lock (C61). "No key": a workflow or a new folder put into one of them meanwhile only key-shares the
++  -- row, and must not wait here while it holds the client's lock. In id order, so two deletes take shared rows in one order.
++  -- ponytail: a folder moved into this one after these locks and then moved again by a third admin at the same moment can still meet a
++  -- 40P01 (said as "try again"); lock its new subfolders in a loop if that is ever seen.
++  perform 1 from public.workflow_folders f
++  where f.client_id = v_client and (f.id = p_folder_id or f.parent_id = p_folder_id)
++  order by f.id
++  for no key update;
++  perform pg_advisory_xact_lock(hashtextextended('workflow_folders', v_client));
++  -- read after the locks: a move of the folder that went through meanwhile is seen
++  select * into v_f from public.workflow_folders f where f.id = p_folder_id;
++  if not found then
++    return; -- another delete took it meanwhile: nothing is left to move
++  end if;
++  update public.workflow_folders f set parent_id = v_f.parent_id where f.client_id = v_f.client_id and f.parent_id = p_folder_id;
++  get diagnostics v_subfolders = row_count;
++  update public.workflows w set folder_id = v_f.parent_id where w.client_id = v_f.client_id and w.folder_id = p_folder_id;
++  get diagnostics v_workflows = row_count;
++  delete from public.workflow_folders f where f.id = p_folder_id;
++  perform private.audit(c.agency_id, c.id, 'workflow_folder.deleted', 'workflow_folder', p_folder_id::text, null,
++                        jsonb_build_object('workflows', v_workflows, 'subfolders', v_subfolders), (select auth.uid()))
++  from public.clients c where c.id = v_f.client_id;
++end;
++$$;
++revoke execute on function public.workflow_folder_delete(bigint) from public, anon;
++grant execute on function public.workflow_folder_delete(bigint) to authenticated;
+diff --git a/supabase/tests/workflow_folders.test.sql b/supabase/tests/workflow_folders.test.sql
+index 41c0d978..1862e14f 100644
+--- a/supabase/tests/workflow_folders.test.sql
++++ b/supabase/tests/workflow_folders.test.sql
+@@ -1,83 +1,85 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(41);
++select plan(38);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+ end $$;
+ 
+ -- Task 97 (EN206): workflow folders as records. Fixtures (superuser; rolled back at the end): M = owner of agency 1, D = admin of agency 1,
+--- S = staff of agency 1 assigned to A; M2 = owner of agency 2 (client B). Clients back-dated one day. Workflows of A: wa, wb, wc (labelled
+--- "Leads", " leads", "Sales"), wd (no label); of B: wx (labelled "Leads").
++-- S = staff of agency 1 assigned to A; M2 = owner of agency 2 (client B). Clients back-dated one day. Folders: Leads and Sales of A, Leads of
++-- B. Workflows of A: wa, wb (in Leads), wc (in Sales), wd (in none); of B: wx (in Leads).
+ insert into auth.users (id) values
+   ('11111111-1111-1111-1111-111111111111'),
+   ('44444444-4444-4444-4444-444444444444'),
+   ('55555555-5555-5555-5555-555555555555'),
+   ('22222222-2222-2222-2222-222222222222');
+ insert into agencies (name) values ('agency-1'), ('agency-2');
+ insert into agency_members (agency_id, user_id, role)
+   select a.id, v.u::uuid, v.r from agencies a
+   join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+                ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (ag, u, r)
+     on v.ag = a.name;
+ insert into clients (agency_id, name, timezone, created_at)
+   select id, case name when 'agency-1' then 'A' else 'B' end, 'America/Chicago', now() - interval '1 day' from agencies;
+ insert into client_assignments (agency_id, client_id, user_id)
+   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
+ 
++insert into workflow_folders (client_id, name) select id, 'Leads' from clients;
++insert into workflow_folders (client_id, name) select id, 'Sales' from clients where name = 'A';
+ create function pg_temp.wf(p_client text, p_name text, p_folder text) returns bigint language sql as $$
+-  insert into workflows (client_id, name, draft, folder)
+-  select id, p_name, '{"schema": 1, "triggers": [], "settings": {"subject": "contact"}, "goals": [], "nodes": []}', p_folder from clients where name = p_client
++  insert into workflows (client_id, name, draft, folder_id)
++  select c.id, p_name, '{"schema": 1, "triggers": [], "settings": {"subject": "contact"}, "goals": [], "nodes": []}',
++    (select f.id from workflow_folders f where f.client_id = c.id and f.name = p_folder)
++  from clients c where c.name = p_client
+   returning id;
+ $$;
+ create temp table fx as
+ select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
+-  pg_temp.wf('A', 'wa', 'Leads') as wa, pg_temp.wf('A', 'wb', ' leads') as wb, pg_temp.wf('A', 'wc', 'Sales') as wc,
++  pg_temp.wf('A', 'wa', 'Leads') as wa, pg_temp.wf('A', 'wb', 'Leads') as wb, pg_temp.wf('A', 'wc', 'Sales') as wc,
+   pg_temp.wf('A', 'wd', null) as wd, pg_temp.wf('B', 'wx', 'Leads') as wx;
+ grant select on fx to authenticated;
+ create function pg_temp.folder(p_client bigint, p_name text) returns bigint language sql as $$
+   select id from workflow_folders where client_id = p_client and name = p_name order by parent_id nulls first limit 1
+ $$;
+ grant execute on function pg_temp.folder(bigint, text) to authenticated;
+ 
+--- ---------------------------------------------------------------- the labels become folders
+-select private.workflow_folders_from_labels();
+-select is((select string_agg(c.name || ':' || f.name || ':' || coalesce(f.parent_id::text, 'top'), ',' order by c.name, f.name)
+-           from workflow_folders f join clients c on c.id = f.client_id),
+-  'A:Leads:top,A:Sales:top,B:Leads:top', 'each client''s labels become top-level folders, one per label whatever the case or spaces');
+-select is((select string_agg(w.name || ':' || coalesce(f.name, '-'), ',' order by w.name) from workflows w left join workflow_folders f on f.id = w.folder_id),
+-  'wa:Leads,wb:Leads,wc:Sales,wd:-,wx:Leads', 'each labelled workflow points at its folder; one with no label has none');
+-select is((select count(distinct folder_id) from workflows where name in ('wa', 'wx')), 2::bigint, 'the same label in two clients is two folders');
+-select private.workflow_folders_from_labels();
+-select is((select count(*) from workflow_folders), 3::bigint, 'running it again adds nothing');
+-select is((select folder from workflows where id = (select wa from fx)), 'Leads', 'the old label stays readable');
++-- ---------------------------------------------------------------- Task 92-10a
++-- C65: the label before folders is gone, with the function that made folders from it
++select hasnt_column('public', 'workflows', 'folder', 'the old folder label is dropped');
++select hasnt_function('private', 'workflow_folders_from_labels', 'and the function that read it once');
++-- C61: a delete row-locks the folder and its subfolders before it takes the client's folder lock, the order a move takes them (its row,
++-- then the lock in workflow_folders_check), so the two never deadlock (40P01). Two sessions reach the race (the probe in
++-- task-92-10a-report.md); one session checks the order.
++select ok((select position('for no key update' in d) between 1 and position('pg_advisory_xact_lock' in d)
++           from (select pg_get_functiondef('public.workflow_folder_delete(bigint)'::regprocedure) as d) x),
++  'a folder delete locks the rows before the client lock');
+ -- ids read here as superuser, for the checks across clients below
+ alter table fx add column bfolder bigint, add column asales bigint;
+ update fx set bfolder = (select folder_id from workflows where id = fx.wx), asales = pg_temp.folder(fx.a, 'Sales');
+ 
+ -- ---------------------------------------------------------------- staff S: reads folders, moves workflows, manages no folder
+ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+ set local role authenticated;
+ select is((select string_agg(name, ',' order by name) from workflow_folders), 'Leads,Sales', 'staff see their client''s folders only');
+ select throws_ok($$insert into workflow_folders (client_id, name) values ((select a from fx), 'Mine')$$, '42501', null, 'staff cannot create a folder');
+ select is_empty($$update workflow_folders set name = 'Renamed' returning id$$, 'nor rename one');
+ select throws_ok($$select workflow_folder_delete(pg_temp.folder((select a from fx), 'Sales'))$$, 'CR007', null, 'nor delete one');
+ select throws_ok($$delete from workflow_folders$$, '42501', null, 'no member deletes a folder row directly');
+-select throws_ok($$update workflows set folder = 'Other' where id = (select wd from fx)$$, '42501', null, 'the old label is no longer written');
+ -- whoever may edit a workflow moves it: the folder and nothing else (no version, the draft and its stamp stay)
+ reset role;
+ create temp table before as select id, updated_at, draft, (select count(*) from workflow_versions v where v.workflow_id = w.id) as versions from workflows w;
+ grant select on before to authenticated;
+ set local role authenticated;
+ select results_eq($$update workflows set folder_id = pg_temp.folder((select a from fx), 'Sales') where id = (select wd from fx) returning name$$,
+   $$values ('wd'::text)$$, 'staff move a workflow into a folder');
+ select is((select row(w.updated_at = b.updated_at, w.draft = b.draft, (select count(*) from workflow_versions v where v.workflow_id = w.id) = b.versions)::text
+            from workflows w join before b on b.id = w.id where w.id = (select wd from fx)),
+   '(t,t,t)', 'moving makes no version and leaves the draft and its stamp');
+diff --git a/supabase/tests/workflow_list.test.sql b/supabase/tests/workflow_list.test.sql
+index 7be5b184..bbf82951 100644
+--- a/supabase/tests/workflow_list.test.sql
++++ b/supabase/tests/workflow_list.test.sql
+@@ -125,21 +125,23 @@ select is((select string_agg(p.proname || ':' || p.prosecdef || ':' || array_to_
+            from pg_proc p where p.oid in ('public.workflow_run_counts(bigint)'::regprocedure, 'public.workflow_step_counts(bigint)'::regprocedure)),
+   'workflow_run_counts:false:search_path="",workflow_step_counts:false:search_path=""', 'both are security invoker with an empty search_path');
+ select ok(not has_function_privilege('anon', 'public.workflow_run_counts(bigint)', 'execute')
+           and not has_function_privilege('anon', 'public.workflow_step_counts(bigint)', 'execute'), 'anon cannot call them');
+ select ok(has_function_privilege('authenticated', 'public.workflow_run_counts(bigint)', 'execute')
+           and has_function_privilege('authenticated', 'public.workflow_step_counts(bigint)', 'execute'), 'members can');
+ 
+ -- ---------------------------------------------------------------- updated_at is the draft's and the name's only (fix round 1)
+ -- (the transaction's now() is the fixtures' own, so each check first moves updated_at back to a known value)
+ update workflows set updated_at = '2000-01-01' where id = (select w1 from fx);
+-update workflows set enabled = true, trigger_kinds = '{manual,schedule}', next_fire_at = now(), alerted_on = current_date, folder = 'Leads'
++insert into workflow_folders (client_id, name) select client_id, 'Leads' from workflows where id = (select w1 from fx);
++update workflows w set enabled = true, trigger_kinds = '{manual,schedule}', next_fire_at = now(), alerted_on = current_date,
++  folder_id = (select f.id from workflow_folders f where f.client_id = w.client_id and f.name = 'Leads')
+   where id = (select w1 from fx);
+ select is((select updated_at from workflows where id = (select w1 from fx)), '2000-01-01'::timestamptz,
+   'switching on, the trigger kinds, the next fire, the alert day and the folder leave updated_at alone');
+ update workflows set name = 'w1 renamed' where id = (select w1 from fx);
+ select ok((select updated_at > '2000-01-01' from workflows where id = (select w1 from fx)), 'a new name moves it');
+ update workflows set updated_at = '2000-01-01' where id = (select w1 from fx);
+ update workflows set draft = draft || '{"goals": []}' where id = (select w1 from fx);
+ select ok((select updated_at > '2000-01-01' from workflows where id = (select w1 from fx)), 'a new draft moves it');
+ 
+ update workflows set updated_at = '2000-01-01', draft = draft || '{"goals": []}' where id = (select id from workflows where name = 'w2');
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index 8098d4a1..65069a63 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -1592,20 +1592,25 @@ export async function setDealValues(clientId: number, cents: number): Promise<vo
+ // Task 33: the AI add-on on the client's billing (null takes it away) and this month's AI use, in cents, as the engine records it.
+ export async function setAiAddon(clientId: number, tier: "growth" | "unlimited" | null, usedCents = 0): Promise<void> {
+   const admin = adminClient();
+   must(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: tier }, { onConflict: "client_id" }).select("client_id"), "set the AI add-on");
+   // the month in the client's zone (createPackClient makes clients in America/Chicago), as ai_usage_add keys it
+   const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit" }).format(new Date())}-01`;
+   must(await admin.from("ai_usage").upsert({ client_id: clientId, month, cost_microcents: usedCents * 1_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "set this month's AI use");
+ }
+ 
+ /** The id of the client's workflow made from a pack template, by its key. */
++/** A workflow folder at the top (Task 92-10a, C70: a client with folders and no workflow). */
++export async function seedWorkflowFolder(clientId: number, name: string): Promise<number> {
++  return must(await adminClient().from("workflow_folders").insert({ client_id: clientId, name }).select("id").single(), `make the folder ${name}`).id;
++}
++
+ export async function workflowIdByKey(clientId: number, key: string): Promise<number> {
+   return must(await adminClient().from("workflows").select("id").eq("client_id", clientId).eq("key", key).single(), `find the ${key} workflow`).id;
+ }
+ 
+ /** A finished run of a review workflow (Task 31b: the review is the run's subject, no contact), with its review: 5 of 5, today. */
+ export async function seedReviewRun(clientId: number, workflowId: number): Promise<void> {
+   const admin = adminClient();
+   const { version } = await liveVersion(admin, workflowId);
+   const ref = `accounts/1/locations/${clientId}`;
+   must(await admin.from("review_locations").upsert({ client_id: clientId, location_ref: ref, title: "Main St" }, { onConflict: "client_id,location_ref" }).select("client_id"), "add the location");
+diff --git a/tests/e2e/workflows.spec.ts b/tests/e2e/workflows.spec.ts
+index 912db945..1646b287 100644
+--- a/tests/e2e/workflows.spec.ts
++++ b/tests/e2e/workflows.spec.ts
+@@ -1,17 +1,17 @@
+ import AxeBuilder from "@axe-core/playwright";
+ import { expect, type Page, type Request, type Route, test } from "@playwright/test";
+ import { splitPath, splitSeed } from "../../src/lib/automation/split";
+ import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+ import {
+   addContact, countBulkAdds, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedAppointments, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
+-  seedReplyWait, seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact, workflowIdByKey,
++  seedReplyWait, seedSplitLines, seedStepResults, seedWorkflowFolder, seedWorkflowRuns, tagContact, workflowIdByKey,
+ } from "./users";
+ 
+ // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
+ // suite's single agency, with an HVAC client. The owner builds "Lead follow-up" (a wait, then a task), publishes it after fixing the card
+ // that is wrong, adds a second trigger and switches it on from the list in two clicks; staff build a draft of their own and see neither
+ // the switch nor Publish. Every screen speaks in words, never in codes.
+ const ownerEmail = "e2e-workflows-owner@example.com";
+ const staffEmail = "e2e-workflows-staff@example.com";
+ const CLIENT = "E2E Workflows";
+ const GALLERY_CLIENT = "E2E Workflows gallery"; // Task 80: a client made without a pack (EF45), so it starts with no workflows
+@@ -132,20 +132,28 @@ test.describe.serial("workflows", () => {
+       await loginWithMfa(page, owner);
+       await open(page, `/clients/${bareId}/workflows`);
+       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
+       await expect(page.getByText("Nothing runs on its own yet. Pick what should.")).toBeVisible();
+       await expect(page.getByRole("table")).toHaveCount(0);
+       // nothing to filter yet (95-3 review m9), and no ready-made workflow on the agency's billing (m7)
+       await expect(page.getByRole("searchbox", { name: /Search workflows/ })).toHaveCount(0);
+       await expect(page.getByRole("link", { name: /^All/ })).toHaveCount(0);
+       await expect(page.getByText("Recover a client's failed payment")).toHaveCount(0);
+       await expect(page.getByRole("main").getByRole("link", { name: "New workflow" })).toHaveAttribute("href", `/clients/${bareId}/workflows/new`);
++      // C70: with a folder but still no workflow, the list and its folders show, and every place says there is nothing yet (never "Every
++      // workflow is in a folder.")
++      const leads = await seedWorkflowFolder(bareId, "Leads");
++      for (const place of ["", "?folder=none", `?folder=${leads}`]) {
++        await open(page, `/clients/${bareId}/workflows${place}`);
++        await expect(page.getByText("Nothing runs on its own yet. Pick what should.")).toBeVisible();
++        await expect(page.getByText(/^Every workflow is in a folder\.$|^Nothing in Leads yet\.$/)).toHaveCount(0);
++      }
+     } finally {
+       await deleteClientsNamed(bare);
+     }
+   });
+ 
+   test("an owner creates a workflow, adds two steps, and the draft saves itself", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}`);
+     // the menu item's name carries its needs-attention count when there is one (Task 96 review M11)
+     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Workflows/ }).click();
+@@ -1431,20 +1439,32 @@ test.describe.serial("workflows", () => {
+   test("an owner finds a workflow by name and filters by view; the URL holds filters only", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/workflows`);
+     const find = page.getByRole("search", { name: "Find workflows" });
+     // the search applies as you type (Task 95b)
+     await find.getByLabel("Search workflows").fill("review ask");
+     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?q=review\\+ask$`));
+     await expect(workflowNames(page)).toHaveText(["Review ask"]);
+     await find.getByLabel("Search workflows").fill("");
+     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows$`));
++    // C66: the trigger select applies a pick at once, but an arrow key only chooses (Windows Chrome sends a change on each press); Enter
++    // applies it, so it still works without a mouse
++    const trigger = find.getByLabel("Trigger");
++    await trigger.focus();
++    await page.keyboard.press("ArrowDown");
++    await expect(trigger).not.toHaveValue("");
++    await page.waitForTimeout(600); // what an applied change would take to show in the address
++    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows$`));
++    await page.keyboard.press("Enter");
++    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?trigger=[a-z_.]+$`));
++    await trigger.selectOption("");
++    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows$`));
+ 
+     // the Off view: the address holds the filters and nothing else, and a bookmark of it is a saved view
+     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^Off \d+$/ }).click();
+     await expect(page).toHaveURL(/\?status=off$/);
+     await expect(workflowNames(page).filter({ hasText: "Not by hand" })).toHaveCount(1);
+     const url = new URL(page.url());
+     await open(page, url.pathname + url.search);
+     await expect(workflowNames(page).filter({ hasText: "Not by hand" })).toHaveCount(1);
+ 
+     // keys and values that are not the list's own are dropped, never echoed: a made-up status, a folder that is not this client's
+@@ -1539,21 +1559,21 @@ test.describe.serial("workflows", () => {
+     await expect(move.getByRole("radio", { name: "Not in a folder" })).toBeDisabled(); // it is there now
+     await move.getByRole("radio", { name: "Leads", exact: true }).focus();
+     await page.keyboard.press("Space");
+     await page.keyboard.press("ArrowDown");
+     await expect(move.getByRole("radio", { name: /^Facebook/ })).toBeChecked();
+     await page.keyboard.press("Tab");
+     await page.keyboard.press("Tab");
+     await page.keyboard.press("Tab");
+     await expect(move.getByRole("button", { name: "Move here" })).toBeFocused();
+     await page.keyboard.press("Enter");
+-    await said(page, "Moved Review ask to Leads › Facebook.");
++    await said(page, "Moved “Review ask” to Leads › Facebook.");
+     await expect(move).toBeHidden();
+     const reviewRow = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Review ask/ }) });
+     await expect(reviewRow.getByRole("rowheader")).toContainText("In Facebook");
+     await expect(treeItem(page, "Leads")).toHaveAccessibleName(/^Leads ?1 workflow$/);
+ 
+     // the bulk bar: tick two, Move to…, make a folder in Leads from the dialog, and move them there
+     await expect(page.getByText("Tick workflows to move them, or drag them onto a folder.")).toBeVisible();
+     await page.getByRole("checkbox", { name: "Select Not by hand" }).check();
+     await page.getByRole("checkbox", { name: "Select Daily summary" }).check();
+     const bar = page.getByRole("group", { name: "Selected workflows" });
+@@ -1566,21 +1586,21 @@ test.describe.serial("workflows", () => {
+     await bulk.getByLabel("New folder in Leads").fill("Website form");
+     await bulk.getByRole("button", { name: "Make folder" }).click();
+     await expect(bulk.getByRole("radio", { name: /^Website form/ })).toBeChecked();
+     await axe(page);
+     await bulk.getByRole("button", { name: "Move here" }).click();
+     await said(page, "Moved 2 workflows to Leads › Website form.");
+ 
+     // a drag onto the tree: a mouse shortcut for Move to…
+     const speed = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
+     await speed.dragTo(treeItem(page, "Leads"));
+-    await said(page, "Moved Speed to lead to Leads.");
++    await said(page, "Moved “Speed to lead” to Leads.");
+     await expect(treeItem(page, "Leads")).toHaveAccessibleName(/^Leads ?4 workflows$/);
+ 
+     // inside Leads: its own workflow and its subfolders' (each saying where it is); without subfolders, its own only
+     await page.goto(leadsUrl);
+     await hydrated(page);
+     await expect(workflowNames(page)).toHaveText(["Daily summary", "Not by hand", "Review ask", "Speed to lead"]);
+     await expect(page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ })).toHaveText("All 4");
+     await page.getByRole("checkbox", { name: "Include subfolders" }).uncheck();
+     await expect(page).toHaveURL(/\?folder=\d+&sub=0$/);
+     await expect(workflowNames(page)).toHaveText(["Speed to lead"]);
+@@ -1600,20 +1620,30 @@ test.describe.serial("workflows", () => {
+     await expect(treeItem(page, "Leads")).toBeFocused();
+     await page.keyboard.press("ArrowLeft"); // Leads closes
+     await expect(treeItem(page, "Leads")).toHaveAttribute("aria-expanded", "false");
+     await expect(treeItem(page, "Facebook")).toHaveCount(0);
+     await page.keyboard.press("ArrowRight");
+     await expect(treeItem(page, "Facebook")).toBeVisible();
+     await page.keyboard.press("Home");
+     await expect(treeItem(page, "All workflows")).toBeFocused();
+     await page.keyboard.press("End");
+     await expect(treeItem(page, "Website form")).toBeFocused();
++    // C62: the chevron that opens and closes a folder is a 24 px target (WCAG 2.5.8); pressing it closes the folder and stays here
++    const chevron = treeItem(page, "Leads").locator("span").first();
++    const box = await chevron.boundingBox();
++    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(24);
++    const here = page.url();
++    await chevron.click();
++    await expect(treeItem(page, "Leads")).toHaveAttribute("aria-expanded", "false");
++    await expect(page).toHaveURL(here);
++    await chevron.click();
++    await expect(treeItem(page, "Facebook")).toBeVisible();
+     await axe(page);
+   });
+ 
+   // Task 97: deleting a folder that holds things moves them up one level (never deletes a workflow); a new workflow made from inside a
+   // folder lands in it; on a phone a "Folder" select stands in for the tree; staff see the folders and move workflows, but manage no folder.
+   test("a folder with contents deletes by moving them up; the start page saves into a folder; the phone select; staff", async ({ page }) => {
+     await page.setViewportSize({ width: 1440, height: 900 });
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/workflows`);
+     await treeItem(page, "Leads").click();
+@@ -1621,21 +1651,21 @@ test.describe.serial("workflows", () => {
+     await page.getByRole("button", { name: "Folder actions for Leads" }).click();
+     await page.getByRole("menuitem", { name: "Delete folder" }).click();
+     const question = page.getByRole("dialog", { name: "Delete the folder Leads?" });
+     // what goes where, said apart (fix round 1, I1): its own workflow, then its subfolders with the workflows in them
+     await expect(question.locator("p")).toHaveText([
+       "Its 1 workflow goes to Not in a folder.",
+       "Facebook and Website form (with the 3 workflows in them) move to the top of the folder list.",
+       "No workflow is deleted.",
+     ]);
+     await question.getByRole("button", { name: "Move them up and delete the folder" }).click();
+-    await said(page, "Deleted the folder Leads. Its workflows and subfolders moved up to the top.");
++    await said(page, "Deleted the folder Leads. Its 1 workflow went to Not in a folder. Facebook and Website form moved to the top of the folder list."); // C69
+     await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();
+     await expect(treeItem(page, "Leads")).toHaveCount(0);
+     await expect(treeItem(page, "Facebook")).toHaveAttribute("aria-level", "1");
+     await expect(treeItem(page, "Website form")).toHaveAttribute("aria-level", "1");
+     await expect(workflowNames(page).filter({ hasText: "Speed to lead" })).toHaveCount(1); // out of any folder now, not deleted
+ 
+     // from inside a folder, New workflow saves into it ("Save it in" says so and can change it)
+     await treeItem(page, "Website form").click();
+     await expect(page.getByRole("heading", { name: "Website form", level: 2 })).toBeVisible();
+     await page.getByRole("main").getByRole("link", { name: "New workflow" }).first().click();
+@@ -1652,94 +1682,115 @@ test.describe.serial("workflows", () => {
+     await expect(workflowNames(page)).toHaveText(["Daily summary", "Not by hand", "Started by hand"]);
+ 
+     // a phone: no tree, a Folder select at the top, the folder's menu beside it
+     await page.setViewportSize({ width: 390, height: 844 });
+     await expect(folderTree(page)).toBeHidden();
+     const select = page.getByLabel("Folder", { exact: true });
+     await expect(select.locator("option:checked")).toHaveText("Website form (3)");
+     await select.selectOption({ label: "Facebook (1)" });
+     await expect(page.getByRole("heading", { name: "Facebook", level: 2 })).toBeVisible();
+     await expect(workflowNames(page)).toHaveText(["Review ask"]);
++    // C66: an arrow key only chooses (Windows Chrome sends a change on each press, which loaded a folder and added a history entry each
++    // time); Enter goes there, once
++    const facebookUrl = page.url();
++    await select.focus();
++    await page.keyboard.press("ArrowDown");
++    await expect(select.locator("option:checked")).toHaveText("Website form (3)");
++    await page.waitForTimeout(600); // what a navigation would take to show in the address
++    await expect(page).toHaveURL(facebookUrl);
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("heading", { name: "Website form", level: 2 })).toBeVisible();
++    await page.goBack();
++    await expect(page.getByRole("heading", { name: "Facebook", level: 2 })).toBeVisible();
++    await expect(select.locator("option:checked")).toHaveText("Facebook (1)");
+     await expect(page.getByRole("button", { name: "Folder actions for Facebook" })).toBeVisible();
+     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+     await axe(page);
+ 
+     // staff: the folders and Move to…, no folder of their own to make, rename or delete
+     await page.setViewportSize({ width: 1440, height: 900 });
+     await page.context().clearCookies();
+     await loginWithMfa(page, staff);
+     await open(page, `/clients/${clientId}/workflows`);
+     await expect(treeItem(page, "Facebook")).toBeVisible();
+     await expect(folderTree(page).locator("..").getByRole("button", { name: "New folder" })).toHaveCount(0);
+     await treeItem(page, "Facebook").click();
+     await expect(page.getByRole("button", { name: /^Folder actions/ })).toHaveCount(0);
+     await page.getByRole("button", { name: "Actions for Review ask" }).click();
+     await page.getByRole("menuitem", { name: "Move to…" }).click();
+     const move = page.getByRole("dialog", { name: "Move Review ask to…" });
+     await expect(move.getByRole("button", { name: "New folder here" })).toHaveCount(0);
+     await move.getByRole("radio", { name: "Not in a folder" }).check();
+     await move.getByRole("button", { name: "Move here" }).click();
+-    await said(page, "Took Review ask out of its folder.");
++    await said(page, "Took “Review ask” out of its folder.");
+     await expect(page.getByText("Nothing in Facebook yet.", { exact: true })).toBeVisible();
+   });
+ 
+   // Task 78 (EN78): only an Off workflow can be deleted, with one confirmation that says who is still in it; it waits under Deleted for 90 days
+   // and comes back with one click, Off, with its version and its history (the runs the delete ended say why).
+   test("an owner deletes an off workflow and restores it from Deleted", async ({ page }) => {
+     const promoId = await seedPublishedWorkflow(clientId, "Old promo");
+     await seedFailedRuns(clientId, promoId, 1);
+     await seedLiveRun(promoId, await addContact(clientId, "Promo", "Waiting"));
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/workflows`);
+ 
+     // a workflow that is on cannot be deleted from its menu
+     await page.getByRole("button", { name: "Actions for Review ask" }).click();
+     const menu = page.getByRole("menu");
+     await expect(menu.getByRole("menuitem")).toHaveText(["Run log", "Duplicate", "Move to…"]); // it is on: no Delete
+     await page.keyboard.press("Escape");
+     await expect(menu).toHaveCount(0);
+     await expect(page.getByRole("button", { name: "Actions for Review ask" })).toBeFocused();
+ 
++    // C104: a switch off that does not get through says so, and focus stays on the switch
++    const reviewSwitch = page.getByRole("switch", { name: "Review ask is on" });
++    await page.route("**/*", offline);
++    await reviewSwitch.click();
++    await expect(page.getByText(`“Review ask” is still on: ${UNREACHABLE}`, { exact: true })).toBeVisible();
++    await expect(reviewSwitch).toBeFocused();
++    await page.unroute("**/*", offline);
++
+     // a delete that does not get through is said in words, and focus is back on the row's menu button (carry 12)
+     const actions = page.getByRole("button", { name: "Actions for Old promo" });
+     const dialog = page.getByRole("dialog", { name: "Delete Old promo?" });
+     await page.route("**/*", offline);
+     await actions.click();
+     await page.getByRole("menuitem", { name: "Delete" }).click();
+     await expect(dialog).toContainText("You can restore it for 90 days. 2 contacts still in it will be removed.");
+     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+-    await expect(page.getByText(`Old promo was not deleted: ${UNREACHABLE}`, { exact: true })).toBeVisible();
++    await expect(page.getByText(`“Old promo” was not deleted: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+     await expect(dialog).toBeHidden();
+     await expect(actions).toBeFocused();
+     await page.unroute("**/*", offline);
+ 
+     // then it goes, and focus moves to the sentence that says so (the row is gone)
+     await actions.click();
+     await page.getByRole("menuitem", { name: "Delete" }).click();
+     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+-    await expect(page.getByText("Deleted Old promo. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
++    await expect(page.getByText("Deleted “Old promo”. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
+     await expect(workflowNames(page).filter({ hasText: "Old promo" })).toHaveCount(0);
+ 
+     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^Deleted/ }).click();
+     await expect(page).toHaveURL(/\?status=deleted$/);
+     const row = page.getByRole("table", { name: "Deleted workflows" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Old promo" }) });
+     await expect(row.getByRole("cell").first()).toHaveText(/^Deleted [A-Z][a-z]{2} \d{1,2} · removed for good [A-Z][a-z]{2} \d{1,2}$/);
+     await axe(page);
+     // a restore that does not get through keeps focus on Restore and says why
+     const restore = row.getByRole("button", { name: "Restore Old promo" });
+     await page.route("**/*", offline);
+     await restore.click();
+-    await expect(page.getByText(`Old promo was not restored: ${UNREACHABLE}`, { exact: true })).toBeVisible();
++    await expect(page.getByText(`“Old promo” was not restored: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+     await expect(restore).toBeFocused();
+     await page.unroute("**/*", offline);
+     await restore.click(); // one click
+-    await expect(page.getByText("Restored Old promo. It is off.", { exact: true })).toBeFocused();
++    await expect(page.getByText("Restored “Old promo”. It is off.", { exact: true })).toBeFocused();
+     await expect(row).toHaveCount(0);
+ 
+     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ }).click();
+     const back = workflowsTable(page).getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Old promo/ }) });
+     await expect(back.getByRole("switch", { name: "Old promo is off" })).not.toBeChecked();
+     await expect(back.getByRole("cell").nth(1)).toHaveText("OffVersion 1");
+     // its history: the two runs the delete ended say why
+     await open(page, `/clients/${clientId}/workflows/${promoId}/runs`);
+     await expect(page.getByRole("cell", { name: "Ended: the workflow was deleted" })).toHaveCount(2);
+   });
+@@ -1899,21 +1950,21 @@ test.describe.serial("workflows", () => {
+     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sales stage checklists");
+     await expect(page.getByText("Added as a draft.", { exact: true })).toBeVisible();
+   });
+ 
+   test("a ready-made workflow the client has in Deleted says so, links there and adds a copy", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${galleryId}/workflows`);
+     await page.getByRole("button", { name: "Actions for Speed to lead" }).click();
+     await page.getByRole("menuitem", { name: "Delete" }).click();
+     await page.getByRole("dialog", { name: "Delete Speed to lead?" }).getByRole("button", { name: "Delete", exact: true }).click();
+-    await expect(page.getByText("Deleted Speed to lead. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
++    await expect(page.getByText("Deleted “Speed to lead”. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
+ 
+     await startPage(page, galleryId);
+     const speed = goalCard(page, SPEED);
+     await expect(speed.getByText("In Deleted", { exact: true })).toBeVisible();
+     await expect(speed.getByRole("link", { name: `See it in Deleted: ${SPEED}` })).toHaveAttribute("href", `/clients/${galleryId}/workflows?status=deleted`);
+     await expect(speed.getByRole("button", { name: /^Use this/ })).toHaveCount(0);
+     await speed.getByRole("button", { name: `Add a copy: ${SPEED}` }).click();
+     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead (copy)");
+   });
+ 
+diff --git a/tests/unit/actions/workflows.test.ts b/tests/unit/actions/workflows.test.ts
+index 523e8092..d94df555 100644
+--- a/tests/unit/actions/workflows.test.ts
++++ b/tests/unit/actions/workflows.test.ts
+@@ -965,44 +965,46 @@ test("delete is for owners and admins, of a workflow that is off (WF009); restor
+ // Fix round 1 (I1): a workflow in the trash takes no version into its draft, no publish and no move of runs (WF007 in the database), in words
+ test("restoring a version into a deleted workflow's draft says to restore the workflow first", async () => {
+   fake.fail("rpc.workflow_restore_version", failure("WF007"));
+   expect(await restoreWorkflowVersion({ id: 5, version: 1 })).toEqual({ ok: false, error: "This workflow is in Deleted. Restore it first." });
+   expect(fake.all("workflows.select")).toEqual([]); // nothing read after the refusal
+ });
+ 
+ // Task 97: workflows move by folder id, one or many at once; folders are records owners and admins manage
+ test("moving workflows to a folder writes the folder and nothing else; row-level security decides who may", async () => {
+   fake.ok("workflows.update", [{ id: 5 }, { id: 6 }]);
+-  expect(await moveToFolder({ ids: [5, 6], folder_id: 40 })).toEqual({ ok: true, data: { count: 2 } });
++  expect(await moveToFolder({ client_id: 7, ids: [5, 6], folder_id: 40 })).toEqual({ ok: true, data: { count: 2 } });
+   const call = fake.one("workflows.update");
+   expect(call.payload).toEqual({ folder_id: 40 });
+-  expect(call.filters).toEqual(expect.arrayContaining([["in", "id", [5, 6]], ["is", "deleted_at", null]]));
++  expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "id", [5, 6]], ["is", "deleted_at", null]]));
+   expect(fake.calls.map((c) => c.key)).toEqual(["workflows.update"]); // no admin check: whoever may edit the workflow may move it
+   // out of its folder
+   fake.reset();
+   fake.ok("workflows.update", [{ id: 5 }]);
+-  expect(await moveToFolder({ ids: [5], folder_id: null })).toEqual({ ok: true, data: { count: 1 } });
++  expect(await moveToFolder({ client_id: 7, ids: [5], folder_id: null })).toEqual({ ok: true, data: { count: 1 } });
+   expect(fake.one("workflows.update").payload).toEqual({ folder_id: null });
+-  // ids are checked, and a list repeats no id
+-  expect(await moveToFolder({ ids: [], folder_id: 40 })).toMatchObject({ ok: false });
+-  expect(await moveToFolder({ ids: [0], folder_id: 40 })).toMatchObject({ ok: false });
+-  expect(await moveToFolder({ ids: Array.from({ length: 501 }, (_, i) => i + 1), folder_id: 40 })).toMatchObject({ ok: false });
++  // ids are checked, the client too, and a list repeats no id
++  expect(await moveToFolder({ client_id: 0, ids: [5], folder_id: 40 })).toMatchObject({ ok: false });
++  expect(await moveToFolder({ client_id: 7, ids: [], folder_id: 40 })).toMatchObject({ ok: false });
++  expect(await moveToFolder({ client_id: 7, ids: [0], folder_id: 40 })).toMatchObject({ ok: false });
++  expect(await moveToFolder({ client_id: 7, ids: Array.from({ length: 501 }, (_, i) => i + 1), folder_id: 40 })).toMatchObject({ ok: false });
+   fake.reset();
+   fake.ok("workflows.update", [{ id: 5 }]);
+-  await moveToFolder({ ids: [5, 5], folder_id: 40 });
++  await moveToFolder({ client_id: 7, ids: [5, 5], folder_id: 40 });
+   expect(fake.one("workflows.update").filters).toContainEqual(["in", "id", [5]]);
+-  // none moved (in the trash, or not the member's to edit): not found; a folder of another client or gone, in words
++  // none moved (in the trash, not the member's to edit, or of another client: C64, a drag from another client's tab): not found; a folder
++  // of another client or gone, in words
+   fake.reset();
+   fake.ok("workflows.update", []);
+-  expect(await moveToFolder({ ids: [5], folder_id: 40 })).toEqual({ ok: false, error: "Workflow not found." });
++  expect(await moveToFolder({ client_id: 7, ids: [5], folder_id: 40 })).toEqual({ ok: false, error: "Workflow not found." });
+   fake.fail("workflows.update", failure("23503"));
+-  expect(await moveToFolder({ ids: [5], folder_id: 99 })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
++  expect(await moveToFolder({ client_id: 7, ids: [5], folder_id: 99 })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
+ });
+ 
+ test("owners and admins create, rename and move folders; a taken name and a fourth level are said in words", async () => {
+   member();
+   fake.ok("workflow_folders.insert", [{ id: 41 }]);
+   expect(await createFolder({ client_id: 7, name: "  Facebook ads ", parent_id: 40 })).toEqual({ ok: true, data: { id: 41 } });
+   expect(fake.one("workflow_folders.insert").payload).toEqual({ client_id: 7, name: "Facebook ads", parent_id: 40 });
+   expect(await createFolder({ client_id: 7, name: " ", parent_id: null })).toMatchObject({ ok: false, fieldErrors: { name: "Enter a folder name" } });
+   expect(await createFolder({ client_id: 7, name: "x".repeat(61), parent_id: null })).toMatchObject({ ok: false, fieldErrors: { name: "Use 60 characters or fewer" } });
+   expect(await createFolder({ client_id: 7, name: "😀".repeat(60), parent_id: null })).toMatchObject({ ok: true });
+@@ -1022,37 +1024,41 @@ test("owners and admins create, rename and move folders; a taken name and a four
+   fake.ok("workflow_folders.update", [{ id: 41 }]);
+   expect(await renameFolder({ id: 41, name: " Ads " })).toEqual({ ok: true, data: { id: 41 } });
+   expect(fake.one("workflow_folders.update").payload).toEqual({ name: "Ads" });
+   expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
+   fake.fail("workflow_folders.update", failure("23505"));
+   expect(await renameFolder({ id: 41, name: "Leads" })).toMatchObject({ ok: false, fieldErrors: { name: "A folder with this name is already there. Choose another name." } });
+   fake.reset();
+   fake.ok("workflow_folders.select", { client_id: 7 });
+   member();
+   fake.ok("workflow_folders.update", [{ id: 41 }]);
+-  expect(await moveFolder({ id: 41, parent_id: null })).toEqual({ ok: true, data: { id: 41 } });
++  expect(await moveFolder({ client_id: 7, id: 41, parent_id: null })).toEqual({ ok: true, data: { id: 41 } });
+   expect(fake.one("workflow_folders.update").payload).toEqual({ parent_id: null });
++  // C64: the folder is read and moved within the client of the tab it was dropped in, so another client's folder is not there
++  expect(fake.one("workflow_folders.select").filters).toEqual(expect.arrayContaining([["eq", "id", 41], ["eq", "client_id", 7]]));
++  expect(fake.one("workflow_folders.update").filters).toEqual(expect.arrayContaining([["eq", "id", 41], ["eq", "client_id", 7]]));
++  expect(await moveFolder({ client_id: 0, id: 41, parent_id: null })).toMatchObject({ ok: false });
+   fake.fail("workflow_folders.update", failure("WF011"));
+-  expect(await moveFolder({ id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder cannot go inside itself or one of its own subfolders." });
++  expect(await moveFolder({ client_id: 7, id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder cannot go inside itself or one of its own subfolders." });
+   fake.fail("workflow_folders.update", failure("23505"));
+-  expect(await moveFolder({ id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder with this name is already there. Rename one of them first." });
++  expect(await moveFolder({ client_id: 7, id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder with this name is already there. Rename one of them first." });
+   fake.reset();
+   fake.ok("workflow_folders.select", null);
+   expect(await renameFolder({ id: 41, name: "Ads" })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
+ 
+   // staff are refused before anything is written
+   fake.reset();
+   member("staff");
+   expect(await createFolder({ client_id: 7, name: "Mine", parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+   fake.ok("workflow_folders.select", { client_id: 7 });
+   expect(await renameFolder({ id: 41, name: "Mine" })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+-  expect(await moveFolder({ id: 41, parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
++  expect(await moveFolder({ client_id: 7, id: 41, parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+   expect(fake.calls.filter((c) => c.key.endsWith(".insert") || c.key.endsWith(".update"))).toEqual([]);
+ });
+ 
+ test("deleting a folder asks the database, which moves its contents up one level; no workflow is deleted", async () => {
+   fake.ok("rpc.workflow_folder_delete", null);
+   expect(await deleteFolder({ id: 41 })).toEqual({ ok: true, data: null });
+   expect(fake.one("rpc.workflow_folder_delete").payload).toEqual({ p_folder_id: 41 });
+   expect(fake.calls.filter((c) => c.key.startsWith("workflows."))).toEqual([]);
+   fake.fail("rpc.workflow_folder_delete", failure("CR007"));
+   expect(await deleteFolder({ id: 41 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+diff --git a/tests/unit/automation/folders.test.ts b/tests/unit/automation/folders.test.ts
+index aaa6da2e..1993882f 100644
+--- a/tests/unit/automation/folders.test.ts
++++ b/tests/unit/automation/folders.test.ts
+@@ -88,10 +88,26 @@ test("deleteWords says where the folder's own workflows and its subfolders go, a
+   expect(deleteWords(tree, tree.byId.get(4)!)).toEqual(["It is empty."]);
+   // three subfolders are listed with commas
+   const three = buildFolderTree([
+     { id: 1, parent_id: null, name: "Top", position: 0 },
+     { id: 2, parent_id: 1, name: "A", position: 0 },
+     { id: 3, parent_id: 1, name: "B", position: 0 },
+     { id: 4, parent_id: 1, name: "C", position: 0 },
+   ]);
+   expect(deleteWords(three, three.byId.get(1)!)[0]).toBe("A, B and C move to the top of the folder list.");
+ });
++
++// C69 (Task 97 re-review n1): the sentence after a delete says what actually moved (workflows, subfolders or both) and where
++test("deletedWords says what the deleted folder held and where it went, and only that", async () => {
++  const { deletedWords } = await import("@/lib/automation/folders");
++  expect(deletedWords(tree, tree.byId.get(1)!)).toBe(
++    "Deleted the folder Leads. Its 1 workflow went to Not in a folder. facebook ads and Website form moved to the top of the folder list.",
++  );
++  expect(deletedWords(tree, tree.byId.get(3)!)).toBe("Deleted the folder facebook ads. Its 2 workflows went into Leads. Spring promo moved into Leads.");
++  // workflows only, in a subfolder two levels down
++  expect(deletedWords(tree, tree.byId.get(5)!)).toBe("Deleted the folder Spring promo. Its 1 workflow went into Leads › facebook ads.");
++  // subfolders only
++  const bare = buildFolderTree([...folders, { id: 7, parent_id: 4, name: "Old", position: 0 }], counts);
++  expect(deletedWords(bare, bare.byId.get(4)!)).toBe("Deleted the folder Billing. Old moved to the top of the folder list.");
++  // nothing in it
++  expect(deletedWords(tree, tree.byId.get(4)!)).toBe("Deleted the folder Billing.");
++});
