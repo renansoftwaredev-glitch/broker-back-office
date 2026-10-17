@@ -40,7 +40,8 @@ export function pageRoutes(appDir = "src/app"): string[] {
 // - PAGE_MS: a first build took a few seconds here (82 pages in 76 s, four at a time, on a cold cache at 100% CPU); a page that takes 30 s is
 //   stuck, not building, and its spec waits for it anyway. It is left, named.
 // - TOTAL_MS: the warm-up is there to save the run time. Past two minutes (a cold cache on a busy machine) the rest is left to the specs'
-//   own first visits, named; no new page starts after it (one already asked for may take its PAGE_MS more).
+//   own first visits, named; no new page starts after it (one already asked for may take its PAGE_MS more). Two minutes, not one (Ruling
+//   EN262): a warm-up under load took 63 s, so a 60 s limit would trip on a healthy run.
 const PAGE_MS = 30_000;
 const TOTAL_MS = 120_000;
 async function warmUp(owner: Credentials) {
