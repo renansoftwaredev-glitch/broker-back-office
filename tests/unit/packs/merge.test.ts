@@ -49,6 +49,13 @@ const template = (name: string) => ({
 });
 
 describe("mergePack", () => {
+  test("saved replies: an overlay's reply replaces the base's by name, keeping its place; new ones follow (Task R4a-2)", () => {
+    const r = (name: string, body = name) => ({ name, body, channel: "sms" as const });
+    const m = mergePack({ ...base, snippets: [r("A"), r("B")] }, ov({ snippets: [r("B", "own"), r("C")] }));
+    expect(m.snippets).toEqual([r("A"), r("B", "own"), r("C")]);
+    expect(mergePack(base, ov()).snippets).toBeUndefined();
+  });
+
   test("overlay adds fields and tags to base", () => {
     const m = mergePack(base, ov({ fields: [f("system_age")], tags: ["maintenance_plan"] }));
     expect(m.key).toBe("hvac");

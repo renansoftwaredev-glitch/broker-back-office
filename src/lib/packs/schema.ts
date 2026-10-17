@@ -225,6 +225,22 @@ export type WorkflowTemplate = z.infer<typeof workflowTemplateSchema>;
 const workflowKey = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
 export const workflowTemplatesSchema = z.record(workflowKey, workflowTemplateSchema);
 
+// A saved reply (Task R4a-2): Settings, Saved replies, and "/" in the composer. apply_pack seeds each name once (public.snippets' checks).
+export const snippetSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  folder: z.string().trim().min(1).max(60).optional(),
+  body: z.string().trim().min(1).max(5000),
+  channel: z.enum(["sms", "email", "any"]),
+});
+export type PackSnippet = z.infer<typeof snippetSchema>;
+export const snippetsSchema = z.array(snippetSchema).check((ctx) => {
+  const seen = new Set<string>();
+  ctx.value.forEach((x, i) => {
+    if (seen.has(x.name)) ctx.issues.push({ code: "custom", message: `duplicate saved reply "${x.name}"`, input: ctx.value, path: [i] });
+    seen.add(x.name);
+  });
+});
+
 const lists = {
   pipelines: uniqueKeys(pipelineSchema, "pipeline"),
   fields: uniqueKeys(fieldSchema, "field"),
@@ -240,6 +256,8 @@ const lists = {
   internal: z.boolean().optional(),
   // template key -> workflow template (engine Task 17); every base starts with packs/shared/workflows.json (load.ts)
   workflows: workflowTemplatesSchema.optional(),
+  // saved replies (Task R4a-2); every base starts with packs/shared/snippets.json (load.ts)
+  snippets: snippetsSchema.optional(),
 };
 
 export const packSchema = z
@@ -296,6 +314,7 @@ export const overlaySchema = z.strictObject({
   roi: lists.roi,
   internal: lists.internal,
   workflows: lists.workflows,
+  snippets: lists.snippets,
 });
 
 export type PackDefinition = z.infer<typeof packSchema>;

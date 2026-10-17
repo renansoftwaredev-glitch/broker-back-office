@@ -1,0 +1,32 @@
+[
+  {
+    "folder": "Replies",
+    "name": "Thanks for reaching out",
+    "body": "Hi {{contact.first_name}}, thanks for reaching out to {{business.name}}. What time works best for a quick call?",
+    "channel": "any"
+  },
+  {
+    "folder": "Replies",
+    "name": "Sorry we missed your call",
+    "body": "Hi {{contact.first_name}}, sorry we missed your call. When is a good time to call you back?",
+    "channel": "any"
+  },
+  {
+    "folder": "Visits",
+    "name": "On our way",
+    "body": "Hi {{contact.first_name}}, this is {{business.name}}. We are on our way now. See you soon.",
+    "channel": "sms"
+  },
+  {
+    "folder": "Visits",
+    "name": "Running a little late",
+    "body": "Hi {{contact.first_name}}, we are running a little behind. We will text you when we are close. Sorry for the wait.",
+    "channel": "sms"
+  },
+  {
+    "folder": "Follow-up",
+    "name": "Checking in",
+    "body": "Hi {{contact.first_name}}, just checking in. Do you have any questions we can answer?",
+    "channel": "any"
+  }
+]

@@ -4,8 +4,9 @@ import { z } from "zod";
 import { parseDefinition } from "@/lib/automation/definition";
 import { neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
-import { mergePack } from "./merge";
-import { overlaySchema, packSchema, type PackDefinition, type WorkflowTemplate, workflowTemplatesSchema } from "./schema";
+import { isStatusOnly } from "@/lib/automation/content";
+import { byName, mergePack } from "./merge";
+import { overlaySchema, packSchema, type PackDefinition, type PackSnippet, snippetsSchema, type WorkflowTemplate, workflowTemplatesSchema } from "./schema";
 
 const jsonFiles = (dir: string): string[] => {
   try {
@@ -16,13 +17,29 @@ const jsonFiles = (dir: string): string[] => {
   }
 };
 
-// A base starts with the shared templates; its own replace them by key. A file or a workflows value that is not an object is left as it
-// is, for packSchema to refuse.
-function withShared(raw: unknown, shared: Record<string, WorkflowTemplate>): unknown {
-  if (!Object.keys(shared).length || typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
-  const own = (raw as { workflows?: unknown }).workflows;
-  if (own !== undefined && (typeof own !== "object" || own === null || Array.isArray(own))) return raw;
-  return { ...raw, workflows: { ...shared, ...own } };
+// A base starts with the shared templates and saved replies; its own replace them by key (by name for a reply). A file, a workflows value
+// that is not an object or a snippets value that is not a list is left as it is, for packSchema to refuse.
+function withShared(raw: unknown, shared: Record<string, WorkflowTemplate>, sharedSnippets: PackSnippet[]): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+  let out = raw as Record<string, unknown>;
+  const own = out.workflows;
+  if (Object.keys(shared).length && (own === undefined || (typeof own === "object" && own !== null && !Array.isArray(own)))) {
+    out = { ...out, workflows: { ...shared, ...(own as object | undefined) } };
+  }
+  const ownSnippets = out.snippets;
+  if (sharedSnippets.length && (ownSnippets === undefined || Array.isArray(ownSnippets))) {
+    out = { ...out, snippets: byName(sharedSnippets, (ownSnippets ?? []) as PackSnippet[]) };
+  }
+  return out;
+}
+
+// Task R4a-2: a status-only pack's customers get status texts only (F rule 14) and a funding offer never goes by text, so it ships no
+// saved reply that can go by text (the shared ones are written for texts); an email-only one it may.
+function noTextReplies(pack: PackDefinition): PackDefinition {
+  if (!isStatusOnly(pack.key) || !pack.snippets) return pack;
+  const { snippets, ...rest } = pack;
+  const email = snippets.filter((s) => s.channel === "email");
+  return email.length ? { ...rest, snippets: email } : rest;
 }
 
 // Engine Task 17: apply_pack installs every template as a published version 1, so each must pass what a publish checks (the strict parse,
@@ -68,11 +85,19 @@ export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): Pa
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") fail(sharedFile, e);
   }
+  // The shared saved replies (Task R4a-2), the same way. No file: none.
+  let sharedSnippets: PackSnippet[] = [];
+  const snippetsFile = join("shared", "snippets.json");
+  try {
+    sharedSnippets = snippetsSchema.parse(read(join(rootDir, snippetsFile)));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") fail(snippetsFile, e);
+  }
 
   for (const name of jsonFiles(join(rootDir, "base"))) {
     const file = join("base", name);
     try {
-      const pack = checkTemplates(packSchema.parse(withShared(read(join(rootDir, file)), shared)));
+      const pack = noTextReplies(checkTemplates(packSchema.parse(withShared(read(join(rootDir, file)), shared, sharedSnippets))));
       if (pack.key !== pack.archetype) throw new Error(`base pack key "${pack.key}" must equal its archetype "${pack.archetype}"`);
       bases.set(pack.key, pack);
       add(pack);
@@ -88,7 +113,7 @@ export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): Pa
       if (bases.has(overlay.key)) throw new Error(`overlay key "${overlay.key}" is already a base key`);
       const base = bases.get(overlay.base);
       if (!base) throw new Error(`unknown base "${overlay.base}"`);
-      add(checkTemplates(mergePack(base, overlay)));
+      add(noTextReplies(checkTemplates(mergePack(base, overlay))));
     } catch (e) {
       fail(file, e);
     }

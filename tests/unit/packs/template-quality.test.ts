@@ -7,9 +7,10 @@ import { expect, test } from "vitest";
 import { actionSpec } from "@/lib/automation/catalog";
 import { isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
-import { placeholderKeys } from "@/lib/automation/placeholders";
+import { placeholderKeys, renderText } from "@/lib/automation/placeholders";
 import { textValue } from "@/lib/automation/registry";
 import { GSM_BASIC, GSM_EXTENDED, SHORTENERS } from "@/lib/conversations/compose";
+import { claimProblems } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
 import type { PackDefinition } from "@/lib/packs/schema";
 
@@ -493,4 +494,35 @@ test("the lint's own rules: segments, GSM-7 and the path walk", () => {
   expect(SHAFT.test("Wine night")).toBe(true);
   expect(SHAFT.test("Swine")).toBe(false);
   expect(INCENTIVE.test("get $ off")).toBe(true);
+});
+
+// Task R4a-2: every saved reply a pack ships meets the same bar as a template's text: the claims check (name and body), no typed or shortened
+// link (Q10), a text GSM-7 only (Q8) and at most 2 texts with each value at its longest (Q7), only values a one-off message fills, and none
+// that can go by text in a status-only pack (funding offers never go by text).
+test("every saved reply meets the quality bar", () => {
+  const problems: string[] = [];
+  const full = {
+    client: { name: "B", timezone: "America/Chicago", booking_url: "https://b.example/book", review_url: "https://b.example/r" },
+    location: { phone: "+13125550100", address: "1 Main St" },
+    contact: { first_name: "Ann", last_name: "Lee", email: "a@b.co" },
+    opportunity: null, appointment: null, invoice: null, owner: null, drafts: {}, event: {}, vars: {}, links: { review: null, unsubscribe: null },
+  };
+  for (const p of packs) {
+    for (const r of p.snippets ?? []) {
+      const at = `${p.key}/${r.name}`;
+      if ([...claimProblems(r.name), ...claimProblems(r.body)].length) problems.push(`${at}: a claim`);
+      if (SHORTENERS.test(r.body) || /https?:\/\//i.test(r.body)) problems.push(`${at}: a typed or shortened link`);
+      if (!renderText(r.body, full).ok) problems.push(`${at}: a value a one-off message does not fill`);
+      if (r.channel === "email") continue;
+      if (isStatusOnly(p.key)) problems.push(`${at}: can go by text in a status-only pack`);
+      if ([...unfilled(r.body)].some((ch) => !GSM_BASIC.has(ch) && !GSM_EXTENDED.has(ch))) problems.push(`${at}: a character outside GSM-7`);
+      if (segments(smsUnits(r.body, false)) > 2) problems.push(`${at}: more than 2 texts`);
+    }
+  }
+  expect(problems).toEqual([]);
+  const shared = JSON.parse(readFileSync(join("packs", "shared", "snippets.json"), "utf8")) as unknown[];
+  expect(shared.length).toBeGreaterThanOrEqual(3);
+  expect(shared.length).toBeLessThanOrEqual(5);
+  for (const key of ["funding", "credit-repair"]) expect(packs.find((p) => p.key === key)?.snippets ?? []).toEqual([]);
+  expect(packs.find((p) => p.key === "hvac")?.snippets?.length).toBe(shared.length);
 });

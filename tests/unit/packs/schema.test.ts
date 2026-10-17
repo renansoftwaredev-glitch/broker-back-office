@@ -449,3 +449,12 @@ describe("estimateRestsOnAssumption (PG5(b))", () => {
     expect(rests("m * x")).toBe(true);
   });
 });
+
+test("saved replies: names once, a channel, words within the table's limits (Task R4a-2)", () => {
+  const r = (over: Record<string, unknown> = {}) => ({ name: "Hi", body: "Hello", channel: "any", ...over });
+  expect(packSchema.safeParse(pack({ snippets: [r(), r({ name: "Other", folder: "Replies" })] })).success).toBe(true);
+  expect(packSchema.safeParse(pack({ snippets: [r(), r()] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ snippets: [r({ channel: "voice" })] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ snippets: [r({ name: "x".repeat(81) })] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ snippets: [r({ body: " " })] })).success).toBe(false);
+});

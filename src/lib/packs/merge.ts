@@ -8,6 +8,8 @@ function byKey<T extends { key: string }>(base: T[], overlay: T[] = []): T[] {
   return [...merged.values()];
 }
 
+export const byName = <T extends { name: string }>(base: T[], over: T[] = []): T[] => [...new Map([...base, ...over].map((x) => [x.name, x])).values()];
+
 const union = (a: string[], b: string[] = []) => [...new Set([...a, ...b])];
 
 export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefinition {
@@ -24,6 +26,8 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
   const internal = overlay.internal ?? base.internal;
   // Workflow templates: an overlay's template replaces the base's with the same key (R13). Absent in both stays absent.
   const workflows = base.workflows || overlay.workflows ? { ...base.workflows, ...overlay.workflows } : undefined;
+  // Saved replies (Task R4a-2): an overlay's reply replaces the base's with the same name. Absent in both stays absent.
+  const snippets = base.snippets || overlay.snippets ? byName(base.snippets ?? [], overlay.snippets) : undefined;
   const merged = {
     key: overlay.key,
     version: overlay.version,
@@ -40,6 +44,7 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
     ...(roi && { roi }),
     ...(internal !== undefined && { internal }),
     ...(workflows && { workflows }),
+    ...(snippets && { snippets }),
   };
   const result = packSchema.safeParse(merged);
   if (!result.success) throw new Error(`Invalid merged pack ${overlay.key}:\n${z.prettifyError(result.error)}`);
