@@ -61,7 +61,7 @@ test.describe.serial("calls out", () => {
     // Settings, My calls: My phone, why, and the cell
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/my-calls$`));
     await hydrated(page);
-    await expect(page.getByText("When you press Call, we ring your cell first. Answer, and we connect you to the contact from the business number.")).toBeVisible();
+    await expect(page.getByText("When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number.")).toBeVisible();
     const cell = page.getByLabel("My cell number");
     await cell.fill("44 20 7946 0958");
     await page.getByRole("button", { name: "Save" }).click();
@@ -76,18 +76,22 @@ test.describe.serial("calls out", () => {
     await page.goto(`/clients/${clientId}/contacts/${ann}`);
     await hydrated(page);
     await page.getByRole("button", { name: "Call (312) 555-0111" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Calling your phone ending 0190. Answer it, and we connect you." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Calling your phone ending 0190. Answer it and press 1, and we connect you." })).toBeVisible();
     await axe(page);
     expect(account.calls).toHaveLength(1);
     const placed = account.calls[0]!;
     expect([placed.to, placed.from, placed.timeout]).toEqual(["+13125550190", NUMBER, "25"]);
 
-    // Twilio: the person answers (the app dials Ann), Ann answers, the call ends after 185 seconds
+    // Twilio: the person answers and is asked to press 1 (EN310), presses 1 (the app dials Ann), Ann answers, the call ends after 185 seconds
     const answered = { AccountSid: account.sid, CallSid: placed.sid, From: NUMBER, To: "+13125550190", Direction: "outbound-api", CallStatus: "in-progress", ApiVersion: "2010-04-01" };
-    const dial = await twilioPost(placed.url, answered);
+    const asked = await twilioPost(placed.url, answered);
+    expect(asked.status).toBe(200);
+    expect(await asked.text()).toContain("Press 1 to call Ann.");
+    const connect = `${placed.url}&part=connect`;
+    const dial = await twilioPost(connect, { ...answered, Digits: "1" });
     expect(dial.status).toBe(200);
     expect(await dial.text()).toContain(`<Dial callerId="${NUMBER}"><Number statusCallbackEvent="answered"`);
-    expect((await twilioPost(placed.url, answered)).status).toBe(404); // a replay never dials again
+    expect((await twilioPost(connect, { ...answered, Digits: "1" })).status).toBe(404); // a replay never dials again
     const leg = { AccountSid: account.sid, CallSid: `CA${"e".repeat(32)}`, ParentCallSid: placed.sid, CallStatus: "in-progress", From: NUMBER, To: "+13125550111", Direction: "outbound-dial" };
     expect((await twilioPost(`${new URL(placed.url).origin}/api/hooks/twilio/voice/leg`, leg)).status).toBe(200);
     expect((await twilioPost(placed.status_callback, { ...answered, CallStatus: "completed", CallDuration: "185" })).status).toBe(200);
@@ -105,6 +109,8 @@ test.describe.serial("calls out", () => {
     await expect(outcome.getByRole("button", { name: "Booked" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("button", { name: "Call (312) 555-0111" })).toBeVisible(); // the header's Call
     await expect(thread.getByRole("button", { name: "Call back (312) 555-0111" })).toBeVisible();
+    await page.mouse.move(0, 0); // review N-3: axe reads the pressed button's settled colours
+    await page.waitForTimeout(500);
     await axe(page);
     await noSidewaysScroll(page, "the thread");
 

@@ -1914,7 +1914,11 @@ export async function seedCallingClient(clientId: number, account: { sid: string
   if (error) throw new Error(`Could not store the Twilio token: ${error.message}`);
   must(await admin.from("connections").upsert({ client_id: clientId, provider: "twilio", status: "connected", account_ref: account.sid, vault_secret_name: name }, { onConflict: "client_id,provider" }).select("id"), "connect Twilio");
   must(await admin.from("phone_numbers").insert({ client_id: clientId, provider: "twilio", e164: number, provider_ref: `PN${String(clientId).padStart(32, "0")}` }).select("id"), "add the number");
-  return must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", last_name: "Caller", phone: "+13125550111" }).select("id").single(), "add Ann").id;
+  // where it is afternoon now, so the Call button asks no quiet-hours question (EN313)
+  const zones = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+  const hour = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const timezone = zones.find((z) => hour(z) >= 12 && hour(z) <= 17)!;
+  return must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", last_name: "Caller", phone: "+13125550111", timezone }).select("id").single(), "add Ann").id;
 }
 
 // Task R4b-1: a published workflow, on, that tags the contact "booked_by_phone" After a call whose outcome is Booked.
