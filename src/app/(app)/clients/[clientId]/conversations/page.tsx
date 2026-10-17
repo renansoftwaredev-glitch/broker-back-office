@@ -27,7 +27,8 @@ export const metadata = { title: "Conversations" };
 // calls. From 1280 px three panes (the list, the thread, the contact); from 768 px the list and the thread, the contact behind Details; on
 // a phone the list fills the screen and a conversation opens on its own with a back link. The open conversation is the address (?c=<id>),
 // so a link opens it; the tabs and chips are in the address too, never the search text. Every read is the member's own (row-level security
-// and invoker functions). The inbox module is in every plan; a plan without it gets the locked page.
+// and invoker functions). The inbox is a core module (Ruling EN260): every client has it, plan or no plan; the module check stays, as on
+// every gated page.
 export default async function ConversationsPage({ params, searchParams }: PageProps<"/clients/[clientId]/conversations">) {
   const client = await getClient(parseId((await params).clientId));
   if (!(await moduleOn(client.id, "inbox"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
@@ -74,7 +75,6 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
         >
           <section aria-label="Conversations list" className={cn("flex min-h-0 min-w-0 flex-col", selected && "max-md:hidden")}>
             <InboxList
-              key={listHref}
               clientId={client.id}
               base={base}
               filters={filters}

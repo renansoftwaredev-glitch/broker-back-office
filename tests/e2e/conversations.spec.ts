@@ -2,9 +2,10 @@ import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, putOnPlan, seedConversations, seedSigningSender, signedUp } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedConversations, seedSigningSender, signedUp } from "./users";
 
-// The Conversations inbox (Task R4a-1, GHL-PARITY §E). This spec's owner joins the suite's single agency with an HVAC client on Starter whose three
+// The Conversations inbox (Task R4a-1, GHL-PARITY §E). This spec's owner joins the suite's single agency with an HVAC client on no plan (the
+// inbox is core, Ruling EN260) whose three
 // customers are stored as the app stores them (seedConversations): Rosa's text (the owner's own contact, unread), Theo's missed call (no owner,
 // tagged New lead, unread) and an email to Uma (no owner, read). At 1440 the list, the thread and the contact are three panes; opening a
 // thread clears its dot and the menu badge drops; every tab and chip; a reply through the contact page's form shows in the thread; at 390
@@ -32,7 +33,6 @@ test.describe.serial("conversations", () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
     owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "hvac");
-    await putOnPlan(clientId, { plan_key: "starter" }); // the inbox module is in every plan; a client on none has the core only
     people = await seedConversations(clientId, ownerEmail);
   });
   test.afterAll(async () => {
@@ -129,6 +129,27 @@ test.describe.serial("conversations", () => {
     await toggle("Starred", true);
     await expect(page.getByText("No conversations match these filters")).toBeVisible();
     await toggle("Starred", false);
+    await expect.poll(() => shownNames(page)).toHaveLength(3);
+
+    // two chips pressed at once, before the first has applied: both apply (pre-review fix 2)
+    await chips.getByRole("button", { name: "Unread" }).click();
+    await chips.getByRole("button", { name: "Awaiting reply" }).click();
+    await expect(page).toHaveURL(/\?unread=1&awaiting=1$/);
+    await expect.poll(() => shownNames(page)).toEqual(["Rosa Inbound", "Theo Missed"]);
+    await page.reload();
+    await hydrated(page);
+    await expect(chips.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "true");
+    await expect(chips.getByRole("button", { name: "Awaiting reply" })).toHaveAttribute("aria-pressed", "true");
+    // and a chip then a menu choice at once
+    await chips.getByRole("button", { name: "Unread" }).click();
+    await page.getByRole("button", { name: "Channel: All channels" }).click();
+    await page.getByRole("menuitem", { name: "Calls" }).click();
+    await expect(page).toHaveURL(/\?awaiting=1&channel=call$/);
+    await expect.poll(() => shownNames(page)).toEqual(["Theo Missed"]);
+    await chips.getByRole("button", { name: "Awaiting reply" }).click();
+    await page.getByRole("button", { name: "Channel: Calls" }).click();
+    await page.getByRole("menuitem", { name: "All channels" }).click();
+    await expect(page).toHaveURL(new RegExp(`${inbox()}$`));
     await expect.poll(() => shownNames(page)).toHaveLength(3);
     await row(page, "Theo Missed").click();
     await expect(page.getByRole("region", { name: /^Messages and calls with Theo Missed/ })).toContainText("Missed call");

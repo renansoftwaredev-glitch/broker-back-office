@@ -7,7 +7,7 @@ import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { loadConversations } from "@/lib/actions/conversations";
 import type { InboxCounts, InboxRow } from "@/lib/conversations/inbox";
 import { CHANNELS, CONVERSATIONS_CHANGED, EMPTY_WORDS, type InboxFilters, inboxHref, isFiltered, TABS } from "@/lib/conversations/words";
@@ -39,6 +39,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   const [problem, setProblem] = useState("");
   const [status, setStatus] = useState("");
   const latest = useRef(0);
+  const query = useRef(""); // the search as typed, so a change of filters runs it again
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
@@ -82,6 +83,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   function search(text: string, wait: number) {
     clearTimeout(timer.current);
     const q = text.trim();
+    query.current = q;
     if (!q) {
       latest.current++; // an answer still on its way is dropped
       setBusy(false);
@@ -97,10 +99,33 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     }, wait);
   }
 
-  const go = (change: Partial<InboxFilters>) => router.replace(inboxHref(base, filters, { ...change, c: selected }), { scroll: false });
-  const channelWords = CHANNELS.find((c) => c.key === filters.channel)?.words ?? "All channels";
+  // The filters as last asked for (Task R4a-1 pre-review): each change is built on the one before it, even when that one has not been applied
+  // yet, so two quick presses apply both. The tabs, chips and menus show what was asked at once; the rows follow when the page arrives. The
+  // list stays mounted while the filters change (an open menu stays open); when the page arrives with other filters, what was loaded for
+  // the old ones goes (the "store what the last render saw" pattern), and a search runs again for the new ones.
+  const asked = useRef(filters);
+  const [ui, setUi] = useState(filters);
+  const filterKey = inboxHref(base, filters, {});
+  const [seen, setSeen] = useState(filterKey);
+  if (seen !== filterKey) {
+    setSeen(filterKey);
+    setUi(filters);
+    setExtra(null);
+    setStatus("");
+  }
+  useEffect(() => {
+    asked.current = filters;
+    if (query.current) search(query.current, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per change of filters (filterKey holds them all); search reads this render's
+  }, [filterKey]);
+  function go(change: Partial<InboxFilters>) {
+    asked.current = { ...asked.current, ...change };
+    setUi(asked.current);
+    router.replace(inboxHref(base, asked.current, { c: selected }), { scroll: false });
+  }
+  const channelWords = CHANNELS.find((c) => c.key === ui.channel)?.words ?? "All channels";
   const tabIds = (key: string) => `inbox-tab-${key}`;
-  const current = filters.tab === "archived" ? null : filters.tab;
+  const current = ui.tab === "archived" ? null : ui.tab;
   const empty = found
     ? EMPTY_WORDS.search
     : isFiltered(filters)
@@ -128,8 +153,13 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
               aria-controls="inbox-rows"
               aria-label={n > 0 ? `${tab.words}, ${n} unread` : undefined}
               tabIndex={on || (current === null && tab.key === "all") ? 0 : -1}
-              href={inboxHref(base, filters, { tab: tab.key })}
+              href={inboxHref(base, ui, { tab: tab.key })}
               scroll={false}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return; // a new tab or window opens the address
+                event.preventDefault();
+                go({ tab: tab.key });
+              }}
               className={cn(
                 "inline-flex min-h-11 items-center gap-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
                 on && "text-foreground shadow-[inset_0_-2px_0_var(--foreground)]",
@@ -173,36 +203,36 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
               ["awaiting", "Awaiting reply"],
             ] as const
           ).map(([key, words]) => (
-            <button key={key} type="button" aria-pressed={filters[key]} onClick={() => go({ [key]: !filters[key] })} className={chip(filters[key])}>
-              {filters[key] && <Check aria-hidden="true" className="size-3.5" />}
+            <button key={key} type="button" aria-pressed={ui[key]} onClick={() => go({ [key]: !asked.current[key] })} className={chip(ui[key])}>
+              {ui[key] && <Check aria-hidden="true" className="size-3.5" />}
               {words}
             </button>
           ))}
           <DropdownMenu>
-            <DropdownMenuTrigger className={chip(filters.channel !== null)} aria-label={`Channel: ${channelWords}`}>
+            <DropdownMenuTrigger className={chip(ui.channel !== null)} aria-label={`Channel: ${channelWords}`}>
               {channelWords}
               <ChevronDown aria-hidden="true" className="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-44">
               {[{ key: null, words: "All channels" }, ...CHANNELS].map((c) => (
-                <DropdownMenuLinkItem key={c.key ?? "all"} closeOnClick render={<Link href={inboxHref(base, filters, { channel: c.key, c: selected })} scroll={false} />}>
+                <DropdownMenuItem key={c.key ?? "all"} onClick={() => go({ channel: c.key })}>
                   {c.words}
-                  {c.key === filters.channel && <Check aria-hidden="true" className="ml-auto" />}
-                </DropdownMenuLinkItem>
+                  {c.key === ui.channel && <Check aria-hidden="true" className="ml-auto" />}
+                </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu>
-            <DropdownMenuTrigger className={chip(filters.tag !== null)} aria-label={`Tag: ${filters.tag ? humanize(filters.tag) : "any"}`}>
-              {filters.tag ? humanize(filters.tag) : "Any tag"}
+            <DropdownMenuTrigger className={chip(ui.tag !== null)} aria-label={`Tag: ${ui.tag ? humanize(ui.tag) : "any"}`}>
+              {ui.tag ? humanize(ui.tag) : "Any tag"}
               <ChevronDown aria-hidden="true" className="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent className="max-h-72 w-56">
               {[null, ...tags].map((t) => (
-                <DropdownMenuLinkItem key={t ?? "any"} closeOnClick render={<Link href={inboxHref(base, filters, { tag: t, c: selected })} scroll={false} />}>
+                <DropdownMenuItem key={t ?? "any"} onClick={() => go({ tag: t })}>
                   {t ? humanize(t) : "Any tag"}
-                  {t === filters.tag && <Check aria-hidden="true" className="ml-auto" />}
-                </DropdownMenuLinkItem>
+                  {t === ui.tag && <Check aria-hidden="true" className="ml-auto" />}
+                </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
