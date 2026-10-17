@@ -107,10 +107,12 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
         canManage={powers.admin}
         pausedReason={row(settings, "load the sending settings")?.paused_reason ?? null}
         problems={[...problemLines(problemRows, live, clientId), ...needsLines(live, clientId)]}
+        // C67: the elements given as props carry a key. WorkflowList puts each beside others; when the page's data streams in, an element
+        // can arrive after the list renders, and React then checks it as a list child ("unique key" warning in development).
         empty={
           startHere && (
             // Task 95m: nothing yet, so the start page is the list (direction §2.6)
-            <section aria-labelledby="start-here" className="flex min-w-0 flex-col gap-5">
+            <section key="start-here" aria-labelledby="start-here" className="flex min-w-0 flex-col gap-5">
               <div className="flex flex-col gap-1">
                 <h2 id="start-here" className="font-heading text-xl leading-7 font-medium">
                   Nothing runs on its own yet. Pick what should.
@@ -133,6 +135,7 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
         // nothing to filter yet: no views, search or trigger select above the start page (95-3 review m9)
         filters={startHere ? null : (
             <ListFilters
+              key="filters"
               base={base}
               filters={filters}
               views={views}
