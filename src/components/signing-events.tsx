@@ -1,7 +1,7 @@
 import { AppLink } from "@/components/app-link";
 import { SendAgainButton } from "@/components/signing-buttons";
 import { StatusBadge } from "@/components/status-badge";
-import { reasonText } from "@/lib/automation/describe";
+import { finalText } from "@/lib/automation/describe";
 import { formatDateTime } from "@/lib/format";
 import { isRecord } from "@/lib/record";
 import { handoffWords, type SigningRow, signingState } from "@/lib/signing/state";
@@ -91,7 +91,7 @@ export function SigningEvents({ events, timeZone, hosts = new Map() }: { events:
           <li key={i} className="min-w-0 rounded-md border p-3">
             <p className="font-medium">
               {EVENT_WORDS[e.kind] ?? e.kind}
-              {code && <span className="font-normal">: {reasonText(code)}</span>}
+              {code && <span className="font-normal">: {finalText(code)}</span>}
             </p>
             {e.kind === "handed_off" && <p className="text-sm [overflow-wrap:anywhere]">{handoffWords(e.detail)}</p>}
             {e.who && <p className="text-sm">{e.who}</p>}

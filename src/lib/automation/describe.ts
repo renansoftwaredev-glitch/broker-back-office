@@ -106,7 +106,7 @@ export const REASON_TEXT: Record<string, string> = {
   SG011: "a team member signs from their own email link",
   SG010: "each signer of the template needs a signature field",
   SG012: "the team member no longer works on this client",
-  // Task 85b: "Send a document for signature"
+  // Task 85b: "Send a document to sign"
   SIGNER_NOT_MEMBER: "a team member who signs the template no longer works on this client",
   TEMPLATE_GONE: "the template was archived or no longer exists",
   // fix round 1 (M3)
@@ -391,7 +391,7 @@ export function reasonText(code: string | null | undefined): string {
 
 // A reason once the step or run has stopped (failed, paused, or left a person a task): "so it tries again" (a busy database, a provider
 // asking to wait) is no longer true there, so it is left out (Task 92-10b, C106; T76 review M5). A hold keeps it: that one does try again.
-const finalText = (code: string | null | undefined): string => reasonText(code).replace(/, so it tries again$/, "");
+export const finalText = (code: string | null | undefined): string => reasonText(code).replace(/, so it tries again$/, "");
 
 // The task a failed or blocked step leaves when its on_fail makes one (Task 9; the test run shows the same words). `workflow`: the name of
 // the workflow "Add to another workflow" could not start (Task 76), read when the step ran.

@@ -10,7 +10,7 @@ import { formatCount, formatDateTime, formatMoney } from "@/lib/format";
 import { timeGivenBack, timeWords } from "@/lib/results/minutes";
 import type { EmailStatus } from "@/lib/results/load";
 import { cityOf } from "@/lib/time";
-import { reasonText } from "@/lib/automation/describe";
+import { finalText } from "@/lib/automation/describe";
 import { addMonths, bySize, change, DONE_LINES, type MonthResults, monthName, monthWords, sourceLabel } from "@/lib/results/month";
 
 // The Results page's parts (engine Task 91, EN224; mock design/mock-results*.html). Every number is the database's (results_month) or
@@ -336,7 +336,7 @@ export function EmailCard({ clientId, email, timeZone }: { clientId: number; ema
         {failed && (
           <p className="flex items-start gap-2 text-sm text-destructive">
             <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            Your {monthWords(failed.month.slice(0, 7))} results email could not be sent: {reasonText(failed.code)}.
+            Your {monthWords(failed.month.slice(0, 7))} results email could not be sent: {finalText(failed.code)}.
           </p>
         )}
         <ResultsEmailToggle clientId={clientId} on={email.emailed} when={`${when}, from ${account}`} lastSent={email.lastSentAt ? formatDateTime(email.lastSentAt, timeZone) : null} />
