@@ -36,12 +36,15 @@ Work through the sections in order. Each step says how to check it. To release t
 
    **Before a production `db push` that includes `20261011050729_perf_contacts_email_key`**, check the size of the contacts table (`select count(*) from public.contacts;`). That migration adds a stored column, which rewrites the whole table while it holds a lock that blocks every read and write of contacts. Above about 1 million rows, run that `db push` in a maintenance window.
 
+   **Before a `db push` that includes `20261015160232_estimates`** (Task 36) on a database that already holds data, run `select count(*) from public.payment_settings where invoice_prefix = 'EST-';`. It must be **0**. That migration gives every client an estimate prefix `EST-` that must differ from its invoice prefix, so a client whose invoice prefix is already `EST-` makes `db push` stop at that migration. If it is not 0, change that client's invoice prefix in its payment settings first.
+
    **The funding branch's migrations reach staging only with Renan's go-ahead.** The staging project's `db push` of those migrations runs only after Renan says so, in a terminal linked to the staging project; no one runs it as a side step of other work.
 
    **After `db push` on a database that already has staff members**, open **Team** (`/agency/team`) as an owner. The same migration gave each existing staff member every client of their agency except the agency's own client (pack `ai-agency`, which holds your fees), so staff no longer reach that client. Check which clients each staff member now has, and change them with **Assign clients** where needed; give a staff member the agency's own client only if they should see it.
 
    **Plans (section 8).** `db push` applies the plans migrations, but the plan steps in section 8 use the app: do them once the app is deployed (section 6) and an owner is signed in (section 5), not right after `db push`.
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
+4. **Realtime for Conversations.** The Conversations page updates live through Supabase Realtime on the `conversations` table only (ruling EN266). The migration of the Conversations live-update step (R4a-3) adds that table to the `supabase_realtime` publication. After the `db push` that brings it, check (SQL editor): `select tablename from pg_publication_tables where pubname = 'supabase_realtime';` lists `conversations`. If it does not, the page shows new messages only after a reload: stop and ask.
 
 ## 2. Auth settings (Authentication in the dashboard)
 
@@ -197,6 +200,8 @@ Environment variables (Production), from `.env.example`, plus the optional Googl
 | `GOOGLE_BASE_URL` | **Not set.** Empty means Google itself; the tests point it at a mock |
 | `VAULT_KEK_V1` | Vercel → Settings → Environment Variables: `VAULT_KEK_V1`, 32 random bytes in base64 (for example `openssl rand -base64 32`), Production only; keep a copy offline; losing it loses every vault item. Never a `NEXT_PUBLIC_` variable |
 
+**Function Region.** Vercel → the project → **Settings** → **Functions** → **Function Region**: **Portland, USA (West) – `pdx1`**, next to the database; Task 99's speed gains assume it. Still pending with Renan: confirm it on each project before the release that relies on it.
+
 `/api/worker` declares `maxDuration = 60`; the Vercel plan must allow a 60-second function. Check: `curl -X POST https://<app>/api/worker -H "Authorization: Bearer <WORKER_SECRET>"` answers `{"processed":0}` (no jobs yet), and without the header it answers 401.
 
 `/api/engine` declares `maxDuration = 60` too. Check: `curl -X POST https://<app>/api/engine -H "Authorization: Bearer <WORKER_SECRET>"` answers `200` with `"started":0` and `"steps":0` while no workflow is on (`{"events":0,"started":0,"steps":0}` on a new database; on one with data, `events` can be above 0 the first times: changes made since `db push`, set aside), and without the header it answers 401.
@@ -211,7 +216,11 @@ Connect invite links (`/c/*`, engine Task 69): the same Firewall rule on `/c/*` 
 
 Every page and route (Task 92-2): `curl -I https://<app>/login` answers with the app's `Content-Security-Policy` (as above, with Supabase's own `https://<ref>.supabase.co` in `connect-src`) and `X-Frame-Options: DENY`. The signer's document must keep its own, which proves on Vercel's router that the later header rule wins: on a test client, send one document for signing to yourself and check that `curl -I "https://<app>/s/<token>/document?in=page"` answers with exactly `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. Before the first release with a changed policy, run `tests/e2e/csp.spec.ts` once against a production build (`next build`, then `next start` on a free port, with the spec's `APP_URL` set to it): `next dev` allows `eval`, so only a production build shows a page that needs it. A refused `eval` from zod's start-up check (one per page, `script-src eval`) is expected and harmless: zod then uses its plain parsers.
 
-Pay links (`/pay/*`, engine Task 41) and estimate links (`/e/*`, Task 36): if the Vercel plan offers Firewall rate limiting, add a rule on each (for example 60 requests a minute per IP). The app's own limits (5 "Pay" clicks and 10 estimate answers a minute per link, counted only for a real link) are kept per server instance, so the Firewall rule is the shared guard.
+Pay links (`/pay/*`, engine Task 41) and estimate links (`/e/*`, Task 36): if the Vercel plan offers Firewall rate limiting, add a rule on each (for example 60 requests a minute per IP). The app's own limits (5 "Pay" clicks and 10 estimate answers a minute per link, counted only for a real link) are kept per server instance, so the Firewall rule is the shared guard. The app's count also starts over once 10,000 links are counted within a minute, so someone holding that many real links can clear it; the Firewall rule is the only limit then.
+
+Invoice links (`/i/*`, Task 34a), signer links (`/s/*`, Task 84a) and the partner portal (`/partners/*`, Task 94a): the same Firewall rule on each (for example 60 requests a minute per IP; T89 security M5). Each skips the session check (`src/proxy.ts`): the link's token, or the partner's own sign-in, is the only check.
+
+**Hosted anywhere but Vercel** (C34): the host, or the proxy in front of the app, must set `x-forwarded-for` to the caller's address. The partner portal's limits (sign-in links and the referral link) count by that address; without it every caller is `unknown`, so all callers share one count and one busy caller blocks everyone. Vercel sets it.
 
 The host's request log records `/d/`, `/p/` and `/c/` paths, and with them each link's token. This is accepted (ruling FR57) while access to the Vercel logs is limited to the owner (Renan); turning a link off takes one click. **If anyone else gets log access**, first move the token out of the path: the token in the URL fragment (never sent to the server, so never logged), read by the page and sent in a POST body. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
 
@@ -384,6 +393,8 @@ $b = New-Object byte[] 32
 
 `.env.example` lists the same names. A new variable in a release is added to this table and to `.env.example` in the same pull request.
 
+**Supabase secret keys.** Production gets its own new secret key, made in the production project (Supabase → **Settings** → **API Keys** → **Secret keys**), never the staging one. Before any real client data lands on staging, rotate staging's service role key (Renan, 2026-10-15): make a new secret key in the staging project, put it in staging's `SUPABASE_SERVICE_ROLE_KEY` in Vercel, redeploy, check that the app works (sign in, open a client), then delete the old key in Supabase. Any terminal or script that held the old key needs the new one.
+
 ### (b) The scheduled jobs (pg_cron)
 
 After the `db push` (section 9, step 3), Supabase → **SQL editor**:
@@ -403,18 +414,24 @@ Each job is listed once, `active` = `true`:
 | `client-purge` | `41 3 * * *` | Clients in Deleted for 30 days removed (section 10) |
 | `engine-maintenance` | `17 3 * * *` | The engine's nightly upkeep (section 3) |
 | `engine-tick` | `30 seconds` | Runs the engine (section 9) |
+| `estimate-expiry` | `13 * * * *` | Open estimates past their last valid day (the client's own date) expire and start the "Estimate expired" workflows |
 | `health-check` | `*/15 * * * *` | The health check of step (h) |
+| `invoice-late-fees` | `9 * * * *` | Adds the late fee to overdue invoices of clients with a late-fee rule |
 | `invoice-overdue-sweep` | `5 * * * *` | Starts the "Invoice overdue" workflows for invoices past their due date, hourly at :05 |
 | `messages-stuck` | `*/5 * * * *` | A one-off message stuck in sending for 15 minutes shows as unknown |
+| `recurring-invoices` | `11 * * * *` | Makes and queues the next invoice of each repeating invoice that is due |
+| `results-emails` | `7 * * * *` | Queues each client's monthly results email to the agency's owners (from the 2nd of the month) |
 | `reviews-purge` | `59 3 * * *` | Google reviews kept at most 30 days |
 | `signing-expire` | `17 * * * *` | Signing links past their end date expire |
 | `signing-stuck` | `47 * * * *` | A signing email stuck in sending for 15 minutes shows as unknown on its request |
 | `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows |
+| `state-deadlines` | `7 * * * *` | Funding clients' state filing deadlines: makes the task and alerts the owners |
+| `subscription-reminders` | `17 * * * *` | Starts the "Subscription charge upcoming" workflows 3 days before a subscription's next charge |
 | `sync-worker` | `* * * * *` | The GoHighLevel sync |
 | `vault-dispose` | `23 4 * * *` | Vault disposal (section 3) |
 | `workflow-purge` | `27 3 * * *` | Empties the workflows' Deleted after 90 days |
 
-A release that adds a job adds a row here. The next day, check that each job's last run succeeded:
+`tests/unit/docs/go-live-lists.test.ts` checks this table against the migrations (every `cron.schedule`, the newest per name), so a release that adds, renames or reschedules a job fails `npm test` until its row is here. Right after a deploy that adds an hourly job (for example `state-deadlines`), Health (h) may flag that job once as late, until its first run within the hour; it clears by itself. The next day, check that each job's last run succeeded:
 
 ```sql
 select distinct on (j.jobname) j.jobname, d.status, d.start_time, d.return_message
@@ -434,16 +451,17 @@ Done once per mode (test, then live) and checked at each release that touches th
 
 - **Stripe** (Trifecta's own account; Tasks 25 and 26, `task-25-report.md` and `task-26-report.md`, "Release notes"):
   1. Developers → API keys → **Create restricted key**: write Customers, Prices, Products, Payment Links, Invoices, Invoice items, Subscriptions, Refunds; read Checkout Sessions, Charges, Disputes. Put it in `STRIPE_SECRET_KEY`.
-  2. Developers → Webhooks → **Add destination**, "Your account", payload **Snapshot**, API version **2026-09-30.endive**, address `https://<app>/api/hooks/stripe/platform/<STRIPE_WEBHOOK_PATH_KEY>`, the events in Task 25's notes. Its `whsec_…` into `STRIPE_WEBHOOK_SECRET`.
+  2. Developers → Webhooks → **Add destination**, "Your account", payload **Snapshot**, API version **2026-09-30.endive**, address `https://<app>/api/hooks/stripe/platform/<STRIPE_WEBHOOK_PATH_KEY>`, these 7 events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`. Its `whsec_…` into `STRIPE_WEBHOOK_SECRET`.
   3. Connect → enable, platform profile, **OAuth** on, redirects `https://<app>/api/oauth/stripe/callback` and `https://<app>/c/callback/stripe` (invite links, Task 69), the `ca_…` into `STRIPE_CONNECT_CLIENT_ID`.
-  4. Webhooks → **Add destination**, "Connected accounts", Snapshot, the same API version, `https://<app>/api/hooks/stripe/connect/<STRIPE_WEBHOOK_PATH_KEY>`, the events in Task 26's notes. Its `whsec_…` into `STRIPE_CONNECT_WEBHOOK_SECRET`.
+  4. Webhooks → **Add destination**, "Connected accounts", Snapshot, the same API version, `https://<app>/api/hooks/stripe/connect/<STRIPE_WEBHOOK_PATH_KEY>`, these 17 events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.application.deauthorized`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`. Its `whsec_…` into `STRIPE_CONNECT_WEBHOOK_SECRET`.
   5. Billing → Revenue recovery → customer emails: **failed-payment emails off** (the app sends its own). No application fee anywhere.
+  6. Both event lists come from the code (`PLATFORM_EVENTS` and `CONNECT_EVENTS` in `src/lib/connectors/stripe/spec.ts`); `tests/unit/docs/go-live-lists.test.ts` keeps them equal to the lists above. Release notes copy them from here.
 - **Twilio** (each client's own account; Tasks 27 to 29 and 83): nothing to set in a Trifecta dashboard. The app sets the Messaging Service's inbound address and each text's status address when the client connects, and each number's voice addresses when calls are switched on (it puts them back if someone edits them in the Console). A2P registration is filed by the client in Twilio's Console with the app's guided steps. Trifecta's own number needs Trifecta's own A2P registration (Renan's account step).
 - **Resend** (each client's own account; Task 58): the app adds the domain and the webhook in the client's Resend account when the client connects; the client adds the DNS records the card lists. Nothing in a Trifecta dashboard.
 - **Google** (one Google Cloud project for the app; Tasks 20, 30, 31, `task-31-report.md` "Release notes"): **APIs & Services** → enable the Gmail API and the Google Calendar API (and, after Google approves Business Profile access, the Business Profile APIs). **OAuth consent screen**: the live domain, privacy policy and terms, scopes `gmail.send`, `calendar.events`, `openid`, `email` (and `business.manage` once approved). **Credentials** → OAuth client (Web) with the redirects `https://<app>/api/oauth/google/callback` and `https://<app>/c/callback/google` (invite links, Task 69). While the app is in Testing at most 100 test users can connect and their sign-ins expire after 7 days; production needs Google's verification.
 
 - **Authorize.net** (each client's own account; Task 41): nothing to set in a Trifecta dashboard. The app makes the webhook "Trifecta payments" at `https://<app>/api/hooks/authorizenet/<key>` in the client's account when the client connects (since Task 92 the key is random per connection, never its number).
-- **Calendly** (each client's own account, a paid plan; Task 48): nothing to set in a Trifecta dashboard. The app makes the webhook at `https://<app>/api/hooks/calendly/<key>` (a random key per connection) when the client connects. Click through once on a real paid account (Task 48 M5, Task 92 C80): a retried delivery is signed with a new `t`; a retried `invitee.created` that arrives after the invitee cancelled carries `payload.status: "canceled"` (the app books nothing for it). If a real retry carries `active` there, report it: the booking would come back.
+- **Calendly** (each client's own account, a paid plan; Task 48): nothing to set in a Trifecta dashboard. The app makes the webhook at `https://<app>/api/hooks/calendly/<key>` (a random key per connection) when the client connects. Click through once on a real paid account (Task 48 M5, Task 92 C80): a retried delivery is signed with a new `t`; a retried `invitee.created` that arrives after the invitee cancelled carries `payload.status: "canceled"` (the app books nothing for it). If a real retry carries `active` there, report it: the booking would come back. Also check the card's words for where the token is made ("Integrations & apps → API & webhooks", from a third-party guide; Task 48 concern 5).
 
 **Webhook addresses that Task 92 changed (once, in the release that brings Task 92).** Twilio, Resend, Calendly and "Webhooks in" addresses do not change.
 
@@ -516,3 +534,36 @@ Migrations apply in the order of their time stamps, and a hosted database refuse
 - **Team alert**: each new problem sends one alert to each of the agency's owners in the app, on the agency's alert client. A problem that clears and comes back within 6 hours shows on Agency HQ again without a new alert. Choose that client once: open the agency's own client → **Settings** → **Connections** → **Use this client's email for agency alerts**. Without it the problems still show on Agency HQ, with no alert.
 - After each release, open Agency HQ: Health says "No problems found", or each problem's "What to do" is done.
 - Anyone can post a browser error report (public link pages report too), so the browser part of Errors can be filled with made-up rows (at most 1,000; the server's own errors are counted apart and never crowded out). A page full of odd browser rows means `/api/errors` is being flooded: the Vercel Firewall rule on `/api/errors` (for example 60 requests a minute per IP) is the guard; add it when the plan offers it.
+
+## 12. Before real money and real messages: sandbox checks and click-throughs
+
+The tests run every provider against a mock. These checks confirm on the provider itself what a mock cannot. Do each once on staging, before the first real client uses that provider, and again when a release changes it. Write down what you saw; anything that differs from the expected answer is a stop-and-ask.
+
+### (a) Stripe, in test mode (Task 37)
+
+On a staging client connected to a Stripe test account through Connect, with a subscription made from the app:
+
+1. **The three subscription calls.**
+   - A renewal that failed: the app's retry pays the renewal invoice on the connected account (`invoices.pay`), and the invoice's next automatic attempt (`next_payment_attempt`) reads as Stripe shows it.
+   - A cancel from the app: the subscription ends in Stripe, and the app reads the cancelled subscription back in the same call (`expand` on the DELETE).
+   - The five `customer.subscription.*` events reach the "Connected accounts" destination (section 11 (d), step 4) and change the subscription in the app: create, change, pause, resume and cancel one in Stripe's dashboard and see each in the app.
+2. **No second charge while Stripe retries (EN230).** While Stripe has a next attempt set on a failed renewal, the app's retry sends the customer the pay link and charges nothing. Once Stripe has no next attempt, the app's retry charges the saved card once.
+3. **Stripe's own retries.** Stripe's Smart Retries run beside the app's: decide with Renan which one stays on for clients who switch on failed-payment recovery, so a card is not tried twice in a day.
+
+### (b) Authorize.net, in the sandbox (Task 41)
+
+On a staging client connected to an Authorize.net sandbox account (`AUTHORIZENET_SANDBOX=true`, section 11 (a)):
+
+1. **Paying twice (C1).** Check whether `transactionSettings.duplicateWindow` (at most 28800 seconds) in the hosted payment request stops a second payment with the same card, without stopping a new try after a decline. Report the answer; the app does not send it today, and two payments of one invoice are recorded as an overpaid invoice.
+2. **A transaction not found (C4).** When a payment notification names a transaction that Authorize.net's details call cannot find (error E00040), the app marks the notification done, so the payment is not recorded. Check on real sandbox notifications whether a new transaction is ever not found right away, then decide: keep this, or answer 500 so Authorize.net sends it again (which risks Authorize.net switching the webhook off for a truly unknown id).
+3. **What a real notification looks like (C7).** One real sandbox payment, one void and one refund: the app accepts the signature (the `X-ANET-Signature` header), a body that starts with a byte-order mark, the void notification's transaction id, and the refund's amount (`authAmount`). A refused notification answers 401; five in a row show on Agency HQ's Health (section 11 (d)).
+4. **Release note for clients moving from GoHighLevel.** A new Transaction Key ends the old one after 24 hours. A client whose GoHighLevel still takes payments through the same Authorize.net account must give GoHighLevel the new key the same day, or keep GoHighLevel's key until the cutover.
+
+### (c) Click-throughs on real accounts
+
+The connection guides in the app name menus from the providers' own help pages and third-party guides. Click through each once on a real account and correct any name that differs.
+
+- **Make, n8n and Google Ads lead forms** (Tasks 45 and 47, M7): the menu path to Make's **Break** error handler (`docs/connectors/recipes.md`), and whether Google's lead-form **Key** field takes the 50-character `whsec_…` key with `+`, `/` and `=` in it.
+- **Calendly**: section 11 (d).
+- **Twilio** (Tasks 27 to 29 and 83): a call recording plays in the app (the app fetches it with the client's Auth Token); forward one call and answer it: the answered leg's `ParentCallSid` equals the inbound call's `CallSid`; text "Stop." and "STOP!!!" to a test number and see whether Twilio itself replies with its stop confirmation (the app counts both as a stop and sends no confirmation of its own, so if Twilio does not reply, nobody confirms the stop: report it). Never share one Twilio account between staging and production.
+- **GoHighLevel** (Task 70): the first real send and the first real export confirm two values the GoHighLevel documentation left open: the `status` value in the send body (the app sends `pending`) and the export's date format (the app sends ISO 8601).

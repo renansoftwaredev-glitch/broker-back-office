@@ -10,7 +10,8 @@ import type { BillingStatus } from "@/lib/hq/flags";
 // EN161: stripe 23.0.0 pins this version (verify rows 22–23); the webhook destination is made with the same one and the Snapshot payload.
 export const STRIPE_API_VERSION = "2026-09-30.endive";
 
-// The events the platform webhook acts on (brief; EN162 adds the async success of a delayed payment method).
+// The events the platform webhook acts on (brief; EN162 adds the async success of a delayed payment method). docs/go-live.md 11 (d) lists
+// them for the destination, kept equal by tests/unit/docs/go-live-lists.test.ts.
 export const PLATFORM_EVENTS = [
   "customer.subscription.created",
   "customer.subscription.updated",
@@ -109,7 +110,8 @@ export const STRIPE_INVALID_WORDS: Readonly<Record<string, string>> = {
   STRIPE_DISCONNECTING: "Disconnecting did not finish. Select Disconnect again.",
 };
 
-// The events of the connected-accounts webhook destination (@accounts): the brief's list plus EN168's four.
+// The events of the connected-accounts webhook destination (@accounts): the brief's list, EN168's four and Task 37's five subscription
+// events (Release 3). docs/go-live.md 11 (d) lists them for the destination, kept equal by tests/unit/docs/go-live-lists.test.ts (C136).
 export const CONNECT_EVENTS = [
   "checkout.session.completed",
   "checkout.session.async_payment_succeeded",
@@ -123,6 +125,11 @@ export const CONNECT_EVENTS = [
   "charge.dispute.created",
   "charge.dispute.closed",
   "account.application.deauthorized",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "customer.subscription.paused",
+  "customer.subscription.resumed",
 ] as const;
 
 // Where Stripe's OAuth page sends the owner back: the Connections page with ?connected=stripe or ?error=stripe_<kind>.
