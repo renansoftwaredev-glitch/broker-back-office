@@ -103,7 +103,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     return !!row && row.unread === r.unread && Date.parse(row.lastAt) === Date.parse(r.last_at) && row.inboundSeq === r.inbound_seq && row.preview === r.preview;
   };
   const live = useLiveConversations(clientId, (heard) => {
-    if (heard.every(shows)) return;
+    if (heard !== "all" && heard.every(shows)) return; // "all": the subscription (re)started, so read everything once (fix round 1, I-3)
     router.refresh();
     window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED));
     const q = query.current;
@@ -369,7 +369,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
           onKeyDown={toolbarKeys}
           className="flex min-h-11 flex-wrap items-center gap-x-1 gap-y-1 border-b px-4 py-1.5"
         >
-          <label className="mr-auto inline-flex min-h-8 items-center gap-2 text-sm">
+          <label className="inline-flex min-h-8 items-center gap-2 text-sm">
             <input
               ref={allBox}
               type="checkbox"
@@ -378,8 +378,11 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
               onChange={(e) => setPicked(e.target.checked ? new Set(page.map((r) => r.id)) : new Set())}
             />
             <span className={cn(chosen.length > 0 && "sr-only")}>Select all on this page</span>
-            {chosen.length > 0 && <span aria-hidden="true">{chosen.length} selected</span>}
           </label>
+          {/* fix round 1, M-3: the count is said politely as it changes (the region is always there, so the first choice is heard too) */}
+          <span aria-live="polite" data-slot="selected-count" className="mr-auto pl-1 text-sm">
+            {chosen.length > 0 ? `${chosen.length} selected` : ""}
+          </span>
           {chosen.length > 0 && (
             <>
               <BulkButton words="Mark read" busy={acting} onPress={() => act("read")}>
