@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import { listActions } from "@/lib/automation/catalog";
+import type { WorkflowNode } from "@/lib/automation/definition";
+import { stepLabel } from "@/lib/automation/describe";
 import { AGENCY_ONLY, oftenNext, type PickerFacts, pickTitle, searchStepPicks, STEP_GROUPS, stepPicks } from "@/lib/automation/step-picker";
 
 // Task 95i: "Add a step" lists every step in plain words by job, finds one by the words people use, suggests what often comes next and
@@ -21,6 +23,14 @@ test("every action of the catalog and every step that shapes the flow has words,
   expect(groups).toEqual([...groups].sort((a, b) => a - b));
   expect(picks[0]).toMatchObject({ choice: "action:send_sms", title: "Send a text", need: null });
   expect(pickTitle("action:add_tag")).toBe("Add a tag");
+});
+
+// Task 92-10b (C82, C103): a step's card says the name the picker gave it ("Wait for approval", "Send a text")
+test("every step's card name is its title in the picker", () => {
+  for (const pick of stepPicks(ready)) {
+    const node = pick.choice.startsWith("action:") ? { type: "action", kind: pick.choice.slice("action:".length) } : { type: pick.choice };
+    expect(stepLabel(node as WorkflowNode), pick.choice).toBe(pick.title);
+  }
 });
 
 test("a search reads titles, sentences and the words people use", () => {

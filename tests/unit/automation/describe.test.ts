@@ -366,9 +366,9 @@ test("a length of time in the largest whole unit (moved here from the test run, 
   expect([1, 90, 120, 1440, 2880, 1500].map(duration)).toEqual(["1 minute", "90 minutes", "2 hours", "1 day", "2 days", "25 hours"]);
 });
 
-test("a split is called Split", () => {
-  expect(stepLabel({ id: "n_split001", type: "split", paths: [] })).toBe("Split");
-  expect(stepName({ id: "n_split001", type: "split", paths: [] })).toBe("Split");
+test("a split is called Split the traffic, as the picker calls it", () => {
+  expect(stepLabel({ id: "n_split001", type: "split", paths: [] })).toBe("Split the traffic");
+  expect(stepName({ id: "n_split001", type: "split", paths: [] })).toBe("Split the traffic");
 });
 
 test("a step's name is its author's words: an email's subject, a text's first words, or the label", () => {

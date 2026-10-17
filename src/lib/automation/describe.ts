@@ -417,15 +417,15 @@ export function stepLabel(node: WorkflowNode): string {
     case "wait":
       return "Wait";
     case "if_else":
-      return "If/else";
+      return "If / else";
     case "split":
-      return "Split";
+      return "Split the traffic";
     case "go_to":
       return "Go back to an earlier step";
     case "exit":
       return "End the workflow";
     case "approval":
-      return "Wait for an approval";
+      return "Wait for approval";
   }
 }
 

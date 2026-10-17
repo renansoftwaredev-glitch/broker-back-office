@@ -831,7 +831,7 @@ describe("Send a document for signature", () => {
   };
 
   test("Send a document for signature needs an email provider and a template", () => {
-    expect(send).toMatchObject({ connector: "core", label: "Send a document for signature", needs: "email_provider", delivery: "at_most_once", group: "Messages" });
+    expect(send).toMatchObject({ connector: "core", label: "Send a document to sign", needs: "email_provider", delivery: "at_most_once", group: "Messages" });
     expect(send.params.parse({ template_id: 7 })).toEqual({ template_id: 7, expires_in_days: 30, remind_every_days: 3 });
     expect(firstError({})).toBe("Choose a template");
     expect(firstError({ template_id: 0 })).toBe("Choose a template");

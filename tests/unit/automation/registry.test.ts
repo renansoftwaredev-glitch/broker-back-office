@@ -5,11 +5,11 @@ import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import { z } from "zod";
 
 const CORE_ACTIONS = {
-  send_email: "Send email",
+  send_email: "Send an email",
   ai_classify: "Sort with AI",
   ai_draft: "Write a reply with AI",
   ai_summarize: "Summarize with AI",
-  send_sms: "Send text",
+  send_sms: "Send a text",
   internal_notice: "Notify the team",
   create_task: "Create a task",
   add_stage_checklist: "Add the stage's checklist",
@@ -29,7 +29,7 @@ const CORE_ACTIONS = {
   // Task 28b
   "contact.set_dnd": "Turn Do not disturb on or off",
   // Task 85b
-  "signing.send": "Send a document for signature",
+  "signing.send": "Send a document to sign",
 };
 const CORE_TRIGGERS = {
   "contact.created": "Contact created",

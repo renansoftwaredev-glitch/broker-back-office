@@ -82,7 +82,7 @@ test.describe.serial("AI steps", () => {
     for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await open(page, `/clients/${clientId}/workflows/${workflowId}`);
-      await card(page, "Wait for an approval").click();
+      await card(page, "Wait for approval").click();
       const panel = page.locator("#step-panel");
       await expect(panel.getByRole("group", { name: "Drafts to review" }).getByRole("checkbox", { name: 'The draft "reply"' })).toBeChecked();
       await expect(panel.getByLabel("Who approves")).toHaveValue("");
@@ -100,7 +100,7 @@ test.describe.serial("AI steps", () => {
     await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
     await page.getByRole("listbox", { name: "Steps to add" }).getByRole("option", { name: "Wait for approval", exact: true }).click();
     const panel = page.locator("#step-panel");
-    await expect(panel.getByRole("heading", { name: "Wait for an approval" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Wait for approval" })).toBeVisible();
     await expect(panel.getByRole("checkbox", { name: 'The draft "reply"' })).not.toBeChecked();
     await expect(panel.getByLabel("Wait at most (hours)")).toHaveValue("72");
   });

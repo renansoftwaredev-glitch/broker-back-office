@@ -988,7 +988,7 @@ function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legen
 
 export const addButtonId = (list: ListRef, index: number) => `add-${listKey(list)}-${index}`;
 
-// "+": a round button on the line, named for where it adds ("Add a step after Send text"). Pressed, it opens the step picker in the side
+// "+": a round button on the line, named for where it adds ("Add a step after Send a text"). Pressed, it opens the step picker in the side
 // panel (Task 95i, step-picker.tsx); closing the picker hands focus back to it. `place` is the picker's line on where the step goes.
 export function AddStep({ list, index, where, place }: { list: ListRef; index: number; where: string; place: string }) {
   const builder = useBuilder();

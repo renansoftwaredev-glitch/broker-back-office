@@ -300,13 +300,13 @@ test.describe.serial("workflows", () => {
     await page.getByRole("list", { name: "Steps of Path 1" }).getByRole("button", { name: /^Add a step/ }).click();
     await pickStep(page, "Add a note");
     const questions: string[] = [];
-    const ifElse = await openCard(page, "Step 3: If/else");
+    const ifElse = await openCard(page, "Step 3: If / else");
     page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.dismiss()));
     await ifElse.getByRole("button", { name: "Delete step 3" }).click();
-    await expect(card(page, "Step 3: If/else")).toBeVisible();
+    await expect(card(page, "Step 3: If / else")).toBeVisible();
     page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.accept()));
     await ifElse.getByRole("button", { name: "Delete step 3" }).click();
-    await expect(card(page, "Step 3: If/else")).toHaveCount(0);
+    await expect(card(page, "Step 3: If / else")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Add a step after Create a task", exact: true })).toBeFocused();
     expect(questions).toEqual(["Delete this step and the 1 step inside it?", "Delete this step and the 1 step inside it?"]);
     await saved(page);
@@ -433,7 +433,7 @@ test.describe.serial("workflows", () => {
     // an email at the end, and a second trigger: the tag vip
     await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
     await pickStep(page, "Send an email");
-    const mail = page.getByRole("complementary", { name: "Step 3: Send email" });
+    const mail = page.getByRole("complementary", { name: "Step 3: Send an email" });
     await mail.getByLabel("Subject").fill("Thanks for your request");
     // Task 95h: Personalize puts the first name in where the caret is; the draft keeps {{contact.first_name}}
     const body = mail.getByLabel("Message", { exact: true });
@@ -609,13 +609,13 @@ test.describe.serial("workflows", () => {
     const results = page.getByRole("table", { name: "Step results" });
     await expect(results.getByRole("row")).toHaveCount(3);
     const filter = page.getByRole("form", { name: "Filter the step results" });
-    await filter.getByLabel("Step").selectOption({ label: "Step 3: Send email «Thanks for your request»" });
+    await filter.getByLabel("Step").selectOption({ label: "Step 3: Send an email «Thanks for your request»" });
     await filter.getByLabel("Result").selectOption({ label: "Held" });
     await filter.getByRole("button", { name: "Show" }).click();
     await expect(page).toHaveURL(new RegExp(`/runs\\?view=steps&step=${emailStep}&result=held$`));
     await expect(results.getByRole("row")).toHaveCount(2);
     const held = results.getByRole("row").nth(1);
-    await expect(held.getByRole("rowheader")).toHaveText("Step 3: Send email «Thanks for your request»");
+    await expect(held.getByRole("rowheader")).toHaveText("Step 3: Send an email «Thanks for your request»");
     await expect(held.getByRole("cell").first()).toHaveText(/^Held: quiet hours, sends \d{1,2}:\d{2} [AP]M \w{3} \(the client's zone America\/Chicago\)$/);
     await expect(held.getByRole("cell").last()).toHaveText("Vic Tagged");
   });
@@ -715,7 +715,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Big deals");
     await hydrated(page);
     await addStep(page, "first", "If / else");
-    const panel = page.getByRole("complementary", { name: "Step 1: If/else" });
+    const panel = page.getByRole("complementary", { name: "Step 1: If / else" });
     const path = panel.getByRole("group", { name: "Takes Path 1 when" });
 
     // the first set: deal value is at least 5,000 (dollars)
@@ -742,10 +742,10 @@ test.describe.serial("workflows", () => {
     // it comes back the same after a reload, and the card and its fields show no codes
     await page.reload();
     await hydrated(page);
-    const again = await openCard(page, "Step 1: If/else");
+    const again = await openCard(page, "Step 1: If / else");
     await expect(again.getByText('Takes this path when: Deal value is at least $5,000.00, or tags include "vip"', { exact: true })).toBeVisible();
     await expect(again.getByRole("group", { name: "Or all of these are true (set 2)" }).getByLabel("Value of condition 1")).toHaveValue("vip");
-    const text = `${await card(page, "Step 1: If/else").innerText()} ${await again.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
+    const text = `${await card(page, "Step 1: If / else").innerText()} ${await again.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
     expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
     // removing the second set leaves one sentence
     await page.getByRole("button", { name: "Remove set 2" }).click();
@@ -929,7 +929,7 @@ test.describe.serial("workflows", () => {
 
     // "Split" is in the step list: two paths, 50 and 50, and nothing to say about the total
     await addStep(page, "first", "Split the traffic");
-    const panel = page.getByRole("complementary", { name: "Step 1: Split" });
+    const panel = page.getByRole("complementary", { name: "Step 1: Split the traffic" });
     await expect(panel.getByLabel("Path name").nth(0)).toHaveValue("Path A");
     await expect(panel.getByLabel("Path name").nth(1)).toHaveValue("Path B");
     await expect(panel.getByLabel("Percent for Path A")).toHaveValue("50");
@@ -985,13 +985,13 @@ test.describe.serial("workflows", () => {
     await saved(page);
     await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
-    const splitStep = ((await card(page, "Step 1: Split").getAttribute("id")) ?? "").replace(/^step-/, ""); // the step's id
+    const splitStep = ((await card(page, "Step 1: Split the traffic").getAttribute("id")) ?? "").replace(/^step-/, ""); // the step's id
 
     // the runs of the last 30 days that took each path (a test run is not one of them)
     await seedSplitLines(splitWorkflowId, [3, 2]);
     await page.reload();
     await hydrated(page);
-    const again = await openCard(page, "Step 1: Split");
+    const again = await openCard(page, "Step 1: Split the traffic");
     await expect(again.getByText("Short email (60%): 3 · Long email (40%): 2 in the last 30 days", { exact: true })).toBeVisible();
     await expect(again.getByText("Last 30 days: 5 reached · 0 held · 0 failed", { exact: true })).toBeVisible();
     await expect(page.getByRole("group", { name: "Short email · 60% · 3 in 30 days, 1 step" })).toBeVisible(); // the lane says it too
@@ -1027,7 +1027,7 @@ test.describe.serial("workflows", () => {
     await hydrated(page);
 
     // words, never codes; a phone fits it; axe is clean
-    const text = `${await card(page, "Step 1: Split").innerText()} ${await (await openCard(page, "Step 1: Split")).innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
+    const text = `${await card(page, "Step 1: Split the traffic").innerText()} ${await (await openCard(page, "Step 1: Split the traffic")).innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
     expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -1074,8 +1074,8 @@ test.describe.serial("workflows", () => {
     await runsFor("The whole business");
     await saved(page);
     await publishIt(page);
-    await page.getByRole("alert").getByRole("link", { name: "Step 1: Split" }).click();
-    await expect(card(page, "Step 1: Split")).toHaveAccessibleDescription(/A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path\.$/);
+    await page.getByRole("alert").getByRole("link", { name: "Step 1: Split the traffic" }).click();
+    await expect(card(page, "Step 1: Split the traffic")).toHaveAccessibleDescription(/A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path\.$/);
   });
 
   // Task 76: GoHighLevel's "Remove from workflow" is one select of this workflow, every other one, all of them, or one of the client's
@@ -1140,11 +1140,11 @@ test.describe.serial("workflows", () => {
     await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
     await pickStep(page, "Send a text");
     // on a phone a new card takes focus and says it opens a dialog; pressing it opens the sheet
-    const text = card(page, "Step 2: Send text");
+    const text = card(page, "Step 2: Send a text");
     await expect(text).toBeFocused();
     await expect(text).toHaveAttribute("aria-haspopup", "dialog");
     await text.click();
-    const sheet = page.getByRole("dialog", { name: "Step 2: Send text" });
+    const sheet = page.getByRole("dialog", { name: "Step 2: Send a text" });
     const body = sheet.getByLabel("Message", { exact: true });
     await body.fill("Hi , welcome.");
     await body.press("Home");
@@ -1162,20 +1162,20 @@ test.describe.serial("workflows", () => {
     // the step's menu opens in the sheet too, and moves the step up
     await sheet.getByRole("button", { name: "More for step 2" }).click();
     await page.getByRole("menuitem", { name: "Move up" }).click();
-    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send text", "Step 2: Wait"]);
-    await expect(page.getByRole("dialog", { name: "Step 1: Send text" })).toBeVisible();
+    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send a text", "Step 2: Wait"]);
+    await expect(page.getByRole("dialog", { name: "Step 1: Send a text" })).toBeVisible();
     // the menu's fade-out must be over: axe reads a half-faded menu item as low contrast (seen twice in 95-3)
     await expect(page.getByRole("menu")).toHaveCount(0);
     await page.waitForTimeout(300);
     await axe(page);
     await page.keyboard.press("Escape");
-    await expect(card(page, "Step 1: Send text")).toBeFocused();
+    await expect(card(page, "Step 1: Send a text")).toBeFocused();
     await saved(page);
     // the stored text keeps the value's key
     await page.reload();
     await hydrated(page);
-    await card(page, "Step 1: Send text").click();
-    await expect(page.getByRole("dialog", { name: "Step 1: Send text" }).getByLabel("Message", { exact: true })).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.");
+    await card(page, "Step 1: Send a text").click();
+    await expect(page.getByRole("dialog", { name: "Step 1: Send a text" }).getByLabel("Message", { exact: true })).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.");
   });
 
   // EN203: the message field shows values as chips while typing, never {{…}}, and stores exactly {{key}}. Typing a value in full, Enter,
@@ -1186,7 +1186,7 @@ test.describe.serial("workflows", () => {
     await open(page, `/clients/${clientId}/workflows`);
     await newWorkflow(page, "Chip editor");
     await addStep(page, "first", "Send a text");
-    const panel = page.getByRole("complementary", { name: "Step 1: Send text" });
+    const panel = page.getByRole("complementary", { name: "Step 1: Send a text" });
     const body = panel.getByRole("textbox", { name: "Message", exact: true });
     await body.click();
     await page.keyboard.type("Hi {{contact.first_name}}");
@@ -1238,13 +1238,13 @@ test.describe.serial("workflows", () => {
     // the stored draft keeps the codes after a reload, and the field shows chips again
     await page.reload();
     await hydrated(page);
-    const again = (await openCard(page, "Step 1: Send text")).getByRole("textbox", { name: "Message", exact: true });
+    const again = (await openCard(page, "Step 1: Send a text")).getByRole("textbox", { name: "Message", exact: true });
     await expect(again).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
     await expect(again).toHaveText("Hi First name, welcome.Reply STOP to opt out.Hi First name, welcome.xThanks");
     // the blank line is drawn again too: two line breaks in a row
     expect(await again.evaluate((el) => el.innerHTML)).toContain("x<br><br>Thanks");
     // the card reads the message with its chip (acceptance 6)
-    await expect(card(page, "Step 1: Send text").locator(".value-chip").first()).toHaveText("First name");
+    await expect(card(page, "Step 1: Send a text").locator(".value-chip").first()).toHaveText("First name");
   });
 
   // Review m1 (EN203): focus never sits under the sticky builder header, on a desktop or a phone
@@ -1853,7 +1853,7 @@ test.describe.serial("workflows", () => {
     await expect(picker.getByRole("option", { name: "Send an email", exact: true })).toHaveAttribute("aria-selected", "true");
     await search.press("ArrowUp");
     await search.press("Enter");
-    await expect(card(page, "Step 1: Send text")).toBeFocused();
+    await expect(card(page, "Step 1: Send a text")).toBeFocused();
   });
 
   test("a ready-made workflow the client already has says Added · Off and opens it", async ({ page }) => {
@@ -1916,10 +1916,10 @@ test.describe.serial("workflows", () => {
     await expect(search).toBeFocused();
     await page.keyboard.type("text");
     await keys("Enter");
-    const text = card(page, "Step 1: Send text");
+    const text = card(page, "Step 1: Send a text");
     await expect(text).toBeFocused();
     await keys("Enter"); // the card opens its fields; focus goes to the panel's heading
-    const textPanel = page.getByRole("complementary", { name: "Step 1: Send text" });
+    const textPanel = page.getByRole("complementary", { name: "Step 1: Send a text" });
     const message = textPanel.getByRole("textbox", { name: "Message", exact: true });
     await tabTo(message);
     await page.keyboard.type("Hi ");
@@ -1937,7 +1937,7 @@ test.describe.serial("workflows", () => {
     await expect(textPanel.getByRole("radio", { name: /^About something they asked for/ })).toBeChecked();
 
     // 2. Wait up to 1 day for a reply
-    await tabTo(plus("Add a step after Send text"), true);
+    await tabTo(plus("Add a step after Send a text"), true);
     await keys("Enter");
     await expect(search).toBeFocused();
     await page.keyboard.type("wait");
@@ -1963,10 +1963,10 @@ test.describe.serial("workflows", () => {
     await page.keyboard.type("email");
     await expect(search).toHaveValue("email");
     await keys("Enter");
-    const mail = card(page, "Step 3: Send email");
+    const mail = card(page, "Step 3: Send an email");
     await expect(mail).toBeFocused();
     await keys("Enter");
-    const mailPanel = page.getByRole("complementary", { name: "Step 3: Send email" });
+    const mailPanel = page.getByRole("complementary", { name: "Step 3: Send an email" });
     await tabTo(mailPanel.getByLabel("Subject"));
     await page.keyboard.type("Still need help?");
     await tabTo(mailPanel.getByRole("textbox", { name: "Message", exact: true }));
@@ -1974,7 +1974,7 @@ test.describe.serial("workflows", () => {
     await tabTo(mailPanel.getByRole("radio", { name: /^About something they asked for/ }));
     await keys("Space");
     await expect(mailPanel.getByRole("radio", { name: /^About something they asked for/ })).toBeChecked();
-    await tabTo(plus("Add a step after Send email in No reply after 1 day"), true);
+    await tabTo(plus("Add a step after Send an email in No reply after 1 day"), true);
     await keys("Enter");
     await expect(search).toBeFocused();
     await page.keyboard.type("task");
@@ -1988,7 +1988,7 @@ test.describe.serial("workflows", () => {
     await page.keyboard.type("Call {{contact.first_name}}: no reply after a day");
     await expect(page.getByRole("group", { name: "No reply after 1 day, 2 steps" })).toBeVisible();
     await saved(page);
-    expect(await cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send text", "Step 2: Wait", "Step 3: Send email", "Step 4: Create a task"]);
+    expect(await cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send a text", "Step 2: Wait", "Step 3: Send an email", "Step 4: Create a task"]);
     // the task's title shows whole on its card (95-2 review m8), its value as a chip
     await expect(task).toContainText("Call First name: no reply after a day");
 

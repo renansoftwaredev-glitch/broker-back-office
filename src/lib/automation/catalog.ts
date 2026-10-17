@@ -132,7 +132,7 @@ const coreActions: ActionSpec[] = [
     kind: "send_email",
     connector: "core",
     group: "Messages",
-    label: "Send email",
+    label: "Send an email",
     params: z.strictObject({ subject: text("a subject", 200), body: text("the message", 10_000), from_name: FROM_NAME.optional(), reply_to: REPLY_TO.optional(), tag_when_sent: tag().optional() }),
     delivery: "at_most_once",
     sends: "email",
@@ -158,7 +158,7 @@ const coreActions: ActionSpec[] = [
     kind: "send_sms",
     connector: "core",
     group: "Messages",
-    label: "Send text",
+    label: "Send a text",
     // Task 30: the email sent in its place when the gate refuses the text with an email fallback (before A2P approval, no consent to
     // texts, Do not disturb on texts, a status-only client's text: spec section 7); it goes through its own gate
     params: z.strictObject({
@@ -211,7 +211,7 @@ const coreActions: ActionSpec[] = [
     kind: "signing.send",
     connector: "core",
     group: "Messages",
-    label: "Send a document for signature",
+    label: "Send a document to sign",
     params: z.strictObject({
       template_id: z.number("Choose a template").int("Choose a template").positive("Choose a template"),
       expires_in_days: z.number("Use 1 to 60 days").int("Use 1 to 60 days").min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days").default(30), // [A]
