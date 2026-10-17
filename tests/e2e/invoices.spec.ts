@@ -104,6 +104,9 @@ test.describe.serial("invoices", () => {
   });
 
   test("an owner gives the contact an address, then makes, changes and sends an invoice; the customer's page shows it", async ({ page, browser }) => {
+    // a stated budget (C140): settings, an address, the editor, a change, Send and the customer's page with axe, then a reload loop for
+    // "Invoice N opened"; under load (100% CPU from apps outside the build) that last loop ran out of the default 30 s once
+    test.setTimeout(60_000);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
     const details = page.getByRole("region", { name: "Details" });
