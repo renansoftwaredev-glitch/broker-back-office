@@ -14,10 +14,14 @@
 --    unanswered inbound call with a contact (a missed call or a voicemail) adds 1 to unread, once per call; every write refreshes the
 --    preview while the call is still the conversation's newest entry.
 --  * private.conversations_backfill: every conversation from the stored messages and calls, unread 0 (nothing old shows as unread on day
---    one); run below, and again it adds nothing and changes nothing.
+--    one); run below, and again it adds nothing and changes nothing. One set-based statement (a window for the newest inbound): it runs while
+--    this migration holds the triggers' lock on messages and calls, so it must stay linear (20k conversations, 60k messages: 1.2 s; the
+--    first, correlated version took 255 s, review M2).
 --  * public.conversation_stars (user_id, conversation_id): each person's own, on conversations they can see.
 --  * conversation_read / conversation_unread / conversation_archive (definers): a conversation of a client the caller reaches; any other id,
---    and one that does not exist, is the same CV001 (no oracle).
+--    and one that does not exist, is the same CV001 (no oracle). conversation_read(p_id, p_seen) clears only what the reader saw: p_seen is
+--    the newest inbound time the page showed, and a conversation with a newer inbound keeps its count (Ruling EN261: an unread message is
+--    never lost).
 --  * conversation_list / conversation_counts (invoker, under RLS): the list by tab (mine: I own the contact; unassigned: nobody does; all;
 --    archived), chips, channel, tag, a search on name, phone or email, newest first, 50 at most, then (p_before, p_before_id) for the next 50;
 --    and each tab's count of unread conversations, for the tab badges and the menu badge.
@@ -95,6 +99,8 @@ as $$
   end;
 $$;
 
+revoke execute on function private.conversation_preview(text, text), private.call_preview(public.calls) from public, anon, authenticated, service_role;
+
 -- ---------------------------------------------------------------- the triggers
 
 create function private.conversation_touch(p_client_id bigint, p_contact_id bigint, p_at timestamptz, p_direction text, p_channel text,
@@ -171,7 +177,7 @@ as $$
   ), added as (
     insert into public.conversations (client_id, contact_id, last_at, last_direction, last_channel, preview, unread, last_inbound_at)
     select distinct on (e.client_id, e.contact_id) e.client_id, e.contact_id, e.at, e.direction, e.channel, e.preview, 0,
-           (select max(i.at) from entries i where i.client_id = e.client_id and i.contact_id = e.contact_id and i.inbound)
+           max(e.at) filter (where e.inbound) over (partition by e.client_id, e.contact_id)
     from entries e
     order by e.client_id, e.contact_id, e.at desc, e.tie desc
     on conflict (client_id, contact_id) do nothing
@@ -203,13 +209,19 @@ end;
 $$;
 revoke execute on function private.conversation_mine(bigint) from public, anon, authenticated, service_role;
 
-create function public.conversation_read(p_id bigint) returns void
+-- p_seen: the newest inbound time the reader's page showed (its conversation's last_inbound_at); null when it showed none. Returns the
+-- unread count after: 0, or what came in after the page (Ruling EN261).
+create function public.conversation_read(p_id bigint, p_seen timestamptz) returns integer
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_id bigint := private.conversation_mine(p_id);
+  v_unread integer;
 begin
-  update public.conversations c set unread = 0 where c.id = v_id and c.unread <> 0;
+  update public.conversations c set unread = 0
+  where c.id = v_id and c.unread <> 0 and (c.last_inbound_at is null or c.last_inbound_at <= p_seen);
+  select c.unread into v_unread from public.conversations c where c.id = v_id;
+  return v_unread;
 end;
 $$;
 
@@ -237,9 +249,9 @@ begin
 end;
 $$;
 
-revoke execute on function public.conversation_read(bigint), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
+revoke execute on function public.conversation_read(bigint, timestamptz), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
   from public, anon;
-grant execute on function public.conversation_read(bigint), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
+grant execute on function public.conversation_read(bigint, timestamptz), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
   to authenticated;
 
 -- ---------------------------------------------------------------- the list and its counts

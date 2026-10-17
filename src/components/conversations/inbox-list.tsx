@@ -3,8 +3,9 @@
 import { Check, ChevronDown, Inbox, Mail, MessageSquare, Phone, PhoneMissed, SearchX, Star, Voicemail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
+import { takeCameFrom } from "@/components/conversations/thread-focus";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -118,10 +119,30 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     if (query.current) search(query.current, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per change of filters (filterKey holds them all); search reads this render's
   }, [filterKey]);
+  // A refresh whose first page ends on another row (a conversation moved up into it) drops the pages loaded after it, which were cut at the
+  // old end: one row would fall between the two and be lost (review L1). Load more then goes on from the new end.
+  const pageEnd = `${rows.at(-1)?.id ?? ""} ${rows.at(-1)?.lastAt ?? ""}`;
+  const [seenEnd, setSeenEnd] = useState(pageEnd);
+  if (seenEnd !== pageEnd) {
+    setSeenEnd(pageEnd);
+    setExtra(null);
+  }
+  // back from a thread on a phone: focus the row it came from (review M4)
+  useEffect(() => {
+    if (selected !== null) return;
+    const from = takeCameFrom();
+    if (from !== null) document.querySelector<HTMLElement>(`[data-conversation="${from}"]`)?.focus();
+  }, [selected]);
   function go(change: Partial<InboxFilters>) {
     asked.current = { ...asked.current, ...change };
     setUi(asked.current);
     router.replace(inboxHref(base, asked.current, { c: selected }), { scroll: false });
+  }
+  // a link that changes the filters goes through `go` too, unless it is opened in a new tab or window
+  function through(event: MouseEvent<HTMLAnchorElement>, change: Partial<InboxFilters>) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    go(change);
   }
   const channelWords = CHANNELS.find((c) => c.key === ui.channel)?.words ?? "All channels";
   const tabIds = (key: string) => `inbox-tab-${key}`;
@@ -155,11 +176,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
               tabIndex={on || (current === null && tab.key === "all") ? 0 : -1}
               href={inboxHref(base, ui, { tab: tab.key })}
               scroll={false}
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return; // a new tab or window opens the address
-                event.preventDefault();
-                go({ tab: tab.key });
-              }}
+              onClick={(event) => through(event, { tab: tab.key })}
               className={cn(
                 "inline-flex min-h-11 items-center gap-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
                 on && "text-foreground shadow-[inset_0_-2px_0_var(--foreground)]",
@@ -240,7 +257,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
         {filters.tab === "archived" && (
           <p className="text-sm">
             Archived conversations.{" "}
-            <Link href={inboxHref(base, filters, { tab: "all" })} className="underline underline-offset-4 hover:no-underline">
+            <Link href={inboxHref(base, ui, { tab: "all" })} onClick={(event) => through(event, { tab: "all" })} className="underline underline-offset-4 hover:no-underline">
               Back to all
             </Link>
           </p>
@@ -267,7 +284,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
           <ul aria-label="Conversations" className="flex flex-col">
             {shown.map((row) => (
               <li key={row.id}>
-                <InboxRowLink row={row} href={inboxHref(base, filters, { c: row.id })} current={row.id === selected} />
+                <InboxRowLink row={row} href={inboxHref(base, ui, { c: row.id })} current={row.id === selected} />
               </li>
             ))}
           </ul>
@@ -281,7 +298,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
         )}
         {filters.tab !== "archived" && !found && (
           <p className="border-t px-4 py-3 text-sm">
-            <Link href={inboxHref(base, filters, { tab: "archived" })} className="text-muted-foreground underline underline-offset-4 hover:text-foreground hover:no-underline">
+            <Link href={inboxHref(base, ui, { tab: "archived" })} onClick={(event) => through(event, { tab: "archived" })} className="text-muted-foreground underline underline-offset-4 hover:text-foreground hover:no-underline">
               Show archived
             </Link>
           </p>
@@ -329,6 +346,7 @@ function InboxRowLink({ row, href, current }: { row: InboxRow; href: string; cur
       aria-current={current ? "page" : undefined}
       aria-label={`${name}: ${row.preview}`}
       data-unread={unread || undefined}
+      data-conversation={row.id}
       className={cn(
         "grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b px-4 py-3 transition-colors hover:bg-accent",
         current && "bg-secondary",

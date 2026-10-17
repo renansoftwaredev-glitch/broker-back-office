@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(63);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -74,9 +74,10 @@ insert into messages (client_id, contact_id, channel, direction, purpose, status
 insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body, created_at)
   select a, ann, 'sms', 'in', 'received', 'twilio', 'SM0', 'an older one', now() - interval '5 hours' from fx;
 reset role;
-select results_eq($$select last_direction, last_channel, preview, unread, last_at = now() - interval '1 hour' from pg_temp.conv((select ann from fx))$$,
-  $$values ('out', 'email', 'Your visit', 2, true)$$,
-  'an outbound email moves last_* only (an empty body shows the subject); an older inbound text still adds to unread but leaves last_* alone');
+select results_eq($$select last_direction, last_channel, preview, unread, last_at = now() - interval '1 hour', last_inbound_at = now() - interval '2 hours'
+                    from pg_temp.conv((select ann from fx))$$,
+  $$values ('out', 'email', 'Your visit', 2, true, true)$$,
+  'an outbound email moves last_* only (an empty body shows the subject); an older inbound text still adds to unread but leaves last_* and last_inbound_at alone');
 
 set local role service_role;
 insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body) select a, null, 'sms', 'in', 'received', 'twilio', 'SMx', 'Hi' from fx;
@@ -84,6 +85,12 @@ insert into messages (client_id, contact_id, channel, direction, purpose, status
   select a, null, 'email', 'out', 'internal', 'sent', 'resend', 'Daily summary' from fx;
 reset role;
 select is((select count(*) from conversations), 1::bigint, 'a message with no contact (a stranger''s text, a staff notice) makes no conversation');
+-- a staff notice that names a contact is not part of the contact's conversation either
+set local role service_role;
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, body) select a, ann, 'email', 'out', 'internal', 'sent', 'resend', 'Note about Ann' from fx;
+reset role;
+select results_eq($$select preview, unread, last_at = now() - interval '1 hour' from pg_temp.conv((select ann from fx))$$, $$values ('Your visit', 2, true)$$,
+  'an internal message with a contact changes nothing in the conversation');
 
 -- ---------------------------------------------------------------- calls
 
@@ -136,12 +143,16 @@ insert into messages (client_id, contact_id, channel, direction, status, provide
   select c, dee, 'sms', 'in', 'received', 'twilio', 'SMd', 'Are you open Saturday?', now() - interval '2 days' from fx;
 insert into calls (client_id, contact_id, provider, provider_call_id, direction, answered, created_at)
   select c, dee, 'twilio', 'CAd', 'in', false, now() - interval '1 day' from fx;
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, body, created_at)
+  select c, dee, 'sms', 'out', 'transactional', 'sent', 'twilio', 'Yes, 9 to 1 on Saturday.', now() - interval '12 hours' from fx;
 alter table messages enable trigger conversation_message;
 alter table calls enable trigger conversation_call_insert;
 select is((select count(*) from conversations where contact_id = (select dee from fx)), 0::bigint, 'before the backfill Dee has no conversation');
 select is(private.conversations_backfill(), 1, 'the backfill adds the one missing conversation');
-select results_eq($$select last_channel, preview, unread, last_inbound_at = now() - interval '1 day', last_at = now() - interval '1 day' from pg_temp.conv((select dee from fx))$$,
-  $$values ('call', 'Missed call', 0, true, true)$$, 'from the newest entry, with unread 0 and the newest inbound time');
+select results_eq($$select last_channel, last_direction, preview, unread, last_inbound_at = now() - interval '1 day', last_at = now() - interval '12 hours'
+                    from pg_temp.conv((select dee from fx))$$,
+  $$values ('sms', 'out', 'Yes, 9 to 1 on Saturday.', 0, true, true)$$,
+  'from the newest entry (our reply), with unread 0 and the newest inbound time (the missed call), not the newest entry''s');
 select is(private.conversations_backfill(), 0, 'run again, it adds nothing');
 select is(array(select (pg_temp.conv(k)).unread from fx, unnest(array[ann, bo, cy, dee]) with ordinality u (k, n) order by n), array[2, 1, 0, 0],
   'and changes no count');
@@ -168,7 +179,7 @@ reset role;
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from conversations), 0::bigint, 'staff not assigned to A read none');
-select throws_ok($$select conversation_read((select id from conversations where contact_id = (select ann from fx)))$$, 'CV001', null,
+select throws_ok($$select conversation_read((select id from conversations where contact_id = (select ann from fx)), now())$$, 'CV001', null,
   'and cannot mark one read');
 reset role;
 set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
@@ -185,8 +196,8 @@ grant select on ids to authenticated;
 
 set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
-select throws_ok($$select conversation_read((select ann_c from ids))$$, 'CV001', 'conversation not found', 'another client''s conversation: CV001');
-select throws_ok($$select conversation_read((select none from ids))$$, 'CV001', 'conversation not found', 'an id that does not exist: the same CV001');
+select throws_ok($$select conversation_read((select ann_c from ids), now())$$, 'CV001', 'conversation not found', 'another client''s conversation: CV001');
+select throws_ok($$select conversation_read((select none from ids), now())$$, 'CV001', 'conversation not found', 'an id that does not exist: the same CV001');
 select throws_ok($$select conversation_unread((select ann_c from ids))$$, 'CV001', 'conversation not found', 'mark unread refuses it the same way');
 select throws_ok($$select conversation_unread((select none from ids))$$, 'CV001', 'conversation not found', '... an unknown id too');
 select throws_ok($$select conversation_archive((select ann_c from ids), true)$$, 'CV001', 'conversation not found', 'archive refuses it the same way');
@@ -196,12 +207,23 @@ select is((select unread from conversations where id = (select ann_c from ids)),
 
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
-select lives_ok($$select conversation_read((select ann_c from ids))$$, 'staff on the client mark a conversation read');
+-- Ruling EN261: a read clears only what the page showed; a text newer than the page's newest inbound stays unread
+select lives_ok($$select conversation_read((select ann_c from ids), (select last_inbound_at - interval '1 minute' from conversations where id = (select ann_c from ids)))$$,
+  'a read from a page that showed an older inbound');
+select is((select unread from conversations where id = (select ann_c from ids)), 2, '... keeps the count: the newer text was never seen');
+select lives_ok($$select conversation_read((select ann_c from ids), (select last_inbound_at from conversations where id = (select ann_c from ids)))$$,
+  'staff on the client mark a conversation read, having seen its newest inbound');
 select is((select unread from conversations where id = (select ann_c from ids)), 0, '... unread is 0');
 select lives_ok($$select conversation_unread((select ann_c from ids))$$, 'and mark it unread');
 select is((select unread from conversations where id = (select ann_c from ids)), 1, '... unread is 1');
+reset role;
+update conversations set unread = 2 where id = (select bo_c from ids);
+set local role authenticated;
 select lives_ok($$select conversation_unread((select bo_c from ids))$$, 'mark unread on one already unread');
-select is((select unread from conversations where id = (select bo_c from ids)), 1, '... keeps its count');
+select is((select unread from conversations where id = (select bo_c from ids)), 2, '... keeps its count (2, not 1)');
+select lives_ok($$select conversation_archive((select cy_c from ids), true)$$, 'archive Cy');
+select lives_ok($$select conversation_archive((select cy_c from ids), false)$$, 'and bring Cy back');
+select is((select archived_at from conversations where id = (select cy_c from ids)), null, '... not archived');
 
 -- ---------------------------------------------------------------- stars
 
@@ -268,18 +290,19 @@ select ok(
   (select count(*) filter (where p.prosecdef = (p.proname not in ('conversation_list', 'conversation_counts', 'conversation_preview', 'call_preview', 'conversations_backfill'))
                              and coalesce(p.proconfig @> array['search_path=""'], false) and pg_get_userbyid(p.proowner) = 'postgres') = 12
    from pg_proc p
-   where p.oid in ('public.conversation_read(bigint)'::regprocedure, 'public.conversation_unread(bigint)'::regprocedure,
+   where p.oid in ('public.conversation_read(bigint,timestamptz)'::regprocedure, 'public.conversation_unread(bigint)'::regprocedure,
                    'public.conversation_archive(bigint,boolean)'::regprocedure, 'public.conversation_counts(bigint)'::regprocedure,
                    'public.conversation_list(bigint,text,boolean,boolean,boolean,text,text,text,timestamptz,bigint,int)'::regprocedure,
                    'private.conversation_touch(bigint,bigint,timestamptz,text,text,text,boolean)'::regprocedure, 'private.conversation_message()'::regprocedure,
                    'private.conversation_call()'::regprocedure, 'private.conversation_mine(bigint)'::regprocedure, 'private.conversations_backfill()'::regprocedure,
                    'private.conversation_preview(text,text)'::regprocedure, 'private.call_preview(public.calls)'::regprocedure))
-  and not exists (select 1 from unnest(array['public.conversation_read(bigint)', 'public.conversation_unread(bigint)', 'public.conversation_archive(bigint,boolean)',
+  and not exists (select 1 from unnest(array['public.conversation_read(bigint,timestamptz)', 'public.conversation_unread(bigint)', 'public.conversation_archive(bigint,boolean)',
                                              'public.conversation_counts(bigint)', 'public.conversation_list(bigint,text,boolean,boolean,boolean,text,text,text,timestamptz,bigint,int)']) f (fn)
                   where not has_function_privilege('authenticated', f.fn, 'execute') or has_function_privilege('anon', f.fn, 'execute'))
   and not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) r (role),
                                 unnest(array['private.conversation_touch(bigint,bigint,timestamptz,text,text,text,boolean)', 'private.conversation_message()', 'private.conversation_call()',
-                                             'private.conversation_mine(bigint)', 'private.conversations_backfill()']) f (fn)
+                                             'private.conversation_mine(bigint)', 'private.conversations_backfill()', 'private.conversation_preview(text,text)',
+                                             'private.call_preview(public.calls)']) f (fn)
                   where has_function_privilege(r.role, f.fn, 'execute')),
   'the conversations functions: definers and invokers as meant, each postgres-owned with an empty search_path; members run the public ones, anon none, and no API role the private ones');
 

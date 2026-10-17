@@ -87,7 +87,9 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
           </section>
           <section aria-labelledby={thread ? "thread-name" : undefined} aria-label={thread ? undefined : "Conversation"} className={cn("flex min-h-0 min-w-0 flex-col md:border-l", !selected && "max-md:hidden")}>
             {thread ? (
+              // keyed by conversation: nothing (the Star, a message, the reply form) carries over to the next one (review M3)
               <ConversationThread
+                key={thread.conversation.id}
                 clientId={client.id}
                 userId={userId}
                 timeZone={client.timezone}
@@ -114,7 +116,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
           </section>
           {thread && (
             <DetailsPane label={`About ${contactName(thread.contact)}`}>
-              <ContactPane clientId={client.id} thread={thread} team={teamOptions} timeZone={client.timezone} now={now} />
+              <ContactPane key={thread.conversation.id} clientId={client.id} thread={thread} team={teamOptions} timeZone={client.timezone} now={now} />
             </DetailsPane>
           )}
         </div>

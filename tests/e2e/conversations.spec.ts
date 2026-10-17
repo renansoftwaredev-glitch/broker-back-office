@@ -140,6 +140,14 @@ test.describe.serial("conversations", () => {
     await hydrated(page);
     await expect(chips.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "true");
     await expect(chips.getByRole("button", { name: "Awaiting reply" })).toHaveAttribute("aria-pressed", "true");
+    // a chip then a row at once: the row opens with the chip applied (review L2)
+    await chips.getByRole("button", { name: "Unread" }).click();
+    await row(page, "Rosa Inbound").click();
+    await expect(page).toHaveURL(/\?awaiting=1&c=\d+$/);
+    await expect(chips.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => shownNames(page)).toEqual(["Rosa Inbound", "Theo Missed"]);
+    await page.goto(`${inbox()}?unread=1&awaiting=1`);
+    await hydrated(page);
     // and a chip then a menu choice at once
     await chips.getByRole("button", { name: "Unread" }).click();
     await page.getByRole("button", { name: "Channel: All channels" }).click();
@@ -156,7 +164,16 @@ test.describe.serial("conversations", () => {
     await expect(page.getByRole("region", { name: /^Messages and calls with Theo Missed/ })).toContainText("Incoming call, not answered");
     await page.getByRole("button", { name: "Star", exact: true }).click();
     await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Star", exact: true })).toBeFocused(); // kept while the star is saved (review L5)
     await expect(row(page, "Theo Missed, starred")).toBeVisible();
+    // another conversation shows its own star, not Theo's (review M3)
+    await row(page, "Uma Emailed").click();
+    await expect(page.getByRole("region", { name: /^Messages and calls with Uma Emailed/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await row(page, "Theo Missed").click();
+    await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.goto(inbox());
+    await hydrated(page);
     await toggle("Starred", true);
     await expect.poll(() => shownNames(page)).toEqual(["Theo Missed"]);
     await toggle("Starred", false);
@@ -259,6 +276,15 @@ test.describe.serial("conversations", () => {
     await page.getByRole("link", { name: "Back to Conversations" }).click();
     await expect(list(page)).toBeVisible();
     await expect(thread).toBeHidden();
+
+    // by keyboard (review M4): Enter on a row puts focus on the thread's heading; Enter on the back link puts it back on that row
+    await row(page, "Rosa Inbound").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 2, name: "Rosa Inbound" }).first()).toBeFocused();
+    await page.getByRole("link", { name: "Back to Conversations" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(list(page)).toBeVisible();
+    await expect(row(page, "Rosa Inbound")).toBeFocused();
   });
 });
 

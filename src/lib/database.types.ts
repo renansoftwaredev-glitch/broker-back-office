@@ -3326,7 +3326,7 @@ isOneToOne: false
             }[]
                            },
 "conversation_read":
-{ Args: { "p_id": number }; Returns: undefined
+{ Args: { "p_id": number,"p_seen": string }; Returns: number
                            },
 "conversation_unread":
 { Args: { "p_id": number }; Returns: undefined

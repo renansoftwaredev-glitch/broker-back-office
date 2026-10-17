@@ -1,6 +1,10 @@
 -- Task R4a-1 pre-review: Load more shows only when another conversation follows. The list asks for one row more than a page (51 for 50) and
 -- shows 50; the extra row only says that more follow. public.conversation_list re-created from its body in 20261016222251_conversations.sql
 -- with the cap at 51 (the default stays 50); grants restated.
+-- ponytail: one generic plan for every filter (a SQL function with search_path is not inlined), so each page reads all of the client's
+-- conversations with their contacts and sorts them: 41 ms for the first page at 10k conversations, linear (about 0.4 s at 100k). Upgrade
+-- when a client nears that: plpgsql `return query execute` with only the active filters (values through `using`), so the
+-- (client_id, last_at desc, id desc) index serves the order, plus an index on unread and the owner join for the chips (review L4).
 
 create or replace function public.conversation_list(p_client bigint, p_tab text default 'all', p_unread boolean default false, p_starred boolean default false,
                                          p_awaiting boolean default false, p_channel text default null, p_tag text default null, p_q text default null,

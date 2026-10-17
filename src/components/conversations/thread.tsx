@@ -1,8 +1,9 @@
-import { ArrowLeft, Mail, MessageSquare, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
+import { Mail, MessageSquare, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
 import { ThreadActions } from "@/components/conversations/thread-actions";
+import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
 import { type TeamOption } from "@/components/owner-form";
 import { SendMessageForm } from "@/components/request-payment";
 import { Chip } from "@/components/ui/chip";
@@ -43,13 +44,11 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
   return (
     <>
       <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-4 py-3 md:px-5">
-        <Link href={listHref} scroll={false} className="inline-flex min-h-6 basis-full items-center gap-1 text-sm text-muted-foreground hover:text-foreground md:hidden" aria-label="Back to Conversations">
-          <ArrowLeft aria-hidden="true" className="size-4" />
-          Conversations
-        </Link>
+        <BackToList href={listHref} from={conversation.id} />
+        <FocusOnOpen target="thread-name" />
         {/* at least 12 rem for the name: on a phone the buttons go to their own row instead of breaking it mid-word */}
         <div className="min-w-48 flex-1">
-          <h2 id="thread-name" className="font-heading text-xl leading-7 font-semibold [overflow-wrap:anywhere]">
+          <h2 id="thread-name" tabIndex={-1} className="font-heading text-xl leading-7 font-semibold [overflow-wrap:anywhere]">
             {name}
           </h2>
           <p className="meta">
@@ -59,6 +58,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
         <ThreadActions
           id={conversation.id}
           unread={conversation.unread}
+          seen={conversation.last_inbound_at}
           starred={thread.starred}
           archived={conversation.archived_at !== null}
           contactHref={contactHref}

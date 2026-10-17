@@ -13,13 +13,16 @@ import type { ActionResult } from "@/lib/actions/result";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 
 // The thread's header actions (Task R4a-1): Star (each person's own), Mark unread, Archive (or Bring back), Open contact, and Details below
-// 1280 px. Opening a thread marks it read once (GHL: one shared count); Mark unread and Archive then close it, back to the list.
+// 1280 px. Opening a thread marks it read once (GHL: one shared count), up to the newest inbound the page showed (`seen`, Ruling EN261);
+// Mark unread and Archive then close it, back to the list. The page keys this by conversation, so nothing carries over from the last one.
+// While a change is on its way the buttons stay where they are, focusable, marked aria-disabled, and ignore presses (review L5).
 // Each change tells the list and the sidebar's badge ("conversations:changed"); the page refreshes itself (the actions call refresh).
 const told = (id: number, unread: number) => window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED, { detail: { id, unread } }));
 
-export function ThreadActions({ id, unread, starred, archived, contactHref, listHref }: {
+export function ThreadActions({ id, unread, seen, starred, archived, contactHref, listHref }: {
   id: number;
   unread: number;
+  seen: string | null;
   starred: boolean;
   archived: boolean;
   contactHref: string;
@@ -33,11 +36,12 @@ export function ThreadActions({ id, unread, starred, archived, contactHref, list
   // once per opened conversation (not again when the page refreshes): only an unread one is written to
   useEffect(() => {
     if (unread === 0) return;
-    void markConversationRead({ id }).then((result) => result.ok && told(id, 0));
+    void markConversationRead({ id, seen }).then((result) => result.ok && told(id, result.data.unread));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a refresh with a new unread count is not a new opening
   }, [id]);
 
   async function run(action: () => Promise<ActionResult<null>>, after?: () => void) {
+    if (busy) return;
     setBusy(true);
     setProblem("");
     const result = await action();
@@ -55,7 +59,7 @@ export function ThreadActions({ id, unread, starred, archived, contactHref, list
           className={cn(icon, star && "text-brand-strong [&_svg]:fill-current")}
           aria-pressed={star}
           aria-label="Star"
-          disabled={busy}
+          aria-disabled={busy || undefined}
           onClick={() => run(() => starConversation({ id, on: !star }), () => setStar(!star))}
         >
           <Star aria-hidden="true" />
@@ -66,7 +70,7 @@ export function ThreadActions({ id, unread, starred, archived, contactHref, list
           type="button"
           className={icon}
           aria-label="Mark unread"
-          disabled={busy}
+          aria-disabled={busy || undefined}
           onClick={() =>
             run(
               () => markConversationUnread({ id }),
@@ -85,7 +89,7 @@ export function ThreadActions({ id, unread, starred, archived, contactHref, list
           type="button"
           className={icon}
           aria-label={archived ? "Bring back" : "Archive"}
-          disabled={busy}
+          aria-disabled={busy || undefined}
           onClick={() => run(() => archiveConversation({ id, on: !archived }), () => router.push(listHref))}
         >
           {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}

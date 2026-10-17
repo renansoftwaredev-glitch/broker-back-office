@@ -43,21 +43,31 @@ export async function loadConversations(input: z.input<typeof listSchema>): Prom
 }
 
 const idSchema = z.object({ id: recordId() });
+const readSchema = z.object({ id: recordId(), seen: z.iso.datetime({ offset: true }).nullable() });
 
-async function change(input: unknown, call: "conversation_read" | "conversation_unread", what: string): Promise<ActionResult<null>> {
+/** Opening a thread marks it read (GHL: one shared count), up to the newest inbound the page showed (`seen`): a text that came in after the
+ *  page was drawn stays unread (Ruling EN261). */
+export async function markConversationRead(input: { id: number; seen: string | null }): Promise<ActionResult<{ unread: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(readSchema, input);
+    // the generated types call every argument non-null; null means the page showed no inbound
+    const { data: unread, error } = await supabase.rpc("conversation_read", { p_id: data.id, p_seen: data.seen as string });
+    if (error) throw dbFailure(error, "mark the conversation read");
+    refresh();
+    return { ok: true, data: { unread: unread ?? 0 } };
+  });
+}
+
+/** "Mark unread". */
+export async function markConversationUnread(input: { id: number }): Promise<ActionResult<null>> {
   return attempt(async () => {
     const { data, supabase } = await begin(idSchema, input);
-    const { error } = await supabase.rpc(call, { p_id: data.id });
-    if (error) throw dbFailure(error, what);
+    const { error } = await supabase.rpc("conversation_unread", { p_id: data.id });
+    if (error) throw dbFailure(error, "mark the conversation unread");
     refresh();
     return { ok: true, data: null };
   });
 }
-
-/** Opening a thread marks it read (GHL: one shared count). */
-export const markConversationRead = async (input: { id: number }) => change(input, "conversation_read", "mark the conversation read");
-/** "Mark unread". */
-export const markConversationUnread = async (input: { id: number }) => change(input, "conversation_unread", "mark the conversation unread");
 
 const archiveSchema = z.object({ id: recordId(), on: z.boolean() });
 /** Archive (on) or bring back (off). A new text or missed call from the customer brings it back too. */

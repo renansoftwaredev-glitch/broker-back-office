@@ -677,8 +677,9 @@ async function seedConversations(db: Db, owner: DemoUser, plan: DemoClient, ids:
     }
   }
   const read = [...new Set(entries.filter((e) => e.read).map((e) => contactOf(e.contact)))];
-  const opened = must(await db.from("conversations").select("id").eq("client_id", clientId).in("contact_id", read), "read the demo conversations");
-  for (const { id } of opened) done(await owner.session.rpc("conversation_read", { p_id: id }), "mark a demo conversation read");
+  const opened = must(await db.from("conversations").select("id, last_inbound_at").eq("client_id", clientId).in("contact_id", read), "read the demo conversations");
+  // as the inbox does: up to the newest inbound the owner saw (Ruling EN261)
+  for (const { id, last_inbound_at } of opened) done(await owner.session.rpc("conversation_read", { p_id: id, p_seen: last_inbound_at as string }), "mark a demo conversation read");
   const unread = must(await db.from("conversations").select("id").eq("client_id", clientId).gt("unread", 0), "count the unread conversations");
   return `${new Set(entries.map((e) => e.contact)).size} with texts and calls, ${unread.length} unread`;
 }
