@@ -145,7 +145,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       host: e.url_domain, // EN60: the domain only (a host name can hold a token)
       url: urls.get(e.id) ?? null, // the full outbound address only to those who may change it
       enabled: e.enabled,
-      lastDelivery: deliveryWords(e.last_delivery_at, e.last_status, client.timezone),
+      lastDelivery: deliveryWords(e.last_delivery_at, e.last_status, client.timezone, e.direction === "out" ? "out" : "in"),
       leadSource: e.lead_source,
       mapping: own.success ? own.data : preset.mapping,
       mappingProblem: broken ? (own.error?.issues[0]?.message ?? "it does not read") : null,

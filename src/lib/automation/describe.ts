@@ -628,10 +628,15 @@ export function atTime(iso: unknown, zone: string | null, from?: string, zoneOf:
 }
 
 // A webhook endpoint's last delivery, in or out (Connections page, Task 15): "Delivered Oct 9, 9:02 AM (answer 200)", "Failed … (answer
-// 503)", and status 0, a delivery that got no answer (Task 12), "Failed … (no answer)". The time is in the client's zone.
-export function deliveryWords(at: string | null, status: number | null, zone: string): string {
+// 503)", and status 0, a delivery that got no answer (Task 12), "Failed … (no answer)". The time is in the client's zone. An incoming
+// endpoint can store a status the sender never got (the route's `stored`): a test lead (202), a signed post with nothing to save (422) or
+// a failure every retry repeats (500) all answered 200, so those are said in words, never as an answer (Task 92-10b, C78).
+export function deliveryWords(at: string | null, status: number | null, zone: string, direction: "in" | "out" = "out"): string {
   if (at === null || status === null) return "No delivery yet";
   const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+  if (direction === "in" && status === 202) return `Test lead received ${when}: it started nothing`;
+  if (direction === "in" && status === 422) return `Received ${when}, nothing saved: no name, email or phone came through`;
+  if (direction === "in" && status === 500) return `Failed ${when}: it could not be saved`;
   if (status >= 200 && status < 300) return `Delivered ${when} (answer ${status})`;
   return `Failed ${when} (${status === 0 ? "no answer" : `answer ${status}`})`;
 }

@@ -386,6 +386,13 @@ test("a webhook's last delivery in words, in the client's zone; status 0 is no a
   expect(deliveryWords(at, 401, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 401)");
   expect(deliveryWords(at, 0, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (no answer)");
   expect(deliveryWords(null, null, "America/Chicago")).toBe("No delivery yet");
+  // Task 92-10b (C78): an incoming endpoint's stored status the sender never got is said in words; one it got keeps its answer
+  expect(deliveryWords(at, 202, "America/Chicago", "in")).toBe("Test lead received Oct 9, 9:02 AM: it started nothing");
+  expect(deliveryWords(at, 422, "America/Chicago", "in")).toBe("Received Oct 9, 9:02 AM, nothing saved: no name, email or phone came through");
+  expect(deliveryWords(at, 500, "America/Chicago", "in")).toBe("Failed Oct 9, 9:02 AM: it could not be saved");
+  expect(deliveryWords(at, 200, "America/Chicago", "in")).toBe("Delivered Oct 9, 9:02 AM (answer 200)");
+  expect(deliveryWords(at, 401, "America/Chicago", "in")).toBe("Failed Oct 9, 9:02 AM (answer 401)");
+  expect(deliveryWords(at, 202, "America/Chicago", "out")).toBe("Delivered Oct 9, 9:02 AM (answer 202)"); // the receiving tool's own answer
 });
 
 // Tasks 45, 47: a lead source's card says whether its last post came through, and what to do when it did not
