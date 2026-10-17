@@ -95,3 +95,19 @@ test("deleteWords says where the folder's own workflows and its subfolders go, a
   ]);
   expect(deleteWords(three, three.byId.get(1)!)[0]).toBe("A, B and C move to the top of the folder list.");
 });
+
+// C69 (Task 97 re-review n1): the sentence after a delete says what actually moved (workflows, subfolders or both) and where
+test("deletedWords says what the deleted folder held and where it went, and only that", async () => {
+  const { deletedWords } = await import("@/lib/automation/folders");
+  expect(deletedWords(tree, tree.byId.get(1)!)).toBe(
+    "Deleted the folder Leads. Its 1 workflow went to Not in a folder. facebook ads and Website form moved to the top of the folder list.",
+  );
+  expect(deletedWords(tree, tree.byId.get(3)!)).toBe("Deleted the folder facebook ads. Its 2 workflows went into Leads. Spring promo moved into Leads.");
+  // workflows only, in a subfolder two levels down
+  expect(deletedWords(tree, tree.byId.get(5)!)).toBe("Deleted the folder Spring promo. Its 1 workflow went into Leads › facebook ads.");
+  // subfolders only
+  const bare = buildFolderTree([...folders, { id: 7, parent_id: 4, name: "Old", position: 0 }], counts);
+  expect(deletedWords(bare, bare.byId.get(4)!)).toBe("Deleted the folder Billing. Old moved to the top of the folder list.");
+  // nothing in it
+  expect(deletedWords(tree, tree.byId.get(4)!)).toBe("Deleted the folder Billing.");
+});

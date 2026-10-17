@@ -98,3 +98,15 @@ export function deleteWords(tree: FolderTree, node: FolderNode): string[] {
   }
   return words.length ? [...words, "No workflow is deleted."] : ["It is empty."];
 }
+
+/** The sentence after a delete (C69, Task 97 re-review n1): the folder, then what it held and where that went, from the same parts as
+ *  deleteWords; only the kinds it held are said. */
+export function deletedWords(tree: FolderTree, node: FolderNode): string {
+  const parent = node.parent_id === null ? null : pathWords(folderPath(tree, node.parent_id));
+  const words = [`Deleted the folder ${node.name}.`];
+  if (node.own > 0) words.push(`Its ${count(node.own)} went ${parent === null ? "to Not in a folder" : `into ${parent}`}.`);
+  if (node.children.length > 0) {
+    words.push(`${listWords(node.children.map((child) => child.name))} moved ${parent === null ? "to the top of the folder list" : `into ${parent}`}.`);
+  }
+  return words.join(" ");
+}
