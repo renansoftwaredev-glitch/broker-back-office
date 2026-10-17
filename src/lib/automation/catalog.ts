@@ -66,6 +66,9 @@ function pipelineNamed(names: DescribeNames | undefined, pipelineKey: string, st
 }
 // Task 79: a whole number of days; the sweep and the matcher compare it exactly (params <@ match)
 const DAYS = "Use a whole number of days from 1 to 365";
+// Task 92-10b (C52, T94d review m6): a partner's triggers run for the referred business, never the partner, so a text or email after them
+// reaches that business
+const PARTNER_RUN_HELP = "This runs for the business that was referred, not the partner: a text or email in it goes to that business.";
 
 const clip = (value: string, max = 40) => (value.length > max ? `${value.slice(0, max)}…` : value);
 const clock = (hhmm: string) => {
@@ -721,6 +724,7 @@ const coreTriggers: TriggerSpec[] = [
     subjects: ["contact", "opportunity"],
     params: z.strictObject({}),
     vars: ["partner", "partner_code"],
+    help: PARTNER_RUN_HELP,
     fields: [],
     describe: () => "A partner sends a referral",
   }),
@@ -734,6 +738,7 @@ const coreTriggers: TriggerSpec[] = [
     subjects: ["opportunity"],
     params: z.strictObject({}),
     vars: ["partner", "partner_code"],
+    help: PARTNER_RUN_HELP,
     fields: [],
     describe: () => "A partner earns a commission",
   }),

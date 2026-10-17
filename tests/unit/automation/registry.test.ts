@@ -174,7 +174,8 @@ test("records change only our own data (internal delivery) and every spec names 
   expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["review"], vars: ["review_id"] });
   expect(triggerSpec("review.received")?.help).toBe("Each new review starts its own run, so reviews that come in together each get one.");
   // Task 37: a subscription is the provider's, not a repeating invoice; the reminder's day is a value the builder offers
-  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "review.received", "subscription.charge_upcoming", "subscription.created", "subscription.renewal_notice"]); // Task 71 fix round 1 (I1)
+  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "partner.commission_earned", "referral.received", "review.received", "subscription.charge_upcoming", "subscription.created", "subscription.renewal_notice"]); // Task 71 fix round 1 (I1); Task 92-10b (C52): the partner triggers say whose run it is
+  expect(triggerSpec("partner.commission_earned")?.help).toBe("This runs for the business that was referred, not the partner: a text or email in it goes to that business.");
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);
