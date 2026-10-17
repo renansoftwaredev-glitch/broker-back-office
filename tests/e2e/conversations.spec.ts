@@ -458,12 +458,14 @@ test.describe.serial("conversations", () => {
   test("the composer at 390: no sideways scroll", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginWithMfa(page, owner);
-    await open(page, `${composerInbox()}?c=${await conversationId(page, composerInbox(), "Cara Both")}`);
+    await page.goto(`${composerInbox()}?c=${await conversationId(page, composerInbox(), "Cara Both")}`); // the thread alone: no page heading
+    await hydrated(page);
     const cara = composerOf(page, "Cara Both");
     await expect(cara).toBeVisible();
     await cara.getByRole("button", { name: "Add CC or BCC" }).click();
     expect(await fits(page)).toBe(true);
-    await cara.getByRole("radio", { name: "Text" }).check();
+    await cara.locator("label", { hasText: /^Text$/ }).click(); // the switch's visible part (the radio itself is visually hidden)
+    await expect(cara.getByRole("radio", { name: "Text" })).toBeChecked();
     await cara.getByRole("button", { name: "Send later" }).click();
     expect(await fits(page)).toBe(true);
     await axe(page);
