@@ -5,7 +5,7 @@ import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
 import { APP_URL } from "./app-url";
-import { axe, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa, openPart, script } from "./helpers";
 import {
   addMemberToAgency,
   assignClients,
@@ -50,22 +50,31 @@ test.describe.serial("proposals", () => {
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Plans and prices", exact: true }).click();
     await expect(page).toHaveURL(/\/agency\/offer$/);
     await hydrated(page);
-    // How the page works, in words, before anything is typed.
-    const how = page.getByRole("region", { name: "How this page works" });
+    // How proposals use these prices, in words, before anything is typed (Task 98-4a: behind its disclosure).
+    const how = page.getByRole("region", { name: "How proposals use these prices" });
     for (const text of OFFER_HELP.intro) await expect(how).toContainText(text);
+    // Task 98-4a: every plan and part starts closed, and opens one at a time
+    await expect(page.locator("button[aria-controls^='offer-'][aria-expanded='true']")).toHaveCount(0);
     const starter = page.getByRole("group", { name: "Starter" }), growth = page.getByRole("group", { name: "Growth" });
+    await openPart(page, "Starter");
     await expect(starter).toContainText(OFFER_HELP.starter);
+    await openPart(page, "Growth");
     await expect(growth).toContainText(OFFER_HELP.optionA);
+    await expect(starter).toHaveCount(0); // one plan open at a time
+    await openPart(page, "Approved answers");
     await expect(page.getByRole("group", { name: "Approved answers" })).toContainText(OFFER_HELP.faq);
     const growthPreview = page.getByRole("region", { name: "Preview: Growth on a proposal" });
+    const starterPreview = page.getByRole("region", { name: "Preview: Starter on a proposal" });
     // A plan's line check as shown, and the polite copy that screen readers hear once typing stops.
     const check = (plan: Locator) => plan.locator('p[aria-hidden="true"]').filter({ hasText: /^Lines add up to / });
     const spoken = (plan: Locator) => plan.locator('p[aria-live="polite"]');
     // With no plan marked, a proposal badges Option A, so the Growth and Complete previews show it and Starter's does not (PG20).
-    await expect(page.getByText("Recommended", { exact: true })).toHaveCount(2);
-    await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByText("Recommended", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Recommended", { exact: true })).toHaveCount(2); // the previews, open or closed
+    await openPart(page, "Starter");
+    await expect(starterPreview.getByText("Recommended", { exact: true })).toHaveCount(0);
+    await expect(starterPreview.getByRole("heading", { level: 3, name: "Option B: Starter" })).toBeVisible();
+    await openPart(page, "Growth");
     await expect(growthPreview.getByRole("heading", { level: 3, name: "Option A: Growth" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByRole("heading", { level: 3, name: "Option B: Starter" })).toBeVisible();
     const fillLine = async (plan: Locator, group: string, title: string, price: string) => {
       await plan.getByLabel("Group title").first().fill(group);
       await plan.getByLabel("Title", { exact: true }).first().fill(title);
@@ -73,9 +82,12 @@ test.describe.serial("proposals", () => {
       await plan.getByLabel("Why it is in here").first().fill(`${title}: why`);
       await plan.getByLabel("Monthly price per location ($)").first().fill(price);
     };
+    await openPart(page, "Starter");
     await starter.getByLabel("Monthly fee per location ($)").fill("497");
     await starter.getByLabel("Setup fee per location ($)").fill("497");
     await fillLine(starter, "Your new platform", "Every lead in one place", "497");
+    await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible(); // the save bar says so
+    await openPart(page, "Growth");
     await growth.getByLabel("Monthly fee per location ($)").fill("1497");
     await growth.getByLabel("Setup fee per location ($)").fill("2500");
     await fillLine(growth, "Your new platform", "Every lead in one place", "1000");
@@ -87,29 +99,39 @@ test.describe.serial("proposals", () => {
     await expect(growthPreview.getByRole("rowheader", { name: /^Every lead in one place/ })).toBeVisible();
     await expect(growthPreview.getByRole("rowgroup").filter({ hasText: "Your new platform" })).toContainText("$1,000.00");
     await expect(growthPreview).toContainText("Setup per location: $2,500.00");
+    // The summary card follows too
+    await expect(page.getByRole("article", { name: "Growth" })).toContainText("$1,497.00");
     // Recommend Starter: its preview takes the badge, and so will the proposals sent from now on.
+    await openPart(page, "Starter");
     await starter.getByLabel("Recommend this plan on proposals").check();
-    await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByText("Recommended", { exact: true })).toBeVisible();
+    await expect(starterPreview.getByText("Recommended", { exact: true })).toBeVisible();
     await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
+    await expect(page.getByRole("article", { name: "Starter" })).toContainText("Recommended on proposals");
+    await openPart(page, "Terms");
     await page.getByLabel("Booking link").fill("https://cal.example.com/e2e");
     await page.getByLabel("Reply email").fill("e2e-proposals@example.com");
     await page.getByRole("button", { name: "Save plans and prices" }).click();
+    // a failed save opens the first part with a field in error: Growth's line prices
     await expect(growth.getByText("The line prices add up to $1,000.00; the monthly fee is $1,497.00. Make them equal.")).toBeVisible();
     await growth.getByLabel("Monthly price per location ($)").first().fill("1497");
     await expect(check(growth)).toHaveText("Lines add up to $1,497.00 of $1,497.00 a month. They match.");
     await page.getByRole("button", { name: "Save plans and prices" }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
+    await hydrated(page);
+    await openPart(page, "Starter");
     await expect(starter.getByLabel("Monthly fee per location ($)")).toHaveValue("497.00");
+    await expect(starter.getByLabel("Recommend this plan on proposals")).toBeChecked(); // saved with the plans
+    await openPart(page, "Growth");
     await expect(growth.getByLabel("Monthly price per location ($)").first()).toHaveValue("1497.00");
     await expect(growth.getByLabel("Module").first()).toHaveValue("crm");
-    await expect(page.getByLabel("Annual prepay discount (%)")).toHaveValue("16.67");
-    await expect(starter.getByLabel("Recommend this plan on proposals")).toBeChecked(); // saved with the plans
     await expect(growth.getByLabel("Recommend this plan on proposals")).not.toBeChecked();
+    await openPart(page, "Annual prepay");
+    await expect(page.getByLabel("Annual prepay discount (%)")).toHaveValue("16.67");
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Plans and prices", exact: true })).toHaveAttribute("aria-current", "page");
 
     // Adding a row moves focus into it; removing one updates the total and moves focus to the next row, or to "Add a line" (PG12).
-    await hydrated(page);
+    await openPart(page, "Growth");
     const total = check(growth);
     await growth.getByRole("button", { name: "Add a line" }).first().click();
     await expect(growth.getByLabel("Module").nth(2)).toBeFocused(); // the saved line, the blank line, then the new one
@@ -143,36 +165,44 @@ test.describe.serial("proposals", () => {
 
     // Unticking the box clears the mark (not saved here): with none marked, both Option A previews carry the badge, Starter's none.
     await hydrated(page);
+    await openPart(page, "Starter");
     await starter.getByLabel("Recommend this plan on proposals").uncheck();
     await expect(page.getByText("Recommended", { exact: true })).toHaveCount(2);
-    await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByText("Recommended", { exact: true })).toHaveCount(0);
+    await expect(starterPreview.getByText("Recommended", { exact: true })).toHaveCount(0);
     // A box per plan, in reading order: with Starter marked, Tab from Growth's Name reaches Growth's box, and Space moves the mark there.
     await starter.getByLabel("Recommend this plan on proposals").check();
+    await openPart(page, "Growth");
     await growth.getByLabel("Name", { exact: true }).focus();
     await page.keyboard.press("Tab");
     await expect(growth.getByLabel("Recommend this plan on proposals")).toBeFocused();
     await page.keyboard.press("Space");
     await expect(growth.getByLabel("Recommend this plan on proposals")).toBeChecked();
-    await expect(starter.getByLabel("Recommend this plan on proposals")).not.toBeChecked();
     await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
+    await openPart(page, "Starter");
+    await expect(starter.getByLabel("Recommend this plan on proposals")).not.toBeChecked();
     await starter.getByLabel("Recommend this plan on proposals").check();
     await axe(page);
 
     // Plan texts a prospect reads carry the reminder (M2).
+    await openPart(page, "Growth");
     await expect(growth.getByLabel("Usage")).toHaveAccessibleDescription("No promises of revenue, jobs or return.");
     await expect(growth.getByLabel("What it does").first()).toHaveAccessibleDescription("No promises of revenue, jobs or return.");
 
     // After a removal only the errors on groups and lines are hidden; any other error stays until the next save (P1).
     const second = growth.getByRole("group", { name: "Group 2", exact: true });
+    await openPart(page, "Terms");
     await page.getByLabel("Pilot (days)").fill("two weeks");
+    await openPart(page, "Growth");
     await second.getByLabel("Title", { exact: true }).fill("Half a line");
     await page.getByRole("button", { name: "Save plans and prices" }).click();
-    await expect(second.getByText("Fill this in or clear the line").first()).toBeVisible();
+    await expect(second.getByText("Fill this in or clear the line").first()).toBeVisible(); // Growth comes first, so it is the part open
     await expect(second.getByText("Name this group or clear its lines")).toBeVisible();
-    await expect(page.getByText("Enter a whole number", { exact: true })).toBeVisible();
+    const terms = page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Terms" }) });
+    await expect(terms.getByText("Check this", { exact: true })).toBeVisible(); // the closed part says it has an error
     await second.getByRole("button", { name: "Remove line 1", exact: true }).click();
     await expect(growth.getByText("Fill this in or clear the line")).toHaveCount(0);
     await expect(growth.getByText("Name this group or clear its lines")).toHaveCount(0);
+    await openPart(page, "Terms");
     await expect(page.getByText("Enter a whole number", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Pilot (days)")).toHaveAttribute("aria-invalid", "true");
   });
@@ -180,6 +210,8 @@ test.describe.serial("proposals", () => {
   test("admin reads plans and prices but cannot change them", async ({ page }) => {
     await loginWithMfa(page, admin);
     await page.goto("/agency/offer");
+    await hydrated(page);
+    await openPart(page, "Starter"); // View, for an admin
     await expect(page.getByRole("group", { name: "Starter" }).getByLabel("Monthly fee per location ($)")).toHaveValue("497.00"); // the owner's saved offer
     await expect(page.getByRole("group", { name: "Starter" }).getByLabel("Monthly fee per location ($)")).toBeDisabled();
     await expect(page.getByText("Only an owner can change plans and prices.")).toBeVisible();

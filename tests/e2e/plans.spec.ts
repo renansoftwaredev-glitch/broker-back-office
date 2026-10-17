@@ -5,7 +5,7 @@ import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
-import { axe, type Credentials, fillNewClient, hydrated, loginWithMfa, openMarkFunded, script } from "./helpers";
+import { auditRows, axe, type Credentials, fillNewClient, hydrated, loginWithMfa, openMarkFunded, openPart, script } from "./helpers";
 import {
   addLocation,
   addMemberToAgency,
@@ -136,54 +136,71 @@ test.describe.serial("plans and entitlements", () => {
     const content = page.getByRole("group", { name: "Services", exact: true }).getByRole("group", { name: "Content done for you" });
 
     // The launch setup: core modules read as text, every other module has a box, and a planned one says Coming soon.
+    await openPart(page, "Starter"); // Task 98-4a: one part open at a time
     await expect(includes(starter)).toContainText(OFFER_HELP.includes);
     await expect(includes(starter).getByText("CRM and pipelines: Always included")).toBeVisible();
     await expect(includes(starter).getByRole("checkbox", { name: "CRM and pipelines" })).toHaveCount(0);
     await expect(includes(starter).getByLabel(CALENDAR)).toBeChecked();
     await expect(starter.getByLabel("AI tier included")).toHaveValue("growth");
-    await expect(growth.getByLabel("AI tier included")).toHaveValue("unlimited");
     await expect(starter.getByLabel("AI tier included")).toHaveAccessibleDescription(OFFER_HELP.aiTier);
+    await openPart(page, "Growth");
+    await expect(growth.getByLabel("AI tier included")).toHaveValue("unlimited");
+    await openPart(page, "AI add-on");
     await expect(aiAddon).toContainText(OFFER_HELP.aiAddon);
     await expect(aiAddon.getByLabel("Display name").nth(0)).toHaveValue("AI Plus");
     await expect(aiAddon.getByLabel("Display name").nth(1)).toHaveValue("AI Pro");
     await expect(aiAddon.getByLabel("AI messages and drafts").nth(1)).toHaveValue("5000");
 
     // First save: Calendar leaves Starter and is sold on its own for $19.00 a month and $49.00 once; content done for you goes to $550.00.
+    await openPart(page, "Starter");
     await includes(starter).getByLabel(CALENDAR).uncheck();
+    await openPart(page, "Add-ons");
     await calendar.getByLabel("Monthly price per location ($)").fill("19");
     await calendar.getByLabel("One-time setup fee ($)").fill("49");
+    await openPart(page, "Services");
     await content.getByLabel("Monthly price ($)").fill("550");
     await saveOffer(page);
     await page.reload();
     await hydrated(page);
+    // the rows say each part in one line, before anything is opened
+    await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Add-ons" }) })).toContainText("Calendar and booking $19.00 a month, $49.00 setup");
+    await openPart(page, "Starter");
     await expect(includes(starter).getByLabel(CALENDAR)).not.toBeChecked();
+    await openPart(page, "Growth");
     await expect(includes(growth).getByLabel(CALENDAR)).toBeChecked(); // only Starter changed
+    await openPart(page, "Add-ons");
     await expect(calendar.getByLabel("Monthly price per location ($)")).toHaveValue("19.00");
     await expect(calendar.getByLabel("One-time setup fee ($)")).toHaveValue("49.00");
+    await openPart(page, "Services");
     await expect(content.getByLabel("Monthly price ($)")).toHaveValue("550.00");
     await expect(content.getByLabel("Setup fee ($)")).toHaveValue("197.00"); // the launch price, saved with the rest
 
     // Second save: AI Pro becomes AI Max with a lower message cap per location; a blank cap means no cap.
+    await openPart(page, "AI add-on");
     await aiAddon.getByLabel("Display name").nth(1).fill("AI Max");
     await aiAddon.getByLabel("AI messages and drafts").nth(1).fill("4000");
     await aiAddon.getByLabel("AI receptionist minutes").nth(1).fill("");
     await saveOffer(page);
     await page.reload();
     await hydrated(page);
+    await openPart(page, "AI add-on");
     await expect(aiAddon.getByLabel("Display name").nth(1)).toHaveValue("AI Max");
     await expect(aiAddon.getByLabel("AI messages and drafts").nth(1)).toHaveValue("4000");
     await expect(aiAddon.getByLabel("AI receptionist minutes").nth(1)).toHaveValue("");
     await expect(aiAddon.getByLabel("AI messages and drafts").nth(0)).toHaveValue("1500"); // AI Plus keeps its caps
+    await openPart(page, "Growth");
     await expect(growth.getByLabel("AI tier included").locator("option")).toHaveText(["None", "AI Plus", "AI Max"]);
     await expect(growth.getByLabel("AI tier included")).toHaveValue("unlimited");
+    await openPart(page, "Starter");
     await expect(includes(starter).getByLabel(CALENDAR)).not.toBeChecked();
+    await openPart(page, "Add-ons");
     await expect(calendar.getByLabel("Monthly price per location ($)")).toHaveValue("19.00");
 
     // The Audit log names the first save (it made the row) and the second (it changed it).
     await page.goto("/agency/audit");
     const log = page.getByRole("table", { name: "Audit log entries" });
-    await expect(log.getByRole("row").filter({ hasText: "settings.agency_offer.insert" })).toContainText("Added plans and prices");
-    await expect(log.getByRole("row").filter({ hasText: "settings.agency_offer.update" })).toContainText("Changed plans and prices");
+    await expect(auditRows(log, "settings.agency_offer.insert")).toContainText("Added plans and prices");
+    await expect(auditRows(log, "settings.agency_offer.update")).toContainText("Changed plans and prices");
   });
 
   test("changing a plan's price leaves an existing client's fee as it was", async ({ page }) => {
@@ -200,10 +217,13 @@ test.describe.serial("plans and entitlements", () => {
     await page.goto("/agency/offer");
     await hydrated(page);
     const starter = page.getByRole("group", { name: "Starter" });
+    await openPart(page, "Starter");
     await starter.getByLabel("Monthly fee per location ($)").fill("547");
     await starter.getByLabel("Monthly price per location ($)").first().fill("547");
     await saveOffer(page);
     await page.reload();
+    await hydrated(page);
+    await openPart(page, "Starter");
     await expect(starter.getByLabel("Monthly fee per location ($)")).toHaveValue("547.00");
 
     await page.goto(`/clients/${client}/settings/billing`);
@@ -215,6 +235,7 @@ test.describe.serial("plans and entitlements", () => {
     await openOffer(page, owner);
     const starter = page.getByRole("group", { name: "Starter" });
     const includes = starter.getByRole("group", { name: "What this plan includes" });
+    await openPart(page, "Starter");
     await starter.getByLabel("Module").first().selectOption({ label: "Lender matching, submissions and commissions" });
     await page.getByRole("button", { name: "Save plans and prices" }).click();
     await expect(page.getByText("Check the highlighted fields.", { exact: true })).toBeVisible();
@@ -222,6 +243,8 @@ test.describe.serial("plans and entitlements", () => {
     await expect(includes.getByRole("checkbox").first()).toBeFocused(); // the first box carries the error
     await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
     await page.reload(); // nothing was written
+    await hydrated(page);
+    await openPart(page, "Starter");
     await expect(starter.getByLabel("Module").first()).toHaveValue("crm");
   });
 
@@ -230,17 +253,21 @@ test.describe.serial("plans and entitlements", () => {
     const starter = page.getByRole("group", { name: "Starter" });
     const includes = starter.getByRole("group", { name: "What this plan includes" });
     const aiAddon = page.getByRole("group", { name: "AI add-on", exact: true });
+    await openPart(page, "Starter"); // Task 98-4a: an admin opens a part with View
     await expect(includes.getByLabel(CALENDAR)).not.toBeChecked(); // the owner's saved change
     await expect(includes.getByLabel(CALENDAR)).toBeDisabled();
     await expect(includes.getByLabel("Lender matching, submissions and commissions")).toBeDisabled();
     await expect(starter.getByLabel("AI tier included")).toBeDisabled();
+    await openPart(page, "AI add-on");
     await expect(aiAddon.getByLabel("Display name").nth(1)).toHaveValue("AI Max");
     await expect(aiAddon.getByLabel("Display name").nth(1)).toBeDisabled();
     await expect(aiAddon.getByLabel("AI messages and drafts").nth(1)).toBeDisabled();
+    await openPart(page, "Add-ons");
     await expect(page.getByRole("group", { name: "Add-ons", exact: true }).getByLabel("Monthly price per location ($)").first()).toBeDisabled();
+    await openPart(page, "Services");
     await expect(page.getByRole("group", { name: "Services", exact: true }).getByLabel("Monthly price ($)").first()).toBeDisabled();
-    // No control of the form is left enabled, and there is no way to save.
-    await expect(page.locator("form", { has: starter }).locator("input:enabled, select:enabled, textarea:enabled, button:enabled")).toHaveCount(0);
+    // No control of the form is left enabled but the View buttons that open its parts, and there is no way to save.
+    await expect(page.locator("form").filter({ has: page.locator("#offer-starter") }).locator("input:enabled, select:enabled, textarea:enabled, button:enabled:not([aria-controls^='offer-'])")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Save plans and prices" })).toHaveCount(0);
   });
 
@@ -311,9 +338,9 @@ test.describe.serial("plans and entitlements", () => {
     // The Audit log names what changed, in words.
     await page.goto(`/agency/audit?client=${client}`);
     const log = page.getByRole("table", { name: "Audit log entries" });
-    await expect(log.getByRole("row").filter({ hasText: "plan.assigned" })).toContainText("Changed the plan");
-    await expect(log.getByRole("row").filter({ hasText: "plan.addon_added" })).toContainText("Added an add-on");
-    await expect(log.getByRole("row").filter({ hasText: "plan.ai_tier_set" })).toContainText("Changed the AI add-on");
+    await expect(auditRows(log, "plan.assigned")).toContainText("Changed the plan");
+    await expect(auditRows(log, "plan.addon_added")).toContainText("Added an add-on");
+    await expect(auditRows(log, "plan.ai_tier_set")).toContainText("Changed the AI add-on");
   });
 
   test("keeping the fee is chosen at first when the fee was negotiated, and a plan change then leaves it", async ({ page }) => {
@@ -429,7 +456,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByRole("row", { name: new RegExp(`^${LENDER_HUB} Own account`) })).toBeVisible();
     await expect(page.getByRole("row", { name: "AI messages and drafts 0 No cap" })).toBeVisible();
     await page.goto("/agency/audit");
-    await expect(page.getByRole("table", { name: "Audit log entries" }).getByRole("row").filter({ hasText: "plan.internal_set" }).first()).toContainText("Changed the own-account setting");
+    await expect(auditRows(page.getByRole("table", { name: "Audit log entries" }), "plan.internal_set").first()).toContainText("Changed the own-account setting");
   });
 
   // ---- New clients on a plan (Task 7). Each test reads the offer it names (seedOffer starts from the launch plans and prices), so none
@@ -482,7 +509,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByLabel(MONEY)).toHaveValue("2297.00");
     await expect(page.getByText("Plan price now: $2,297.00")).toBeVisible();
     await page.goto(`/agency/audit?client=${client}`);
-    await expect(page.getByRole("table", { name: "Audit log entries" }).getByRole("row").filter({ hasText: "plan.assigned" })).toContainText("Changed the plan");
+    await expect(auditRows(page.getByRole("table", { name: "Audit log entries" }), "plan.assigned")).toContainText("Changed the plan");
 
     // Growth as sent: the other plan the first test could have meant
     const growth = await sentProposal("E2E Plans proposals growth", { option_a: "growth" }, { ...draft, option_a: "complete" });

@@ -24,11 +24,11 @@ export default async function OfferPage() {
         title="Plans and prices"
         intro="The plans, prices and setup fees your proposals offer. Each client's plan starts from these."
       />
-      <section aria-label="How this page works" className="max-w-3xl">
+      <section aria-label="How proposals use these prices" className="max-w-3xl">
         <details className="group">
           <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium [&::-webkit-details-marker]:hidden">
             <ChevronRight aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />
-            How this page works
+            How proposals use these prices
           </summary>
           <div className="mt-2 flex flex-col gap-2">
             {OFFER_HELP.intro.map((text) => (

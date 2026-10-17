@@ -1,12 +1,13 @@
 "use client";
 
-import { Lock } from "lucide-react";
+import { CircleAlert, CircleCheck, Lock, Pencil, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { flushSync } from "react-dom";
 import { OptionCard, recommendedOption } from "@/components/proposal-view";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { useSubmit } from "@/components/use-submit";
 import { saveAgencyOffer } from "@/lib/actions/offer";
 import { toCents } from "@/lib/money";
@@ -16,6 +17,7 @@ import { typedCents } from "@/lib/proposals/figure";
 import { isLive, MODULE_KEYS, MODULES, type ModuleKey, moduleStatusText } from "@/lib/proposals/modules";
 import { MAX_FAQ, MAX_GROUPS, MAX_LINES, NO_PROMISES, OFFER_HELP, type OfferFormValues, type OfferPlan, PLAN_KEYS, type PlanKey, SERVICE_KEYS, type ServiceKey, usdExact } from "@/lib/proposals/offer";
 import { addDays } from "@/lib/time";
+import { type ExtraSection, firstSection, type OfferSection, sectionOf } from "@/lib/proposals/offer-sections";
 
 type Values = OfferFormValues;
 type Plan = Values["plans"][PlanKey];
@@ -24,6 +26,17 @@ type Line = Group["lines"][number];
 type Faq = Values["faq"][number];
 
 const PLAN_NAMES: Record<PlanKey, string> = { starter: "Starter", growth: "Growth", complete: "Complete" };
+// the other parts' names, on their rows and as their editors' legends
+const EXTRA_TITLES: Record<ExtraSection, string> = {
+  addons: "Add-ons",
+  ai: "AI add-on",
+  services: "Services",
+  annual: "Annual prepay",
+  guarantee: "Guarantee",
+  terms: "Terms",
+  proof: "Proof",
+  faq: "Approved answers",
+};
 const MONEY_HINT = "Dollars, for example 497 or 497.50";
 
 const SERVICE_LABELS: Record<ServiceKey, string> = {
@@ -107,6 +120,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [form, setForm] = useState(() => (readOnly ? values : withBlankRows(values)));
   const [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [open, setOpen] = useState<OfferSection | null>(null);
   // Field errors name groups and lines by position. A removal moves the rows after it up, so the last save's errors on groups and lines
   // (ids holding ".groups.") are hidden until the next save; every other error stays.
   const [rowsMoved, setRowsMoved] = useState(false);
@@ -118,6 +133,7 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
   // Each edit works on a copy, so the state is never changed in place.
   function edit(change: (draft: Values) => void) {
     setSaved(false);
+    setDirty(true);
     setForm((current) => {
       const draft = structuredClone(current);
       change(draft);
@@ -205,25 +221,136 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
     event.preventDefault();
     setSaved(false);
     setRowsMoved(false);
-    const result = await submit(() => saveAgencyOffer({ agency_id: agencyId, ...form }));
+    const result = await submit(async () => {
+      const answer = await saveAgencyOffer({ agency_id: agencyId, ...form });
+      const first = answer.ok ? null : firstSection(Object.keys(answer.fieldErrors ?? {}));
+      if (first) flushSync(() => setOpen(first)); // useSubmit then focuses the first field in error, which is in this part
+      return answer;
+    });
     if (!result) return;
     setSaved(true);
+    setDirty(false);
     router.refresh();
   }
 
+  // Task 98-4a: a summary per plan and one row per other part, each opening its editor under it, one at a time. The editors stay in the
+  // page while closed (hidden), so what was typed is kept and Save sends every part at once.
+  const opener = (section: OfferSection, name: string) => {
+    const shown = open === section;
+    return (
+      <Button
+        type="button"
+        variant={shown ? "default" : "outline"}
+        size="sm"
+        aria-expanded={shown}
+        aria-controls={`offer-${section}`}
+        onClick={() => setOpen(shown ? null : section)}
+      >
+        {!shown && !readOnly && <Pencil aria-hidden="true" />}
+        {shown ? "Close" : readOnly ? "View" : "Edit"}
+        <span className="sr-only">{` ${name}`}</span>
+      </Button>
+    );
+  };
+  // a part with a field in error says so on its summary, so a closed one is never missed
+  const flagged = (section: OfferSection) =>
+    fieldIds.some((id) => !rowKeyed(id) && sectionOf(id) === section) && <Chip tone="danger" className="ml-1">Check this</Chip>;
+  const money = (text: string) => {
+    const cents = typedCents(text);
+    return cents === null ? null : usdExact(cents);
+  };
+  const summaries: Record<ExtraSection, string> = {
+    addons: (() => {
+      const priced = OPTIONAL_MODULES.flatMap((key) => {
+        const price = form.addon_prices[key];
+        const parts = [money(price?.monthly ?? "") && `${money(price!.monthly)} a month`, money(price?.setup ?? "") && `${money(price!.setup)} setup`].filter(Boolean);
+        return parts.length > 0 ? [`${MODULES[key].name} ${parts.join(", ")}`] : [];
+      });
+      return priced.length > 0 ? priced.join(" · ") : "No module sold on its own yet";
+    })(),
+    ai: AI_TIERS.map((tier) => `${tierName(tier)} ${money(form.ai[tier].monthly) ?? "with no price"}`).join(" · ") + ", each a month per location",
+    services: SERVICE_KEYS.map((key) => `${SERVICE_LABELS[key]} ${money(form.service_prices[key].monthly) ? `${money(form.service_prices[key].monthly)} a month` : "with no monthly price"}`).join(" · "),
+    annual: form.annual_discount.trim() ? `${form.annual_discount.trim()}% off 12 months of the monthly fee` : "No discount for paying a year up front",
+    guarantee: `Calls answered ${form.answer_rate || "?"}% · texts sent in time ${form.text_share || "?"}% within ${form.text_seconds || "?"} seconds`,
+    terms: `Pilot ${form.pilot_days || "?"} days · onboarding ${form.onboarding_days || "?"} days · prices valid ${form.validity_days || "?"} days`,
+    proof: form.demo_url.trim() ? `Demo workspace: ${form.demo_url.trim()}` : "No demo workspace link yet",
+    faq: (() => {
+      const asked = form.faq.filter((entry) => entry.question.trim() !== "").length;
+      return asked === 0 ? "No questions yet" : asked === 1 ? "1 question" : `${asked} questions`;
+    })(),
+  };
+  // what a proposal with options still needs here (OFFER_HELP.intro: the booking link and the reply email)
+  const termsMissing = [!form.booking_url.trim() && "booking link", !form.reply_email.trim() && "reply email"].filter(Boolean).join(" and ");
+  const extra = (section: ExtraSection, node: ReactNode) => (
+    <li key={section} className="flex min-w-0 flex-col border-t first:border-t-0">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 max-md:px-4 md:grid-cols-[11rem_minmax(0,1fr)_auto]">
+        <h3 className="text-sm font-semibold">{EXTRA_TITLES[section]}</h3>
+        <p className="meta col-start-1 row-start-2 md:col-start-2 md:row-start-1">
+          {summaries[section]}
+          {section === "terms" && termsMissing && <Chip tone="warning" className="ml-1.5">{`Needs a ${termsMissing} to send options`}</Chip>}
+          {flagged(section)}
+        </p>
+        <div className="col-start-2 row-span-2 row-start-1 md:col-start-3 md:row-span-1">{opener(section, EXTRA_TITLES[section])}</div>
+      </div>
+      <div id={`offer-${section}`} hidden={open !== section} className="border-t border-dashed px-5 py-4 max-md:px-4">
+        {node}
+      </div>
+    </li>
+  );
+
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
-      {readOnly ? (
+      {readOnly && (
         <p className="flex items-center gap-2 text-sm">
           <Lock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           Only an owner can change plans and prices.
         </p>
-      ) : (
-        <p className="meta max-w-3xl">Blank lines, groups and questions are left out when you save. To remove a question, clear its fields.</p>
       )}
-      <p id="recommended-hint" className="meta max-w-3xl">{`Recommended badge: ${OFFER_HELP.recommended}`}</p>
       {fieldErrors.recommended && <p className="max-w-3xl text-sm text-destructive">{fieldErrors.recommended}</p>}
-      <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
+      <section aria-labelledby="offer-plans" className="flex min-w-0 flex-col gap-3">
+        <h2 id="offer-plans" className="section-title">Plans</h2>
+        <div className="grid min-w-0 gap-4 lg:grid-cols-3">
+          {PLAN_KEYS.map((key, i) => {
+            const plan = form.plans[key];
+            const name = plan.name.trim() || PLAN_NAMES[key];
+            const monthly = money(plan.monthly);
+            const setup = money(plan.setup);
+            const tier = plan.ai_tier ? tierName(plan.ai_tier as AiTier) : null;
+            return (
+              <article
+                key={key}
+                aria-labelledby={`offer-${key}-name`}
+                className={`card flex min-w-0 flex-col gap-3 p-5 max-md:p-4 ${open === key ? "border-brand shadow-[0_0_0_3px_oklch(0.53_0.1_72/0.18)]" : ""}`}
+              >
+                <h3 id={`offer-${key}-name`} className="flex flex-wrap items-center gap-2 font-heading text-lg leading-6 font-semibold">
+                  {name}
+                  {form.recommended === key && <Chip tone="brand">Recommended on proposals</Chip>}
+                  {flagged(key)}
+                </h3>
+                <div>
+                  <p className="flex flex-wrap items-baseline gap-x-1.5">
+                    <span className="text-[1.75rem] leading-9 font-semibold tracking-tight tabular-nums">{monthly ?? "No monthly fee"}</span>
+                    {monthly && <span className="meta">a month per location</span>}
+                  </p>
+                  <p className="meta">{setup ? `${setup} setup per location` : "No setup fee"}</p>
+                  <p className="meta">{key === "starter" ? "Option B on every proposal" : "Option A when you pick it"}</p>
+                </div>
+                <div className="flex flex-col gap-1 text-[0.8125rem] leading-5 text-muted-foreground">
+                  <span>{`${CORE_MODULES.length + plan.includes.length} modules${tier ? ` · ${tier} included` : ""}`}</span>
+                  {plan.usage.trim() && <span className="line-clamp-2">{plan.usage.trim()}</span>}
+                  {/* the line check: green with a tick once the lines match the fee, else what is left to place */}
+                  <span className={`flex items-start gap-1.5 font-medium ${checks[i]!.endsWith("They match.") ? "text-success" : "text-warning"}`}>
+                    {checks[i]!.endsWith("They match.") ? <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> : <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
+                    {checks[i]}
+                  </span>
+                </div>
+                <div className="mt-auto flex justify-end border-t pt-3">{opener(key, name)}</div>
+              </article>
+            );
+          })}
+        </div>
+        {/* the mark's rule, for the boxes in the plans' editors (their description) */}
+        <p id="recommended-hint" hidden={!(PLAN_KEYS as readonly string[]).includes(open ?? "")} className="meta max-w-3xl">{`Recommended badge: ${OFFER_HELP.recommended}`}</p>
         {PLAN_KEYS.map((key, i) => {
           const plan = form.plans[key];
           const at = `plans.${key}`;
@@ -232,9 +359,10 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
           const marked = (form.recommended || undefined) as PlanKey | undefined;
           const badge = recommendedOption(marked, key === "starter" ? "growth" : key, "starter") === (key === "starter" ? "b" : "a");
           return (
-            // The plan, with its option card beside it from 1280 px (under it below).
-            <div key={key} className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,48rem)_minmax(20rem,26rem)]">
-              <Section legend={PLAN_NAMES[key]} hint={key === "starter" ? OFFER_HELP.starter : OFFER_HELP.optionA} wide>
+            // The plan's editor, with its option card beside it from 1280 px (under it below); hidden while the plan is closed.
+            <div key={key} id={`offer-${key}`} hidden={open !== key} className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,48rem)_minmax(20rem,26rem)]">
+              <Section legend={PLAN_NAMES[key]} hint={key === "starter" ? OFFER_HELP.starter : OFFER_HELP.optionA} wide readOnly={readOnly}>
+                {!readOnly && <p className="meta">Blank lines and groups are left out when you save.</p>}
                 <TextField label="Name" autoComplete="off" {...field(`${at}.name`, plan.name, (d, v) => { d.plans[key].name = v; })} />
                 <label className="flex min-h-6 w-fit items-center gap-2 text-sm font-medium">
                   <input
@@ -404,7 +532,11 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
             </div>
           );
         })}
-        <Section legend="Add-ons" hint={OFFER_HELP.addonPrices}>
+      </section>
+      <section aria-labelledby="offer-extras" className="flex min-w-0 flex-col gap-3">
+        <h2 id="offer-extras" className="section-title">Add-ons, terms and answers</h2>
+        <ul aria-labelledby="offer-extras" className="card flex min-w-0 flex-col">
+        {extra("addons", <Section bare readOnly={readOnly} legend="Add-ons" hint={OFFER_HELP.addonPrices}>
           {OPTIONAL_MODULES.map((key) => {
             // A module an AI tier includes is sold with the tier: the field stays editable so an old price can be cleared.
             const withTier = AI_TIERS.some((tier) => form.ai[tier].includes.includes(key));
@@ -421,8 +553,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
               </Row>
             );
           })}
-        </Section>
-        <Section legend="AI add-on" hint={OFFER_HELP.aiAddon}>
+        </Section>)}
+        {extra("ai", <Section bare readOnly={readOnly} legend="AI add-on" hint={OFFER_HELP.aiAddon}>
           {AI_TIERS.map((tier) => {
             const at = `ai.${tier}`;
             const typed = form.ai[tier];
@@ -448,8 +580,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
               </Row>
             );
           })}
-        </Section>
-        <Section legend="Services" hint={OFFER_HELP.services}>
+        </Section>)}
+        {extra("services", <Section bare readOnly={readOnly} legend="Services" hint={OFFER_HELP.services}>
           {SERVICE_KEYS.map((key) => (
             <Row key={key} legend={SERVICE_LABELS[key]}>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -458,8 +590,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
               </div>
             </Row>
           ))}
-        </Section>
-        <Section legend="Annual prepay" hint={OFFER_HELP.annual}>
+        </Section>)}
+        {extra("annual", <Section bare readOnly={readOnly} legend="Annual prepay" hint={OFFER_HELP.annual}>
           <TextField
             label="Annual prepay discount (%)"
             inputMode="decimal"
@@ -467,9 +599,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
             hint="For example 16.67."
             {...field("annual_discount", form.annual_discount, (d, v) => { d.annual_discount = v; })}
           />
-        </Section>
-        <Section
-          legend="Guarantee"
+        </Section>)}
+        {extra("guarantee", <Section bare readOnly={readOnly} legend="Guarantee"
           hint={`${OFFER_HELP.guarantee}${guaranteeLive ? "" : " Neither is live yet, so proposals say no guarantee is offered yet."} ${OFFER_HELP.counsel}`}
         >
           <div className="grid gap-4 sm:grid-cols-3">
@@ -477,8 +608,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
             <TextField label="Texts sent in time (%)" inputMode="numeric" autoComplete="off" {...field("text_share", form.text_share, (d, v) => { d.text_share = v; })} />
             <TextField label="Within (seconds)" inputMode="numeric" autoComplete="off" {...field("text_seconds", form.text_seconds, (d, v) => { d.text_seconds = v; })} />
           </div>
-        </Section>
-        <Section legend="Terms" hint={OFFER_HELP.terms}>
+        </Section>)}
+        {extra("terms", <Section bare readOnly={readOnly} legend="Terms" hint={OFFER_HELP.terms}>
           <div className="grid gap-4 sm:grid-cols-3">
             <TextField label="Pilot (days)" inputMode="numeric" autoComplete="off" {...field("pilot_days", form.pilot_days, (d, v) => { d.pilot_days = v; })} />
             <TextField label="Onboarding (days)" inputMode="numeric" autoComplete="off" {...field("onboarding_days", form.onboarding_days, (d, v) => { d.onboarding_days = v; })} />
@@ -486,8 +617,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
           </div>
           <TextField label="Booking link" type="url" autoComplete="off" {...field("booking_url", form.booking_url, (d, v) => { d.booking_url = v; })} />
           <TextField label="Reply email" type="email" autoComplete="off" {...field("reply_email", form.reply_email, (d, v) => { d.reply_email = v; })} />
-        </Section>
-        <Section legend="Proof" hint={OFFER_HELP.proof}>
+        </Section>)}
+        {extra("proof", <Section bare readOnly={readOnly} legend="Proof" hint={OFFER_HELP.proof}>
           <TextField
             label="Demo workspace link"
             type="url"
@@ -495,8 +626,9 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
             hint={'Leave blank until the demo workspace is hosted. Proposals show it under "See it working".'}
             {...field("demo_url", form.demo_url, (d, v) => { d.demo_url = v; })}
           />
-        </Section>
-        <Section legend="Approved answers" hint={OFFER_HELP.faq}>
+        </Section>)}
+        {extra("faq", <Section bare readOnly={readOnly} legend="Approved answers" hint={OFFER_HELP.faq}>
+          {!readOnly && <p className="meta">To remove a question, clear its fields. Blank ones are left out when you save.</p>}
           {form.faq.map((entry, i) => (
             <Row key={i} legend={`Question ${i + 1}`}>
               <TextField label="Question" autoComplete="off" {...field(`faq.${i}.question`, entry.question, (d, v) => { d.faq[i]!.question = v; })} />
@@ -510,15 +642,26 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
               </Button>
             </div>
           )}
-        </Section>
-      </fieldset>
+        </Section>)}
+        </ul>
+      </section>
       {!readOnly && (
         <>
           {/* "Check the highlighted fields" goes with the field errors when every one of them was hidden by a removal. */}
-          <FormError id="offer-error" message={fieldIds.length > 0 && fieldIds.every(rowKeyed) ? null : error} />
-          <div className="flex items-center gap-3">
-            <Button type="submit" disabled={busy}>Save plans and prices</Button>
-            <p role="status" className="text-sm">{saved ? "Saved." : ""}</p>
+          {/* Task 98-4a: the save bar stays at the bottom of the window (pinned on a phone), with what is unsaved */}
+          <div
+            data-pinned-bar
+            className="sticky bottom-0 z-10 -mx-8 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-background/95 px-8 py-3 backdrop-blur max-md:fixed max-md:inset-x-0 max-md:mx-0 max-md:px-4"
+          >
+            <div className="flex min-w-0 flex-col">
+              <FormError id="offer-error" message={fieldIds.length > 0 && fieldIds.every(rowKeyed) ? null : error} />
+              <p role="status" className="text-sm font-medium">{saved ? "Saved." : ""}</p>
+              {dirty && !saved && <p className="text-sm font-medium text-warning">Unsaved changes</p>}
+            </div>
+            <Button type="submit" disabled={busy} className="max-md:h-11 max-md:flex-1">
+              <Save aria-hidden="true" />
+              Save plans and prices
+            </Button>
           </div>
         </>
       )}
@@ -528,12 +671,14 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
 
 // One card per part of the offer; the legend names it, and the hint (when there is one) is read with it. A card is 48rem wide at most;
 // `wide` leaves its width to the grid a plan sits in.
-function Section({ legend, hint, wide, children }: { legend: string; hint?: string; wide?: boolean; children: ReactNode }) {
+// Task 98-4a: `bare`, for a part opened under its row: no card of its own, and the legend for a screen reader only (the row shows the name).
+// `readOnly` (an admin): every control in it disabled.
+function Section({ legend, hint, wide, bare, readOnly, children }: { legend: string; hint?: string; wide?: boolean; bare?: boolean; readOnly?: boolean; children: ReactNode }) {
   const hintId = useId();
   return (
-    <div className={wide ? "card min-w-0 p-5" : "card max-w-3xl p-5"}>
-      <fieldset aria-describedby={hint ? hintId : undefined} className="flex min-w-0 flex-col gap-4">
-        <legend className="section-title mb-3">{legend}</legend>
+    <div className={bare ? "min-w-0 max-w-3xl" : wide ? "card min-w-0 p-5" : "card max-w-3xl p-5"}>
+      <fieldset disabled={readOnly} aria-describedby={hint ? hintId : undefined} className="flex min-w-0 flex-col gap-4">
+        <legend className={bare ? "sr-only" : "section-title mb-3"}>{legend}</legend>
         {hint && <p id={hintId} className="meta">{hint}</p>}
         {children}
       </fieldset>

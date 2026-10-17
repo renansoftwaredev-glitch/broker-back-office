@@ -8,6 +8,7 @@ vi.mock("@/lib/actions/offer", () => ({ saveAgencyOffer: vi.fn() }));
 
 import { lineCheck, OfferForm } from "@/components/offer-form";
 import { DEFAULT_OFFER, OFFER_HELP, toOfferForm, type OfferFormValues } from "@/lib/proposals/offer";
+import { claimProblems } from "@/lib/funding/claims";
 import { offer } from "../../fixtures/proposal";
 
 type FormPlan = OfferFormValues["plans"]["starter"];
@@ -151,7 +152,8 @@ test("the Add-ons, AI add-on and Services cards hold every price, name, cap and 
   expect(input(html, "ai.growth.includes.ai_agents")).toContain('checked=""');
   expect(input(html, "ai.growth.includes.calendar")).not.toContain('checked=""');
   expect(input(html, "ai.growth.includes.crm")).toBeUndefined();
-  for (const legend of ["Add-ons", "AI add-on", "Services"]) expect(html).toContain(`<legend class="section-title mb-3">${legend}</legend>`);
+  // Task 98-4a: each opens under its own row, which shows the name; the legend still names the group for a screen reader
+  for (const legend of ["Add-ons", "AI add-on", "Services"]) expect(html).toContain(`<legend class="sr-only">${legend}</legend>`);
 });
 
 test("a cap saved as no cap shows blank, and an admin sees every new control disabled", () => {
@@ -191,4 +193,36 @@ test("a module an AI tier includes says so on its monthly add-on price, and the 
   // Ticking a module into a tier gives it the hint too.
   values.ai.unlimited.includes = ["ai_agents", "calendar"];
   expect(render(values)).toContain(`id="addon_prices.calendar.monthly-hint"`);
+});
+
+// ---- Task 98-4a: a summary per plan and a row per other part, each opening its editor, one at a time
+test("every plan and every other part starts closed: its editor is in the page but hidden, and its Edit button says which", () => {
+  const html = render(toOfferForm(offer));
+  for (const section of ["starter", "growth", "complete", "addons", "ai", "services", "annual", "guarantee", "terms", "proof", "faq"]) {
+    expect(html, section).toMatch(new RegExp(`<div id="offer-${section}" hidden=""`));
+    expect(html, section).toMatch(new RegExp(`aria-expanded="false" aria-controls="offer-${section}"`));
+  }
+  for (const name of ["Starter", "Growth", "Complete", "Add-ons", "AI add-on", "Services", "Annual prepay", "Guarantee", "Terms", "Proof", "Approved answers"])
+    expect(html, name).toContain(`Edit<span class="sr-only"> ${name}</span>`);
+  // an admin reads: View, not Edit, and the Save bar is not there
+  const read = render(toOfferForm(offer), true);
+  expect(read).toContain(`View<span class="sr-only"> Growth</span>`);
+  expect(read).not.toContain("Edit<span");
+});
+
+test("a plan's summary says its price, setup, option, modules and line check; the rows say each part in one line", () => {
+  const values = { ...toOfferForm(offer), recommended: "growth" as const };
+  const html = unescape(render(values));
+  const summary = (key: string) => html.slice(html.indexOf(`id="offer-${key}-name"`), html.indexOf(`aria-controls="offer-${key}"`));
+  expect(summary("growth")).toContain("Recommended on proposals");
+  expect(summary("starter")).not.toContain("Recommended on proposals");
+  expect(summary("growth")).toContain("$1,497.00");
+  expect(summary("growth")).toContain("a month per location");
+  expect(summary("growth")).toContain("Option A when you pick it");
+  expect(summary("starter")).toContain("Option B on every proposal");
+  expect(summary("growth")).toContain("Lines add up to $1,497.00 of $1,497.00 a month. They match.");
+  expect(html).toContain("16.67% off 12 months of the monthly fee");
+  expect(html).toContain("Pilot 14 days · onboarding 7 days · prices valid 30 days");
+  for (const words of ["Recommended on proposals", "Check this", "Unsaved changes", "% off 12 months of the monthly fee", "No demo workspace link yet", "No questions yet", "Option B on every proposal", "Option A when you pick it", "a month per location", "Blank lines and groups are left out when you save."])
+    expect(claimProblems(words), words).toEqual([]);
 });
