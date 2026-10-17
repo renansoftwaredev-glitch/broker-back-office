@@ -672,6 +672,14 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     // Ruling EN264: a note never moves the list (the row still shows the customer's text) and never goes to the customer
     await expect(row(page, "Ann Rattle")).toContainText("My furnace makes a rattling noise");
     await axe(page);
+    // fix round 1, N-3: a deleted note leaves "Note deleted", and focus goes to it (the buttons it was on are gone)
+    await box.fill("Wrong thread, sorry");
+    await ann.getByRole("button", { name: "Add note" }).click();
+    const wrong = thread.getByRole("listitem").filter({ hasText: "Wrong thread, sorry" });
+    await wrong.getByRole("button", { name: "Delete the note" }).click();
+    await wrong.getByRole("button", { name: "Delete note" }).click();
+    await expect(thread.getByText("Note deleted", { exact: true })).toBeFocused();
+    await expect(thread).not.toContainText("Wrong thread, sorry");
 
     // the person mentioned sees it in their bell, linked to the conversation
     const other = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -684,7 +692,7 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
       await expect(alert).toBeVisible();
       await alert.click();
       await expect(staffPage).toHaveURL(new RegExp(`/clients/${teamClient}/conversations\\?c=\\d+`), { timeout: PAGE_LOAD_MS }); // a page load
-      const theirs = staffPage.getByRole("region", { name: /^Messages and calls with Ann Rattle/ }).getByRole("listitem").filter({ hasText: "Internal note" });
+      const theirs = staffPage.getByRole("region", { name: /^Messages and calls with Ann Rattle/ }).getByRole("listitem").filter({ hasText: "Call her back" });
       await expect(theirs).toContainText(`by ${teamOwnerEmail}`);
       await expect(staffPage.getByRole("button", { name: "Edit the note" })).toHaveCount(0); // not theirs to change
     } finally {
@@ -723,6 +731,7 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     const bar = page.getByRole("toolbar", { name: "Act on the chosen conversations" });
     for (const name of ["Ann Rattle", "Ben Tuesday", "Cy Thanks"]) await page.getByRole("checkbox", { name: `Select ${name}` }).check();
     await expect(bar).toContainText("3 selected");
+    await expect(bar.locator("[data-slot=selected-count]")).toHaveAttribute("aria-live", "polite"); // fix round 1, M-3: said as it changes
     await axe(page); // the toolbar open
     await bar.getByRole("button", { name: "Mark read" }).click();
     await expect(page.getByRole("status").filter({ hasText: "3 marked read." })).toBeVisible();
@@ -765,8 +774,16 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     expect(lines[1]).toContain(",Incoming,Text,(312) 555-0191,");
     expect(lines[1]).toContain(",My furnace makes a rattling noise,Ann Rattle");
     expect(lines[2]).toContain(`,Internal note,Note,${teamOwnerEmail},,Internal note,,"Call her back after 3 @${teamStaffEmail} about the rattle, please",${teamOwnerEmail}`);
-    expect(lines).toHaveLength(3);
+    expect(lines[3]).toContain(`,Internal note,Note,${teamOwnerEmail},,Internal note,,Note deleted,${teamOwnerEmail}`);
+    expect(lines).toHaveLength(4);
     expect(page.url()).not.toContain("export"); // the page stays where it was
+    // fix round 1, M-4: a refused export is said in the thread's alert and the inbox stays (the route answered 404 here)
+    await page.route("**/conversations/export", (route) => route.fulfill({ status: 404, contentType: "text/plain; charset=utf-8", body: "Not found." }));
+    await page.getByRole("button", { name: "More for this conversation" }).click();
+    await page.getByRole("menuitem", { name: "Export conversation (CSV)" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "This conversation was not found. Open the inbox again." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Conversations" })).toBeVisible();
+    await page.unroute("**/conversations/export");
   });
 
   test("a second browser sees a new text come in, in the list and the open thread, without reloading", async ({ page, browser }) => {
