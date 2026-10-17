@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(38);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -14,8 +14,8 @@ do $$ begin
 end $$;
 
 -- Task 97 (EN206): workflow folders as records. Fixtures (superuser; rolled back at the end): M = owner of agency 1, D = admin of agency 1,
--- S = staff of agency 1 assigned to A; M2 = owner of agency 2 (client B). Clients back-dated one day. Workflows of A: wa, wb, wc (labelled
--- "Leads", " leads", "Sales"), wd (no label); of B: wx (labelled "Leads").
+-- S = staff of agency 1 assigned to A; M2 = owner of agency 2 (client B). Clients back-dated one day. Folders: Leads and Sales of A, Leads of
+-- B. Workflows of A: wa, wb (in Leads), wc (in Sales), wd (in none); of B: wx (in Leads).
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('44444444-4444-4444-4444-444444444444'),
@@ -32,14 +32,18 @@ insert into clients (agency_id, name, timezone, created_at)
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 
+insert into workflow_folders (client_id, name) select id, 'Leads' from clients;
+insert into workflow_folders (client_id, name) select id, 'Sales' from clients where name = 'A';
 create function pg_temp.wf(p_client text, p_name text, p_folder text) returns bigint language sql as $$
-  insert into workflows (client_id, name, draft, folder)
-  select id, p_name, '{"schema": 1, "triggers": [], "settings": {"subject": "contact"}, "goals": [], "nodes": []}', p_folder from clients where name = p_client
+  insert into workflows (client_id, name, draft, folder_id)
+  select c.id, p_name, '{"schema": 1, "triggers": [], "settings": {"subject": "contact"}, "goals": [], "nodes": []}',
+    (select f.id from workflow_folders f where f.client_id = c.id and f.name = p_folder)
+  from clients c where c.name = p_client
   returning id;
 $$;
 create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
-  pg_temp.wf('A', 'wa', 'Leads') as wa, pg_temp.wf('A', 'wb', ' leads') as wb, pg_temp.wf('A', 'wc', 'Sales') as wc,
+  pg_temp.wf('A', 'wa', 'Leads') as wa, pg_temp.wf('A', 'wb', 'Leads') as wb, pg_temp.wf('A', 'wc', 'Sales') as wc,
   pg_temp.wf('A', 'wd', null) as wd, pg_temp.wf('B', 'wx', 'Leads') as wx;
 grant select on fx to authenticated;
 create function pg_temp.folder(p_client bigint, p_name text) returns bigint language sql as $$
@@ -47,17 +51,16 @@ create function pg_temp.folder(p_client bigint, p_name text) returns bigint lang
 $$;
 grant execute on function pg_temp.folder(bigint, text) to authenticated;
 
--- ---------------------------------------------------------------- the labels become folders
-select private.workflow_folders_from_labels();
-select is((select string_agg(c.name || ':' || f.name || ':' || coalesce(f.parent_id::text, 'top'), ',' order by c.name, f.name)
-           from workflow_folders f join clients c on c.id = f.client_id),
-  'A:Leads:top,A:Sales:top,B:Leads:top', 'each client''s labels become top-level folders, one per label whatever the case or spaces');
-select is((select string_agg(w.name || ':' || coalesce(f.name, '-'), ',' order by w.name) from workflows w left join workflow_folders f on f.id = w.folder_id),
-  'wa:Leads,wb:Leads,wc:Sales,wd:-,wx:Leads', 'each labelled workflow points at its folder; one with no label has none');
-select is((select count(distinct folder_id) from workflows where name in ('wa', 'wx')), 2::bigint, 'the same label in two clients is two folders');
-select private.workflow_folders_from_labels();
-select is((select count(*) from workflow_folders), 3::bigint, 'running it again adds nothing');
-select is((select folder from workflows where id = (select wa from fx)), 'Leads', 'the old label stays readable');
+-- ---------------------------------------------------------------- Task 92-10a
+-- C65: the label before folders is gone, with the function that made folders from it
+select hasnt_column('public', 'workflows', 'folder', 'the old folder label is dropped');
+select hasnt_function('private', 'workflow_folders_from_labels', 'and the function that read it once');
+-- C61: a delete row-locks the folder and its subfolders before it takes the client's folder lock, the order a move takes them (its row,
+-- then the lock in workflow_folders_check), so the two never deadlock (40P01). Two sessions reach the race (the probe in
+-- task-92-10a-report.md); one session checks the order.
+select ok((select position('for no key update' in d) between 1 and position('pg_advisory_xact_lock' in d)
+           from (select pg_get_functiondef('public.workflow_folder_delete(bigint)'::regprocedure) as d) x),
+  'a folder delete locks the rows before the client lock');
 -- ids read here as superuser, for the checks across clients below
 alter table fx add column bfolder bigint, add column asales bigint;
 update fx set bfolder = (select folder_id from workflows where id = fx.wx), asales = pg_temp.folder(fx.a, 'Sales');
@@ -70,7 +73,6 @@ select throws_ok($$insert into workflow_folders (client_id, name) values ((selec
 select is_empty($$update workflow_folders set name = 'Renamed' returning id$$, 'nor rename one');
 select throws_ok($$select workflow_folder_delete(pg_temp.folder((select a from fx), 'Sales'))$$, 'CR007', null, 'nor delete one');
 select throws_ok($$delete from workflow_folders$$, '42501', null, 'no member deletes a folder row directly');
-select throws_ok($$update workflows set folder = 'Other' where id = (select wd from fx)$$, '42501', null, 'the old label is no longer written');
 -- whoever may edit a workflow moves it: the folder and nothing else (no version, the draft and its stamp stay)
 reset role;
 create temp table before as select id, updated_at, draft, (select count(*) from workflow_versions v where v.workflow_id = w.id) as versions from workflows w;

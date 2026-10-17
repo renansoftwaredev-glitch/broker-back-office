@@ -3107,14 +3107,14 @@ isOneToOne: false
                   ]
                 },"workflows": {
                   Row: {
-                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"enabled_at": string | null,"folder": string | null,"folder_id": number | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
+                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"enabled_at": string | null,"folder_id": number | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
                   }
                   Update: {
-                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
                   }
                   Relationships: [
                     {

@@ -132,7 +132,9 @@ select ok(has_function_privilege('authenticated', 'public.workflow_run_counts(bi
 -- ---------------------------------------------------------------- updated_at is the draft's and the name's only (fix round 1)
 -- (the transaction's now() is the fixtures' own, so each check first moves updated_at back to a known value)
 update workflows set updated_at = '2000-01-01' where id = (select w1 from fx);
-update workflows set enabled = true, trigger_kinds = '{manual,schedule}', next_fire_at = now(), alerted_on = current_date, folder = 'Leads'
+insert into workflow_folders (client_id, name) select client_id, 'Leads' from workflows where id = (select w1 from fx);
+update workflows w set enabled = true, trigger_kinds = '{manual,schedule}', next_fire_at = now(), alerted_on = current_date,
+  folder_id = (select f.id from workflow_folders f where f.client_id = w.client_id and f.name = 'Leads')
   where id = (select w1 from fx);
 select is((select updated_at from workflows where id = (select w1 from fx)), '2000-01-01'::timestamptz,
   'switching on, the trigger kinds, the next fire, the alert day and the folder leave updated_at alone');
