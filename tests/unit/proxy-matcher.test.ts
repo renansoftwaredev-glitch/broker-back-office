@@ -10,6 +10,7 @@ test.each([
   "/",
   "/clients",
   "/clients/1/contacts/import",
+  "/clients/1/conversations/export", // Export conversation (CSV), Task R4a-3: a POST that needs the member's session
   "/clients/xpng", // not a file extension: no dot
   "/clientspng",
   "/loginx",
