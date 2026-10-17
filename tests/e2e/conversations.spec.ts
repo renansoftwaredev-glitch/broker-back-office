@@ -675,11 +675,17 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     // fix round 1, N-3: a deleted note leaves "Note deleted", and focus goes to it (the buttons it was on are gone)
     await box.fill("Wrong thread, sorry");
     await ann.getByRole("button", { name: "Add note" }).click();
-    const wrong = thread.getByRole("listitem").filter({ hasText: "Wrong thread, sorry" });
+    const wrong = thread.getByRole("listitem").filter({ hasText: "Wrong thread" });
+    await wrong.getByRole("button", { name: "Edit the note" }).click(); // its author edits it: the box closes on Save
+    await wrong.getByRole("form", { name: "Edit the note" }).getByLabel("Note").fill("Wrong thread, sorry again");
+    await wrong.getByRole("button", { name: "Save" }).click();
+    await expect(wrong.getByRole("form", { name: "Edit the note" })).toHaveCount(0);
+    await expect(wrong).toContainText("Wrong thread, sorry again");
+    await expect(wrong).toContainText("· edited");
     await wrong.getByRole("button", { name: "Delete the note" }).click();
     await wrong.getByRole("button", { name: "Delete note" }).click();
     await expect(thread.getByText("Note deleted", { exact: true })).toBeFocused();
-    await expect(thread).not.toContainText("Wrong thread, sorry");
+    await expect(thread).not.toContainText("Wrong thread");
 
     // the person mentioned sees it in their bell, linked to the conversation
     const other = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -774,7 +780,7 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     expect(lines[1]).toContain(",Incoming,Text,(312) 555-0191,");
     expect(lines[1]).toContain(",My furnace makes a rattling noise,Ann Rattle");
     expect(lines[2]).toContain(`,Internal note,Note,${teamOwnerEmail},,Internal note,,"Call her back after 3 @${teamStaffEmail} about the rattle, please",${teamOwnerEmail}`);
-    expect(lines[3]).toContain(`,Internal note,Note,${teamOwnerEmail},,Internal note,,Note deleted,${teamOwnerEmail}`);
+    expect(lines[3]).toContain(`,Internal note,Note,${teamOwnerEmail},,"Internal note, edited",,Note deleted,${teamOwnerEmail}`); // edited, then deleted
     expect(lines).toHaveLength(4);
     expect(page.url()).not.toContain("export"); // the page stays where it was
     // fix round 1, M-4: a refused export is said in the thread's alert and the inbox stays (the route answered 404 here)
