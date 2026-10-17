@@ -456,9 +456,11 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
             ) : (
             <fieldset className="flex min-w-0 flex-col gap-1.5">
               <legend className="mb-1.5 text-sm font-medium">Tax</legend>
-              {/* its line is there before the editor's options arrive (Task 92-12, C99): the rates or the "no rates" words fill it, so
-                  "How it is paid" below never moves under a click */}
-              <div className="flex min-h-6 flex-wrap items-center gap-x-5 gap-y-1">
+              {/* its room is there before the editor's options arrive (Task 92-12, C99): the rates or the "no rates" words fill it, so
+                  "How it is paid" below never moves under a click. A phone gets two lines (fix round 1, I1): the "no rates" words wrap
+                  there, and so do two rates beside "Prices include tax".
+                  ponytail: the room is two lines on a phone and one from 640 px; more rates than fit in it still move the block below. */}
+              <div className="flex min-h-6 flex-wrap items-center gap-x-5 gap-y-1 max-sm:min-h-13">
                 {options && options.taxRates.length === 0 && <p className="meta">No tax rates yet. Owners and admins add them in Settings → Payments.</p>}
                 {options?.taxRates.map((rate) => (
                   <label key={rate.label} className="flex min-h-6 items-center gap-2 text-sm">

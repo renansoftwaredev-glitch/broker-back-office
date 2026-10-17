@@ -35,6 +35,24 @@ async function axe(page: Page) {
 }
 const invoicesOf = (page: Page) => page.getByRole("region", { name: "Invoices" });
 
+// C99 (Task 92-12): at this width, "How it is paid" does not move when the editor's options arrive, so a click on Repeat while it loads
+// takes. The options are held back (the test-only slow header) so the editor is measured before and after they arrive. Leaves it open.
+async function steadyWhileLoading(page: Page, width: 390 | 1440) {
+  await page.setViewportSize(width === 390 ? { width, height: 844 } : { width, height: 900 });
+  await page.setExtraHTTPHeaders({ "x-test-slow-render": "5000" });
+  await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
+  const editor = page.getByRole("dialog", { name: "New invoice" });
+  const repeat = editor.getByText("Repeat", { exact: true });
+  await expect(repeat).toBeVisible();
+  const loading = await repeat.boundingBox();
+  await expect(editor.getByLabel("Title", { exact: true }), "measured before the options arrived").toHaveCount(0);
+  // the hold is 5 s, so this wait gets more than that
+  await expect(editor.getByLabel("Title", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.setExtraHTTPHeaders({});
+  expect(await repeat.boundingBox(), `Repeat at ${width} px`).toEqual(loading);
+  return editor;
+}
+
 test.describe.serial("invoices", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT);
@@ -99,6 +117,12 @@ test.describe.serial("invoices", () => {
     await expect(details).toContainText("9 Elm St, Austin, TX 78701");
 
     const invoices = invoicesOf(page);
+    // C99 fix round 1 (I1): on a phone, with no tax rates yet, their words wrap to two lines; their room is kept while the editor loads
+    const phone = await steadyWhileLoading(page, 390);
+    await expect(phone.getByText("No tax rates yet. Owners and admins add them in Settings → Payments.")).toBeVisible();
+    await phone.getByRole("button", { name: "Close" }).click();
+    await expect(phone).toBeHidden();
+    await page.setViewportSize({ width: 1280, height: 720 });
     // Task 34b: "New invoice" opens the invoice editor
     await invoices.getByRole("button", { name: "New invoice" }).click();
     const editor = page.getByRole("dialog", { name: "New invoice" });
@@ -421,20 +445,13 @@ test.describe.serial("invoices", () => {
   test("an owner repeats an invoice every month, sees the next invoices before sending, then stops it", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
-    // C99 (Task 92-12): "How it is paid" does not move when the editor's options arrive, so a click on Repeat while it loads takes. The
-    // options are held back (the test-only slow header) so the editor is measured before and after they arrive.
-    await page.setExtraHTTPHeaders({ "x-test-slow-render": "5000" });
-    await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
-    const editor = page.getByRole("dialog", { name: "New invoice" });
-    const repeat = editor.getByText("Repeat", { exact: true });
-    await expect(repeat).toBeVisible();
-    const loading = await repeat.boundingBox();
-    await expect(editor.getByLabel("Title", { exact: true }), "measured before the options arrived").toHaveCount(0);
-    // C99 (Task 92-5 fix round 1): the editor's options first (the Title field comes with them); under load, Repeat chosen before they
-    // arrived did not take, and the test timed out on "First due date"
-    await expect(editor.getByLabel("Title", { exact: true })).toBeVisible({ timeout: 15_000 });
-    await page.setExtraHTTPHeaders({});
-    expect(await repeat.boundingBox()).toEqual(loading);
+    // C99: with two tax rates, which wrap beside "Prices include tax" on a phone, then on a computer. The helper also waits for the editor's
+    // options (the Title field comes with them; Task 92-5 fix round 1: Repeat chosen before they arrived did not take)
+    const phone = await steadyWhileLoading(page, 390);
+    await expect(phone.getByRole("checkbox", { name: /^City tax/ })).toBeVisible();
+    await phone.getByRole("button", { name: "Close" }).click();
+    await expect(phone).toBeHidden();
+    const editor = await steadyWhileLoading(page, 1440);
     await editor.getByLabel("Line 1: what it is").fill("Maintenance plan");
     await editor.getByLabel("Line 1: price").fill("49");
     await editor.getByRole("checkbox", { name: "Line 1: taxed" }).uncheck();
