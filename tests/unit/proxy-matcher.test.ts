@@ -82,6 +82,7 @@ test.each([
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
   "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
   "/api/hooks/twilio/status",
+  "/api/hooks/twilio/voice/out",
   "/u/tok", // unsubscribe and review links: the signed token is the only check
   "/r/tok",
   "/c/tok", // a connect invite link, its start and the providers' callbacks: the token or the invite's state is the only check (Task 69)
@@ -125,6 +126,7 @@ const API_ROUTES: Record<string, boolean> = {
   "/api/hooks/twilio/inbound": false,
   "/api/hooks/twilio/status": false,
   "/api/hooks/twilio/voice/[step]": false,
+  "/api/hooks/twilio/voice/out": false, // a call out's TwiML (Task R4b-1): the call's random key and Twilio's signature, no session
 };
 
 test("every /api route is listed, and only the session routes go through the proxy", () => {

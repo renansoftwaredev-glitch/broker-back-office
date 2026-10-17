@@ -13,6 +13,8 @@
 //   POST /2010-04-01/Accounts/{AC}/Messages.json                          send (MessagingServiceSid, To, Body, StatusCallback; From from the
 //                                                                         service's sender pool, else 21606)
 //   GET  /2010-04-01/Accounts/{AC}/Messages/{SM}.json                     a message's status
+//   POST /2010-04-01/Accounts/{AC}/Calls.json                             a call out (To, From: one of the account's numbers, else 21210; Url,
+//                                                                         Method, StatusCallback, StatusCallbackMethod, Timeout; Task R4b-1)
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
 //   GET  /v1/CustomerProfiles/{BU}                                        a Trust Hub customer profile (trusthub.twilio.com; Task 29)
@@ -47,6 +49,8 @@ export type MockNumber = {
 export type MockService = { sid: string; friendly_name: string; inbound_request_url: string | null; use_inbound_webhook_on_number: boolean; numbers: string[] };
 // from: the number the send asked for (Task R4a-2), null when the service picked
 export type MockMessage = { sid: string; to: string; body: string; messaging_service_sid: string; status_callback: string; status: string; from: string | null };
+// a call out the app asked for (Task R4b-1): the form as Twilio got it
+export type MockCall = { sid: string; to: string; from: string; url: string; method: string; status_callback: string; status_callback_method: string; timeout: string };
 export type MockAccount = {
   sid: string;
   token: string;
@@ -55,6 +59,7 @@ export type MockAccount = {
   numbers: MockNumber[];
   services: MockService[];
   messages: MockMessage[];
+  calls: MockCall[];
   profiles: { sid: string; status: string }[];
   brands: MockBrand[];
   campaigns: MockCampaign[];
@@ -81,6 +86,8 @@ export type TwilioMock = {
   pricingStatus: number | null;
   /** The next answers for a send (Messages create) instead of accepting it, one per send, in order. */
   failSend: MockAnswer[];
+  /** The next answers for a call out (Calls create) instead of placing it, one per call, in order (Task R4b-1). */
+  failCall: MockAnswer[];
   /** The next answers for a buy (IncomingPhoneNumbers create), one per buy, in order. */
   failBuy: MockAnswer[];
   /** The next answers for a Messaging Service create, one per create, in order. */
@@ -120,7 +127,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     url: "",
     accounts: new Map(),
     addAccount({ status = "active", type = "Full" } = {}) {
-      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [], profiles: [], brands: [], campaigns: [] };
+      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [], calls: [], profiles: [], brands: [], campaigns: [] };
       mock.accounts.set(account.sid, account);
       return account;
     },
@@ -164,6 +171,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     localPrice: "1.15",
     pricingStatus: null,
     failSend: [],
+    failCall: [],
     failBuy: [],
     failService: [],
     recordings: new Map(),
@@ -274,6 +282,25 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       const message: MockMessage = { sid: sid("SM"), to: form.To ?? "", body: form.Body ?? "", messaging_service_sid: service.sid, status_callback: form.StatusCallback ?? "", status: "accepted", from: form.From ?? null };
       account.messages.push(message);
       return json(response, 201, { ...message, account_sid: account.sid });
+    }
+    if (rest === "/Calls.json" && method === "POST") {
+      const fail = mock.failCall.shift();
+      if (fail) return json(response, fail.status, fail.body ?? {});
+      if (!form.To) return error(response, 400, 21201, "No 'To' number is specified");
+      if (!account.numbers.some((n) => n.phone_number === form.From)) return error(response, 400, 21210, "'From' phone number not verified");
+      if (!/^https?:\/\//.test(form.Url ?? "")) return error(response, 400, 21205, "Url is not a valid URL");
+      const call: MockCall = {
+        sid: sid("CA"),
+        to: form.To,
+        from: form.From!,
+        url: form.Url!,
+        method: form.Method ?? "POST",
+        status_callback: form.StatusCallback ?? "",
+        status_callback_method: form.StatusCallbackMethod ?? "POST",
+        timeout: form.Timeout ?? "60",
+      };
+      account.calls.push(call);
+      return json(response, 201, { sid: call.sid, to: call.to, from: call.from, status: "queued", direction: "outbound-api", account_sid: account.sid });
     }
     if (rest && (m = /^\/Messages\/(SM[0-9a-f]{32})\.json$/.exec(rest)) && method === "GET") {
       const message = account.messages.find((x) => x.sid === m![1]);

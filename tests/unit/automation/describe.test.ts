@@ -127,6 +127,14 @@ const NOT_REASONS: Record<string, string> = {
   CV008: "a bulk action on more than 100 conversations",
   // fix round 1, M-2: a note whose words, once private numbers are masked, would pass 5,000 characters
   CV009: "a note too long once masked",
+  // Task R4b-1: calls out (call_start) and outcomes (call_outcome_set), said by CODE_MESSAGES; never a run's reason
+  CL001: "call_start's no-oracle refusal of a contact the member does not reach",
+  CL002: "a call by someone with no cell saved",
+  CL003: "a call to a contact with no phone",
+  CL004: "a call from a number that is not the client's",
+  CL005: "call_outcome_set's no-oracle refusal of a call the member does not reach",
+  CL006: "an outcome on a call that was neither made nor answered",
+  CL007: "an outcome that can no longer change",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

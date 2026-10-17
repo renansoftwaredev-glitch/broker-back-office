@@ -67,6 +67,64 @@ export function voiceAnswer(
   return twiml(`${first}<Dial timeout="${n.ring_seconds}" action="${esc(urls.after)}"${record}>${numbers}</Dial>`);
 }
 
+// ---------------------------------------------------------------- calls out (Task R4b-1, ring-my-phone)
+
+/** A call out's TwiML address: our call id and its random key, nothing else (EF14). The route compares the key's hash and verifies the
+ *  signature over exactly this; `notice` is the recording notice the contact hears before the two are connected. */
+export const outUrl = (callId: number, key: string, part?: "notice") =>
+  appUrl(`/api/hooks/twilio/voice/out?call=${callId}&k=${key}${part ? `&part=${part}` : ""}`);
+/** Where Twilio posts a call out's end: Task 83's status step, found by the same id and key (the call's To is the person's cell, no number
+ *  of ours). */
+export const outStatusUrl = (callId: number, key: string) => appUrl(`/api/hooks/twilio/voice/status?call=${callId}&k=${key}`);
+
+/** [A] How long the person's cell rings before Twilio gives up (the Calls resource's Timeout; Twilio may add about 5 seconds). */
+export const RING_AGENT_SECONDS = 25;
+
+/** What call_connect hands the route: the contact's number and first name, and the business number with its recording settings. */
+export type OutDial = { first_name: string | null; to: string; from: string; record_calls: boolean; record_notice: string };
+
+/**
+ * The person answered their cell (Twilio's <Dial> and <Number> pages): they hear who they are connected to, then the Dial calls the contact
+ * from the business number (callerId: a Twilio number of the account), and the contact's answer reports to `leg` (Task 83's step), so a
+ * call whose contact hangs up first still reads as answered. With recording on (Task 93's rule) the person hears the notice, the contact
+ * hears it on their end after they answer and before the two are connected (<Number url>, which may hold only <Say> or <Play>), and the
+ * Dial records from the answer, each side on its own channel, its recording's id to `recording`. Every value is XML-escaped.
+ */
+export function outboundTwiml(d: OutDial, urls: { notice: string; recording: string; leg: string }): string {
+  const name = d.first_name?.trim() || "your contact";
+  const notice = d.record_calls ? say(d.record_notice) : "";
+  const record = d.record_calls
+    ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
+    : "";
+  const whisper = d.record_calls ? ` url="${esc(urls.notice)}"` : "";
+  return twiml(
+    `${say(`Connecting you to ${name}.`)}${notice}<Dial callerId="${esc(d.from)}"${record}><Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"${whisper}>${esc(d.to)}</Number></Dial>`,
+  );
+}
+
+const CALL_SID = /^CA[0-9a-f]{32}$/;
+
+/**
+ * Rings the person's cell from the business number through the client's own account (Calls create: To, From, Url, Method, StatusCallback,
+ * StatusCallbackMethod, Timeout; see the report for the page). Twilio's Call SID, or a ProviderError (TWILIO_<code>, a timeout …).
+ */
+export async function ringAgent(auth: TwilioAuth, call: { cell: string; from: string; url: string; statusCallback: string }): Promise<string> {
+  const answer = await twilioCall<{ sid?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Calls.json`, {
+    method: "POST",
+    form: {
+      To: call.cell,
+      From: call.from,
+      Url: call.url,
+      Method: "POST",
+      StatusCallback: call.statusCallback,
+      StatusCallbackMethod: "POST",
+      Timeout: String(RING_AGENT_SECONDS),
+    },
+  });
+  if (typeof answer.sid !== "string" || !CALL_SID.test(answer.sid)) throw new ProviderError("TWILIO_ANSWER_INVALID", 201, true, null);
+  return answer.sid;
+}
+
 /** What answered the number's calls before Trifecta (IncomingPhoneNumber's own fields), kept to put back when calls are switched off. */
 export type VoiceBefore = {
   voice_url: string;

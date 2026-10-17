@@ -34,6 +34,9 @@ const ALLOWED = [
   // Task 83: a voicemail's audio. The call row is read with the member's own session (row-level security, aal2) first; only then is the
   // client's Auth Token read, through scopedDb, to fetch the recording from the client's own Twilio account
   "src/app/(app)/clients/*/calls/*/voicemail/route.ts", // [clientId] and [callId] read as glob classes, so *
+  // Task R4b-1: the Call button. call_start runs with the member's own session (reach, the contact, their cell, the number, the voice gate)
+  // first; only then is the client's Auth Token read, through scopedDb, to ring the person's cell from the client's own Twilio account
+  "src/lib/actions/calls.ts",
   // Task 84a (ruling 53): the signer link has no user, like /d/; its helpers read the sealed contract and store the signed copy, and the
   // send action reads the member's own upload (signing_document_key checks the member uploaded it) and calls the service-role steps
   "src/app/(public)/s/**",
@@ -232,7 +235,9 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)
+  "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // a call out's end: the call by our id, holding its key's hash (Task R4b-1)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
+  "src/app/api/hooks/twilio/voice/out/route.ts: from calls", // the call out by our id, holding its key's hash, and its client (Task R4b-1)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
   "src/lib/automation/run.ts: rpc engine_claim",

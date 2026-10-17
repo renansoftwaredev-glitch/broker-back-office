@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
+import { keyMatches } from "@/lib/automation/webhooks";
 import { contactFor } from "@/lib/connectors/sms-inbound";
 import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
-import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
+import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, outStatusUrl, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
 import type { Json } from "@/lib/database.types";
 import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -33,6 +35,10 @@ import { failureCode } from "@/lib/sync/worker";
 // signature checks follow. Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever
 // arrives. Every answer is TwiML well inside Twilio's 15 seconds (row 62). A failure that every try repeats (C81: SQLSTATE class 22 or 23)
 // answers 200 with the fallback's own words (what a 500 makes Twilio fetch); any other answers 500.
+// Task R4b-1: a call out (ring-my-phone) ends at status?call=<our id>&k=<its key>, as startCall gave Twilio (its To is the person's cell,
+// no number of ours): the call row by our id, holding the hash of that key, names the client, and the same AccountSid and signature checks
+// follow (over that address). Its end goes through call_record like any call's (length, never answered means not answered), with `ended`,
+// which closes a call out (connecting -> ended, still ringing the person's cell -> not connected); a call out is never a missed call.
 // Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
 // address or a token.
 export const maxDuration = 20;
@@ -42,6 +48,8 @@ const E164 = /^\+[1-9][0-9]{1,14}$/;
 const CALL = /^CA[0-9a-f]{32}$/;
 const RECORDING = /^RE[0-9a-f]{32}$/;
 const ENDED = new Set(["completed", "busy", "no-answer", "failed", "canceled"]);
+const OUT_ID = /^[1-9][0-9]{0,17}$/;
+const OUT_KEY = /^[A-Za-z0-9_-]{32}$/;
 const xml = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
 const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
 // Task 92: the one answer for a number, call or client that is not live (see above)
@@ -53,6 +61,7 @@ const BY_CALL: Partial<Record<VoiceStep, "CallSid" | "ParentCallSid">> = { recor
 
 type Client = { name: string; deleted_at: string | null; messaging_settings: { twilio_account_sid: string | null } | null };
 type Owner = { client_id: number; clients: Client | null };
+type OutCall = Owner & { id: number; provider_call_id: string; out_key_sha256: string | null };
 type NumberRow = {
   id: number;
   client_id: number;
@@ -74,16 +83,32 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     const body = await readCapped(request);
     if (body === null) return refused();
     const params = Object.fromEntries(new URLSearchParams(body));
+    const address = new URL(request.url).searchParams;
+    // a call out's end (Task R4b-1): found by our id and its key, never by a number
+    const out = step === "status" && address.has("call") ? { id: address.get("call") ?? "", key: address.get("k") ?? "" } : null;
     const byCall = BY_CALL[step];
     const callSid = byCall ? (params[byCall] ?? "") : (params.CallSid ?? "");
-    if (byCall ? !CALL.test(callSid) : !E164.test(params.To ?? "")) return refused();
+    if (out) {
+      if (!OUT_ID.test(out.id) || !OUT_KEY.test(out.key)) return plain(step);
+    } else if (byCall ? !CALL.test(callSid) : !E164.test(params.To ?? "")) return refused();
 
     const admin = createAdminSupabase();
-    // the one cross-client lookup (ruling 53): the client that owns the called number, or (recording, leg) the call `in` recorded, with
-    // that client's Twilio account; everything after it is that client's only
+    // the one cross-client lookup (ruling 53): the client that owns the called number, or (recording, leg) the call `in` recorded, or (a call
+    // out's end) the call out by our id and key, with that client's Twilio account; everything after it is that client's only
     let number: NumberRow | null = null;
     let owner: Owner | null;
-    if (byCall) {
+    let outCall: OutCall | null = null;
+    if (out) {
+      const { data: found, error } = await admin
+        .from("calls")
+        .select("id, client_id, provider_call_id, out_key_sha256, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
+        .eq("id", Number(out.id))
+        .eq("direction", "out")
+        .maybeSingle();
+      if (error) throw new DbError("find the call", error.code);
+      const row = found as OutCall | null;
+      owner = outCall = row?.out_key_sha256 && keyMatches(row.out_key_sha256, createHash("sha256").update(out.key).digest("hex")) ? row : null;
+    } else if (byCall) {
       const { data: found, error } = await admin
         .from("calls")
         .select("client_id, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
@@ -123,13 +148,30 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       throw failure;
     }
     const signature = request.headers.get("x-twilio-signature");
-    if (!twilioSignatureMatches(token, voiceStepUrl(step), params, signature)) {
+    if (!twilioSignatureMatches(token, out ? outStatusUrl(Number(out.id), out.key) : voiceStepUrl(step), params, signature)) {
       // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
       if (signature) noteWebhook("twilio", String(owner.client_id), true);
       return refused();
     }
     noteWebhook("twilio", String(owner.client_id), false);
     if (!CALL.test(callSid)) return xml(step === "in" || step === "after" ? HANG_UP : twiml(""));
+    if (outCall) {
+      // the call out's own Twilio id (startCall or call_connect set it; a call whose answer from Twilio was lost has it set here); another
+      // call's end changes nothing
+      if (outCall.provider_call_id !== callSid) {
+        if (!outCall.provider_call_id.startsWith("pending-")) return xml(twiml(""));
+        const named = await db.update("calls", { provider_call_id: callSid }).eq("id", outCall.id).like("provider_call_id", "pending-%");
+        if (named.error) throw new DbError("name the call", named.error.code);
+      }
+      if (ENDED.has(params.CallStatus ?? "")) {
+        const saved = await db.rpc("call_record", {
+          p_call: { provider: "twilio", provider_call_id: callSid, duration_seconds: seconds(params.CallDuration) ?? null, answered: false, ended: true },
+        });
+        if (saved.error) throw new DbError("record the call", saved.error.code);
+      }
+      noteWebhook("twilio", "app", false);
+      return xml(twiml(""));
+    }
 
     const call = { provider: "twilio", provider_call_id: callSid, direction: "in", ...(number && { phone_number_id: number.id }) };
     const record = async (fields: Record<string, Json>) => {

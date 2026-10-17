@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { defaultGreeting, RECORD_NOTICE, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
+import { expect, test, vi } from "vitest";
+import { defaultGreeting, outboundTwiml, outStatusUrl, outUrl, RECORD_NOTICE, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
 
 // The TwiML the voice route answers with (engine Task 83; task-83-verify.md rows 1-9, 19-23, 35-38): every forward number rings at once
 // inside one <Dial> for the number's ring time, and what the Dial did goes to `after`; with no forward number the greeting and the voicemail
@@ -73,4 +73,39 @@ test("recording off: no notice and no record attribute", () => {
   const twiml = voiceAnswer(number(["+13125550100"], null, false), "Northside Heating", URLS);
   expect(twiml).not.toContain("recorded.");
   expect(twiml).not.toContain("record=");
+});
+
+// Task R4b-1 (ring-my-phone; Twilio's <Dial> and <Number> pages, see the report): the person answered their cell. They hear who they are
+// connected to, then the Dial calls the contact from the business's number (callerId), and the contact's answer reports to `leg`, so a call
+// whose contact hangs up first still reads as answered. A number that records: the person hears the notice, the contact hears it on their
+// end before the two are connected (<Number url>, which runs only <Say> or <Play>), and the Dial records from the answer as Task 93's does.
+const OUT = { notice: "https://app.test/api/hooks/twilio/voice/out?call=7&k=K&part=notice", recording: URLS.recording, leg: URLS.leg };
+const dial = (first_name: string | null, record_calls = false, record_notice = RECORD_NOTICE) => ({ first_name, to: "+13125550111", from: "+13125550188", record_calls, record_notice });
+
+test("a call out: who they are connected to, then the Dial from the business's number to the contact", () => {
+  expect(outboundTwiml(dial("Ann"), OUT)).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response>${say("Connecting you to Ann.")}<Dial callerId="+13125550188"><Number statusCallbackEvent="answered" statusCallback="${URLS.leg}">+13125550111</Number></Dial></Response>`,
+  );
+});
+
+test("a call out on a number that records: both hear the notice, and the call is recorded from the answer", () => {
+  const number = `<Number statusCallbackEvent="answered" statusCallback="${URLS.leg}" url="${OUT.notice.replaceAll("&", "&amp;")}">+13125550111</Number>`;
+  const recorded = ` record="record-from-answer-dual" recordingStatusCallback="${URLS.recording}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`;
+  expect(outboundTwiml(dial("Ann", true, "Calls are recorded for training."), OUT)).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response>${say("Connecting you to Ann.")}${say("Calls are recorded for training.")}<Dial callerId="+13125550188"${recorded}>${number}</Dial></Response>`,
+  );
+});
+
+test("a contact with no first name is 'your contact'; a name is escaped", () => {
+  expect(outboundTwiml(dial(null), OUT)).toContain(say("Connecting you to your contact."));
+  expect(outboundTwiml(dial("  "), OUT)).toContain(say("Connecting you to your contact."));
+  expect(outboundTwiml(dial(`Jo & "Al" <x>`), OUT)).toContain("Connecting you to Jo &amp; &quot;Al&quot; &lt;x&gt;.");
+});
+
+test("a call out's addresses carry its id and key only, on the app's own address (EF14)", () => {
+  vi.stubEnv("APP_URL", "https://app.test/");
+  expect(outUrl(7, "k_ey-1")).toBe("https://app.test/api/hooks/twilio/voice/out?call=7&k=k_ey-1");
+  expect(outUrl(7, "k_ey-1", "notice")).toBe("https://app.test/api/hooks/twilio/voice/out?call=7&k=k_ey-1&part=notice");
+  expect(outStatusUrl(7, "k_ey-1")).toBe("https://app.test/api/hooks/twilio/voice/status?call=7&k=k_ey-1");
+  vi.unstubAllEnvs();
 });

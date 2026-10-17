@@ -152,6 +152,14 @@ export const CODE_MESSAGES: Record<string, string> = {
   CV007: "Notes can be changed for 15 minutes after they are written. This one can no longer change.",
   CV008: "Choose 100 conversations or fewer at a time.",
   CV009: "This note is too long once private numbers are hidden. Shorten it.", // fix round 1, M-2: masking lengthens the stored words
+  // Task R4b-1: calls out (call_start: a contact the member does not reach reads as not found) and their outcomes (call_outcome_set)
+  CL001: "This contact was not found. Open the contact again.",
+  CL002: "To call, add your cell in Settings, My calls.",
+  CL003: "This contact has no phone number to call.",
+  CL004: "This business has no number to call from. An owner or admin can connect one in Settings, Connections.",
+  CL005: "This call was not found. Open the conversation again.",
+  CL006: "An outcome is for a call that was made or answered.",
+  CL007: "A call's outcome can be changed for 15 minutes after it is chosen. This one can no longer change.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
