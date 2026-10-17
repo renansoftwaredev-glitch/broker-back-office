@@ -530,6 +530,13 @@ test.describe.serial("conversations", () => {
       await expect(mara.getByRole("radio", { name: "Text" })).toBeEnabled();
       await mara.locator("label", { hasText: /^Text$/ }).click();
       await expect(mara.getByLabel("From")).toHaveText("Demo number");
+      // fix round 3 (EN284): with the demo's approved texting, a text meets every gate and is recorded, never sent
+      await mara.getByRole("combobox", { name: "Message" }).fill("We can come at 9.");
+      await mara.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(mara.getByText("Demo: not sent.", { exact: true })).toBeVisible();
+      const texted = page.getByRole("region", { name: /^Messages and calls with Mara Demo/ });
+      await expect(texted).toContainText("We can come at 9."); // with the business name and STOP line its first text gets
+      await expect(texted.getByText("Demo: not sent", { exact: true })).toHaveCount(2); // the seeded email and this text
       await mara.locator("label", { hasText: /^Email$/ }).click();
       await mara.getByLabel("Subject").fill("Your visit");
       await mara.getByRole("combobox", { name: "Message" }).fill("See you Thursday.");
@@ -537,7 +544,7 @@ test.describe.serial("conversations", () => {
       await expect(mara.getByText("Demo: not sent.", { exact: true })).toBeVisible();
       const thread = page.getByRole("region", { name: /^Messages and calls with Mara Demo/ });
       await expect(thread).toContainText("See you Thursday.");
-      await expect(thread.getByText("Demo: not sent", { exact: true }).last()).toBeVisible();
+      await expect(thread.getByText("Demo: not sent", { exact: true })).toHaveCount(3);
       await axe(page);
     } finally {
       await deleteAgency(made.agencyId);

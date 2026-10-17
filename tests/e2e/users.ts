@@ -1833,10 +1833,21 @@ export async function seedComposer(clientId: number): Promise<{ dex: number; car
 }
 
 // Fix round 2 (EN283): in a demo agency's client, Mara (a phone and an email, emailed last), so her conversation opens on Email with Text
-// also on. Removed with the agency.
+// also on. Fix round 3 (EN284): the client's texting approved as the demo seed approves it (demoSendingRules, demo.test.ts's state), and
+// Mara agreed to texts and lives where it is afternoon now, so a text meets every gate and is recorded "Demo: not sent". Removed with the
+// agency.
 export async function seedDemoConversation(clientId: number): Promise<number> {
   const admin = adminClient();
-  const mara = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Mara", last_name: "Demo", phone: "+13125550181", email: "mara.e2e@example.test" }).select("id").single(), "add Mara").id;
+  const zones = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+  const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const timezone = zones.find((z) => hourIn(z) >= 11 && hourIn(z) <= 17);
+  if (!timezone) throw new Error("no zone is in the afternoon now");
+  must(await admin.from("messaging_settings").upsert({ client_id: clientId, sms_provider: "twilio", a2p_status: "approved", a2p_provider: "twilio" }, { onConflict: "client_id" }).select("client_id"), "approve the demo client's texting");
+  const mara = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Mara", last_name: "Demo", phone: "+13125550181", email: "mara.e2e@example.test", timezone }).select("id").single(), "add Mara").id;
+  must(
+    await admin.from("consents").insert({ client_id: clientId, contact_id: mara, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
+    "Mara agrees to texts",
+  );
   must(
     await admin
       .from("messages")
