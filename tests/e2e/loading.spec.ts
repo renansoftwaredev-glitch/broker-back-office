@@ -118,7 +118,10 @@ test.describe.serial("loading states", () => {
       // waitFor watches the page itself (each frame), so `shown` is when the loading state appeared, not when a poll noticed it
       await (inside ? busy.getByRole("status").filter({ hasText: `Loading ${inside}` }) : busy.getByRole("heading", { level: 1, name: title, exact: true })).waitFor({ timeout: 15_000 });
       const shown = Date.now();
-      if (inside) await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
+      if (inside) {
+        await expect(busy.getByRole("status")).toHaveText(`Loading ${inside}`); // the exact words (the wait above matched part of them)
+        await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
+      }
       // then the page takes its place
       await busy.first().waitFor({ state: "detached", timeout: 15_000 });
       expect(Date.now() - shown, `${title}'s loading state was up before its data`).toBeGreaterThan(1_000);
