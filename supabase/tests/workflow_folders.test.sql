@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(39);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -61,6 +61,10 @@ select hasnt_function('private', 'workflow_folders_from_labels', 'and the functi
 select ok((select position('for no key update' in d) between 1 and position('pg_advisory_xact_lock' in d)
            from (select pg_get_functiondef('public.workflow_folder_delete(bigint)'::regprocedure) as d) x),
   'a folder delete locks the rows before the client lock');
+-- fix round 1 (M1): then it locks the folder fully, so a workflow moving into it waits for the delete instead of losing its place
+select ok((select position('for update' in d) > position('pg_advisory_xact_lock' in d) and position('pg_advisory_xact_lock' in d) > 0
+           from (select pg_get_functiondef('public.workflow_folder_delete(bigint)'::regprocedure) as d) x),
+  'and then locks the folder fully');
 -- ids read here as superuser, for the checks across clients below
 alter table fx add column bfolder bigint, add column asales bigint;
 update fx set bfolder = (select folder_id from workflows where id = fx.wx), asales = pg_temp.folder(fx.a, 'Sales');

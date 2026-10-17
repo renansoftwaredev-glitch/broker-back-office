@@ -1,7 +1,8 @@
 -- Task 92-10a: workflow folders polish (rows C61 and C65).
 --  * C61: public.workflow_folder_delete row-locks the folder and its subfolders before the client's folder lock. That is the order a move
 --    takes them (its row, then the lock in private.workflow_folders_check), so a delete and a move no longer deadlock (40P01). It reads the
---    folder after the locks, so a move of it that commits meanwhile is seen and its contents go where it is now (Task 97 review m6).
+--    folder after the locks, so a move of it that commits meanwhile is seen and its contents go where it is now (Task 97 review m6), and
+--    locks it fully then, so a workflow moved into it meanwhile goes up with the rest instead of to no folder (fix round 1, M1).
 --    Re-created from its newest body (20261014205808_workflow_folders.sql), grants restated.
 --  * C65: workflows.folder, the free-text label before folders (Task 97: read only, no longer written), goes, with
 --    private.workflow_folders_from_labels, which read it once to make the folders. Nothing else reads it (task-92-10a-report.md).
@@ -33,8 +34,10 @@ begin
   order by f.id
   for no key update;
   perform pg_advisory_xact_lock(hashtextextended('workflow_folders', v_client));
-  -- read after the locks: a move of the folder that went through meanwhile is seen
-  select * into v_f from public.workflow_folders f where f.id = p_folder_id;
+  -- read after the locks: a move of the folder that went through meanwhile is seen. Locked fully now (M1): a workflow moving into it waits,
+  -- then is refused (the folder is gone), instead of committing between the moves below and the delete and losing its place to the
+  -- foreign key's "set null". Only after the client's lock: a new folder's trigger takes that lock before it key-shares this row.
+  select * into v_f from public.workflow_folders f where f.id = p_folder_id for update;
   if not found then
     return; -- another delete took it meanwhile: nothing is left to move
   end if;
