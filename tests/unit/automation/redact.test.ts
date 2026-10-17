@@ -69,3 +69,23 @@ test("a long run of http:// is read quickly", () => {
   expect(redact(`${run}https://app.example.test/d/${"S".repeat(43)}`)).toMatch(/http:\/\/\[document link\]$/);
   expect(performance.now() - start).toBeLessThan(1000);
 });
+
+// Fix round 1 (M3): the cap on each kind's own scheme pattern. A host of 255 is one scheme link; a host of 256 is past the cap, so the bare
+// pattern takes the tail and leaves the start ("https://hhh"). Any one pattern without its cap (or with a larger one) takes all 256.
+test("each kind's scheme link is capped at 255 characters before its marker", () => {
+  const tag = "T".repeat(43);
+  const kinds: [string, string, string][] = [
+    ["d", tag, "[document link]"],
+    ["p", tag, "[proposal link]"],
+    ["s", tag, "[signing link]"],
+    ["i", tag, "[invoice link]"],
+    ["e", tag, "[estimate link]"],
+    ["u", `eyJjIjoxfQ.${tag}`, "[unsubscribe link]"],
+    ["r", `eyJjIjoxfQ.${tag}`, "[review link]"],
+    ["pay", `TjEy.${tag}`, "[payment link]"],
+  ];
+  for (const [kind, token, words] of kinds) {
+    expect(redact(`https://${"h".repeat(255)}/${kind}/${token}`), `${kind} at 255`).toBe(words);
+    expect(redact(`https://${"h".repeat(256)}/${kind}/${token}`), `${kind} at 256`).toBe(`https://hhh${words}`);
+  }
+});

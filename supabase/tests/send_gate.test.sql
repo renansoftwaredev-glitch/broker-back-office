@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(123);
+select plan(124);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -439,6 +439,16 @@ select is(private.redact_text('a https://x.test/pay/TjEy.' || repeat('P', 43) ||
   'a [payment link] b [payment link] c [payment link] d login.test/[payment link] e x.test/pay/short.tag', 'a pay link keeps no token (EN233)');
 select is(private.redact_json(jsonb_build_object('p', 'x.test/pay/TjEy.' || repeat('P', 43))), '{"p": "[payment link]"}'::jsonb,
   'a JSON value holding only a pay link keeps no token');
+-- Task 92-12 (C127, fix round 1 M3): each kind's scheme pattern is capped at 255 characters, as in the TypeScript twin. A host of 255 is one
+-- scheme link; a host of 256 leaves its start ("https://hhh") to the bare pattern. Any one pattern without its cap would take all 256.
+select is((select array_agg(private.redact_text('https://' || repeat('h', w.n) || '/' || v.k || '/' || v.t) order by v.k collate "C", w.n)
+           from (values ('d', repeat('T', 43)), ('p', repeat('T', 43)), ('s', repeat('T', 43)), ('i', repeat('T', 43)), ('e', repeat('T', 43)),
+                        ('u', 'eyJjIjoxfQ.' || repeat('T', 43)), ('r', 'eyJjIjoxfQ.' || repeat('T', 43)), ('pay', 'TjEy.' || repeat('T', 43))) v (k, t)
+           cross join (values (255), (256)) w (n)),
+  array['[document link]', 'https://hhh[document link]', '[estimate link]', 'https://hhh[estimate link]', '[invoice link]', 'https://hhh[invoice link]',
+        '[proposal link]', 'https://hhh[proposal link]', '[payment link]', 'https://hhh[payment link]', '[review link]', 'https://hhh[review link]',
+        '[signing link]', 'https://hhh[signing link]', '[unsubscribe link]', 'https://hhh[unsubscribe link]'],
+  'each kind''s scheme link is capped at 255 characters before its marker (C127)');
 
 -- ---------------------------------------------------------------- connection secrets (service role only)
 select ok(not has_function_privilege('authenticated', 'public.connection_secret_read(bigint, text)', 'execute'), 'secrets are read by the service role only');
