@@ -251,7 +251,9 @@ describe("fix round 1", () => {
     expect(await declineKind(stripe, invoice([["pi_new", 100, "open"], ["pi_old", 200, "open"]]), opts)).toBe("hard");
     expect(await declineKind(stripe, invoice([["pi_old", 300, "paid"], ["pi_new", 200, "open"]]), opts)).toBe("soft"); // a paid one is no attempt
     expect(await declineKind(stripe, invoice([["pi_broken", 200, "open"]]), opts)).toBe("unread");
-    expect(await declineKind(stripe, invoice([]), opts)).toBe("soft");
+    expect(await declineKind(stripe, invoice([]), opts)).toBe("unread"); // re-review O-1: no attempt found is nothing read
+    expect(await declineKind(stripe, invoice([["pi_old", 300, "paid"]]), opts)).toBe("unread"); // only a paid one: no unpaid attempt
+    expect(await declineKind(stripe, {} as Stripe.Invoice, opts)).toBe("unread"); // no payments list at all
     quiet.mockRestore();
   });
 });

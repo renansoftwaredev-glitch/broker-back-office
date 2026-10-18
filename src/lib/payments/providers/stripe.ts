@@ -266,14 +266,14 @@ const at = (seconds: number | null | undefined) => new Date((seconds ?? Date.now
  */
 /** Task 101: what the invoice's latest attempt was: a hard decline, a soft one, or not read. The newest unpaid PaymentIntent by its
  *  InvoicePayment's `created` (fix round 1, M-3: never the list's order), then its last error (decline code and the issuer's advice,
- *  declines.ts). A read that fails is "unread" (M-1): recorded as STRIPE_DECLINE_UNREAD, which neither sets nor clears "Card can't be
+ *  declines.ts). No such attempt, or a read that fails, is "unread" (M-1, re-review O-1): recorded as STRIPE_DECLINE_UNREAD, which neither sets nor clears "Card can't be
  *  used", so a known hard decline is never cleared by it; the retries go on as for a soft one. Logs its code only. */
 export async function declineKind(stripe: Stripe, invoice: Stripe.Invoice, opts: { stripeAccount: string }): Promise<"hard" | "soft" | "unread"> {
   const newest = (invoice.payments?.data ?? [])
     .filter((p) => p.status !== "paid" && p.payment?.type === "payment_intent")
     .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))[0];
   const intent = idOf(newest?.payment?.payment_intent);
-  if (!intent) return "soft";
+  if (!intent) return "unread"; // re-review O-1: no attempt found means nothing was read, so a known hard decline is not cleared
   try {
     const error = (await stripe.paymentIntents.retrieve(intent, {}, opts)).last_payment_error;
     return stripeCardUnusable(error?.decline_code, error?.advice_code) ? "hard" : "soft";
