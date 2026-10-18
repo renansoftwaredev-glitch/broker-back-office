@@ -71,8 +71,9 @@ async function transcriptService(auth: TwilioAuth): Promise<string> {
 }
 
 /** A recording or voicemail just completed (the voice route's recording step): ask the client's own Twilio to write it out. One per call
- *  (the row's key): a repeated callback, or a second recording on the same call, asks nothing. Never throws: a failure is stored in words'
- *  code and logged as a code; the call itself is already recorded. */
+ *  (the row's key): a repeated callback, or a second recording on the same call, asks nothing. Never throws: a failure is stored as a
+ *  code (the thread says it in words) and logged as one; the call itself is already recorded. ponytail: a callback that came before the
+ *  transcript id is saved finds nothing (batch transcription takes minutes); the thread then says it did not arrive after 30 minutes. */
 export async function requestTranscript(db: ScopedDb, auth: TwilioAuth, call: { id: number; recordingSid: string; seconds: number | null }): Promise<void> {
   const short = call.seconds !== null && call.seconds < 2; // Twilio does not transcribe under two seconds
   const made = await db.insert("call_transcripts", { call_id: call.id, source_ref: call.recordingSid, ...(short && { status: "failed", failure: "TOO_SHORT" }) });

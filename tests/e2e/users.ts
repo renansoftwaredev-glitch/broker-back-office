@@ -1962,3 +1962,11 @@ export async function seedOpenDeal(clientId: number, contactId: number, name: st
   must(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: stage.pipeline_id, stage_id: stage.id, contact_id: contactId, name }).select("id"), "add the deal");
   return stage.name;
 }
+
+// Task R4b-3: the calling client's number takes calls and records them; `ai` gives the client Stripe's AI add-on (EN217), so a call's
+// summary is written (by the Claude stand-in the e2e app server is pointed at)
+export async function seedRecordingNumber(clientId: number, ai: boolean): Promise<void> {
+  const admin = adminClient();
+  must(await admin.from("phone_numbers").update({ voice_on: true, record_calls: true }).eq("client_id", clientId).select("id"), "record the number's calls");
+  if (ai) must(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "give the AI add-on");
+}

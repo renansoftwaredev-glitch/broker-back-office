@@ -52,7 +52,7 @@ export function CallNotes({ view, noun, className }: { view: TranscriptView; nou
         <details className="group border-t first:border-t-0">
           <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 px-3.5 text-sm font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
             <ChevronRight aria-hidden="true" className="size-4 shrink-0 transition-transform duration-200 ease-out group-open:rotate-90 motion-reduce:transition-none" />
-            Transcript
+            <span>Transcript</span>
             <span className="ml-auto text-xs font-normal text-muted-foreground">
               {lines.length} {lines.length === 1 ? "line" : "lines"}
             </span>
@@ -62,7 +62,8 @@ export function CallNotes({ view, noun, className }: { view: TranscriptView; nou
               const speaker = SPEAKER.exec(line)?.[1];
               return (
                 <p key={i} className="break-words">
-                  {speaker && <b className="mr-1 font-semibold">{speaker}:</b>}
+                  {speaker && <b className="font-semibold">{speaker}:</b>}
+                  {speaker && " "}
                   {speaker ? line.slice(speaker.length + 2) : line}
                 </p>
               );

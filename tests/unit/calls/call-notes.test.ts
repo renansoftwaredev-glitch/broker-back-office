@@ -21,7 +21,7 @@ describe("CallNotes", () => {
     expect(out).toContain("Transcript");
     expect(out).toContain("2 lines");
     expect(out).toContain('role="region" aria-label="Transcript of the call" tabindex="0"');
-    expect(out).toMatch(/<b[^>]*>Contact:<\/b>The AC blows &lt;b&gt;warm&lt;\/b&gt; air\./); // text only, never markup
+    expect(out).toMatch(/<b[^>]*>Contact:<\/b> The AC blows &lt;b&gt;warm&lt;\/b&gt; air\./); // text only, never markup
     expect(out).toContain(">Copy transcript</button>");
     expect(out).toContain('role="status"');
   });
