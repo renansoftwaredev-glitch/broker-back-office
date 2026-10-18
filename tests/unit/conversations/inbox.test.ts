@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 import type { Supabase } from "@/lib/actions/common";
-import { PAGE_SIZE, readInbox } from "@/lib/conversations/inbox";
+import { PAGE_SIZE, readComposer, readInbox } from "@/lib/conversations/inbox";
 import { readFilters } from "@/lib/conversations/words";
 import { fake } from "../actions/fake-supabase";
 
@@ -37,4 +37,18 @@ test("51: the first 50, and more", async () => {
 test("fewer than a page: no more", async () => {
   fake.ok("rpc.conversation_list", rows(12));
   expect((await read()).more).toBe(false);
+});
+
+// Task C158 (C156): when the STOP in force cannot be read (the contact or its client deleted while the page renders: 42501 from
+// contact_texts_stopped), the composer is never told the contact may be texted: the read fails and the page shows its error.
+test("a STOP that cannot be read fails the composer's read, never 'not stopped'", async () => {
+  fake.ok("phone_numbers.select", [{ e164: "+13125550100" }]);
+  fake.ok("snippets.select", []);
+  fake.ok("contact_dnd.select", []);
+  fake.fail("rpc.contact_texts_stopped", { code: "42501" });
+  await expect(readComposer(fake.client() as unknown as Supabase, 7, 70, null)).rejects.toThrow("Could not load the STOP in force.");
+  fake.ok("rpc.contact_texts_stopped", []);
+  expect((await readComposer(fake.client() as unknown as Supabase, 7, 70, null)).stopped).toBe(false);
+  fake.ok("rpc.contact_texts_stopped", [{ source: "sms_stop", stopped_at: "2026-10-18T00:00:00Z" }]);
+  expect((await readComposer(fake.client() as unknown as Supabase, 7, 70, null)).stopped).toBe(true);
 });
