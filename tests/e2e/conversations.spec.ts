@@ -51,6 +51,15 @@ const badge = (page: Page) => page.getByRole("navigation", { name: "Main" }).fir
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 const composerInbox = () => `/clients/${composerClient}/conversations`;
 const composerOf = (page: Page, name: string) => page.getByRole("form", { name: `Reply to ${name}` });
+// A slow phone (Task C152): each animation frame comes 300 ms late, so keys typed meanwhile go first. A picker's insert must leave the caret
+// where the next key goes at once, not a frame later (the flakes at 71–100% CPU: " /" found no reply, and "about" lost its "a").
+const lateFrames = (page: Page) =>
+  page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (run) => frame(() => void window.setTimeout(() => run(performance.now()), 300));
+  });
+// a frame through the late frames: any frame asked for before it has run
+const nextFrame = (page: Page) => page.evaluate(() => new Promise<void>((done) => window.requestAnimationFrame(() => done())));
 
 test.describe.serial("conversations", () => {
   test.beforeAll(async () => {
@@ -369,6 +378,7 @@ test.describe.serial("conversations", () => {
     const box = dex.getByRole("combobox", { name: "Message" });
 
     // "/" at the start of a word opens the saved replies; the arrow keys move, Enter inserts, Escape closes
+    await lateFrames(page);
     await box.click();
     await box.pressSequentially("Hi /on");
     const replies = page.getByRole("listbox", { name: "Saved replies" });
@@ -379,7 +389,9 @@ test.describe.serial("conversations", () => {
     await box.press("Enter");
     await expect(box).toHaveValue("Hi Hi {{contact.first_name}}, this is {{business.name}}. We are on our way now. See you soon.");
     await expect(box).toHaveAttribute("aria-expanded", "false");
-    await box.pressSequentially(" /");
+    await box.pressSequentially(" ");
+    await nextFrame(page); // the caret stays after the space a frame later
+    await box.pressSequentially("/");
     await expect(replies.getByRole("option")).toHaveCount(5); // every reply for texts (none of the pack's is for email only)
     await box.press("ArrowDown");
     await expect(box).toHaveAttribute("aria-activedescendant", (await replies.getByRole("option").nth(1).getAttribute("id"))!);
@@ -651,6 +663,7 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     const ann = composerOf(page, "Ann Rattle");
     await ann.locator("label", { hasText: /^Note$/ }).click(); // the switch's visible part (the radio is visually hidden)
     await expect(ann.getByRole("radio", { name: "Note" })).toBeChecked();
+    await lateFrames(page);
     const box = ann.getByRole("combobox", { name: "Note for your team" });
     await box.fill("Call her back after 3 ");
     await box.press("End");
@@ -660,8 +673,10 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     await expect(box).toHaveAttribute("aria-activedescendant", /.+/);
     await axe(page); // the open picker
     await box.press("Enter");
-    await expect(box).toHaveValue(`Call her back after 3 @${teamStaffEmail} `);
-    await box.pressSequentially("about the rattle, please");
+    await box.pressSequentially("a");
+    await nextFrame(page); // the caret stays after the "a" a frame later
+    await box.pressSequentially("bout the rattle, please");
+    await expect(box).toHaveValue(`Call her back after 3 @${teamStaffEmail} about the rattle, please`);
     await ann.getByRole("button", { name: "Add note" }).click();
     await expect(ann.getByRole("status")).toHaveText("Note added.");
     const thread = page.getByRole("region", { name: /^Messages and calls with Ann Rattle/ });

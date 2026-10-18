@@ -3,6 +3,7 @@
 import { CalendarClock, NotebookPen, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "cn";
 import { control, FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -187,13 +188,15 @@ export function Composer(props: ComposerProps) {
     if (!picker) return;
     const caret = body.current?.selectionStart ?? box.length;
     const text = box.slice(0, picker.start) + option.text + box.slice(caret);
-    setBox(text);
-    setPicker(null);
     const end = picker.start + option.text.length;
-    requestAnimationFrame(() => {
-      body.current?.focus();
-      body.current?.setSelectionRange(end, end);
+    // the new words on the page and the caret after them at once, before the next key: a frame later, keys typed meanwhile would be
+    // left behind it (Task C152: on a busy phone "about" became "bout …a", and " /" found no saved reply)
+    flushSync(() => {
+      setBox(text);
+      setPicker(null);
     });
+    body.current?.focus();
+    body.current?.setSelectionRange(end, end);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
