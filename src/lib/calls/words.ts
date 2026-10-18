@@ -128,3 +128,44 @@ export function callRefusal(reason: string, until: string | undefined, timeZone:
   if (reason === "CLOSED_DAY" && until) return `Today is a closed day for this business. Calls can start again ${when(instant(until), timeZone)}.`;
   return "This call cannot start right now. Try again in a few minutes.";
 }
+
+// ---------------------------------------------------------------- Task R4b-3: a call's transcript and summary
+
+export const SUMMARY_LABELS = ["Wanted", "Agreed", "Next step"] as const;
+export const summaryLines = (summary: string | null): string[] | null => (summary === null ? null : summary.split("\n"));
+const TRANSCRIPT_LATE_MINUTES = 30; // [A] Twilio's batch transcription takes minutes; past this the callback is taken as lost
+const SUMMARY_LATE_MINUTES = 10; // [A] the summary is written right after the transcript (one call to the AI, 20 s at most)
+
+const SKIP_WORDS: Record<string, string> = {
+  AI_PACK_EXCLUDED: "No AI summary: AI is off for funding and credit clients.",
+  AI_HEALTHCARE_EXCLUDED: "No AI summary: AI is off for healthcare clients.",
+  AI_ADDON_NEEDED: "No AI summary: this client's plan has no AI.",
+  AI_CAP_REACHED: "No AI summary: this month's AI spending cap is reached.",
+  AI_REPLIES_USED_UP: "No AI summary: this month's written replies are used up.",
+  AI_NOT_CONFIGURED: "No AI summary: AI is not set up yet.",
+  NO_SPEECH: "Nobody spoke on this recording.",
+};
+const NOT_WRITTEN = "No AI summary: it could not be written for this call.";
+
+export type TranscriptRow = { status: string; body: string | null; summary: string | null; summary_skip: string | null; failure: string | null; created_at: string; updated_at: string };
+export type TranscriptView =
+  | { kind: "pending" | "failed"; words: string }
+  | { kind: "done"; body: string; summary: string[] | null; why: string | null; writing: boolean };
+
+/** What the thread and the timeline show under a call with a recording or voicemail: "Writing out …" until Twilio's callback, a failure in
+ *  words, or the text with its summary (or why there is none, or that it is being written). */
+export function transcriptView(row: TranscriptRow, now: Date, noun: "call" | "voicemail"): TranscriptView {
+  const minutes = (iso: string) => (now.getTime() - Date.parse(iso)) / 60_000;
+  if (row.status === "requested") {
+    return minutes(row.created_at) > TRANSCRIPT_LATE_MINUTES
+      ? { kind: "failed", words: "The transcript did not arrive." }
+      : { kind: "pending", words: `Writing out the ${noun}. This takes a minute or two.` };
+  }
+  if (row.status !== "done" || row.body === null) {
+    return { kind: "failed", words: row.failure === "TOO_SHORT" ? "The recording is too short to write out." : "The transcript could not be made." };
+  }
+  const summary = summaryLines(row.summary);
+  const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_LATE_MINUTES;
+  const why = summary || writing ? null : (SKIP_WORDS[row.summary_skip ?? ""] ?? NOT_WRITTEN);
+  return { kind: "done", body: row.body, summary, why, writing };
+}

@@ -11,13 +11,19 @@ import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { AI_INPUT_KEYS } from "@/lib/automation/catalog";
+import { testBase } from "@/lib/connectors/test-override";
 import { aiCostMicrocents } from "./prices";
 
-export type AiKind = "classify" | "draft" | "summarize";
-export const AI_MODELS = { classify: "claude-haiku-5-5", draft: "claude-sonnet-5-5", summarize: "claude-sonnet-5-5", opus: "claude-opus-5-5" } as const;
+// Task R4b-3: "call" is a call's three-line summary (what they wanted, what was agreed, the next step) on Claude Haiku 5.5 (the brief;
+// verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the masked transcript only.
+export type AiKind = "classify" | "draft" | "summarize" | "call";
+export const AI_MODELS = { classify: "claude-haiku-5-5", draft: "claude-sonnet-5-5", summarize: "claude-sonnet-5-5", call: "claude-haiku-5-5", opus: "claude-opus-5-5" } as const;
 export const DRAFT_MAX = 1_600; // the approval's edit limit (Task 32, AP004)
 export const NOTE_MAX = 2_000;
 const INPUT_MAX = 4_000; // per value: a prompt stays far below Haiku's 100,000-token price step
+// A call's transcript (R4b-3): one value, longer than a review; 40,000 characters [A] is about an hour of talk and about 10,000 tokens
+const TRANSCRIPT_MAX = 40_000;
+export const CALL_LINE_MAX = 300; // [A] each of the summary's three lines (the table allows 900 in all)
 const MAX_TOKENS = 4_096; // thinking at low effort plus an answer of at most 2,000 characters
 // Review I2: the engine tick claims runs for 35 s (ENGINE_BUDGET_MS) inside the route's 60 s, so a call started late in the tick must
 // give up before the platform stops the function (a call cut off there is billed and never counted). Unit-tested against both.
@@ -86,6 +92,7 @@ const SCHEMAS = {
   classify: z.object({ label: z.string() }),
   draft: z.object({ text: z.string() }),
   summarize: z.object({ note: z.string() }),
+  call: z.object({ wanted: z.string(), agreed: z.string(), next_step: z.string() }),
 };
 
 const TASKS = {
@@ -93,6 +100,8 @@ const TASKS = {
   draft: (instructions: string) =>
     `Write one message for the business to send. ${instructions.trim()} Plain text, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, no placeholders in braces, no signature line with a name.`,
   summarize: () => `Summarize the input as a short note for the business's team, at most ${NOTE_MAX.toLocaleString("en-US")} characters.`,
+  call: () =>
+    `The input is the transcript of one phone call or voicemail. Lines starting "Contact:" are the customer, lines starting "Team:" are the business. Summarize it for the business's team as what the caller wanted, what was agreed and the next step: one short plain sentence each, at most ${CALL_LINE_MAX} characters, no line breaks. Write "Nothing agreed." or "No next step." when the call has none. Use only what the transcript says.`,
 };
 
 export type RunAiStepInput = {
@@ -136,10 +145,17 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!aiConfigured(step.client)) throw new AiError("AI_NOT_CONFIGURED");
   // the engine's own retry ladder decides when to try again, so the SDK does not retry; a minute is the most a step waits for an answer
-  const client = step.client ?? new Anthropic({ apiKey: key, maxRetries: 0, timeout: AI_TIMEOUT_MS });
+  // Task R4b-3: ANTHROPIC_BASE_URL is a test-only override (the e2e run's fake); in production one that is not Anthropic's refuses to start
+  let baseURL: string | undefined;
+  try {
+    baseURL = step.client ? undefined : (testBase("ANTHROPIC_BASE_URL") ?? undefined);
+  } catch {
+    throw new AiError("AI_NOT_CONFIGURED");
+  }
+  const client = step.client ?? new Anthropic({ apiKey: key, baseURL, maxRetries: 0, timeout: AI_TIMEOUT_MS });
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
-  const task = step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(step.instructions ?? "") : TASKS.summarize();
+  const task = step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(step.instructions ?? "") : step.kind === "call" ? TASKS.call() : TASKS.summarize();
   const system = [
     "You write for a small business, inside its customer system.",
     "Rules you always follow:",
@@ -148,7 +164,9 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
     "",
     task,
   ].join("\n");
-  const input = Object.fromEntries(AI_INPUT_KEYS.flatMap((name) => (typeof step.input[name] === "string" ? [[name, step.input[name].slice(0, INPUT_MAX)]] : [])));
+  // a call summary reads its transcript only; every other kind the whitelisted values only (never a transcript)
+  const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : AI_INPUT_KEYS;
+  const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, step.input[name].slice(0, step.kind === "call" ? TRANSCRIPT_MAX : INPUT_MAX)]] : [])));
   // Review M1: "<" escaped (JSON keeps its meaning), so a review that types </input> never closes the data tag
   const data = JSON.stringify(input).replace(/</g, "\\u003c");
 
@@ -160,7 +178,7 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
       system,
       messages: [{ role: "user", content: `<input>\n${data}\n</input>` }],
       output_config: { effort: "low", format: betaZodOutputFormat(SCHEMAS[step.kind]) },
-      ...(model !== AI_MODELS.classify && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+      ...(model !== "claude-haiku-5-5" && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       stream: false,
     });
   } catch (error) {
@@ -187,6 +205,14 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
     if (!parsed.success) throw bad();
     const label = parsed.data.label.trim().toLowerCase(); // enum casing is not guaranteed (structured outputs docs)
     return { ...out, output: labels.includes(label) ? label : "none" };
+  }
+  if (step.kind === "call") {
+    const parsed = SCHEMAS.call.safeParse(raw);
+    if (!parsed.success) throw bad();
+    const lines = [parsed.data.wanted, parsed.data.agreed, parsed.data.next_step].map((line) => line.replace(/\t/g, " ").trim());
+    if (lines.some((line) => line === "" || line.length > CALL_LINE_MAX || /[\r\n]/.test(line) || CONTROL.test(line) || LINK.test(line))) throw bad();
+    if (lines.some((line) => AMOUNT.test(line))) throw new AiError("AI_AMOUNT", null, null, usage);
+    return { ...out, output: lines.join("\n") };
   }
   const parsed = step.kind === "draft" ? SCHEMAS.draft.safeParse(raw) : SCHEMAS.summarize.safeParse(raw);
   if (!parsed.success) throw bad();

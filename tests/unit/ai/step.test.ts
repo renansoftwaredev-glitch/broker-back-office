@@ -48,6 +48,37 @@ describe("runAiStep", () => {
     expect(sentTo(summary.create).model).toBe(AI_MODELS.summarize);
   });
 
+  // Task R4b-3: a call's three-line summary, on Haiku, from the masked transcript (which may be longer than a review)
+  it("a call summary uses claude-haiku-5-5 with no fallback, reads the whole transcript and answers three lines", async () => {
+    const { client, create } = fake({ text: JSON.stringify({ wanted: " A visit for a warm AC. ", agreed: "Thursday 8 to 10 am.", next_step: "Text the booking." }) });
+    const transcript = `Contact: ${"word ".repeat(2_000)}`.trim(); // 10,000 characters: past the 4,000 a review may send
+    const out = await runAiStep({ kind: "call", input: { "call.transcript": transcript }, guardrails: ["Never diagnose"], client });
+    expect(sentTo(create).model).toBe("claude-haiku-5-5");
+    expect(sentTo(create).fallbacks).toBeUndefined();
+    expect(sentTo(create).betas).toBeUndefined();
+    expect(sentTo(create).messages[0]!.content).toContain(JSON.stringify(transcript).slice(1, -1));
+    expect(sentTo(create).system).toMatch(/what the caller wanted, what was agreed and the next step/);
+    expect(sentTo(create).system).toContain("- Never diagnose");
+    expect(out.output).toBe("A visit for a warm AC.\nThursday 8 to 10 am.\nText the booking.");
+  });
+
+  it("a call summary with an empty line, a line break, a link or an amount is refused, its cost counted", async () => {
+    const bad = async (lines: Record<string, string>) => code(runAiStep({ kind: "call", input: { "call.transcript": "Contact: hi" }, guardrails: [], client: fake({ text: JSON.stringify(lines) }).client }));
+    expect(await bad({ wanted: "", agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
+    expect(await bad({ wanted: "a\nb", agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
+    expect(await bad({ wanted: "See www.example.com", agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
+    expect(await bad({ wanted: "a".repeat(301), agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
+    expect(await bad({ wanted: "A quote", agreed: "Paid $40", next_step: "y" })).toBe("AI_AMOUNT");
+    // only the transcript is sent with a call summary's other values left out
+    const only = fake({ text: JSON.stringify({ wanted: "a", agreed: "b", next_step: "c" }) });
+    await runAiStep({ kind: "call", input: { "call.transcript": "Contact: hi", "review.comment": "x" }, guardrails: [], client: only.client });
+    expect(sentTo(only.create).messages[0]!.content).not.toContain("review.comment");
+    // and a transcript never reaches a review's draft
+    const draft = fake({ text: JSON.stringify({ text: "Thanks" }) });
+    await runAiStep({ kind: "draft", input: { "call.transcript": "Contact: secret" }, guardrails: [], client: draft.client });
+    expect(sentTo(draft.create).messages[0]!.content).not.toContain("secret");
+  });
+
   it("a draft with a dollar amount fails with AI_AMOUNT, and its cost is still counted", async () => {
     const { client } = fake({ text: JSON.stringify({ text: "Your visit was $ 40, thanks!" }) });
     const error = await runAiStep({ kind: "draft", input: {}, guardrails: [], client }).catch((e: unknown) => e);

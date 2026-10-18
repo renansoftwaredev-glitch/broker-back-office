@@ -3,6 +3,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
 import { keyMatches } from "@/lib/automation/webhooks";
 import { identityOf, voiceIdentity } from "@/lib/calls/token";
+import { later, requestTranscript } from "@/lib/calls/transcripts";
 import { contactFor } from "@/lib/connectors/sms-inbound";
 import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
@@ -27,7 +28,8 @@ import { failureCode } from "@/lib/sync/worker";
 //             the forward numbers ring, or the voicemail at once
 //   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
 //   recorded  the Record ended: hang up (its request has no recording id, row 25)
-//   recording the recording's callback: its RE id and length (EN142)
+//   recording the recording's callback: its RE id and length (EN142); then (Task R4b-3) the client's own Twilio is asked to write it out
+//             (requestTranscript, once per call; its text comes back on /api/hooks/twilio/transcript)
 //   status    the end of the call, the only callback Twilio always sends: its length; never answered means missed (EN144)
 //   leg       a forward phone answered (<Number statusCallbackEvent="answered">): the call is answered, whatever comes after (review I1)
 //   fallback  the number's fallback when `in` fails (EN145): a plain apology, nothing read or written
@@ -187,9 +189,10 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
 
     // a by-call step (recording, leg) finds the row `in` or a call out made, so it never creates one and names no direction (R4b-1 review N-1)
     const call = { provider: "twilio", provider_call_id: callSid, ...(!byCall && { direction: "in" }), ...(number && { phone_number_id: number.id }) };
-    const record = async (fields: Record<string, Json>) => {
+    const record = async (fields: Record<string, Json>): Promise<number | null> => {
       const saved = await db.rpc("call_record", { p_call: { ...call, ...fields } });
       if (saved.error) throw new DbError("record the call", saved.error.code);
+      return typeof saved.data === "number" ? saved.data : null;
     };
     // a step handled to the end clears the app's streak (R2-1); the early answers above (junk, refusals, a Deleted client) do not
     const answer = await (async () => {
@@ -229,11 +232,16 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {
             const length = seconds(params.RecordingDuration) ?? null;
             // Task 93: <Dial record> reports RecordingSource DialVerb (task-93-verify.md rows 4, 6): the call's recording; else the voicemail
-            await record(
+            const id = await record(
               params.RecordingSource === "DialVerb"
                 ? { recording_ref: params.RecordingSid!, recording_seconds: length }
                 : { voicemail_ref: params.RecordingSid!, voicemail_seconds: length },
             );
+            // Task R4b-3: the client's own Twilio writes it out (after the answer; at once where there is no request scope, as in tests)
+            if (id !== null) {
+              const work = () => requestTranscript(db, { accountSid: account, authToken: token }, { id, recordingSid: params.RecordingSid!, seconds: length });
+              await later(work);
+            }
           }
           return xml(twiml(""));
         case "status":

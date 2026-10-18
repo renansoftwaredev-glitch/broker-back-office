@@ -50,3 +50,9 @@ export const ANET_MOCK_URL = `http://127.0.0.1:${ANET_MOCK_PORT}`;
 // at it, so an e2e run never reaches Calendly. Clear of 3100, 4694-4699, 553xx and 543xx.
 export const CALENDLY_MOCK_PORT = parsePort(process.env.CALENDLY_MOCK_PORT, 4693, "CALENDLY_MOCK_PORT");
 export const CALENDLY_MOCK_URL = `http://127.0.0.1:${CALENDLY_MOCK_PORT}`;
+
+// The port of the Claude stand-in (tests/integration/mocks/anthropic.ts, Task R4b-3): the app is started with ANTHROPIC_BASE_URL pointing at it
+// and a test-only key, so an e2e run never reaches Anthropic whatever .env.local holds. Clear of 3100, 4693-4699, 553xx and 543xx.
+export const ANTHROPIC_MOCK_PORT = parsePort(process.env.ANTHROPIC_MOCK_PORT, 4692, "ANTHROPIC_MOCK_PORT");
+export const ANTHROPIC_MOCK_URL = `http://127.0.0.1:${ANTHROPIC_MOCK_PORT}`;
+export const ANTHROPIC_TEST_KEY = "e2e-anthropic-mock-only";

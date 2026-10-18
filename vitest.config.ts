@@ -23,6 +23,7 @@ export default defineConfig({
       AUTHORIZENET_BASE_URL: "http://127.0.0.1:9",
       CALENDLY_BASE_URL: "http://127.0.0.1:9",
       A2P_SITE_BASE_URL: "http://127.0.0.1:9",
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
     },
   },
 });

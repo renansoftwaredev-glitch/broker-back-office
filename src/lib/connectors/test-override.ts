@@ -21,7 +21,7 @@ export const TEST_OVERRIDES = {
   },
   TWILIO_BASE_URL: {
     vendor: "Twilio",
-    origins: ["https://api.twilio.com", "https://messaging.twilio.com", "https://pricing.twilio.com", "https://trusthub.twilio.com"],
+    origins: ["https://api.twilio.com", "https://messaging.twilio.com", "https://pricing.twilio.com", "https://trusthub.twilio.com", "https://intelligence.twilio.com"],
   },
   RESEND_BASE_URL: { vendor: "Resend", origins: ["https://api.resend.com"] },
   STRIPE_BASE_URL: { vendor: "Stripe", origins: ["https://api.stripe.com"] },
@@ -34,6 +34,8 @@ export const TEST_OVERRIDES = {
   CALENDLY_BASE_URL: { vendor: "Calendly", origins: ["https://api.calendly.com"] },
   // the A2P website read goes through the address guard (safeGet) in production; there is no vendor address to point it at
   A2P_SITE_BASE_URL: { vendor: "A2P website review", origins: [] },
+  // Task R4b-3: the AI (Claude) on Trifecta's key; tests and the e2e run point it at a fake, so no test reaches Anthropic
+  ANTHROPIC_BASE_URL: { vendor: "Anthropic", origins: ["https://api.anthropic.com"] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;
 export type OverrideName = keyof typeof TEST_OVERRIDES;
 

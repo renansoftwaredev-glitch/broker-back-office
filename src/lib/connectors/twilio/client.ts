@@ -10,7 +10,7 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 
 export type TwilioAuth = { accountSid: string; authToken: string };
 
-const HOSTS = { api: "https://api.twilio.com", messaging: "https://messaging.twilio.com", pricing: "https://pricing.twilio.com", trusthub: "https://trusthub.twilio.com" } as const;
+const HOSTS = { api: "https://api.twilio.com", messaging: "https://messaging.twilio.com", pricing: "https://pricing.twilio.com", trusthub: "https://trusthub.twilio.com", intelligence: "https://intelligence.twilio.com" } as const; // intelligence: call transcripts (R4b-3)
 
 export function twilioUrl(host: keyof typeof HOSTS, path: string): string {
   const base = testBase("TWILIO_BASE_URL"); // refused in production (Task 89)

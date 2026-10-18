@@ -25,6 +25,11 @@
 //                                                                         StatusCallbackMethod; the fields not sent are kept): 200 with the app
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
+//   GET|POST /v2/Services, POST /v2/Services/{GA}                         Intelligence Services (intelligence.twilio.com; Task R4b-3): UniqueName
+//                                                                         unique per account (else 409, 20001), WebhookUrl, AutoTranscribe …
+//   POST /v2/Transcripts                                                  one Transcript per Recording (ServiceSid, Channel {media_properties:
+//                                                                         {source_sid}}, CustomerKey): GT…, status queued; a second one is 409
+//   GET  /v2/Transcripts/{GT}, GET /v2/Transcripts/{GT}/Sentences         its status; its sentences (Redacted, PageSize, Page; meta.next_page_url)
 //   GET  /v1/CustomerProfiles/{BU}                                        a Trust Hub customer profile (trusthub.twilio.com; Task 29)
 //   GET  /v1/a2p/BrandRegistrations/{BN}                                  an A2P brand: status, identity_status, errors[] (Task 29)
 //   GET  /v1/Services/{MG}/Compliance/Usa2p/{QE}                          an A2P campaign: campaign_status, errors[] (Task 29)
@@ -62,6 +67,10 @@ export type MockCall = { sid: string; to: string; from: string; url: string; met
 // Task R4b-2: an API key and a TwiML App the app made in the account (calls in the browser)
 export type MockKey = { sid: string; secret: string; friendly_name: string };
 export type MockApp = { sid: string; friendly_name: string; voice_url: string; voice_method: string; status_callback: string; status_callback_method: string };
+// Task R4b-3: an Intelligence Service and the Transcripts made in it (Conversation Intelligence); a test sets a transcript's sentences and status
+export type MockIntelligence = { sid: string; unique_name: string; friendly_name: string; webhook_url: string; webhook_http_method: string; auto_transcribe: string; auto_redaction: string; language_code: string };
+export type MockSentence = { sentence_index: number; media_channel: number; transcript: string };
+export type MockTranscript = { sid: string; service_sid: string; source_sid: string; customer_key: string; status: string; sentences: MockSentence[]; redacted: boolean[] };
 export type MockAccount = {
   sid: string;
   token: string;
@@ -73,6 +82,8 @@ export type MockAccount = {
   calls: MockCall[];
   keys: MockKey[];
   apps: MockApp[];
+  intelligence: MockIntelligence[];
+  transcripts: MockTranscript[];
   profiles: { sid: string; status: string }[];
   brands: MockBrand[];
   campaigns: MockCampaign[];
@@ -107,6 +118,10 @@ export type TwilioMock = {
   failService: MockAnswer[];
   /** The next answers for a TwiML App create, one per create, in order (Task R4b-2). */
   failApp: MockAnswer[];
+  /** The next answers for a Transcript create, one per create, in order (Task R4b-3). */
+  failTranscript: MockAnswer[];
+  /** Sentences per page of a transcript's Sentences (Task R4b-3; Twilio's PageSize when the app's is larger). */
+  sentencePage: number;
   /** A2P records the API returns (made in the Console), Task 29. */
   addProfile(account: MockAccount): string;
   addBrand(account: MockAccount, options?: Partial<Omit<MockBrand, "sid">>): MockBrand;
@@ -142,7 +157,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     url: "",
     accounts: new Map(),
     addAccount({ status = "active", type = "Full" } = {}) {
-      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [], calls: [], keys: [], apps: [], profiles: [], brands: [], campaigns: [] };
+      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [], calls: [], keys: [], apps: [], intelligence: [], transcripts: [], profiles: [], brands: [], campaigns: [] };
       mock.accounts.set(account.sid, account);
       return account;
     },
@@ -190,6 +205,8 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     failBuy: [],
     failService: [],
     failApp: [],
+    failTranscript: [],
+    sentencePage: 5000,
     recordings: new Map(),
     voiceOnAttach: null,
     requests: [],
@@ -359,6 +376,63 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     if (rest && (m = /^\/Messages\/(SM[0-9a-f]{32})\.json$/.exec(rest)) && method === "GET") {
       const message = account.messages.find((x) => x.sid === m![1]);
       return message ? json(response, 200, { ...message, account_sid: account.sid, error_code: null }) : error(response, 404, 20404, "The requested resource was not found");
+    }
+
+    // Intelligence (intelligence.twilio.com, Task R4b-3): Services, Transcripts and their Sentences
+    if (path === "/v2/Services" && method === "GET") {
+      return json(response, 200, { services: account.intelligence.map((x) => ({ ...x, account_sid: account.sid })), meta: { next_page_url: null, key: "services" } });
+    }
+    if (path === "/v2/Services" && method === "POST") {
+      if (!form.UniqueName) return error(response, 400, 20001, "Missing required parameter UniqueName");
+      if (account.intelligence.some((x) => x.unique_name === form.UniqueName)) return error(response, 409, 20001, "UniqueName already exists");
+      const service: MockIntelligence = {
+        sid: sid("GA"),
+        unique_name: form.UniqueName,
+        friendly_name: form.FriendlyName ?? "",
+        webhook_url: form.WebhookUrl ?? "",
+        webhook_http_method: form.WebhookHttpMethod ?? "",
+        auto_transcribe: form.AutoTranscribe ?? "",
+        auto_redaction: form.AutoRedaction ?? "",
+        language_code: form.LanguageCode ?? "en-US",
+      };
+      account.intelligence.push(service);
+      return json(response, 201, { ...service, account_sid: account.sid });
+    }
+    if ((m = /^\/v2\/Services\/(GA[0-9a-f]{32})$/.exec(path)) && method === "POST") {
+      const service = account.intelligence.find((x) => x.sid === m![1]);
+      if (!service) return error(response, 404, 20404, "The requested resource was not found");
+      if (form.WebhookUrl !== undefined) service.webhook_url = form.WebhookUrl;
+      if (form.WebhookHttpMethod !== undefined) service.webhook_http_method = form.WebhookHttpMethod;
+      return json(response, 200, { ...service, account_sid: account.sid });
+    }
+    if (path === "/v2/Transcripts" && method === "POST") {
+      const fail = mock.failTranscript.shift();
+      if (fail) return json(response, fail.status, fail.body ?? {});
+      if (!account.intelligence.some((x) => x.sid === form.ServiceSid)) return error(response, 404, 20404, "The requested resource was not found");
+      let channel: { media_properties?: { source_sid?: string } } = {};
+      try {
+        channel = JSON.parse(form.Channel ?? "") as typeof channel;
+      } catch {
+        return error(response, 400, 20001, "Invalid parameter Channel");
+      }
+      const source = channel.media_properties?.source_sid ?? "";
+      if (!/^RE[0-9a-f]{32}$/.test(source)) return error(response, 400, 20001, "Invalid source_sid");
+      if (account.transcripts.some((x) => x.source_sid === source)) return error(response, 409, 20001, "A Transcript already exists for this Recording");
+      const transcript: MockTranscript = { sid: sid("GT"), service_sid: form.ServiceSid!, source_sid: source, customer_key: form.CustomerKey ?? "", status: "queued", sentences: [], redacted: [] };
+      account.transcripts.push(transcript);
+      return json(response, 201, { sid: transcript.sid, service_sid: transcript.service_sid, status: transcript.status, customer_key: transcript.customer_key, account_sid: account.sid });
+    }
+    if ((m = /^\/v2\/Transcripts\/(GT[0-9a-f]{32})(\/Sentences)?$/.exec(path)) && method === "GET") {
+      const transcript = account.transcripts.find((x) => x.sid === m![1]);
+      if (!transcript) return error(response, 404, 20404, "The requested resource was not found");
+      if (!m[2]) return json(response, 200, { sid: transcript.sid, service_sid: transcript.service_sid, status: transcript.status, customer_key: transcript.customer_key, account_sid: account.sid });
+      const size = Math.min(Number(url.searchParams.get("PageSize") ?? 50), mock.sentencePage);
+      const page = Number(url.searchParams.get("Page") ?? 0);
+      transcript.redacted.push(url.searchParams.get("Redacted") !== "false");
+      const sentences = transcript.sentences.slice(page * size, (page + 1) * size);
+      const more = (page + 1) * size < transcript.sentences.length;
+      const next = more ? `https://intelligence.twilio.com/v2/Transcripts/${transcript.sid}/Sentences?PageSize=${size}&Page=${page + 1}&Redacted=true` : null;
+      return json(response, 200, { sentences, meta: { next_page_url: next, key: "sentences", page, page_size: size } });
     }
 
     // Messaging Services (messaging.twilio.com)
