@@ -307,14 +307,14 @@ isOneToOne: true
                   ]
                 },"calls": {
                   Row: {
-                    "answered": boolean | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null
+                    "answered": boolean | null,"answered_by": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "answered"?: boolean | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Update: {
-                    "answered"?: boolean | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Relationships: [
                     {
@@ -3229,6 +3229,9 @@ isOneToOne: false
 "billing_from_stripe":
 { Args: { "p_ai_addon": string,"p_attempt": number,"p_customer_id": string,"p_failed_invoice_id": string,"p_status": string,"p_subscription_id": string }; Returns: undefined
                            },
+"call_browser_members":
+{ Args: { "p_client_id": number }; Returns: string[]
+                           },
 "call_connect":
 { Args: { "p_call_id": number,"p_call_sid": string,"p_client_id": number }; Returns: Json
                            },
@@ -3239,7 +3242,13 @@ isOneToOne: false
 { Args: { "p_call": Json,"p_client_id": number }; Returns: number
                            },
 "call_start":
-{ Args: { "p_anyway"?: boolean,"p_client_id": number,"p_contact_id": number,"p_key_sha256": string,"p_phone_number_id": number }; Returns: Json
+{ Args: { "p_anyway"?: boolean,"p_client_id": number,"p_contact_id": number,"p_key_sha256": string,"p_phone_number_id": number,"p_way"?: string }; Returns: Json
+                           },
+"call_voice_claim":
+{ Args: { "p_client_id": number,"p_gone"?: string,"p_lease": string }; Returns: string
+                           },
+"call_voice_store":
+{ Args: { "p_client_id": number,"p_lease": string,"p_secret": string }; Returns: boolean
                            },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {

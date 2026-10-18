@@ -136,6 +136,7 @@ const NOT_REASONS: Record<string, string> = {
   CL006: "an outcome on a call that was neither made nor answered, has not ended, or ended over a day ago",
   CL007: "an outcome that can no longer change",
   CL008: "a second call while the person's first still rings (fix round 1, M-1)",
+  CL009: "a call in the browser by someone whose mode is My phone (Task R4b-2)",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

@@ -161,6 +161,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   CL006: "An outcome is chosen once a call made or answered has ended, within a day of its end.",
   CL007: "A call's outcome can be changed for 15 minutes after it is chosen. This one can no longer change.",
   CL008: "You already have a call ringing. Finish it first.",
+  CL009: "To call in this browser, choose Browser or Both in Settings, My calls.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
