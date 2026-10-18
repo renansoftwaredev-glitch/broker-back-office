@@ -1,0 +1,959 @@
+diff --git a/docs/go-live.md b/docs/go-live.md
+index 2ef8b072..ef249cd0 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -133,11 +133,16 @@ begin
+   perform public.ghl_connection_save(v_client, 'go-live-vault-check', 'not-a-real-token');
+   insert into public.connections (client_id, provider, status) values (v_client, 'google', 'connected');
+   perform vault.create_secret('not-a-real-token', 'conn_google_' || v_client);
++  -- calls in the browser (Task R4b-2): the Twilio connection's delete also drops the calling key's secret (private.twilio_disconnected)
++  insert into public.connections (client_id, provider, status) values (v_client, 'twilio', 'connected');
++  perform vault.create_secret('not-a-real-token', 'conn_twilio_' || v_client);
++  perform vault.create_secret('{"api_key_sid": "SKnot-real"}', 'conn_twilio_voice_' || v_client);
+   insert into public.webhook_endpoints (client_id, direction, name, url)
+     values (v_client, 'out', 'go-live vault check', 'https://example.com/go-live-vault-check') returning id into v_endpoint;
+   perform vault.create_secret('not-a-real-secret', 'conn_hook_' || v_endpoint);
+-  v_names := array['ghl_token_' || v_client, 'conn_google_' || v_client, 'conn_hook_' || v_endpoint];
+-  if (select count(*) from vault.secrets where name = any (v_names)) <> 3 then
++  v_names := array['ghl_token_' || v_client, 'conn_google_' || v_client, 'conn_twilio_' || v_client, 'conn_twilio_voice_' || v_client,
++                    'conn_hook_' || v_endpoint];
++  if (select count(*) from vault.secrets where name = any (v_names)) <> 5 then
+     raise exception 'FAILED: the secrets were not stored';
+   end if;
+   delete from public.clients where id = v_client;
+@@ -574,5 +579,5 @@ The connection guides in the app name menus from the providers' own help pages a
+ 
+ - **Make, n8n and Google Ads lead forms** (Tasks 45 and 47, M7): the menu path to Make's **Break** error handler (`docs/connectors/recipes.md`), and whether Google's lead-form **Key** field takes the 50-character `whsec_…` key with `+`, `/` and `=` in it.
+ - **Calendly**: section 11 (d).
+-- **Twilio** (Tasks 27 to 29 and 83): a call recording plays in the app (the app fetches it with the client's Auth Token); forward one call and answer it: the answered leg's `ParentCallSid` equals the inbound call's `CallSid`; text "Stop." and "STOP!!!" to a test number and see whether Twilio itself replies with its stop confirmation (the app counts both as a stop and sends no confirmation of its own, so if Twilio does not reply, nobody confirms the stop: report it). Never share one Twilio account between staging and production.
++- **Twilio** (Tasks 27 to 29 and 83): a call recording plays in the app (the app fetches it with the client's Auth Token); forward one call and answer it: the answered leg's `ParentCallSid` equals the inbound call's `CallSid`; text "Stop." and "STOP!!!" to a test number and see whether Twilio itself replies with its stop confirmation (the app counts both as a stop and sends no confirmation of its own, so if Twilio does not reply, nobody confirms the stop: report it). Never share one Twilio account between staging and production. Calls in the browser (Task R4b-2), on a test client with a person in **Both**: a call out from **This browser** reaches a phone, and a call in to the client's number rings that person's open page; both prove Twilio accepts the browser identity (`u<user id without hyphens>_c<client id>`, letters, digits and `_` only). With two people ringing in the browser plus a forward number, one presses **Decline**: the others and the forward number must keep ringing (Decline ignores the call, Ruling EN315). A call out from the browser whose request carries an empty `To` dials only the contact. Deleting a client drops its calling key's secret, but the key and the "Trifecta calls in the browser" TwiML App stay in the client's own Twilio account (harmless without the secret); delete them in the Console when the client leaves.
+ - **GoHighLevel** (Task 70): the first real send and the first real export confirm two values the GoHighLevel documentation left open: the `status` value in the send body (the app sends `pending`) and the export's date format (the app sends ISO 8601).
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 1e5703d9..98be8210 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -235,6 +235,22 @@
+       scroll-padding-bottom: 6rem;
+     }
+   }
++  /* The browser call's dialer (its height measured into --dialer-h; R4b-2 fix round 1, M-7): the page makes room below its end and focus
++     scrolls clear of it (WCAG 2.4.11); on a phone it sits above a pinned bar (Send a message; phone.tsx), whose room is added too. */
++  html:has([data-dialer]) {
++    scroll-padding-bottom: calc(var(--dialer-h, 0px) + 2rem);
++  }
++  html:has([data-dialer]) body {
++    padding-bottom: calc(var(--dialer-h, 0px) + 1rem);
++  }
++  @media (width < 48rem) {
++    html:has([data-pinned-bar]):has([data-dialer]) {
++      scroll-padding-bottom: calc(var(--dialer-h, 0px) + 6rem);
++    }
++    html:has([data-pinned-bar]) body:has([data-dialer]) {
++      padding-bottom: calc(var(--dialer-h, 0px) + 4.5rem);
++    }
++  }
+ }
+ 
+ /* Titles are Petrona; labels, controls, table cells and numbers stay Geist. */
+diff --git a/src/components/calls.tsx b/src/components/calls.tsx
+index 0b097b49..1dd75d70 100644
+--- a/src/components/calls.tsx
++++ b/src/components/calls.tsx
+@@ -38,6 +38,7 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+   const [way, setWay] = useState<Way>("phone");
+   const anyway = useRef<HTMLButtonElement>(null);
+   const firstChoice = useRef<HTMLButtonElement>(null);
++  const callButton = useRef<HTMLButtonElement>(null);
+   useEffect(() => {
+     if (asking) anyway.current?.focus();
+   }, [asking]);
+@@ -72,6 +73,12 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+     setChoosing(last && ways.includes(last) ? [last, ...ways.filter((w) => w !== last)] : ways);
+   }
+ 
++  // "Call how?" closed by Cancel or Escape: focus goes back to Call (fix round 1, N-3)
++  function notNow() {
++    setChoosing(null);
++    callButton.current?.focus();
++  }
++
+   async function call(chosen: Way, confirmed = false) {
+     if (busy) return;
+     setBusy(true);
+@@ -97,11 +104,13 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+         setAsking(true);
+       } else if (result.data.demo) setStatus(MY_CALLS_WORDS.demo);
+       else if (chosen === "browser") {
+-        const failed = await browser.connect({ callId: result.data.callId, key: result.data.key!, label: phone });
++        const line = `Calling ${phone} in this browser.`;
++        // the line goes when the call ends (fix round 1, M-4)
++        const failed = await browser.connect({ callId: result.data.callId, key: result.data.key!, label: phone, onEnd: () => setStatus((s) => (s === line ? "" : s)) });
+         if (failed) {
+           setProblem(failed);
+           setFallback(ways.includes("phone"));
+-        } else setStatus(`Calling ${phone} in this browser.`);
++        } else setStatus(line);
+       } else setStatus(`Calling your phone ending ${result.data.cellEnding}. Answer it and press 1, and we connect you.`);
+     } catch {
+       setProblem(OFFLINE);
+@@ -112,12 +121,12 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+ 
+   return (
+     <span className="inline-flex max-w-full flex-col items-start gap-1">
+-      <Button type="button" variant="outline" size="sm" onClick={press} aria-disabled={busy} aria-label={`${label} ${phone}`}>
++      <Button ref={callButton} type="button" variant="outline" size="sm" onClick={press} aria-disabled={busy} aria-label={`${label} ${phone}`}>
+         <Phone aria-hidden="true" />
+         {label}
+       </Button>
+       {choosing && (
+-        <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5">
++        <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5" onKeyDown={(event) => event.key === "Escape" && notNow()}>
+           {choosing.map((w, i) => (
+             <Button
+               key={w}
+@@ -133,7 +142,7 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+               {WAY_WORDS[w]}
+             </Button>
+           ))}
+-          <Button type="button" size="xs" variant="ghost" onClick={() => setChoosing(null)}>
++          <Button type="button" size="xs" variant="ghost" onClick={notNow}>
+             Cancel
+           </Button>
+         </span>
+diff --git a/src/components/phone.tsx b/src/components/phone.tsx
+index 0d9f8c8a..544e1012 100644
+--- a/src/components/phone.tsx
++++ b/src/components/phone.tsx
+@@ -6,6 +6,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useI
+ import { AppLink } from "@/components/app-link";
+ import { Button } from "@/components/ui/button";
+ import { browserCallFailed, type IncomingCaller, incomingCaller, voiceToken } from "@/lib/actions/calls";
++import { micProblem } from "@/lib/calls/mic";
+ import { loadDevice } from "@/lib/calls/voice-sdk";
+ import { MY_CALLS_WORDS } from "@/lib/calls/words";
+ 
+@@ -13,9 +14,11 @@ import { MY_CALLS_WORDS } from "@/lib/calls/words";
+ // takes calls in the browser (Browser or Both) on a client that can call, the Device registers when the client opens: its token comes from
+ // voiceToken and is renewed before it ends (tokenWillExpire), and it is destroyed (unregistered) when the person leaves the client's pages
+ // or signs out. A call in shows a pop-up (an alertdialog, focus on Answer) with the caller, their contact card and open deal; answering in
+-// one tab stops the ring in the person's other tabs. A call, in or out, shows the dialer: who, a timer that is not announced, Mute, Keypad
+-// and Hang up. The SDK is loaded only then (loadDevice). The token stays in memory; it never goes into an address, storage or a log.
+-type PhoneApi = { available: boolean; connect: (call: { callId: number; key: string; label: string }) => Promise<string | null> };
++// one tab stops the ring in the person's other tabs; Decline (and Escape) ignore the call, so only this ring stops (Ruling EN315). A call, in
++// or out, shows the dialer: who, a timer that is not announced, Mute, Keypad and Hang up, and that leaving the client's pages ends the call
++// (fix round 1, M-2). The SDK is loaded only then (loadDevice). The token stays in memory; it never goes into an address, storage or a log.
++type Connect = { callId: number; key: string; label: string; onEnd?: () => void };
++type PhoneApi = { available: boolean; connect: (call: Connect) => Promise<string | null> };
+ const PhoneContext = createContext<PhoneApi>({ available: false, connect: async () => MY_CALLS_WORDS.browserFailed });
+ /** The Call button's way to call in this browser; `available` is false outside a client's pages. */
+ export const usePhone = () => useContext(PhoneContext);
+@@ -24,7 +27,9 @@ export const usePhone = () => useContext(PhoneContext);
+ const spoken = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+ 
+ type Live = { call: Call; label: string; since: number | null; muted: boolean };
+-type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null };
++type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null; problem: string };
++// The SDK's microphone errors (UserMediaErrors in @twilio/voice-sdk's errors): permission denied, and none could be had
++const MIC_ERRORS: Record<number, string> = { 31401: MY_CALLS_WORDS.micBlocked, 31402: MY_CALLS_WORDS.micMissing };
+ 
+ export function PhoneProvider({ clientId, register, children }: { clientId: number; register: boolean; children: ReactNode }) {
+   const device = useRef<Device | null>(null);
+@@ -47,12 +52,21 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
+       setLive((l) => (l?.call === call ? { ...l, since: l.since ?? Date.now() } : l));
+     });
+     call.on("mute", (muted: boolean) => setLive((l) => (l?.call === call ? { ...l, muted } : l)));
+-    const end = () => {
++    let over = false;
++    const end = (words = "Call ended.") => {
++      if (over) return;
++      over = true;
+       setLive((l) => (l?.call === call ? null : l));
+-      setSaid("Call ended.");
++      setSaid(words);
+       onEnd?.(accepted);
+     };
+-    for (const event of ["disconnect", "cancel", "reject", "error"]) call.on(event, end);
++    for (const event of ["disconnect", "cancel", "reject"]) call.on(event, () => end());
++    // not every error ends a call (fix round 1, N-1): the dialer stays, with Hang up, unless the call is closed; a microphone error says why
++    call.on("error", (error: { code?: number } | undefined) => {
++      const mic = MIC_ERRORS[error?.code ?? 0];
++      if (call.status() === "closed") end(mic ?? "Call ended.");
++      else if (mic) setSaid(mic);
++    });
+   }, []);
+ 
+   const incoming = useCallback(
+@@ -61,7 +75,7 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
+       const contactId = Number(call.customParameters.get("contact")) || null;
+       const gone = () => setRinging((r) => (r?.call === call ? null : r));
+       for (const event of ["cancel", "disconnect", "reject", "error"]) call.on(event, gone);
+-      setRinging({ call, from, contactId, card: null });
++      setRinging({ call, from, contactId, card: null, problem: "" });
+       setSaid(`Incoming call from ${spoken(from) || "an unknown number"}.`);
+       if (contactId) {
+         void incomingCaller({ clientId, contactId })
+@@ -128,35 +142,44 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
+   }, [clientId]);
+ 
+   const connect = useCallback(
+-    async ({ callId, key, label }: { callId: number; key: string; label: string }) => {
++    async ({ callId, key, label, onEnd }: Connect) => {
+       // the call row exists: whatever stops the browser before Twilio connects it closes it, so it never reads "starting"
+-      const failed = () => void browserCallFailed({ callId }).catch(() => undefined);
++      const failed = () => browserCallFailed({ callId }).catch(() => undefined);
+       try {
+         const made = await ensure();
+         const call = await made.connect({ params: { call: String(callId), k: key } });
+-        follow(call, label, null, (accepted) => accepted || failed());
+-        setSaid(`Calling ${label}.`);
++        // the Call button's own line says "Calling …" (one region speaks, M-4), and is cleared when the call ends
++        follow(call, label, null, (accepted) => {
++          if (!accepted) void failed();
++          onEnd?.();
++        });
+         return null;
+       } catch {
+-        failed();
++        await failed(); // closed before "Call from my phone" shows (fix round 1, N-7)
+         return MY_CALLS_WORDS.browserFailed;
+       }
+     },
+     [ensure, follow],
+   );
+ 
+-  function answer() {
++  async function answer() {
+     const r = ringing;
+     if (!r) return;
++    // a blocked or missing microphone is said in the pop-up, and the call keeps ringing for the others (fix round 1, N-2)
++    const mic = await micProblem();
++    if (mic) return setRinging((now) => (now?.call === r.call ? { ...now, problem: mic } : now));
++    if (ringingNow.current?.call !== r.call) return; // it stopped ringing meanwhile
+     r.call.accept();
+     channel.current?.postMessage(r.call.parameters.CallSid);
+     setRinging(null);
+     follow(r.call, r.card?.name ?? (spoken(r.from) || "Unknown caller"), Date.now());
+   }
++  // Ruling EN315: ignore, never reject, so colleagues and forward numbers keep ringing (whether one reject ends the whole Dial is not
++  // documented)
+   function decline() {
+-    ringing?.call.reject();
++    ringing?.call.ignore();
+     setRinging(null);
+-    setSaid("Call declined.");
++    setSaid(MY_CALLS_WORDS.declined);
+   }
+ 
+   return (
+@@ -168,7 +191,7 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
+           {said}
+         </p>
+       )}
+-      {ringing && <IncomingCall ringing={ringing} clientId={clientId} onAnswer={answer} onDecline={decline} />}
++      {ringing && <IncomingCall ringing={ringing} clientId={clientId} onAnswer={() => void answer()} onDecline={decline} />}
+       {live && <Dialer live={live} />}
+     </PhoneContext.Provider>
+   );
+@@ -177,11 +200,24 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
+ const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
+ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+ 
+-/** The call in progress: who, its time (role timer: never announced), Mute or Unmute, the Keypad (DTMF) and Hang up. */
++/** The call in progress: who, its time (role timer: never announced), Mute or Unmute, the Keypad (DTMF) and Hang up. Its height is measured
++ *  into --dialer-h, so the page makes room for it and focus scrolls clear of it (fix round 1, M-7; globals.css). */
+ function Dialer({ live }: { live: Live }) {
+   const [pad, setPad] = useState(false);
+   const [now, setNow] = useState(0);
+   const padId = useId();
++  const box = useRef<HTMLElement>(null);
++  useEffect(() => {
++    const el = box.current;
++    if (!el) return;
++    const root = document.documentElement;
++    const observer = new ResizeObserver(() => root.style.setProperty("--dialer-h", `${el.offsetHeight}px`));
++    observer.observe(el);
++    return () => {
++      observer.disconnect();
++      root.style.removeProperty("--dialer-h");
++    };
++  }, []);
+   useEffect(() => {
+     if (live.since === null) return;
+     const tick = setInterval(() => setNow(Date.now()), 1000);
+@@ -189,11 +225,17 @@ function Dialer({ live }: { live: Live }) {
+   }, [live.since]);
+   const seconds = live.since === null || now === 0 ? 0 : Math.max(0, Math.floor((now - live.since) / 1000));
+   return (
+-    <section aria-label="Call in this browser" className="fixed inset-x-4 bottom-4 z-40 rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg sm:left-auto sm:w-80">
++    <section
++      ref={box}
++      data-dialer
++      aria-label="Call in this browser"
++      className="fixed inset-x-4 bottom-4 z-40 max-h-[calc(100dvh-6rem)] max-md:[html:has([data-pinned-bar])_&]:bottom-[4.5rem] overflow-y-auto rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg sm:left-auto sm:w-80"
++    >
+       <p className="font-medium break-words">{live.label}</p>
+       <p className="text-xs text-muted-foreground">
+         {live.since === null ? "Calling…" : "On the call"} <span role="timer">{clock(seconds)}</span>
+       </p>
++      <p className="text-xs text-muted-foreground">{MY_CALLS_WORDS.leaveEnds}</p>
+       <div className="mt-3 flex flex-wrap gap-2">
+         <Button type="button" size="sm" variant="outline" onClick={() => live.call.mute(!live.muted)}>
+           {live.muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
+@@ -259,6 +301,11 @@ function IncomingCall({ ringing, clientId, onAnswer, onDecline }: { ringing: Rin
+         {card?.name && <p className="text-sm">{number}</p>}
+         {card && <p className="text-sm text-muted-foreground">{card.deal ? `Open deal: ${card.deal.name}${card.deal.stage ? `, ${card.deal.stage}` : ""}` : "No open deal."}</p>}
+       </div>
++      {ringing.problem && (
++        <p role="alert" className="mt-3 text-sm text-destructive">
++          {ringing.problem}
++        </p>
++      )}
+       {card && (
+         <p className="mt-2 text-sm">
+           <AppLink href={`/clients/${clientId}/contacts/${card.contactId}`}>Open contact</AppLink>
+diff --git a/src/lib/calls/token.ts b/src/lib/calls/token.ts
+index c57a075d..3eaefb4d 100644
+--- a/src/lib/calls/token.ts
++++ b/src/lib/calls/token.ts
+@@ -9,14 +9,15 @@ import { createHmac, randomBytes } from "node:crypto";
+ /** [A] How long a token lives (Twilio allows up to 24 hours); the browser asks for a new one before it ends. */
+ export const VOICE_TOKEN_SECONDS = 3600;
+ 
+-/** The identity a person rings as on one client: u<user id>-c<client id> (no spaces or delimiters, as Twilio's <Client> page asks). */
+-export const voiceIdentity = (userId: string, clientId: number) => `u${userId}-c${clientId}`;
++/** The identity a person rings as on one client: u<user id without hyphens>_c<client id>. Twilio's Access Token and Device pages allow
++ * only letters, digits and underscores in an identity, at most 121 of them; this is 53 at most. */
++export const voiceIdentity = (userId: string, clientId: number) => `u${userId.replaceAll("-", "")}_c${clientId}`;
+ 
+-const ADDRESS = /^client:u([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-c([1-9][0-9]{0,17})$/;
+-/** Who a Twilio `client:` address is (a <Client> leg's To, a browser call's From); null for anything else. */
++const ADDRESS = /^client:u([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})_c([1-9][0-9]{0,17})$/;
++/** Who a Twilio `client:` address is (a <Client> leg's To, a browser call's From), with the user id's hyphens put back; null for anything else. */
+ export function identityOf(address: string | undefined): { userId: string; clientId: number } | null {
+   const m = ADDRESS.exec(address ?? "");
+-  return m ? { userId: m[1]!, clientId: Number(m[2]) } : null;
++  return m ? { userId: m.slice(1, 6).join("-"), clientId: Number(m[6]) } : null;
+ }
+ 
+ const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+diff --git a/src/lib/calls/words.ts b/src/lib/calls/words.ts
+index 3a1d27a4..6824d7e3 100644
+--- a/src/lib/calls/words.ts
++++ b/src/lib/calls/words.ts
+@@ -64,10 +64,10 @@ export const CALL_MODES = [
+   {
+     key: "browser",
+     label: "Browser",
+-    how: "Calls in this browser. Call rings the contact from here, and calls to the business ring here while the app is open. You talk through your computer's microphone.",
++    how: "Calls in this browser. Call rings the contact from here, and calls to the business ring here while this business is open in the app. You talk through your computer's microphone.",
+   },
+   { key: "phone", label: "My phone", how: "When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number." },
+-  { key: "both", label: "Both", how: "Each Call asks: this browser or your phone. Calls to the business ring here while the app is open." },
++  { key: "both", label: "Both", how: "Each Call asks: this browser or your phone. Calls to the business ring here while this business is open in the app." },
+ ] as const;
+ export type CallMode = (typeof CALL_MODES)[number]["key"];
+ export const takesBrowserCalls = (mode: string | null | undefined) => mode === "browser" || mode === "both";
+@@ -79,7 +79,7 @@ export const MY_CALLS_WORDS = {
+   cellHint: "A US or Canada mobile number. The contact sees the business number, never this one.",
+   cellInvalid: "Enter a US or Canada number, like (312) 555-0123.",
+   saved: "Saved. Call buttons ring this cell first.",
+-  savedBrowser: "Saved. Calls ring in this browser while the app is open.",
++  savedBrowser: "Saved. Calls ring in this browser while this business is open in the app.",
+   cleared: "Saved. Add a cell to make calls.",
+   needCell: "To call, add your cell in My calls.",
+   needNumber: "To call, connect a texting and calling number in Connections.",
+@@ -97,6 +97,8 @@ export const MY_CALLS_WORDS = {
+   micBlocked: "Your browser blocked the microphone. Click the icon beside the address, allow Microphone, then try again.",
+   micMissing: "No microphone was found. Plug one in and try again, or call from your phone.",
+   micReady: "Microphone ready. Calls can ring in this browser.",
++  leaveEnds: "Leaving this business's pages ends the call.", // the Device lives in the client's layout (fix round 1, M-2)
++  declined: "Call declined here. Anyone else it rings can still answer.", // Decline ignores the call (Ruling EN315)
+   howAsk: "Call how?",
+ } as const;
+ 
+diff --git a/src/lib/connectors/twilio/voice-app.ts b/src/lib/connectors/twilio/voice-app.ts
+index 7b1b313d..783e43b0 100644
+--- a/src/lib/connectors/twilio/voice-app.ts
++++ b/src/lib/connectors/twilio/voice-app.ts
+@@ -4,8 +4,8 @@
+ // {api_key_sid, api_key_secret, app_sid} are kept in Vault as conn_twilio_voice_<client> and read for one token at a time, never logged.
+ // Once per client: call_voice_claim (an advisory lock per client, then Vault re-read, then a 60-second lease) lets one request make them
+ // while the others wait and read. Each later token checks both are still there (GET each); one Twilio says is gone (404) is made again,
+-// with what is left of the old pair deleted there. Disconnect deletes both at Twilio when it can (removeVoiceApp); the database drops the
+-// secret with the connection either way. The pages are in task-r4b-2-report.md.
++// with what is left of the old pair deleted there; an app whose addresses no longer match APP_URL is updated (M-3). Disconnect deletes
++// both at Twilio when it can (removeVoiceApp); the database drops the secret with the connection either way. The pages are in task-r4b-2-report.md.
+ import "server-only";
+ import { randomUUID } from "node:crypto";
+ import { setTimeout as sleep } from "node:timers/promises";
+@@ -31,17 +31,31 @@ async function saved(db: ScopedDb, clientId: number): Promise<VoiceApp | null> {
+   return read.data ? (JSON.parse(read.data as string) as VoiceApp) : null;
+ }
+ 
+-// Whether Twilio still has it: only a 404 says it is gone (any other failure keeps the pair; a token made with it simply fails)
+-async function present(auth: TwilioAuth, path: string): Promise<boolean> {
++// Whether Twilio still has it: its answer, or null when Twilio says it is gone (only a 404; any other failure keeps the pair as {}, and a
++// token made with it simply fails)
++async function present<T extends object>(auth: TwilioAuth, path: string): Promise<T | null> {
+   try {
+-    await twilioCall(auth, "api", path);
+-    return true;
++    return await twilioCall<T>(auth, "api", path);
+   } catch (failure) {
+-    if (failure instanceof ProviderError && failure.status === 404) return false;
+-    return true;
++    if (failure instanceof ProviderError && failure.status === 404) return null;
++    return {} as T;
+   }
+ }
+ 
++type AppAnswer = { voice_url?: unknown; status_callback?: unknown };
++// The app's addresses follow APP_URL (fix round 1, M-3): an app made before a domain change is pointed at the new one, else every browser
++// call would go to the old domain. Best effort: a failure is logged as a code and tried again with the next token.
++async function follow(auth: TwilioAuth, sid: string, app: AppAnswer, clientId: number) {
++  const urls = browserAppUrls();
++  if (app.voice_url === undefined || (app.voice_url === urls.voice && app.status_callback === urls.status)) return; // unread, or right
++  await twilioCall(auth, "api", appPath(auth, sid), {
++    method: "POST",
++    form: { VoiceUrl: urls.voice, VoiceMethod: "POST", StatusCallback: urls.status, StatusCallbackMethod: "POST" },
++  }).catch((failure: unknown) => {
++    console.error("twilio: calling app address not updated", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId });
++  });
++}
++
+ // Deletes what it is given at Twilio; already gone (404) is done, any other failure is logged as a code (best effort)
+ async function remove(auth: TwilioAuth, pair: Partial<VoiceApp>, clientId: number) {
+   for (const path of [pair.api_key_sid && keyPath(auth, pair.api_key_sid), pair.app_sid && appPath(auth, pair.app_sid)]) {
+@@ -78,15 +92,21 @@ export async function voiceApp(db: ScopedDb, clientId: number, auth: TwilioAuth)
+   for (let tries = 0; tries < TRIES; tries++) {
+     const now = await saved(db, clientId);
+     if (now && now.api_key_sid !== gone) {
+-      const [key, app] = await Promise.all([present(auth, keyPath(auth, now.api_key_sid)), present(auth, appPath(auth, now.app_sid))]);
+-      if (key && app) return now;
++      const [key, app] = await Promise.all([present(auth, keyPath(auth, now.api_key_sid)), present<AppAnswer>(auth, appPath(auth, now.app_sid))]);
++      if (key && app) {
++        await follow(auth, now.app_sid, app, clientId);
++        return now;
++      }
+       gone = now.api_key_sid;
+       await remove(auth, { api_key_sid: key ? now.api_key_sid : undefined, app_sid: app ? now.app_sid : undefined }, clientId);
+     }
+     const claim = await db.rpc("call_voice_claim", { p_lease: lease, ...(gone && { p_gone: gone }) });
+     if (claim.error) throw notReached(new DbError("claim the calling key", claim.error.code));
+     if (claim.data === "mine") {
+-      const made = await make(auth, clientId);
++      const made = await make(auth, clientId).catch(async (failure: unknown) => {
++        await db.rpc("call_voice_store", { p_lease: lease }); // no secret: the lease is let go, so the next request tries at once (N-4)
++        throw failure;
++      });
+       const stored = await db.rpc("call_voice_store", { p_lease: lease, p_secret: JSON.stringify(made) });
+       if (stored.error || stored.data !== true) {
+         await remove(auth, made, clientId); // the lease ran out, or the client was disconnected meanwhile
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 3b831fba..fa2d4fe8 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3248,7 +3248,7 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_gone"?: string,"p_lease": string }; Returns: string
+                            },
+ "call_voice_store":
+-{ Args: { "p_client_id": number,"p_lease": string,"p_secret": string }; Returns: boolean
++{ Args: { "p_client_id": number,"p_lease": string,"p_secret"?: string }; Returns: boolean
+                            },
+ "claim_sync_job":
+ { Args: Record<PropertyKey, never>; Returns: {
+diff --git a/supabase/migrations/20261018012623_calls_browser.sql b/supabase/migrations/20261018012623_calls_browser.sql
+index d9838c6f..35166345 100644
+--- a/supabase/migrations/20261018012623_calls_browser.sql
++++ b/supabase/migrations/20261018012623_calls_browser.sql
+@@ -15,7 +15,7 @@
+ --    and the client is still connected. p_gone: the key Twilio said is gone, whose secret is dropped first (so the next is made), unless
+ --    another request already replaced it.
+ --  * private.twilio_disconnected re-created from its newest body (20261013071004_a2p_fixes.sql): Disconnect (the connection's delete)
+---    also drops the calling key's secret and its lease, in the same transaction. Revoke restated.
++--    also drops the calling key's secret and its lease, in the same transaction, under the calling key's per-client lock. Revoke restated.
+ 
+ alter table public.calls
+   add column way text check (way is null or way in ('phone', 'browser')),
+@@ -119,23 +119,28 @@ grant execute on function public.call_start(bigint, bigint, bigint, text, boolea
+ -- ---------------------------------------------------------------- the people a call in rings in the browser
+ 
+ -- The reach rule of private.client_ids_of, read from the client's side (its owners and admins, and its assigned staff; a client in Deleted
+--- has none), limited to people whose mode is browser or both. Ordered, so the same ten are rung each time.
++-- has none), limited to people whose mode is browser or both. Ruling EN316: the people assigned to the client first, then the others, each
++-- by most recently active (their last sign-in; never signed in last), then by id, so the same ten are rung each time.
+ create function public.call_browser_members(p_client_id bigint) returns setof uuid
+ language sql stable security definer set search_path = ''
+ as $$
++  with reach as (
++    select m.user_id, false as assigned
++    from public.clients c
++    join public.agency_members m on m.agency_id = c.agency_id
++    where c.id = p_client_id and c.deleted_at is null and m.role in ('owner', 'admin')
++    union all
++    select a.user_id, true
++    from public.client_assignments a
++    join public.clients c on c.id = a.client_id
++    where a.client_id = p_client_id and c.deleted_at is null
++  )
+   select s.user_id
+   from public.user_call_settings s
++  join (select r.user_id, bool_or(r.assigned) as assigned from reach r group by r.user_id) r on r.user_id = s.user_id
++  left join auth.users u on u.id = s.user_id
+   where s.mode in ('browser', 'both')
+-    and s.user_id in (select m.user_id
+-                      from public.clients c
+-                      join public.agency_members m on m.agency_id = c.agency_id
+-                      where c.id = p_client_id and c.deleted_at is null and m.role in ('owner', 'admin')
+-                      union all
+-                      select a.user_id
+-                      from public.client_assignments a
+-                      join public.clients c on c.id = a.client_id
+-                      where a.client_id = p_client_id and c.deleted_at is null)
+-  order by s.user_id
++  order by r.assigned desc, u.last_sign_in_at desc nulls last, s.user_id
+   limit 10;
+ $$;
+ revoke execute on function public.call_browser_members(bigint) from public, anon, authenticated;
+@@ -181,11 +186,16 @@ $$;
+ revoke execute on function public.call_voice_claim(bigint, uuid, text) from public, anon, authenticated;
+ grant execute on function public.call_voice_claim(bigint, uuid, text) to service_role;
+ 
+-create function public.call_voice_store(p_client_id bigint, p_lease uuid, p_secret text) returns boolean
++-- No p_secret: the holder failed to make the key and app, and lets its lease go so the next request tries at once (fix round 1, N-4)
++create function public.call_voice_store(p_client_id bigint, p_lease uuid, p_secret text default null) returns boolean
+ language plpgsql security definer set search_path = ''
+ as $$
+ begin
+   perform pg_advisory_xact_lock(hashtextextended('call_voice:' || p_client_id, 0));
++  if p_secret is null then
++    delete from private.voice_leases l where l.client_id = p_client_id and l.lease = p_lease;
++    return false;
++  end if;
+   if not exists (select 1 from private.voice_leases l where l.client_id = p_client_id and l.lease = p_lease)
+      or not exists (select 1 from public.connections c where c.client_id = p_client_id and c.provider = 'twilio') then
+     return false;
+@@ -210,7 +220,10 @@ begin
+     set twilio_account_sid = null,
+         messaging_service_sid = null
+     where s.client_id = old.client_id;
+-    -- Task R4b-2: the calling key and app's secret and lease go too (the app deletes them at Twilio first, when it can)
++    -- Task R4b-2: the calling key and app's secret and lease go too (the app deletes them at Twilio first, when it can). Under the same
++    -- per-client lock as call_voice_store (fix round 1, M-1): a store that committed first is seen and deleted here; one that waits finds
++    -- no connection and stores nothing
++    perform pg_advisory_xact_lock(hashtextextended('call_voice:' || old.client_id, 0));
+     delete from vault.secrets v where v.name = 'conn_twilio_voice_' || old.client_id;
+     delete from private.voice_leases l where l.client_id = old.client_id;
+     -- a live client is told through a2p_status_set (it emits to the client and its onboarding deal); a client being deleted, or in
+diff --git a/supabase/tests/calls_browser.test.sql b/supabase/tests/calls_browser.test.sql
+index c1d61ccf..39dbaa8c 100644
+--- a/supabase/tests/calls_browser.test.sql
++++ b/supabase/tests/calls_browser.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(45);
++select plan(53);
+ 
+ -- Self-contained (as calls_outbound.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
+ do $$ begin
+@@ -115,11 +115,22 @@ select is((select array_agg(u order by u) from public.call_browser_members((sele
+   array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333']::uuid[], 'client B: staff assigned elsewhere are not rung');
+ select is((select array_agg(u) from public.call_browser_members((select c from fx)) u), array['22222222-2222-2222-2222-222222222222']::uuid[],
+   'another agency''s client rings its own people only');
+-insert into auth.users (id, email) select ('00000000-0000-0000-0000-0000000000' || lpad(i::text, 2, '0'))::uuid, 'many' || i || '@a.example' from generate_series(10, 21) i;
++-- EN316: assigned people first, then the others, each by most recently active (last sign-in), so a busy agency's owners never crowd
++-- out the client's own staff
++update auth.users set last_sign_in_at = now() - interval '1 minute' where id = (select m from fx);
++update auth.users set last_sign_in_at = now() - interval '1 hour' where id = (select s from fx);
++select is((select array_agg(u) from public.call_browser_members((select a from fx)) u),
++  array['44444444-4444-4444-4444-444444444444', '11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333']::uuid[],
++  'EN316: the assigned staff first, then the owner (signed in a minute ago), then the admin (never signed in)');
++insert into auth.users (id, email, last_sign_in_at)
++  select ('00000000-0000-0000-0000-0000000000' || lpad(i::text, 2, '0'))::uuid, 'many' || i || '@a.example', now() - i * interval '1 day' from generate_series(10, 21) i;
+ insert into agency_members (agency_id, user_id, role) select (select agency_id from clients where name = 'A'), id, 'staff' from auth.users where email like 'many%';
+ insert into client_assignments (agency_id, client_id, user_id) select (select agency_id from clients where name = 'A'), (select a from fx), id from auth.users where email like 'many%';
+ insert into user_call_settings (user_id, mode) select id, 'browser' from auth.users where email like 'many%';
+ select is((select count(*) from public.call_browser_members((select a from fx))), 10::bigint, 'at most 10 [A] people are rung');
++select is((select array_agg(u) from public.call_browser_members((select a from fx)) u),
++  array['44444444-4444-4444-4444-444444444444'::uuid] || array(select ('00000000-0000-0000-0000-0000000000' || i)::uuid from generate_series(10, 18) i),
++  'EN316: thirteen assigned people fill the ten before any owner or admin, the most recently active first');
+ update clients set deleted_at = now() where name = 'B';
+ select is((select count(*) from public.call_browser_members((select b from fx))), 0::bigint, 'a client in Deleted rings nobody');
+ update clients set deleted_at = null where name = 'B';
+@@ -154,6 +165,15 @@ reset role;
+ update private.voice_leases set until = now() - interval '1 second';
+ set local role service_role;
+ select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000c'), 'mine', 'a lease past its 60 s [A] is taken over');
++select is(public.call_voice_store((select a from fx), '00000000-0000-0000-0000-00000000000f', null), false, 'N-4: a non-holder cannot let the lease go');
++select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000f'), 'busy', 'so it still runs');
++select is(public.call_voice_store((select a from fx), '00000000-0000-0000-0000-00000000000c', null), false,
++  'N-4: a holder whose making failed lets its lease go (no secret)');
++select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000f'), 'mine', 'and the next request makes them at once');
++select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000c'), 'busy', 'while the failed one waits like any other');
++reset role;
++update private.voice_leases set lease = '00000000-0000-0000-0000-00000000000c' where client_id = (select a from fx);
++set local role service_role;
+ select is(public.call_voice_claim((select b from fx), '00000000-0000-0000-0000-00000000000e'), 'mine', 'client B''s lease is its own');
+ select is(public.call_voice_store((select b from fx), '00000000-0000-0000-0000-00000000000e', '{"api_key_sid": "SK2"}'), false,
+   'but nothing is stored for a client with no Twilio connection');
+@@ -176,6 +196,15 @@ delete from connections where client_id = (select a from fx) and provider = 'twi
+ select is((select count(*) from vault.secrets where name = 'conn_twilio_voice_' || (select a from fx)), 0::bigint,
+   'deleting the Twilio connection drops the calling key''s secret in the same transaction');
+ select is((select count(*) from private.voice_leases where client_id = (select a from fx)), 0::bigint, 'and its lease');
++-- M-1: Disconnect takes the same per-client lock as the store, so a store racing it either commits first (and its secret is deleted here)
++-- or waits, then finds no connection and stores nothing
++insert into connections (client_id, provider, status, vault_secret_name) select c, 'twilio', 'connected', 'conn_twilio_' || c from fx;
++delete from connections where client_id = (select c from fx) and provider = 'twilio';
++select ok(exists (select 1 from pg_locks l, fx
++                  where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted and l.objsubid = 1
++                    and l.classid = ((hashtextextended('call_voice:' || fx.c, 0) >> 32) & 4294967295)::oid
++                    and l.objid = (hashtextextended('call_voice:' || fx.c, 0) & 4294967295)::oid),
++  'M-1: deleting the Twilio connection holds the client''s calling-key lock');
+ 
+ -- ---------------------------------------------------------------- the columns and the functions
+ 
+diff --git a/tests/e2e/calls-browser.spec.ts b/tests/e2e/calls-browser.spec.ts
+index 6efeb004..3ed3a551 100644
+--- a/tests/e2e/calls-browser.spec.ts
++++ b/tests/e2e/calls-browser.spec.ts
+@@ -78,8 +78,19 @@ test.describe.serial("calls in the browser", () => {
+     expect([account.keys.length, account.apps.length]).toEqual([1, 1]);
+     expect(account.apps[0]!.voice_url).toBe(`${APP_URL}/api/hooks/twilio/voice/out`);
+ 
+-    await page.getByRole("button", { name: `Call ${ANN_PHONE}` }).first().click();
++    const callButton = page.getByRole("button", { name: `Call ${ANN_PHONE}` }).first();
+     const how = page.getByRole("group", { name: "Call how?" });
++    // N-3: Escape and Cancel close the question and put focus back on Call
++    await callButton.click();
++    await expect(how.getByRole("button", { name: "This browser" })).toBeFocused();
++    await page.keyboard.press("Escape");
++    await expect(how).toHaveCount(0);
++    await expect(callButton).toBeFocused();
++    await callButton.click();
++    await how.getByRole("button", { name: "Cancel" }).click();
++    await expect(how).toHaveCount(0);
++    await expect(callButton).toBeFocused();
++    await callButton.click();
+     await expect(how.getByRole("button", { name: "This browser" })).toBeVisible();
+     await expect(how.getByRole("button", { name: "My phone" })).toBeVisible();
+     await axe(page);
+@@ -91,13 +102,15 @@ test.describe.serial("calls in the browser", () => {
+     await expect(dialer.getByRole("button", { name: "Keypad" })).toBeVisible();
+     await expect(dialer.getByRole("button", { name: "Hang up" })).toBeVisible();
+     await expect(page.getByRole("status").filter({ hasText: `Calling ${ANN_PHONE} in this browser.` })).toBeVisible();
++    await expect(page.getByRole("status").filter({ hasText: `Calling ${ANN_PHONE}` })).toHaveCount(1); // M-4: one region says it
++    await expect(dialer).toContainText("Leaving this business's pages ends the call."); // M-2
+     expect(account.calls).toHaveLength(0); // nothing placed through the API: the browser connects it
+ 
+     // the browser handed Twilio the call's id and key; Twilio asks the client's app's Voice URL with them, from the person's client address
+     const [params] = (await voiceLog(page)).connects;
+     expect(Object.keys(params!).sort()).toEqual(["call", "k"]);
+     const url = `${APP_URL}/api/hooks/twilio/voice/out`;
+-    const fields = { AccountSid: account.sid, ApiVersion: "2010-04-01", ApplicationSid: account.apps[0]!.sid, CallSid: sid(), CallStatus: "ringing", Direction: "inbound", From: `client:u${ownerId}-c${clientId}`, To: "", ...params };
++    const fields = { AccountSid: account.sid, ApiVersion: "2010-04-01", ApplicationSid: account.apps[0]!.sid, CallSid: sid(), CallStatus: "ringing", Direction: "inbound", From: `client:u${ownerId.replaceAll("-", "")}_c${clientId}`, To: "", ...params };
+     const post = (body: Record<string, string>) =>
+       fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": twilioSignature(account.token, url, body) }, body: new URLSearchParams(body) });
+     expect((await post({ ...fields, To: "+13125550111" })).status).toBe(404); // a number the browser names is never dialled
+@@ -115,13 +128,27 @@ test.describe.serial("calls in the browser", () => {
+     await dialer.getByRole("button", { name: "Keypad" }).click();
+     await dialer.getByRole("group", { name: "Keypad" }).getByRole("button", { name: "5", exact: true }).click();
+     await dialer.getByRole("group", { name: "Keypad" }).getByRole("button", { name: "#", exact: true }).click();
++    // N-1: an error that leaves the call up keeps the dialer (and Hang up)
++    await page.evaluate(() => (window as unknown as { __voice: { last: () => { fail: (code: number) => void } } }).__voice.last().fail(31005));
++    await expect(dialer.getByRole("button", { name: "Hang up" })).toBeVisible();
+     await axe(page);
+     await noSidewaysScroll(page, "the dialer");
++    // M-7: at 390 the page makes room for the dialer (its end scrolls clear of it) and the dialer sits above the pinned Send a message bar
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
++    const box = await dialer.boundingBox();
++    const pageEnd = await page.locator("main").evaluate((main) => main.getBoundingClientRect().bottom); // scrolled to the end
++    expect(pageEnd, "the page's end scrolls above the dialer").toBeLessThanOrEqual(box!.y + 1);
++    const pinned = await page.locator("[data-pinned-bar]").first().boundingBox();
++    expect(pinned, "the contact page pins Send a message at 390").not.toBeNull();
++    expect(box!.y + box!.height, "the dialer sits above the pinned bar").toBeLessThanOrEqual(pinned!.y);
++    await page.setViewportSize({ width: 1440, height: 900 });
+     const during = (await voiceLog(page)).calls.at(-1)!;
+     expect([during.muted, during.digits]).toEqual([true, "5#"]);
+     await dialer.getByRole("button", { name: "Hang up" }).click();
+     await expect(dialer).toHaveCount(0);
+     expect((await voiceLog(page)).calls.at(-1)!.ended).toBe(true);
++    await expect(page.getByText(`Calling ${ANN_PHONE} in this browser.`)).toHaveCount(0); // M-4: the line goes with the call
+     // Twilio posts the browser call's end to the client's app's StatusCallback: the call is over, with its length
+     const status = `${APP_URL}/api/hooks/twilio/voice/status?way=browser`;
+     const end = { AccountSid: account.sid, CallSid: fields.CallSid, CallStatus: "completed", CallDuration: "42", From: fields.From, To: "", ApiVersion: "2010-04-01" };
+@@ -151,7 +178,14 @@ test.describe.serial("calls in the browser", () => {
+     await popup.getByRole("button", { name: "Decline" }).click();
+     await expect(popup).toHaveCount(0);
+     await expect(call).toBeFocused(); // focus goes back
+-    expect((await voiceLog(page)).calls.at(-1)!.rejected).toBe(true);
++    // EN315: Decline ignores the call (only this ring stops; colleagues and forward numbers keep ringing), never rejects it
++    expect((await voiceLog(page)).calls.at(-1)).toMatchObject({ ignored: true, rejected: false });
++    await expect(page.getByRole("status").filter({ hasText: "Call declined here. Anyone else it rings can still answer." })).toBeAttached();
++    expect(await ring(page, sid())).toBe(true);
++    await expect(popup.getByRole("button", { name: "Answer" })).toBeFocused();
++    await page.keyboard.press("Escape"); // Escape is Decline
++    await expect(popup).toHaveCount(0);
++    expect((await voiceLog(page)).calls.at(-1)).toMatchObject({ ignored: true, rejected: false });
+ 
+     // the same call rings in two tabs; answering in one stops the other
+     const other = await context.newPage();
+@@ -187,6 +221,15 @@ test.describe.serial("calls in the browser", () => {
+     await expect(page.getByRole("status").filter({ hasText: "Calling your phone ending 0190." })).toBeVisible();
+     expect(account.calls).toHaveLength(callsBefore + 1);
+     await axe(page);
++    // N-2: answering a call in with the microphone blocked says why, and leaves the call ringing for the others
++    expect(await ring(page, sid())).toBe(true);
++    const popup = page.getByRole("alertdialog", { name: "Incoming call" });
++    await popup.getByRole("button", { name: "Answer" }).click();
++    await expect(popup.getByRole("alert")).toHaveText("Your browser blocked the microphone. Click the icon beside the address, allow Microphone, then try again.");
++    expect((await voiceLog(page)).calls.at(-1)!.accepted).toBe(false);
++    await axe(page);
++    await popup.getByRole("button", { name: "Decline" }).click();
++    await expect(popup).toHaveCount(0);
+     await context.close();
+   });
+ 
+@@ -200,7 +243,7 @@ test.describe.serial("calls in the browser", () => {
+     await how.getByRole("radio", { name: /^Browser/ }).check();
+     await expect(page.getByRole("status").filter({ hasText: "Microphone ready. Calls can ring in this browser." })).toBeVisible();
+     await page.getByRole("button", { name: "Save" }).click();
+-    await expect(page.getByRole("status").filter({ hasText: "Saved. Calls ring in this browser while the app is open." })).toBeVisible();
++    await expect(page.getByRole("status").filter({ hasText: "Saved. Calls ring in this browser while this business is open in the app." })).toBeVisible();
+     await axe(page);
+     await noSidewaysScroll(page, "My calls");
+     await setCallMode(ownerEmail, "both", "+13125550190"); // as the other tests left it
+diff --git a/tests/e2e/voice-shim.ts b/tests/e2e/voice-shim.ts
+index e4ba3e0d..af93b506 100644
+--- a/tests/e2e/voice-shim.ts
++++ b/tests/e2e/voice-shim.ts
+@@ -72,6 +72,14 @@ export async function installVoiceShim(context: BrowserContext, mic: "ok" | "den
+       sendDigits(digits: string) {
+         this.digits += digits;
+       }
++      status() {
++        return this.ended || this.rejected ? "closed" : this.accepted ? "open" : "pending";
++      }
++      // a Twilio error on this call (the SDK's TwilioError has a code); `close` ends it as the SDK does for one that ends the call
++      fail(code: number, close = false) {
++        if (close) this.ended = true;
++        this.emit("error", { code, message: "a test error" });
++      }
+       toJSON() {
+         return { accepted: this.accepted, rejected: this.rejected, ignored: this.ignored, ended: this.ended, muted: this.muted, digits: this.digits };
+       }
+diff --git a/tests/integration/calls-browser.test.ts b/tests/integration/calls-browser.test.ts
+index 0302e8bd..2418cf52 100644
+--- a/tests/integration/calls-browser.test.ts
++++ b/tests/integration/calls-browser.test.ts
+@@ -77,6 +77,8 @@ async function post(route: (request: Request, context: never) => Promise<Respons
+   const response = await route(new Request(url, { method: "POST", headers, body: new URLSearchParams(fields).toString() }), { params: Promise.resolve({ step }) } as never);
+   return { status: response.status, body: await response.text() };
+ }
++// the identity a person rings as: u<user id without hyphens>_c<client id> (Twilio allows letters, digits and _ only)
++const ident = (m: { id: string }, clientId: number) => `u${m.id.replaceAll("-", "")}_c${clientId}`;
+ const VOICE_URL = `${APP}/api/hooks/twilio/voice/out`;
+ // The TwiML App's request for a call the browser made (device.connect({ params: { call, k } })): From is the person's client address, To
+ // is empty (no To param was given), and the params come in the form
+@@ -87,9 +89,9 @@ const browserFields = (account: MockAccount, member: Member, clientId: number, c
+   CallSid: sid("CA"),
+   CallStatus: "ringing",
+   Called: "",
+-  Caller: `client:u${member.id}-c${clientId}`,
++  Caller: `client:${ident(member, clientId)}`,
+   Direction: "inbound",
+-  From: `client:u${member.id}-c${clientId}`,
++  From: `client:${ident(member, clientId)}`,
+   To: "",
+   call: String(call),
+   k: key,
+@@ -149,7 +151,7 @@ test("two people asking at once on a new client make one key and one app in its
+   for (const [t, member] of [[mine, owner], [theirs, staff]] as const) {
+     const [header, payload, signature] = t.split(".");
+     expect(signature).toBe(createHmac("sha256", key.secret).update(`${header}.${payload}`).digest("base64url")); // signed with the client's key
+-    expect(decode(t)).toMatchObject({ iss: key.sid, sub: account.sid, grants: { identity: `u${member.id}-c${clientId}`, voice: { incoming: { allow: true }, outgoing: { application_sid: app.sid } } } });
++    expect(decode(t)).toMatchObject({ iss: key.sid, sub: account.sid, grants: { identity: ident(member, clientId), voice: { incoming: { allow: true }, outgoing: { application_sid: app.sid } } } });
+   }
+   // later tokens read Vault and check the key and app are still there; nothing new is made
+   await token(owner, clientId);
+@@ -189,6 +191,40 @@ test("a key or app Twilio says is gone is made again, and what is left of the ol
+   expect(JSON.parse((await secretOf(clientId))!).api_key_sid).toBe(account.keys[0]!.sid);
+ });
+ 
++test("N-4: a request that failed to make the key and app lets its turn go, so the next token makes them at once", async () => {
++  const { clientId, account } = await callingClient("Browser Make Fails");
++  await mode(owner, "browser");
++  twilio.failApp.push({ status: 500, body: { code: 20500, message: "Internal Server Error", status: 500 } });
++  expect(await as(owner, () => voiceToken({ clientId }))).toEqual({ ok: false, error: MY_CALLS_WORDS.browserFailed });
++  expect([account.keys.length, account.apps.length]).toEqual([0, 0]); // no key without its app
++  const started = Date.now();
++  await token(owner, clientId);
++  expect(Date.now() - started).toBeLessThan(5000); // not the 10 s [A] a held lease would cost
++  expect([account.keys.length, account.apps.length]).toEqual([1, 1]);
++});
++
++test("M-3: a token puts the app's addresses right when the app's address has changed since it was made", async () => {
++  const { clientId, account } = await callingClient("Browser Moved");
++  await mode(owner, "browser");
++  await token(owner, clientId);
++  const before = twilio.requests.filter((r) => r.method === "POST" && /\/Applications\/AP[0-9a-f]{32}\.json$/.test(r.path)).length;
++  await token(owner, clientId);
++  expect(twilio.requests.filter((r) => r.method === "POST" && /\/Applications\/AP[0-9a-f]{32}\.json$/.test(r.path))).toHaveLength(before); // unchanged: no update
++  vi.stubEnv("APP_URL", "https://new.example.com");
++  try {
++    await token(owner, clientId);
++    expect(account.apps[0]).toMatchObject({
++      voice_url: "https://new.example.com/api/hooks/twilio/voice/out",
++      voice_method: "POST",
++      status_callback: "https://new.example.com/api/hooks/twilio/voice/status?way=browser",
++      status_callback_method: "POST",
++    });
++    expect([account.keys.length, account.apps.length]).toEqual([1, 1]);
++  } finally {
++    vi.stubEnv("APP_URL", APP);
++  }
++});
++
+ test("a browser call: voice/out checks the call's key, the person and Twilio's signature, then dials the contact once; its end comes to the status step", async () => {
+   const { clientId, account, number, ann } = await callingClient("Browser Call");
+   await mode(owner, "browser");
+@@ -263,8 +299,8 @@ test("a call in rings the browser of each person who takes calls there, and the
+   const ring = await post(stepRoute, `${APP}/api/hooks/twilio/voice/in`, { AccountSid: account.sid, CallSid: callSid, From: ANN, To: number.phone_number, Direction: "inbound", CallStatus: "ringing", ApiVersion: "2010-04-01" }, account.token, "in");
+   expect(ring.status).toBe(200);
+   const leg = `statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg"`;
+-  const client = (m: Member) => `<Client ${leg}><Identity>u${m.id}-c${clientId}</Identity><Parameter name="contact" value="${ann}"/></Client>`;
+-  const people = [owner, adminBoth].sort((a, b) => (a.id < b.id ? -1 : 1));
++  const client = (m: Member) => `<Client ${leg}><Identity>${ident(m, clientId)}</Identity><Parameter name="contact" value="${ann}"/></Client>`;
++  const people = [adminBoth, owner]; // EN316: neither is assigned, so the most recently signed in first
+   expect(ring.body).toBe(
+     `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after"><Number ${leg}>${FORWARD}</Number>${people.map(client).join("")}</Dial></Response>`,
+   );
+@@ -280,7 +316,7 @@ test("a call in rings the browser of each person who takes calls there, and the
+   const outsider = await fx.member("staff");
+   expect((await as(outsider, () => incomingCaller({ clientId, contactId: ann }))).ok).toBe(false);
+ 
+-  const answered = { AccountSid: account.sid, CallSid: sid("CA"), ParentCallSid: callSid, CallStatus: "in-progress", From: ANN, To: `client:u${adminBoth.id}-c${clientId}`, Direction: "outbound-dial", ApiVersion: "2010-04-01" };
++  const answered = { AccountSid: account.sid, CallSid: sid("CA"), ParentCallSid: callSid, CallStatus: "in-progress", From: ANN, To: `client:${ident(adminBoth, clientId)}`, Direction: "outbound-dial", ApiVersion: "2010-04-01" };
+   expect((await post(stepRoute, `${APP}/api/hooks/twilio/voice/leg`, answered, account.token, "leg")).status).toBe(200);
+   expect(ok(await admin.from("calls").select("answered, answered_by").eq("provider_call_id", callSid).single(), "the call")).toEqual({ answered: true, answered_by: adminBoth.id });
+ });
+diff --git a/tests/integration/mocks/twilio.ts b/tests/integration/mocks/twilio.ts
+index fb1a114f..83b95606 100644
+--- a/tests/integration/mocks/twilio.ts
++++ b/tests/integration/mocks/twilio.ts
+@@ -21,6 +21,8 @@
+ //                                                                         StatusCallbackMethod): sid AP…
+ //   GET|DELETE /2010-04-01/Accounts/{AC}/Applications/{AP}.json           one app; delete: 204 with no body (Task R4b-2; the pages are in
+ //                                                                         task-r4b-2-report.md)
++//   POST /2010-04-01/Accounts/{AC}/Applications/{AP}.json                 an app's update (VoiceUrl, VoiceMethod, StatusCallback,
++//                                                                         StatusCallbackMethod; the fields not sent are kept): 200 with the app
+ //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
+ //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
+ //   GET  /v1/CustomerProfiles/{BU}                                        a Trust Hub customer profile (trusthub.twilio.com; Task 29)
+@@ -103,6 +105,8 @@ export type TwilioMock = {
+   failBuy: MockAnswer[];
+   /** The next answers for a Messaging Service create, one per create, in order. */
+   failService: MockAnswer[];
++  /** The next answers for a TwiML App create, one per create, in order (Task R4b-2). */
++  failApp: MockAnswer[];
+   /** A2P records the API returns (made in the Console), Task 29. */
+   addProfile(account: MockAccount): string;
+   addBrand(account: MockAccount, options?: Partial<Omit<MockBrand, "sid">>): MockBrand;
+@@ -185,6 +189,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
+     failCall: [],
+     failBuy: [],
+     failService: [],
++    failApp: [],
+     recordings: new Map(),
+     voiceOnAttach: null,
+     requests: [],
+@@ -319,6 +324,8 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
+       return json(response, 201, { ...key, date_created: new Date().toUTCString(), date_updated: new Date().toUTCString() });
+     }
+     if (rest === "/Applications.json" && method === "POST") {
++      const fail = mock.failApp.shift();
++      if (fail) return json(response, fail.status, fail.body ?? {});
+       const app: MockApp = {
+         sid: sid("AP"),
+         friendly_name: form.FriendlyName ?? "",
+@@ -330,6 +337,15 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
+       account.apps.push(app);
+       return json(response, 201, { ...app, account_sid: account.sid });
+     }
++    if (rest && (m = /^\/Applications\/(AP[0-9a-f]{32})\.json$/.exec(rest)) && method === "POST") {
++      const app = account.apps.find((x) => x.sid === m![1]);
++      if (!app) return error(response, 404, 20404, "The requested resource was not found");
++      if (form.VoiceUrl !== undefined) app.voice_url = form.VoiceUrl;
++      if (form.VoiceMethod !== undefined) app.voice_method = form.VoiceMethod;
++      if (form.StatusCallback !== undefined) app.status_callback = form.StatusCallback;
++      if (form.StatusCallbackMethod !== undefined) app.status_callback_method = form.StatusCallbackMethod;
++      return json(response, 200, { ...app, account_sid: account.sid });
++    }
+     if (rest && (m = /^\/(Keys|Applications)\/((?:SK|AP)[0-9a-f]{32})\.json$/.exec(rest)) && (method === "GET" || method === "DELETE")) {
+       const list: { sid: string }[] = m[1] === "Keys" ? account.keys : account.apps;
+       const found = list.find((x) => x.sid === m![2]);
+diff --git a/tests/unit/calls/token.test.ts b/tests/unit/calls/token.test.ts
+index 62f175a6..ffc51c84 100644
+--- a/tests/unit/calls/token.test.ts
++++ b/tests/unit/calls/token.test.ts
+@@ -18,6 +18,7 @@ const KEY = { sid: `SK${"1".repeat(32)}`, secret: "s3cr3t-of-the-key" };
+ const ACCOUNT = `AC${"2".repeat(32)}`;
+ const APP = `AP${"3".repeat(32)}`;
+ const USER = "44444444-4444-4444-4444-444444444444";
++const BARE = USER.replaceAll("-", ""); // the identity carries the user id without its hyphens (Twilio allows letters, digits and _ only)
+ const NOW = new Date("2026-10-17T15:00:00Z");
+ 
+ const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
+@@ -31,7 +32,7 @@ test("the token is Twilio's documented JWT: its header, then the payload of the
+   const iat = NOW.getTime() / 1000;
+   expect(body).toEqual({
+     jti: expect.stringMatching(new RegExp(`^${KEY.sid}-[0-9a-f]{16}$`)), // the page's SK…-<unique> form
+-    grants: { identity: `u${USER}-c7`, voice: { incoming: { allow: true }, outgoing: { application_sid: APP } } },
++    grants: { identity: `u${BARE}_c7`, voice: { incoming: { allow: true }, outgoing: { application_sid: APP } } },
+     iat,
+     exp: iat + 3600,
+     iss: KEY.sid,
+@@ -56,9 +57,19 @@ test("incoming calls only for someone who takes calls in the browser", () => {
+ });
+ 
+ test("an identity names the person and the client, and reads back only from Twilio's client: address of that shape", () => {
+-  expect(voiceIdentity(USER, 7)).toBe(`u${USER}-c7`);
+-  expect(identityOf(`client:u${USER}-c7`)).toEqual({ userId: USER, clientId: 7 });
+-  for (const other of [undefined, "", `u${USER}-c7`, `client:u${USER}-c0`, "client:uABCDEF00-4444-4444-4444-444444444444-c7", "client:alice", "+13125550111", `client:u${USER}-c7x`]) {
++  expect(voiceIdentity(USER, 7)).toBe(`u${BARE}_c7`);
++  expect(identityOf(`client:u${BARE}_c7`)).toEqual({ userId: USER, clientId: 7 });
++  for (const other of [undefined, "", `u${BARE}_c7`, `client:u${BARE}_c0`, `client:u${USER}-c7`, `client:u${USER}_c7`, "client:uABCDEF00444444444444444444444444_c7", "client:alice", "+13125550111", `client:u${BARE}_c7x`]) {
+     expect(identityOf(other)).toBeNull();
+   }
+ });
++
++// Twilio's Access Token and Device pages: "The identity may only contain alpha-numeric and underscore characters", at most 121 of them.
++test("a real identity, at its longest, passes Twilio's allowed pattern", () => {
++  const TWILIO = /^[A-Za-z0-9_]{1,121}$/;
++  for (const [user, client] of [[USER, 7], [crypto.randomUUID(), 1], ["ffffffff-ffff-ffff-ffff-ffffffffffff", Number.MAX_SAFE_INTEGER]] as const) {
++    const identity = voiceIdentity(user, client);
++    expect(identity).toMatch(TWILIO);
++    expect(identityOf(`client:${identity}`)).toEqual({ userId: user, clientId: client });
++  }
++});
+diff --git a/tests/unit/calls/words.test.ts b/tests/unit/calls/words.test.ts
+index b3bf314d..1e5ad9fa 100644
+--- a/tests/unit/calls/words.test.ts
++++ b/tests/unit/calls/words.test.ts
+@@ -124,3 +124,15 @@ test("calls in this browser are taken in Browser and Both only (R4b-2)", () => {
+   expect(CALL_MODES.map((m) => m.key)).toEqual(["browser", "phone", "both"]);
+   expect(["browser", "both", "phone", null, undefined, "pager"].map(takesBrowserCalls)).toEqual([true, true, false, false, false, false]);
+ });
++
++// R4b-2 fix round 1, M-5: a call in rings only where that business's pages are open (the Device is registered per client), and leaving
++// them ends a live call (M-2); the words say exactly that, never "while the app is open".
++test("calls in ring where this business is open in the app, and the words say so", () => {
++  const ringing = [CALL_MODES[0].how, CALL_MODES[2].how, MY_CALLS_WORDS.savedBrowser];
++  for (const words of ringing) {
++    expect(words).toContain("while this business is open in the app");
++    expect(words).not.toContain("while the app is open");
++  }
++  expect(MY_CALLS_WORDS.leaveEnds).toBe("Leaving this business's pages ends the call.");
++  expect(MY_CALLS_WORDS.declined).toBe("Call declined here. Anyone else it rings can still answer.");
++});
