@@ -1602,3 +1602,4 @@ Ruling EN320: conversation_composer.test.sql fails on Sundays (~06:00–23:00 UT
 Carry C155: lift the browser-call provider to the (app) layout so leaving a client's pages does not hang up (R4b-2 fix concern 4).
 Scoped re-review dispatched (task-r4b-2-fix-1-package.diff).
 Task R4b-3: brief written (task-r4b-3-brief.md); dispatch after R4b-2 lands on feat.
+Task R4b-2: re-review 1 Approved (task-r4b-2-re-review-1.md; 0 C/I/M, 4 N; catalog checked on 55322: one of each function, grants unchanged; EN315 ignore() verified in the SDK source). N-10 (Decline in one tab leaves other tabs ringing) and N-11 (Answer disabled during the mic check) fixed now with N-12 (retake r4b-2 shots); N-13 no action. Then rebase onto origin feat 74f617a4, full gate under the lock (EN320 Sunday rule applies), controller pushes feat. Controller holds ledger commits in lane 1 until the rebase is done (EN235).
