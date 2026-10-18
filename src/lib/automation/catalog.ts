@@ -20,6 +20,10 @@ const AI_SOURCES = ["review.comment", "message.last_inbound"] as const;
 // The only values an AI step may send (plan Task 33): never an email address, a phone number or anything funding or credit.
 export const AI_INPUT_KEYS = ["contact.first_name", "review.comment", "review.rating", "business.name", "stage.name", "message.last_inbound"] as const;
 export type AiInputKey = (typeof AI_INPUT_KEYS)[number];
+// Task R4c-1: what "Suggest reply" in the composer may read (src/lib/conversations/suggest.ts builds them): the thread's newest messages,
+// masked, the contact's first name, the open deal's stage name and the business's name. Kept apart from AI_INPUT_KEYS, which a workflow's AI
+// step offers as ticks: a workflow never reads a thread.
+export const REPLY_INPUT_KEYS = ["thread.messages", "contact.first_name", "stage.name", "business.name"] as const;
 const AI_SOURCE_WORDS = { "review.comment": "the review", "message.last_inbound": "their last message" } as const;
 export function aiLabels(value: string): string[] | null {
   const labels = value.split(",").map((label) => label.trim().toLowerCase());

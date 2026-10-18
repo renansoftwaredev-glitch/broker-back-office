@@ -10,16 +10,20 @@ import "server-only";
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { AI_INPUT_KEYS } from "@/lib/automation/catalog";
+import { AI_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { testBase } from "@/lib/connectors/test-override";
 import { aiCostMicrocents } from "./prices";
 
 // Task R4b-3: "call" is a call's three-line summary (what they wanted, what was agreed, the next step) on Claude Haiku 5.5 (the brief;
 // verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the masked transcript only.
-export type AiKind = "classify" | "draft" | "summarize" | "call";
-export const AI_MODELS = { classify: "claude-haiku-5-5", draft: "claude-sonnet-5-5", summarize: "claude-sonnet-5-5", call: "claude-haiku-5-5", opus: "claude-opus-5-5" } as const;
+// Task R4c-1: "reply" is the composer's suggested reply (the business's next message in the thread) on Claude Haiku 5.5, the cheapest that
+// writes well (the brief; verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the
+// reply's own whitelisted inputs (REPLY_INPUT_KEYS): a text is at most REPLY_SMS_MAX, an email at most DRAFT_MAX.
+export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply";
+export const AI_MODELS = { classify: "claude-haiku-5-5", draft: "claude-sonnet-5-5", summarize: "claude-sonnet-5-5", call: "claude-haiku-5-5", reply: "claude-haiku-5-5", opus: "claude-opus-5-5" } as const;
 export const DRAFT_MAX = 1_600; // the approval's edit limit (Task 32, AP004)
 export const NOTE_MAX = 2_000;
+export const REPLY_SMS_MAX = 320; // [A] two text segments
 const INPUT_MAX = 4_000; // per value: a prompt stays far below Haiku's 100,000-token price step
 // A call's transcript (R4b-3): one value, longer than a review; 40,000 characters [A] is about an hour of talk and about 10,000 tokens
 const TRANSCRIPT_MAX = 40_000;
@@ -91,6 +95,7 @@ const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 const SCHEMAS = {
   classify: z.object({ label: z.string() }),
   draft: z.object({ text: z.string() }),
+  reply: z.object({ text: z.string() }),
   summarize: z.object({ note: z.string() }),
   call: z.object({ wanted: z.string(), agreed: z.string(), next_step: z.string() }),
 };
@@ -102,10 +107,11 @@ const TASKS = {
   summarize: () => `Summarize the input as a short note for the business's team, at most ${NOTE_MAX.toLocaleString("en-US")} characters.`,
   call: () =>
     `The input is the transcript of one phone call or voicemail. Lines starting "Contact:" are the customer, lines starting "Team:" are the business. Summarize it for the business's team as what the caller wanted, what was agreed and the next step: one short plain sentence each, at most ${CALL_LINE_MAX} characters, no line breaks. Write "Nothing agreed." or "No next step." when the call has none. Use only what the transcript says.`,
+  reply: (channel: "sms" | "email") =>
+    `The input holds the newest messages of one conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. Write the business's next reply to the customer as ${channel === "sms" ? `one text message, at most ${REPLY_SMS_MAX} characters` : `the body of one email, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, with no subject line`}. Short, plain and friendly. Answer only from what the conversation and the facts given say. Never promise a price, a date or a time that the thread does not already hold. No placeholders in braces, no signature line with a name.`,
 };
 
-export type RunAiStepInput = {
-  kind: AiKind;
+export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply">; channel?: never } | { kind: "reply"; channel: "sms" | "email" }) & {
   input: Partial<Record<string, string>>;
   guardrails: string[]; // the pack's ai_scripts.never lines
   facts?: string[]; // the pack's ai_scripts.jobs: what this business uses AI for
@@ -155,7 +161,8 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
   const client = step.client ?? new Anthropic({ apiKey: key, baseURL, maxRetries: 0, timeout: AI_TIMEOUT_MS });
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
-  const task = step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(step.instructions ?? "") : step.kind === "call" ? TASKS.call() : TASKS.summarize();
+  const task =
+    step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(step.instructions ?? "") : step.kind === "call" ? TASKS.call() : step.kind === "reply" ? TASKS.reply(step.channel) : TASKS.summarize();
   const system = [
     "You write for a small business, inside its customer system.",
     "Rules you always follow:",
@@ -164,8 +171,8 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
     "",
     task,
   ].join("\n");
-  // a call summary reads its transcript only; every other kind the whitelisted values only (never a transcript)
-  const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : AI_INPUT_KEYS;
+  // a call summary reads its transcript only; a reply its own keys; every other kind the whitelisted values only (never a transcript)
+  const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "reply" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
   const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, step.input[name].slice(0, step.kind === "call" ? TRANSCRIPT_MAX : INPUT_MAX)]] : [])));
   // Review M1: "<" escaped (JSON keeps its meaning), so a review that types </input> never closes the data tag
   const data = JSON.stringify(input).replace(/</g, "\\u003c");
@@ -214,10 +221,11 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
     if (lines.some((line) => AMOUNT.test(line))) throw new AiError("AI_AMOUNT", null, null, usage);
     return { ...out, output: lines.join("\n") };
   }
-  const parsed = step.kind === "draft" ? SCHEMAS.draft.safeParse(raw) : SCHEMAS.summarize.safeParse(raw);
+  const parsed = step.kind === "draft" || step.kind === "reply" ? SCHEMAS.draft.safeParse(raw) : SCHEMAS.summarize.safeParse(raw);
   if (!parsed.success) throw bad();
   const written = ("text" in parsed.data ? parsed.data.text : parsed.data.note).replace(/\r\n?/g, "\n").replace(/\t/g, " ").trim();
-  if (written === "" || written.length > (step.kind === "draft" ? DRAFT_MAX : NOTE_MAX) || CONTROL.test(written) || LINK.test(written)) throw bad();
+  const max = step.kind === "reply" ? (step.channel === "sms" ? REPLY_SMS_MAX : DRAFT_MAX) : step.kind === "draft" ? DRAFT_MAX : NOTE_MAX;
+  if (written === "" || written.length > max || CONTROL.test(written) || LINK.test(written)) throw bad();
   if (AMOUNT.test(written)) throw new AiError("AI_AMOUNT", null, null, usage);
   return { ...out, output: written };
 }

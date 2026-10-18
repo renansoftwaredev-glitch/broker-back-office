@@ -15,7 +15,8 @@ const WORD = "(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)";
 const SPOKEN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){7,}\\b`, "gi");
 // 8 or more digits, with single spaces, dashes or dots between them (CARD_PATTERN's joining)
 const DIGITS = /\d(?:[ .-]?\d){7,}/g;
-const mask = (line: string) => stripSensitive(line).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");
+/** A line with card numbers, SSNs and any other long run of digits or number words removed (also used by Suggest reply, Task R4c-1). */
+export const mask = (line: string) => stripSensitive(line).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");
 
 export function transcriptText(sentences: readonly Sentence[], direction: "in" | "out"): string {
   const spoken = sentences.filter((s) => s.transcript.trim() !== "").toSorted((a, b) => a.sentence_index - b.sentence_index);
