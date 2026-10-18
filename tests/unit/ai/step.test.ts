@@ -62,12 +62,18 @@ describe("runAiStep", () => {
     expect(out.output).toBe("A visit for a warm AC.\nThursday 8 to 10 am.\nText the booking.");
   });
 
+  it("three summary lines at their longest still fit the table's 900 characters", async () => {
+    const line = "a".repeat(298);
+    const out = await runAiStep({ kind: "call", input: { "call.transcript": "Contact: hi" }, guardrails: [], client: fake({ text: JSON.stringify({ wanted: line, agreed: line, next_step: line }) }).client });
+    expect(out.output.length).toBeLessThanOrEqual(900);
+  });
+
   it("a call summary with an empty line, a line break, a link or an amount is refused, its cost counted", async () => {
     const bad = async (lines: Record<string, string>) => code(runAiStep({ kind: "call", input: { "call.transcript": "Contact: hi" }, guardrails: [], client: fake({ text: JSON.stringify(lines) }).client }));
     expect(await bad({ wanted: "", agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
     expect(await bad({ wanted: "a\nb", agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
     expect(await bad({ wanted: "See www.example.com", agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
-    expect(await bad({ wanted: "a".repeat(301), agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
+    expect(await bad({ wanted: "a".repeat(299), agreed: "x", next_step: "y" })).toBe("AI_BAD_OUTPUT");
     expect(await bad({ wanted: "A quote", agreed: "Paid $40", next_step: "y" })).toBe("AI_AMOUNT");
     // only the transcript is sent with a call summary's other values left out
     const only = fake({ text: JSON.stringify({ wanted: "a", agreed: "b", next_step: "c" }) });

@@ -23,7 +23,7 @@ export const NOTE_MAX = 2_000;
 const INPUT_MAX = 4_000; // per value: a prompt stays far below Haiku's 100,000-token price step
 // A call's transcript (R4b-3): one value, longer than a review; 40,000 characters [A] is about an hour of talk and about 10,000 tokens
 const TRANSCRIPT_MAX = 40_000;
-export const CALL_LINE_MAX = 300; // [A] each of the summary's three lines (the table allows 900 in all)
+export const CALL_LINE_MAX = 298; // [A] each of the summary's three lines: 3 x 298 + 2 line breaks fits the table's 900
 const MAX_TOKENS = 4_096; // thinking at low effort plus an answer of at most 2,000 characters
 // Review I2: the engine tick claims runs for 35 s (ENGINE_BUDGET_MS) inside the route's 60 s, so a call started late in the tick must
 // give up before the platform stops the function (a call cut off there is billed and never counted). Unit-tested against both.
