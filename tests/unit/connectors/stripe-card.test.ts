@@ -91,6 +91,8 @@ test("a client whose pack hides Stripe keeps its row while an account is connect
     expect(html, packKey).toMatch(/<button[^>]*>Disconnect<\/button>/);
     expect(html, packKey).not.toMatch(/Connect Stripe|Send an invite link/);
     expect(html, packKey).toContain("This client&#x27;s industry pack does not use Stripe. Disconnect it to remove the access it still has.");
-    expect(card(panel(connected, { packKey, admin: false }), "Stripe"), packKey).not.toMatch(/<button[^>]*>(?!Details<)/); // staff read it only
+    const staff = card(panel(connected, { packKey, admin: false }), "Stripe");
+    expect(staff, packKey).not.toMatch(/<button[^>]*>(?!Details<)/); // staff read it only
+    expect(staff, packKey).toContain("An owner or admin can disconnect it to remove the access it still has."); // fix round 1, M1
   }
 });

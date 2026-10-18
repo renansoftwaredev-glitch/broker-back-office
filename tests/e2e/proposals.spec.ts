@@ -100,7 +100,7 @@ test.describe.serial("proposals", () => {
     await expect(growthPreview.getByRole("rowgroup").filter({ hasText: "Your new platform" })).toContainText("$1,000.00");
     await expect(growthPreview).toContainText("Setup per location: $2,500.00");
     // The summary card follows too
-    await expect(page.getByRole("article", { name: "Growth" })).toContainText("$1,497.00");
+    await expect(page.getByRole("article", { name: "Growth" })).toContainText("$1,497a month per location"); // whole dollars (fix round 1, M4)
     // Recommend Starter: its preview takes the badge, and so will the proposals sent from now on.
     await openPart(page, "Starter");
     await starter.getByLabel("Recommend this plan on proposals").check();

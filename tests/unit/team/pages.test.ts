@@ -20,6 +20,7 @@ import AuditLogPage from "@/app/(app)/agency/audit/page";
 import TeamPage from "@/app/(app)/agency/team/page";
 import { EmptyState } from "@/components/empty-state";
 import { TeamTable } from "@/components/team-table";
+import { AppLink } from "@/components/app-link";
 import { DataList } from "@/components/ui/data-list";
 import { fake } from "../actions/fake-supabase";
 
@@ -108,9 +109,9 @@ test("the Audit log names each action in words with its code, and lists the chan
   const page = entries(tree);
   for (const words of ["Saved the GoHighLevel connection", "Changed a client", "Changed a pipeline", "Invited a member", "Changed billing", "Changed plans and prices"])
     expect(page).toContain(words);
-  // the code is the tooltip only: never words on the page (Task 98-4c)
+  // the code is never words on the page, nor a tooltip (Task 98-4c, fix round 1 N2): data-code only
   const actions = ["ghl.connection_saved", "client.updated", "settings.pipelines.update", "member.invited", "settings.client_billing.update", "settings.agency_offer.update"];
-  expect(codes(tree).map((props) => props.title)).toEqual(actions);
+  expect(codes(tree).map((props) => props.title)).toEqual(actions.map(() => undefined));
   expect(codes(tree).map((props) => props["data-code"])).toEqual(actions);
   for (const code of actions) expect(page + text(tree)).not.toContain(code);
   expect(page).toContain("Oct 9, 2026"); // the rows sit under their UTC day
@@ -122,6 +123,24 @@ test("the Audit log names each action in words with its code, and lists the chan
   expect(page).toContain("name: Sales → Sales 2");
   expect(page).not.toContain("role:"); // a team row is not expanded
   expect(state.team).toHaveBeenCalledOnce();
+});
+
+// Fix round 1 (M2): the settings trigger writes a client's own rows with the table's name, "clients"; About names and links the client
+test("a row about a client links to it, whether its type is client or clients", async () => {
+  const at = (id: number, action: string, type: string) => ({
+    id, created_at: "2026-10-09T12:00:00Z", actor_user_id: ME, client_id: 7, action, object_type: type, object_id: "7", before: null, after: null,
+  });
+  fake.ok("audit_log.select", [at(1, "client.updated", "clients"), at(2, "client.delete", "client")]);
+  const tree = await audit();
+  const about = (row: number) => {
+    const list = find(tree, DataList)?.props as List;
+    return list.columns[4]!.cell(list.rows[row]) as ReactNode;
+  };
+  for (const row of [0, 1]) {
+    const link = find(about(row), AppLink);
+    expect(link?.props.href, String(row)).toBe("/clients/7");
+    expect(text(about(row)), String(row)).toBe("Acme");
+  }
 });
 
 test("a grant row names the member and the grant, never the bare user id (Funding Task 1)", async () => {

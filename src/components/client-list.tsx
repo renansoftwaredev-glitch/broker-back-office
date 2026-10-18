@@ -78,8 +78,9 @@ function ClientTable({ rows, say }: { rows: ClientRow[]; say: Say }) {
   // Task 98-4b: the name is the row's link; Delete client waits in the row's ⋮ (owners only), with Open beside it
   const columns: DataColumn<ClientRow>[] = [
     { header: "Client", phone: "title", cell: (c) => <Link href={`/clients/${c.id}`} className="row-link [overflow-wrap:anywhere]">{c.name}</Link> },
-    { header: "Industry pack", phone: "meta", cell: (c) => c.pack, className: "whitespace-nowrap" },
-    { header: "Time zone", phone: "meta", cell: (c) => c.timezone, className: "whitespace-nowrap" },
+    // regular weight on a phone's meta line, so it does not compete with the name (fix round 1, M3)
+    { header: "Industry pack", phone: "meta", cell: (c) => c.pack, className: "whitespace-nowrap max-md:font-normal max-md:text-muted-foreground" },
+    { header: "Time zone", phone: "meta", cell: (c) => c.timezone, className: "whitespace-nowrap max-md:font-normal max-md:text-muted-foreground" },
     { header: "Status", phone: "aside", cell: (c) => <StatusBadge status={c.status} /> },
     ...(deletes
       ? [{

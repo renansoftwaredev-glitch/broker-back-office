@@ -2,7 +2,7 @@ import { CalendarDays, CreditCard, Mail, MessageSquareText, Plug, Send, Smartpho
 import type { ReactNode } from "react";
 import { AuthorizeNetConnect, CalendlyConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
 import { ConnectInvite, type InviteView } from "@/components/connect-invite";
-import { ConnectionRow } from "@/components/connection-row";
+import { ConnectionRow, ConnectionsNotice } from "@/components/connection-row";
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
@@ -53,6 +53,11 @@ const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
   stripe: "Disconnect Stripe? Payment links and invoices stop until it is connected again. Your payments stay in your Stripe account.",
   authorize_net: "Disconnect Authorize.net? Payment links and invoices stop until it is connected again. Your payments stay in your Authorize.net account.",
   calendly: "Disconnect Calendly? New bookings stop coming in. Appointments already here stay.",
+};
+
+// The question before Disconnect on a row the client's pack hides (C01), for a provider whose card asks in its own controls elsewhere.
+const REMOVE_ONLY_QUESTIONS: Readonly<Record<string, string>> = {
+  twilio: "Disconnect Twilio? Texts stop until it is connected again. Your numbers stay in your Twilio account.",
 };
 
 // The status chip's colour: a working connection, one that needs a person (stopped, or waiting for DNS), or none yet. Always with words.
@@ -129,14 +134,16 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
         <h2 id="connections-title" className="section-title">Connections</h2>
         <p className="meta">Each outside account this client uses, with its status. Connect opens what it needs.</p>
       </div>
-      <ul aria-label="Connections" className="flex flex-col border-t">
-        {CONNECTOR_CARDS.map((card) => {
-          const connection = connectionOf(card, facts);
-          const hidden = !!facts.packKey && !!card.hiddenForPacks?.includes(facts.packKey);
-          if (hidden && !connection) return null;
-          return <Row key={card.key} card={card} connection={connection} hidden={hidden} facts={facts} clientId={clientId} admin={admin} />;
-        })}
-      </ul>
+      <ConnectionsNotice>
+        <ul aria-label="Connections" className="flex flex-col border-t">
+          {CONNECTOR_CARDS.map((card) => {
+            const connection = connectionOf(card, facts);
+            const hidden = !!facts.packKey && !!card.hiddenForPacks?.includes(facts.packKey);
+            if (hidden && !connection) return null;
+            return <Row key={card.key} card={card} connection={connection} hidden={hidden} facts={facts} clientId={clientId} admin={admin} />;
+          })}
+        </ul>
+      </ConnectionsNotice>
     </section>
   );
 }
@@ -188,10 +195,15 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
       toggle={toggle}
     >
       {hidden ? (
+        // Fix round 1 (I4, M1): only what removes the account. Every other Twilio control is refused for these packs (TWILIO_NOT_FOR_PACK),
+        // so none renders and none loads; staff read who can act.
         <>
-          <p className="text-sm">{`This client's industry pack does not use ${card.label}. Disconnect it to remove the access it still has.`}</p>
-          {disconnect}
-          {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
+          <p className="text-sm">
+            {`This client's industry pack does not use ${card.label}. ${admin ? "Disconnect it" : "An owner or admin can disconnect it"} to remove the access it still has.`}
+          </p>
+          {admin && (
+            <DisconnectControl clientId={clientId} provider={card.key} name={card.label} connected question={DISCONNECT_QUESTIONS[card.key] ?? REMOVE_ONLY_QUESTIONS[card.key] ?? `Disconnect ${card.label}?`} outside />
+          )}
         </>
       ) : (
         <>

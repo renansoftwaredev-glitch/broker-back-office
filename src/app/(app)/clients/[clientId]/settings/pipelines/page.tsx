@@ -1,4 +1,4 @@
-import { AddPipeline, PipelineEditor } from "@/components/pipeline-editor";
+import { PipelineEditor, PipelinesHeader } from "@/components/pipeline-editor";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -18,11 +18,10 @@ export default async function PipelinesSettingsPage({ params }: PageProps<"/clie
   const readOnly = !canManageBilling(roles, client.agency_id); // staff: the database refuses their settings writes
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <p className="max-w-[70ch] text-sm text-muted-foreground">
+      <PipelinesHeader clientId={clientId} takenKeys={pipelines.map((p) => p.key)} readOnly={readOnly}>
         Stages are shown in the order the board lists them: drag a stage by its handle, or move it from its menu. A stage&apos;s type (open, won
         or lost) is fixed once it is created, and a pipeline keeps at least one open stage, exactly one won stage and at least one lost stage.
-      </p>
-      {!readOnly && <AddPipeline clientId={clientId} takenKeys={pipelines.map((p) => p.key)} />}
+      </PipelinesHeader>
       {/* Task 98-4e: two pipelines side by side on a wide screen, so HVAC's five fit in about one and a half screens */}
       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
         {pipelines.map((pipeline) => (

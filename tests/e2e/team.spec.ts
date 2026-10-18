@@ -178,7 +178,7 @@ test.describe.serial("team and audit log", () => {
     const invited = auditRows(log, "member.invited").filter({ hasText: staffEmail });
     await expect(invited).toHaveCount(1); // inviting again sent an email and wrote nothing
     await expect(invited).toContainText("Invited a member"); // the action in words
-    await expect(invited.locator('[data-code="member.invited"]')).toHaveAttribute("title", "member.invited"); // its code in the tooltip
+    await expect(invited.locator('[data-code="member.invited"]')).not.toHaveAttribute("title"); // the code is no tooltip either (fix round 1, N2)
     await expect(invited).toContainText(adminEmail); // who invited
     await expect(log.getByRole("columnheader", { name: /^Today, [A-Z][a-z]{2} \d{1,2}, \d{4}$/ })).toHaveCount(1);
     const codes = await log.locator("[data-code]").evaluateAll((all) => all.map((el) => el.getAttribute("data-code")!));

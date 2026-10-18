@@ -2,7 +2,7 @@
 
 import { CircleAlert, CircleCheck, Lock, Pencil, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { OptionCard, recommendedOption } from "@/components/proposal-view";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
@@ -122,6 +122,7 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [open, setOpen] = useState<OfferSection | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
   // Field errors name groups and lines by position. A removal moves the rows after it up, so the last save's errors on groups and lines
   // (ids holding ".groups.") are hidden until the next save; every other error stays.
   const [rowsMoved, setRowsMoved] = useState(false);
@@ -240,7 +241,7 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
     return (
       <Button
         type="button"
-        variant={shown ? "default" : "outline"}
+        variant={shown ? "secondary" : "outline"}
         size="sm"
         aria-expanded={shown}
         aria-controls={`offer-${section}`}
@@ -255,9 +256,10 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
   // a part with a field in error says so on its summary, so a closed one is never missed
   const flagged = (section: OfferSection) =>
     fieldIds.some((id) => !rowKeyed(id) && sectionOf(id) === section) && <Chip tone="danger" className="ml-1">Check this</Chip>;
+  // the summaries' prices: whole dollars ("$497"), cents only when there are some ("$497.50") (fix round 1, M4)
   const money = (text: string) => {
     const cents = typedCents(text);
-    return cents === null ? null : usdExact(cents);
+    return cents === null ? null : cents % 100 === 0 ? usdExact(cents).replace(/\.00$/, "") : usdExact(cents);
   };
   const summaries: Record<ExtraSection, string> = {
     addons: (() => {
@@ -299,7 +301,21 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
   );
 
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
+    <form
+      ref={formRef}
+      method="post"
+      onSubmit={onSubmit}
+      noValidate
+      className="flex flex-col gap-6"
+      // Fix round 1 (I1, WCAG 2.4.11): a field that takes focus under the save bar is scrolled clear of it. The scroll padding
+      // (globals.css) covers a field the browser must scroll to; this covers one already in the window, which the browser leaves where it is.
+      onFocus={(event) => {
+        const target = event.target as HTMLElement;
+        if (!bar.current || bar.current.contains(target)) return;
+        const covered = target.getBoundingClientRect().bottom - bar.current.getBoundingClientRect().top;
+        if (covered > 0) window.scrollBy({ top: covered + 16 });
+      }}
+    >
       {readOnly && (
         <p className="flex items-center gap-2 text-sm">
           <Lock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -339,10 +355,17 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
                   <span>{`${CORE_MODULES.length + plan.includes.length} modules${tier ? ` · ${tier} included` : ""}`}</span>
                   {plan.usage.trim() && <span className="line-clamp-2">{plan.usage.trim()}</span>}
                   {/* the line check: green with a tick once the lines match the fee, else what is left to place */}
-                  <span className={`flex items-start gap-1.5 font-medium ${checks[i]!.endsWith("They match.") ? "text-success" : "text-warning"}`}>
-                    {checks[i]!.endsWith("They match.") ? <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> : <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
-                    {checks[i]}
-                  </span>
+                  {checks[i]!.endsWith("They match.") ? (
+                    <span className="flex items-start gap-1.5 font-medium text-success">
+                      <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                      Lines match the monthly fee
+                    </span>
+                  ) : (
+                    <span className="flex items-start gap-1.5 font-medium text-warning">
+                      <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                      {checks[i]}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-auto flex justify-end border-t pt-3">{opener(key, name)}</div>
               </article>
@@ -649,14 +672,17 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
         <>
           {/* "Check the highlighted fields" goes with the field errors when every one of them was hidden by a removal. */}
           {/* Task 98-4a: the save bar stays at the bottom of the window (pinned on a phone), with what is unsaved */}
+          {/* data-sticky-bar: focus scrolls clear of it at every width (globals.css, fix round 1 I1) */}
           <div
             data-pinned-bar
+            data-sticky-bar
+            ref={bar}
             className="sticky bottom-0 z-10 -mx-8 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-background/95 px-8 py-3 backdrop-blur max-md:fixed max-md:inset-x-0 max-md:mx-0 max-md:px-4"
           >
             <div className="flex min-w-0 flex-col">
               <FormError id="offer-error" message={fieldIds.length > 0 && fieldIds.every(rowKeyed) ? null : error} />
-              <p role="status" className="text-sm font-medium">{saved ? "Saved." : ""}</p>
-              {dirty && !saved && <p className="text-sm font-medium text-warning">Unsaved changes</p>}
+              {/* one live line, so a screen reader hears "Unsaved changes" once when it appears, and "Saved." after a save (fix round 1, I2) */}
+              <p role="status" className={`text-sm font-medium ${!saved && dirty ? "text-warning" : ""}`}>{saved ? "Saved." : dirty ? "Unsaved changes" : ""}</p>
             </div>
             <Button type="submit" disabled={busy} className="max-md:h-11 max-md:flex-1">
               <Save aria-hidden="true" />

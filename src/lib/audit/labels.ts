@@ -7,7 +7,7 @@ import { humanize } from "@/lib/format";
 // (security_incident.*, read by owners only), lender_set_status (lender.*), the state deadline functions (deadline.*) and the money audit
 // trigger on fees, commissions, commission events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
 // engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*), its connections (connection.*), its
-// settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) reads "Another change", its code in a tooltip (Task 98-4c).
+// settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) reads "Another change", its code kept out of sight (Task 98-4c).
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -163,7 +163,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   ),
 };
 
-// Task 98-4c: no dotted code on screen. A code with no label yet (a later feature's) reads as this; the page keeps the code in a tooltip.
+// Task 98-4c: no dotted code on screen. A code with no label yet (a later feature's) reads as this; the page keeps the code in data-code.
 export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? "Another change";
 
 // What a row is about, in words (Task 98-4c), by the row's object_type; any other type reads as its words ("some_table" → "Some table").
@@ -171,6 +171,9 @@ export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? "A
 // lender, a partner, a contact, a client) is linked by the Audit log page itself, once it has read that the record still exists.
 const OBJECTS: Record<string, { words: string; page?: string }> = {
   agency_offer: { words: "Plans and prices", page: "/agency/offer" },
+  // a client row: "client" from the delete and restore functions, "clients" (the table's name) from the settings trigger (fix round 1, M2)
+  client: { words: "Client" },
+  clients: { words: "Client" },
   pipelines: { words: "Pipeline", page: "settings/pipelines" },
   pipeline_stages: { words: "Stage", page: "settings/pipelines" },
   field_definitions: { words: "Custom field", page: "settings/fields" },
@@ -197,6 +200,8 @@ const OBJECTS: Record<string, { words: string; page?: string }> = {
   client_grant: { words: "Access" },
 };
 export const objectWords = (type: string | null): string => (type ? (OBJECTS[type]?.words ?? humanize(type)) : "");
+// A row about a client itself, whichever writer named its type.
+export const isClientRow = (type: string | null): boolean => type === "client" || type === "clients";
 // The page a row's object lives on: a client's page ("/clients/7/settings/pipelines") while the row names a client, or the agency's own.
 export function auditPlace(type: string | null, clientId: number | null): string | null {
   const page = type ? OBJECTS[type]?.page : undefined;

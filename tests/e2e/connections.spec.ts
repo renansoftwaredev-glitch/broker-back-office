@@ -259,7 +259,12 @@ test.describe.serial("connections", () => {
     await page.getByLabel("To", { exact: true }).fill("2026-11-12");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toHaveText("Added Inventory.");
-    await menuAction(page, "More actions for Inventory", "Delete closed day"); // Task 98-4: in the row's menu
+    await menuAction(page, "More actions for Inventory", "Delete closed day"); // Task 98-4: in the row's menu, and it asks first (fix round 1, M5)
+    const question = page.getByRole("dialog", { name: "Delete Inventory?" });
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: "More actions for Inventory" })).toBeFocused(); // Cancel gives focus back to the menu
+    await menuAction(page, "More actions for Inventory", "Delete closed day");
+    await question.getByRole("button", { name: "Delete closed day" }).click();
     await expect(page.getByRole("status")).toHaveText("Deleted Inventory.");
     await expect(page.getByRole("row", { name: /Inventory/ })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Closed days", exact: true })).toBeFocused();

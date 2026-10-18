@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
@@ -116,25 +116,39 @@ function AddDay({ clientId, onAdded }: { clientId: number; onAdded: (message: st
 // Task 98-4 (audit S5): Delete waits in the row's ⋮, so no Delete sits in a list row; a refusal shows beside it.
 function DeleteDay({ row, onDeleted }: { row: ClosedDayRow; onDeleted: () => void }) {
   const router = useRouter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const { busy, error, submit } = useSubmit();
+  // Fix round 1 (M5): it asks first, like every other destructive ⋮ item. The dialog remembers ⋮ (RowMenu's `opens`), so Cancel, Escape or
+  // a refusal read and closed give focus back to ⋮; after a delete the row is gone and the list's heading takes focus (onDeleted).
+  async function onDelete() {
+    if (!(await submit(() => deleteClosedDay({ id: row.id })))) return;
+    dialog.current?.close();
+    onDeleted();
+    router.refresh();
+  }
   return (
-    <div className="flex items-center justify-end gap-2">
-      <FormError id={`closed-${row.id}-error`} message={error} />
-      <RowMenu
-        label={`More actions for ${row.label}`}
-        disabled={busy}
-        items={[
-          {
-            label: "Delete closed day",
-            destructive: true,
-            run: async () => {
-              if (!(await submit(() => deleteClosedDay({ id: row.id })))) return;
-              onDeleted();
-              router.refresh();
-            },
-          },
-        ]}
-      />
+    <div className="flex items-center justify-end">
+      <RowMenu label={`More actions for ${row.label}`} items={[{ label: "Delete closed day", destructive: true, opens: true, run: () => dialog.current?.showModal() }]} />
+      <dialog
+        ref={dialog}
+        aria-labelledby={titleId}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-popover p-6 text-left text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+      >
+        <h2 id={titleId} className="section-title [overflow-wrap:anywhere]">Delete {row.label}?</h2>
+        <p className="mt-2 text-sm">{`${datesOf(row)} stops being a closed day for this client.`}</p>
+        <div className="mt-2">
+          <FormError id={`closed-${row.id}-error`} message={error} />
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
+            Cancel
+          </Button>
+          <Button type="button" variant="destructive" disabled={busy} onClick={onDelete}>
+            Delete closed day
+          </Button>
+        </div>
+      </dialog>
     </div>
   );
 }

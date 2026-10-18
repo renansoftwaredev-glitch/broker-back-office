@@ -4,6 +4,7 @@ import { unstable_rethrow, useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState, useTransition } from "react";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { useConnectionsNotice } from "@/components/connection-row";
 import { useSubmit } from "@/components/use-submit";
 import { connectAuthorizeNet, connectCalendly, disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
 
@@ -44,7 +45,10 @@ export function StripeConnect({ clientId, again }: { clientId: number; again: bo
 // "Disconnect" with a confirm (EN28 16), for owners and admins, on a card that has no controls of its own for it (Google, Stripe): one
 // button, then "Yes, disconnect <name>". After it the button goes with the connection; the card's one sentence on what to check at the
 // provider stays here and takes focus (WCAG 2.4.3), so this control stays mounted while the page refreshes.
-export function DisconnectControl({ clientId, provider, name, connected, question }: { clientId: number; provider: string; name: string; connected: boolean; question: string }) {
+// `outside` (fix round 1, I3): this row leaves the list once its connection is gone (a card the pack hides, C01), so the words, as
+// "Disconnected <name>. …", go to the list's own status line (ConnectionsNotice), which takes focus and outlives the refresh.
+export function DisconnectControl({ clientId, provider, name, connected, question, outside = false }: { clientId: number; provider: string; name: string; connected: boolean; question: string; outside?: boolean }) {
+  const say = useConnectionsNotice();
   const router = useRouter();
   const { formRef, busy, error, submit } = useSubmit();
   const [notice, setNotice] = useState("");
@@ -65,8 +69,11 @@ export function DisconnectControl({ clientId, provider, name, connected, questio
     if (!done) return setConfirming(false);
     asked.current = false;
     setConfirming(false);
-    setNotice(done.message);
-    noticeRef.current?.focus();
+    if (outside && say) say(done.message.replace(/^Disconnected\./, `Disconnected ${name}.`));
+    else {
+      setNotice(done.message);
+      noticeRef.current?.focus();
+    }
     router.refresh();
   }
 

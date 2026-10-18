@@ -289,7 +289,10 @@ test.describe.serial("payments", () => {
     await axe(page);
     await card.getByRole("button", { name: "Disconnect", exact: true }).click();
     await card.getByRole("button", { name: "Yes, disconnect Stripe" }).click();
-    await expect(card.getByRole("status").filter({ hasText: "Disconnected." })).toBeFocused();
+    // the row goes with the connection once the page is read again; the list's own line says what happened and keeps focus (fix round 1, I3)
+    await expect(cards.getByRole("heading", { name: "Stripe", exact: true })).toHaveCount(0);
+    const said = page.getByRole("status").filter({ hasText: "Disconnected Stripe. To remove Trifecta completely, check the connected apps in your Stripe dashboard." });
+    await expect(said).toBeFocused();
     expect(await connectionOf(moved, "stripe")).toBeNull();
     expect(stripe.connected.has(account)).toBe(false); // Stripe was told
     await open(page, `/clients/${moved}/settings/connections`);

@@ -1,6 +1,6 @@
 "use client";
 
-import { GripVertical, X } from "lucide-react";
+import { GripVertical, Plus, X } from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Collapsible, CloseProvider } from "@/components/collapsible";
 import { DeleteStageDialog } from "@/components/delete-stage-button";
@@ -75,9 +75,9 @@ export function PipelineEditor({
         )}
       </div>
       {renaming === "pipeline" && (
-        <RenamePanel title={`Rename pipeline ${pipeline.name}`} onClose={() => close("pipeline")}>
+        <FormPanel title={`Rename pipeline ${pipeline.name}`} onClose={() => close("pipeline")}>
           <NameForm submitLabel="Save name" initial={pipeline.name} save={(name) => upsertPipeline({ client_id: clientId, key: pipeline.key, name })} />
-        </RenamePanel>
+        </FormPanel>
       )}
       <p role="status" className="sr-only">{announcement}</p>
       <div className="px-5 empty:hidden">
@@ -128,13 +128,13 @@ export function PipelineEditor({
                 )}
               </div>
               {renaming === stage.id && (
-                <RenamePanel title={`Rename ${stage.name}`} onClose={() => close(stage.id)}>
+                <FormPanel title={`Rename ${stage.name}`} onClose={() => close(stage.id)}>
                   <NameForm
                     submitLabel="Save name"
                     initial={stage.name}
                     save={(name) => upsertStage({ client_id: clientId, pipeline_id: pipeline.id, key: stage.key, name, kind: stage.kind as StageKind })}
                   />
-                </RenamePanel>
+                </FormPanel>
               )}
             </li>
           ))}
@@ -181,7 +181,7 @@ function StageMenu({ stage, index, count, id, onRename, onMove, onDeleted }: {
 }
 
 // The rename form under its row: a named region, focus to the name field when it opens; Close, or the form's own save, closes it.
-function RenamePanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function FormPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.querySelector<HTMLInputElement>("input:not([type=hidden])")?.focus(), []); // once, as it opens
   return (
@@ -189,7 +189,7 @@ function RenamePanel({ title, onClose, children }: { title: string; onClose: () 
       ref={box}
       role="region"
       aria-label={title}
-      className="mx-2 mb-3 flex flex-col gap-2 rounded-md border bg-surface-2 p-4"
+      className="mb-3 flex flex-col gap-2 rounded-md border bg-surface-2 p-4 [li_&]:mx-2"
     >
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-semibold">{title}</p>
@@ -202,10 +202,33 @@ function RenamePanel({ title, onClose, children }: { title: string; onClose: () 
   );
 }
 
-export function AddPipeline({ clientId, takenKeys }: { clientId: number; takenKeys: string[] }) {
+// Fix round 1 (N3): the page's own header row: the sentence on the left and, for owners and admins, Add pipeline on the right (as the mock),
+// which opens its form under the row; Close or a save gives focus back to the button.
+export function PipelinesHeader({ clientId, takenKeys, readOnly, children }: { clientId: number; takenKeys: string[]; readOnly: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    queueMicrotask(() => button.current?.focus());
+  };
   return (
-    <Collapsible title="Add pipeline">
-      <NameForm submitLabel="Add pipeline" clear save={(name) => upsertPipeline({ client_id: clientId, key: keyFromName(name, takenKeys), name })} />
-    </Collapsible>
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <p className="max-w-[70ch] text-sm text-muted-foreground">{children}</p>
+        {!readOnly && (
+          <Button ref={button} type="button" variant="outline" aria-expanded={open} aria-controls="add-pipeline-panel" onClick={() => (open ? close() : setOpen(true))}>
+            <Plus aria-hidden="true" />
+            Add pipeline
+          </Button>
+        )}
+      </div>
+      <div id="add-pipeline-panel" hidden={!open}>
+        {open && (
+          <FormPanel title="Add pipeline" onClose={close}>
+            <NameForm submitLabel="Add pipeline" clear save={(name) => upsertPipeline({ client_id: clientId, key: keyFromName(name, takenKeys), name })} />
+          </FormPanel>
+        )}
+      </div>
+    </div>
   );
 }

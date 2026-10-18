@@ -163,7 +163,7 @@ test.describe.serial("plans and entitlements", () => {
     await page.reload();
     await hydrated(page);
     // the rows say each part in one line, before anything is opened
-    await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Add-ons" }) })).toContainText("Calendar and booking $19.00 a month, $49.00 setup");
+    await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Add-ons" }) })).toContainText("Calendar and booking $19 a month, $49 setup");
     await openPart(page, "Starter");
     await expect(includes(starter).getByLabel(CALENDAR)).not.toBeChecked();
     await openPart(page, "Growth");
@@ -201,6 +201,28 @@ test.describe.serial("plans and entitlements", () => {
     const log = page.getByRole("table", { name: "Audit log entries" });
     await expect(auditRows(log, "settings.agency_offer.insert")).toContainText("Added plans and prices");
     await expect(auditRows(log, "settings.agency_offer.update")).toContainText("Changed plans and prices");
+  });
+
+  // Task 98-4 fix round 1 (I1): the save bar stays at the bottom at every width (sticky on a wide screen, pinned on a phone); tabbing down an
+  // open plan never leaves the focused field under it (WCAG 2.4.11)
+  test("tabbing down an open plan never leaves the focused field under the save bar, at 1440 and 390", async ({ page }) => {
+    await openOffer(page, owner);
+    const bar = page.locator("[data-sticky-bar]");
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await openPart(page, "Growth");
+      await page.getByRole("group", { name: "Growth" }).getByLabel("Name", { exact: true }).focus();
+      for (let i = 0; i < 30; i++) {
+        await page.keyboard.press("Tab");
+        const field = await page.evaluate(() => {
+          const box = document.activeElement!.getBoundingClientRect();
+          return { top: box.top, bottom: box.bottom, inBar: !!document.activeElement!.closest("[data-sticky-bar]") };
+        });
+        const cover = (await bar.boundingBox())!;
+        expect(field.inBar, `${width}: tab ${i}`).toBe(false); // the plan's own fields, not the bar
+        expect(field.bottom, `${width}: tab ${i} ends above the bar`).toBeLessThanOrEqual(cover.y + 1);
+      }
+    }
   });
 
   test("changing a plan's price leaves an existing client's fee as it was", async ({ page }) => {

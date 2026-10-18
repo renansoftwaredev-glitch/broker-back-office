@@ -407,6 +407,19 @@
       padding-bottom: 6rem;
     }
   }
+  /* Task 98-4 fix round 1 (I1): a bar that stays at the bottom at every width (Plans and prices' save bar, about 60 px on a wide screen; on a
+     phone up to an error line, the status and a 44 px button): focus scrolls clear of it, and the page's last line too. */
+  html:has([data-sticky-bar]) {
+    scroll-padding-bottom: 5.5rem;
+  }
+  @media (width < 48rem) {
+    html:has([data-sticky-bar]) {
+      scroll-padding-bottom: 9rem;
+    }
+    main:has([data-sticky-bar]) {
+      padding-bottom: 9rem;
+    }
+  }
   /* Task 95b: the workflows list. Rows of 68 px; under 768 px each row stacks (name, switch and menu; then status and setup) and the runs
      column goes (the attention line names failed runs). The table keeps its roles; only its boxes change. */
   .wf-table tbody tr {

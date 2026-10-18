@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { AUDIT_LABELS, auditDay, auditLabel, auditPlace, auditTime, objectWords, SETTINGS_ACTION } from "@/lib/audit/labels";
+import { AUDIT_LABELS, auditDay, auditLabel, auditPlace, auditTime, isClientRow, objectWords, SETTINGS_ACTION } from "@/lib/audit/labels";
 
 // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
 // agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
@@ -152,6 +152,10 @@ test("days, times and what a row is about read in words", () => {
   expect(objectWords("messaging_settings")).toBe("Sending rules");
   expect(objectWords("some_new_table")).toBe("Some new table");
   expect(objectWords(null)).toBe("");
+  expect(objectWords("clients")).toBe("Client"); // the settings trigger names the table (fix round 1, M2)
+  expect(isClientRow("clients")).toBe(true);
+  expect(isClientRow("client")).toBe(true);
+  expect(isClientRow("client_plans")).toBe(false);
   for (const words of ["workflow", "pipeline_stages", "client_plans", "webhook_endpoint", "signing_request"].map(objectWords)) expect(words).not.toMatch(/[_.]/);
   expect(auditPlace("pipeline_stages", 7)).toBe("/clients/7/settings/pipelines");
   expect(auditPlace("messaging_settings", 7)).toBe("/clients/7/settings/connections");

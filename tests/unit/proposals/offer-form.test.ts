@@ -216,13 +216,17 @@ test("a plan's summary says its price, setup, option, modules and line check; th
   const summary = (key: string) => html.slice(html.indexOf(`id="offer-${key}-name"`), html.indexOf(`aria-controls="offer-${key}"`));
   expect(summary("growth")).toContain("Recommended on proposals");
   expect(summary("starter")).not.toContain("Recommended on proposals");
-  expect(summary("growth")).toContain("$1,497.00");
+  expect(summary("growth")).toContain(">$1,497<"); // whole dollars on a summary (fix round 1, M4)
+  expect(summary("growth")).toContain("$2,500 setup per location");
   expect(summary("growth")).toContain("a month per location");
   expect(summary("growth")).toContain("Option A when you pick it");
   expect(summary("starter")).toContain("Option B on every proposal");
-  expect(summary("growth")).toContain("Lines add up to $1,497.00 of $1,497.00 a month. They match.");
+  expect(summary("growth")).toContain("Lines match the monthly fee"); // the short line once they match (fix round 1, M4)
+  expect(summary("growth")).not.toContain("They match.");
+  const short = { ...values, plans: { ...values.plans, growth: { ...values.plans.growth, monthly: "1500" } } };
+  expect(unescape(render(short))).toContain("$3.00 still to place."); // a mismatch keeps the full sentence, in amber
   expect(html).toContain("16.67% off 12 months of the monthly fee");
   expect(html).toContain("Pilot 14 days · onboarding 7 days · prices valid 30 days");
-  for (const words of ["Recommended on proposals", "Check this", "Unsaved changes", "% off 12 months of the monthly fee", "No demo workspace link yet", "No questions yet", "Option B on every proposal", "Option A when you pick it", "a month per location", "Blank lines and groups are left out when you save."])
+  for (const words of ["Recommended on proposals", "Check this", "Unsaved changes", "% off 12 months of the monthly fee", "No demo workspace link yet", "No questions yet", "Option B on every proposal", "Option A when you pick it", "a month per location", "Blank lines and groups are left out when you save.", "Lines match the monthly fee"])
     expect(claimProblems(words), words).toEqual([]);
 });

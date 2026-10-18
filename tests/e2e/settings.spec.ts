@@ -236,7 +236,9 @@ test.describe.serial("client settings and packs", () => {
 
   test("adds a pipeline and renames it", async ({ page }) => {
     await open(page, `${clientUrl}/settings/pipelines`);
-    const add = await expand(page, "Add pipeline");
+    await page.getByRole("button", { name: "Add pipeline", expanded: false }).click(); // fix round 1 (N3): the page header's button
+    const add = page.getByRole("region", { name: "Add pipeline" });
+    await expect(add.getByLabel("Name (required)")).toBeFocused();
     await add.getByLabel("Name (required)").fill("Referral program");
     await add.getByRole("button", { name: "Add pipeline" }).click();
     const created = page.getByRole("region", { name: "Referral program", exact: true });

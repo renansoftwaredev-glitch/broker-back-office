@@ -159,3 +159,19 @@ describe("calls", () => {
     expect(html.match(/>Missed call/g)).toHaveLength(2); // the two calls in only
   });
 });
+
+// Fix round 1 (I4, C01): a Twilio account still connected on a client whose pack hides Twilio (funding, credit repair) shows its status and
+// Disconnect only: every other Twilio control is refused for these packs, so none renders (and none loads its numbers or registration)
+test("a connected Twilio on a funding or credit-repair client offers Disconnect only", () => {
+  const connected = [{ provider: "twilio", status: "connected", last_error_code: null }];
+  for (const packKey of ["funding", "credit-repair"]) {
+    expect(card(panel([], { packKey })), packKey).toBe(""); // nothing connected: no row
+    const html = card(panel(connected, { packKey, numbers: ["+13125550188"] }));
+    expect(html, packKey).toContain("Connected");
+    expect(html, packKey).toMatch(/<button[^>]*>Disconnect<\/button>/);
+    expect(html.match(/<button[^>]*>Disconnect<\/button>/g), packKey).toHaveLength(1);
+    for (const control of ["Account SID", "Auth Token", "Check again", "Connect again", "Use these numbers", "Find a number", "Area code", "Texting registration", "Numbers texting through Trifecta"])
+      expect(html, `${packKey}: ${control}`).not.toContain(control);
+    expect(html, packKey).toContain("This client&#x27;s industry pack does not use Twilio texting. Disconnect it to remove the access it still has.");
+  }
+});

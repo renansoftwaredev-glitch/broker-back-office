@@ -7,7 +7,7 @@ import { SelectField, TextField } from "@/components/text-field";
 import { FilterForm } from "@/components/filter-form";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { auditDiff } from "@/lib/audit/diff";
-import { auditDay, auditLabel, auditPlace, auditTime, objectWords, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
+import { auditDay, auditLabel, auditPlace, auditTime, isClientRow, objectWords, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
 import { administeredAgencies } from "@/lib/data/administered";
 import { param, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
@@ -111,7 +111,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
     const id = Number(entry.object_id);
     const record = entry.object_type ? RECORDS[entry.object_type] : undefined;
     if (record && client !== null && record.names.has(id)) return { words: record.names.get(id)!, href: record.href(client, id) };
-    if (entry.object_type === "client" && client !== null) return { words: clientNames.get(client)!, href: `/clients/${client}` };
+    if (isClientRow(entry.object_type) && client !== null) return { words: clientNames.get(client)!, href: `/clients/${client}` };
     const place = auditPlace(entry.object_type, client);
     const words = [objectWords(entry.object_type), !place && entry.object_id && `#${entry.object_id}`].filter(Boolean).join(" ");
     return { words, href: place };
@@ -128,8 +128,9 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
     {
       header: "What happened",
       phone: "title",
-      // the sentence only; the code is its tooltip, for whoever maintains the app (no dotted code on screen, Task 98-4c)
-      cell: (entry) => <span title={entry.action} data-code={entry.action} className="font-semibold">{auditLabel(entry.action)}</span>,
+      // the sentence only (no dotted code on screen, Task 98-4c); the code stays in data-code for whoever maintains the app (fix round 1, N2:
+      // no title tooltip, which reaches neither keyboard nor touch)
+      cell: (entry) => <span data-code={entry.action} className="font-semibold">{auditLabel(entry.action)}</span>,
     },
     { header: "Time", phone: "aside", className: "whitespace-nowrap text-muted-foreground", cell: (entry) => auditTime(entry.created_at) },
     { header: "Who", phone: "meta", className: "[overflow-wrap:anywhere] max-md:font-normal", cell: (entry) => who(entry.actor_user_id) },
@@ -170,7 +171,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <PageHeader title="Audit log" intro={INTRO} meta="Times are in UTC. Point at an action to see its code." />
+      <PageHeader title="Audit log" intro={INTRO} meta="Times are in UTC." />
       <FilterForm action="/agency/audit" label="Filter the audit log" filtered={filtered} quiet={shown.length === 0} className="card p-4">
         <SelectField label="Who" id="member" defaultValue={member ?? ""}>
           <option value="">Anyone</option>
