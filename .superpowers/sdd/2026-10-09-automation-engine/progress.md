@@ -1589,3 +1589,4 @@ Renan 2026-10-17 late: "take a break" — both agents stopped by the controller.
 - Lane 2, C152: branch feat/lane2v at 74f617a4, no commits yet; it was measuring the "before" failure rate (repeat-each=5 under a CPU burner). Resume or re-dispatch with the C152 prompt.
 - Stale lock removed; the stopped agents' Playwright, next dev and CPU-burner processes killed; no build/test node processes left.
 HANDOFF.md rewritten 2026-10-18 for a new Claude account on Renan's PC (Release 5 shipped; R4b-2 fix round and C152 to re-dispatch; next ruling EN317). Lane 1 HEAD (R4b-2 + ledger) backed up to origin/feat/lane1-r4b2; origin feat stays 74f617a4.
+Session 2026-10-18 (new account): lanes clean (lane 1 c8a42272 = R4b-2 d6221120 + ledger; lane 2 feat/lane2v = 74f617a4), no e2e.lock. Re-dispatched: R4b-2 fix round 1 (lane 1, fresh opus implementer) and Task C152 (lane 2, task-c152-brief.md). Release 5 Steps 11–12 with Renan.
