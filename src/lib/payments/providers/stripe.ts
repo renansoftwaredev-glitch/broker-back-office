@@ -264,19 +264,26 @@ const at = (seconds: number | null | undefined) => new Date((seconds ?? Date.now
  * on their PaymentIntent (a refund and a dispute name it too); a checkout counts as paid only when its payment_status is paid (EN162).
  * payment_intent.* events change nothing here: the session and invoice events carry the invoice they pay.
  */
-/** Task 101: whether the invoice's latest attempt was a hard decline: its newest unpaid PaymentIntent's last error (decline code and the
- *  issuer's advice, declines.ts). A read that fails counts as a soft decline (the retries go on, as before), and says its code only. */
-async function refusedForGood(stripe: Stripe, invoice: Stripe.Invoice, opts: { stripeAccount: string }): Promise<boolean> {
-  const intent = idOf(invoice.payments?.data.find((p) => p.status !== "paid" && p.payment?.type === "payment_intent")?.payment?.payment_intent);
-  if (!intent) return false;
+/** Task 101: what the invoice's latest attempt was: a hard decline, a soft one, or not read. The newest unpaid PaymentIntent by its
+ *  InvoicePayment's `created` (fix round 1, M-3: never the list's order), then its last error (decline code and the issuer's advice,
+ *  declines.ts). A read that fails is "unread" (M-1): recorded as STRIPE_DECLINE_UNREAD, which neither sets nor clears "Card can't be
+ *  used", so a known hard decline is never cleared by it; the retries go on as for a soft one. Logs its code only. */
+export async function declineKind(stripe: Stripe, invoice: Stripe.Invoice, opts: { stripeAccount: string }): Promise<"hard" | "soft" | "unread"> {
+  const newest = (invoice.payments?.data ?? [])
+    .filter((p) => p.status !== "paid" && p.payment?.type === "payment_intent")
+    .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))[0];
+  const intent = idOf(newest?.payment?.payment_intent);
+  if (!intent) return "soft";
   try {
     const error = (await stripe.paymentIntents.retrieve(intent, {}, opts)).last_payment_error;
-    return stripeCardUnusable(error?.decline_code, error?.advice_code);
+    return stripeCardUnusable(error?.decline_code, error?.advice_code) ? "hard" : "soft";
   } catch (failure) {
     console.error("stripe: the failed payment's decline was not read", { code: stripeFailure(failure).code });
-    return false;
+    return "unread";
   }
 }
+
+const FAILURE_CODES = { hard: "STRIPE_CARD_UNUSABLE", soft: "STRIPE_PAYMENT_FAILED", unread: "STRIPE_DECLINE_UNREAD" } as const;
 
 export async function connectEffects(stripe: Stripe, event: Stripe.Event, account: string, stopped = false): Promise<ConnectEffects> {
   if (event.type === "account.application.deauthorized") return { payments: [], deauthorized: true };
@@ -304,8 +311,9 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
       case "invoice.payment_failed": {
         const invoice = await stripe.invoices.retrieve(id, { expand: ["payments"] }, opts);
         if (invoice.status !== "open" || invoice.attempt_count < 1) return NOTHING;
-        // Task 101 (EN245 b): a hard decline is recorded as STRIPE_CARD_UNUSABLE (the invoice's "Card can't be used"), any other as before
-        const failureCode = (await refusedForGood(stripe, invoice, opts)) ? "STRIPE_CARD_UNUSABLE" : "STRIPE_PAYMENT_FAILED";
+        // Task 101 (EN245 b): a hard decline is recorded as STRIPE_CARD_UNUSABLE (the invoice's "Card can't be used"), a soft one as
+        // before, one not read as STRIPE_DECLINE_UNREAD
+        const failureCode = FAILURE_CODES[await declineKind(stripe, invoice, opts)];
         // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored;
         // fix round 1 (M-2): the subscription is re-fetched too, so one not mirrored yet (events come in any order) is mirrored first
         const subscription = idOf(invoice.parent?.subscription_details?.subscription);

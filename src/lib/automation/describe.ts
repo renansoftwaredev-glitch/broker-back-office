@@ -270,7 +270,7 @@ export const REASON_TEXT: Record<string, string> = {
   RETRY_NOT_SUPPORTED: "the invoice's provider cannot charge the saved card again",
   PAYMENT_DECLINED: "the card was declined again",
   CARD_UNUSABLE: "the card can't be used any more (the bank refused it for good), so it was not tried again; the customer needs to pay with another card", // Task 101
-  PLAN_UNCLEAR: "the contact has more than one older plan of the same product, so none was ended; choose which one to end", // Task 101
+  PLAN_UNCLEAR: "it is not clear which older plan this one replaces (another product, or more than one), so none was ended; choose which one to end", // Task 101
   STRIPE_UNKNOWN_STATUS: "Stripe gave the subscription a status this app does not know yet",
   PROVIDER_RETRYING: "the payment provider will try this payment again itself, so the card was not charged twice", // EN230
   CANCEL_OUT_OF_DATE: "the subscription changed at the payment provider since; the next run sees it as it is now",

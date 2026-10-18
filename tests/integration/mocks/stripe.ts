@@ -60,7 +60,7 @@ export type MockInvoice = {
   number?: string | null;
   amount_due?: number;
   amount_paid?: number;
-  payments?: { object: "list"; data: { status: string; payment: { type: string; payment_intent: string } }[]; has_more: false };
+  payments?: { object: "list"; data: { status: string; created?: number; payment: { type: string; payment_intent: string } }[]; has_more: false };
   form?: Record<string, string>;
   items?: { description: string | null; amount: number; quantity: number }[]; // Task 35: each invoice item, as sent
 };

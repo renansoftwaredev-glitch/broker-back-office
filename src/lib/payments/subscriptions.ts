@@ -45,6 +45,19 @@ export type SubscriptionRow = {
 };
 export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end, next_charge_on, synced_at, provider_started_at, plan_ref";
 
+/**
+ * Task 101 (fix round 1, I-2): what "The plan this one replaces" ends, of the contact's older running plans at the same provider. None:
+ * nothing (null: NO_OTHER_SUBSCRIPTION). Exactly one of the same product: that one. Anything else is for a person (PLAN_UNCLEAR, which the
+ * step's on_fail turns into a task): no plan of that product (Stripe's tiers are products of their own, so Basic to Premium changes it),
+ * two of it, or a product not known on the new plan or an older one (a copy kept before Task 101 has none). Never a guess.
+ */
+export function replacedPlan(sub: Pick<SubscriptionRow, "plan_ref">, older: SubscriptionRow[]): SubscriptionRow | null {
+  if (older.length === 0) return null;
+  const same = sub.plan_ref && older.every((t) => t.plan_ref !== null) ? older.filter((t) => t.plan_ref === sub.plan_ref) : [];
+  if (same.length !== 1) throw new ProviderError("PLAN_UNCLEAR", 400, false, null);
+  return same[0]!;
+}
+
 const shows = (now: ProviderSubscription, atPeriodEnd: boolean) => now.status === "canceled" || (atPeriodEnd && now.cancelAtPeriodEnd);
 
 /**

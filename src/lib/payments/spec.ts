@@ -84,7 +84,8 @@ export const paymentActions: ActionSpec[] = [
   // the end of the period it is paid for, or now; "older_active" ends every other running plan of the contact at the same provider that
   // started there before this one, add-ons too, so an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
   // Task 101: "replaced" ends only the plan this one replaces: the contact's older running plan at the same provider of the same product;
-  // none ends nothing (NO_OTHER_SUBSCRIPTION), more than one makes a task for a person (PLAN_UNCLEAR), never a guess.
+  // no older plan ends nothing (NO_OTHER_SUBSCRIPTION); anything else (another product, two of it, a product not known) makes a task for
+  // a person (PLAN_UNCLEAR, fix round 1 I-2), never a guess.
   defineAction({
     kind: "payment.cancel_subscription",
     connector: "core",
@@ -103,7 +104,7 @@ export const paymentActions: ActionSpec[] = [
         label: "Which subscription",
         input: "select",
         options: ["this", "replaced", "older_active"],
-        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The plan this replaces is the contact's older running plan of the same product; with more than one, a task asks a person which to end. Older plans of the same contact means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
+        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The plan this replaces is the contact's older running plan of the same product; when that is not clear (another product, or more than one), a task asks a person which to end. Older plans of the same contact means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
       },
       { key: "at_period_end", label: "Let it run to the end of the period already paid", input: "checkbox", checked: true, help: "Untick it to end it now." },
     ],

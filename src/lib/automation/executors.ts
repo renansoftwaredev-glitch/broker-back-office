@@ -16,7 +16,7 @@ import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
 import { DEFAULT_DEPOSIT_BP, depositCents } from "@/lib/payments/deposit-caps";
 import { type PayContext, paymentProvider, paymentRegistry } from "@/lib/payments/provider";
 import { type PayAmount, percentOf } from "@/lib/payments/spec";
-import { cancelAtProvider, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
+import { cancelAtProvider, replacedPlan, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
 import { newLinkToken } from "@/lib/proposals/token";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
@@ -546,10 +546,10 @@ const cancelSubscription: Executor = async (ctx, node, key, step) => {
       .limit(20);
     if (error) throw new DbError("read the contact's subscriptions", error.code);
     targets = (data ?? []) as SubscriptionRow[];
-    // Task 101: only the plan this one replaces: the same product (a plan with none named is no match); two or more is for a person
+    // Task 101 (fix round 1, I-2): only the plan this one replaces, else a person chooses (replacedPlan)
     if (which === "replaced") {
-      targets = sub.plan_ref ? targets.filter((t) => t.plan_ref === sub.plan_ref) : [];
-      if (targets.length > 1) throw new ProviderError("PLAN_UNCLEAR", 400, false, null);
+      const replaced = replacedPlan(sub, targets);
+      targets = replaced ? [replaced] : [];
     }
   }
   step.connection = sub.provider;

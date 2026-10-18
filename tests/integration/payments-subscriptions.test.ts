@@ -601,7 +601,26 @@ test("a plan change with two older plans of the same product ends neither and ma
   await ticks(fakeEmail());
   expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
   expect([cancels(first.id), cancels(second.id)]).toEqual([[], []]);
-  expect(await tasksOf(c)).toEqual([expect.stringContaining("more than one older plan of the same product")]);
+  expect(await tasksOf(c)).toEqual([expect.stringContaining("not clear which older plan this one replaces")]);
+});
+
+// Task 101 fix round 1 (I-2): Stripe's tiers are products of their own, so Basic to Premium (a new subscription) changes the product: no
+// plan of the same product is older, so none is ended on a guess and a person is asked; both plans are left as they are.
+test("a plan change from Basic to Premium cancels nothing and makes a task", async () => {
+  const { c, account } = await stripeShop("Tier gym");
+  await contact(c);
+  const basic = subscription(account, "ana@example.test", 12, { started: Math.floor((Date.now() - 100 * DAY) / 1000), product: "prod_basic" });
+  await deliver(event("customer.subscription.created", { id: basic.id, object: "subscription" }, account));
+  await drain();
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("plan_change"));
+  const premium = subscription(account, "ana@example.test", 30, { product: "prod_premium" });
+  await deliver(event("customer.subscription.created", { id: premium.id, object: "subscription" }, account));
+  await drain();
+  await ticks(fakeEmail());
+  expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
+  expect([cancels(basic.id), cancels(premium.id)]).toEqual([[], []]);
+  expect(await tasksOf(c)).toEqual([expect.stringContaining("not clear which older plan this one replaces")]);
+  expect(await mirror(basic.id)).toMatchObject({ status: "active", cancel_at_period_end: false });
 });
 
 // Task 101 item 7 (EN245 b): a renewal's charge refused for good (Stripe's hard decline: here a stolen card) is never charged again; the

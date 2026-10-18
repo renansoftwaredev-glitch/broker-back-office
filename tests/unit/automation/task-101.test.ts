@@ -1,5 +1,8 @@
 // Task 101 (template engine gaps): the triggers, conditions and words the research-backed templates needed, and the templates that use them.
-import { describe, expect, test } from "vitest";
+import type Stripe from "stripe";
+import { describe, expect, test, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
 import { actionSpec, triggerSpec } from "@/lib/automation/catalog";
 import { type BranchWhen, type ConditionFacts, CONDITION_FIELDS, describeWhen, matchesWhen } from "@/lib/automation/conditions";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
@@ -7,6 +10,8 @@ import { templateGoal } from "@/lib/automation/goals";
 import { triggerPicks } from "@/lib/automation/trigger-picker";
 import { loadAllPacks } from "@/lib/packs/load";
 import { ANET_HARD_REASONS, anetCardUnusable, STRIPE_HARD_DECLINES, stripeCardUnusable } from "@/lib/payments/declines";
+import { declineKind } from "@/lib/payments/providers/stripe";
+import { replacedPlan, type SubscriptionRow } from "@/lib/payments/subscriptions";
 
 const packs = loadAllPacks();
 const pack = (key: string) => packs.find((p) => p.key === key)!;
@@ -198,5 +203,55 @@ describe("10. plan change ends only the plan it replaces", () => {
     expect(spec.params.parse({ which: "replaced" })).toEqual({ which: "replaced", at_period_end: true });
     expect(spec.describe({ which: "replaced", at_period_end: true })).toBe("Cancel the plan this one replaces at the end of the period paid");
     expect(template("hvac", "plan_change").nodes).toMatchObject([{ kind: "payment.cancel_subscription", params: { which: "replaced", at_period_end: true }, on_fail: { mode: "task" } }]);
+  });
+});
+
+describe("fix round 1", () => {
+  const plan = (id: number, plan_ref: string | null): SubscriptionRow => ({
+    id, contact_id: 1, provider: "stripe", provider_subscription_id: `sub_${id}`, status: "active", cancel_at_period_end: false, next_charge_on: null,
+    synced_at: null, provider_started_at: null, plan_ref,
+  });
+
+  // I-2: the plan an upgrade replaces is ended only when it is clear; otherwise a person chooses (the step's on_fail: a task)
+  test("replacedPlan: none older, one of the same product, anything else for a person", () => {
+    const unclear = (sub: { plan_ref: string | null }, older: SubscriptionRow[]) => {
+      try {
+        replacedPlan(sub, older);
+        return "ended one";
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+    };
+    expect(replacedPlan({ plan_ref: "prod_gold" }, [])).toBeNull(); // NO_OTHER_SUBSCRIPTION
+    expect(replacedPlan({ plan_ref: "prod_gold" }, [plan(1, "prod_gold")])?.id).toBe(1);
+    expect(replacedPlan({ plan_ref: "prod_gold" }, [plan(1, "prod_gold"), plan(2, "prod_towels")])?.id).toBe(1); // an add-on of another product stays
+    expect(unclear({ plan_ref: "prod_premium" }, [plan(1, "prod_basic")])).toBe("PLAN_UNCLEAR"); // Basic to Premium
+    expect(unclear({ plan_ref: "prod_gold" }, [plan(1, "prod_gold"), plan(2, "prod_gold")])).toBe("PLAN_UNCLEAR"); // two of it
+    expect(unclear({ plan_ref: null }, [plan(1, "prod_gold")])).toBe("PLAN_UNCLEAR"); // the new plan's product not known
+    expect(unclear({ plan_ref: "prod_gold" }, [plan(1, "prod_gold"), plan(2, null)])).toBe("PLAN_UNCLEAR"); // an older one's not known
+  });
+
+  // M-1, M-3: the newest attempt by its created time, whatever the list's order; a read that fails is "unread", never "soft"
+  test("declineKind: the newest unpaid attempt decides; a failed read is unread", async () => {
+    const errors: Record<string, { decline_code?: string; advice_code?: string } | "fails"> = { pi_old: { decline_code: "stolen_card" }, pi_new: { decline_code: "insufficient_funds" }, pi_broken: "fails" };
+    const stripe = {
+      paymentIntents: {
+        retrieve: async (id: string) => {
+          const e = errors[id];
+          if (e === "fails") throw new Error("network");
+          return { last_payment_error: e };
+        },
+      },
+    } as unknown as Stripe;
+    const invoice = (payments: [string, number, string][]) =>
+      ({ payments: { data: payments.map(([pi, created, status]) => ({ status, created, payment: { type: "payment_intent", payment_intent: pi } })) } }) as unknown as Stripe.Invoice;
+    const opts = { stripeAccount: "acct_1" };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await declineKind(stripe, invoice([["pi_old", 100, "open"], ["pi_new", 200, "open"]]), opts)).toBe("soft");
+    expect(await declineKind(stripe, invoice([["pi_new", 100, "open"], ["pi_old", 200, "open"]]), opts)).toBe("hard");
+    expect(await declineKind(stripe, invoice([["pi_old", 300, "paid"], ["pi_new", 200, "open"]]), opts)).toBe("soft"); // a paid one is no attempt
+    expect(await declineKind(stripe, invoice([["pi_broken", 200, "open"]]), opts)).toBe("unread");
+    expect(await declineKind(stripe, invoice([]), opts)).toBe("soft");
+    quiet.mockRestore();
   });
 });

@@ -104,7 +104,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "End the old plan on an upgrade",
     when: "When a subscription starts",
-    rest: ", cancel the contact's older plan of the same product when its paid period ends; with more than one, give your team a task to choose.",
+    rest: ", cancel the contact's older plan of the same product when its paid period ends; otherwise your team gets a task to choose.",
   },
   agency_dunning: {
     goal: "Get paid",
