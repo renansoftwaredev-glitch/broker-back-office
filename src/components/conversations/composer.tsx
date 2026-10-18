@@ -200,6 +200,8 @@ export function Composer(props: ComposerProps) {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // the keys of an input method still choosing a word (its Enter confirms the word) are the input method's (Task C158, C152 review m1)
+    if (event.nativeEvent.isComposing) return;
     if (open) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();

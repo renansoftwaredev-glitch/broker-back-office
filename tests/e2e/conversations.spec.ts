@@ -386,6 +386,11 @@ test.describe.serial("conversations", () => {
     await expect(replies.getByRole("option")).toHaveText([/On our way/]);
     await expect(box).toHaveAttribute("aria-activedescendant", (await replies.getByRole("option").first().getAttribute("id"))!);
     await axe(page);
+    // Task C158 (C152 review m1): the Enter that confirms a word in an input method (Japanese, Chinese, a phone's suggestion) is the
+    // keyboard's, not the picker's: nothing is inserted and the list stays open
+    await box.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })));
+    await expect(box).toHaveValue("Hi /on");
+    await expect(box).toHaveAttribute("aria-expanded", "true");
     await box.press("Enter");
     await expect(box).toHaveValue("Hi Hi {{contact.first_name}}, this is {{business.name}}. We are on our way now. See you soon.");
     await expect(box).toHaveAttribute("aria-expanded", "false");
