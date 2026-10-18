@@ -333,3 +333,71 @@ test("I-1: the engine tick's sweep fetches a transcript whose callback never cam
   expect((await rowOf(slow.callId))?.status).toBe("requested");
   expect((await rowOf(old.callId))?.status).toBe("requested");
 });
+
+// ---------------------------------------------------------------- fix round 2
+
+const backdate = (callIds: number[], minutes: { created: number; updated: number }) =>
+  superuserExec(
+    `do $$ begin set local session_replication_role = replica; update public.call_transcripts set created_at = now() - interval '${minutes.created} minutes', updated_at = now() - interval '${minutes.updated} minutes' where call_id in (${callIds.join(",")}); end $$`,
+  );
+
+test("R-1: rows that cannot finish never starve the sweep: a deleted client's are never picked, and stuck ones go to the back", async () => {
+  // a deleted client with 11 transcripts whose callback never came, older than everything else
+  const gone = await recordingClient("Transcripts gone");
+  const goneCalls = [];
+  for (let i = 0; i < 11; i++) goneCalls.push((await recorded(gone, "RecordVerb", "30")).callId);
+  backdate(goneCalls, { created: 40, updated: 40 });
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.clientId).select("id"), "delete the client");
+  // a live client with 11 transcripts Twilio keeps in progress (older), and one that is ready (newest)
+  const live = await recordingClient("Transcripts stuck");
+  const stuck = [];
+  for (let i = 0; i < 11; i++) stuck.push((await recorded(live, "RecordVerb", "30")).callId);
+  for (const t of live.account.transcripts) t.status = "in-progress";
+  backdate(stuck, { created: 30, updated: 30 });
+  const ready = await recorded(live, "RecordVerb", "30");
+  const r = live.account.transcripts.find((x) => x.source_sid === ready.recording)!;
+  r.status = "completed";
+  r.sentences = sentences();
+  backdate([ready.callId], { created: 20, updated: 20 });
+  const reads = () => live.account.transcripts.filter((t) => t.status === "in-progress").length;
+  expect(reads()).toBe(11);
+  const before = twilio.requests.length;
+  await sweepTranscripts({ admin, deadline: Date.now() + 50_000 });
+  // the deleted client's rows took no place (its account was never asked); ten stuck rows were read and went to the back
+  expect(twilio.requests.slice(before).filter((q) => q.account === gone.account.sid)).toHaveLength(0);
+  expect((await rowOf(ready.callId))?.status).toBe("requested");
+  await sweepTranscripts({ admin, deadline: Date.now() + 50_000 });
+  expect((await rowOf(ready.callId))?.status).toBe("done");
+  for (const id of stuck) expect((await rowOf(id))?.status).toBe("requested");
+});
+
+test("R-3: two sweeps at once on a lost summary make one AI call; a summary row older than 24 hours [A] is left alone", async () => {
+  const c = await recordingClient("Transcripts claim");
+  await withAddon(c.clientId);
+  const call = await recorded(c, "RecordVerb", "30");
+  const t = c.account.transcripts.find((x) => x.source_sid === call.recording)!;
+  t.status = "completed";
+  t.sentences = sentences();
+  expect(await hook(ready(c.account, t.sid), c.account.token)).toBe(200); // the route's own try finds no key
+  superuserExec(`do $$ begin set local session_replication_role = replica; update public.call_transcripts set summary_skip = null, updated_at = now() - interval '15 minutes' where call_id = ${call.callId}; end $$`);
+  // a slow AI, so both sweeps are in flight together
+  const create = vi.fn(async (params: { model: string }) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { model: params.model, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(SUMMARY) }], usage: { input_tokens: 900, output_tokens: 60, iterations: null } };
+  });
+  const ai = { beta: { messages: { create } } } as unknown as Anthropic;
+  await Promise.all([sweepTranscripts({ admin, ai, deadline: Date.now() + 50_000 }), sweepTranscripts({ admin, ai, deadline: Date.now() + 50_000 })]);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect((await rowOf(call.callId))?.summary).toBe(`${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}`);
+  // a transcript stored over a day ago whose summary keeps failing is not tried again
+  const old = await recorded(c, "RecordVerb", "30");
+  const o = c.account.transcripts.find((x) => x.source_sid === old.recording)!;
+  o.status = "completed";
+  o.sentences = sentences();
+  expect(await hook(ready(c.account, o.sid), c.account.token)).toBe(200);
+  superuserExec(
+    `do $$ begin set local session_replication_role = replica; update public.call_transcripts set summary_skip = null, created_at = now() - interval '25 hours', updated_at = now() - interval '15 minutes' where call_id = ${old.callId}; end $$`,
+  );
+  await sweepTranscripts({ admin, ai, deadline: Date.now() + 50_000 });
+  expect(create).toHaveBeenCalledTimes(1);
+});

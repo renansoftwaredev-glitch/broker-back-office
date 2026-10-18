@@ -220,19 +220,23 @@ type SweepRow = {
   call_id: number;
   client_id: number;
   transcript_sid: string | null;
-  calls: { direction: string; clients: { pack_key: string | null; deleted_at: string | null } | null } | null;
+  updated_at: string;
+  calls: { direction: string; clients: { pack_key: string | null; deleted_at: string | null } };
 };
 
 /** The engine tick's sweep, after runEngine, until `deadline` (epoch ms): (a) transcripts requested 15 minutes to 24 hours ago [A] whose
  *  callback never came (refused, early, lost) are read by their SID from the client's own Twilio account, then summarized; (b) stored
- *  transcripts whose summary was not written 10 to 60 minutes after the text [A] (a lost after()) are summarized. Bounded per tick; one
- *  client's failure never stops the others; logs hold codes and ids only. The one cross-client read is here (ruling 53); everything after
- *  it is scoped to the row's client. */
+ *  transcripts whose summary was not written 10 to 60 minutes after the text [A] (a lost after()), stored within the last 24 hours [A], are
+ *  summarized. Bounded per tick; one client's failure never stops the others; logs hold codes and ids only. The one cross-client read of
+ *  each kind is here (ruling 53); everything after it is scoped to the row's client. Re-review R-1: a client in Deleted is left out by the
+ *  query itself, and (a) takes the rows looked at longest ago, touching each one that stays requested (still at Twilio, no credentials, an
+ *  error), so stuck rows go to the back and never take every place. R-3: a (b) row is claimed with a conditional touch before its summary,
+ *  so two ticks at once write it once. */
 export async function sweepTranscripts(opts: { admin: SupabaseClient<Database>; deadline: number; ai?: Anthropic }): Promise<{ transcripts: number; summaries: number }> {
   const { admin } = opts;
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-  const columns = "call_id, client_id, transcript_sid, calls(direction, clients(pack_key, deleted_at))";
-  const live = (row: SweepRow) => !!row.calls?.clients && row.calls.clients.deleted_at === null;
+  // inner embeds: a row of a client in Deleted is never selected
+  const columns = "call_id, client_id, transcript_sid, updated_at, calls!inner(direction, clients!inner(pack_key, deleted_at))";
   let transcripts = 0;
   let summaries = 0;
 
@@ -243,23 +247,27 @@ export async function sweepTranscripts(opts: { admin: SupabaseClient<Database>; 
     .not("transcript_sid", "is", null)
     .lt("created_at", ago(SWEEP_AFTER_MINUTES))
     .gt("created_at", ago(TRANSCRIPT_SWEEP_HOURS * 60))
-    .order("created_at")
+    .is("calls.clients.deleted_at", null)
+    .order("updated_at")
     .limit(SWEEP_ROWS);
   if (lost.error) throw new DbError("find transcripts not back", lost.error.code);
   for (const row of (lost.data ?? []) as unknown as SweepRow[]) {
     if (Date.now() + NEEDS_MS.transcript > opts.deadline) break;
-    if (!live(row)) continue;
     const db = scopedDb(admin, row.client_id);
+    let stored = false;
     try {
       const { auth } = await twilioCredentials(db, { connected: false });
-      const stored = await receiveTranscript(db, auth, { call_id: row.call_id, transcript_sid: row.transcript_sid!, direction: row.calls!.direction === "out" ? "out" : "in" });
+      stored = await receiveTranscript(db, auth, { call_id: row.call_id, transcript_sid: row.transcript_sid!, direction: row.calls.direction === "out" ? "out" : "in" });
       transcripts++;
-      if (stored && summaries < SWEEP_SUMMARIES && Date.now() + NEEDS_MS.summary <= opts.deadline) {
-        await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls!.clients!.pack_key), ai: opts.ai });
-        summaries++;
-      }
     } catch (failure) {
       console.error("call transcript sweep: not read", { code: safeCode(code(failure)), callId: row.call_id });
+    }
+    // still requested: to the back of the line (set_updated_at moves updated_at; the thread reads created_at, so nothing on screen changes)
+    const touched = await db.update("call_transcripts", { status: "requested" }).eq("call_id", row.call_id).eq("status", "requested");
+    if (touched.error) console.error("call transcript sweep: not moved back", { code: `DB_${touched.error.code}`, callId: row.call_id });
+    if (stored && summaries < SWEEP_SUMMARIES && Date.now() + NEEDS_MS.summary <= opts.deadline) {
+      await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls.clients.pack_key), ai: opts.ai });
+      summaries++;
     }
   }
 
@@ -271,13 +279,28 @@ export async function sweepTranscripts(opts: { admin: SupabaseClient<Database>; 
     .is("summary_skip", null)
     .lt("updated_at", ago(SUMMARY_AFTER_MINUTES))
     .gt("updated_at", ago(SUMMARY_SWEEP_MINUTES))
+    .gt("created_at", ago(TRANSCRIPT_SWEEP_HOURS * 60))
+    .is("calls.clients.deleted_at", null)
     .order("updated_at")
     .limit(SWEEP_SUMMARIES);
   if (unwritten.error) throw new DbError("find summaries not written", unwritten.error.code);
   for (const row of (unwritten.data ?? []) as unknown as SweepRow[]) {
     if (summaries >= SWEEP_SUMMARIES || Date.now() + NEEDS_MS.summary > opts.deadline) break;
-    if (!live(row)) continue;
-    await summarizeCall(scopedDb(admin, row.client_id), row.call_id, { statusOnly: isStatusOnly(row.calls!.clients!.pack_key), ai: opts.ai });
+    const db = scopedDb(admin, row.client_id);
+    // the claim: only the sweep whose touch finds the row as it read it writes the summary
+    const claimed = await db
+      .update("call_transcripts", { status: "done" })
+      .eq("call_id", row.call_id)
+      .eq("updated_at", row.updated_at)
+      .is("summary", null)
+      .is("summary_skip", null)
+      .select("call_id");
+    if (claimed.error) {
+      console.error("call summary sweep: not claimed", { code: `DB_${claimed.error.code}`, callId: row.call_id });
+      continue;
+    }
+    if ((claimed.data?.length ?? 0) !== 1) continue; // another sweep has it
+    await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls.clients.pack_key), ai: opts.ai });
     summaries++;
   }
   return { transcripts, summaries };
