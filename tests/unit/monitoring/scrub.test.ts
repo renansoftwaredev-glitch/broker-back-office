@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { browserReport, scrubRoute, scrubStack, serverReport } from "@/lib/monitoring/scrub";
+import { browserReport, errorShape, scrubRoute, scrubStack, serverReport } from "@/lib/monitoring/scrub";
 
 // Task 89 (EN178): error capture keeps codes and stack frames only. No message, request body, header or query value; no email address,
 // link token or number in a path.
@@ -92,5 +92,45 @@ describe("browserReport (POST /api/errors)", () => {
     expect(browserReport(null)).toBeNull();
     expect(browserReport({ route: 5 })).toBeNull();
     expect(browserReport({ route: "/x", name: "E", stack: "s".repeat(20_000) })).toBeNull();
+  });
+});
+
+// Task C158 (C153): a browser TypeError reached HQ Health as a bare "TypeError" (no message is kept). Its shape becomes the code, from fixed
+// patterns of the browser's own words that name code, never a value; anything else stays null. An error thrown by a browser extension's
+// code says so.
+describe("errorShape (the code a browser error report carries)", () => {
+  const typeError = (message: string, frame = "    at a (/_next/static/chunks/app.js:1:200)") =>
+    Object.assign(new TypeError(message), { stack: `TypeError: ${message}
+${frame}` });
+
+  test.each([
+    ["Failed to fetch", "network"], // Chrome
+    ["Load failed", "network"], // Safari
+    ["NetworkError when attempting to fetch resource.", "network"], // Firefox
+    ["Cannot read properties of null (reading 'focus')", "read.null.focus"],
+    ["Cannot read properties of undefined (reading 'length')", "read.undefined.length"],
+    ["Cannot set properties of null (setting 'textContent')", "set.null.textContent"],
+    ["router.refresh is not a function", "not_a_function.refresh"],
+    ["null is not an object (evaluating 'a.b')", "read.null"],
+    ["undefined is not an object (evaluating 'x.y')", "read.undefined"],
+    [`Cannot read properties of null (reading '${"p".repeat(60)}')`, "read.null"],
+  ])("%s → %s", (message, code) => {
+    const shape = errorShape(typeError(message));
+    expect(shape).toBe(code);
+    expect(shape).toMatch(/^[A-Za-z0-9_.-]{1,64}$/); // what browserReport keeps as a code
+  });
+
+  test("any other message is no code, so nothing of it is kept", () => {
+    expect(errorShape(thrown())).toBeNull();
+    expect(errorShape(typeError("Cannot read properties of null (reading 'ann@example.test')"))).toBe("read.null");
+    expect(errorShape(typeError("ann@example.test is not a function"))).toBeNull();
+    expect(errorShape("Failed to fetch")).toBeNull(); // not an Error
+    expect(errorShape(null)).toBeNull();
+  });
+
+  test("code of a browser extension is named as such, whatever it threw", () => {
+    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `    at f (chrome-extension://${"a".repeat(32)}/content.js:1:2)`))).toBe("extension");
+    expect(errorShape(typeError("anything at all", "f@moz-extension://1234/inject.js:3:4"))).toBe("extension");
+    expect(errorShape(typeError("anything at all", "f@safari-web-extension://1234/inject.js:3:4"))).toBe("extension");
   });
 });
