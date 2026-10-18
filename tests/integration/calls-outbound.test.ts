@@ -242,7 +242,7 @@ test("a closed day and the contact's quiet hours ask first; Call anyway goes on,
   ok(await admin.from("contacts").update({ timezone: zone }).eq("id", ann).select("id"), "Ann lives where it is night");
   const local = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date()).replace(/\u202f/g, " ");
   const asked = await as(owner, () => startCall({ clientId, contactId: ann }));
-  expect(asked).toEqual({ ok: true, data: { ask: expect.stringMatching(new RegExp(`^${name} is closed today, and it's \\d{1,2}:\\d{2} [AP]M for Ann\\. Call anyway\\?$`)) } });
+  expect(asked).toEqual({ ok: true, data: { ask: expect.stringMatching(new RegExp(`^${name} is closed today, and it's \\d{1,2}:\\d{2} [AP]M for Ann, (before calling hours|after calling hours|on a Sunday morning)\\. Call anyway\\?$`)) } });
   expect((asked as { data: { ask: string } }).data.ask).toContain(local.slice(0, local.indexOf(":"))); // their hour
 
   // Call anyway rings

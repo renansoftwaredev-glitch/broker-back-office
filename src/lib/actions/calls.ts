@@ -10,7 +10,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
-import { askWords, callRefusal, cellE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome } from "@/lib/calls/words";
+import { askWords, callRefusal, cellE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, type QuietWhy } from "@/lib/calls/words";
 import { inactiveCode, twilioCredentials } from "@/lib/connectors/twilio/client";
 import { outStatusUrl, outUrl, ringAgent } from "@/lib/connectors/twilio/voice";
 import { maskPhone } from "@/lib/contacts/phone";
@@ -49,6 +49,7 @@ type Started = {
   closed?: boolean;
   quiet?: boolean;
   local?: string | null;
+  why?: QuietWhy | null;
   first_name?: string | null;
 };
 
@@ -90,7 +91,7 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
     const result = (started.data ?? {}) as Started;
     if (result.refused) throw fail(callRefusal(result.refused, result.until, client.data.timezone));
     if (result.ask) {
-      return { ok: true, data: { ask: askWords({ business: client.data.name, first: result.first_name ?? null, closed: !!result.closed, quiet: !!result.quiet, local: result.local ?? null }) } };
+      return { ok: true, data: { ask: askWords({ business: client.data.name, first: result.first_name ?? null, closed: !!result.closed, quiet: !!result.quiet, local: result.local ?? null, why: result.why ?? null }) } };
     }
     const callId = result.call_id!;
     if (result.demo) {

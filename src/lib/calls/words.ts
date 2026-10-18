@@ -83,13 +83,17 @@ const when = (iso: string, timeZone: string): string =>
 // the gate's time as Postgres writes it ("2026-10-19 05:00:00+00") read as an instant
 const instant = (text: string): string => text.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00");
 
-/** The question before a call on a closed day (Ruling EN312) or in the contact's quiet hours (EN313), with their own time when it is known. */
-export function askWords(a: { business: string; first: string | null; closed: boolean; quiet: boolean; local: string | null }): string {
+const WHY = { before: "before calling hours", after: "after calling hours", sunday: "on a Sunday morning" } as const;
+export type QuietWhy = keyof typeof WHY;
+
+/** The question before a call on a closed day (Ruling EN312) or in the contact's quiet hours (EN313): their own time and why when their
+ *  zone is known, else that it is not (fix round 2, M-6). */
+export function askWords(a: { business: string; first: string | null; closed: boolean; quiet: boolean; local: string | null; why: QuietWhy | null }): string {
   const who = a.first?.trim() || "this contact";
-  const late = a.local ? `it's ${a.local} for ${who}` : `it may be late for ${who}, whose time zone is not set`;
-  if (a.closed && a.quiet) return `${a.business} is closed today, and ${late}. Call anyway?`;
+  const hours = a.local && a.why ? `it's ${a.local} for ${who}, ${WHY[a.why]}` : `we don't know ${who}'s time zone`;
+  if (a.closed && a.quiet) return `${a.business} is closed today, and ${hours}. Call anyway?`;
   if (a.closed) return `${a.business} is closed today. Call anyway?`;
-  return `${late.charAt(0).toUpperCase()}${late.slice(1)}. Call anyway?`;
+  return `${hours.charAt(0).toUpperCase()}${hours.slice(1)}. Call anyway?`;
 }
 
 /** Why the voice gate does not let a call start now (call_start's refused reason), in words. */

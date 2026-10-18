@@ -81,13 +81,18 @@ test("where a call stands, in words", () => {
   expect([true, false, null].map((answered) => callStateWords({ direction: "in", status: null, answered }))).toEqual(["answered", "not answered", "in progress"]);
 });
 
-test("a closed day or the contact's quiet hours ask first, with their own time when it is known (EN312, EN313)", () => {
-  const ask = (closed: boolean, quiet: boolean, local: string | null, first: string | null = "Ann") => askWords({ business: "Northside Heating", first, closed, quiet, local });
-  expect(ask(true, false, null)).toBe("Northside Heating is closed today. Call anyway?");
-  expect(ask(false, true, "9:15 PM")).toBe("It's 9:15 PM for Ann. Call anyway?");
-  expect(ask(true, true, "9:15 PM")).toBe("Northside Heating is closed today, and it's 9:15 PM for Ann. Call anyway?");
-  expect(ask(false, true, null)).toBe("It may be late for Ann, whose time zone is not set. Call anyway?");
-  expect(ask(false, true, "6:05 AM", null)).toBe("It's 6:05 AM for this contact. Call anyway?");
+test("a closed day or the contact's quiet hours ask first, with their own time and why, or that their zone is not known (EN312, EN313, M-6)", () => {
+  type Why = Parameters<typeof askWords>[0]["why"];
+  const ask = (closed: boolean, quiet: boolean, local: string | null, why: Why, first: string | null = "Ann") => askWords({ business: "Northside Heating", first, closed, quiet, local, why });
+  expect(ask(true, false, null, null)).toBe("Northside Heating is closed today. Call anyway?");
+  expect(ask(false, true, "8:30 AM", "before")).toBe("It's 8:30 AM for Ann, before calling hours. Call anyway?");
+  expect(ask(false, true, "9:15 PM", "after")).toBe("It's 9:15 PM for Ann, after calling hours. Call anyway?");
+  expect(ask(false, true, "10:00 AM", "sunday")).toBe("It's 10:00 AM for Ann, on a Sunday morning. Call anyway?");
+  expect(ask(true, true, "9:15 PM", "after")).toBe("Northside Heating is closed today, and it's 9:15 PM for Ann, after calling hours. Call anyway?");
+  expect(ask(false, true, null, null)).toBe("We don't know Ann's time zone. Call anyway?");
+  expect(ask(true, true, null, null)).toBe("Northside Heating is closed today, and we don't know Ann's time zone. Call anyway?");
+  expect(ask(false, true, "6:05 AM", "before", null)).toBe("It's 6:05 AM for this contact, before calling hours. Call anyway?");
+  expect(ask(false, true, null, null, null)).toBe("We don't know this contact's time zone. Call anyway?");
 });
 
 test("a call the voice gate does not let go says why, in words", () => {
@@ -103,8 +108,9 @@ test("the words name no provider, promise nothing and pass the claims check", ()
     ...Object.values(MY_CALLS_WORDS),
     ...OUTCOMES.map((o) => o.words),
     ...["DND", "OPTED_OUT", "COUNSEL_HOLD", "CLOSED_DAY", "GATE_ERROR"].map((code) => callRefusal(code, "2026-10-19 05:00:00+00", "America/Chicago")),
-    askWords({ business: "Northside Heating", first: "Ann", closed: true, quiet: true, local: "9:15 PM" }),
-    askWords({ business: "Northside Heating", first: "Ann", closed: false, quiet: true, local: null }),
+    askWords({ business: "Northside Heating", first: "Ann", closed: true, quiet: true, local: "9:15 PM", why: "after" }),
+    askWords({ business: "Northside Heating", first: "Ann", closed: false, quiet: true, local: "10:00 AM", why: "sunday" }),
+    askWords({ business: "Northside Heating", first: "Ann", closed: false, quiet: true, local: null, why: null }),
   ];
   expect(MY_CALLS_WORDS.how).toBe("When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number.");
   for (const words of all) {
