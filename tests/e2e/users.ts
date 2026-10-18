@@ -1943,3 +1943,22 @@ export async function contactTags(contactId: number): Promise<string[]> {
 export async function conversationOf(contactId: number): Promise<number> {
   return must(await adminClient().from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id;
 }
+
+// Task R4b-2: how a person takes calls (their own call settings row, as My calls saves it); their user id, for the browser's client address
+export async function setCallMode(email: string, mode: "phone" | "browser" | "both", cell: string | null): Promise<string> {
+  const admin = adminClient();
+  const user = await findUserByEmail(admin, email);
+  if (!user) throw new Error(`No user ${email}`);
+  must(await admin.from("user_call_settings").upsert({ user_id: user.id, mode, cell_e164: cell }, { onConflict: "user_id" }).select("user_id"), "save the call settings");
+  return user.id;
+}
+// Task R4b-2: an open deal for the contact, in the client's first pipeline and its first stage; the stage's name
+export async function seedOpenDeal(clientId: number, contactId: number, name: string): Promise<string> {
+  const admin = adminClient();
+  const stage = must(
+    await admin.from("pipeline_stages").select("id, name, pipeline_id").eq("client_id", clientId).eq("kind", "open").order("pipeline_id").order("position").limit(1).single(),
+    "find an open stage",
+  );
+  must(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: stage.pipeline_id, stage_id: stage.id, contact_id: contactId, name }).select("id"), "add the deal");
+  return stage.name;
+}

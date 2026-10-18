@@ -35,7 +35,10 @@ const ALLOWED = [
   // client's Auth Token read, through scopedDb, to fetch the recording from the client's own Twilio account
   "src/app/(app)/clients/*/calls/*/voicemail/route.ts", // [clientId] and [callId] read as glob classes, so *
   // Task R4b-1: the Call button. call_start runs with the member's own session (reach, the contact, their cell, the number, the voice gate)
-  // first; only then is the client's Auth Token read, through scopedDb, to ring the person's cell from the client's own Twilio account
+  // first; only then is the client's Auth Token read, through scopedDb, to ring the person's cell from the client's own Twilio account.
+  // Task R4b-2: voiceToken reads the client and the person's mode with their own session first (membership, aal2), then the client's
+  // calling key and app through scopedDb (call_voice_claim, call_voice_store, Vault); browserCallFailed reads the call with their own
+  // session first, then closes only their own browser call that still rings, through scopedDb
   "src/lib/actions/calls.ts",
   // Task 84a (ruling 53): the signer link has no user, like /d/; its helpers read the sealed contract and store the signed copy, and the
   // send action reads the member's own upload (signing_document_key checks the member uploaded it) and calls the service-role steps
