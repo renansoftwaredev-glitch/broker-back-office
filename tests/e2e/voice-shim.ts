@@ -72,6 +72,14 @@ export async function installVoiceShim(context: BrowserContext, mic: "ok" | "den
       sendDigits(digits: string) {
         this.digits += digits;
       }
+      status() {
+        return this.ended || this.rejected ? "closed" : this.accepted ? "open" : "pending";
+      }
+      // a Twilio error on this call (the SDK's TwilioError has a code); `close` ends it as the SDK does for one that ends the call
+      fail(code: number, close = false) {
+        if (close) this.ended = true;
+        this.emit("error", { code, message: "a test error" });
+      }
       toJSON() {
         return { accepted: this.accepted, rejected: this.rejected, ignored: this.ignored, ended: this.ended, muted: this.muted, digits: this.digits };
       }

@@ -6,6 +6,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useI
 import { AppLink } from "@/components/app-link";
 import { Button } from "@/components/ui/button";
 import { browserCallFailed, type IncomingCaller, incomingCaller, voiceToken } from "@/lib/actions/calls";
+import { micProblem } from "@/lib/calls/mic";
 import { loadDevice } from "@/lib/calls/voice-sdk";
 import { MY_CALLS_WORDS } from "@/lib/calls/words";
 
@@ -13,9 +14,11 @@ import { MY_CALLS_WORDS } from "@/lib/calls/words";
 // takes calls in the browser (Browser or Both) on a client that can call, the Device registers when the client opens: its token comes from
 // voiceToken and is renewed before it ends (tokenWillExpire), and it is destroyed (unregistered) when the person leaves the client's pages
 // or signs out. A call in shows a pop-up (an alertdialog, focus on Answer) with the caller, their contact card and open deal; answering in
-// one tab stops the ring in the person's other tabs. A call, in or out, shows the dialer: who, a timer that is not announced, Mute, Keypad
-// and Hang up. The SDK is loaded only then (loadDevice). The token stays in memory; it never goes into an address, storage or a log.
-type PhoneApi = { available: boolean; connect: (call: { callId: number; key: string; label: string }) => Promise<string | null> };
+// one tab stops the ring in the person's other tabs; Decline (and Escape) ignore the call, so only this ring stops (Ruling EN315). A call, in
+// or out, shows the dialer: who, a timer that is not announced, Mute, Keypad and Hang up, and that leaving the client's pages ends the call
+// (fix round 1, M-2). The SDK is loaded only then (loadDevice). The token stays in memory; it never goes into an address, storage or a log.
+type Connect = { callId: number; key: string; label: string; onEnd?: () => void };
+type PhoneApi = { available: boolean; connect: (call: Connect) => Promise<string | null> };
 const PhoneContext = createContext<PhoneApi>({ available: false, connect: async () => MY_CALLS_WORDS.browserFailed });
 /** The Call button's way to call in this browser; `available` is false outside a client's pages. */
 export const usePhone = () => useContext(PhoneContext);
@@ -24,7 +27,9 @@ export const usePhone = () => useContext(PhoneContext);
 const spoken = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
 
 type Live = { call: Call; label: string; since: number | null; muted: boolean };
-type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null };
+type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null; problem: string };
+// The SDK's microphone errors (UserMediaErrors in @twilio/voice-sdk's errors): permission denied, and none could be had
+const MIC_ERRORS: Record<number, string> = { 31401: MY_CALLS_WORDS.micBlocked, 31402: MY_CALLS_WORDS.micMissing };
 
 export function PhoneProvider({ clientId, register, children }: { clientId: number; register: boolean; children: ReactNode }) {
   const device = useRef<Device | null>(null);
@@ -47,12 +52,21 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
       setLive((l) => (l?.call === call ? { ...l, since: l.since ?? Date.now() } : l));
     });
     call.on("mute", (muted: boolean) => setLive((l) => (l?.call === call ? { ...l, muted } : l)));
-    const end = () => {
+    let over = false;
+    const end = (words = "Call ended.") => {
+      if (over) return;
+      over = true;
       setLive((l) => (l?.call === call ? null : l));
-      setSaid("Call ended.");
+      setSaid(words);
       onEnd?.(accepted);
     };
-    for (const event of ["disconnect", "cancel", "reject", "error"]) call.on(event, end);
+    for (const event of ["disconnect", "cancel", "reject"]) call.on(event, () => end());
+    // not every error ends a call (fix round 1, N-1): the dialer stays, with Hang up, unless the call is closed; a microphone error says why
+    call.on("error", (error: { code?: number } | undefined) => {
+      const mic = MIC_ERRORS[error?.code ?? 0];
+      if (call.status() === "closed") end(mic ?? "Call ended.");
+      else if (mic) setSaid(mic);
+    });
   }, []);
 
   const incoming = useCallback(
@@ -61,7 +75,7 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
       const contactId = Number(call.customParameters.get("contact")) || null;
       const gone = () => setRinging((r) => (r?.call === call ? null : r));
       for (const event of ["cancel", "disconnect", "reject", "error"]) call.on(event, gone);
-      setRinging({ call, from, contactId, card: null });
+      setRinging({ call, from, contactId, card: null, problem: "" });
       setSaid(`Incoming call from ${spoken(from) || "an unknown number"}.`);
       if (contactId) {
         void incomingCaller({ clientId, contactId })
@@ -128,35 +142,44 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
   }, [clientId]);
 
   const connect = useCallback(
-    async ({ callId, key, label }: { callId: number; key: string; label: string }) => {
+    async ({ callId, key, label, onEnd }: Connect) => {
       // the call row exists: whatever stops the browser before Twilio connects it closes it, so it never reads "starting"
-      const failed = () => void browserCallFailed({ callId }).catch(() => undefined);
+      const failed = () => browserCallFailed({ callId }).catch(() => undefined);
       try {
         const made = await ensure();
         const call = await made.connect({ params: { call: String(callId), k: key } });
-        follow(call, label, null, (accepted) => accepted || failed());
-        setSaid(`Calling ${label}.`);
+        // the Call button's own line says "Calling …" (one region speaks, M-4), and is cleared when the call ends
+        follow(call, label, null, (accepted) => {
+          if (!accepted) void failed();
+          onEnd?.();
+        });
         return null;
       } catch {
-        failed();
+        await failed(); // closed before "Call from my phone" shows (fix round 1, N-7)
         return MY_CALLS_WORDS.browserFailed;
       }
     },
     [ensure, follow],
   );
 
-  function answer() {
+  async function answer() {
     const r = ringing;
     if (!r) return;
+    // a blocked or missing microphone is said in the pop-up, and the call keeps ringing for the others (fix round 1, N-2)
+    const mic = await micProblem();
+    if (mic) return setRinging((now) => (now?.call === r.call ? { ...now, problem: mic } : now));
+    if (ringingNow.current?.call !== r.call) return; // it stopped ringing meanwhile
     r.call.accept();
     channel.current?.postMessage(r.call.parameters.CallSid);
     setRinging(null);
     follow(r.call, r.card?.name ?? (spoken(r.from) || "Unknown caller"), Date.now());
   }
+  // Ruling EN315: ignore, never reject, so colleagues and forward numbers keep ringing (whether one reject ends the whole Dial is not
+  // documented)
   function decline() {
-    ringing?.call.reject();
+    ringing?.call.ignore();
     setRinging(null);
-    setSaid("Call declined.");
+    setSaid(MY_CALLS_WORDS.declined);
   }
 
   return (
@@ -168,7 +191,7 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
           {said}
         </p>
       )}
-      {ringing && <IncomingCall ringing={ringing} clientId={clientId} onAnswer={answer} onDecline={decline} />}
+      {ringing && <IncomingCall ringing={ringing} clientId={clientId} onAnswer={() => void answer()} onDecline={decline} />}
       {live && <Dialer live={live} />}
     </PhoneContext.Provider>
   );
@@ -177,11 +200,24 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-/** The call in progress: who, its time (role timer: never announced), Mute or Unmute, the Keypad (DTMF) and Hang up. */
+/** The call in progress: who, its time (role timer: never announced), Mute or Unmute, the Keypad (DTMF) and Hang up. Its height is measured
+ *  into --dialer-h, so the page makes room for it and focus scrolls clear of it (fix round 1, M-7; globals.css). */
 function Dialer({ live }: { live: Live }) {
   const [pad, setPad] = useState(false);
   const [now, setNow] = useState(0);
   const padId = useId();
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--dialer-h", `${el.offsetHeight}px`));
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--dialer-h");
+    };
+  }, []);
   useEffect(() => {
     if (live.since === null) return;
     const tick = setInterval(() => setNow(Date.now()), 1000);
@@ -189,11 +225,17 @@ function Dialer({ live }: { live: Live }) {
   }, [live.since]);
   const seconds = live.since === null || now === 0 ? 0 : Math.max(0, Math.floor((now - live.since) / 1000));
   return (
-    <section aria-label="Call in this browser" className="fixed inset-x-4 bottom-4 z-40 rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg sm:left-auto sm:w-80">
+    <section
+      ref={box}
+      data-dialer
+      aria-label="Call in this browser"
+      className="fixed inset-x-4 bottom-4 z-40 max-h-[calc(100dvh-6rem)] max-md:[html:has([data-pinned-bar])_&]:bottom-[4.5rem] overflow-y-auto rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg sm:left-auto sm:w-80"
+    >
       <p className="font-medium break-words">{live.label}</p>
       <p className="text-xs text-muted-foreground">
         {live.since === null ? "Calling…" : "On the call"} <span role="timer">{clock(seconds)}</span>
       </p>
+      <p className="text-xs text-muted-foreground">{MY_CALLS_WORDS.leaveEnds}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" onClick={() => live.call.mute(!live.muted)}>
           {live.muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
@@ -259,6 +301,11 @@ function IncomingCall({ ringing, clientId, onAnswer, onDecline }: { ringing: Rin
         {card?.name && <p className="text-sm">{number}</p>}
         {card && <p className="text-sm text-muted-foreground">{card.deal ? `Open deal: ${card.deal.name}${card.deal.stage ? `, ${card.deal.stage}` : ""}` : "No open deal."}</p>}
       </div>
+      {ringing.problem && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {ringing.problem}
+        </p>
+      )}
       {card && (
         <p className="mt-2 text-sm">
           <AppLink href={`/clients/${clientId}/contacts/${card.contactId}`}>Open contact</AppLink>

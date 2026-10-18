@@ -124,3 +124,15 @@ test("calls in this browser are taken in Browser and Both only (R4b-2)", () => {
   expect(CALL_MODES.map((m) => m.key)).toEqual(["browser", "phone", "both"]);
   expect(["browser", "both", "phone", null, undefined, "pager"].map(takesBrowserCalls)).toEqual([true, true, false, false, false, false]);
 });
+
+// R4b-2 fix round 1, M-5: a call in rings only where that business's pages are open (the Device is registered per client), and leaving
+// them ends a live call (M-2); the words say exactly that, never "while the app is open".
+test("calls in ring where this business is open in the app, and the words say so", () => {
+  const ringing = [CALL_MODES[0].how, CALL_MODES[2].how, MY_CALLS_WORDS.savedBrowser];
+  for (const words of ringing) {
+    expect(words).toContain("while this business is open in the app");
+    expect(words).not.toContain("while the app is open");
+  }
+  expect(MY_CALLS_WORDS.leaveEnds).toBe("Leaving this business's pages ends the call.");
+  expect(MY_CALLS_WORDS.declined).toBe("Call declined here. Anyone else it rings can still answer.");
+});

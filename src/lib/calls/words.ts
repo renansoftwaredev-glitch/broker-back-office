@@ -64,10 +64,10 @@ export const CALL_MODES = [
   {
     key: "browser",
     label: "Browser",
-    how: "Calls in this browser. Call rings the contact from here, and calls to the business ring here while the app is open. You talk through your computer's microphone.",
+    how: "Calls in this browser. Call rings the contact from here, and calls to the business ring here while this business is open in the app. You talk through your computer's microphone.",
   },
   { key: "phone", label: "My phone", how: "When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number." },
-  { key: "both", label: "Both", how: "Each Call asks: this browser or your phone. Calls to the business ring here while the app is open." },
+  { key: "both", label: "Both", how: "Each Call asks: this browser or your phone. Calls to the business ring here while this business is open in the app." },
 ] as const;
 export type CallMode = (typeof CALL_MODES)[number]["key"];
 export const takesBrowserCalls = (mode: string | null | undefined) => mode === "browser" || mode === "both";
@@ -79,7 +79,7 @@ export const MY_CALLS_WORDS = {
   cellHint: "A US or Canada mobile number. The contact sees the business number, never this one.",
   cellInvalid: "Enter a US or Canada number, like (312) 555-0123.",
   saved: "Saved. Call buttons ring this cell first.",
-  savedBrowser: "Saved. Calls ring in this browser while the app is open.",
+  savedBrowser: "Saved. Calls ring in this browser while this business is open in the app.",
   cleared: "Saved. Add a cell to make calls.",
   needCell: "To call, add your cell in My calls.",
   needNumber: "To call, connect a texting and calling number in Connections.",
@@ -97,6 +97,8 @@ export const MY_CALLS_WORDS = {
   micBlocked: "Your browser blocked the microphone. Click the icon beside the address, allow Microphone, then try again.",
   micMissing: "No microphone was found. Plug one in and try again, or call from your phone.",
   micReady: "Microphone ready. Calls can ring in this browser.",
+  leaveEnds: "Leaving this business's pages ends the call.", // the Device lives in the client's layout (fix round 1, M-2)
+  declined: "Call declined here. Anyone else it rings can still answer.", // Decline ignores the call (Ruling EN315)
   howAsk: "Call how?",
 } as const;
 

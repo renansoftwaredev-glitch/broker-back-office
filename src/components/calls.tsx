@@ -38,6 +38,7 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
   const [way, setWay] = useState<Way>("phone");
   const anyway = useRef<HTMLButtonElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
+  const callButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (asking) anyway.current?.focus();
   }, [asking]);
@@ -72,6 +73,12 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
     setChoosing(last && ways.includes(last) ? [last, ...ways.filter((w) => w !== last)] : ways);
   }
 
+  // "Call how?" closed by Cancel or Escape: focus goes back to Call (fix round 1, N-3)
+  function notNow() {
+    setChoosing(null);
+    callButton.current?.focus();
+  }
+
   async function call(chosen: Way, confirmed = false) {
     if (busy) return;
     setBusy(true);
@@ -97,11 +104,13 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
         setAsking(true);
       } else if (result.data.demo) setStatus(MY_CALLS_WORDS.demo);
       else if (chosen === "browser") {
-        const failed = await browser.connect({ callId: result.data.callId, key: result.data.key!, label: phone });
+        const line = `Calling ${phone} in this browser.`;
+        // the line goes when the call ends (fix round 1, M-4)
+        const failed = await browser.connect({ callId: result.data.callId, key: result.data.key!, label: phone, onEnd: () => setStatus((s) => (s === line ? "" : s)) });
         if (failed) {
           setProblem(failed);
           setFallback(ways.includes("phone"));
-        } else setStatus(`Calling ${phone} in this browser.`);
+        } else setStatus(line);
       } else setStatus(`Calling your phone ending ${result.data.cellEnding}. Answer it and press 1, and we connect you.`);
     } catch {
       setProblem(OFFLINE);
@@ -112,12 +121,12 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
 
   return (
     <span className="inline-flex max-w-full flex-col items-start gap-1">
-      <Button type="button" variant="outline" size="sm" onClick={press} aria-disabled={busy} aria-label={`${label} ${phone}`}>
+      <Button ref={callButton} type="button" variant="outline" size="sm" onClick={press} aria-disabled={busy} aria-label={`${label} ${phone}`}>
         <Phone aria-hidden="true" />
         {label}
       </Button>
       {choosing && (
-        <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5">
+        <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5" onKeyDown={(event) => event.key === "Escape" && notNow()}>
           {choosing.map((w, i) => (
             <Button
               key={w}
@@ -133,7 +142,7 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
               {WAY_WORDS[w]}
             </Button>
           ))}
-          <Button type="button" size="xs" variant="ghost" onClick={() => setChoosing(null)}>
+          <Button type="button" size="xs" variant="ghost" onClick={notNow}>
             Cancel
           </Button>
         </span>

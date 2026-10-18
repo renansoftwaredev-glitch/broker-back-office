@@ -78,8 +78,19 @@ test.describe.serial("calls in the browser", () => {
     expect([account.keys.length, account.apps.length]).toEqual([1, 1]);
     expect(account.apps[0]!.voice_url).toBe(`${APP_URL}/api/hooks/twilio/voice/out`);
 
-    await page.getByRole("button", { name: `Call ${ANN_PHONE}` }).first().click();
+    const callButton = page.getByRole("button", { name: `Call ${ANN_PHONE}` }).first();
     const how = page.getByRole("group", { name: "Call how?" });
+    // N-3: Escape and Cancel close the question and put focus back on Call
+    await callButton.click();
+    await expect(how.getByRole("button", { name: "This browser" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(how).toHaveCount(0);
+    await expect(callButton).toBeFocused();
+    await callButton.click();
+    await how.getByRole("button", { name: "Cancel" }).click();
+    await expect(how).toHaveCount(0);
+    await expect(callButton).toBeFocused();
+    await callButton.click();
     await expect(how.getByRole("button", { name: "This browser" })).toBeVisible();
     await expect(how.getByRole("button", { name: "My phone" })).toBeVisible();
     await axe(page);
@@ -91,6 +102,8 @@ test.describe.serial("calls in the browser", () => {
     await expect(dialer.getByRole("button", { name: "Keypad" })).toBeVisible();
     await expect(dialer.getByRole("button", { name: "Hang up" })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: `Calling ${ANN_PHONE} in this browser.` })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: `Calling ${ANN_PHONE}` })).toHaveCount(1); // M-4: one region says it
+    await expect(dialer).toContainText("Leaving this business's pages ends the call."); // M-2
     expect(account.calls).toHaveLength(0); // nothing placed through the API: the browser connects it
 
     // the browser handed Twilio the call's id and key; Twilio asks the client's app's Voice URL with them, from the person's client address
@@ -115,13 +128,27 @@ test.describe.serial("calls in the browser", () => {
     await dialer.getByRole("button", { name: "Keypad" }).click();
     await dialer.getByRole("group", { name: "Keypad" }).getByRole("button", { name: "5", exact: true }).click();
     await dialer.getByRole("group", { name: "Keypad" }).getByRole("button", { name: "#", exact: true }).click();
+    // N-1: an error that leaves the call up keeps the dialer (and Hang up)
+    await page.evaluate(() => (window as unknown as { __voice: { last: () => { fail: (code: number) => void } } }).__voice.last().fail(31005));
+    await expect(dialer.getByRole("button", { name: "Hang up" })).toBeVisible();
     await axe(page);
     await noSidewaysScroll(page, "the dialer");
+    // M-7: at 390 the page makes room for the dialer (its end scrolls clear of it) and the dialer sits above the pinned Send a message bar
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const box = await dialer.boundingBox();
+    const pageEnd = await page.locator("main").evaluate((main) => main.getBoundingClientRect().bottom); // scrolled to the end
+    expect(pageEnd, "the page's end scrolls above the dialer").toBeLessThanOrEqual(box!.y + 1);
+    const pinned = await page.locator("[data-pinned-bar]").first().boundingBox();
+    expect(pinned, "the contact page pins Send a message at 390").not.toBeNull();
+    expect(box!.y + box!.height, "the dialer sits above the pinned bar").toBeLessThanOrEqual(pinned!.y);
+    await page.setViewportSize({ width: 1440, height: 900 });
     const during = (await voiceLog(page)).calls.at(-1)!;
     expect([during.muted, during.digits]).toEqual([true, "5#"]);
     await dialer.getByRole("button", { name: "Hang up" }).click();
     await expect(dialer).toHaveCount(0);
     expect((await voiceLog(page)).calls.at(-1)!.ended).toBe(true);
+    await expect(page.getByText(`Calling ${ANN_PHONE} in this browser.`)).toHaveCount(0); // M-4: the line goes with the call
     // Twilio posts the browser call's end to the client's app's StatusCallback: the call is over, with its length
     const status = `${APP_URL}/api/hooks/twilio/voice/status?way=browser`;
     const end = { AccountSid: account.sid, CallSid: fields.CallSid, CallStatus: "completed", CallDuration: "42", From: fields.From, To: "", ApiVersion: "2010-04-01" };
@@ -151,7 +178,14 @@ test.describe.serial("calls in the browser", () => {
     await popup.getByRole("button", { name: "Decline" }).click();
     await expect(popup).toHaveCount(0);
     await expect(call).toBeFocused(); // focus goes back
-    expect((await voiceLog(page)).calls.at(-1)!.rejected).toBe(true);
+    // EN315: Decline ignores the call (only this ring stops; colleagues and forward numbers keep ringing), never rejects it
+    expect((await voiceLog(page)).calls.at(-1)).toMatchObject({ ignored: true, rejected: false });
+    await expect(page.getByRole("status").filter({ hasText: "Call declined here. Anyone else it rings can still answer." })).toBeAttached();
+    expect(await ring(page, sid())).toBe(true);
+    await expect(popup.getByRole("button", { name: "Answer" })).toBeFocused();
+    await page.keyboard.press("Escape"); // Escape is Decline
+    await expect(popup).toHaveCount(0);
+    expect((await voiceLog(page)).calls.at(-1)).toMatchObject({ ignored: true, rejected: false });
 
     // the same call rings in two tabs; answering in one stops the other
     const other = await context.newPage();
@@ -187,6 +221,15 @@ test.describe.serial("calls in the browser", () => {
     await expect(page.getByRole("status").filter({ hasText: "Calling your phone ending 0190." })).toBeVisible();
     expect(account.calls).toHaveLength(callsBefore + 1);
     await axe(page);
+    // N-2: answering a call in with the microphone blocked says why, and leaves the call ringing for the others
+    expect(await ring(page, sid())).toBe(true);
+    const popup = page.getByRole("alertdialog", { name: "Incoming call" });
+    await popup.getByRole("button", { name: "Answer" }).click();
+    await expect(popup.getByRole("alert")).toHaveText("Your browser blocked the microphone. Click the icon beside the address, allow Microphone, then try again.");
+    expect((await voiceLog(page)).calls.at(-1)!.accepted).toBe(false);
+    await axe(page);
+    await popup.getByRole("button", { name: "Decline" }).click();
+    await expect(popup).toHaveCount(0);
     await context.close();
   });
 
@@ -200,7 +243,7 @@ test.describe.serial("calls in the browser", () => {
     await how.getByRole("radio", { name: /^Browser/ }).check();
     await expect(page.getByRole("status").filter({ hasText: "Microphone ready. Calls can ring in this browser." })).toBeVisible();
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Saved. Calls ring in this browser while the app is open." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Saved. Calls ring in this browser while this business is open in the app." })).toBeVisible();
     await axe(page);
     await noSidewaysScroll(page, "My calls");
     await setCallMode(ownerEmail, "both", "+13125550190"); // as the other tests left it

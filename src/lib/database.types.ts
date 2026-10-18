@@ -3248,7 +3248,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_gone"?: string,"p_lease": string }; Returns: string
                            },
 "call_voice_store":
-{ Args: { "p_client_id": number,"p_lease": string,"p_secret": string }; Returns: boolean
+{ Args: { "p_client_id": number,"p_lease": string,"p_secret"?: string }; Returns: boolean
                            },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {
