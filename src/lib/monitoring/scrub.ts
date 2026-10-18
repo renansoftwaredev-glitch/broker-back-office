@@ -89,14 +89,22 @@ export function browserReport(body: unknown): ErrorReport | null {
 }
 
 // A browser error's shape as a code (Task C158, C153): a TypeError reached HQ Health as a bare name, as no message is kept. Only fixed
-// patterns of the browser's own words, which name code and never a value, become a code; an identifier is kept when it is a plain one of
-// at most 40 characters. Code of a browser extension (its frame's address) is "extension", whatever it threw. Anything else is null.
-const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
+// patterns of the browser's own words become a code. The property or function named in them is kept only when the platform itself
+// defines it (focus, length, then, json…): with obj[key] it is the key's value, which may be a person's name or a token (fix round 1, I1).
+// Code of a browser extension (its frame's address) is "extension", whatever it threw. Anything else is null.
+const PLATFORM = ["Object", "Function", "Array", "String", "Promise", "Response", "EventTarget", "Node", "Element", "HTMLElement"];
+const builtIn = (name: string): boolean =>
+  /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name) &&
+  PLATFORM.some((type) => {
+    const made = (globalThis as Record<string, unknown>)[type];
+    return typeof made === "function" && name in made.prototype;
+  });
+const named = (code: string, name: string | undefined) => (name !== undefined && builtIn(name) ? `${code}.${name}` : code);
 const SHAPES: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/, () => "network"],
-  [/^Cannot (read|set) properties of (null|undefined) \((?:reading|setting) '([\s\S]*)'\)$/, (m) => `${m[1]}.${m[2]}${IDENT.test(m[3]!) ? `.${m[3]}` : ""}`],
+  [/^Cannot (read|set) properties of (null|undefined) \((?:reading|setting) '([\s\S]*)'\)$/, (m) => named(`${m[1]}.${m[2]}`, m[3])],
   [/^(null|undefined) is not an object \(evaluating '[\s\S]*'\)$/, (m) => `read.${m[1]}`],
-  [/^(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_][A-Za-z0-9_]{0,39}) is not a function$/, (m) => `not_a_function.${m[1]}`],
+  [/^(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_][A-Za-z0-9_]{0,39}) is not a function$/, (m) => named("not_a_function", m[1])],
 ];
 export function errorShape(error: unknown): string | null {
   if (!(error instanceof Error)) return null;

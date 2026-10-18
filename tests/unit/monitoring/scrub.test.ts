@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { browserReport, errorShape, scrubRoute, scrubStack, serverReport } from "@/lib/monitoring/scrub";
 
 // Task 89 (EN178): error capture keeps codes and stack frames only. No message, request body, header or query value; no email address,
@@ -102,6 +102,12 @@ describe("errorShape (the code a browser error report carries)", () => {
   const typeError = (message: string, frame = "    at a (/_next/static/chunks/app.js:1:200)") =>
     Object.assign(new TypeError(message), { stack: `TypeError: ${message}
 ${frame}` });
+  // the page's own element and node types (the unit tests run in Node.js, which has none): a property they define is code
+  beforeAll(() => {
+    vi.stubGlobal("Node", class { get textContent() { return ""; } });
+    vi.stubGlobal("Element", class { focus() {} });
+  });
+  afterAll(() => vi.unstubAllGlobals());
 
   test.each([
     ["Failed to fetch", "network"], // Chrome
@@ -110,7 +116,13 @@ ${frame}` });
     ["Cannot read properties of null (reading 'focus')", "read.null.focus"],
     ["Cannot read properties of undefined (reading 'length')", "read.undefined.length"],
     ["Cannot set properties of null (setting 'textContent')", "set.null.textContent"],
-    ["router.refresh is not a function", "not_a_function.refresh"],
+    ["response.json is not a function", "not_a_function.json"],
+    // fix round 1 (review I1): a name the platform does not define may be a value (obj[key], key from data), so it is left out
+    ["router.refresh is not a function", "not_a_function"],
+    ["Cannot read properties of undefined (reading 'Renan')", "read.undefined"],
+    [`Cannot read properties of null (reading 'deadbeef${"0123abcd".repeat(3)}')`, "read.null"],
+    ["Cannot set properties of null (setting 'Renan')", "set.null"],
+    ["Renan is not a function", "not_a_function"],
     ["null is not an object (evaluating 'a.b')", "read.null"],
     ["undefined is not an object (evaluating 'x.y')", "read.undefined"],
     [`Cannot read properties of null (reading '${"p".repeat(60)}')`, "read.null"],
