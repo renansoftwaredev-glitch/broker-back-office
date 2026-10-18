@@ -428,6 +428,7 @@ Each job is listed once, `active` = `true`:
 | `engine-tick` | `30 seconds` | Runs the engine (section 9) |
 | `estimate-expiry` | `13 * * * *` | Open estimates past their last valid day (the client's own date) expire and start the "Estimate expired" workflows |
 | `health-check` | `*/15 * * * *` | The health check of step (h) |
+| `invoice-catch-up` | `23 * * * *` | Starts a switched-on "Invoice sent" workflow that asks for it for the invoices already sent and still open, in the 2 days after it is switched on, hourly at :23 (Task 101) |
 | `invoice-late-fees` | `9 * * * *` | Adds the late fee to overdue invoices of clients with a late-fee rule |
 | `invoice-overdue-sweep` | `5 * * * *` | Starts the "Invoice overdue" workflows for invoices past their due date, hourly at :05 |
 | `messages-stuck` | `*/5 * * * *` | A one-off message stuck in sending for 15 minutes shows as unknown |

@@ -260,6 +260,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // an invoice event, by the invoice's subscription (Task 25)
   "src/lib/connectors/stripe/platform.ts: handed to recordProposalPayment", // a Checkout Session event (Task 25)
   "src/lib/connectors/stripe/platform.ts: rpc billing_from_stripe", // a client's billing row, by its Stripe customer id (Task 25)
+  "src/lib/connectors/stripe/platform.ts: rpc billing_payment_received", // its payment, into the agency's alert client (Task 101)
   "src/lib/conversations/drain.ts: handed to readRecipient", // a claimed row's contact and its client by id, checked against the row's client (Task R4a-2)
   "src/lib/conversations/drain.ts: rpc scheduled_messages_claim", // the scheduled messages due across clients (Task R4a-2; claimed once each, a lease each)
 ];
