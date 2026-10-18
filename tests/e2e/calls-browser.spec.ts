@@ -187,16 +187,29 @@ test.describe.serial("calls in the browser", () => {
     await expect(popup).toHaveCount(0);
     expect((await voiceLog(page)).calls.at(-1)).toMatchObject({ ignored: true, rejected: false });
 
-    // the same call rings in two tabs; answering in one stops the other
+    // the same call rings in two tabs; declining in one stops the other too (N-10)
     const other = await context.newPage();
     await openAnn(other);
+    const declined = sid();
+    expect(await ring(page, declined)).toBe(true);
+    expect(await ring(other, declined)).toBe(true);
+    await expect(other.getByRole("alertdialog", { name: "Incoming call" })).toBeVisible();
+    await popup.getByRole("button", { name: "Decline" }).click();
+    await expect(other.getByRole("alertdialog", { name: "Incoming call" })).toHaveCount(0);
+    expect((await voiceLog(other)).calls.at(-1)).toMatchObject({ ignored: true, rejected: false });
+
+    // answering in one stops the other; Answer is unavailable while the microphone check runs (N-11), so a second press does nothing
     const second = sid();
     expect(await ring(page, second)).toBe(true);
     expect(await ring(other, second)).toBe(true);
     await expect(other.getByRole("alertdialog", { name: "Incoming call" })).toBeVisible();
     await expect(popup).toContainText("Ann Caller");
+    await page.evaluate(() => void ((window as unknown as { __voice: { micDelay: number } }).__voice.micDelay = 1500));
     await popup.getByRole("button", { name: "Answer" }).click();
+    await expect(popup.getByRole("button", { name: "Answer" })).toHaveAttribute("aria-disabled", "true");
+    await popup.getByRole("button", { name: "Answer" }).click({ force: true }); // pressed again while it checks
     await expect(popup).toHaveCount(0);
+    await page.evaluate(() => void ((window as unknown as { __voice: { micDelay: number } }).__voice.micDelay = 0));
     await expect(other.getByRole("alertdialog", { name: "Incoming call" })).toHaveCount(0);
     expect((await voiceLog(other)).calls.at(-1)!.ignored).toBe(true);
     expect((await voiceLog(page)).calls.at(-1)!.accepted).toBe(true);

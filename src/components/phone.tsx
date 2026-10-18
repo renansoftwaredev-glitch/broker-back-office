@@ -27,7 +27,7 @@ export const usePhone = () => useContext(PhoneContext);
 const spoken = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
 
 type Live = { call: Call; label: string; since: number | null; muted: boolean };
-type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null; problem: string };
+type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null; problem: string; checking: boolean };
 // The SDK's microphone errors (UserMediaErrors in @twilio/voice-sdk's errors): permission denied, and none could be had
 const MIC_ERRORS: Record<number, string> = { 31401: MY_CALLS_WORDS.micBlocked, 31402: MY_CALLS_WORDS.micMissing };
 
@@ -75,7 +75,7 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
       const contactId = Number(call.customParameters.get("contact")) || null;
       const gone = () => setRinging((r) => (r?.call === call ? null : r));
       for (const event of ["cancel", "disconnect", "reject", "error"]) call.on(event, gone);
-      setRinging({ call, from, contactId, card: null, problem: "" });
+      setRinging({ call, from, contactId, card: null, problem: "", checking: false });
       setSaid(`Incoming call from ${spoken(from) || "an unknown number"}.`);
       if (contactId) {
         void incomingCaller({ clientId, contactId })
@@ -164,10 +164,11 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
 
   async function answer() {
     const r = ringing;
-    if (!r) return;
+    if (!r || r.checking) return; // Answer waits while the microphone is checked (re-review N-11)
+    setRinging((now) => (now?.call === r.call ? { ...now, checking: true } : now));
     // a blocked or missing microphone is said in the pop-up, and the call keeps ringing for the others (fix round 1, N-2)
     const mic = await micProblem();
-    if (mic) return setRinging((now) => (now?.call === r.call ? { ...now, problem: mic } : now));
+    if (mic) return setRinging((now) => (now?.call === r.call ? { ...now, problem: mic, checking: false } : now));
     if (ringingNow.current?.call !== r.call) return; // it stopped ringing meanwhile
     r.call.accept();
     channel.current?.postMessage(r.call.parameters.CallSid);
@@ -177,7 +178,9 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
   // Ruling EN315: ignore, never reject, so colleagues and forward numbers keep ringing (whether one reject ends the whole Dial is not
   // documented)
   function decline() {
-    ringing?.call.ignore();
+    if (!ringing) return;
+    ringing.call.ignore();
+    channel.current?.postMessage(ringing.call.parameters.CallSid); // the person's other tabs stop ringing too (re-review N-10)
     setRinging(null);
     setSaid(MY_CALLS_WORDS.declined);
   }
@@ -315,7 +318,7 @@ function IncomingCall({ ringing, clientId, onAnswer, onDecline }: { ringing: Rin
         <Button type="button" variant="outline" onClick={onDecline}>
           Decline
         </Button>
-        <Button ref={answer} type="button" onClick={onAnswer}>
+        <Button ref={answer} type="button" onClick={onAnswer} aria-disabled={ringing.checking}>
           Answer
         </Button>
       </div>

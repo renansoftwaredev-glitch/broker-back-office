@@ -134,6 +134,8 @@ export async function installVoiceShim(context: BrowserContext, mic: "ok" | "den
     };
     if (navigator.mediaDevices) {
       navigator.mediaDevices.getUserMedia = async () => {
+        // window.__voice.micDelay: how long the microphone check takes, in ms (a permission prompt the person has not answered yet)
+        await new Promise((done) => setTimeout(done, (w.__voice as { micDelay?: number }).micDelay ?? 0));
         if (micAnswer === "denied") throw new DOMException("Permission denied", "NotAllowedError");
         return new MediaStream();
       };
