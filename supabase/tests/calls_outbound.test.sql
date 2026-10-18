@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(83);
+select plan(89);
 
 -- Self-contained (as calls.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -30,7 +30,8 @@ insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
 insert into contacts (client_id, first_name, phone, timezone)
   select c.id, v.f, v.p, 'America/Chicago' from clients c
-  join (values ('A', 'Ann', '+13125550111'), ('A', 'Bo', '+13125550112'), ('A', 'Nil', null), ('A', 'Mo', '+13125550114'), ('C', 'Cy', '+13125550113')) v (cn, f, p)
+  join (values ('A', 'Ann', '+13125550111'), ('A', 'Bo', '+13125550112'), ('A', 'Nil', null), ('A', 'Mo', '+13125550114'), ('A', 'Lu', '+13125550115'),
+               ('A', 'Pat', '+13125550116'), ('A', 'Uk', '+442079460958'), ('C', 'Cy', '+13125550113')) v (cn, f, p)
     on v.cn = c.name;
 -- a zone where it is afternoon now (texts and calls go without a question) and one where it is night (EN313's question); one of these ten
 -- always is, whatever the hour
@@ -42,6 +43,7 @@ select (select z from unnest(array['Pacific/Honolulu', 'America/Los_Angeles', 'A
                                    'Asia/Kolkata', 'Asia/Shanghai', 'Australia/Sydney', 'Pacific/Auckland']) z
         where extract(hour from now() at time zone z) not between 7 and 20 limit 1) as quiet;
 update contacts set timezone = (select open from zones) where first_name in ('Ann', 'Cy');
+update contacts set timezone = null where first_name = 'Uk'; -- a UK number with no zone: quiet_until cannot tell its hours (ZN001)
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'voice', 'manual' from contacts where first_name = 'Bo';
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
 insert into messaging_settings (client_id, sms_provider, a2p_status, a2p_provider) select id, 'twilio', 'approved', 'twilio' from clients;
@@ -50,7 +52,8 @@ create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
        (select id from contacts where first_name = 'Ann') as k, (select id from contacts where first_name = 'Bo') as b,
        (select id from contacts where first_name = 'Nil') as nil, (select id from contacts where first_name = 'Cy') as cy,
-       (select id from contacts where first_name = 'Mo') as mo,
+       (select id from contacts where first_name = 'Mo') as mo, (select id from contacts where first_name = 'Lu') as lu,
+       (select id from contacts where first_name = 'Pat') as pat, (select id from contacts where first_name = 'Uk') as uk,
        (select n.id from phone_numbers n join clients c on c.id = n.client_id where c.name = 'A') as n,
        (select n.id from phone_numbers n join clients c on c.id = n.client_id where c.name = 'C') as nc,
        '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2,
@@ -161,12 +164,16 @@ select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'refused', '
 reset role;
 delete from consents where channel = 'voice';
 insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Closed', (now() at time zone 'UTC')::date - 1, (now() at time zone 'UTC')::date + 1 from fx;
-select is(pg_temp.start((select m from fx), (select k from fx)), '{"ask": true, "local": null, "quiet": false, "closed": true, "first_name": "Ann"}'::jsonb,
+select is(pg_temp.start((select m from fx), (select k from fx)), '{"ask": true, "why": null, "local": null, "quiet": false, "closed": true, "first_name": "Ann"}'::jsonb,
   'a closed day asks first (EN312), and writes nothing');
 reset role;
 update contacts set timezone = (select quiet from zones) where first_name = 'Ann';
-select is(pg_temp.start((select m from fx), (select k from fx)) - 'local',
+select is(pg_temp.start((select m from fx), (select k from fx)) - 'local' - 'why',
   '{"ask": true, "quiet": true, "closed": true, "first_name": "Ann"}'::jsonb, 'a closed day in their quiet hours asks once for both');
+reset role;
+select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'why',
+  (select case when (now() at time zone quiet)::time >= '20:00' then 'after' when extract(isodow from now() at time zone quiet) = 7 then 'sunday' else 'before' end from zones),
+  'with why it is outside calling hours: before, after or a Sunday morning (fix round 2, M-6)');
 reset role;
 select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'local', to_char(now() at time zone (select quiet from zones), 'FMHH12:MI AM'),
   'with their own time of day (EN313)');
@@ -180,6 +187,10 @@ select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'refused', '
 reset role;
 update messaging_settings set holds = '{"all": false, "workflows": []}' where client_id = (select a from fx);
 select is((select count(*) from calls), (select calls from before_gate), 'a refused or asked call writes nothing');
+select ok((pg_temp.start((select s from fx), (select uk from fx)) ->> 'call_id') is not null,
+  'a number whose zone cannot be told, with no zone set (ZN001), asks nothing and rings (fix round 2, N-9)');
+reset role;
+delete from calls where contact_id = (select uk from fx); -- out of the way of the staff call's checks below
 -- "Call anyway" (p_anyway) goes on a closed day, never through Do not disturb
 insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Closed', (now() at time zone 'UTC')::date - 1, (now() at time zone 'UTC')::date + 1 from fx;
 select is(pg_temp.start((select m from fx), (select b from fx), null, 'aal2', true), '{"refused": "DND"}'::jsonb, 'Call anyway never goes through Do not disturb');
@@ -332,6 +343,17 @@ select is(pg_temp.gate_mo('After'), 'NO_CONSENT', 'After a call never texts on t
 select is(pg_temp.gate_mo('Missed'), null, 'the missed-call reply itself still goes on it');
 insert into consents (client_id, contact_id, channel, purpose, status, source) select a, mo, 'sms', 'transactional', 'granted', 'form' from fx;
 select is(pg_temp.gate_mo('After'), null, 'with a consent of their own, After a call texts');
+-- fix round 2, I-3 (the re-review's probes): a consent with no source counts as any consent does
+insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+  select a, lu, 'sms', 'transactional', v.st, v.src, now() - v.ago from fx
+  join (values ('granted', 'form', interval '2 days'), ('revoked', null, interval '1 day')) v (st, src, ago) on true;
+insert into consents (client_id, contact_id, channel, purpose, status, source) select a, pat, 'sms', 'transactional', 'granted', null from fx;
+create function pg_temp.gate_of(p_contact bigint, p_name text) returns text language sql as $$
+  select private.send_gate((select a from fx), p_contact, 'sms', 'transactional', (select id from public.workflows where name = p_name), null, null, false,
+                           '2026-10-14 12:00 America/Chicago') ->> 'reason';
+$$;
+select is(pg_temp.gate_of((select lu from fx), 'After'), 'OPTED_OUT', 'granted on a form, then revoked by staff with no source: After a call gives OPTED_OUT');
+select is(pg_temp.gate_of((select pat from fx), 'After'), null, 'a staff grant with no source: After a call texts');
 -- EN32b: a run added by an After a call run carries no call
 insert into workflows (client_id, name, draft, trigger_kinds) select a, v.n, '{}', '{manual}' from fx join (values ('ChildAfter'), ('ChildMissed')) v (n) on true;
 insert into workflow_versions (client_id, workflow_id, version, definition) select client_id, id, 1, '{}' from workflows where name in ('After', 'Missed', 'ChildAfter', 'ChildMissed');
@@ -350,12 +372,34 @@ select is((select array_agg(e.from_call order by x.external_id) from enrollments
 
 insert into calls (client_id, contact_id, provider, provider_call_id, direction, status, answered, created_at)
   select a, k, 'twilio', v.sid, 'out', v.st, v.ans, now() - v.ago from fx
-  join (values ('CAstuck1', 'ringing_agent', null::boolean, interval '3 hours'), ('CAstuck2', 'connecting', true, interval '3 hours'),
-               ('CAyoung1', 'ringing_agent', null, interval '1 hour')) v (sid, st, ans, ago) on true;
+  join (values ('CAstuck1', 'ringing_agent', null::boolean, interval '5 hours'), ('CAstuck2', 'connecting', true, interval '3 hours'),
+               ('CAstuck3', 'connecting', null, interval '3 hours'), ('CAyoung1', 'ringing_agent', null, interval '3 hours'),
+               ('CAyoung2', 'connecting', true, interval '1 hour')) v (sid, st, ans, ago) on true;
 select private.calls_trim();
-select results_eq($$select provider_call_id, status, answered from calls where provider_call_id in ('CAstuck1', 'CAstuck2', 'CAyoung1') order by provider_call_id$$,
-  $$values ('CAstuck1', 'not_connected', false), ('CAstuck2', 'not_connected', true), ('CAyoung1', 'ringing_agent', null::boolean)$$,
-  'a call out still starting or connecting after 2 hours is closed as not connected; a younger one is left');
+select results_eq($$select provider_call_id, status, answered from calls where provider_call_id like 'CAstuck%' or provider_call_id like 'CAyoung%' order by provider_call_id$$,
+  $$values ('CAstuck1', 'not_connected', false), ('CAstuck2', 'ended', true), ('CAstuck3', 'ended', false), ('CAyoung1', 'ringing_agent', null::boolean),
+           ('CAyoung2', 'connecting', true)$$,
+  'a call out that reached connecting is ended after 2 hours; one still ringing the cell is not connected after 4 (fix round 2, N-8)');
+
+-- fix round 2, M-7: the one-ringing-call check reads the small index of live calls out
+create function pg_temp.check_plan() returns text language plpgsql as $$
+declare
+  r record;
+  v text := '';
+begin
+  set local enable_seqscan = off;
+  for r in execute $q$explain select 1 from public.calls x where x.placed_by = '11111111-1111-1111-1111-111111111111'::uuid and x.direction = 'out'
+                     and x.status in ('ringing_agent', 'connecting') and x.created_at > now() - interval '45 seconds'$q$ loop
+    v := v || r."QUERY PLAN" || E'\n';
+  end loop;
+  set local enable_seqscan = on;
+  return v;
+end;
+$$;
+select ok(pg_temp.check_plan() like '%calls_out_live_idx%', 'CL008''s check uses calls_out_live_idx');
+select is((select indexdef from pg_indexes where indexname = 'calls_out_live_idx'),
+  'CREATE INDEX calls_out_live_idx ON public.calls USING btree (placed_by, created_at) WHERE ((direction = ''out''::text) AND (status = ANY (ARRAY[''ringing_agent''::text, ''connecting''::text])))',
+  'on (placed_by, created_at), live calls out only');
 
 -- ---------------------------------------------------------------- the functions
 

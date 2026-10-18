@@ -26,8 +26,9 @@
 --    exception stays for workflows that only Missed call starts, and a workflow with Missed call among its triggers is still blocked. Gate
 --    3 does not count the missed-call reply's consent (source missed_call) for a workflow After a call (Ruling EN311: the exception is one
 --    reply). Revoke restated. private.enrollment_from_call re-created from its newest body (20261013131014_calls.sql) the same way.
---  * private.calls_trim re-created from its newest body (20261013131014_calls.sql): a call out whose end never came (starting or
---    connecting for more than 2 hours [A]) is closed as not connected first (fix round 1, M-2).
+--  * private.calls_trim re-created from its newest body (20261013131014_calls.sql): a call out whose end never came is closed first
+--    (fix round 1, M-2; fix round 2, N-8): one that reached connecting, 2 hours [A] on, as ended; one still ringing the person's cell, 4
+--    hours [A] on, as not connected.
 
 -- ---------------------------------------------------------------- each person's call settings
 
@@ -67,12 +68,17 @@ alter table public.calls
   add column outcome_at timestamptz,
   add constraint calls_outcome_choice check (outcome is null or outcome in ('connected', 'left_voicemail', 'no_answer', 'wrong_number', 'booked'));
 
+-- the live calls out (fix round 2, M-7): call_start's one-ringing-call check reads this, never every client's calls; it holds only the
+-- calls still ringing or connecting, so it stays small
+create index calls_out_live_idx on public.calls (placed_by, created_at) where direction = 'out' and status in ('ringing_agent', 'connecting');
+
 -- ---------------------------------------------------------------- ring my phone
 
 -- A call out by the caller (auth.uid()) to a contact of a client they reach, from one of its numbers. Returns {call_id, demo, cell} (cell:
 -- the caller's own, for the app to ring); {refused: <the gate's reason>, until} when the voice gate does not let it go; or {ask: true,
--- closed, quiet, local, first_name} when it is a closed day (EN312) or the contact's quiet hours (EN313, the texting window in their zone;
--- local: their time, null when their zone is not known), so the person may confirm (p_anyway). Nothing is written but the call.
+-- closed, quiet, local, why, first_name} when it is a closed day (EN312) or the contact's quiet hours (EN313, the client's texting window
+-- in their zone; local: their time and why: before, after or sunday, both null when their zone is not known, fix round 2, M-6), so the
+-- person may confirm (p_anyway). Nothing is written but the call.
 -- p_key_sha256: the hash of the outbound address's random key (the app keeps the key only in the addresses it gives Twilio).
 create function public.call_start(p_client_id bigint, p_contact_id bigint, p_phone_number_id bigint, p_key_sha256 text,
                                   p_anyway boolean default false) returns jsonb
@@ -87,6 +93,9 @@ declare
   v_gate jsonb;
   v_closed boolean := false;
   v_quiet boolean := false;
+  v_s public.messaging_settings;
+  v_local timestamp;
+  v_why text;
   v_call bigint;
 begin
   select k.phone, k.timezone, k.first_name into v_phone, v_zone, v_first from public.contacts k
@@ -123,14 +132,21 @@ begin
     return jsonb_strip_nulls(jsonb_build_object('refused', coalesce(v_gate ->> 'reason', 'GATE_ERROR'), 'until', v_gate -> 'until'));
   end if;
   if not coalesce(p_anyway, false) then
-    begin
-      v_quiet := private.quiet_until(v_zone, v_phone, now(), (select m from public.messaging_settings m where m.client_id = p_client_id)) is not null;
-    exception when others then
-      v_quiet := false; -- no texting window or zone to read: nothing to ask
-    end;
+    select * into v_s from public.messaging_settings m where m.client_id = p_client_id;
+    if found then -- a client with no texting window asks nothing
+      begin
+        v_quiet := private.quiet_until(v_zone, v_phone, now(), v_s) is not null;
+      exception when sqlstate 'ZN001' then
+        v_quiet := false; -- a number whose zone cannot be told (outside North America) and no zone set: nothing to ask (fix round 2, N-9)
+      end;
+    end if;
+    if v_quiet and private.is_zone_name(v_zone) then
+      v_local := now() at time zone v_zone;
+      v_why := case when v_local::time >= v_s.quiet_end then 'after' when extract(isodow from v_local) = 7 then 'sunday' else 'before' end;
+    end if;
     if v_closed or v_quiet then
       return jsonb_build_object('ask', true, 'closed', v_closed, 'quiet', v_quiet, 'first_name', v_first,
-                                'local', case when v_quiet and private.is_zone_name(v_zone) then to_char(now() at time zone v_zone, 'FMHH12:MI AM') end);
+                                'local', to_char(v_local, 'FMHH12:MI AM'), 'why', v_why);
     end if;
   end if;
   insert into public.calls (client_id, contact_id, phone_number_id, provider, provider_call_id, direction, started_at, placed_by, status, out_key_sha256)
@@ -427,7 +443,7 @@ begin
   select c.status into v_consent
   from public.consents c
   where c.client_id = p_client_id and c.contact_id = p_contact_id and c.channel = p_channel and c.purpose = p_purpose
-    and not (c.source = 'missed_call' and exists (select 1 from public.workflows w
+    and not (coalesce(c.source, '') = 'missed_call' and exists (select 1 from public.workflows w
                                                    where w.id = p_workflow_id and w.client_id = p_client_id and 'call.outcome' = any (w.trigger_kinds)))
   order by c.captured_at desc, c.id desc
   limit 1;
@@ -503,13 +519,16 @@ revoke execute on function private.send_gate(bigint, bigint, text, text, bigint,
 
 -- ---------------------------------------------------------------- the daily trim (newest body: 20261013131014_calls.sql)
 
--- As before, after closing a call out whose end never came (fix round 1, M-2): one still starting or connecting 2 hours [A] after it began
--- is not connected (its thread line and preview stop reading "in progress"; nothing can dial it, as only Twilio's own signed request can).
+-- As before, after closing a call out whose end never came (fix round 1, M-2; fix round 2, N-8), so its thread line and preview stop
+-- reading "in progress": one that reached connecting (the person pressed 1) 2 hours [A] after it began has ended; one still ringing the
+-- person's cell 4 hours [A] after it began was never connected. Nothing can dial either: only Twilio's own signed request can.
 create or replace function private.calls_trim() returns void
 language sql set search_path = ''
 as $$
+  update public.calls c set status = 'ended', answered = coalesce(c.answered, false)
+  where c.direction = 'out' and c.status = 'connecting' and c.created_at < now() - interval '2 hours';
   update public.calls c set status = 'not_connected', answered = coalesce(c.answered, false)
-  where c.direction = 'out' and c.status in ('ringing_agent', 'connecting') and c.created_at < now() - interval '2 hours';
+  where c.direction = 'out' and c.status = 'ringing_agent' and c.created_at < now() - interval '4 hours';
   delete from public.calls c
   where c.created_at < now() - interval '13 months'
     and (c.created_at < now() - interval '5 years' or not private.status_only_sms(c.client_id));
