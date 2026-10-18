@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { defaultGreeting, outboundTwiml, outStatusUrl, outUrl, pressOneTwiml, RECORD_NOTICE, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
+import { browserAppUrls, defaultGreeting, outboundTwiml, outStatusUrl, outUrl, pressOneTwiml, RECORD_NOTICE, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
 
 // The TwiML the voice route answers with (engine Task 83; task-83-verify.md rows 1-9, 19-23, 35-38): every forward number rings at once
 // inside one <Dial> for the number's ring time, and what the Dial did goes to `after`; with no forward number the greeting and the voicemail
@@ -119,5 +119,50 @@ test("a call out's addresses carry its id and key only, on the app's own address
   expect(outUrl(7, "k_ey-1", "notice")).toBe("https://app.test/api/hooks/twilio/voice/out?call=7&k=k_ey-1&part=notice");
   expect(outUrl(7, "k_ey-1", "connect")).toBe("https://app.test/api/hooks/twilio/voice/out?call=7&k=k_ey-1&part=connect");
   expect(outStatusUrl(7, "k_ey-1")).toBe("https://app.test/api/hooks/twilio/voice/status?call=7&k=k_ey-1");
+  vi.unstubAllEnvs();
+});
+
+// Task R4b-2 (Twilio's <Client> page, https://www.twilio.com/docs/voice/twiml/client): a call in also rings, inside the same <Dial>, the
+// browser of each person who takes calls there (<Client><Identity>), each reporting its own answer to `leg` (so the call reads answered and
+// the leg names who took it), with the caller's contact as a <Parameter> for the pop-up. The page allows up to ten nouns in one Dial.
+const leg = `statusCallbackEvent="answered" statusCallback="${URLS.leg}"`;
+const browser = (identity: string, contact = 42) => `<Client ${leg}><Identity>${identity}</Identity><Parameter name="contact" value="${contact}"/></Client>`;
+
+test("a call in rings each browser alongside the forward numbers, with the caller's contact", () => {
+  expect(voiceAnswer(number(["+13125550100"]), "Northside Heating", URLS, { browsers: ["uA-c7", "uB-c7"], contactId: 42 })).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="25" action="${URLS.after}"><Number ${leg}>+13125550100</Number>${browser("uA-c7")}${browser("uB-c7")}</Dial></Response>`,
+  );
+});
+
+test("browsers and no forward number: the Dial rings the browsers; an unknown caller carries no contact", () => {
+  expect(voiceAnswer(number([]), "Northside Heating", URLS, { browsers: ["uA-c7"], contactId: null })).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="25" action="${URLS.after}"><Client ${leg}><Identity>uA-c7</Identity></Client></Dial></Response>`,
+  );
+  expect(voiceAnswer(number([]), "Northside Heating", URLS, { browsers: [], contactId: 42 })).not.toContain("<Dial"); // nobody: the voicemail
+});
+
+test("at most ten numbers and browsers ring in one Dial: the forward numbers first", () => {
+  const many = Array.from({ length: 12 }, (_, i) => `u${i}-c7`);
+  const answer = voiceAnswer(number(["+13125550100", "+13125550101", "+13125550102"]), "Northside Heating", URLS, { browsers: many, contactId: 42 });
+  expect(answer.match(/<Number /g)).toHaveLength(3);
+  expect(answer.match(/<Client /g)).toHaveLength(7);
+  expect(answer).toContain(browser("u6-c7"));
+  expect(answer).not.toContain("u7-c7");
+});
+
+test("a browser call out: no words (the person is already on the call), the Dial from the business's number at once", () => {
+  expect(outboundTwiml(dial("Ann"), OUT, true)).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Dial callerId="+13125550188"><Number statusCallbackEvent="answered" statusCallback="${URLS.leg}">+13125550111</Number></Dial></Response>`,
+  );
+  // a number that records: the contact hears the notice (<Number url>), and the Dial records from the answer
+  const recorded = outboundTwiml(dial("Ann", true), OUT, true);
+  expect(recorded).not.toContain("<Say");
+  expect(recorded).toContain(`record="record-from-answer-dual"`);
+  expect(recorded).toContain(`url="${OUT.notice.replaceAll("&", "&amp;")}"`);
+});
+
+test("the calling app's addresses: voice/out for its calls, the status step for their end, on the app's own address (EF14)", () => {
+  vi.stubEnv("APP_URL", "https://app.test/");
+  expect(browserAppUrls()).toEqual({ voice: "https://app.test/api/hooks/twilio/voice/out", status: "https://app.test/api/hooks/twilio/voice/status?way=browser" });
   vi.unstubAllEnvs();
 });

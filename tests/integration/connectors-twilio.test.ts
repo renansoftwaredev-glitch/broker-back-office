@@ -654,7 +654,7 @@ test("disconnecting deletes the saved token and the numbers in Trifecta, and say
   expect(await as(staff, () => disconnectProvider({ client_id: clientId, provider: "twilio" }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
   expect(await as(owner, () => disconnectProvider({ client_id: clientId, provider: "twilio" }))).toEqual({
     ok: true,
-    data: { message: "Disconnected. We deleted the saved Auth Token. Change it in your Twilio Console too." },
+    data: { message: "Disconnected. We deleted the saved Auth Token and asked Twilio to delete the key and app we made for calls in the browser. Change the Auth Token in your Twilio Console too." },
   });
   expect(await connectionOf(clientId)).toBeNull();
   expect(await vaultOf(clientId)).toBeNull();

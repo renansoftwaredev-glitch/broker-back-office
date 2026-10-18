@@ -167,7 +167,7 @@ export function MyCallsForm({ cell }: { cell: string }) {
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-xl flex-col gap-4">
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-semibold">How I take calls</h2>
-        <p className="text-sm">{MY_CALLS_WORDS.mode}</p>
+        <p className="text-sm">{MY_CALLS_WORDS.phoneMode}</p>
         <p className="meta">{MY_CALLS_WORDS.how}</p>
       </div>
       <TextField id="cell" name="cell" label="My cell number" type="tel" autoComplete="tel" inputMode="tel" defaultValue={cell} hint={MY_CALLS_WORDS.cellHint} error={fieldErrors.cell} />

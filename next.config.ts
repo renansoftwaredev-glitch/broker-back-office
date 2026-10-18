@@ -9,14 +9,24 @@ import type { NextConfig } from "next";
 // Task R4a-3: the inbox's live updates open a socket to Supabase Realtime, which http(s): does not cover, so its ws(s): origin too.
 const origin = URL.canParse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "") ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin : null;
 const supabase = origin ? ` ${origin} ${origin.replace(/^http/, "ws")}` : "";
-const policy = (ancestors: "'none'" | "'self'", objects = "'none'") =>
+// Task R4b-2: the app's pages (not the private links) also reach the browser dialer's hosts, exactly as Twilio's "Network connectivity
+// requirements" page lists them for the Voice JavaScript SDK 2.x: the signalling socket (the "roaming" default, then the edge that answered,
+// where the SDK reconnects), the Insights gateway (global, then the account's home region) and the SDK's sounds (fetched, then played).
+const TWILIO_CONNECT = [
+  ...["roaming", "ashburn", "umatilla", "sao-paulo", "frankfurt", "dublin", "sydney", "singapore", "tokyo"].map((edge) => `wss://voice-js.${edge}.twilio.com`),
+  "https://eventgw.twilio.com",
+  ...["au1", "ie1", "us1"].map((region) => `https://eventgw.${region}.twilio.com`),
+  "https://sdk.twilio.com",
+].join(" ");
+const policy = (ancestors: "'none'" | "'self'", objects = "'none'", calls = false) =>
   [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    `connect-src 'self'${supabase}`,
+    ...(calls ? ["media-src 'self' https://sdk.twilio.com"] : []),
+    `connect-src 'self'${supabase}${calls ? ` ${TWILIO_CONNECT}` : ""}`,
     "frame-src 'self' blob:",
     "worker-src 'self' blob:",
     `object-src ${objects}`,
@@ -24,10 +34,12 @@ const policy = (ancestors: "'none'" | "'self'", objects = "'none'") =>
     `frame-ancestors ${ancestors}`,
   ].join("; ");
 
-// Every page and route (Task 92-2, C09 and C10; T89 security M1 and M2): the policy, and never shown inside another site's frame.
+// Every page and route (Task 92-2, C09 and C10; T89 security M1 and M2): the policy, and never shown inside another site's frame. Task
+// R4b-2: the microphone for the app itself (calls in the browser), never for a frame of another site; every other permission as it was.
 const APP = [
-  { key: "Content-Security-Policy", value: policy("'none'") },
+  { key: "Content-Security-Policy", value: policy("'none'", "'none'", true) },
   { key: "X-Frame-Options", value: "DENY" },
+  { key: "Permissions-Policy", value: "microphone=(self)" },
 ];
 
 // A private link is never indexed, never passed on as a referrer, never kept by a shared cache, and never shown inside another site's

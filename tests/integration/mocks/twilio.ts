@@ -15,6 +15,12 @@
 //   GET  /2010-04-01/Accounts/{AC}/Messages/{SM}.json                     a message's status
 //   POST /2010-04-01/Accounts/{AC}/Calls.json                             a call out (To, From: one of the account's numbers, else 21210; Url,
 //                                                                         Method, StatusCallback, StatusCallbackMethod, Timeout; Task R4b-1)
+//   POST /2010-04-01/Accounts/{AC}/Keys.json                              an API key (FriendlyName): sid SK…, and its secret, only here
+//   GET|DELETE /2010-04-01/Accounts/{AC}/Keys/{SK}.json                   one key (never its secret); delete: 204 with no body
+//   POST /2010-04-01/Accounts/{AC}/Applications.json                      a TwiML App (FriendlyName, VoiceUrl, VoiceMethod, StatusCallback,
+//                                                                         StatusCallbackMethod): sid AP…
+//   GET|DELETE /2010-04-01/Accounts/{AC}/Applications/{AP}.json           one app; delete: 204 with no body (Task R4b-2; the pages are in
+//                                                                         task-r4b-2-report.md)
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
 //   GET  /v1/CustomerProfiles/{BU}                                        a Trust Hub customer profile (trusthub.twilio.com; Task 29)
@@ -51,6 +57,9 @@ export type MockService = { sid: string; friendly_name: string; inbound_request_
 export type MockMessage = { sid: string; to: string; body: string; messaging_service_sid: string; status_callback: string; status: string; from: string | null };
 // a call out the app asked for (Task R4b-1): the form as Twilio got it
 export type MockCall = { sid: string; to: string; from: string; url: string; method: string; status_callback: string; status_callback_method: string; timeout: string };
+// Task R4b-2: an API key and a TwiML App the app made in the account (calls in the browser)
+export type MockKey = { sid: string; secret: string; friendly_name: string };
+export type MockApp = { sid: string; friendly_name: string; voice_url: string; voice_method: string; status_callback: string; status_callback_method: string };
 export type MockAccount = {
   sid: string;
   token: string;
@@ -60,6 +69,8 @@ export type MockAccount = {
   services: MockService[];
   messages: MockMessage[];
   calls: MockCall[];
+  keys: MockKey[];
+  apps: MockApp[];
   profiles: { sid: string; status: string }[];
   brands: MockBrand[];
   campaigns: MockCampaign[];
@@ -127,7 +138,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     url: "",
     accounts: new Map(),
     addAccount({ status = "active", type = "Full" } = {}) {
-      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [], calls: [], profiles: [], brands: [], campaigns: [] };
+      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [], calls: [], keys: [], apps: [], profiles: [], brands: [], campaigns: [] };
       mock.accounts.set(account.sid, account);
       return account;
     },
@@ -301,6 +312,33 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       };
       account.calls.push(call);
       return json(response, 201, { sid: call.sid, to: call.to, from: call.from, status: "queued", direction: "outbound-api", account_sid: account.sid });
+    }
+    if (rest === "/Keys.json" && method === "POST") {
+      const key: MockKey = { sid: sid("SK"), secret: hex(16), friendly_name: form.FriendlyName ?? "" };
+      account.keys.push(key);
+      return json(response, 201, { ...key, date_created: new Date().toUTCString(), date_updated: new Date().toUTCString() });
+    }
+    if (rest === "/Applications.json" && method === "POST") {
+      const app: MockApp = {
+        sid: sid("AP"),
+        friendly_name: form.FriendlyName ?? "",
+        voice_url: form.VoiceUrl ?? "",
+        voice_method: form.VoiceMethod ?? "POST",
+        status_callback: form.StatusCallback ?? "",
+        status_callback_method: form.StatusCallbackMethod ?? "POST",
+      };
+      account.apps.push(app);
+      return json(response, 201, { ...app, account_sid: account.sid });
+    }
+    if (rest && (m = /^\/(Keys|Applications)\/((?:SK|AP)[0-9a-f]{32})\.json$/.exec(rest)) && (method === "GET" || method === "DELETE")) {
+      const list: { sid: string }[] = m[1] === "Keys" ? account.keys : account.apps;
+      const found = list.find((x) => x.sid === m![2]);
+      if (!found) return error(response, 404, 20404, "The requested resource was not found");
+      if (method === "DELETE") {
+        list.splice(list.indexOf(found), 1);
+        return void (response.writeHead(204), response.end());
+      }
+      return json(response, 200, { ...found, secret: undefined, account_sid: account.sid }); // a key's secret is never shown again
     }
     if (rest && (m = /^\/Messages\/(SM[0-9a-f]{32})\.json$/.exec(rest)) && method === "GET") {
       const message = account.messages.find((x) => x.sid === m![1]);

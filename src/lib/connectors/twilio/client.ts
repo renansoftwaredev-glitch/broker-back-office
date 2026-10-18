@@ -36,9 +36,10 @@ export function asHold(error: unknown): unknown {
   return held ? new ProviderError(held, 401, error.reached, null) : error;
 }
 
-type Call = { method?: "GET" | "POST"; form?: Record<string, string>; query?: Record<string, string>; deadline?: number };
+type Call = { method?: "GET" | "POST" | "DELETE"; form?: Record<string, string>; query?: Record<string, string>; deadline?: number };
 
-/** One call to Twilio for this account; its JSON answer. Throws ProviderError (TWILIO_<code>, TWILIO_HTTP_<n>, TWILIO_TIMEOUT …). */
+/** One call to Twilio for this account; its JSON answer (a DELETE: {}, Twilio answers 204 with no body). Throws ProviderError
+ *  (TWILIO_<code>, TWILIO_HTTP_<n>, TWILIO_TIMEOUT …). */
 export async function twilioCall<T>(auth: TwilioAuth, host: keyof typeof HOSTS, path: string, { method = "GET", form, query, deadline }: Call = {}): Promise<T> {
   const url = twilioUrl(host, path) + (query ? `?${new URLSearchParams(query)}` : "");
   const headers: Record<string, string> = {
@@ -47,6 +48,10 @@ export async function twilioCall<T>(auth: TwilioAuth, host: keyof typeof HOSTS, 
   };
   if (form) headers["content-type"] = "application/x-www-form-urlencoded";
   const response = await providerFetch("twilio", url, { method, headers, ...(form && { body: new URLSearchParams(form).toString() }) }, { mapError: twilioError, deadline });
+  if (method === "DELETE") {
+    await response.body?.cancel();
+    return {} as T;
+  }
   const answer = (await response.json().catch(() => null)) as T | null;
   if (answer === null || typeof answer !== "object") throw new ProviderError("TWILIO_ANSWER_INVALID", response.status, true, null);
   return answer;

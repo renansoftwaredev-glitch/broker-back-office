@@ -116,7 +116,7 @@ test.describe.serial("twilio", () => {
     await expect(twilioCard.getByRole("button", { name: "Disconnect", exact: true })).toBeFocused();
     await twilioCard.getByRole("button", { name: "Disconnect", exact: true }).click();
     await yes.click();
-    await expect(twilioCard.getByRole("status").filter({ hasText: "Disconnected. We deleted the saved Auth Token. Change it in your Twilio Console too." })).toBeVisible();
+    await expect(twilioCard.getByRole("status").filter({ hasText: "Disconnected. We deleted the saved Auth Token and asked Twilio to delete the key and app we made for calls in the browser. Change the Auth Token in your Twilio Console too." })).toBeVisible();
     await expect(twilioCard.getByLabel("Account SID")).toBeFocused();
     await expect(twilioCard.getByText("Not connected", { exact: true })).toBeVisible();
     await expect(twilioCard.getByRole("button", { name: "Check again" })).toHaveCount(0);

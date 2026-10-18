@@ -5,14 +5,25 @@ import nextConfig from "../../next.config";
 // is allowed: Next writes inline scripts and React inline styles, and no nonce is used, so pages stay static where they can); images may
 // be data:, blob: or https: (a business's logo); fetches go to the app and to Supabase (sign-in, signed file links); no plugins, no other
 // <base>; never framed by another site. `next dev` also needs 'unsafe-eval' (React's dev tools); a production build never sends it.
-const policy = (ancestors: string, dev = false, supabase = "", objects = "'none'") =>
+// Task R4b-2: the app's pages also reach the browser dialer's hosts, exactly as Twilio's "Network connectivity requirements" page lists them
+// for the Voice JavaScript SDK 2.x (https://www.twilio.com/docs/voice/sdks/network-connectivity-requirements): the signalling gateway, by
+// default "roaming" and then the edge it answered from (the SDK reconnects there), the Insights gateway (global, then the account's home
+// region), and the SDK's sounds (fetched, then played). Media is UDP, which CSP does not cover; the chunderw hosts are for SDKs before 2.3.
+const TWILIO_CONNECT = [
+  ...["roaming", "ashburn", "umatilla", "sao-paulo", "frankfurt", "dublin", "sydney", "singapore", "tokyo"].map((edge) => `wss://voice-js.${edge}.twilio.com`),
+  "https://eventgw.twilio.com",
+  ...["au1", "ie1", "us1"].map((region) => `https://eventgw.${region}.twilio.com`),
+  "https://sdk.twilio.com",
+].join(" ");
+const policy = (ancestors: string, dev = false, supabase = "", objects = "'none'", calls = false) =>
   [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    `connect-src 'self'${supabase}`,
+    ...(calls ? ["media-src 'self' https://sdk.twilio.com"] : []),
+    `connect-src 'self'${supabase}${calls ? ` ${TWILIO_CONNECT}` : ""}`,
     "frame-src 'self' blob:",
     "worker-src 'self' blob:",
     `object-src ${objects}`,
@@ -31,10 +42,12 @@ const PRIVATE = [
 // The document link (/d/, fix round 1, I3 ruling): its disclosure PDF is shown in a blob: frame, which inherits this page's policy, and the
 // browser's PDF viewer is a plugin there, so plugins from the app and blob: are allowed on this link only.
 const DOCUMENT_LINK = PRIVATE.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("'none'", false, "", "'self' blob:") } : h));
-// Every other page and route (Task 92-2, C09 and C10): the policy, and never framed.
+// Every other page and route (Task 92-2, C09 and C10): the policy, and never framed. Task R4b-2: the microphone for the app itself only
+// (calls in the browser); every other permission as the browser's default.
 const APP = [
-  { key: "Content-Security-Policy", value: policy("'none'") },
+  { key: "Content-Security-Policy", value: policy("'none'", false, "", "'none'", true) },
   { key: "X-Frame-Options", value: "DENY" },
+  { key: "Permissions-Policy", value: "microphone=(self)" },
 ];
 
 // The signer's PDF: shown in the signer page's own frame, so frame-ancestors 'self'; never sniffed. Its Content-Type and Content-Disposition
@@ -74,7 +87,7 @@ test("next dev allows eval for React's dev tools, and fetches may go to Supabase
     const { default: config } = await import("../../next.config"); // evaluated again after resetModules
     const [app] = await config.headers!();
     // Task R4a-3: the inbox's live updates open a socket to Supabase Realtime (ws: beside http:, wss: beside https:)
-    expect(app!.headers[0]).toEqual({ key: "Content-Security-Policy", value: policy("'none'", true, " http://127.0.0.1:56321 ws://127.0.0.1:56321") });
+    expect(app!.headers[0]).toEqual({ key: "Content-Security-Policy", value: policy("'none'", true, " http://127.0.0.1:56321 ws://127.0.0.1:56321", "'none'", true) });
   } finally {
     vi.unstubAllEnvs();
   }
@@ -86,7 +99,7 @@ test("a hosted Supabase gets its secure Realtime socket", async () => {
   try {
     const { default: config } = await import("../../next.config");
     const [app] = await config.headers!();
-    expect(app!.headers[0]!.value).toContain("connect-src 'self' https://abc.supabase.co wss://abc.supabase.co;");
+    expect(app!.headers[0]!.value).toContain("connect-src 'self' https://abc.supabase.co wss://abc.supabase.co wss://voice-js.roaming.twilio.com ");
   } finally {
     vi.unstubAllEnvs();
   }

@@ -68,7 +68,7 @@ describe("the Twilio card", () => {
     for (const packKey of ["funding", "credit-repair"]) expect(card(panel([], { packKey }))).toBe("");
     expect(CONNECTOR_CARDS.find((c) => c.key === "twilio")).toMatchObject({
       hiddenForPacks: ["funding", "credit-repair"],
-      afterDisconnect: "Disconnected. We deleted the saved Auth Token. Change it in your Twilio Console too.",
+      afterDisconnect: "Disconnected. We deleted the saved Auth Token and asked Twilio to delete the key and app we made for calls in the browser. Change the Auth Token in your Twilio Console too.",
     });
   });
 });

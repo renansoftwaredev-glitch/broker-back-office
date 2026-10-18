@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
 import { keyMatches } from "@/lib/automation/webhooks";
+import { identityOf, voiceIdentity } from "@/lib/calls/token";
 import { contactFor } from "@/lib/connectors/sms-inbound";
 import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
-import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, outStatusUrl, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
+import { browserAppUrls, defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, outStatusUrl, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
 import type { Json } from "@/lib/database.types";
 import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -39,6 +40,10 @@ import { failureCode } from "@/lib/sync/worker";
 // no number of ours): the call row by our id, holding the hash of that key, names the client, and the same AccountSid and signature checks
 // follow (over that address). Its end goes through call_record like any call's (length, never answered means not answered), with `ended`,
 // which closes a call out (connecting -> ended, still ringing the person's cell -> not connected); a call out is never a missed call.
+// Task R4b-2, calls in the browser: `in` also rings the browser of each person who takes calls there (call_browser_members), each with the
+// caller's contact for the pop-up; a browser's `leg` names who answered (answered_by, from its client address on that client); and a call
+// the browser made ends at status?way=browser (the client's TwiML App's StatusCallback), found by its CallSid among that client's browser
+// calls (call_connect set it), signed over that address, and closed through call_record as a call out's end.
 // Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
 // address or a token.
 export const maxDuration = 20;
@@ -61,6 +66,7 @@ const BY_CALL: Partial<Record<VoiceStep, "CallSid" | "ParentCallSid">> = { recor
 
 type Client = { name: string; deleted_at: string | null; messaging_settings: { twilio_account_sid: string | null } | null };
 type Owner = { client_id: number; clients: Client | null };
+type ByCall = Owner & { id: number; direction: string; way: string | null; provider_call_id: string; out_key_sha256: string | null };
 type OutCall = Owner & { id: number; provider_call_id: string; out_key_sha256: string | null };
 type NumberRow = {
   id: number;
@@ -86,7 +92,9 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     const address = new URL(request.url).searchParams;
     // a call out's end (Task R4b-1): found by our id and its key, never by a number
     const out = step === "status" && address.has("call") ? { id: address.get("call") ?? "", key: address.get("k") ?? "" } : null;
-    const byCall = BY_CALL[step];
+    // a browser call's end (R4b-2): by its CallSid, as the by-call steps
+    const browserEnd = step === "status" && !out && address.get("way") === "browser";
+    const byCall = BY_CALL[step] ?? (browserEnd ? "CallSid" : undefined);
     const callSid = byCall ? (params[byCall] ?? "") : (params.CallSid ?? "");
     if (out) {
       if (!OUT_ID.test(out.id) || !OUT_KEY.test(out.key)) return plain(step);
@@ -111,12 +119,14 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     } else if (byCall) {
       const { data: found, error } = await admin
         .from("calls")
-        .select("client_id, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
+        .select("id, client_id, direction, way, provider_call_id, out_key_sha256, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
         .eq("provider", "twilio")
         .eq("provider_call_id", callSid)
         .limit(2);
       if (error) throw new DbError("find the call", error.code);
-      owner = (found as Owner[] | null)?.length === 1 ? (found as Owner[])[0]! : null;
+      const row = (found as ByCall[] | null)?.length === 1 ? (found as ByCall[])[0]! : null;
+      owner = row;
+      if (browserEnd) owner = outCall = row?.direction === "out" && row.way === "browser" ? row : null;
     } else {
       const { data: found, error } = await admin
         .from("phone_numbers")
@@ -134,6 +144,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     if (!owner?.clients || owner.clients.deleted_at !== null || !account || account !== params.AccountSid) return plain(step);
     const business = owner.clients.name;
     clientId = owner.client_id;
+    const ownerId = owner.client_id;
     const db = scopedDb(admin, owner.client_id);
 
     // only a request naming the client's own AccountSid gets this far
@@ -148,7 +159,8 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       throw failure;
     }
     const signature = request.headers.get("x-twilio-signature");
-    if (!twilioSignatureMatches(token, out ? outStatusUrl(Number(out.id), out.key) : voiceStepUrl(step), params, signature)) {
+    const signed = out ? outStatusUrl(Number(out.id), out.key) : browserEnd ? browserAppUrls().status : voiceStepUrl(step);
+    if (!twilioSignatureMatches(token, signed, params, signature)) {
       // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
       if (signature) noteWebhook("twilio", String(owner.client_id), true);
       return refused();
@@ -187,7 +199,11 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           const from = E164.test(params.From ?? "") ? params.From! : null; // a withheld caller (anonymous, restricted …) makes no contact
           const contact = from ? await contactFor(db, from, "Phone call") : null;
           await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString() });
-          return xml(voiceAnswer(number, business, voiceUrls()));
+          // R4b-2: the people who take calls in the browser on this client ring too (a demo agency has no number, so never)
+          const members = await db.rpc("call_browser_members", {});
+          if (members.error) throw new DbError("read who takes calls in the browser", members.error.code);
+          const browsers = ((members.data ?? []) as string[]).map((userId) => voiceIdentity(userId, ownerId));
+          return xml(voiceAnswer(number, business, voiceUrls(), { browsers, contactId: contact?.id ?? null }));
         }
         case "after": {
           const answered = params.DialCallStatus === "completed";
@@ -199,7 +215,15 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
         case "recorded":
           return xml(HANG_UP);
         case "leg":
-          if (params.CallStatus === "in-progress") await record({ answered: true }); // the "answered" event (Twilio's CallStatus in-progress)
+          if (params.CallStatus === "in-progress") {
+            await record({ answered: true }); // the "answered" event (Twilio's CallStatus in-progress)
+            // R4b-2: a browser answered (its To is the person's client address on this client): who took the call, the first one only
+            const who = identityOf(params.To);
+            if (who && who.clientId === ownerId) {
+              const took = await db.update("calls", { answered_by: who.userId }).eq("provider", "twilio").eq("provider_call_id", callSid).is("answered_by", null);
+              if (took.error) throw new DbError("record who answered", took.error.code);
+            }
+          }
           return xml(twiml(""));
         case "recording":
           if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {

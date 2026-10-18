@@ -47,6 +47,7 @@ import { inboundUrl } from "@/lib/connectors/twilio/inbound";
 import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
 import { ACCOUNT_SID, AUTH_TOKEN, FORWARD_MAX, INACTIVE_WORDS, twilioCard, type TwilioNumber, VOICE_ELSEWHERE_WORDS } from "@/lib/connectors/twilio/spec";
 import { setNumberVoice, type VoiceBefore } from "@/lib/connectors/twilio/voice";
+import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
 import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
 import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
@@ -1274,6 +1275,7 @@ async function tellProvider(client: number, provider: string) {
     if (provider === "google") await revokeGoogle(db);
     if (provider === "authorize_net") return await removeOurWebhook(db);
     if (provider === "calendly") return await removeCalendly(db, client);
+    if (provider === "twilio") return await removeVoiceApp(db, client); // Task R4b-2: the calling key and app, in the client's own account
     if (provider !== "stripe") return;
     const { data, error } = await db.select("connections", "status, account_ref").eq("provider", "stripe").maybeSingle();
     if (error) throw dbFailure(error, "read the Stripe connection");

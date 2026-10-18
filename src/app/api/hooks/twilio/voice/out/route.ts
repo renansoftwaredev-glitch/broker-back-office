@@ -3,7 +3,8 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { keyMatches } from "@/lib/automation/webhooks";
 import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
-import { HANG_UP, type OutDial, outboundTwiml, outUrl, pressOneTwiml, sayOnly, twiml, voiceStepUrl } from "@/lib/connectors/twilio/voice";
+import { identityOf } from "@/lib/calls/token";
+import { browserAppUrls, HANG_UP, type OutDial, outboundTwiml, outUrl, pressOneTwiml, sayOnly, twiml, voiceStepUrl } from "@/lib/connectors/twilio/voice";
 import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -21,6 +22,11 @@ import { failureCode } from "@/lib/sync/worker";
 //                and the answer dials the contact from the business number (outboundTwiml); a replay, or a call already connected, gets
 //                404 and is never dialed again; any other digit, or none, hangs up.
 //   notice       the recording notice the contact hears before the two are connected (<Number url>), only while the call is connecting.
+// Task R4b-2, a call the browser made: the client's TwiML App posts here with no query, and the call's id and key come in the form
+// (device.connect's params `call` and `k`), with From the person's client address and no To. The same one lookup and 404s, and also: the
+// call must be a browser call, its From must be the person who started it on that client, and a To (a number the browser asks to dial)
+// gets 404; the signature is over the app's Voice URL. Then call_connect (once, under the lock) and the Dial at once, with no press 1 (the
+// person is already on the call; EN310 is for ring-my-phone). The press-1 steps answer only calls made by phone; the notice, either.
 // Outside the proxy's session check (src/proxy.ts; the route list test, EN285): the key and the signature guard it. Logs hold codes and ids
 // only: never a number, the key or a token.
 export const maxDuration = 20;
@@ -36,6 +42,8 @@ const refused = () => new Response(null, { status: 403, headers: { "Cache-Contro
 
 type Found = {
   client_id: number;
+  way: string | null;
+  placed_by: string | null;
   contact_id: number | null;
   status: string | null;
   out_key_sha256: string | null;
@@ -47,18 +55,20 @@ async function receive(request: Request) {
   let clientId: number | undefined;
   try {
     const address = new URL(request.url).searchParams;
-    const [call, key, part] = [address.get("call") ?? "", address.get("k") ?? "", address.get("part")];
-    if (!ID.test(call) || !KEY.test(key) || (part !== null && !PARTS.has(part))) return notFound();
+    const browser = address.size === 0; // the TwiML App's request for a call the browser made (R4b-2)
+    if (!browser && (!ID.test(address.get("call") ?? "") || !KEY.test(address.get("k") ?? ""))) return notFound();
     const body = await readCapped(request);
     if (body === null) return notFound();
     const params = Object.fromEntries(new URLSearchParams(body));
+    const [call, key, part] = browser ? [params.call ?? "", params.k ?? "", null] : [address.get("call")!, address.get("k")!, address.get("part")];
+    if (!ID.test(call) || !KEY.test(key) || (part !== null && !PARTS.has(part))) return notFound();
 
     const admin = createAdminSupabase();
     // the one cross-client lookup (ruling 53): the call out by our id, with its client's Twilio account; everything after it is that
     // client's only
     const { data, error } = await admin
       .from("calls")
-      .select("client_id, contact_id, status, out_key_sha256, phone_number_id, clients(deleted_at, messaging_settings(twilio_account_sid))")
+      .select("client_id, contact_id, status, way, placed_by, out_key_sha256, phone_number_id, clients(deleted_at, messaging_settings(twilio_account_sid))")
       .eq("id", Number(call))
       .eq("direction", "out")
       .maybeSingle();
@@ -69,6 +79,10 @@ async function receive(request: Request) {
     if (!found?.out_key_sha256 || !keyMatches(found.out_key_sha256, hash) || !found.clients || found.clients.deleted_at !== null || !account || account !== params.AccountSid) {
       return notFound();
     }
+    // a browser call by the person who started it, with nothing to dial but its contact; the press-1 steps are for calls made by phone
+    const caller = identityOf(params.From);
+    if (browser && (found.way !== "browser" || !caller || caller.userId !== found.placed_by || caller.clientId !== found.client_id || params.To)) return notFound();
+    if (!browser && part !== "notice" && found.way !== "phone") return notFound();
     clientId = found.client_id;
     const db = scopedDb(admin, found.client_id);
     let token: string;
@@ -79,7 +93,8 @@ async function receive(request: Request) {
       throw failure;
     }
     const signature = request.headers.get("x-twilio-signature");
-    if (!twilioSignatureMatches(token, outUrl(Number(call), key, (part ?? undefined) as "notice" | "connect" | undefined), params, signature)) {
+    const signed = browser ? browserAppUrls().voice : outUrl(Number(call), key, (part ?? undefined) as "notice" | "connect" | undefined);
+    if (!twilioSignatureMatches(token, signed, params, signature)) {
       if (signature) noteWebhook("twilio", String(found.client_id), true); // unsigned posts do not count
       return refused();
     }
@@ -93,7 +108,7 @@ async function receive(request: Request) {
       const recording = number.data as { record_calls: boolean; record_notice: string } | null;
       return answered(xml(recording?.record_calls ? sayOnly(recording.record_notice) : twiml("")));
     }
-    if (part === null) {
+    if (part === null && !browser) {
       // the person's cell answered (or its voicemail did): ask them to press 1; nothing is dialed or written yet
       if (found.status !== "ringing_agent" || found.contact_id === null) return notFound();
       const contact = await db.select("contacts", "first_name").eq("id", found.contact_id).maybeSingle();
@@ -101,13 +116,13 @@ async function receive(request: Request) {
       const first = (contact.data as { first_name: string | null } | null)?.first_name ?? null;
       return answered(xml(pressOneTwiml(first, outUrl(Number(call), key, "connect"))));
     }
-    if (params.Digits !== "1") return answered(xml(HANG_UP)); // another key, or none: the contact is never dialed
+    if (!browser && params.Digits !== "1") return answered(xml(HANG_UP)); // another key, or none: the contact is never dialed
     if (!CALL.test(params.CallSid ?? "")) return notFound();
     const connected = await db.rpc("call_connect", { p_call_id: Number(call), p_call_sid: params.CallSid! });
     if (connected.error) throw new DbError("connect the call", connected.error.code);
     const dial = connected.data as OutDial | null;
     if (!dial) return notFound(); // a replay, a call already connected, or its contact or number gone: never a second dial
-    return answered(xml(outboundTwiml(dial, { notice: outUrl(Number(call), key, "notice"), recording: voiceStepUrl("recording"), leg: voiceStepUrl("leg") })));
+    return answered(xml(outboundTwiml(dial, { notice: outUrl(Number(call), key, "notice"), recording: voiceStepUrl("recording"), leg: voiceStepUrl("leg") }, browser)));
   } catch (failure) {
     const code = failure instanceof ProviderError ? failure.code : failureCode(failure);
     console.error("twilio call out failed", { code, clientId });

@@ -57,10 +57,17 @@ export function voiceAnswer(
   n: { forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; record_calls: boolean; record_notice: string },
   business: string,
   urls: VoiceUrls,
+  ring: { browsers: string[]; contactId: number | null } = { browsers: [], contactId: null },
 ): string {
   const first = n.record_calls ? say(n.record_notice) : "";
-  if (n.forward_to.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls, first);
-  const numbers = n.forward_to.map((e164) => `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`).join("");
+  // Task R4b-2 (Twilio's <Client> page): each person who takes calls in the browser rings too, by identity, with the caller's contact for
+  // the pop-up; a Dial rings at most ten nouns [A] (the page says up to ten), the forward numbers first
+  const browsers = ring.browsers.slice(0, Math.max(0, DIAL_MAX - n.forward_to.length));
+  if (n.forward_to.length === 0 && browsers.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls, first);
+  const contact = ring.contactId === null ? "" : `<Parameter name="contact" value="${ring.contactId}"/>`;
+  const numbers =
+    n.forward_to.map((e164) => `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`).join("") +
+    browsers.map((identity) => `<Client statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"><Identity>${esc(identity)}</Identity>${contact}</Client>`).join("");
   const record = n.record_calls
     ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
     : "";
@@ -77,6 +84,13 @@ export const outUrl = (callId: number, key: string, part?: "notice" | "connect")
 /** Where Twilio posts a call out's end: Task 83's status step, found by the same id and key (the call's To is the person's cell, no number
  *  of ours). */
 export const outStatusUrl = (callId: number, key: string) => appUrl(`/api/hooks/twilio/voice/status?call=${callId}&k=${key}`);
+
+/** Twilio's <Client> page: up to ten nouns ring in one <Dial>. */
+const DIAL_MAX = 10;
+
+/** Calls in the browser (Task R4b-2): the client's TwiML App asks voice/out for each call the browser makes (the call's id and key come in
+ *  its form, never in the address), and posts each call's end to the status step, marked as a browser call (EF14: the app's own address). */
+export const browserAppUrls = () => ({ voice: appUrl("/api/hooks/twilio/voice/out"), status: appUrl("/api/hooks/twilio/voice/status?way=browser") });
 
 /** [A] How long the person's cell rings before Twilio gives up (the Calls resource's Timeout; Twilio may add about 5 seconds). */
 export const RING_AGENT_SECONDS = 25;
@@ -104,15 +118,16 @@ export type OutDial = { first_name: string | null; to: string; from: string; rec
  * hears it on their end after they answer and before the two are connected (<Number url>, which may hold only <Say> or <Play>), and the
  * Dial records from the answer, each side on its own channel, its recording's id to `recording`. Every value is XML-escaped.
  */
-export function outboundTwiml(d: OutDial, urls: { notice: string; recording: string; leg: string }): string {
+export function outboundTwiml(d: OutDial, urls: { notice: string; recording: string; leg: string }, browser = false): string {
   const name = d.first_name?.trim() || "your contact";
-  const notice = d.record_calls ? say(d.record_notice) : "";
+  // Task R4b-2: in the browser the person is already on the call and the dialer shows who it is, so nothing is said to them
+  const notice = d.record_calls && !browser ? say(d.record_notice) : "";
   const record = d.record_calls
     ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
     : "";
   const whisper = d.record_calls ? ` url="${esc(urls.notice)}"` : "";
   return twiml(
-    `${say(`Connecting you to ${name}.`)}${notice}<Dial callerId="${esc(d.from)}"${record}><Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"${whisper}>${esc(d.to)}</Number></Dial>`,
+    `${browser ? "" : say(`Connecting you to ${name}.`)}${notice}<Dial callerId="${esc(d.from)}"${record}><Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"${whisper}>${esc(d.to)}</Number></Dial>`,
   );
 }
 

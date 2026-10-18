@@ -59,11 +59,24 @@ export function callStateWords(call: { direction: string; answered: boolean | nu
   return call.answered === true ? "answered" : call.answered === false ? "not answered" : "in progress";
 }
 
-/** Settings > My calls, and what the Call button says when something is missing (Ruling EN309: My phone only, until the browser works). */
+/** How a person takes calls (Settings > My calls; R4b-2 lifts EN309: all three are offered). */
+export const CALL_MODES = [
+  {
+    key: "browser",
+    label: "Browser",
+    how: "Calls in this browser. Call rings the contact from here, and calls to the business ring here while the app is open. You talk through your computer's microphone.",
+  },
+  { key: "phone", label: "My phone", how: "When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number." },
+  { key: "both", label: "Both", how: "Each Call asks: this browser or your phone. Calls to the business ring here while the app is open." },
+] as const;
+export type CallMode = (typeof CALL_MODES)[number]["key"];
+export const takesBrowserCalls = (mode: string | null | undefined) => mode === "browser" || mode === "both";
+
+/** Settings > My calls, and what the Call button says when something is missing. */
 export const MY_CALLS_WORDS = {
   intro: "How you take calls. These settings are yours: they apply on every client you work on.",
   how: "When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number.",
-  mode: "My phone",
+  phoneMode: "My phone",
   cellHint: "A US or Canada mobile number. The contact sees the business number, never this one.",
   cellInvalid: "Enter a US or Canada number, like (312) 555-0123.",
   saved: "Saved. Call buttons ring this cell first.",
@@ -76,6 +89,15 @@ export const MY_CALLS_WORDS = {
   notConnected: "Texting and calling is not connected for this business. An owner or admin can connect it in Settings, Connections.",
   failed: "The call could not start. Try again in a minute.",
   unsure: "We could not confirm the call started. If your phone does not ring in a minute, try again.",
+  // Task R4b-2: calls in this browser
+  browserOff: "Calls in this browser are off for you. Choose Browser or Both in Settings, My calls.",
+  notFound: "This business was not found. Open it again.",
+  demoBrowser: "Demo: calls in this browser are not made.",
+  browserFailed: "Calls in this browser could not start. Try again in a minute.",
+  micBlocked: "Your browser blocked the microphone. Click the icon beside the address, allow Microphone, then try again.",
+  micMissing: "No microphone was found. Plug one in and try again, or call from your phone.",
+  micReady: "Microphone ready. Calls can ring in this browser.",
+  howAsk: "Call how?",
 } as const;
 
 const when = (iso: string, timeZone: string): string =>

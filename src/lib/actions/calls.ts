@@ -1,18 +1,24 @@
 "use server";
 
-// Calls out by ring-my-phone (Task R4b-1, Ruling EN309) and their outcomes. Each person's own call settings (Settings > My calls) and the
+// Calls out by ring-my-phone (Task R4b-1) and in the browser (Task R4b-2), and their outcomes. Each person's own call settings (Settings > My calls) and the
 // outcome are the member's own session (row-level security; call_outcome_set checks the client first). A call starts with call_start under
 // the member's session (reach, the contact's phone, the person's cell, the business number, the voice gate) and only then is the client's
 // own Twilio account used, through scopedDb: its Auth Token read from Vault for this one call, never logged. A demo agency's call is
 // recorded and never rings (EN283). Logs hold codes and ids, and a cell only masked.
+// Task R4b-2: voiceToken gives a person who takes calls in the browser an access token for one client, after their own session read the
+// client (membership, aal2) and their mode; only then is the client's calling key and app read (or made once) through scopedDb. The token
+// goes to their browser only, never into an address or a log. A browser call starts with the same call_start; the browser gets the call's
+// id and its random key, which it hands to Twilio, never a number to dial.
 import { createHash, randomBytes } from "node:crypto";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
-import { askWords, callRefusal, cellE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, type QuietWhy } from "@/lib/calls/words";
+import { voiceAccessToken, voiceIdentity } from "@/lib/calls/token";
+import { askWords, CALL_MODES, callRefusal, cellE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, type QuietWhy, takesBrowserCalls } from "@/lib/calls/words";
 import { inactiveCode, twilioCredentials } from "@/lib/connectors/twilio/client";
 import { outStatusUrl, outUrl, ringAgent } from "@/lib/connectors/twilio/voice";
+import { voiceApp } from "@/lib/connectors/twilio/voice-app";
 import { maskPhone } from "@/lib/contacts/phone";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -20,25 +26,30 @@ import { failureCode } from "@/lib/sync/worker";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId } from "./common";
 import type { ActionResult } from "./result";
 
-const cellSchema = z.object({ cell: z.string().max(40, "Enter a US or Canada number, like (312) 555-0123.") });
+const MODE_KEYS = CALL_MODES.map((m) => m.key) as [(typeof CALL_MODES)[number]["key"], ...(typeof CALL_MODES)[number]["key"][]];
+const cellSchema = z.object({
+  cell: z.string().max(40, "Enter a US or Canada number, like (312) 555-0123."),
+  mode: z.enum(MODE_KEYS, "Choose how you take calls").default("phone"),
+});
 
-/** Settings > My calls: the cell Trifecta rings first (My phone, the only way offered until the browser works, EN309). Blank clears it. */
+/** Settings > My calls: how the person takes calls (Browser, My phone or Both; R4b-2) and the cell Trifecta rings first. Blank clears it. */
 export async function saveMyCalls(input: z.input<typeof cellSchema>): Promise<ActionResult<{ cell: string | null }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(cellSchema, input);
     const raw = data.cell.trim();
     const cell = raw ? cellE164(raw) : null;
     if (raw && !cell) throw invalid({ cell: MY_CALLS_WORDS.cellInvalid });
-    const { error } = await supabase.from("user_call_settings").upsert({ user_id: userId, mode: "phone", cell_e164: cell }, { onConflict: "user_id" });
+    const { error } = await supabase.from("user_call_settings").upsert({ user_id: userId, mode: data.mode, cell_e164: cell }, { onConflict: "user_id" });
     if (error) throw dbFailure(error, "save your call settings");
     refresh();
     return { ok: true, data: { cell } };
   });
 }
 
-const startSchema = z.object({ clientId: recordId(), contactId: recordId(), anyway: z.boolean().optional() });
-// a call that started (or a demo one), or the question to confirm first (a closed day, the contact's quiet hours: EN312, EN313)
-export type StartedCall = { callId: number; demo: boolean; cellEnding: string | null } | { ask: string };
+const startSchema = z.object({ clientId: recordId(), contactId: recordId(), anyway: z.boolean().optional(), way: z.enum(["phone", "browser"]).optional() });
+// a call that started (or a demo one), or the question to confirm first (a closed day, the contact's quiet hours: EN312, EN313); a browser
+// call also gets its random key, which the browser hands to Twilio with the call's id (R4b-2)
+export type StartedCall = { callId: number; demo: boolean; cellEnding: string | null; key?: string } | { ask: string };
 type Started = {
   call_id?: number;
   demo?: boolean;
@@ -86,6 +97,7 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
       p_phone_number_id: (number?.id ?? null) as number, // none: call_start refuses it (CL004), unless a demo agency, which needs none
       p_key_sha256: createHash("sha256").update(key).digest("hex"),
       p_anyway: data.anyway ?? false,
+      p_way: data.way ?? "phone",
     });
     if (started.error) throw dbFailure(started.error, "start the call");
     const result = (started.data ?? {}) as Started;
@@ -97,6 +109,10 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
     if (result.demo) {
       refresh();
       return { ok: true, data: { callId, demo: true, cellEnding: null } as StartedCall };
+    }
+    if (data.way === "browser") {
+      refresh();
+      return { ok: true, data: { callId, demo: false, cellEnding: null, key } };
     }
     if (!number || !result.cell) throw fail(MY_CALLS_WORDS.failed); // call_start refuses both first (CL004, CL002)
 
@@ -121,6 +137,104 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
     }
     refresh();
     return { ok: true, data: { callId, demo: false, cellEnding: result.cell.slice(-4) } };
+  });
+}
+
+const failedSchema = z.object({ callId: recordId() });
+
+/** The browser could not connect a call it started (R4b-2): the person's own browser call, still ringing, is closed as not connected, so
+ *  the thread does not read "starting" and their next call is not held back. Any other call (another person's, one Twilio reached) is left. */
+export async function browserCallFailed(input: z.input<typeof failedSchema>): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(failedSchema, input);
+    const read = await supabase.from("calls").select("client_id").eq("id", data.callId).maybeSingle(); // row-level security: a call they reach
+    if (read.error) throw dbFailure(read.error, "close the call");
+    if (!read.data) return { ok: true, data: null };
+    const db = scopedDb(createAdminSupabase(), read.data.client_id);
+    const closed = await db
+      .update("calls", { status: "not_connected", answered: false })
+      .eq("id", data.callId)
+      .eq("placed_by", userId)
+      .eq("way", "browser")
+      .eq("status", "ringing_agent");
+    if (closed.error) throw dbFailure(closed.error, "close the call");
+    refresh();
+    return { ok: true, data: null };
+  });
+}
+
+const clientSchema = z.object({ clientId: recordId() });
+
+/**
+ * An access token for calls in this browser on one client (R4b-2): for a person who reaches the client (their own session: membership and
+ * aal2) and takes calls in the browser (Browser or Both), never for a demo agency. Incoming calls are allowed by the same mode.
+ */
+export async function voiceToken(input: z.input<typeof clientSchema>): Promise<ActionResult<{ token: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(clientSchema, input);
+    const [client, mine] = await Promise.all([
+      supabase.from("clients").select("id, agencies!clients_agency_id_fkey(is_demo)").eq("id", data.clientId).maybeSingle(),
+      supabase.from("user_call_settings").select("mode").maybeSingle(),
+    ]);
+    for (const read of [client, mine]) if (read.error) throw dbFailure(read.error, "start calls in this browser");
+    if (!client.data) throw fail(MY_CALLS_WORDS.notFound);
+    if (!takesBrowserCalls(mine.data?.mode)) throw fail(MY_CALLS_WORDS.browserOff);
+    const agency = client.data.agencies as { is_demo: boolean } | { is_demo: boolean }[] | null;
+    if ((Array.isArray(agency) ? agency[0] : agency)?.is_demo) throw fail(MY_CALLS_WORDS.demoBrowser); // EN283: never provisioned
+
+    const db = scopedDb(createAdminSupabase(), data.clientId);
+    try {
+      const { auth } = await twilioCredentials(db);
+      const app = await voiceApp(db, data.clientId, auth);
+      const token = voiceAccessToken({
+        accountSid: auth.accountSid,
+        keySid: app.api_key_sid,
+        keySecret: app.api_key_secret,
+        appSid: app.app_sid,
+        identity: voiceIdentity(userId, data.clientId),
+        incoming: takesBrowserCalls(mine.data?.mode),
+      });
+      return { ok: true, data: { token } };
+    } catch (failure) {
+      const code = failure instanceof ProviderError ? failure.code : failureCode(failure);
+      console.error("calls in the browser not started", { code, clientId: data.clientId });
+      throw fail(code === "TWILIO_NOT_CONNECTED" || inactiveCode(code) ? MY_CALLS_WORDS.notConnected : MY_CALLS_WORDS.browserFailed);
+    }
+  });
+}
+
+const callerSchema = z.object({ clientId: recordId(), contactId: recordId() });
+export type IncomingCaller = { name: string | null; phone: string | null; contactId: number; deal: { id: number; name: string; stage: string | null } | null };
+
+/** The incoming call's card (R4b-2): the caller's name and number, and their open deal and its stage, read with the member's own session. */
+export async function incomingCaller(input: z.input<typeof callerSchema>): Promise<ActionResult<IncomingCaller>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(callerSchema, input);
+    const [contact, deal] = await Promise.all([
+      supabase.from("contacts").select("id, first_name, last_name, phone").eq("id", data.contactId).eq("client_id", data.clientId).maybeSingle(),
+      supabase
+        .from("opportunities")
+        .select("id, name, pipeline_stages(name)")
+        .eq("client_id", data.clientId)
+        .eq("contact_id", data.contactId)
+        .eq("status", "open")
+        .order("updated_at", { ascending: false })
+        .limit(1),
+    ]);
+    for (const read of [contact, deal]) if (read.error) throw dbFailure(read.error, "read the caller");
+    if (!contact.data) throw fail(CODE_MESSAGES.CL001!);
+    const name = [contact.data.first_name, contact.data.last_name].filter(Boolean).join(" ") || null;
+    const open = deal.data?.[0];
+    const stage = open?.pipeline_stages as { name: string } | { name: string }[] | null | undefined;
+    return {
+      ok: true,
+      data: {
+        name,
+        phone: contact.data.phone,
+        contactId: contact.data.id,
+        deal: open ? { id: open.id, name: open.name, stage: (Array.isArray(stage) ? stage[0] : stage)?.name ?? null } : null,
+      },
+    };
   });
 }
 

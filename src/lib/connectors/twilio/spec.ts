@@ -17,7 +17,7 @@ export const twilioCard: ConnectorCard = {
   outsideWait: "First: an upgraded Twilio account (trial accounts cannot register for business texting), and the business registered for texting before texts can go out.",
   billedBy: "Texts and numbers are billed by Twilio to your Twilio account.",
   hiddenForPacks: ["funding", "credit-repair"],
-  afterDisconnect: "Disconnected. We deleted the saved Auth Token. Change it in your Twilio Console too.",
+  afterDisconnect: "Disconnected. We deleted the saved Auth Token and asked Twilio to delete the key and app we made for calls in the browser. Change the Auth Token in your Twilio Console too.",
 };
 
 // A connection Twilio stopped, in words for the card. One neutral message for every "not active" answer (EN111: a wrong or changed
