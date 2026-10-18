@@ -10,19 +10,23 @@ import { NotInPlan } from "@/components/not-in-plan";
 import { OwnerForm } from "@/components/owner-form";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
+import { type AiFacts, aiConfigured } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
 import { callReadiness } from "@/lib/calls/ready";
 import { sendingReady } from "@/lib/automation/needs";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { COMPOSE_WORDS } from "@/lib/conversations/compose";
 import { readComposer, readCounts, readInbox, readThread, type Thread } from "@/lib/conversations/inbox";
+import { replyBlocked } from "@/lib/conversations/suggest";
 import { EMPTY_WORDS, inboxHref, INTRO, readFilters } from "@/lib/conversations/words";
 import { canManageBilling, getClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime, humanize } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
+import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { scopedDb } from "@/lib/sync/scoped-db";
 
 export const metadata = { title: "Conversations" };
 
@@ -77,6 +81,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
         statusOnly: isStatusOnly(client.pack_key),
         business: client.name,
         team: teamOptions.filter((m) => m.userId !== userId), // a note mentions others (Task R4a-3)
+        suggest: await suggestOn(client.id, isStatusOnly(client.pack_key)),
       })
     : null;
 
@@ -158,7 +163,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
 function composerProps(
   thread: Thread,
   data: Awaited<ReturnType<typeof readComposer>>,
-  { userId, timeZone, texting, emailing, statusOnly, business, demo, team }: {
+  { userId, timeZone, texting, emailing, statusOnly, business, demo, team, suggest }: {
     userId: string;
     timeZone: string;
     texting: boolean;
@@ -167,6 +172,7 @@ function composerProps(
     business: string;
     demo: boolean;
     team: ComposerProps["team"];
+    suggest: boolean;
   },
 ): ComposerProps {
   const { contact, conversation, messages } = thread;
@@ -200,7 +206,17 @@ function composerProps(
     firstFrom: first ? business : null,
     demo,
     team,
+    suggest,
   };
+}
+
+// Suggest reply (Task R4c-1) shows when the AI guards pass for this client (the one the member's own read above reached): never for a
+// funding or credit client, a healthcare pack or a client without AI, nor with no key; past the month's AI it shows and says so.
+async function suggestOn(clientId: number, statusOnly: boolean): Promise<boolean> {
+  if (statusOnly || !aiConfigured()) return false;
+  const facts = await scopedDb(createAdminSupabase(), clientId).rpc("ai_step_facts", {});
+  if (facts.error) throw new Error(`could not read the AI add-on (${facts.error.code})`);
+  return replyBlocked(false, facts.data as AiFacts | null) !== "off";
 }
 
 // The contact (GHL's right pane): phone, email, tags, the owner (the contact page's OwnerForm, which is how a conversation is assigned), the

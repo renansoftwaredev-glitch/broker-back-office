@@ -1,4 +1,4 @@
-import { CalendarClock, Mail, MessageSquare, NotebookPen, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Voicemail } from "lucide-react";
+import { CalendarClock, Mail, MessageSquare, NotebookPen, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Sparkles, Voicemail } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
@@ -16,6 +16,7 @@ import { Chip } from "@/components/ui/chip";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
 import { NOTE_WORDS, noteLocked } from "@/lib/conversations/notes";
+import { SUGGEST_WORDS } from "@/lib/conversations/compose";
 import { deliveryWords, scheduledWords } from "@/lib/conversations/status";
 import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/words";
 
@@ -168,6 +169,13 @@ function MessageEntry({ m, first, timeZone, day, sender }: { m: Thread["messages
           <span className="sr-only">, {day}</span>
         </span>
         {automated && <Chip tone="info">Automated</Chip>}
+        {/* Task R4c-1: staff only; the contact never sees it */}
+        {m.ai_assist && (
+          <Chip tone="info" data-slot="ai-assist">
+            <Sparkles aria-hidden="true" />
+            {SUGGEST_WORDS.label}
+          </Chip>
+        )}
         {sender && <span>Sent by {sender}</span>}
       </p>
       <div

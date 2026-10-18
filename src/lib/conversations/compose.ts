@@ -117,3 +117,19 @@ export const COMPOSE_WORDS = {
   draftRestored: "Your unsent draft is back.",
   scheduled: "Scheduled.",
 } as const;
+
+// Task R4c-1: Suggest reply's words (the composer's button, label, question and refusals; the thread's staff-only mark)
+export const SUGGEST_WORDS = {
+  button: "Suggest reply",
+  writing: "Writing a reply…",
+  label: "Suggested by AI",
+  filled: "A suggested reply is in the message box. Edit it, then send.",
+  replace: "Replace your draft?",
+  replaceHint: "Your words are replaced with a new suggestion.",
+  replaceYes: "Replace it",
+  replaceNo: "Keep my draft",
+  failed: "A reply could not be written. Try again or write your own.",
+  usedUp: "Your plan's AI replies for this month are used up.",
+  busy: "That is a lot of suggestions in a minute. Wait a moment, then try again.",
+  off: "Suggested replies are not available for this client.",
+} as const;

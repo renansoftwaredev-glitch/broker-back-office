@@ -1,17 +1,18 @@
 "use client";
 
-import { CalendarClock, NotebookPen, Send } from "lucide-react";
+import { CalendarClock, LoaderCircle, NotebookPen, Send, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "cn";
 import { control, FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { useSubmit } from "@/components/use-submit";
-import { addConversationNote } from "@/lib/actions/conversations";
+import { addConversationNote, suggestReply } from "@/lib/actions/conversations";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import type { Snippet } from "@/lib/conversations/inbox";
-import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, textsWords } from "@/lib/conversations/compose";
+import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, SUGGEST_WORDS, textsWords } from "@/lib/conversations/compose";
 import { mentionAt, NOTE_WORDS } from "@/lib/conversations/notes";
 import { formatPhone } from "@/lib/contacts/phone";
 import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
@@ -32,6 +33,11 @@ import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 // - Note (Task R4a-3; GHL-PARITY E10): a third choice beside Text and Email, open even when the contact can get neither. A note is for the
 //   team only: it passes no send gate and never reaches the contact. "@" at the start of a word opens the team members who can open this
 //   client (the same combobox as "/") and inserts "@<their email>"; each person mentioned gets an alert. Its draft is kept like the others.
+// - Suggest reply (Task R4c-1), for Text and Email when the AI guards pass for this client (`suggest`): it fills the message box with a draft
+//   the person edits and sends; nothing goes by itself. While the words are the suggestion's, "Suggested by AI" shows beside Message; any
+//   edit clears it. A second press replaces an unedited suggestion, and asks first ("Replace your draft?") when the words are the person's
+//   own. While it writes, the message box is read only, so nothing typed meanwhile is lost. Send carries the suggestion and its proof, so the
+//   message records that it came from one (suggested or edited); Send later does not.
 
 type Channel = "sms" | "email";
 type Mode = Channel | "note";
@@ -56,6 +62,8 @@ export type ComposerProps = {
   name: string;
   // the people a note may mention: the client's team but the person writing (Task R4a-3)
   team: { userId: string; email: string }[];
+  // Task R4c-1: Suggest reply shows (the AI guards pass for this client; past the month's AI it shows and says so when pressed)
+  suggest: boolean;
 };
 type Draft = { body: string; subject: string; cc: string; bcc: string };
 const EMPTY: Draft = { body: "", subject: "", cc: "", bcc: "" };
@@ -109,6 +117,14 @@ export function Composer(props: ComposerProps) {
   const [noting, setNoting] = useState(bothOff); // the Note tab (Task R4a-3); the only one open when neither channel is
   const [note, setNote] = useState("");
   const noteKey = draftKey(userId, conversationId, "note");
+  // Suggest reply (Task R4c-1): the words given and their proof, for the channel they were written for
+  const [suggested, setSuggested] = useState<{ text: string; proof: string | null; channel: Channel } | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const replaceButton = useRef<HTMLButtonElement>(null);
+  const suggestButton = useRef<HTMLButtonElement>(null);
+  const fresh = !noting && suggested !== null && suggested.channel === channel && draft.body === suggested.text;
 
   // a draft left here before comes back (after the first render, so the server's page and this one agree)
   useEffect(() => {
@@ -228,10 +244,51 @@ export function Composer(props: ComposerProps) {
     }
   }
 
+  useEffect(() => {
+    if (asking) replaceButton.current?.focus();
+  }, [asking]);
+
+  function askSuggestion() {
+    if (suggesting) return;
+    setSuggestError(null);
+    // words of the person's own are replaced only when they say so
+    if (draft.body.trim() && !fresh) return setAsking(true);
+    void writeSuggestion();
+  }
+  async function writeSuggestion() {
+    setAsking(false);
+    setSuggesting(true);
+    setNotice(SUGGEST_WORDS.writing);
+    const by = channel;
+    const result = await suggestReply({ conversationId, channel: by }).catch(() => ({ ok: false as const, error: SUGGEST_WORDS.failed }));
+    setSuggesting(false);
+    if (!result.ok) {
+      setNotice("");
+      setSuggestError(result.error);
+      return;
+    }
+    // the message box was read only meanwhile; a subject or copies typed meanwhile stay (the latest draft, not the one this call began with)
+    flushSync(() => {
+      setDraft((latest) => {
+        const updated = { ...latest, body: result.data.text };
+        writeDraft(draftKey(userId, conversationId, by), updated); // the same write twice under Strict Mode is harmless
+        return updated;
+      });
+      setSuggested({ text: result.data.text, proof: result.data.proof, channel: by });
+    });
+    setNotice(SUGGEST_WORDS.filled);
+    body.current?.focus();
+  }
+  function keepDraft() {
+    setAsking(false);
+    suggestButton.current?.focus();
+  }
+
   const sent = (words: string) => {
     // fix round 1, M7: the words went, so no channel of this conversation keeps them as a draft
     for (const c of ["sms", "email"] as const) writeDraft(draftKey(userId, conversationId, c), EMPTY);
     setDraft({ ...EMPTY, subject: props.replySubject });
+    setSuggested(null);
     setLater(null);
     setNotice(words);
     router.refresh();
@@ -252,7 +309,9 @@ export function Composer(props: ComposerProps) {
     setOffer(false);
     let emailInstead = false;
     const done = await submit(async () => {
-      const result = await sendContactMessage({ ...message(by), request_id: crypto.randomUUID() });
+      // the suggestion the words came from, when it was written for this channel (Task R4c-1)
+      const suggestion = suggested?.channel === by && suggested.proof ? { text: suggested.text, proof: suggested.proof } : null;
+      const result = await sendContactMessage({ ...message(by), request_id: crypto.randomUUID(), suggestion });
       emailInstead = !result.ok && result.emailInstead === true && off.email === null;
       return result;
     });
@@ -325,7 +384,7 @@ export function Composer(props: ComposerProps) {
                   value={value}
                   className="sr-only"
                   checked={on}
-                  disabled={closed}
+                  disabled={closed || suggesting}
                   aria-describedby={closed ? `${id}-off-${value}` : undefined}
                   onChange={() => switchTo(value)}
                 />
@@ -371,9 +430,51 @@ export function Composer(props: ComposerProps) {
       )}
 
       <div className="relative flex flex-col gap-1.5">
-        <label htmlFor={`${id}-body`} className="text-sm font-medium">
-          {noting ? NOTE_WORDS.label : "Message"}
-        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex flex-wrap items-center gap-2">
+            <label htmlFor={`${id}-body`} className="text-sm font-medium">
+              {noting ? NOTE_WORDS.label : "Message"}
+            </label>
+            {fresh && (
+              <Chip tone="info" id={`${id}-suggested`} data-slot="suggested">
+                <Sparkles aria-hidden="true" />
+                {SUGGEST_WORDS.label}
+              </Chip>
+            )}
+          </span>
+          {props.suggest && !noting && !off[channel] && (
+            <Button ref={suggestButton} type="button" variant="outline" size="sm" disabled={suggesting} onClick={askSuggestion}>
+              {suggesting ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <Sparkles aria-hidden="true" />}
+              {suggesting ? SUGGEST_WORDS.writing : SUGGEST_WORDS.button}
+            </Button>
+          )}
+        </div>
+        {!noting && <FormError id={`${id}-suggest-error`} message={suggestError} />}
+        {asking && !noting && (
+          <div
+            role="group"
+            aria-labelledby={`${id}-replace`}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              keepDraft();
+            }}
+            className="flex flex-col gap-2 rounded-md border bg-card p-3"
+          >
+            <p id={`${id}-replace`} className="text-sm font-medium">
+              {SUGGEST_WORDS.replace}
+            </p>
+            <p className="meta">{SUGGEST_WORDS.replaceHint}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button ref={replaceButton} type="button" size="sm" onClick={() => void writeSuggestion()}>
+                {SUGGEST_WORDS.replaceYes}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={keepDraft}>
+                {SUGGEST_WORDS.replaceNo}
+              </Button>
+            </div>
+          </div>
+        )}
         <textarea
           ref={body}
           id={`${id}-body`}
@@ -384,7 +485,9 @@ export function Composer(props: ComposerProps) {
           aria-controls={listId}
           aria-activedescendant={open ? optionId(picker!.active) : undefined}
           aria-invalid={fieldErrors.body ? true : undefined}
-          aria-describedby={[fieldErrors.body ? `${id}-body-error` : null, `${id}-hint`, !noting && channel === "sms" ? counterId : null].filter(Boolean).join(" ")}
+          aria-describedby={[fieldErrors.body ? `${id}-body-error` : null, fresh ? `${id}-suggested` : null, `${id}-hint`, !noting && channel === "sms" ? counterId : null].filter(Boolean).join(" ")}
+          aria-busy={suggesting || undefined}
+          readOnly={suggesting && !noting}
           maxLength={5000}
           value={box}
           onChange={(e) => {

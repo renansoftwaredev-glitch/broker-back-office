@@ -9,26 +9,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { type AiFacts, aiBlocked } from "@/lib/ai/step";
 import type { REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { mask } from "@/lib/calls/transcript-text";
+export { SUGGEST_WORDS } from "./compose";
 
 export const THREAD_MESSAGES = 20; // [A] the newest messages the AI reads
 const LINE_MAX = 1_000; // [A] each message's words, so one long email never crowds out the rest
 const THREAD_MAX = 4_000; // the AI step's per-value limit (step.ts INPUT_MAX): the newest lines that fit
 const NAME_MAX = 100;
-
-export const SUGGEST_WORDS = {
-  button: "Suggest reply",
-  writing: "Writing a reply…",
-  label: "Suggested by AI",
-  filled: "A suggested reply is in the message box. Edit it, then send.",
-  replace: "Replace your draft?",
-  replaceHint: "Your words are replaced with a new suggestion.",
-  replaceYes: "Replace it",
-  replaceNo: "Keep my draft",
-  failed: "A reply could not be written. Try again or write your own.",
-  usedUp: "Your plan's AI replies for this month are used up.",
-  busy: "That is a lot of suggestions in a minute. Wait a moment, then try again.",
-  off: "Suggested replies are not available for this client.",
-} as const;
 
 type ReplyInput = Partial<Record<(typeof REPLY_INPUT_KEYS)[number], string>>;
 
