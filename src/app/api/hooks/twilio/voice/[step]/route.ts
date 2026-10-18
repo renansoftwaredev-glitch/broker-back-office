@@ -48,7 +48,9 @@ import { failureCode } from "@/lib/sync/worker";
 // calls (call_connect set it), signed over that address, and closed through call_record as a call out's end.
 // Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
 // address or a token.
-export const maxDuration = 20;
+// Task R4b-3 fix round 1 (review M-4): the recording step asks Twilio to write the recording out after its answer (after() counts inside
+// this), up to four requests of 5 s on an account's first transcript, so 60 s, not 20
+export const maxDuration = 60;
 
 const MAX_BODY = 65_536; // [A] a voice request is a few kilobytes
 const E164 = /^\+[1-9][0-9]{1,14}$/;

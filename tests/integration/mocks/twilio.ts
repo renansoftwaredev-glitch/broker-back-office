@@ -403,6 +403,8 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       if (!service) return error(response, 404, 20404, "The requested resource was not found");
       if (form.WebhookUrl !== undefined) service.webhook_url = form.WebhookUrl;
       if (form.WebhookHttpMethod !== undefined) service.webhook_http_method = form.WebhookHttpMethod;
+      if (form.AutoTranscribe !== undefined) service.auto_transcribe = form.AutoTranscribe;
+      if (form.AutoRedaction !== undefined) service.auto_redaction = form.AutoRedaction;
       return json(response, 200, { ...service, account_sid: account.sid });
     }
     if (path === "/v2/Transcripts" && method === "POST") {

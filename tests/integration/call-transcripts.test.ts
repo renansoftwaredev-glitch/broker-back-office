@@ -13,10 +13,10 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 import { POST as transcriptRoute } from "@/app/api/hooks/twilio/transcript/route";
 import { POST as voiceRoute } from "@/app/api/hooks/twilio/voice/[step]/route";
 import { attachTwilioNumbers, connectTwilio, saveNumberCalls } from "@/lib/actions/connections";
-import { SERVICE_NAME, summarizeCall } from "@/lib/calls/transcripts";
+import { SERVICE_NAME, summarizeCall, sweepTranscripts } from "@/lib/calls/transcripts";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { type MockAccount, type MockNumber, type MockSentence, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
 const admin = localAdmin();
@@ -204,7 +204,7 @@ test("many sentences come over pages; nobody speaking stores empty text and no s
   const l = c.account.transcripts.find((x) => x.source_sid === lost.recording)!;
   l.status = "failed";
   expect(await hook(ready(c.account, l.sid), c.account.token)).toBe(200);
-  expect(await rowOf(lost.callId)).toMatchObject({ status: "failed", failure: "TRANSCRIPT_NOT_COMPLETED", body: null });
+  expect(await rowOf(lost.callId)).toMatchObject({ status: "failed", failure: "TRANSCRIPT_FAILED", body: null });
 });
 
 test("a voicemail under two seconds is not sent to Twilio; Twilio refusing the request is stored as a failure", async () => {
@@ -261,4 +261,75 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
   await summarizeCall(db, limited, { statusOnly: false, ai: ai.client });
   expect((await rowOf(limited))?.summary_skip).toBe("AI_REPLIES_USED_UP");
   expect(ai.create).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------------- fix round 1
+
+test("EN325: with the number's switch off, a recording is not written out: no Service, no Transcript, no row", async () => {
+  const c = await recordingClient("Transcripts off");
+  ok(await admin.from("phone_numbers").update({ transcribe_calls: false }).eq("client_id", c.clientId).select("id"), "turn writing out off");
+  const call = await recorded(c);
+  expect(c.account.intelligence).toHaveLength(0);
+  expect(c.account.transcripts).toHaveLength(0);
+  expect(await rowOf(call.callId)).toBeNull();
+  // a call out on that number too: the call's own number decides
+  ok(await admin.from("phone_numbers").update({ transcribe_calls: true }).eq("client_id", c.clientId).select("id"), "turn it back on");
+  const again = await recorded(c);
+  expect(c.account.transcripts).toHaveLength(1);
+  expect((await rowOf(again.callId))?.status).toBe("requested");
+});
+
+test("M-1: a callback that reads the transcript still queued or in progress leaves it requested; M-2: a Service changed in the Console is put back", async () => {
+  const c = await recordingClient("Transcripts M1");
+  const call = await recorded(c);
+  const t = c.account.transcripts[0]!;
+  t.status = "in-progress";
+  expect(await hook(ready(c.account, t.sid), c.account.token)).toBe(200);
+  expect(await rowOf(call.callId)).toMatchObject({ status: "requested", failure: null });
+  // someone turned auto-transcribe on and redaction off in the client's Console: the next request puts both back, with the webhook
+  const service = c.account.intelligence[0]!;
+  service.auto_transcribe = "true";
+  service.auto_redaction = "false";
+  await recorded(c);
+  expect(service).toMatchObject({ auto_transcribe: "false", auto_redaction: "true", webhook_url: `${APP}/api/hooks/twilio/transcript`, webhook_http_method: "POST" });
+});
+
+test("I-1: the engine tick's sweep fetches a transcript whose callback never came, writes a lost summary, and calls nothing twice", async () => {
+  const c = await recordingClient("Transcripts sweep");
+  await withAddon(c.clientId);
+  const lost = await recorded(c);
+  const t = c.account.transcripts.find((x) => x.source_sid === lost.recording)!;
+  t.status = "completed";
+  t.sentences = sentences();
+  const ai = fakeAi();
+  const sweep = () => sweepTranscripts({ admin, ai: ai.client, deadline: Date.now() + 50_000 });
+  // too new: the callback may still come (15 minutes [A])
+  await sweep();
+  expect((await rowOf(lost.callId))?.status).toBe("requested");
+  await admin.from("call_transcripts").update({ created_at: new Date(Date.now() - 20 * 60_000).toISOString() }).eq("call_id", lost.callId);
+  await sweep();
+  expect(await rowOf(lost.callId)).toMatchObject({ status: "done", body: expect.stringContaining("Contact: Hi"), summary: `${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}` });
+  expect(ai.create).toHaveBeenCalledTimes(1);
+  // a stored transcript whose summary was lost (after() cut off): written by the sweep after 10 minutes [A]
+  const quiet = await recorded(c, "RecordVerb", "30");
+  const q = c.account.transcripts.find((x) => x.source_sid === quiet.recording)!;
+  q.status = "completed";
+  q.sentences = sentences();
+  expect(await hook(ready(c.account, q.sid), c.account.token)).toBe(200); // the route's own try finds no key
+  // set_updated_at would put the time back to now: the change goes in with triggers off, as a lost after() leaves it
+  superuserExec(`do $$ begin set local session_replication_role = replica; update public.call_transcripts set summary_skip = null, updated_at = now() - interval '15 minutes' where call_id = ${quiet.callId}; end $$`);
+  await sweep();
+  expect((await rowOf(quiet.callId))?.summary).toBe(`${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}`);
+  expect(ai.create).toHaveBeenCalledTimes(2);
+  // a third sweep finds nothing to do; one still in progress at Twilio stays requested; one older than 24 hours [A] is left alone
+  const slow = await recorded(c, "RecordVerb", "30");
+  c.account.transcripts.find((x) => x.source_sid === slow.recording)!.status = "in-progress";
+  const old = await recorded(c, "RecordVerb", "30");
+  c.account.transcripts.find((x) => x.source_sid === old.recording)!.status = "completed";
+  await admin.from("call_transcripts").update({ created_at: new Date(Date.now() - 20 * 60_000).toISOString() }).eq("call_id", slow.callId);
+  await admin.from("call_transcripts").update({ created_at: new Date(Date.now() - 25 * 3_600_000).toISOString() }).eq("call_id", old.callId);
+  await sweep();
+  expect(ai.create).toHaveBeenCalledTimes(2);
+  expect((await rowOf(slow.callId))?.status).toBe("requested");
+  expect((await rowOf(old.callId))?.status).toBe("requested");
 });

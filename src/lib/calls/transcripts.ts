@@ -10,14 +10,21 @@
 // One Service per account, found by its UniqueName (listed, not guessed) and made the first time; its webhook follows APP_URL. Auto-transcribe
 // stays off (only what we ask for is written out) and Twilio's own PII redaction is on; stripSensitive then removes card numbers and SSNs
 // again before the text is stored (transcriptText). The text and the summary are never logged; logs hold codes and ids only.
+// Fix round 1: each number's switch decides (EN325, EN326); a Service changed in the Console is put back (M-2); a callback that finds the
+// transcript still queued or in progress leaves it requested (M-1); and the engine tick's sweep (I-1) fetches by SID what a callback never
+// brought and writes a summary an after() lost, so the webhook is only the fast path.
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { after } from "next/server";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { appUrl } from "@/lib/app-url";
+import { isStatusOnly } from "@/lib/automation/content";
 import { DbError, ProviderError } from "@/lib/automation/errors";
-import { type TwilioAuth, twilioCall } from "@/lib/connectors/twilio/client";
-import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { type TwilioAuth, twilioCall, twilioCredentials } from "@/lib/connectors/twilio/client";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/database.types";
+import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+import { SUMMARY_SWEEP_MINUTES, TRANSCRIPT_SWEEP_HOURS } from "./words";
 import { type Sentence, transcriptText } from "./transcript-text";
 
 export const SERVICE_NAME = "trifecta-call-transcripts"; // the Service's UniqueName in the client's account
@@ -30,7 +37,7 @@ const MAX_PAGES = 5; // [A] 5 × 5,000 sentences: far past the stored text's cei
 export const transcriptHookUrl = () => appUrl("/api/hooks/twilio/transcript");
 
 /** Work for after the answer (next/server's after, within the route's maxDuration); with no request scope (tests, scripts) it runs now.
- *  ponytail: a lost after() leaves a transcript "requested" or a summary unwritten; the thread says so after 30 or 10 minutes [A]. */
+ *  Work an after() lost is picked up by sweepTranscripts (I-1). */
 export async function later(work: () => Promise<unknown>): Promise<void> {
   try {
     after(work);
@@ -39,12 +46,13 @@ export async function later(work: () => Promise<unknown>): Promise<void> {
   }
 }
 
-type ServiceAnswer = { sid?: unknown; unique_name?: unknown; webhook_url?: unknown };
+type ServiceAnswer = { sid?: unknown; unique_name?: unknown; webhook_url?: unknown; webhook_http_method?: unknown; auto_transcribe?: unknown; auto_redaction?: unknown };
 const code = (failure: unknown) => (failure instanceof ProviderError || failure instanceof DbError ? (failure.code ?? "UNEXPECTED") : "UNEXPECTED");
 const safeCode = (value: string) => (/^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : "UNEXPECTED");
 
 // The account's transcript Service: found by its UniqueName, made when missing (a second request making it at the same moment fails
-// on the name and finds the first), its webhook pointed at this app when APP_URL changed.
+// on the name and finds the first), put back to our settings when they differ (APP_URL changed, or someone turned auto-transcribe on or
+// redaction off in the client's Console, review M-2).
 async function transcriptService(auth: TwilioAuth): Promise<string> {
   const find = async () => {
     const list = await twilioCall<{ services?: ServiceAnswer[] }>(auth, "intelligence", "/v2/Services", { query: { PageSize: "100" }, deadline: soon() });
@@ -64,17 +72,28 @@ async function transcriptService(auth: TwilioAuth): Promise<string> {
       if (!service) throw failure;
     }
     if (typeof service.sid !== "string" || !SERVICE.test(service.sid)) throw new ProviderError("TWILIO_ANSWER_INVALID", 201, true, null);
-  } else if (service.webhook_url !== url) {
-    await twilioCall(auth, "intelligence", `/v2/Services/${service.sid as string}`, { method: "POST", form: { WebhookUrl: url, WebhookHttpMethod: "POST" }, deadline: soon() });
+  } else if (service.webhook_url !== url || String(service.webhook_http_method) !== "POST" || String(service.auto_transcribe) !== "false" || String(service.auto_redaction) !== "true") {
+    await twilioCall(auth, "intelligence", `/v2/Services/${service.sid as string}`, {
+      method: "POST",
+      form: { WebhookUrl: url, WebhookHttpMethod: "POST", AutoTranscribe: "false", AutoRedaction: "true" },
+      deadline: soon(),
+    });
   }
   return service.sid as string;
 }
 
-/** A recording or voicemail just completed (the voice route's recording step): ask the client's own Twilio to write it out. One per call
- *  (the row's key): a repeated callback, or a second recording on the same call, asks nothing. Never throws: a failure is stored as a
- *  code (the thread says it in words) and logged as one; the call itself is already recorded. ponytail: a callback that came before the
- *  transcript id is saved finds nothing (batch transcription takes minutes); the thread then says it did not arrive after 30 minutes. */
+/** A recording or voicemail just completed (the voice route's recording step): ask the client's own Twilio to write it out, when the call's
+ *  number has its switch on (EN325; the call's own number, so calls out are covered too; no number, nothing). One per call (the row's
+ *  key): a repeated callback, or a second recording on the same call, asks nothing. Never throws: a failure is stored as a code (the
+ *  thread says it in words) and logged as one; the call itself is already recorded. A callback that comes before the transcript id is
+ *  saved finds nothing; the sweep fetches it by that id later. */
 export async function requestTranscript(db: ScopedDb, auth: TwilioAuth, call: { id: number; recordingSid: string; seconds: number | null }): Promise<void> {
+  const read = await db.select("calls", "phone_numbers(transcribe_calls)").eq("id", call.id).maybeSingle();
+  if (read.error) {
+    console.error("call transcript: number not read", { code: `DB_${read.error.code}`, callId: call.id });
+    return;
+  }
+  if ((read.data as { phone_numbers: { transcribe_calls: boolean } | null } | null)?.phone_numbers?.transcribe_calls !== true) return;
   const short = call.seconds !== null && call.seconds < 2; // Twilio does not transcribe under two seconds
   const made = await db.insert("call_transcripts", { call_id: call.id, source_ref: call.recordingSid, ...(short && { status: "failed", failure: "TOO_SHORT" }) });
   if (made.error) {
@@ -101,16 +120,19 @@ export async function requestTranscript(db: ScopedDb, auth: TwilioAuth, call: { 
 }
 
 type TranscriptAnswer = { status?: unknown };
+const ENDED = new Set(["failed", "canceled", "error"]); // Twilio's statuses that never become completed
 type SentencesAnswer = { sentences?: Sentence[]; meta?: { next_page_url?: unknown } };
 
-/** Twilio's callback said the transcript is ready: read its sentences (redacted), store the text masked, once. Returns whether this request
- *  stored it (a repeated callback, or one racing it, stores nothing and returns false). */
+/** Twilio's callback (or the sweep) says the transcript may be ready: read it by its SID from the client's own account and, once completed,
+ *  its sentences (redacted); store the text masked, once. Still queued or in progress: nothing changes (M-1). Returns whether this request
+ *  stored text (a repeated callback, or one racing it, stores nothing and returns false). */
 export async function receiveTranscript(db: ScopedDb, auth: TwilioAuth, row: { call_id: number; transcript_sid: string; direction: "in" | "out" }): Promise<boolean> {
   let text: string | null = null;
   let failure: string | null = null;
   try {
     const transcript = await twilioCall<TranscriptAnswer>(auth, "intelligence", `/v2/Transcripts/${row.transcript_sid}`, { deadline: soon() });
-    if (transcript.status !== "completed") failure = "TRANSCRIPT_NOT_COMPLETED";
+    if (ENDED.has(String(transcript.status))) failure = "TRANSCRIPT_FAILED";
+    else if (transcript.status !== "completed") return false;
     else {
       const sentences: Sentence[] = [];
       let path: string | null = `/v2/Transcripts/${row.transcript_sid}/Sentences`;
@@ -184,4 +206,79 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
   } catch (failure) {
     console.error("call summary: failed", { code: code(failure), callId });
   }
+}
+
+// ---------------------------------------------------------------- the sweep (review I-1)
+
+const SWEEP_AFTER_MINUTES = 15; // [A] a callback normally comes within minutes; before this the sweep leaves a transcript to it
+const SUMMARY_AFTER_MINUTES = 10; // [A] the summary is written right after the text; a later one was lost with its after()
+const SWEEP_ROWS = 10; // [A] transcripts per tick, each a few requests of at most 5 s
+const SWEEP_SUMMARIES = 3; // [A] summaries per tick, each up to 20 s of the AI
+const NEEDS_MS = { transcript: 3 * DEADLINE_MS, summary: 25_000 }; // what one more of each needs before the tick's deadline
+
+type SweepRow = {
+  call_id: number;
+  client_id: number;
+  transcript_sid: string | null;
+  calls: { direction: string; clients: { pack_key: string | null; deleted_at: string | null } | null } | null;
+};
+
+/** The engine tick's sweep, after runEngine, until `deadline` (epoch ms): (a) transcripts requested 15 minutes to 24 hours ago [A] whose
+ *  callback never came (refused, early, lost) are read by their SID from the client's own Twilio account, then summarized; (b) stored
+ *  transcripts whose summary was not written 10 to 60 minutes after the text [A] (a lost after()) are summarized. Bounded per tick; one
+ *  client's failure never stops the others; logs hold codes and ids only. The one cross-client read is here (ruling 53); everything after
+ *  it is scoped to the row's client. */
+export async function sweepTranscripts(opts: { admin: SupabaseClient<Database>; deadline: number; ai?: Anthropic }): Promise<{ transcripts: number; summaries: number }> {
+  const { admin } = opts;
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const columns = "call_id, client_id, transcript_sid, calls(direction, clients(pack_key, deleted_at))";
+  const live = (row: SweepRow) => !!row.calls?.clients && row.calls.clients.deleted_at === null;
+  let transcripts = 0;
+  let summaries = 0;
+
+  const lost = await admin
+    .from("call_transcripts")
+    .select(columns)
+    .eq("status", "requested")
+    .not("transcript_sid", "is", null)
+    .lt("created_at", ago(SWEEP_AFTER_MINUTES))
+    .gt("created_at", ago(TRANSCRIPT_SWEEP_HOURS * 60))
+    .order("created_at")
+    .limit(SWEEP_ROWS);
+  if (lost.error) throw new DbError("find transcripts not back", lost.error.code);
+  for (const row of (lost.data ?? []) as unknown as SweepRow[]) {
+    if (Date.now() + NEEDS_MS.transcript > opts.deadline) break;
+    if (!live(row)) continue;
+    const db = scopedDb(admin, row.client_id);
+    try {
+      const { auth } = await twilioCredentials(db, { connected: false });
+      const stored = await receiveTranscript(db, auth, { call_id: row.call_id, transcript_sid: row.transcript_sid!, direction: row.calls!.direction === "out" ? "out" : "in" });
+      transcripts++;
+      if (stored && summaries < SWEEP_SUMMARIES && Date.now() + NEEDS_MS.summary <= opts.deadline) {
+        await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls!.clients!.pack_key), ai: opts.ai });
+        summaries++;
+      }
+    } catch (failure) {
+      console.error("call transcript sweep: not read", { code: safeCode(code(failure)), callId: row.call_id });
+    }
+  }
+
+  const unwritten = await admin
+    .from("call_transcripts")
+    .select(columns)
+    .eq("status", "done")
+    .is("summary", null)
+    .is("summary_skip", null)
+    .lt("updated_at", ago(SUMMARY_AFTER_MINUTES))
+    .gt("updated_at", ago(SUMMARY_SWEEP_MINUTES))
+    .order("updated_at")
+    .limit(SWEEP_SUMMARIES);
+  if (unwritten.error) throw new DbError("find summaries not written", unwritten.error.code);
+  for (const row of (unwritten.data ?? []) as unknown as SweepRow[]) {
+    if (summaries >= SWEEP_SUMMARIES || Date.now() + NEEDS_MS.summary > opts.deadline) break;
+    if (!live(row)) continue;
+    await summarizeCall(scopedDb(admin, row.client_id), row.call_id, { statusOnly: isStatusOnly(row.calls!.clients!.pack_key), ai: opts.ai });
+    summaries++;
+  }
+  return { transcripts, summaries };
 }

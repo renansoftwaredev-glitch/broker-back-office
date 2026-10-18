@@ -2,17 +2,26 @@
 // read 2026-10-18: sentence_index, media_channel, transcript). Who spoke: a <Dial> recording is two channels, "the parent call will always be in
 // the first channel and the child call will always be in the second" (https://www.twilio.com/docs/voice/twiml/dial, read 2026-10-18). The parent
 // leg of a call in is the caller; of a call out it is the person who placed it (ring-my-phone's cell, or the browser). A voicemail is one
-// channel: the caller. Card numbers and SSNs are removed here, before anything is stored or sent to the AI (stripSensitive). Pure.
+// channel: the caller. Card numbers and SSNs are removed here, before anything is stored or sent to the AI (stripSensitive); fix round 1
+// (review I-2) then any other run of 8 or more digits (a bank account, a routing number) and of 8 or more number words, which neither
+// stripSensitive nor Twilio's redaction (no bank entity) catches. Long order numbers are lost too; phone numbers Twilio redacts already. Pure.
 import { stripSensitive } from "@/lib/funding/sensitive";
 
 export type Sentence = { sentence_index: number; media_channel: number; transcript: string };
 export const TRANSCRIPT_MAX = 60_000; // the table's ceiling: about an hour and a half of talk [A]
 const CUT = "[The rest of the call is not shown.]";
+const WORD = "(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)";
+// 8 or more number words, with spaces, commas, dots or dashes between them
+const SPOKEN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){7,}\\b`, "gi");
+// 8 or more digits, with single spaces, dashes or dots between them (CARD_PATTERN's joining)
+const DIGITS = /\d(?:[ .-]?\d){7,}/g;
+const mask = (line: string) => stripSensitive(line).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");
 
 export function transcriptText(sentences: readonly Sentence[], direction: "in" | "out"): string {
   const spoken = sentences.filter((s) => s.transcript.trim() !== "").toSorted((a, b) => a.sentence_index - b.sentence_index);
-  // ponytail: the lowest channel number is the parent leg (Twilio numbers them 1 and 2, or 0 and 1); one channel is a voicemail
-  const first = Math.min(...spoken.map((s) => s.media_channel));
+  // the parent leg is channel 1, or 0 when Twilio numbers from 0 (review M-3: never the lowest that spoke; a silent caller stays the caller).
+  // ponytail: go-live check 1(c) confirms the numbering, then this can be one constant
+  const first = sentences.some((s) => s.media_channel === 0) ? 0 : 1;
   const who = (channel: number) => ((channel === first) === (direction === "in") ? "Contact" : "Team");
   const lines: string[] = [];
   let last: string | null = null;
@@ -23,7 +32,7 @@ export function transcriptText(sentences: readonly Sentence[], direction: "in" |
     else lines.push(`${speaker}: ${words}`);
     last = speaker;
   }
-  const masked = lines.map((line) => stripSensitive(line).text);
+  const masked = lines.map(mask);
   let text = masked.join("\n");
   if (text.length <= TRANSCRIPT_MAX) return text;
   text = "";
