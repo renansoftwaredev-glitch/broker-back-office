@@ -1,0 +1,1373 @@
+
+ RUN  v5.0.3 C:/Users/Renan/Desktop/AI CRM Platform Automations
+
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/calls-outbound.test.ts > My calls keeps a person's own cell, as E.164, and refuses one that is not US or Canada 562ms
+ ✓ tests/integration/calls-outbound.test.ts > Call rings the person's cell from the business number with the call's own addresses, and the answer dials the contact once 1233ms
+ ✓ tests/integration/calls-outbound.test.ts > a cell nobody answers: the call is not connected, the contact never dialed, and it is no missed call 998ms
+ ✓ tests/integration/calls-outbound.test.ts > a voicemail, a decline or another key never dials the contact: the call hangs up and ends not connected (EN310) 1015ms
+ ✓ tests/integration/calls-outbound.test.ts > one ringing call per person: a second press while the first rings is refused (M-1) 296ms
+ ✓ tests/integration/calls-outbound.test.ts > a closed day and the contact's quiet hours ask first; Call anyway goes on, never through Do not disturb (EN312, EN313) 339ms
+ ✓ tests/integration/calls-outbound.test.ts > a number that records: both hear the notice, the contact on their end before the two are connected 298ms
+ ✓ tests/integration/calls-outbound.test.ts > Twilio refuses the call: it is marked not connected and the person reads why; the voice gate refuses before Twilio 281ms
+ ✓ tests/integration/calls-outbound.test.ts > a demo agency's Call is recorded Demo and never reaches Twilio (EN283) 451ms
+ ✓ tests/integration/calls-outbound.test.ts > an outcome starts an After a call workflow (call.outcome, then add a tag), with the call's length as a condition 1072ms
+ ✓ tests/integration/deadlines.test.ts > the database holds exactly the deadlines of state-rules.json 704ms
+ ✓ tests/integration/deadlines.test.ts > alerts at 60, 30 and 7 days with a fixed clock, one task, and none once marked done 7045ms
+ ✓ tests/integration/deadlines.test.ts > a skip or a mark made while the hourly job runs closes the task the job made (fix round 1, M-1) 15025ms
+ ✓ tests/integration/deadlines.test.ts > a job that waits for a skip's lock makes nothing for the skipped line; one with nothing to send takes no lock (fix rounds 2 and 3, R-1, R-3) 34016ms
+ ✓ tests/integration/deadlines.test.ts > two owners marking the same deadline at once: the second finds it done, and one audit row is written (fix rounds 2 and 3, R-2) 7541ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/payments-authorizenet.test.ts > connecting Authorize.net checks the keys, keeps them in Vault only, makes our webhook and becomes the default 375ms
+ ✓ tests/integration/payments-authorizenet.test.ts > wrong keys, a Transaction Details switch that is off, a refused webhook and staff each get their own answer 690ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a link is our /pay/ page, one per step key, and nothing is sent to Authorize.net until the customer clicks 141ms
+ ✓ tests/integration/payments-authorizenet.test.ts > the pay page makes a fresh hosted token at click time and contains no card input 176ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a pay link takes at most 5 clicks a minute, and the 6th never reaches Authorize.net 186ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a made-up pay token is never counted 1ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal 1049ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a missing or misshapen signature is refused before any Vault read; a signed body we cannot read is answered 200 2406ms
+ ✓ tests/integration/payments-authorizenet.test.ts > health: only a failed check with the client's own Signature Key counts as refused, and a good delivery clears it 14354ms
+ ✓ tests/integration/payments-authorizenet.test.ts > one answer for an unknown, pending, keyless or deleted connection's address 6066ms
+ ✓ tests/integration/payments-authorizenet.test.ts > connecting again moves a connection made before Task 92 from its numbered address to a random key 360ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a delivery that fails the same way on every retry answers 200 with a logged code, and still counts as failed inside 16825ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a payment above the amount due, or on a void invoice, gives the owners one alert and one task per invoice 349ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a held payment waits for review: its approval pays it; a declined review or card leaves the invoice open 233ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a refund is a void before settlement (whole amount only) and a refund after it, each sent once, and the webhook counts it once 993ms
+ ✓ tests/integration/payments-authorizenet.test.ts > the daily check applies what the webhook missed (a payment, a void, a refund) once, and connecting runs it at once 528ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a missed payment the check cannot record is tried again, or, when every try fails the same way, kept for Health while the check goes on 9665ms
+ ✓ tests/integration/payments-authorizenet.test.ts > the daily check switches our webhook back on; one it cannot put right says Webhook inactive, and payments still come in 330ms
+ ✓ tests/integration/payments-authorizenet.test.ts > the webhook's void of a held payment that failed at review changes nothing 1642ms
+ ✓ tests/integration/payments-authorizenet.test.ts > the daily check's void of a held payment that failed at review changes nothing 1769ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a check cut off by its deadline keeps its cursor, says so, and the next check applies what it did not reach 1837ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a list longer than the check reads is not taken as read: the cursor stays and the check says so 273ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a check whose lease was taken meanwhile leaves the webhook alone 123ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a refund of our own payment that was never recorded opens the Health problem 3903ms
+ ✓ tests/integration/payments-authorizenet.test.ts > a funding fee invoiced on Authorize.net is sent with its /i/ link, paid through the pay page's reference, and marks the fee paid 334ms
+ ✓ tests/integration/payments-authorizenet.test.ts > the invoice chaser runs end to end with Authorize.net as the default: the chase's invoice page carries the /pay/ link and payment ends it 4530ms
+ ✓ tests/integration/payments-authorizenet.test.ts > Disconnect deletes the keys and removes our webhook; a payment step then has no provider 160ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-stripe-connect.test.ts > connecting Stripe keeps only the account id, exchanges the code once, and makes invoices with their pay link on that account 206ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a Stripe connection for a credit-repair client is refused, even from the callback 303ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a Stripe create retried after a timeout sends the same Idempotency-Key and makes one link 667ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a Connect event for an account no client owns is ignored 21ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a Connect event is applied once, only when paid, and never across modes 238ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a paid session whose re-fetch is refused for a permission answers 500 and is recorded when Stripe sends it again 278ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a paid event that fails the same way on every retry answers 200 with a logged code, and leaves one lasting Health problem 17545ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a deauthorization that fails the same way every time leaves a Stripe disconnect notice problem 9859ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a refund event updates the payment and emits payment.refunded 1087ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > the invoice chaser sends days 1, 7 and 14, one chase per day, a day-30 task, and stops on payment 11044ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a recorded check stops the chaser too 4573ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a dispute ends the chaser on its goal, and an invoice voided in Stripe ends it too 10737ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a paid event after a disconnect, or on a stopped connection, is recorded from its payload when the invoice or link was Trifecta's 351ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a refund in Stripe of an invoice payment recorded from its snapshot lands on that payment 1044ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a refund naming an invoice Trifecta does not keep still lands on the payment it recorded 211ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a deauthorized event marks the Stripe connection invalid and holds payment steps 2040ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > connecting a different Stripe account deauthorizes the one it replaces 354ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > a deauthorized event older than the connection's last save is skipped 163ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > disconnecting Stripe deauthorizes it at Stripe and deletes the connection 478ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > disconnecting Google revokes its saved access at Google and deletes it 105ms
+ ✓ tests/integration/connectors-stripe-connect.test.ts > no Stripe create call carries an application fee 137ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/payments-subscriptions.test.ts > the reminder goes 3 days before the renewal 3175ms
+ ✓ tests/integration/payments-subscriptions.test.ts > cancel at period end calls the provider once even when retried 6781ms
+ ✓ tests/integration/payments-subscriptions.test.ts > a new subscription for a contact with an active one cancels the old one once 5673ms
+ ✓ tests/integration/payments-subscriptions.test.ts > Stripe's retry pays the open invoice with the step's idempotency key once Stripe has stopped retrying 3532ms
+ ✓ tests/integration/payments-subscriptions.test.ts > EN230: while Stripe will retry the renewal itself, the workflow sends the hosted page instead of charging the card 3435ms
+ ✓ tests/integration/payments-subscriptions.test.ts > EN230: once Stripe has stopped retrying, the workflow charges the card once under the step's key 3694ms
+ ✓ tests/integration/payments-subscriptions.test.ts > EN230: a renewal Stripe says is paid already is done with no charge and no message 3376ms
+ ✓ tests/integration/payments-subscriptions.test.ts > N-3: a charge step cut off and resumed after Stripe turned to retrying stays the charge, and ends with no second charge 5819ms
+ ✓ tests/integration/payments-subscriptions.test.ts > N-3: a message step cut off and resumed after Stripe stopped retrying stays a message, and is not sent twice 6780ms
+ ✓ tests/integration/payments-subscriptions.test.ts > a failed renewal that arrives before its subscription is mirrored is kept all the same 67ms
+ ✓ tests/integration/payments-subscriptions.test.ts > a provider without off-session retry gets the pay link again 3381ms
+ ✓ tests/integration/payments-subscriptions.test.ts > failed payment: tag, the customer told at once, retries on days 1 and 7, a text on day 3, a call task on day 4, and recovery removes the tag 6194ms
+ ✓ tests/integration/payments-subscriptions.test.ts > after the customer keeps the plan at Stripe, a second cancel is sent again 286ms
+ ✓ tests/integration/payments-subscriptions.test.ts > a cancel left half done is finished from what Stripe shows, without a second call 990ms
+ ✓ tests/integration/payments-subscriptions.test.ts > a cancel now whose answer is lost ends done, not "did not cancel" 629ms
+ ✓ tests/integration/payments-subscriptions.test.ts > a cancel answered on an out-of-date copy writes Stripe's copy first, so the next click is sent 994ms
+ ✓ tests/integration/payments-subscriptions.test.ts > an owner cancels a subscription from its contact page, in words; staff cannot 664ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-twilio-voice.test.ts > switching calls on sets the number's voice address in the client's account, and off clears it 942ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a switch-on the database cannot save puts the number's earlier call setup back in Twilio (EN143) 2625ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a number on a Twilio app or trunk is refused in words, and nothing changes there 238ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > an answered forwarded call is on the timeline and starts nothing 1043ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > an unanswered call plays the greeting, keeps the voicemail id and emits call.missed once 2124ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a recording request without To stores the RE id, and is refused when signed with another token; an unknown call changes nothing (C1) 303ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > each forward number reports its answer, so a caller who hangs up first is not a missed call (I1) 1932ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a call that ends at the greeting with no forward number is missed, from the end-of-call callback alone 1733ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a missed call from an unknown number creates a contact through prepareImportRows 1085ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a withheld caller is logged and starts nothing 965ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a voice webhook signed with another client's token is refused 1136ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a call to a number Trifecta does not manage, with calls off, or with no Twilio account or token gets the plain answer 2284ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a call step that fails the same way every time answers the fallback's words with a logged code 9106ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a live client's number with another AccountSid answers exactly as an unknown number does 1060ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a live number with another AccountSid makes the same one database request as an unknown number 1158ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a call to a Deleted client's number gets a plain answer and nothing is written 229ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > the missed-call template makes one app alert and one call-back task, sends no text, and a second missed call within 20 minutes starts nothing 763ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > the voicemail address streams the recording from the client's account, says when it is still processed, and is 404 to anyone else 742ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > after a number joins texting, a changed voice address is reported (EN143) 205ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a refused disconnect changes nothing at Twilio (M6) 2428ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > disconnecting Twilio puts each number's calls back as they were 291ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a missed call gets the alert and the call-back task, then one text back through Twilio with one STOP line; a second missed call within 20 minutes gets none 725ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a missed call in quiet hours gives the alert and the call-back task at once, and the text waits (review I1) 902ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a caller who texted STOP gets no text back, and still gets the alert and the call-back task 564ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > recording on: the caller hears the notice first, the forwarded call is recorded, and the recording plays only through the member's route 801ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > recording on with an empty notice is refused in words 210ms
+ ✓ tests/integration/connectors-twilio-voice.test.ts > a voice request handled to the end clears the Twilio "failed inside the app" streak (re-review 2 R2-1) 5284ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > STOP blocks a queued SMS 1810ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a plain-language opt-out is honoured and confirmed once 1696ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a keyword opt-out gets no second confirmation when Twilio replies itself 1077ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > 21610 on a send suppresses the number 1151ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a text from an unknown number creates a contact and a reply event 1015ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a reply ends runs set to stop on reply 355ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > START lifts the suppression and records a new grant 2506ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a new form opt-in does not lift a STOP until counsel confirms 987ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > the same inbound message twice is handled once 1110ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a bad signature is refused 1485ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a text signed with another client's token is refused 1203ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a text for a Messaging Service no client owns is ignored 1419ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a client in Deleted records an opt-out and nothing else 2763ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > one answer for a service with no Twilio account or token, or of a client in Deleted 10724ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a text that fails the same way every time answers the empty TwiML with a logged code 10150ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > an opt-out from an unknown number makes a lead whose record shows the opt-out (review M2) 961ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > an opt-out from a number that does not read is honoured when it is E.164, and never claimed when it is not (review M3) 1072ms
+ ✓ tests/integration/connectors-twilio-inbound.test.ts > a keyword spelt out letter by letter gets exactly one Trifecta confirmation (Twilio's matcher misses it) 999ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/payments-estimates.test.ts > accepting makes one invoice through the default provider and moves the deal 1086ms
+ ✓ tests/integration/payments-estimates.test.ts > a second accept changes nothing 1213ms
+ ✓ tests/integration/payments-estimates.test.ts > an estimate link takes at most 10 answers a minute, and a made-up token is never counted 334ms
+ ✓ tests/integration/payments-estimates.test.ts > declining records the reason on the deal and ends the follow-up 3477ms
+ ✓ tests/integration/payments-estimates.test.ts > the follow-up cadence stops on a reply 4394ms
+ ✓ tests/integration/payments-estimates.test.ts > a funding client's estimate goes by email only, never by text 159ms
+ ✓ tests/integration/payments-estimates.test.ts > an estimate that names a deposit becomes an invoice split from the day it is accepted 301ms
+ ✓ tests/integration/payments-estimates.test.ts > a job won by its accepted estimate gets no deposit link on top 2125ms
+ ✓ tests/integration/payments-estimates.test.ts > a won job's deposit link is the client's deposit percent, held under its state's cap 3713ms
+ ✓ tests/integration/payments-estimates.test.ts > a payment link for an accepted estimate's total links the invoice it made, never the estimate 4399ms
+ ✓ tests/integration/payments-estimates.test.ts > an estimate accepted on a deal that already has a payment request leaves its invoice a draft for the owners to check 1836ms
+ ✓ tests/integration/payments-estimates.test.ts > the Send an estimate step sends the contact's draft once, needs an estimate, and refuses a funding client's text 7448ms
+ ✓ tests/integration/payments-estimates.test.ts > a long reason in another script is accepted up to 500 characters, and direction marks are removed 180ms
+ ✓ tests/integration/payments-estimates.test.ts > a payment link for an invoice paid in parts is refused before the provider is asked 2795ms
+ ✓ tests/integration/payments-estimates.test.ts > a payment link for an accepted estimate's invoice held as a draft waits and asks the provider for nothing 1754ms
+ ✓ tests/integration/payments-estimates.test.ts > an open estimate is extended; a declined one is copied into a new draft estimate 487ms
+ ✓ tests/integration/payments-estimates.test.ts > an estimate swept to expired while it is being extended keeps its day, and the member is told it changed 1012ms
+ ✓ tests/integration/payments-estimates.test.ts > a save between an estimate send's read and its claim is what the email says; a refused send lets it go 4416ms
+ ✓ tests/integration/payments-estimates.test.ts > the accepted estimate's invoice: a save between its read and the claim is what Stripe gets 971ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-twilio.test.ts > connect refuses a trial or suspended Twilio account and stores nothing 247ms
+ ✓ tests/integration/connectors-twilio.test.ts > the auth token is stored in Vault and never returned or logged 113ms
+ ✓ tests/integration/connectors-twilio.test.ts > connect makes one Messaging Service in the client's account, even when pressed twice 240ms
+ ✓ tests/integration/connectors-twilio.test.ts > two clients on one Twilio account get one Messaging Service each 204ms
+ ✓ tests/integration/connectors-twilio.test.ts > attaching ticked numbers adds only those numbers to the client's service 430ms
+ ✓ tests/integration/connectors-twilio.test.ts > buying a number needs an explicit confirm, and a changed price buys nothing 300ms
+ ✓ tests/integration/connectors-twilio.test.ts > a number that needs an address, an unreadable price, or a lost buy answer buys nothing more 326ms
+ ✓ tests/integration/connectors-twilio.test.ts > a text goes out through the client's messaging service with only our message id in the callback URL 300ms
+ ✓ tests/integration/connectors-twilio.test.ts > a status callback with a bad signature is refused 2199ms
+ ✓ tests/integration/connectors-twilio.test.ts > five well-signed status callbacks that fail while being processed raise "Twilio webhooks failed inside the app" (Task 89, re-review I2-a) 8791ms
+ ✓ tests/integration/connectors-twilio.test.ts > a callback signed with another client's token is refused 1210ms
+ ✓ tests/integration/connectors-twilio.test.ts > a callback whose AccountSid is not the message's client's account answers as for an unknown message 1081ms
+ ✓ tests/integration/connectors-twilio.test.ts > a callback whose MessageSid does not match the message changes nothing 260ms
+ ✓ tests/integration/connectors-twilio.test.ts > a delivered callback marks the message delivered 311ms
+ ✓ tests/integration/connectors-twilio.test.ts > an undelivered callback records Twilio's reason, and 30034 says the number is not registered 279ms
+ ✓ tests/integration/connectors-twilio.test.ts > a callback with Twilio's opt-out code 21610 records the revoked text consent 1031ms
+ ✓ tests/integration/connectors-twilio.test.ts > a 21610 callback suppresses the number the text went to, and with no number still revokes the contact's texts (Task 28 review M1) 2136ms
+ ✓ tests/integration/connectors-twilio.test.ts > a callback for no known message, with no AccountSid, or for a Deleted client answers 200 and writes nothing 248ms
+ ✓ tests/integration/connectors-twilio.test.ts > a callback for a client with no Twilio account or token answers as for an unknown message 1881ms
+ ✓ tests/integration/connectors-twilio.test.ts > a status callback that fails the same way on every retry answers 200 with a logged code 8908ms
+ ✓ tests/integration/connectors-twilio.test.ts > a callback with another AccountSid makes the same one database request as one for an unknown message 348ms
+ ✓ tests/integration/connectors-twilio.test.ts > a lost send outcome is unknown and never re-sent 375ms
+ ✓ tests/integration/connectors-twilio.test.ts > Twilio's opt-out 21610 on send records the revoked text consent and fails the step 326ms
+ ✓ tests/integration/connectors-twilio.test.ts > a 401 from Twilio holds the step and marks the connection invalid; a new token resumes it 401ms
+ ✓ tests/integration/connectors-twilio.test.ts > an account Twilio stopped (20005) holds the step, and Check again resumes it 427ms
+ ✓ tests/integration/connectors-twilio.test.ts > Twilio's 21608 (no approved business profile) holds the step and says what to finish 262ms
+ ✓ tests/integration/connectors-twilio.test.ts > the daily check marks a suspended account invalid 302ms
+ ✓ tests/integration/connectors-twilio.test.ts > the daily check reads a text still at sent after a day, and moves it forward 323ms
+ ✓ tests/integration/connectors-twilio.test.ts > a held quiet-hours send goes at the open slot 353ms
+ ✓ tests/integration/connectors-twilio.test.ts > disconnecting deletes the saved token and the numbers in Trifecta, and says what to change in Twilio 244ms
+ ✓ tests/integration/connectors-twilio.test.ts > connecting again after a Disconnect finds the client's own Messaging Service, so its numbers keep texting (review I1) 424ms
+ ✓ tests/integration/connectors-twilio.test.ts > a Connect to another account that fails at Twilio leaves the previous connection as it was (review M1) 201ms
+ ✓ tests/integration/connectors-twilio.test.ts > one text Twilio no longer knows does not stop the daily re-check of the others (review M2) 383ms
+ ✓ tests/integration/connectors-twilio.test.ts > a 21610 callback whose opt-out cannot be recorded answers 500 and leaves the message for a retry (review M3) 2619ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a client set to GHL sends the text through GHL and nothing through Twilio 401ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > turning on GHL texting opens no text until this client's own GHL campaign is confirmed 508ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a contact with no GHL id is upserted once, mapped, then texted 377ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a contact on SMS DND in GHL is not texted, gets GoHighLevel's switch, and the step falls back to email 1068ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a lost send outcome is unknown and never re-sent 393ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a read that fails before the send is tried again later, never an unknown outcome 6314ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a 401 marks GHL texting invalid and holds the step; turning it on again resumes it 451ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > an inbound STOP read by the GHL poll suppresses the number and blocks the queued text 1085ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a reply read by the GHL poll ends a run set to stop on reply 483ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > the poll reads every page up to its bound and goes on from where it stopped 19616ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a key that may not read messages is refused and nothing is written 159ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > turning GHL texting off leaves the GHL sync token in Vault 308ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a funding client's Text through offers GoHighLevel only 139ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > an opt-out the poll reads more than 5 minutes after it came records the suppression and sends nothing (review I1) 925ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a fresh opt-out read by the poll still gets exactly one confirmation (review I1) 1191ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a page with no readable time fails the poll and keeps its cursor (review M3) 259ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a poll that stopped at its bound and reads the same time again fails instead of looping (review M3) 271ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > a poll with no time left reads nothing and returns its cursor unchanged (review M3) 171ms
+ ✓ tests/integration/connectors-ghl-sms.test.ts > confirming the campaign checks the member before the database is asked (review M5) 112ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/invoices-run.test.ts > an owner makes a draft, changes it and sends it: Stripe makes its page, the email holds the /i/ link, and sending again sends the same link 4682ms
+stderr | tests/integration/invoices-run.test.ts > an invoice whose finalize answer is lost stays a draft, cannot be changed, and the next Send finishes the same Stripe invoice
+invoice: not hosted { code: 'STRIPE_HTTP_500', clientId: 881, invoiceId: 206 }
+
+ ✓ tests/integration/invoices-run.test.ts > an invoice whose finalize answer is lost stays a draft, cannot be changed, and the next Send finishes the same Stripe invoice 828ms
+stderr | tests/integration/invoices-run.test.ts > a database error after Stripe finished keeps the draft, and the next Send opens it with the one Stripe invoice
+invoice: not hosted { code: 'DB', clientId: 882, invoiceId: 207 }
+
+ ✓ tests/integration/invoices-run.test.ts > a database error after Stripe finished keeps the draft, and the next Send opens it with the one Stripe invoice 4010ms
+stderr | tests/integration/invoices-run.test.ts > a Stripe refusal it will repeat says so, and the owner removes the draft
+invoice: not hosted { code: 'STRIPE_HTTP_400', clientId: 883, invoiceId: 208 }
+
+ ✓ tests/integration/invoices-run.test.ts > a Stripe refusal it will repeat says so, and the owner removes the draft 1057ms
+ ✓ tests/integration/invoices-run.test.ts > Stripe's due date comes from the first try, not from the time of the retry 59ms
+ ✓ tests/integration/invoices-run.test.ts > void: an open Stripe invoice is voided at Stripe and here, ends the chaser's wait (invoice.voided) and the sweep skips it 2738ms
+ ✓ tests/integration/invoices-run.test.ts > a funding fee line becomes a draft invoice, is sent with no amount in the stored copy, and its payment marks the fee paid 794ms
+ ✓ tests/integration/invoices-run.test.ts > a copy is a new draft; a new prefix numbers only the invoices after it 194ms
+ ✓ tests/integration/invoices-run.test.ts > a funding client's reminder sends the pay link and stores [payment link]; with no link the sentence goes and the reminder still goes 4849ms
+ ✓ tests/integration/invoices-run.test.ts > a voided fee invoice is billed again and its payment marks the fee paid; double billing is refused 566ms
+ ✓ tests/integration/invoices-run.test.ts > a save between a Stripe send's read and its claim: Stripe's invoice, the email and the row carry the saved amount 990ms
+ ✓ tests/integration/invoices-run.test.ts > a Manual send claims the draft too: a save between its read and its claim is what the email says; a refused send lets it go 1144ms
+ ✓ tests/integration/invoices-run.test.ts > two coupons saved on one draft at once: the send keeps only the use of the coupon that goes out 2276ms
+ ✓ tests/integration/invoices-run.test.ts > two sends of one draft at once: the second finds it claimed (or marked as sent) and sends nothing 1871ms
+stderr | tests/integration/invoices-run.test.ts > Mark as sent claims the draft: a save between its read and its claim is what the rule keeps; one another send claimed is being sent
+invoice: no link { code: 'LINK_SECRET_MISSING', clientId: 895 }
+
+stderr | tests/integration/invoices-run.test.ts > Mark as sent claims the draft: a save between its read and its claim is what the rule keeps; one another send claimed is being sent
+invoice: no link { code: 'LINK_SECRET_MISSING', clientId: 895 }
+
+ ✓ tests/integration/invoices-run.test.ts > Mark as sent claims the draft: a save between its read and its claim is what the rule keeps; one another send claimed is being sent 7966ms
+ ✓ tests/integration/invoices-run.test.ts > a refused send leaves another tab's just-recorded coupon use alone 1139ms
+stderr | tests/integration/invoices-run.test.ts > a Stripe send that finds no connection lets the draft go with another tab's coupon use kept, so the coupon keeps its limit
+invoice: not hosted { code: 'CONNECTION_MISSING', clientId: 897, invoiceId: 233 }
+
+ ✓ tests/integration/invoices-run.test.ts > a Stripe send that finds no connection lets the draft go with another tab's coupon use kept, so the coupon keeps its limit 1692ms
+ ✓ tests/integration/invoices-run.test.ts > a send that read the draft under another send's claim stops when that claim was let go and the draft saved meanwhile 2362ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/release-safety.test.ts > an injected cron failure raises one alert, kept open without a second alert, resolved when the job succeeds 3915ms
+ ✓ tests/integration/release-safety.test.ts > Stripe: anonymous posts raise nothing; five real refusals raise one problem with Stripe's own what-to-do, one alert per owner 6631ms
+ ✓ tests/integration/release-safety.test.ts > a delivery that fails inside the app counts under the provider's app account; 503 not set up does not; a 2xx answer clears it 6190ms
+ ✓ tests/integration/release-safety.test.ts > Twilio: junk posts the routes answer 200 leave the "failed inside the app" streak alone (re-review 2 R2-1) 3543ms
+stderr | tests/integration/release-safety.test.ts > a real route: five Stripe deliveries with a valid signature that fail while being processed raise "failed inside the app" (re-review I2-a)
+stripe platform event failed { code: 'UNEXPECTED', eventId: 'evt_fda6ad780' }
+
+stderr | tests/integration/release-safety.test.ts > a real route: five Stripe deliveries with a valid signature that fail while being processed raise "failed inside the app" (re-review I2-a)
+stripe platform event failed { code: 'UNEXPECTED', eventId: 'evt_fda6ad781' }
+
+stderr | tests/integration/release-safety.test.ts > a real route: five Stripe deliveries with a valid signature that fail while being processed raise "failed inside the app" (re-review I2-a)
+stripe platform event failed { code: 'UNEXPECTED', eventId: 'evt_fda6ad782' }
+
+stderr | tests/integration/release-safety.test.ts > a real route: five Stripe deliveries with a valid signature that fail while being processed raise "failed inside the app" (re-review I2-a)
+stripe platform event failed { code: 'UNEXPECTED', eventId: 'evt_fda6ad783' }
+
+stderr | tests/integration/release-safety.test.ts > a real route: five Stripe deliveries with a valid signature that fail while being processed raise "failed inside the app" (re-review I2-a)
+stripe platform event failed { code: 'UNEXPECTED', eventId: 'evt_fda6ad784' }
+
+ ✓ tests/integration/release-safety.test.ts > a real route: five Stripe deliveries with a valid signature that fail while being processed raise "failed inside the app" (re-review I2-a) 8669ms
+ ✓ tests/integration/release-safety.test.ts > a browser's error report is stored without personal data, and refused from another site 54ms
+ ✓ tests/integration/release-safety.test.ts > a server error (onRequestError) is stored with the route pattern, the code and frames only: never the request or the message 18ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/payments-schedules.test.ts > an owner splits an invoice into a 30% deposit and two payments: each its own Stripe invoice, one email, and the invoice is paid when every payment is 2042ms
+ ✓ tests/integration/payments-schedules.test.ts > Stripe's hosted invoice shows the invoice's lines, discount, coupon and taxes as its items, adding up to the total 373ms
+ ✓ tests/integration/payments-schedules.test.ts > voiding a split invoice voids each of its payments at Stripe and here; one payment alone is never voided 433ms
+ ✓ tests/integration/payments-schedules.test.ts > a funding client's payment plan is sent by email only, never by text 250ms
+ ✓ tests/integration/payments-schedules.test.ts > a recurring invoice issues on its day and its reminder goes 3 days before due 7342ms
+ ✓ tests/integration/payments-schedules.test.ts > a $3,000 job with a paid 30% deposit is Scheduled at $2,100, and its completion link is $2,100 5167ms
+ ✓ tests/integration/payments-schedules.test.ts > a deal won by its paid invoice gets no deposit link 2769ms
+ ✓ tests/integration/payments-schedules.test.ts > a repeat is not sent a whole period ahead, nor started before today 235ms
+ ✓ tests/integration/payments-schedules.test.ts > a repeating invoice voided before it is sent leaves the queue, and nobody is told to send it 2314ms
+ ✓ tests/integration/payments-schedules.test.ts > a repeat whose first due date has passed is not sent until it is changed 206ms
+ ✓ tests/integration/payments-schedules.test.ts > the deal's balance leaves out late fees 61ms
+ ✓ tests/integration/payments-schedules.test.ts > the engine's repeating send works from the row it claimed: Stripe, the email and the row carry a save made meanwhile 7081ms
+stderr | tests/integration/payments-schedules.test.ts > the engine's Stripe send that finds no connection lets the draft go with another tab's coupon use kept
+invoice: not hosted { code: 'CONNECTION_MISSING', clientId: 914, invoiceId: 262 }
+
+ ✓ tests/integration/payments-schedules.test.ts > the engine's Stripe send that finds no connection lets the draft go with another tab's coupon use kept 2380ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-resend.test.ts > connect stores the client's key in Vault and never returns or logs it 208ms
+ ✓ tests/integration/connectors-resend.test.ts > a key that cannot add a domain is refused in words and nothing is stored (EN137) 398ms
+ ✓ tests/integration/connectors-resend.test.ts > a client's domain moves from pending to verified and then sends from it 2201ms
+ ✓ tests/integration/connectors-resend.test.ts > email steps wait with nothing connected: there is no shared sender 208ms
+ ✓ tests/integration/connectors-resend.test.ts > a complaint revokes marketing email consent and the next marketing email is blocked 391ms
+ ✓ tests/integration/connectors-resend.test.ts > a bounce marks the message failed 559ms
+ ✓ tests/integration/connectors-resend.test.ts > a bad webhook signature is refused 1134ms
+ ✓ tests/integration/connectors-resend.test.ts > an event signed with another client's secret is refused 562ms
+ ✓ tests/integration/connectors-resend.test.ts > a switched-off Resend endpoint answers 200 and writes nothing (review M4) 254ms
+ ✓ tests/integration/connectors-resend.test.ts > a Deleted client's events answer 200 and write nothing 235ms
+ ✓ tests/integration/connectors-resend.test.ts > one answer for an unknown, switched-off, keyless or deleted endpoint's address 8756ms
+ ✓ tests/integration/connectors-resend.test.ts > an event that fails the same way on every retry answers 200 with a logged code; contention answers 500 12596ms
+ ✓ tests/integration/connectors-resend.test.ts > a send that may have gone is tried again with the same key, and Resend's daily limit holds it to the next day 3848ms
+ ✓ tests/integration/connectors-resend.test.ts > disconnecting Resend deletes the key at once 1983ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/hooks.test.ts > a signed lead creates a contact with source and consent evidence and starts speed-to-lead 1067ms
+ ✓ tests/integration/hooks.test.ts > one delivery is one event: a workflow on contact.created and New lead starts once, and a contact.created workflow starts too (EN35, EN51) 1156ms
+ ✓ tests/integration/hooks.test.ts > a duplicate delivery makes one run 983ms
+ ✓ tests/integration/hooks.test.ts > a redelivery after a member revoked consent leaves the revoke in force and creates nothing (EN47) 1004ms
+ ✓ tests/integration/hooks.test.ts > consent goes only to the number the lead gave (EN48) 1643ms
+ ✓ tests/integration/hooks.test.ts > a stored mapping of {} uses the preset; one that does not read uses the generic mapping with no consent, and says so by code (M5) 122ms
+ ✓ tests/integration/hooks.test.ts > consent counts only on a yes at the evidence path, and transactional consent needs no proof (EN52, EN52b) 283ms
+ ✓ tests/integration/hooks.test.ts > a delivery with nothing to save answers 200, adds no event and does not kick the engine (M6) 1121ms
+ ✓ tests/integration/hooks.test.ts > client A's signature on client B's endpoint is refused 1246ms
+ ✓ tests/integration/hooks.test.ts > an old timestamp is refused, and so is an unsigned delivery 1004ms
+ ✓ tests/integration/hooks.test.ts > a body over 256 KB is refused with 413 before verification 112ms
+ ✓ tests/integration/hooks.test.ts > a disabled or unknown endpoint answers 404 81ms
+ ✓ tests/integration/hooks.test.ts > an endpoint with no secret, or of a client in Deleted, answers 404 as an unknown one does 2038ms
+ ✓ tests/integration/hooks.test.ts > payload_key mode accepts the right key and refuses another 812ms
+ ✓ tests/integration/hooks.test.ts > header_key mode accepts the right header and refuses another 77ms
+ ✓ tests/integration/hooks.test.ts > a contact made by intake counts as a lead 67ms
+ ✓ tests/integration/hooks.test.ts > an endpoint that is not a lead source emits Webhook received, and its contacts are not counted as leads 181ms
+ ✓ tests/integration/hooks.test.ts > a lead whose custom field holds an SSN is created without it and answers 200 66ms
+ ✓ tests/integration/hooks.test.ts > a custom value the field refuses is left out and the lead is still created 56ms
+ ✓ tests/integration/hooks.test.ts > a body that is not JSON answers 400 and writes nothing 835ms
+ ✓ tests/integration/hooks.test.ts > a failure answers 500 and logs a code only 47ms
+ ✓ tests/integration/hooks.test.ts > a delivery that fails the same way on every retry answers 200 and shows as failed; contention answers 500 14121ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-calendly.test.ts > connecting creates one webhook subscription with our signing key 382ms
+ ✓ tests/integration/connectors-calendly.test.ts > a token Calendly refuses, a Free plan and staff each get their own answer 608ms
+ ✓ tests/integration/connectors-calendly.test.ts > a signed invitee.created makes a contact and an appointment and starts the reminders 639ms
+ ✓ tests/integration/connectors-calendly.test.ts > a cancel cancels the appointment and ends its reminders 560ms
+ ✓ tests/integration/connectors-calendly.test.ts > a reschedule moves the appointment and its reminders 591ms
+ ✓ tests/integration/connectors-calendly.test.ts > a bad signature or a stale timestamp is refused 259ms
+ ✓ tests/integration/connectors-calendly.test.ts > the same invitee event twice makes one appointment 155ms
+ ✓ tests/integration/connectors-calendly.test.ts > Disconnect removes our webhook at Calendly and deletes the saved token 172ms
+ ✓ tests/integration/connectors-calendly.test.ts > a client in Deleted answers 200 and saves nothing 115ms
+ ✓ tests/integration/connectors-calendly.test.ts > one answer for an unknown, pending, keyless or deleted connection's address 1832ms
+ ✓ tests/integration/connectors-calendly.test.ts > the address is a random key: a numeric id reaches nothing and is not counted, and only the real address locks out 693ms
+ ✓ tests/integration/connectors-calendly.test.ts > the daily check marks a webhook Calendly disabled or deleted, and a token it no longer takes 558ms
+ ✓ tests/integration/connectors-calendly.test.ts > an invitee with an email never lands on another contact by phone 166ms
+ ✓ tests/integration/connectors-calendly.test.ts > a reconnect that Calendly refuses leaves the working webhook in place 219ms
+ ✓ tests/integration/connectors-calendly.test.ts > a second connect while one is in progress is refused before it reaches Calendly, and the lease is let go after 390ms
+ ✓ tests/integration/connectors-calendly.test.ts > a connect whose row is deleted after it took the lease stops before reaching Calendly 5819ms
+ ✓ tests/integration/connectors-calendly.test.ts > Disconnect is refused while a connect holds the lease, and goes through once it is free 270ms
+ ✓ tests/integration/connectors-calendly.test.ts > a connect whose row was disconnected while Calendly answered leaves no token and says to connect again 5519ms
+ ✓ tests/integration/connectors-calendly.test.ts > a delivery that fails the same way on every retry answers 200 with a logged code; contention answers 500 7024ms
+ ✓ tests/integration/worker.test.ts > runs an export to the end: the job is done, the token came from Vault, the requests are counted 114ms
+ ✓ tests/integration/worker.test.ts > runs an import job through the import 90ms
+ ✓ tests/integration/worker.test.ts > a GoHighLevel import, and a later one that adds a contact's tags, queue no automation events 885ms
+ ✓ tests/integration/worker.test.ts > a GoHighLevel note with a card number is imported without it and the job logs it 104ms
+ ✓ tests/integration/worker.test.ts > a rate-limited job keeps running, saves how far it got, and is locked until now plus the wait 177ms
+ ✓ tests/integration/worker.test.ts > a rejected token fails the job, marks the connection invalid and stops the job from being claimed 108ms
+ ✓ tests/integration/worker.test.ts > a connection without a saved token fails the job and is marked invalid 55ms
+ ✓ tests/integration/worker.test.ts > the worker stops claiming jobs once the shared budget is used 206ms
+ ✓ tests/integration/worker.test.ts > a batch stops at the run's deadline, saves its cursor and counts, and lets the job go 143ms
+ ✓ tests/integration/worker.test.ts > two clients' jobs take turns, one batch each 9271ms
+ ✓ tests/integration/worker.test.ts > a job cancelled during its batch stays cancelled when the batch finishes 89ms
+ ✓ tests/integration/worker.test.ts > a job cancelled during its batch stays cancelled when the batch is rate limited 79ms
+ ✓ tests/integration/worker.test.ts > a job cancelled during its batch stays cancelled when the batch is refused by GoHighLevel 81ms
+ ✓ tests/integration/worker.test.ts > a job cancelled during its batch stays cancelled when the batch stops on an unexpected error 76ms
+ ✓ tests/integration/worker.test.ts > an unexpected error keeps the job running for 3 failures in a row, one per run, and records only a code 115ms
+ ✓ tests/integration/worker.test.ts > a batch that works after a failure clears the failure count and the error 93ms
+ ✓ tests/integration/worker.test.ts > a rate-limited job does not hold up the other clients' jobs 123ms
+ ✓ tests/integration/worker.test.ts > the daily request count starts again on a new UTC day 72ms
+ ✓ tests/integration/worker.test.ts > a batch adds to today's count 74ms
+ ✓ tests/integration/worker.test.ts > a client at the daily cap is not run: the job stays running, locked until the next UTC midnight 56ms
+ ✓ tests/integration/worker.test.ts > a client within a batch's worth of requests of it is not run: the job stays running, locked until the next UTC midnight 62ms
+ ✓ tests/integration/worker.test.ts > a client one request further from the cap than a batch's worth still runs 69ms
+ ✓ tests/integration/worker.test.ts > a job paused by the cap does not hold up the others 114ms
+ ✓ tests/integration/worker.test.ts > a GoHighLevel that never answers: the batch ends within the budget plus 25 s, the cut-off record is not failed and not passed, and the lock is released 6119ms
+ ✓ tests/integration/worker.test.ts > a record whose call always hangs: the third batch in a row fails it and the job goes on 1518ms
+ ✓ tests/integration/worker.test.ts > a batch that outlived its lock cannot overwrite a job that another worker has claimed since 84ms
+ ✓ tests/integration/worker.test.ts > a job cancelled in the middle of a long batch is left after at most 25 more records 384ms
+ ✓ tests/integration/worker.test.ts > a job claimed by another worker in the middle of a long batch is left after at most 25 more records 345ms
+ ✓ tests/integration/worker.test.ts > a token saved again during a batch is not marked invalid because the old one was rejected 72ms
+ ✓ tests/integration/invite.test.ts > inviteToAgency creates the user, the membership and the audit row, and a forced membership failure leaves no user 18459ms
+ ✓ tests/integration/invite.test.ts > running the same invite again re-sends to an account that never accepted, and adds no second membership 1174ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a bad signature is refused with 400 and nothing written 2298ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > the address carries its own key: a wrong one is 404 and never counted; none set up is 503 3181ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a subscription event re-fetches the object and writes the billing status it finds 57ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > an event that fails the same way on every retry answers 200 with a logged code; contention answers 500 11850ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a subscription with the AI add-on price sets ai_addon, and removing the item clears it 76ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a duplicate event changes nothing twice 17ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a failed payment starts agency dunning: card-update email, then a task on the second failure 2096ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a proposal of any client but the agency's own gets no Trifecta payment link 180ms
+stderr | tests/integration/connectors-stripe-platform.test.ts > a proposal sent with take payment carries a pay action, and paying moves the deal to won
+proposal payment link failed { code: 'STRIPE_KEY_IN_USE', proposalId: 24 }
+
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a proposal sent with take payment carries a pay action, and paying moves the deal to won 830ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > no price Trifecta creates is metered 1ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a paid setup fee is recorded on the proposal's own client even after the alert client changed; an unknown link stays retryable 330ms
+ ✓ tests/integration/connectors-stripe-platform.test.ts > a new version of a proposal turns off the earlier version's payment link 316ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-gbp.test.ts > a new review is stored once and emits review.received 2038ms
+ ✓ tests/integration/connectors-gbp.test.ts > a review request run whose contact matches the reviewer ends on the goal 639ms
+ ✓ tests/integration/connectors-gbp.test.ts > a reviewer name that fits two contacts makes a "Who left this review?" task and ends no run 817ms
+ ✓ tests/integration/connectors-gbp.test.ts > zero quota before approval reads as waiting, not failed 551ms
+ ✓ tests/integration/connectors-gbp.test.ts > an owner replies to a review once; a lost answer is checked on Google before anything is sent again 1272ms
+ ✓ tests/integration/connectors-gbp.test.ts > a workflow posts a reply only while the owner allows it (EN171) 947ms
+ ✓ tests/integration/connectors-gbp.test.ts > two reviews in one poll start two runs of a Review received workflow, and each review gets its reply 1250ms
+ ✓ tests/integration/connectors-gbp.test.ts > a failed run for one review does not hold the next review 532ms
+ ✓ tests/integration/connectors-gbp.test.ts > a run whose review was purged after 30 days ends with a plain reason, and posts nothing 2221ms
+ ✓ tests/integration/connectors-gbp.test.ts > a reply already on Google that cannot be saved here still ends the step as already replied, never unknown 4307ms
+ ✓ tests/integration/connectors-gbp.test.ts > one location's database failure is noted on it, and the other locations are still checked 3733ms
+ ✓ tests/integration/connectors-gbp.test.ts > a full re-read cut short by its page limit is done again on the next poll 510ms
+ ✓ tests/integration/connectors-gbp.test.ts > only a location Google lists can be chosen 783ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > the form opens filled with what Trifecta holds, and the review names what carriers would reject before any fee 525ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > nothing is submitted before the fee line is ticked, and the fees shown are A2P_FEES for the brand type 516ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > the content-class gate refuses a credit-repair use case before any fee 257ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > every step is guided: the client's own account is filed in the Console, and nothing is filed by API (EN123) 370ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > guided mode shows copy values for console-only steps and the poll completes the record 1229ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a SID Twilio's API does not return is kept as entered by the owner, who sets the status by hand until a read works (EN123) 804ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a failed brand step stops and shows the reason in words 528ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a rejection shows each code, its meaning and its fix, and Fix and resubmit reopens only those fields 808ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a credit-repair rejection offers no resubmit 640ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > the daily poll writes a2p_status and emits a2p.status_changed once per change 3587ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > approval unblocks SMS at gate 5 516ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a number that is not on the Messaging Service is listed after approval 757ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > the agency template writes the onboarding deal's A2P field and adds a task 778ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a reconnect to the same account reads the registration again at once; another account starts it over (Task 27 concern) 2240ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a campaign-only rejection entered by hand reopens the campaign's own fields only, never the registration type, and Fix and resubmit opens the step again (review I1) 852ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > an unknown code on a failed brand reopens the brand's own fields only (review I1) 423ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a form whose registration type no longer matches the fees accepted is a new registration that needs a new tick (review I1) 409ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > a funding or credit-repair client cannot use Twilio or its A2P help: their texts go through GoHighLevel (review M2) 386ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > an owner's own status is traced to the member who set it (review M3) 423ms
+ ✓ tests/integration/connectors-twilio-a2p.test.ts > from the third brand resubmission the card says a further one may cost a fee (review M7) 985ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine.test.ts > a contact-created workflow tags the contact and completes 134ms
+ ✓ tests/integration/engine.test.ts > a lead behind 60 events that start nothing is answered in the same tick (speed to lead) 246ms
+ ✓ tests/integration/engine.test.ts > two ticks at once run each step once 356ms
+stderr | tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20483,
+  nodeId: 'n_hook0001',
+  clientId: 1066
+}
+
+ ✓ tests/integration/engine.test.ts > a crash between send and record leaves unknown and no resend 279ms
+stderr | tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20483,
+  nodeId: 'n_hook0001',
+  clientId: 1066
+}
+
+stderr | tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20483,
+  nodeId: 'n_hook0001',
+  clientId: 1066
+}
+
+stderr | tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20483,
+  nodeId: 'n_hook0001',
+  clientId: 1066
+}
+
+stderr | tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20483,
+  nodeId: 'n_hook0001',
+  clientId: 1066
+}
+
+stderr | tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20483,
+  nodeId: 'n_hook0001',
+  clientId: 1066
+}
+
+stderr | tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20483,
+  nodeId: 'n_hook0001',
+  clientId: 1066
+}
+
+ ✓ tests/integration/engine.test.ts > the retry ladder ends in a dead letter, and a retry resumes it 625ms
+ ✓ tests/integration/engine.test.ts > a tag workflow that feeds itself pauses with a notice and stays on 158ms
+ ✓ tests/integration/engine.test.ts > a person's Retry on a run stopped after its send went out sends nothing again (EN46) 256ms
+ ✓ tests/integration/engine.test.ts > version pinning: a run on v1 finishes on v1 after v2 is published 247ms
+stderr | tests/integration/engine.test.ts > an invalid connection holds steps; reconnecting resumes them
+engine: a provider call failed {
+  code: 'GMAIL_HTTP_401',
+  runId: 20488,
+  nodeId: 'n_mail01',
+  clientId: 1071
+}
+
+ ✓ tests/integration/engine.test.ts > moving runs to v2 continues at the same node id 206ms
+ ✓ tests/integration/engine.test.ts > an invalid connection holds steps; reconnecting resumes them 207ms
+ ✓ tests/integration/engine.test.ts > a closed-day hold, then the send 316ms
+ ✓ tests/integration/engine.test.ts > a wait for an event times out into its timeout path; the event pulls it forward instead 452ms
+ ✓ tests/integration/engine.test.ts > go_to past its max takes the next node 248ms
+ ✓ tests/integration/engine.test.ts > a workflow switched off pauses its runs; switched on, they continue 229ms
+stderr | tests/integration/engine.test.ts > a step with a missing placeholder fails permanently into its on_fail task
+engine: a step failed {
+  code: 'MISSING_VALUE',
+  runId: 20496,
+  nodeId: 'n_mail01',
+  clientId: 1077
+}
+
+ ✓ tests/integration/engine.test.ts > a client paused mid-run resumes at the same node 238ms
+stderr | tests/integration/engine.test.ts > a refused effect fails into on_fail with its code
+engine: a step failed { code: 'CR024', runId: 20497, nodeId: 'n_move0001', clientId: 1078 }
+
+ ✓ tests/integration/engine.test.ts > a step with a missing placeholder fails permanently into its on_fail task 171ms
+ ✓ tests/integration/engine.test.ts > a refused effect fails into on_fail with its code 144ms
+stderr | tests/integration/engine.test.ts > record steps: a field in its stored form, the stage's checklist and a note; an unknown field fails
+engine: a step failed {
+  code: 'FIELD_UNKNOWN',
+  runId: 20498,
+  nodeId: 'n_field002',
+  clientId: 1079
+}
+
+ ✓ tests/integration/engine.test.ts > record steps: a field in its stored form, the stage's checklist and a note; an unknown field fails 233ms
+stderr | tests/integration/engine.test.ts > a funding deal's Tier 2 checklist waits for verified tradelines
+engine: a step failed {
+  code: 'TIER2_LOCKED',
+  runId: 20500,
+  nodeId: 'n_list0001',
+  clientId: 1081
+}
+
+ ✓ tests/integration/engine.test.ts > a stale deal starts the follow-up workflow with the deal as its subject 4888ms
+ ✓ tests/integration/engine.test.ts > a funding deal's Tier 2 checklist waits for verified tradelines 136ms
+stderr | tests/integration/engine.test.ts > a funding step whose own text names AI becomes a task and nothing is sent
+engine: a step failed {
+  code: 'CLIENT_COPY_CLAIM',
+  runId: 20502,
+  nodeId: 'n_mail01',
+  clientId: 1083
+}
+
+ ✓ tests/integration/engine.test.ts > a contact named Claude still gets a funding status message 199ms
+ ✓ tests/integration/engine.test.ts > a funding step whose own text names AI becomes a task and nothing is sent 127ms
+stderr | tests/integration/engine.test.ts > a gate block makes the default task, and an opt-out goes on without one
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20503,
+  nodeId: 'n_mail01',
+  clientId: 1084
+}
+
+stderr | tests/integration/engine.test.ts > a marketing message naming payment terms becomes a task, even when on_fail says go on
+engine: a step failed {
+  code: 'REG_Z_TERM',
+  runId: 20505,
+  nodeId: 'n_mail01',
+  clientId: 1085
+}
+
+ ✓ tests/integration/engine.test.ts > a gate block makes the default task, and an opt-out goes on without one 190ms
+ ✓ tests/integration/engine.test.ts > a marketing message naming payment terms becomes a task, even when on_fail says go on 123ms
+ ✓ tests/integration/engine.test.ts > a text the gate blocks goes out as the step's email fallback 130ms
+ ✓ tests/integration/engine.test.ts > branches follow the contact's fields 184ms
+stderr | tests/integration/engine.test.ts > steps the engine cannot run yet, or a version it cannot read, fail closed
+engine: a run's version does not read { code: 'INVALID_DEFINITION', runId: 20512, clientId: 1089 }
+
+ ✓ tests/integration/engine.test.ts > a date already passed skips the next step; a wait past its limit ends the run 163ms
+stderr | tests/integration/engine.test.ts > a person's Skip moves the run past its step, with one skipped line
+engine: a step failed {
+  code: 'CONNECTION_MISSING',
+  runId: 20513,
+  nodeId: 'n_mail01',
+  clientId: 1090
+}
+
+ ✓ tests/integration/engine.test.ts > steps the engine cannot run yet, or a version it cannot read, fail closed 131ms
+ ✓ tests/integration/engine.test.ts > a person's Skip moves the run past its step, with one skipped line 253ms
+ ✓ tests/integration/engine.test.ts > a goal ends the run or jumps to its step, and a reply stops a run that stops on reply 321ms
+stderr | tests/integration/engine.test.ts > a first text that its name and STOP line take past 1,600 characters is not sent
+engine: a step failed {
+  code: 'TEXT_TOO_LONG',
+  runId: 20518,
+  nodeId: 'n_text0001',
+  clientId: 1093
+}
+
+ ✓ tests/integration/engine.test.ts > a text for a contact whose time zone is unknown waits for one, with one task to set it 263ms
+stderr | tests/integration/engine.test.ts > a send on a run with no contact fails into a task and is never begun
+engine: a step failed {
+  code: 'NO_CONTACT',
+  runId: 20519,
+  nodeId: 'n_mail01',
+  clientId: 1094
+}
+
+ ✓ tests/integration/engine.test.ts > a first text that its name and STOP line take past 1,600 characters is not sent 128ms
+ ✓ tests/integration/engine.test.ts > a send on a run with no contact fails into a task and is never begun 122ms
+ ✓ tests/integration/engine.test.ts > a wait moves on when the database says its time has come, even with the app's clock behind 136ms
+ ✓ tests/integration/engine.test.ts > a reply to a run whose send was interrupted settles the send as unknown and stops the run 197ms
+ ✓ tests/integration/engine.test.ts > no log line carries the token, the phone or a body 113ms
+ ✓ tests/integration/engine.test.ts > a split sends each contact down one path, records it, and a returning contact keeps its path 1259ms
+ ✓ tests/integration/engine.test.ts > a run moved onto a split whose paths changed takes the path the new shape gives, and its history says which 716ms
+ ✓ tests/integration/engine.test.ts > a split decides for a deal on the deal, and an empty path goes straight on 296ms
+stderr | tests/integration/engine.test.ts > a version whose split does not add up to 100 is not run
+engine: a run's version does not read { code: 'INVALID_DEFINITION', runId: 20597, clientId: 1102 }
+
+ ✓ tests/integration/engine.test.ts > an older version whose paths have no id still runs, each path named by an id made from its step and its place 275ms
+ ✓ tests/integration/engine.test.ts > a version whose split does not add up to 100 is not run 136ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/invoice-money.test.ts > an owner sends a two-line invoice with a coupon and two taxes: the totals add up, the coupon is used once, and the page shows each part 1510ms
+stderr | tests/integration/invoice-money.test.ts > a coupon call that fails leaves the draft without the coupon, and saving again uses it once
+invoice: coupon not used { code: '08006', clientId: 1104 }
+
+ ✓ tests/integration/invoice-money.test.ts > a coupon call that fails leaves the draft without the coupon, and saving again uses it once 353ms
+stderr | tests/integration/invoice-money.test.ts > a coupon whose answer is lost after its use was recorded still goes on the draft, used once
+invoice: coupon not used { code: '08006', clientId: 1105 }
+
+ ✓ tests/integration/invoice-money.test.ts > a coupon whose answer is lost after its use was recorded still goes on the draft, used once 159ms
+ ✓ tests/integration/invoice-money.test.ts > a draft sent from another tab while its coupon is being used keeps no coupon, and the use is freed 903ms
+stderr | tests/integration/invoice-money.test.ts > a lost answer while another tab puts the same coupon on and sends the draft keeps that coupon's one use
+invoice: coupon not used { code: '08006', clientId: 1107 }
+
+ ✓ tests/integration/invoice-money.test.ts > a lost answer while another tab puts the same coupon on and sends the draft keeps that coupon's one use 1713ms
+ ✓ tests/integration/invoice-money.test.ts > a draft another tab started at the provider while its coupon is being used keeps no coupon, and the use is freed 993ms
+stderr | tests/integration/invoice-money.test.ts > a lost answer whose check also fails leaves the coupon off on the same draft; saving it again puts the coupon on, used once
+invoice: coupon not used { code: '08006', clientId: 1109 }
+
+stderr | tests/integration/invoice-money.test.ts > a lost answer whose check also fails leaves the coupon off on the same draft; saving it again puts the coupon on, used once
+invoice: coupon use not checked { code: '08006', clientId: 1109 }
+
+ ✓ tests/integration/invoice-money.test.ts > a lost answer whose check also fails leaves the coupon off on the same draft; saving it again puts the coupon on, used once 218ms
+ ✓ tests/integration/invoice-money.test.ts > a coupon taken off a draft frees its use; off, a coupon is refused; staff cannot make one; an unknown tax rate is refused 750ms
+ ✓ tests/integration/invoice-money.test.ts > a late fee becomes a draft invoice on its invoice's contact, once; owners and admins are told with no amount, and it is sent like any invoice 2620ms
+ ✓ tests/integration/invoice-money.test.ts > a late fee drafted on a default provider that is not connected says why when it is sent 1729ms
+ ✓ tests/integration/invoice-money.test.ts > a funding client's Stripe default and a provider not built yet are each said in their own words 179ms
+ ✓ tests/integration/invoice-money.test.ts > {{invoice.link}} gives a Manual invoice's reminder the invoice's own page, and the stored copy masks it 2808ms
+ ✓ tests/integration/invoice-money.test.ts > the shared payment path tells the team of a payment on a void invoice or above the total, once, with the deal on the task 540ms
+ ✓ tests/integration/invoice-money.test.ts > a Stripe payment recorded with no PaymentIntent (while Stripe could not be read) is refunded in Stripe, said in words 25ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/signing-staff.test.ts > reminders every 3 days, at most 3, none after signing 5296ms
+ ✓ tests/integration/signing-staff.test.ts > a held request email is retried on the next tick 967ms
+ ✓ tests/integration/signing-staff.test.ts > a held signed-copy email is sent again by the tick, with a fresh link to the copy 444ms
+stderr | tests/integration/signing-staff.test.ts > a held cancelled email is sent again by the tick
+signing: a cancelled email did not go { code: 'CLOSED_DAY' }
+
+ ✓ tests/integration/signing-staff.test.ts > a held cancelled email is sent again by the tick 228ms
+stderr | tests/integration/signing-staff.test.ts > a blocked cancelled email, or one held for more than a week, is not tried again
+signing: a cancelled email did not go { code: 'DND' }
+
+stderr | tests/integration/signing-staff.test.ts > a blocked cancelled email, or one held for more than a week, is not tried again
+signing: a cancelled email did not go { code: 'CLOSED_DAY' }
+
+ ✓ tests/integration/signing-staff.test.ts > a blocked cancelled email, or one held for more than a week, is not tried again 1075ms
+ ✓ tests/integration/signing-staff.test.ts > the staff download re-hashes and refuses a tampered copy (409, audited) 350ms
+ ✓ tests/integration/signing-staff.test.ts > document.signed starts a workflow that moves the deal to won 1165ms
+ ✓ tests/integration/signing-staff.test.ts > the request page counts only reminders that went (no email sender connected: 0 sent) 860ms
+ ✓ tests/integration/signing-staff.test.ts > a request with more than 1,000 email_blocked events still shows its correct latest status 1115ms
+ ✓ tests/integration/signing-staff.test.ts > a blocked email stops retrying 878ms
+ ✓ tests/integration/signing-staff.test.ts > the send form offers staff without the vault power only their own unsent fresh uploads 218ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-google.test.ts > the callback stores the refresh token in Vault and marks the connection connected 1720ms
+ ✓ tests/integration/connectors-google.test.ts > a state made by another user is refused and nothing is stored 885ms
+ ✓ tests/integration/connectors-google.test.ts > a used state is refused the second time; an expired one too 1777ms
+ ✓ tests/integration/connectors-google.test.ts > reconnecting resumes runs held for Google 477ms
+ ✓ tests/integration/connectors-google.test.ts > a poll runs on its interval and saves its cursor under a lease 375ms
+ ✓ tests/integration/connectors-google.test.ts > a connection that cannot be saved leaves no secret behind (fix round 1, M2) 2615ms
+ ✓ tests/integration/connectors-google.test.ts > a token answer without a refresh token stores nothing and asks the owner to connect again (EN87) 120ms
+ ✓ tests/integration/connectors-google.test.ts > Cancel on Google's page, or no permission left ticked, stores nothing 938ms
+ ✓ tests/integration/connectors-google.test.ts > Connect Google fails closed in plain words while Google is not set up: no state, no redirect (EN88) 1018ms
+ ✓ tests/integration/connectors-google.test.ts > a demo agency never reaches Google: Connect is refused, and its connections are never polled 1300ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/templates-e2.test.ts > reminders: confirmation now, 3 days, 24 h and 2 h before, and a moved appointment moves them 980ms
+ ✓ tests/integration/templates-e2.test.ts > reminders: a customer who missed a visit before gets a call task with the day-before reminder 521ms
+ ✓ tests/integration/templates-e2.test.ts > reminders: a booking 6 h before the visit gets the confirmation and the 2-hour reminder, and no call task after the visit 551ms
+ ✓ tests/integration/templates-e2.test.ts > reminders: a cancelled appointment ends them 508ms
+ ✓ tests/integration/templates-e2.test.ts > reminders: a move made in the calendar moves them too 727ms
+ ✓ tests/integration/templates-e2.test.ts > no-show rebook: the risk tag, a message within an hour, calls on days 1 and 3, an email between and a last message on day 7 682ms
+ ✓ tests/integration/templates-e2.test.ts > no-show rebook ends when they book again 356ms
+ ✓ tests/integration/templates-e2.test.ts > review request: once the job is paid, one ask per customer, and a click ends it 646ms
+ ✓ tests/integration/templates-e2.test.ts > review request: two paid jobs together, or the second inside the wait, ask once 726ms
+ ✓ tests/integration/templates-e2.test.ts > review request (visit pack): a deposit asks nothing and marks nothing, the final payment asks once, a later invoice asks nothing 873ms
+ ✓ tests/integration/templates-e2.test.ts > review request (visit pack): a reply during the wait marks nothing, and the next paid invoice asks 729ms
+ ✓ tests/integration/templates-e2.test.ts > review request (visit pack): a reply while the ask is held for a closed day marks nothing 486ms
+ ✓ tests/integration/templates-e2.test.ts > book the next visit: a booking during the wait ends it with nothing sent and nothing marked 264ms
+stderr | tests/integration/templates-e2.test.ts > storm check-in: a call task only for a contact who agreed to calls
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20624,
+  nodeId: 'n_storm001',
+  clientId: 1143
+}
+
+stderr | tests/integration/templates-e2.test.ts > storm check-in: a call task only for a contact who agreed to calls
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20625,
+  nodeId: 'n_storm001',
+  clientId: 1143
+}
+
+stderr | tests/integration/templates-e2.test.ts > storm check-in: a call task only for a contact who agreed to calls
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20625,
+  nodeId: 'n_storm002',
+  clientId: 1143
+}
+
+stderr | tests/integration/templates-e2.test.ts > storm check-in: a call task only for a contact who agreed to calls
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20624,
+  nodeId: 'n_storm002',
+  clientId: 1143
+}
+
+ ✓ tests/integration/templates-e2.test.ts > storm check-in: a call task only for a contact who agreed to calls 473ms
+ ✓ tests/integration/templates-e2.test.ts > the daily summary skips a day with nothing and sends the sentence otherwise 241ms
+stderr | tests/integration/templates-e2.test.ts > a deal moved out of its first stage ends speed-to-lead's follow-ups
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20628,
+  nodeId: 'n_reply01',
+  clientId: 1145
+}
+
+ ✓ tests/integration/templates-e2.test.ts > a deal moved out of its first stage ends speed-to-lead's follow-ups 746ms
+stderr | tests/integration/templates-e2.test.ts > Mark replied stops speed-to-lead's follow-ups
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20629,
+  nodeId: 'n_reply01',
+  clientId: 1146
+}
+
+ ✓ tests/integration/templates-e2.test.ts > Mark replied stops speed-to-lead's follow-ups 492ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/results-email.test.ts > an owner gets the month's results once, through the agency's sender, with the page's link 1751ms
+ ✓ tests/integration/results-email.test.ts > no sender, or an owner who turned it off, gets nothing; the row says why 3215ms
+stderr | tests/integration/results-email.test.ts > a failed send is tried again after its wait, then sent once
+engine: a results email was not sent { code: 'EMAIL_NETWORK', clientId: 1153, month: '2026-09-01' }
+
+ ✓ tests/integration/results-email.test.ts > a failed send is tried again after its wait, then sent once 3260ms
+ ✓ tests/integration/results-email.test.ts > a funding client's email is in its own words: no sources, no revenue, nothing about lenders or AI 990ms
+ ✓ tests/integration/results-email.test.ts > an alert client in Deleted sends nothing: skipped NO_SENDER (review I-4) 1611ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-gmail.test.ts > speed-to-lead from a signed webhook: email within the kick 338ms
+ ✓ tests/integration/connectors-gmail.test.ts > one-click unsubscribe revokes marketing email consent and the next marketing email is blocked 443ms
+ ✓ tests/integration/connectors-gmail.test.ts > the review link records a click, redirects, and ends a review request on its goal 2301ms
+ ✓ tests/integration/connectors-gmail.test.ts > a failing workflow sends its owners one alert a day 475ms
+ ✓ tests/integration/connectors-gmail.test.ts > the alert phase starts no new alert once the tick's budget is spent (fix round 1, I1) 2943ms
+ ✓ tests/integration/connectors-gmail.test.ts > a revoked Google token marks the connection invalid and holds the step 730ms
+ ✓ tests/integration/connectors-gmail.test.ts > Gmail's daily limit holds the step until the client's next day; the connection stays 283ms
+ ✓ tests/integration/connectors-gmail.test.ts > a staff notice makes a task and emails the owners and admins, never held by the client's sending rules 517ms
+ ✓ tests/integration/connectors-gmail.test.ts > a funding client's marketing email is blocked as the gate already rules 269ms
+ ✓ tests/integration/connectors-gmail.test.ts > without the link secret a marketing email fails closed and the links answer as dead 227ms
+ ✓ tests/integration/connectors-gmail.test.ts > an email activity shows the message's subject and status on the timeline 302ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+stderr | tests/integration/templates-sms.test.ts > speed-to-lead emails and texts at once when the gates pass; a text that cannot go is skipped, and the email has gone
+engine: a step failed {
+  code: 'A2P_NOT_APPROVED',
+  runId: 20645,
+  nodeId: 'n_reply01',
+  clientId: 1173
+}
+
+ ✓ tests/integration/templates-sms.test.ts > speed-to-lead emails and texts at once when the gates pass; a text that cannot go is skipped, and the email has gone 1153ms
+ ✓ tests/integration/templates-sms.test.ts > a text that cannot go fails closed into its email: before A2P approval, and with Twilio never connected 343ms
+ ✓ tests/integration/templates-sms.test.ts > a held quiet-hours text goes at the open slot 527ms
+ ✓ tests/integration/templates-sms.test.ts > C confirms the appointment and R makes a reschedule task 3081ms
+ ✓ tests/integration/templates-sms.test.ts > moving a cancelled, completed or past visit sends nothing 857ms
+ ✓ tests/integration/templates-sms.test.ts > a visit that starts before texts may go gets its confirmation and reminder by email at once, and no late text 555ms
+ ✓ tests/integration/templates-sms.test.ts > C or R with no appointment ahead, or read a day late, is a plain reply; STOP is never read as one 1848ms
+ ✓ tests/integration/templates-sms.test.ts > a text on Do not disturb goes by email only while email is not on Do not disturb too 332ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connect-invites.test.ts > the invite flow stores the refresh token for the invite's client and marks the connection connected 1927ms
+ ✓ tests/integration/connect-invites.test.ts > an expired, used or revoked invite answers 404 and stores nothing 1724ms
+ ✓ tests/integration/connect-invites.test.ts > the callback refuses a state made for another invite, a member's state, or another provider's state 868ms
+ ✓ tests/integration/connect-invites.test.ts > a Cancel on Google's page connects nothing and leaves the invite open for another try 234ms
+ ✓ tests/integration/connect-invites.test.ts > a try that did not connect opens the invite again: every permission unticked, then a second try connects 148ms
+ ✓ tests/integration/connect-invites.test.ts > a state past its 10 minutes sends the client to try once more, and the invite stays open 854ms
+ ✓ tests/integration/connect-invites.test.ts > a Stripe invite keeps only the account id, and is refused for a funding or credit-repair client 256ms
+ ✓ tests/integration/connect-invites.test.ts > only owners and admins make or cancel an invite, and only for a provider that takes one 175ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/connectors-calendar.test.ts > a moved appointment moves its reminders 469ms
+ ✓ tests/integration/connectors-calendar.test.ts > a 410 resets to a full sync 1801ms
+ ✓ tests/integration/connectors-calendar.test.ts > create event makes one event and is unknown on a lost outcome 497ms
+ ✓ tests/integration/connectors-calendar.test.ts > a poll stops at its deadline and the next one goes on from where it got to (carry 3) 2261ms
+ ✓ tests/integration/connectors-calendar.test.ts > a Calendar permission failure leaves the connection and Gmail on (carry 8b) 229ms
+ ✓ tests/integration/connectors-calendar.test.ts > a move a quiet full sync records still moves the reminder (review I1) 1353ms
+ ✓ tests/integration/connectors-calendar.test.ts > Create a calendar event leaves Google's own bookings alone and refuses a closed appointment (review I2) 499ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/hooks-recipes.test.ts > a Zapier-style POST with the right header key creates a contact and starts speed-to-lead 282ms
+ ✓ tests/integration/hooks-recipes.test.ts > a make lead with the header key is saved with the tool as its source 876ms
+ ✓ tests/integration/hooks-recipes.test.ts > a n8n lead with the header key is saved with the tool as its source 790ms
+ ✓ tests/integration/hooks-recipes.test.ts > a wrong or missing header key is refused 56ms
+ ✓ tests/integration/hooks-recipes.test.ts > a sender with the right key is never throttled: 121 good posts in a minute are all saved 1614ms
+ ✓ tests/integration/hooks-recipes.test.ts > past 120 refused posts in a minute an address answers 503 with Retry-After, even to the right key, before anything is read 975ms
+ ✓ tests/integration/hooks-recipes.test.ts > 400s after a good key are not counted: a keyed sender is never closed off by its own form bodies 1030ms
+ ✓ tests/integration/hooks-recipes.test.ts > a post with no name, email or phone answers 422 and the card says what to check 42ms
+ ✓ tests/integration/hooks-recipes.test.ts > a tool's own test record with test true is saved, tagged test_lead and starts nothing (M5) 872ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/hooks-google-ads.test.ts > a Google Ads lead creates a contact with source Google Ads and starts speed-to-lead 153ms
+ ✓ tests/integration/hooks-google-ads.test.ts > a repeated lead_id makes one run 926ms
+ ✓ tests/integration/hooks-google-ads.test.ts > a wrong google_key is refused with a 4xx (not retried by Google) 80ms
+ ✓ tests/integration/hooks-google-ads.test.ts > test data is accepted and tagged test_lead 811ms
+ ✓ tests/integration/hooks-google-ads.test.ts > a lead with only a work email and a work phone is saved with both 890ms
+ ✓ tests/integration/hooks-google-ads.test.ts > a lead with no name, email or phone answers 422, so the card does not say it was saved 44ms
+ ✓ tests/integration/hooks-google-ads.test.ts > an unknown extra field is ignored 46ms
+ ✓ tests/integration/conversation-export.test.ts > an export has the columns, the client's zone, who sent each, the notes, the injection guard, and records the audit 78ms
+ ✓ tests/integration/conversation-export.test.ts > a conversation the member does not reach is the same 404 as an unknown one, and another origin is refused; neither is recorded 29ms
+ ✓ tests/integration/conversation-export.test.ts > at most the newest 10,000 entries, and the last line says so 5430ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine-bulk.test.ts > a scheduled bulk add starts nothing before its time and every contact after it 1784ms
+ ✓ tests/integration/engine-bulk.test.ts > a drip of 3 batches starts one batch per interval 2531ms
+stderr | tests/integration/engine-bulk.test.ts > the send gate still applies: a contact without consent gets no text and the run goes on
+engine: a step failed {
+  code: 'NO_CONSENT',
+  runId: 20682,
+  nodeId: 'n_text0001',
+  clientId: 1220
+}
+
+ ✓ tests/integration/engine-bulk.test.ts > the send gate still applies: a contact without consent gets no text and the run goes on 221ms
+ ✓ tests/integration/engine-bulk.test.ts > the run log says Added in bulk by the owner, with the list's name 190ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/ai-review-reply.test.ts > a review gets a draft, an owner approves it with an edit, and the reply is posted 698ms
+ ✓ tests/integration/ai-review-reply.test.ts > an approved reply that promises results is not posted (the content gate on Google replies) 624ms
+ ✓ tests/integration/ai-review-reply.test.ts > the monthly cap stops AI steps into on_fail 508ms
+ ✓ tests/integration/ai-review-reply.test.ts > a Starter client (AI tier from its plan) runs the draft, counted against its written replies 528ms
+ ✓ tests/integration/ai-review-reply.test.ts > written replies at the plan's limit stop the step into on_fail, with nothing called 533ms
+ ✓ tests/integration/ai-review-reply.test.ts > with no AI key the step fails AI_NOT_CONFIGURED before a written reply is taken 512ms
+ ✓ tests/integration/ai-review-reply.test.ts > a client without the AI add-on, and a funding client, call nothing 1119ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/signing-write.test.ts > the preview is the PDF Save would make, with its boxes and values; staff cannot preview 131ms
+ ✓ tests/integration/signing-write.test.ts > a written template is saved, sent, changed to version 2, and the request sent earlier signs on its own file 677ms
+ ✓ tests/integration/signing-write.test.ts > a written template is refused in words: a box for a signer it does not have, a signer with no signature box, a logo that is not a PNG, staff 288ms
+ ✓ tests/integration/signing-write.test.ts > a written template with the deal's name, sent from a contact with no deal, says how to fix it 162ms
+ ✓ tests/integration/signing-write.test.ts > the saved contracts leave out every written version, and a refused save removes the file it stored 371ms
+ ✓ tests/integration/signing-write.test.ts > with 60 contracts whose newest 50 are written versions, the 10 uploads under them are still offered 36ms
+ ✓ tests/integration/signing-write.test.ts > the nightly sweep removes a superseded written version no request uses, and keeps the current one and one a request was sent with 1282ms
+ ✓ tests/integration/pack-templates.test.ts > version 2 applied to a client on version 1 adds only the templates and the tag; the version records a publish's providers 1352ms
+ ✓ tests/integration/pack-templates.test.ts > a client whose sending settings name Resend gets a version that needs Resend, as its publish would 1236ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/signing.test.ts > sending emails one link and the stored message has no token 928ms
+ ✓ tests/integration/signing.test.ts > a staff upload is checked and hashed before sending and the bytes never leave the action 670ms
+ ✓ tests/integration/signing.test.ts > view, consent and sign store a signed PDF whose hash matches and start Document signed 1013ms
+ ✓ tests/integration/signing.test.ts > a no-JS form post with consent signs in one request 248ms
+ ✓ tests/integration/signing.test.ts > a changed original is refused at signing (SG004) 214ms
+ ✓ tests/integration/signing.test.ts > a tampered signed file is refused on download and audited 217ms
+ ✓ tests/integration/signing.test.ts > downloads record one event per hour 315ms
+ ✓ tests/integration/signing.test.ts > sending again kills the old link 179ms
+ ✓ tests/integration/signing.test.ts > Send again uses the contact's current email and records it 300ms
+ ✓ tests/integration/signing.test.ts > asking for paper stops reminders and alerts the sender 161ms
+ ✓ tests/integration/signing.test.ts > a link of a Deleted client is not found 49ms
+ ✓ tests/integration/signing.test.ts > a lost send outcome stays unknown and is not made due again 113ms
+ ✓ tests/integration/signing.test.ts > a PDF that cannot be prepared for signing is refused when it is sent 168ms
+ ✓ tests/integration/signing.test.ts > a PDF with a script is refused when it is sent 148ms
+ ✓ tests/integration/signing.test.ts > a link made by a member's own hash does not resolve 99ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/signing-signers.test.ts > two signers sign in order and both get the signed copy 1862ms
+ ✓ tests/integration/signing-signers.test.ts > a drawn first signature reaches the final PDF 286ms
+ ✓ tests/integration/signing-signers.test.ts > a decline stops the request and tells earlier signers 1068ms
+ ✓ tests/integration/signing-signers.test.ts > void tells everyone who had a link 274ms
+ ✓ tests/integration/signing-signers.test.ts > in-person signing completes without an email link 347ms
+stderr | tests/integration/signing-signers.test.ts > a failed signed copy leaves no drawing behind
+signing link: could not sign { code: 'UNEXPECTED' }
+
+ ✓ tests/integration/signing-signers.test.ts > a failed signed copy leaves no drawing behind 233ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/signing-fields.test.ts > a workflow step sends from a template to the run's contact 313ms
+ ✓ tests/integration/signing-fields.test.ts > a repeat of one signing step that reaches the database sends one request and one email 29ms
+ ✓ tests/integration/signing-fields.test.ts > a member signer who left the client fails the step SIGNER_NOT_MEMBER 766ms
+ ✓ tests/integration/signing-fields.test.ts > two signers fill their own fields and the final PDF draws every field 383ms
+ ✓ tests/integration/signing-fields.test.ts > the template PDF opens only through vault_open with fresh MFA 1051ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/hooks-out.test.ts > an outbound webhook step posts only the chosen fields, signed, with the step key as webhook-id 194ms
+ ✓ tests/integration/hooks-out.test.ts > a deal's run sends the deal's name, value and stage 136ms
+stderr | tests/integration/hooks-out.test.ts > a delivery records its time and status on the endpoint
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_503',
+  runId: 20698,
+  nodeId: 'n_hook0001',
+  clientId: 1240
+}
+
+ ✓ tests/integration/hooks-out.test.ts > a resend after a lost outcome uses the same webhook-id 251ms
+ ✓ tests/integration/hooks-out.test.ts > a delivery records its time and status on the endpoint 194ms
+stderr | tests/integration/hooks-out.test.ts > an SSRF target is refused and the run follows on_fail
+engine: a provider call failed {
+  code: 'WEBHOOK_ADDRESS_REFUSED',
+  runId: 20700,
+  nodeId: 'n_hook0001',
+  clientId: 1242
+}
+
+stderr | tests/integration/hooks-out.test.ts > an SSRF target is refused and the run follows on_fail
+engine: a step failed {
+  code: 'WEBHOOK_ADDRESS_REFUSED',
+  runId: 20700,
+  nodeId: 'n_hook0001',
+  clientId: 1242
+}
+
+stderr | tests/integration/hooks-out.test.ts > a webhook that got no answer goes again with the same webhook-id (EN53)
+engine: a provider call failed {
+  code: 'WEBHOOK_TIMEOUT',
+  runId: 20701,
+  nodeId: 'n_hook0001',
+  clientId: 1243
+}
+
+ ✓ tests/integration/hooks-out.test.ts > an SSRF target is refused and the run follows on_fail 273ms
+ ✓ tests/integration/hooks-out.test.ts > a webhook that got no answer goes again with the same webhook-id (EN53) 207ms
+ ✓ tests/integration/hooks-out.test.ts > an answer whose body never ends still counts, and the endpoint keeps its real status 1658ms
+stderr | tests/integration/hooks-out.test.ts > a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_401',
+  runId: 20703,
+  nodeId: 'n_hook0001',
+  clientId: 1245
+}
+
+stderr | tests/integration/hooks-out.test.ts > a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung
+engine: a step failed {
+  code: 'WEBHOOK_HTTP_401',
+  runId: 20703,
+  nodeId: 'n_hook0001',
+  clientId: 1245
+}
+
+stderr | tests/integration/hooks-out.test.ts > a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_302',
+  runId: 20704,
+  nodeId: 'n_hook0001',
+  clientId: 1246
+}
+
+stderr | tests/integration/hooks-out.test.ts > a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung
+engine: a step failed {
+  code: 'WEBHOOK_HTTP_302',
+  runId: 20704,
+  nodeId: 'n_hook0001',
+  clientId: 1246
+}
+
+stderr | tests/integration/hooks-out.test.ts > a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_429',
+  runId: 20705,
+  nodeId: 'n_hook0001',
+  clientId: 1247
+}
+
+stderr | tests/integration/hooks-out.test.ts > a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung
+engine: a provider call failed {
+  code: 'WEBHOOK_HTTP_429',
+  runId: 20705,
+  nodeId: 'n_hook0001',
+  clientId: 1247
+}
+
+stderr | tests/integration/hooks-out.test.ts > a funding client's webhook never carries an invoice total
+engine: a provider call failed {
+  code: 'WEBHOOK_FIELD_NOT_ALLOWED',
+  runId: 20706,
+  nodeId: 'n_hook0001',
+  clientId: 1248
+}
+
+stderr | tests/integration/hooks-out.test.ts > a funding client's webhook never carries an invoice total
+engine: a step failed {
+  code: 'WEBHOOK_FIELD_NOT_ALLOWED',
+  runId: 20706,
+  nodeId: 'n_hook0001',
+  clientId: 1248
+}
+
+ ✓ tests/integration/hooks-out.test.ts > a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung 548ms
+ ✓ tests/integration/hooks-out.test.ts > a funding client's webhook never carries an invoice total 296ms
+stderr | tests/integration/hooks-out.test.ts > another client's endpoint, an inbound one or a switched-off one is never posted to
+engine: a provider call failed {
+  code: 'WEBHOOK_ENDPOINT_MISSING',
+  runId: 20708,
+  nodeId: 'n_hook0001',
+  clientId: 1250
+}
+
+stderr | tests/integration/hooks-out.test.ts > another client's endpoint, an inbound one or a switched-off one is never posted to
+engine: a step failed {
+  code: 'WEBHOOK_ENDPOINT_MISSING',
+  runId: 20708,
+  nodeId: 'n_hook0001',
+  clientId: 1250
+}
+
+stderr | tests/integration/hooks-out.test.ts > another client's endpoint, an inbound one or a switched-off one is never posted to
+engine: a provider call failed {
+  code: 'WEBHOOK_ENDPOINT_MISSING',
+  runId: 20709,
+  nodeId: 'n_hook0001',
+  clientId: 1250
+}
+
+stderr | tests/integration/hooks-out.test.ts > another client's endpoint, an inbound one or a switched-off one is never posted to
+engine: a step failed {
+  code: 'WEBHOOK_ENDPOINT_MISSING',
+  runId: 20709,
+  nodeId: 'n_hook0001',
+  clientId: 1250
+}
+
+stderr | tests/integration/hooks-out.test.ts > another client's endpoint, an inbound one or a switched-off one is never posted to
+engine: a provider call failed {
+  code: 'WEBHOOK_ENDPOINT_OFF',
+  runId: 20710,
+  nodeId: 'n_hook0001',
+  clientId: 1250
+}
+
+stderr | tests/integration/hooks-out.test.ts > another client's endpoint, an inbound one or a switched-off one is never posted to
+engine: a step failed {
+  code: 'WEBHOOK_ENDPOINT_OFF',
+  runId: 20710,
+  nodeId: 'n_hook0001',
+  clientId: 1250
+}
+
+ ✓ tests/integration/hooks-out.test.ts > another client's endpoint, an inbound one or a switched-off one is never posted to 368ms
+ ✓ tests/integration/hooks-out.test.ts > a step sends only the values its endpoint allows, and an endpoint that allows none sends no values (EN57) 179ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/contact-dnd.test.ts > STOP turns texts on, and a queued text is blocked with DND; the run goes on 360ms
+ ✓ tests/integration/contact-dnd.test.ts > staff turn email on from the contact page: an email step is blocked with DND, and the change is audited 980ms
+ ✓ tests/integration/contact-dnd.test.ts > a member can turn off a STOP's switch only once confirmed; the audit names the source; texts stay blocked by the opt-out until START 1097ms
+ ✓ tests/integration/contact-dnd.test.ts > the workflow step turns switches on and off, an opt-out's too, and the run log names the one it removed 152ms
+ ✓ tests/integration/contact-dnd.test.ts > the unsubscribe link turns no switch on: the marketing consent is revoked and a transactional email still goes (EN129) 258ms
+ ✓ tests/integration/contact-dnd.test.ts > a GHL import's switches never take over a STOP's row, and a STOP never takes over the import's (EN130) 69ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/client-trash.test.ts > a webhook delivery to a client in Deleted is the 404 of an unknown address and saves nothing; after Restore it is delivered 850ms
+ ✓ tests/integration/client-trash.test.ts > a lead queued just before the delete starts nothing, not even after the restore (EN102) 124ms
+ ✓ tests/integration/client-trash.test.ts > a run waiting at the delete does not send after the restore; the owner resumes it from the run log (EN102) 238ms
+ ✓ tests/integration/client-trash.test.ts > a schedule that came due while the client was in Deleted does not fire on the restore (EN102) 106ms
+ ✓ tests/integration/client-trash.test.ts > a document link of a client in Deleted is a dead link until the client is restored 45ms
+ ✓ tests/integration/client-trash.test.ts > a client in Deleted: the review link is dead until the Restore, the unsubscribe link still records the opt-out (EN109) 1716ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/client-messages.test.ts > a funding status update goes by text through GHL to a contact with a deal and SMS consent 463ms
+ ✓ tests/integration/client-messages.test.ts > the same message to a contact without SMS consent goes by email 341ms
+ ✓ tests/integration/client-messages.test.ts > a credit-repair client set to Twilio texts nothing and emails instead 301ms
+ ✓ tests/integration/client-messages.test.ts > a message naming AI or the CRM becomes a staff task and nothing is sent 273ms
+ ✓ tests/integration/client-messages.test.ts > the first opening follows the gate's day rules on every day of the week 4ms
+ ✓ tests/integration/client-messages.test.ts > a text due at 21:00 local waits for the next opening (09:00, or 12:00 on a Sunday) 362ms
+ ✓ tests/integration/client-messages.test.ts > a lost send is never re-sent 344ms
+ ✓ tests/integration/client-messages.test.ts > a contact named Claude gets the status update 336ms
+ ✓ tests/integration/client-messages.test.ts > a status update is for funding deals with a contact 95ms
+ ✓ tests/integration/client-messages.test.ts > a second status update while one waits is refused in words (review m5) 374ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/demo.test.ts > a demo agency's send calls no provider and records Demo: not sent 144ms
+ ✓ tests/integration/demo.test.ts > a demo agency's text calls no provider and records Demo: not sent, with its first-text STOP line 137ms
+ ✓ tests/integration/demo.test.ts > a demo agency's outbound webhook posts nothing 172ms
+ ✓ tests/integration/demo.test.ts > a demo agency's email through Gmail never reaches Google 130ms
+ ✓ tests/integration/demo.test.ts > no connector executor runs for a demo agency's client 621ms
+ ✓ tests/integration/demo.test.ts > the send gate still runs for a demo agency: a text without consent is blocked with its task, and nothing is sent 119ms
+ ✓ tests/integration/demo.test.ts > the send gate still runs for a demo agency: a text at night waits for the morning, and nothing is sent 124ms
+ ✓ tests/integration/demo.test.ts > a demo agency's blocked text takes its email fallback, recorded Demo: not sent 134ms
+ ✓ tests/integration/demo.test.ts > in one tick a demo client's email is recorded and a real client's goes to its provider 180ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+stderr | tests/integration/engine-alerts.test.ts > a new lead alerts the assigned person in the app, once, even when the step is retried
+engine: a provider call failed {
+  code: 'EMAIL_NETWORK',
+  runId: 20728,
+  nodeId: 'n_note0001',
+  clientId: 1284
+}
+
+ ✓ tests/integration/engine-alerts.test.ts > a new lead alerts the assigned person in the app, once, even when the step is retried 740ms
+ ✓ tests/integration/engine-alerts.test.ts > with nobody assigned the alert goes to owners and admins and the run says so 487ms
+ ✓ tests/integration/engine-alerts.test.ts > an older Notify the team step still makes a task and an email 192ms
+ ✓ tests/integration/engine-alerts.test.ts > three leads in a burst with the same words are three alerts, each opening its own lead 160ms
+ ✓ tests/integration/engine-alerts.test.ts > the task and the alert never keep a link token, even one the message asks for 178ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine-other-workflows.test.ts > Add to another workflow starts the target once, even when the step is retried 300ms
+stderr | tests/integration/engine-other-workflows.test.ts > a workflow named by its key is found in the run's own client only
+engine: a step failed {
+  code: 'TARGET_GONE',
+  runId: 20738,
+  nodeId: 'n_start002',
+  clientId: 1290
+}
+
+ ✓ tests/integration/engine-other-workflows.test.ts > a workflow named by its key is found in the run's own client only 225ms
+ ✓ tests/integration/engine-other-workflows.test.ts > a workflow that adds itself is stopped by the self-trigger guard 185ms
+ ✓ tests/integration/engine-other-workflows.test.ts > two workflows that add each other stop at 10 runs a day each (the runs-per-day guard) 546ms
+ ✓ tests/integration/engine-other-workflows.test.ts > Remove from a workflow ends the contact's run in the other workflow and says which workflow removed it 262ms
+ ✓ tests/integration/engine-other-workflows.test.ts > removing them from this workflow, or from all of them, ends this run too 622ms
+stderr | tests/integration/engine-other-workflows.test.ts > a target that is off fails into the on_fail task with the reason in words
+engine: a step failed {
+  code: 'TARGET_NOT_STARTABLE',
+  runId: 20767,
+  nodeId: 'n_start001',
+  clientId: 1296
+}
+
+stderr | tests/integration/engine-other-workflows.test.ts > a target that is off fails into the on_fail task with the reason in words
+engine: a step failed {
+  code: 'TARGET_NOT_STARTABLE',
+  runId: 20767,
+  nodeId: 'n_start002',
+  clientId: 1296
+}
+
+ ✓ tests/integration/engine-other-workflows.test.ts > a target that is off fails into the on_fail task with the reason in words 222ms
+stderr | tests/integration/engine-other-workflows.test.ts > a calculation on an empty field or one that divides by 0 fails with a plain reason, and nothing is stored
+engine: a step failed {
+  code: 'CALC_EMPTY',
+  runId: 20770,
+  nodeId: 'n_calc0001',
+  clientId: 1298
+}
+
+ ✓ tests/integration/engine-other-workflows.test.ts > adding 6 months to a service date and $50.00 to a balance 174ms
+stderr | tests/integration/engine-other-workflows.test.ts > a calculation on an empty field or one that divides by 0 fails with a plain reason, and nothing is stored
+engine: a step failed {
+  code: 'CALC_DIVIDE_BY_ZERO',
+  runId: 20769,
+  nodeId: 'n_calc0001',
+  clientId: 1298
+}
+
+stderr | tests/integration/engine-other-workflows.test.ts > a calculation on an empty field or one that divides by 0 fails with a plain reason, and nothing is stored
+engine: a step failed {
+  code: 'CALC_EMPTY',
+  runId: 20770,
+  nodeId: 'n_calc0002',
+  clientId: 1298
+}
+
+stderr | tests/integration/engine-other-workflows.test.ts > a calculation on an empty field or one that divides by 0 fails with a plain reason, and nothing is stored
+engine: a step failed {
+  code: 'CALC_TYPE',
+  runId: 20770,
+  nodeId: 'n_calc0003',
+  clientId: 1298
+}
+
+stderr | tests/integration/engine-other-workflows.test.ts > a calculation on an empty field or one that divides by 0 fails with a plain reason, and nothing is stored
+engine: a step failed {
+  code: 'CALC_TYPE',
+  runId: 20769,
+  nodeId: 'n_calc0003',
+  clientId: 1298
+}
+
+ ✓ tests/integration/engine-other-workflows.test.ts > a calculation on an empty field or one that divides by 0 fails with a plain reason, and nothing is stored 184ms
+ ✓ tests/integration/engine-other-workflows.test.ts > a funding client's calculation keeps no amount in the run's values or history (EN10) 115ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+stderr | tests/integration/payments.test.ts > payment.create_link creates one link per step key, even when retried
+engine: a provider call failed {
+  code: 'STRIPE_TIMEOUT',
+  runId: 20773,
+  nodeId: 'n_link0001',
+  clientId: 1301
+}
+
+ ✓ tests/integration/payments.test.ts > a payment event marks the deal paid, updates its value, writes the timeline and starts payment.received workflows 1705ms
+stderr | tests/integration/payments.test.ts > a credit-repair workflow's payment link step fails into its on_fail and calls no provider
+engine: a provider call failed {
+  code: 'CREDIT_REPAIR_CHARGE_ONLY',
+  runId: 20774,
+  nodeId: 'n_link0001',
+  clientId: 1302
+}
+
+stderr | tests/integration/payments.test.ts > a credit-repair workflow's payment link step fails into its on_fail and calls no provider
+engine: a step failed {
+  code: 'CREDIT_REPAIR_CHARGE_ONLY',
+  runId: 20774,
+  nodeId: 'n_link0001',
+  clientId: 1302
+}
+
+ ✓ tests/integration/payments.test.ts > payment.create_link creates one link per step key, even when retried 221ms
+ ✓ tests/integration/payments.test.ts > a credit-repair workflow's payment link step fails into its on_fail and calls no provider 165ms
+ ✓ tests/integration/payments.test.ts > a provider payment on a funding deal records the payment and leaves the deal alone 67ms
+ ✓ tests/integration/payments.test.ts > a branch on invoice status is paid skips the reminder for a paid invoice 171ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/payments-text-to-pay.test.ts > a text-to-pay before A2P approval is refused with the reason and offers email 276ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > after approval the text goes with the link 148ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a double click makes one link and one message 170ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a credit-repair client's text-to-pay is refused and calls no provider 84ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > with Manual as the default provider there is no link to send 96ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a one-off message from a member ends a wait for a team reply 279ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a message naming AI to a funding client's customer is refused before anything is sent 89ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a funding client's payment request keeps neither the link nor the amount in the stored copy (EN10) 105ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a payment request refused for its words makes no payment link (M1) 130ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a repeated request whose first send was lost says it is not known, never Sent (M3) 110ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > a member's message goes on a closed day, and quiet hours still hold a text (M7) 211ms
+ ✓ tests/integration/payments-text-to-pay.test.ts > an unsent request's link is turned off and voided; a request names the contact's deal; a changed amount gets a fresh key 298ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine-branches.test.ts > a branch on deal value sends big deals one way and small deals the other 217ms
+ ✓ tests/integration/engine-branches.test.ts > a contact's run reads its most recently updated deal, open or closed 97ms
+ ✓ tests/integration/engine-branches.test.ts > a deal is in its first stage until it moves on 112ms
+ ✓ tests/integration/engine-branches.test.ts > a contact agreed to marketing or service calls by their newest call consent of that purpose, unless calls are on Do not disturb 169ms
+ ✓ tests/integration/engine-branches.test.ts > an invoice is a part payment when it is one payment of a split invoice 71ms
+ ✓ tests/integration/engine-branches.test.ts > a branch on which trigger started the run 180ms
+ ✓ tests/integration/engine-branches.test.ts > a web lead that made its contact records the first matching trigger, and the branch follows it 161ms
+ ✓ tests/integration/engine-branches.test.ts > contact conditions agree with contacts_in_segment 236ms
+ ✓ tests/integration/engine-branches.test.ts > contact conditions agree with contacts_in_segment across the client's midnight (EN70) 177ms
+ ✓ tests/integration/engine-branches.test.ts > a branch on "appointment status is confirmed" takes the confirmed path 205ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine-assign.test.ts > only unassigned skips a contact that already has an owner 137ms
+ ✓ tests/integration/engine-assign.test.ts > two ticks at once give 10 leads 5 and 5 to two people 324ms
+stderr | tests/integration/engine-assign.test.ts > nobody left to assign makes the on_fail task
+engine: a step failed {
+  code: 'NO_ASSIGNEE',
+  runId: 20798,
+  nodeId: 'n_own0001',
+  clientId: 1329
+}
+
+ ✓ tests/integration/engine-assign.test.ts > nobody left to assign makes the on_fail task 983ms
+ ✓ tests/integration/engine-assign.test.ts > an older { user_id } step still makes that one person the owner 188ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine-waits.test.ts > a recurring wait resumes at the next Tuesday 9:00 in the contact's zone 287ms
+ ✓ tests/integration/engine-waits.test.ts > with the business time zone setting it uses the client's zone 250ms
+ ✓ tests/integration/engine-waits.test.ts > a condition wait goes on at the next tick after the deal moves to won 304ms
+ ✓ tests/integration/engine-waits.test.ts > a condition wait re-checks without writing history and takes its timeout path at max_days 552ms
+ ✓ tests/integration/engine-waits.test.ts > a contact workflow waiting for the deal to be won finishes when the contact's deal is won 261ms
+ ✓ tests/integration/engine-waits.test.ts > a deal won while its re-check is running is seen within the same tick 308ms
+ ✓ tests/integration/engine-waits.test.ts > a deal won while the run is arriving at its condition wait is seen within the same tick 221ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/approvals.test.ts > a run waits at the approval with a task for the approver 220ms
+ ✓ tests/integration/approvals.test.ts > an approved draft is sent with the approver's edit 244ms
+ ✓ tests/integration/approvals.test.ts > a rejected draft exits without sending 223ms
+ ✓ tests/integration/approvals.test.ts > a timed-out approval never sends and makes an escalation task 301ms
+ ✓ tests/integration/approvals.test.ts > a timed-out approval's own steps end the run, never rejoining the send after it (ledger l.58) 258ms
+stderr | tests/integration/approvals.test.ts > a draft written again after its approval is never sent (EN23)
+engine: a step failed {
+  code: 'DRAFT_NOT_APPROVED',
+  runId: 20813,
+  nodeId: 'n_mail0001',
+  clientId: 1344
+}
+
+ ✓ tests/integration/approvals.test.ts > a draft written again after its approval is never sent (EN23) 234ms
+stderr | tests/integration/approvals.test.ts > an approved edit for a funding client still passes the copy rules
+engine: a step failed {
+  code: 'CLIENT_COPY_CLAIM',
+  runId: 20814,
+  nodeId: 'n_mail0001',
+  clientId: 1345
+}
+
+ ✓ tests/integration/approvals.test.ts > an approved edit for a funding client still passes the copy rules 208ms
+ ✓ tests/integration/approvals.test.ts > a page left open from an earlier wait decides nothing (review I1) 135ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/partner-documents.test.ts > nothing goes before the templates are chosen; the starter agreement and W-9 become the client's templates in one click 705ms
+ ✓ tests/integration/partner-documents.test.ts > the agreement goes to the partner's new contact by email, and the partner signs it from the portal (acceptance 1, 4) 452ms
+ ✓ tests/integration/partner-documents.test.ts > the W-9: the taxpayer ID goes into the vault through the portal, sealed, only once; then she signs (acceptance 2, 3, 4) 375ms
+ ✓ tests/integration/partner-documents.test.ts > the taxpayer ID is in no email, log, event, alert, timeline or audit row (acceptance 3) 8ms
+ ✓ tests/integration/partner-documents.test.ts > a partner on no commission gets the no-commission agreement when only that template is chosen, and its own file is the one checked (R1) 458ms
+ ✓ tests/integration/partner-documents.test.ts > a signed agreement goes again to the new person after the sign-in email changes (R2 a) 147ms
+ ✓ tests/integration/partner-documents.test.ts > a session gets 10 Sign or taxpayer ID posts in 15 minutes, then is asked to wait (C43) 225ms
+ ✓ tests/integration/partner-documents.test.ts > a partner whose file already holds their SSN links it by typing it, then signs the W-9 (I1); an ITIN typed as an SSN is refused in words (m2) 263ms
+ ✓ tests/integration/partner-import.test.ts > a missing --client, or a client with no partner program, is refused and nothing is written 581ms
+ ✓ tests/integration/partner-import.test.ts > a Supabase that is not on this machine is refused unless --target names it 512ms
+ ✓ tests/integration/partner-import.test.ts > the dry run writes nothing and says what it would do, with no name, email or code 374ms
+ ✓ tests/integration/partner-import.test.ts > --apply imports partners with their old codes, skips admins, keeps an unmatched referral, invents no consent 355ms
+ ✓ tests/integration/partner-import.test.ts > --apply a second time adds nothing, not even a person for a partner whose email staff changed 295ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine-window.test.ts > an email outside the send window waits for it, then sends once 249ms
+ ✓ tests/integration/engine-window.test.ts > an internal step is not held by the send window 252ms
+ ✓ tests/integration/engine-window.test.ts > the window uses the contact's zone and falls back to the client's 553ms
+stderr | tests/integration/engine-window.test.ts > a funding client's from-name with a claim is refused like the same words in the subject
+engine: a step failed {
+  code: 'CLIENT_COPY_CLAIM',
+  runId: 20822,
+  nodeId: 'n_mail0001',
+  clientId: 1355
+}
+
+ ✓ tests/integration/engine-window.test.ts > inside the window an email goes at once 131ms
+ ✓ tests/integration/engine-window.test.ts > a funding client's from-name with a claim is refused like the same words in the subject 130ms
+ ✓ tests/integration/vault.test.ts > a staff upload lands encrypted: the stored object is not the file and unseals with the issued key 222ms
+ ✓ tests/integration/vault.test.ts > the owner opens it after a fresh verify; the object at the signed URL unseals to the original bytes 115ms
+ ✓ tests/integration/vault.test.ts > a number saved through the server reveals for the owner, and staff without the grant cannot replace it 162ms
+ ✓ tests/integration/vault.test.ts > a path outside the client is refused before any Storage call 2ms
+ ✓ tests/integration/vault.test.ts > disposal removes the object and the key and keeps the record 351ms
+ ✓ tests/integration/vault.test.ts > the dispose route answers 401 to a wrong bearer and 405 to GET 14ms
+ ✓ tests/integration/vault.test.ts > a deleted client's vault files are removed by the daily run, a run that stopped part way is finished, and no other client's file is touched 141ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/signing-bulk.test.ts > one template to several contacts: each their own request with their own values, through the send gate 283ms
+ ✓ tests/integration/signing-bulk.test.ts > only owners and admins start one, and at most 500 contacts go in one send 50ms
+ ✓ tests/integration/signing-bulk.test.ts > an item whose tick was cut off is taken up again, and Pause stops the rest until Resume 295ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/scheduled-messages.test.ts > a scheduled text goes once, from the chosen number, as the member who scheduled it; two drains at once send it once 325ms
+ ✓ tests/integration/scheduled-messages.test.ts > a text the provider refuses records the provider's code, on the row and on its message 290ms
+ ✓ tests/integration/scheduled-messages.test.ts > an email's copies: a contact's opt-out is refused by name; another address goes and is kept on the message 471ms
+ ✓ tests/integration/scheduled-messages.test.ts > a demo agency's Send now and Send later call no provider and record Demo: not sent 365ms
+ ✓ tests/integration/scheduled-messages.test.ts > Send later past a year is refused on the date field, and so is the database's CV003 324ms
+ ✓ tests/integration/offers.test.ts > offers published at once on a deal with no open link make one link, and every offer is on it 77ms
+ ✓ tests/integration/offers.test.ts > stips asked at once on a deal with no open link make one link, with one reminder counting them all 135ms
+ ✓ tests/integration/offers.test.ts > a link shows and chooses no offer once its deal belongs to another contact 77ms
+ ✓ tests/integration/offers.test.ts > without the lender hub the link lists no offer and refuses the choice; the add-on or an own account brings it back 77ms
+ ✓ tests/integration/offers.test.ts > a document, offer or stip link resolves only with the token the server issued, never with one the member chose 132ms
+ ✓ tests/integration/offers.test.ts > an unissued link is never reused, a failed issue turns the link off, and an issued link is the deal's open link 931ms
+ ✓ tests/integration/offers.test.ts > a proposal link resolves only with the token the server issued, never with one the owner chose 62ms
+ ✓ tests/integration/document-link.test.ts > a client uploads through the link: issue, encrypted upload, complete, and the owner opens the same bytes 205ms
+ ✓ tests/integration/document-link.test.ts > the link never returns a file: the view has titles and statuses only 37ms
+ ✓ tests/integration/document-link.test.ts > a 51st upload and a 26 MB file are refused 46ms
+ ✓ tests/integration/document-link.test.ts > everything else is Not found: a dead or malformed token, another link's or a received request, a bad body, a box the page cannot say in full 66ms
+ ✓ tests/integration/document-link.test.ts > one Confirm with two boxes ticked and one not records exactly the two, each on its own 73ms
+ ✓ tests/integration/document-link.test.ts > the scope keys a box may hold, and the recipient it must name, are the database's lists 61ms
+ ✓ tests/integration/document-link.test.ts > the funding products the action offers are the database's list 5ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/signing-handoff.test.ts > the signer hands it on: their link dies, the new person signs on their own link, and the certificate shows the hand-off 271ms
+ ✓ tests/integration/signing-handoff.test.ts > a refused hand-off says why, and the link still works 156ms
+ ✓ tests/integration/signing-handoff.test.ts > the sender replaces the signer whose turn it is and a signer still waiting 445ms
+ ✓ tests/integration/partner-portal.test.ts > an owner adds a partner; the person gets an invite with a sign-in link 94ms
+ ✓ tests/integration/partner-portal.test.ts > sign-in round trip: email, link, button, session, sign-out 47ms
+ ✓ tests/integration/partner-portal.test.ts > an unknown email gets the same answer and no email 17ms
+ ✓ tests/integration/partner-portal.test.ts > a POST without the app's Origin is refused, and uses nothing 10ms
+ ✓ tests/integration/partner-portal.test.ts > a malformed address or email gets plain answers 1ms
+ ✓ tests/integration/partner-portal.test.ts > send a sign-in link to all active partners 979ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/scoring.test.ts > a workflow filtered on score >= 30 starts when a payment lifts the score past 30 249ms
+ ✓ tests/integration/scoring.test.ts > a branch on score at least 30 takes the hot path 218ms
+<claude-code-hint v="1" type="plugin" value="stripe@claude-plugins-official" />
+ ✓ tests/integration/engine-route.test.ts > without WORKER_SECRET the route answers 500 and says nothing more 8ms
+ ✓ tests/integration/engine-route.test.ts > a wrong bearer token answers 401 78ms
+ ✓ tests/integration/engine-route.test.ts > GET answers 405 with Allow: POST 3ms
+ ✓ tests/integration/engine-route.test.ts > a right bearer runs one tick and returns its counts 141ms
+ ✓ tests/integration/engine-route.test.ts > a workflow switched on now ignores the events queued before it, as the demo seed's are (EN39) 158ms
+ ✓ tests/integration/engine-route.test.ts > a failed tick answers 500 and logs a code only 5ms
+ ✓ tests/integration/partner-referrals.test.ts > a partner's referral is refused without the app's Origin or the session's CSRF token, and nothing is stored 11ms
+ ✓ tests/integration/partner-referrals.test.ts > a missing business name or tick is refused with the entries kept (acceptance 1) 19ms
+ ✓ tests/integration/partner-referrals.test.ts > the form: stored, the partner is told, the owner confirms by the emailed button, and only then consents (email and voice, never sms) 96ms
+ ✓ tests/integration/partner-referrals.test.ts > the link: double opt-in (EN210): the owner is emailed a button, and consent is recorded only when they press it; a filled hidden field stores nothing 79ms
+ ✓ tests/integration/partner-referrals.test.ts > a partner reads only their own referrals, in words, with no stage, amount, fee or rate (acceptance 4, 9) 40ms
+ ✓ tests/integration/partner-refusals.test.ts > staff refusals: not a funding client, no program yet, an email already used 49ms
+ ✓ tests/integration/partner-refusals.test.ts > documents: no template chosen, no W-9 without commission, a paused partner 34ms
+ ✓ tests/integration/partner-refusals.test.ts > commissions: no rate for a partner who earns none, no payout before the documents (Task 94d) 12ms
+ ✓ tests/integration/partner-refusals.test.ts > the portal side: a 4th live link, a program whose pipeline is missing 28ms
+ ✓ tests/integration/conversation-notes.test.ts > a note that only masking makes too long is refused under its box with plain words 96ms
+ ✓ tests/integration/conversation-notes.test.ts > a note that fits is saved masked, and an edit that masking makes too long is refused the same way 156ms
+ ✓ tests/integration/funding-money.test.ts > concurrent Mark funded calls create one fee line 104ms
+ ✓ tests/integration/checklist.test.ts > concurrent presses add each checklist task once 85ms
+ ✓ tests/integration/checklist.test.ts > a deleted checklist task is added again 29ms
+ ✓ tests/integration/checklist.test.ts > a later press returns no rows, and another deal gets its own tasks 40ms
+ ✓ tests/integration/lenders.test.ts > the first load adds every program, its lender once as a prospect, and every criteria item with its sources 61ms
+ ✓ tests/integration/lenders.test.ts > a lender edited after the first load keeps the edit after a second load, and nothing is added twice 39ms
+ ✓ tests/integration/lenders.test.ts > a program removed since is added back to its lender, and only it 35ms
+ ✓ tests/integration/lenders.test.ts > Submissions in the last 30 days counts the submissions sent in that window 30ms
+ ✓ tests/integration/worker-route.test.ts > answers 401 without the secret, with a wrong one (any length), or with another scheme, and runs nothing 51ms
+ ✓ tests/integration/worker-route.test.ts > answers 200 with { processed } for the right secret, and runs the queued job 85ms
+ ✓ tests/integration/worker-route.test.ts > trims the secret of the environment as the cron job trims its Vault copy: a trailing line break does not lock the worker out 14ms
+ ✓ tests/integration/worker-route.test.ts > says only 'Worker not configured' when the secret is not set, even for a request that sends one 8ms
+ ✓ tests/integration/worker-route.test.ts > answers GET with 405 and says POST is the method 8ms
+ ✓ tests/integration/worker-route.test.ts > answers 500 without details when the run itself fails 8ms
+ ✓ tests/integration/usage.test.ts > two takes at once for the last unit: one ok, one limit 77ms
+ ✓ tests/integration/agency-offer.test.ts > a pre-feature row (addons '{}') reads, with its saved plans and lines kept and the defaults for every add-on part 9ms
+
+ Test Files  75 passed (75)
+      Tests  757 passed (757)
+   Start at  19:50:49
+   Duration  1049.49s (tests 97%, import 3%)
+
+exit 0
