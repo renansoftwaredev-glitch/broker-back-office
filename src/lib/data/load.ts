@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import type { EmailState, SigningRow } from "@/lib/signing/state";
+import { type TranscriptView, transcriptView } from "@/lib/calls/words";
 import { contactName } from "@/lib/contacts/phone";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -292,6 +293,7 @@ export type TimelineCall = {
   voicemail: string | null;
   recording_seconds: number | null;
   recording: string | null;
+  notes?: { view: TranscriptView; noun: "call" | "voicemail" } | null; // Task R4b-3: its transcript and AI summary, when there is one
 };
 export async function timelineCalls(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
@@ -304,13 +306,21 @@ export async function timelineCalls(
   });
   if (ids.length === 0) return new Map();
   const found = rows(
-    await supabase.from("calls").select("id, direction, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref").eq("client_id", clientId).in("id", ids),
+    await supabase
+      .from("calls")
+      .select("id, direction, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, call_transcripts(status, body, summary, summary_skip, failure, created_at, updated_at)")
+      .eq("client_id", clientId)
+      .in("id", ids),
     "load the timeline's calls",
   );
+  const now = new Date();
   return new Map(
-    found.map(({ id, voicemail_ref, recording_ref, ...call }) => {
+    found.map(({ id, voicemail_ref, recording_ref, call_transcripts, ...call }) => {
       const play = `/clients/${clientId}/calls/${id}/voicemail`;
-      return [id, { ...call, voicemail: voicemail_ref ? play : null, recording: recording_ref ? `${play}?part=recording` : null }];
+      const noun = recording_ref ? ("call" as const) : ("voicemail" as const);
+      const transcript = call_transcripts[0];
+      const notes = transcript ? { view: transcriptView(transcript, now, noun), noun } : null;
+      return [id, { ...call, voicemail: voicemail_ref ? play : null, recording: recording_ref ? `${play}?part=recording` : null, notes }];
     }),
   );
 }

@@ -75,3 +75,12 @@ describe("transcriptView", () => {
     expect(summaryLines(null)).toBeNull();
   });
 });
+
+// Task R4b-3 (5): a call's transcript and summary never reach a customer: no placeholder names them, so no message can carry them
+describe("workflow use", () => {
+  it("no placeholder reads a call's transcript or summary", async () => {
+    const { PLACEHOLDERS, renderText } = await import("@/lib/automation/placeholders");
+    expect(Object.keys(PLACEHOLDERS).filter((key) => /transcript|summary/i.test(key))).toEqual([]);
+    expect(renderText("Hi {{call.summary}}", {} as never)).toMatchObject({ ok: false, code: "UNKNOWN_PLACEHOLDER" });
+  });
+});

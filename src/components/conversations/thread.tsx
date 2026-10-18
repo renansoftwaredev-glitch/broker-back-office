@@ -2,6 +2,7 @@ import { CalendarClock, Mail, MessageSquare, NotebookPen, Phone, PhoneIncoming, 
 import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
+import { CallNotes } from "@/components/call-notes";
 import { CallButton, CallOutcome } from "@/components/calls";
 import { Composer, type ComposerProps } from "@/components/conversations/composer";
 import { DeletedNote, NoteActions } from "@/components/conversations/note";
@@ -10,7 +11,7 @@ import { ThreadActions } from "@/components/conversations/thread-actions";
 import { BackToList, FocusOnOpen } from "@/components/conversations/thread-focus";
 import { type TeamOption } from "@/components/owner-form";
 import type { CallReady } from "@/lib/calls/ready";
-import { callStateWords, outcomeLocked, outcomeOffered, placedWords } from "@/lib/calls/words";
+import { callStateWords, outcomeLocked, outcomeOffered, placedWords, transcriptView } from "@/lib/calls/words";
 import { Chip } from "@/components/ui/chip";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
@@ -208,6 +209,8 @@ function CallEntry({ c, clientId, contactId, phone, timeZone, now, day, placed, 
   const missed = c.answered === false && c.direction === "in";
   const Icon = facts.voicemail && c.answered !== true ? Voicemail : missed ? PhoneMissed : c.direction === "out" ? PhoneOutgoing : c.answered === null ? Phone : PhoneIncoming;
   const play = `/clients/${clientId}/calls/${c.id}/voicemail`;
+  const transcript = c.call_transcripts[0] ?? null;
+  const noun = c.recording_ref ? "call" : "voicemail";
   const players = [
     ...(c.recording_ref ? [{ src: `${play}?part=recording`, label: `Call recording, ${clock(c.recording_seconds ?? 0)}`, noun: "recording" }] : []),
     ...(c.voicemail_ref ? [{ src: play, label: `Voicemail, ${clock(c.voicemail_seconds ?? 0)}`, noun: "voicemail" }] : []),
@@ -231,6 +234,8 @@ function CallEntry({ c, clientId, contactId, phone, timeZone, now, day, placed, 
           </a>
         </div>
       ))}
+      {/* Task R4b-3: the transcript and its AI summary, once Twilio wrote the recording or voicemail out */}
+      {transcript && <CallNotes view={transcriptView(transcript, now, noun)} noun={noun} className="mt-1" />}
       {outcomeOffered(c, now) && <CallOutcome callId={c.id} outcome={c.outcome} locked={outcomeLocked(c.outcome_at, now)} />}
       {phone && !calling.ready.missing && <CallButton clientId={clientId} contactId={contactId} phone={phone} ready={calling.ready} admin={calling.admin} label="Call back" />}
     </li>

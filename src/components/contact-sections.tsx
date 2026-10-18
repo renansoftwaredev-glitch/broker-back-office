@@ -1,6 +1,7 @@
 import { FileText, Kanban, type LucideIcon, Mail, MessageSquare, NotebookPen, Phone, Upload, Workflow } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
+import { CallNotes } from "@/components/call-notes";
 import { Collapsible } from "@/components/collapsible";
 import { DoneButton, TaskEditForm } from "@/components/contact-forms";
 import type { TeamOption } from "@/components/owner-form";
@@ -242,6 +243,8 @@ export function Timeline({
         const body = isRecord(activity.body) ? activity.body : {};
         const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
         const call = activity.type === "call" ? callLine(body, calls) : null;
+        // Task R4b-3: the call's transcript and AI summary (CallNotes), as the thread shows them
+        const notes = activity.type === "call" && typeof body.call_id === "number" ? (calls.get(body.call_id)?.notes ?? null) : null;
         const signing = activity.type === "system" ? signingLine(body, signings, clientId) : null;
         // a deal's owner line (Task 86) is led by the deal's name here, as a stage change is; the stored line never holds the name
         const deal = activity.type === "system" && activity.opportunity_id ? dealNames.get(activity.opportunity_id) : undefined;
@@ -278,6 +281,7 @@ export function Timeline({
                 <p className="meta">A new {call.noun} can take a minute to be ready.</p>
               </div>
             )}
+            {notes && <CallNotes view={notes.view} noun={notes.noun} className="mt-2" />}
             </div>
           </li>
         );
