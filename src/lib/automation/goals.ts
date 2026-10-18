@@ -49,7 +49,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Remind before the due date",
     when: "When an invoice is sent",
-    rest: ", email the customer 3 days before it is due and on the due day, with its page to pay it.",
+    rest: ", email the customer 3 days before it is due and on the due day, with its page to pay it; switched on, it also covers the invoices already sent and still open.",
   },
   deposit_on_won: {
     goal: "Get paid",
@@ -80,7 +80,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Recover failed payments",
     when: "When a payment fails",
-    rest: ", tell your team, tag the contact past due, email the customer the invoice's page, try again after 1 and 7 days, remind them on days 3 and 10, and give your team a call task on day 4.",
+    rest: ", tell your team, tag the contact past due, email the customer the invoice's page, try again after 1 and 7 days, remind them on days 3 and 10, and give your team a call task on day 4; a card the bank refused for good is not tried again: the customer is asked for another card and your team gets a task.",
   },
   payment_recovered: {
     goal: "Get paid",
@@ -104,13 +104,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "End the old plan on an upgrade",
     when: "When a subscription starts",
-    rest: ", cancel every other plan of that contact at the same provider that started before it, add-ons too, when its paid period ends.",
+    rest: ", cancel the contact's older plan of the same product when its paid period ends; with more than one, give your team a task to choose.",
   },
   agency_dunning: {
     goal: "Get paid",
     title: "Recover a client's failed payment",
     when: "When a client's payment to you fails",
-    rest: ", email them a pay link, and if it fails again, give your team a call task; after 10 days without a second failure, ask your team to check it was paid.",
+    rest: ", email them a pay link, and if it fails again, give your team a call task; their payment ends it, and after 10 days with neither, your team gets a task to check.",
   },
   review_request: {
     goal: "Get reviews",
@@ -128,7 +128,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Keep the team on track",
     title: "Start each day knowing what matters",
     when: "Every day at 7:00 AM",
-    rest: ", email the owners and admins yesterday's leads and won deals and today's tasks.",
+    rest: ", email the owners and admins yesterday's new leads, won deals and money in, the replies waiting for an answer, and today's tasks.",
   },
   agency_contract_signed: {
     goal: "Keep the team on track",
@@ -214,6 +214,25 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     title: "Win back lost estimates",
     when: "When a deal is lost in Sales",
     rest: ", wait 30 to 90 days by the reason it was lost, then email, text a week later, and give your team a call task.",
+  },
+  // Task 101: the engine gaps' templates
+  estimate_viewed_nudge: {
+    goal: "Get paid",
+    title: "Call when an estimate is opened",
+    when: "When a customer first opens an estimate",
+    rest: ", give your team a call task a day later, unless they accept, decline or reply first.",
+  },
+  low_star_review_alert: {
+    goal: "Get reviews",
+    title: "Hear about a low-star review at once",
+    when: "When a Google review of 3 stars or fewer comes in",
+    rest: ", alert the owners and admins by email, in the app and with a task. Nothing is posted.",
+  },
+  late_cancel_refill: {
+    goal: "Keep appointments",
+    title: "Fill a late cancellation",
+    when: "When a visit is cancelled less than 2 days ahead",
+    rest: ", alert the owners and admins by email, in the app and with a task to offer the time to someone else.",
   },
 };
 

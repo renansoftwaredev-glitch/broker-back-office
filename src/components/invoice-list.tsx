@@ -63,6 +63,7 @@ export type InvoiceRecord = {
   decided_at?: string | null; // Task 36: when the customer accepted or declined it
   decline_reason?: string | null; // Task 36: the customer's reason (masked by the database)
   estimate_id?: number | null; // Task 36: the accepted estimate this invoice was made from
+  deposit?: boolean; // Task 101: a deposit taken as its own invoice
 };
 // Task 35: a repeating invoice's rule, as the list shows it
 export type RecurringRecord = {
@@ -98,6 +99,7 @@ const forEditor = (i: InvoiceRecord): EditorInvoice => ({
   one_payment: !!i.parent_invoice_id || !!i.recurring_invoice_id,
   kind: i.kind === "estimate" ? "estimate" : "invoice",
   expires_on: i.expires_on ?? null,
+  deposit: i.deposit === true,
 });
 
 // Task 36: an estimate's state in words (a void one was withdrawn)

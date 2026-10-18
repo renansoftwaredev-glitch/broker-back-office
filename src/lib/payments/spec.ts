@@ -83,6 +83,8 @@ export const paymentActions: ActionSpec[] = [
   // Task 37: a subscription at its provider (the run's own: the event's, else its invoice's, else the contact's newest running one) ended at
   // the end of the period it is paid for, or now; "older_active" ends every other running plan of the contact at the same provider that
   // started there before this one, add-ons too, so an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
+  // Task 101: "replaced" ends only the plan this one replaces: the contact's older running plan at the same provider of the same product;
+  // none ends nothing (NO_OTHER_SUBSCRIPTION), more than one makes a task for a person (PLAN_UNCLEAR), never a guess.
   defineAction({
     kind: "payment.cancel_subscription",
     connector: "core",
@@ -90,7 +92,7 @@ export const paymentActions: ActionSpec[] = [
     label: "Cancel the subscription",
     params: z.strictObject({
       at_period_end: z.boolean("Choose when it ends").default(true),
-      which: z.enum(["this", "older_active"], "Choose which subscription").default("this"),
+      which: z.enum(["this", "older_active", "replaced"], "Choose which subscription").default("this"),
     }),
     delivery: "idempotent_key",
     needs: "payment_provider",
@@ -100,13 +102,13 @@ export const paymentActions: ActionSpec[] = [
         key: "which",
         label: "Which subscription",
         input: "select",
-        options: ["this", "older_active"],
-        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The contact's other subscriptions means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
+        options: ["this", "replaced", "older_active"],
+        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The plan this replaces is the contact's older running plan of the same product; with more than one, a task asks a person which to end. Older plans of the same contact means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
       },
       { key: "at_period_end", label: "Let it run to the end of the period already paid", input: "checkbox", checked: true, help: "Untick it to end it now." },
     ],
     describe: ({ at_period_end, which }) =>
-      `${which === "older_active" ? "Cancel the contact's other subscriptions" : "Cancel the subscription"} ${at_period_end ? "at the end of the period paid" : "now"}`,
+      `${which === "older_active" ? "Cancel the contact's other subscriptions" : which === "replaced" ? "Cancel the plan this one replaces" : "Cancel the subscription"} ${at_period_end ? "at the end of the period paid" : "now"}`,
   }),
   // Task 37: the run's open invoice tried again. A provider that keeps the customer's card (Stripe) charges it again under the step's key;
   // any other provider, or an invoice with no provider, gets its pay link again, by the channel the step names (it can text, so it is
@@ -191,7 +193,17 @@ export const paymentTriggers: TriggerSpec[] = [
   paymentTrigger("payment.failed", "Payment failed", "A payment fails"),
   paymentTrigger("payment.refunded", "Payment refunded", "A payment is refunded"),
   paymentTrigger("invoice.paid", "Invoice paid", "An invoice is paid in full"),
-  paymentTrigger("invoice.sent", "Invoice sent", "An invoice is sent"),
+  // Task 101 (C101, EN248): include_open also starts it, once per invoice, for the invoices already sent and still open (due today or
+  // later) when it is switched on (private.invoice_catch_up_sweep, hourly, in the 2 days after the switch-on); a workflow for invoices only
+  defineTrigger({
+    kind: "invoice.sent",
+    connector: "core",
+    label: "Invoice sent",
+    subjects: ["invoice", "contact"],
+    params: z.strictObject({ include_open: z.literal(true).optional() }),
+    fields: [{ key: "include_open", label: "When it is switched on, also start for invoices already sent and still open (a workflow for invoices only)", input: "checkbox" }],
+    describe: ({ include_open }) => (include_open ? "An invoice is sent (and, when switched on, each invoice already open)" : "An invoice is sent"),
+  }),
   // Task 26: the hourly sweep, once per invoice per local day after its due date (a missed Stripe event cannot lose a chase); and an
   // invoice voided or marked uncollectible at the provider (the chaser's goal)
   defineTrigger({ kind: "invoice.overdue", connector: "core", label: "Invoice overdue", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "An invoice is past its due date (checked every hour)" }),
@@ -202,6 +214,9 @@ export const paymentTriggers: TriggerSpec[] = [
   defineTrigger({ kind: "invoice.created", connector: "core", label: "Repeating invoice made", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "A repeating invoice makes its next invoice" }),
   // Task 36: an estimate is sent, answered on its page, or passes its valid-until day (the hourly sweep, on the client's local date)
   defineTrigger({ kind: "estimate.sent", connector: "core", label: "Estimate sent", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "An estimate is sent" }),
+  // Task 101: the customer first opens the estimate's page (/e/), once per estimate, only after the page loaded in a browser (a scanner's GET
+  // counts nothing) and while it is still open
+  defineTrigger({ kind: "estimate.viewed", connector: "core", label: "Estimate viewed", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "A customer opens an estimate for the first time" }),
   defineTrigger({ kind: "estimate.accepted", connector: "core", label: "Estimate accepted", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "A customer accepts an estimate" }),
   defineTrigger({ kind: "estimate.declined", connector: "core", label: "Estimate declined", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "A customer declines an estimate" }),
   defineTrigger({ kind: "estimate.expired", connector: "core", label: "Estimate expired", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "An estimate passes its valid-until day unanswered" }),

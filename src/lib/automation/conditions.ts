@@ -17,7 +17,7 @@ const OPS = ["eq", "neq", "contains", "gte", "lte", "older_than_days", "newer_th
 export type ConditionField = {
   key: string;
   label: string;
-  record: "contact" | "deal" | "appointment" | "invoice" | "call" | "run";
+  record: "contact" | "deal" | "appointment" | "invoice" | "call" | "review" | "run";
   type: "text" | "number" | "money" | "date" | "tags" | "choice";
   options?: string[];
 };
@@ -40,6 +40,8 @@ export const CONDITION_FIELDS: ConditionField[] = [
   // a channel and purpose; No without one, or with Do not disturb on calls. Marketing calls (an offer) and service calls (their own job).
   { key: "contact.marketing_calls", label: "Agreed to marketing calls", record: "contact", type: "choice", options: ["true", "false"] },
   { key: "contact.service_calls", label: "Agreed to service calls", record: "contact", type: "choice", options: ["true", "false"] },
+  // Task 101: the contact has a booked or confirmed visit from now on (any, also on an appointment's own run): a rebook skips them
+  { key: "contact.future_appointment", label: "Has a future appointment", record: "contact", type: "choice", options: ["true", "false"] },
   { key: "deal.pipeline_key", label: "Deal pipeline", record: "deal", type: "choice" },
   { key: "deal.stage_key", label: "Deal stage", record: "deal", type: "choice" },
   { key: "deal.stage_kind", label: "Deal stage type", record: "deal", type: "choice", options: ["open", "won", "lost"] },
@@ -57,12 +59,18 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "invoice.kind", label: "Invoice type", record: "invoice", type: "choice", options: ["invoice", "payment_link", "estimate"] },
   // Task 100 fix round 2 (R1-I1): one payment of a split invoice (its deposit or a part); the whole invoice is paid when the last one is
   { key: "invoice.part_payment", label: "Part payment of a plan", record: "invoice", type: "choice", options: ["true", "false"] },
+  // Task 101: a deposit taken as its own invoice or payment link (invoices.deposit), or a part of a split invoice: not the work paid for
+  { key: "invoice.deposit", label: "Deposit or part payment", record: "invoice", type: "choice", options: ["true", "false"] },
+  // Task 101 (EN245 b): the card was refused for good (a hard decline): retries stop, and the customer must use another card
+  { key: "invoice.card_unusable", label: "Card can't be used", record: "invoice", type: "choice", options: ["true", "false"] },
   { key: "invoice.total_cents", label: "Invoice total", record: "invoice", type: "money" },
   { key: "invoice.amount_paid_cents", label: "Invoice amount paid", record: "invoice", type: "money" },
   { key: "invoice.due_on", label: "Invoice due date", record: "invoice", type: "date" },
   // Task R4b-1 (F15 "Better"): the length of the call that started the run (Missed call or After a call: the event's call_id); no call otherwise
   // review N-4: Twilio's length of the whole call, so it counts the time it rang (and, for a call out, the press-1 question)
   { key: "call.duration_seconds", label: "Call length, ringing included (seconds)", record: "call", type: "number" },
+  // Task 101: the stars of the review the run is for (a workflow for reviews: "A new review comes in"); none otherwise
+  { key: "review.rating", label: "Review stars (1 to 5)", record: "review", type: "number" },
   { key: "run.trigger", label: "Workflow trigger", record: "run", type: "choice" },
 ];
 
@@ -159,6 +167,7 @@ export type ConditionFacts = {
   appointment: Record<string, unknown> | null;
   invoice: Record<string, unknown> | null;
   call: Record<string, unknown> | null;
+  review?: Record<string, unknown> | null; // Task 101: the run's review (a run for a review), else none
   run: { trigger: string | null };
 };
 
@@ -172,7 +181,14 @@ const own = (row: unknown, key: string | undefined): unknown =>
 // The value a field names, or NO_RECORD when the run has no such record.
 function read(field: string, facts: ConditionFacts): unknown {
   const [record, name, key] = field.split(".");
-  const row = record === "run" ? facts.run : record === "contact" || record === "deal" || record === "appointment" || record === "invoice" || record === "call" ? facts[record] : null;
+  const row =
+    record === "run"
+      ? facts.run
+      : record === "contact" || record === "deal" || record === "appointment" || record === "invoice" || record === "call"
+        ? facts[record]
+        : record === "review"
+          ? (facts.review ?? null)
+          : null;
   if (row === null) return NO_RECORD;
   return name === "custom" ? own(own(row, "custom"), key) : own(row, name);
 }
@@ -280,7 +296,7 @@ const first = (value: unknown): Row | null => {
 
 type Db = ScopedDb | SupabaseClient<Database>;
 // Rows of the run's client: through scopedDb, or a member's client (the test run) filtered to the client, under row-level security.
-const fromClient = (db: Db, clientId: number, table: "contacts" | "contact_scores" | "consents" | "contact_dnd" | "opportunities" | "pipeline_stages" | "appointments" | "invoices" | "calls", columns: string): Query =>
+const fromClient = (db: Db, clientId: number, table: "contacts" | "contact_scores" | "consents" | "contact_dnd" | "opportunities" | "pipeline_stages" | "appointments" | "invoices" | "calls" | "reviews", columns: string): Query =>
   ("from" in db ? db.from(table).select(columns).eq("client_id", clientId) : db.select(table, columns)) as unknown as Query;
 
 const APPOINTMENT_COLUMNS = "id, contact_id, title, starts_at, ends_at, status, source, external_id";
@@ -323,7 +339,8 @@ export async function loadAppointmentById(db: Db, clientId: number, id: number):
   return (data as RunAppointment | null) ?? null;
 }
 
-const INVOICE_COLUMNS = "id, number, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url, subscription_id, installment_of";
+const INVOICE_COLUMNS =
+  "id, number, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url, subscription_id, installment_of, deposit, card_unusable_at";
 export type RunInvoice = {
   id: number;
   number: string | null; // INV-0001 (Task 26: {{invoice.number}})
@@ -339,6 +356,8 @@ export type RunInvoice = {
   hosted_url: string | null;
   subscription_id: number | null; // Task 37: a provider subscription's renewal kept here (its retry charges the saved card)
   installment_of: number | null; // Task 35: the split invoice this is one payment of
+  deposit: boolean; // Task 101: a deposit taken as its own invoice or payment link
+  card_unusable_at: string | null; // Task 101: the card was refused for good (a hard decline)
 };
 /** Whether an invoice still waits for money: a draft, open or partly paid. */
 export const invoiceOpen = (invoice: Pick<RunInvoice, "status">): boolean => invoice.status === "draft" || invoice.status === "open" || invoice.status === "partially_paid";
@@ -402,7 +421,16 @@ export async function loadFacts(
   const calls = consentsInForce((voice.data ?? []) as CallConsent[]);
   const quiet = calls.length > 0 && (await got(fromClient(db, run.client_id, "contact_dnd", "id").eq("contact_id", run.contact_id).eq("channel", "voice").limit(1).maybeSingle(), "read Do not disturb"));
   const agreed = (purpose: string) => !quiet && calls.some((c) => c.purpose === purpose && c.status === "granted");
-  const contact = found && { ...found, score: typeof scored?.score === "number" ? scored.score : 0, marketing_calls: agreed("marketing"), service_calls: agreed("transactional") };
+  // Task 101: a visit booked or confirmed from now on: the run's own next one, or on an appointment's run the contact's (it may be that one)
+  const booked = await loadAppointment(db, run, now);
+  const ahead = run.subject_type !== "appointment" ? booked : found ? await loadAppointment(db, { ...run, subject_type: "contact", subject_id: run.contact_id! }, now) : null;
+  const contact = found && {
+    ...found,
+    score: typeof scored?.score === "number" ? scored.score : 0,
+    marketing_calls: agreed("marketing"),
+    service_calls: agreed("transactional"),
+    future_appointment: !!ahead,
+  };
   const columns = "pipeline_id, stage_id, status, value_cents, created_at, custom, pipelines(key), pipeline_stages(key, kind)";
   const row =
     run.subject_type === "opportunity"
@@ -430,14 +458,25 @@ export async function loadFacts(
     created_at: row.created_at,
     custom: row.custom,
   };
-  const booked = await loadAppointment(db, run, now);
   const appointment = booked && { status: booked.status, starts_at: booked.starts_at, title: booked.title };
   const billed = await loadInvoice(db, run);
-  const invoice = billed && { status: billed.status, kind: billed.kind, total_cents: billed.total_cents, amount_paid_cents: billed.amount_paid_cents, due_on: billed.due_on, part_payment: typeof billed.installment_of === "number" };
+  const part = typeof billed?.installment_of === "number";
+  const invoice = billed && {
+    status: billed.status,
+    kind: billed.kind,
+    total_cents: billed.total_cents,
+    amount_paid_cents: billed.amount_paid_cents,
+    due_on: billed.due_on,
+    part_payment: part,
+    deposit: billed.deposit === true || part,
+    card_unusable: billed.card_unusable_at !== null && billed.card_unusable_at !== undefined,
+  };
   // Task R4b-1: the call that started the run (call.missed and call.outcome carry its id in the event's vars, which the run keeps)
   const callId = Number(typeof run.vars === "object" && run.vars !== null ? (run.vars as Record<string, unknown>).call_id : undefined);
   const call = Number.isSafeInteger(callId) && callId > 0 ? await got(fromClient(db, run.client_id, "calls", "duration_seconds").eq("id", callId).maybeSingle(), "read the call") : null;
-  return { now, zone, contact, deal, appointment, invoice, call, run: { trigger: run.trigger_id } };
+  // Task 101: the run's review (its subject), for "Review stars"
+  const review = run.subject_type === "review" ? await got(fromClient(db, run.client_id, "reviews", "rating").eq("id", run.subject_id).maybeSingle(), "read the review") : null;
+  return { now, zone, contact, deal, appointment, invoice, call, review, run: { trigger: run.trigger_id } };
 }
 
 // ---------------------------------------------------------------- in words

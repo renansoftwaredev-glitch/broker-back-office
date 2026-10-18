@@ -2,6 +2,7 @@ import { CircleCheck, CircleX, Clock } from "lucide-react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
+import { EstimateViewBeacon } from "@/components/estimate-view-beacon";
 import { formatPhone } from "@/lib/contacts/phone";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
@@ -36,7 +37,8 @@ const LINK = "underline underline-offset-3 hover:text-foreground/80";
 
 // The customer's estimate (engine Task 36): /e/<token>, the token its only check, no-store and never indexed (next.config.ts), 375 px
 // first. estimate_view runs with the service role (the page has no user) and writes nothing: only the Accept or Decline POST (its answer
-// route) decides, so a link scanner that opens the page changes nothing. The business, the lines and totals, what the customer pays if
+// route) decides, so a link scanner that opens the page changes nothing. Task 101: the first open in a browser is recorded by the page's
+// script (EstimateViewBeacon, a POST), never by the render. The business, the lines and totals, what the customer pays if
 // they accept (the deposit and payments it names), the terms, then Accept (one button) or Decline with an optional reason. Accepted, it
 // links the invoice's own page; declined or expired, it says so in plain words. Errors log their code only.
 export default async function EstimatePage({ params }: PageProps<"/e/[token]">) {
@@ -105,6 +107,7 @@ export default async function EstimatePage({ params }: PageProps<"/e/[token]">) 
 
   return (
     <main className="mx-auto flex w-full max-w-[52rem] flex-col gap-6 px-4 py-6 sm:gap-8 sm:px-8 sm:py-10">
+      <EstimateViewBeacon />
       <header className="flex flex-wrap items-start justify-between gap-6">
         <div className="flex min-w-0 flex-col gap-1">
           {v.business.logo_url && (

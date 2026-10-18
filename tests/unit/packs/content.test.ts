@@ -773,7 +773,7 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 // Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8); Task 33 the review reply.
 // Task 35 adds the invoice reminders, before the chaser; Task 36 the estimate follow-up.
 // Task 100b adds the yearly plan's renewal notice; Task 100c the reply alert.
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply", "estimate_follow_up", "subscription_reminder", "failed_payment", "payment_recovered", "plan_change", "renewal_notice_annual", "reply_alert"];
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply", "estimate_follow_up", "subscription_reminder", "failed_payment", "payment_recovered", "plan_change", "renewal_notice_annual", "reply_alert", "estimate_viewed_nudge", "low_star_review_alert"]; // Task 101: the last two
 // Task 26: the job-estimate base (and the overlays on it) add the payment link when a job is done
 const JOB_ESTIMATE = (key: string) => pack(key).archetype === "job-estimate";
 
@@ -785,7 +785,7 @@ test("every base pack inherits the shared templates; ai-agency adds its two chec
   // Task 100c: the templates each pack was missing (template research, section 5), after the shared ones, base's first
   const JOB = [...SHARED_KEYS, "payment_link_on_complete", "deposit_on_won", "referral_ask", "win_back_lost"];
   const own: Record<string, string[]> = {
-    appointment: [...SHARED_KEYS, "second_visit_rebook"],
+    appointment: [...SHARED_KEYS, "second_visit_rebook", "late_cancel_refill"],
     b2b: [...SHARED_KEYS, "lead_nurture"],
     consult: [...SHARED_KEYS, "referral_ask"],
     "job-estimate": JOB,
@@ -937,7 +937,7 @@ test("review request: once the work is done or paid, once per contact, a text th
   const visit = parseDefinition(pack("visit").workflows!.review_request!.definition, "strict");
   if (!visit.ok) throw new Error("visit review_request does not parse");
   expect(visit.def.nodes.slice(1, 3)).toMatchObject([
-    { type: "if_else", branches: [{ when: { any: [{ all: [{ field: "invoice.part_payment", op: "eq", value: "true" }] }] }, nodes: [{ type: "exit" }] }], else: [] },
+    { type: "if_else", branches: [{ when: { any: [{ all: [{ field: "invoice.deposit", op: "eq", value: "true" }] }] }, nodes: [{ type: "exit" }] }], else: [] },
     { kind: "workflow.remove", params: { from: "other_runs" } },
   ]);
   // the trigger each pack's own work ends on
@@ -972,7 +972,7 @@ test("the 100c templates ask once, skip people who already booked or cancelled, 
     const params = (n as { params?: { tag?: string; tag_when_sent?: string } }).params;
     return params?.tag ?? params?.tag_when_sent;
   };
-  const hasVisit = { any: [{ all: [{ field: "appointment.status", op: "not_empty" }] }] };
+  const hasVisit = { any: [{ all: [{ field: "contact.future_appointment", op: "eq", value: "true" }] }] }; // Task 101: in plain words
   // second visit (I1, I3): per person, the asked tag before the wait, nobody with a visit booked, a sent mark before the text
   const rebook = def("appointment", "second_visit_rebook");
   expect(rebook.settings.subject).toBe("contact");
@@ -1206,9 +1206,10 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
     // Task 100 fix round 2: appointment, visit and roofing again (visit's review, appointment's rebook, roofing's storm check-in);
     // Task 100 fix round 3: every pack again (the asked tags moved to just before the message); Task 92-8 every pack again (the asked
     // tags set by the message as it goes, EN245 a)
-    // Task R4a-2: every pack but the status-only ones (funding, credit repair) once more (the saved replies)
+    // Task R4a-2: every pack but the status-only ones (funding, credit repair) once more (the saved replies); Task 101 every pack (the
+    // shared templates' engine gaps)
     const before = p.key === "ai-agency" ? 15 : p.key === "roofing" ? 14 : ["appointment", "visit", "funding"].includes(p.key) || JOB_ESTIMATE(p.key) ? 13 : 12;
-    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1)); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -1292,7 +1293,7 @@ test("invoice reminders: an email 3 days before the due date and on it, with the
   const parsed = parseDefinition(t.definition, "strict");
   if (!parsed.ok) throw new Error("invoice_reminders does not parse");
   expect(publishErrors(parsed.def)).toEqual([]);
-  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["invoice.sent", {}]]);
+  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["invoice.sent", { include_open: true }]]); // Task 101 (C101)
   expect(parsed.def.settings).toMatchObject({ subject: "invoice", reentry: "never" });
   expect(parsed.def.goals.map((g) => g.on)).toEqual(["payment.received", "invoice.voided"]);
   // Task 100c (research 4.7): a reminder on the due date too (S42), and a reminder whose time passed is skipped, so an invoice due in under

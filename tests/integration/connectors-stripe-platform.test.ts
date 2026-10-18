@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
-import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
 import { draft, offer } from "../fixtures/proposal";
@@ -271,6 +271,33 @@ test("a failed payment starts agency dunning: card-update email, then a task on 
     await expect(EXECUTORS["stripe.invoice_pay_link"]!(ctx(clientId, invoiceId) as never, node as never, "k2", step)).rejects.toMatchObject({ code: "STRIPE_AGENCY_ONLY" });
   }
   await expect(EXECUTORS["stripe.invoice_pay_link"]!(ctx(hq, "not an invoice") as never, node as never, "k3", step)).rejects.toBeInstanceOf(ProviderError);
+});
+
+// Task 101 item 9: a client's renewal paid (re-fetched paid) is agency.payment_received in the alert client, once per invoice; the dunning
+// ends on it, so no task is left for a payment that came in.
+test("a client's payment that goes through ends the dunning; once per invoice", async () => {
+  await drain();
+  // the dunning the test before switched on (switched on here when this test runs alone)
+  if (ok(await admin.from("workflows").select("id").eq("client_id", hq).contains("trigger_kinds", ["agency.payment_failed"]), "read the workflows").length === 0) await publishWorkflow(fx, { id: hq }, dunning);
+  const calls = async () => ok(await admin.from("tasks").select("id").eq("client_id", hq).eq("title", "Second failed payment: call them"), "read the tasks").length;
+  const before = await calls();
+  const sub = subscription("cus_Apay", "past_due");
+  const failed = invoice("cus_Apay", sub, 1);
+  expect((await deliver(event("invoice.payment_failed", { id: failed.id, object: "invoice" }))).status).toBe(200);
+  await ticks();
+  const waiting = ok(await admin.from("enrollments").select("id, status, node_id").eq("client_id", hq).eq("contact_id", pat).eq("status", "active"), "read the runs");
+  expect(waiting.map((r) => r.node_id)).toEqual(["n_dunwait01"]);
+  stripe.subscriptions.get(sub)!.status = "active";
+  stripe.invoices.get(failed.id)!.status = "paid";
+  for (let i = 0; i < 2; i++) expect((await deliver(event("invoice.paid", { id: failed.id, object: "invoice" }))).status).toBe(200);
+  const received = superuserQuery(
+    `select subject_type, subject_id::text as subject, payload #>> '{vars,stripe_invoice_id}' as invoice from private.automation_events where kind = 'agency.payment_received' and external_id = 'paid:${failed.id}'`,
+  );
+  expect(received).toEqual([{ subject_type: "contact", subject: String(pat), invoice: failed.id }]);
+  await drain();
+  await ticks();
+  expect(ok(await admin.from("enrollments").select("status").eq("id", waiting[0]!.id).single(), "read the run").status).toBe("exited"); // its goal: the payment
+  expect(await calls()).toBe(before);
 });
 
 // A deal and its saved proposal draft in one client (a Sales pipeline with open, won and lost stages).

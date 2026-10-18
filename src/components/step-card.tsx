@@ -115,6 +115,7 @@ const EVENT_WORDS: Record<string, string> = {
   "payment.disputed": "They dispute a payment",
   "invoice.voided": "The invoice is voided",
   "team.replied": "A team member answers them",
+  "agency.payment_received": "They pay the agency", // Task 101
 };
 const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;
@@ -505,8 +506,10 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       );
     }
     case "checkbox": {
-      // no options: one tick for a yes-or-no value (the daily summary's "Skip a day with nothing to report", Task 23)
-      if (!field.options) return <Check id={id} label={field.label} checked={value === undefined ? field.checked === true : value === true} onChange={(on) => set(on)} />;
+      // no options: one tick for a yes-or-no value (the daily summary's "Skip a day with nothing to report", Task 23). Task 101: a trigger's
+      // tick narrows what starts it, so unticked it is left out (a false would be a filter of its own)
+      if (!field.options)
+        return <Check id={id} label={field.label} checked={value === undefined ? field.checked === true : value === true} onChange={(on) => set(where === "trigger" && !on ? undefined : on)} />;
       const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : (field.ticked ?? []);
       // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked
       const offered = (field.options ?? []).filter((o) => !statusOnly || !(STATUS_ONLY_REFUSED as readonly string[]).includes(o) || ticked.includes(o));
@@ -740,6 +743,7 @@ const RECORDS = [
   ["appointment", "Appointment"],
   ["invoice", "Invoice"],
   ["call", "Call"],
+  ["review", "Review"],
   ["run", "This run"],
 ] as const;
 const NEW_CONDITION: Condition = { field: "contact.tags", op: "contains", value: "" };

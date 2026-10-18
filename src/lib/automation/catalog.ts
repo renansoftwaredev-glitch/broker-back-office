@@ -238,7 +238,7 @@ const coreActions: ActionSpec[] = [
     },
   }),
   // Task 23: the morning summary to the team (purpose internal, as a staff notice: no consent gate, quiet hours or sending hours). Its
-  // numbers come from client_daily_digest only, in one fixed sentence (executors.ts digestSentence).
+  // numbers come from client_daily_digest only (executors.ts digestSentence; Task 101: new leads, won deals, money in, replies waiting, tasks).
   defineAction({
     kind: "digest.send",
     connector: "core",
@@ -254,7 +254,8 @@ const coreActions: ActionSpec[] = [
       { key: "to", label: "Who gets it", input: "select", options: ["owners_and_admins"] },
       { key: "skip_if_empty", label: "Skip a day with nothing to report", input: "checkbox" },
     ],
-    describe: ({ skip_if_empty }) => `Email the owners and admins yesterday's leads and won deals and today's tasks${skip_if_empty ? ", unless there is nothing to report" : ""}`,
+    describe: ({ skip_if_empty }) =>
+      `Email the owners and admins yesterday's leads, won deals and money in, the replies waiting, and today's tasks${skip_if_empty ? ", unless there is nothing to report" : ""}`,
   }),
   defineAction({
     kind: "create_task",
@@ -676,6 +677,17 @@ const coreTriggers: TriggerSpec[] = [
   appointmentTrigger("appointment.changed", "Appointment changed", "An appointment's time changes"),
   appointmentTrigger("appointment.no_show", "Appointment no-show", "An appointment is marked no-show"),
   appointmentTrigger("appointment.completed", "Appointment completed", "An appointment is marked completed"),
+  // Task 101: a cancellation (it was only a goal before); late = cancelled less than 48 hours [A] before a visit still ahead (the event's
+  // match.late, engine_appointment_events), the late-cancel refill
+  defineTrigger({
+    kind: "appointment.cancelled",
+    connector: "core",
+    label: "Appointment cancelled",
+    subjects: ["appointment", "contact"],
+    params: z.strictObject({ late: z.literal(true).optional() }),
+    fields: [{ key: "late", label: "Only late cancellations (less than 2 days before the visit)", input: "checkbox" }],
+    describe: ({ late }) => (late ? "An appointment is cancelled less than 2 days ahead" : "An appointment is cancelled"),
+  }),
   // Task 30 (Task 28's carry): a text from the contact (every provider, handleInboundSms) or a person's "Mark replied" (Task 23)
   defineTrigger({
     kind: "message.replied",

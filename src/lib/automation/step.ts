@@ -809,6 +809,9 @@ async function retryPayment(ctx: StepContext, node: ActionNode, spec: ActionSpec
   if (begun) {
     if (begun.provider === spec.connector) return runOutside(ctx, node, charge);
   } else {
+    // Task 101 (EN245 b): a card refused for good is not tried again, and its pay link is not sent again either: the workflow's "Card
+    // can't be used" path asks for another card
+    if (invoice?.card_unusable_at && invoiceOpen(invoice)) return fail(ctx, node, spec, "CARD_UNUSABLE", {}, { channel: ctx.statusOnly ? "email" : chosen });
     // a read that fails goes the charge's way: the executor reads again, and its failure is handled as a provider's (held, retried)
     const state = ctx.demo ? null : await renewalRetryState(ctx, invoice).catch(() => "chargeable" as const); // a demo client reaches no provider
     if (state === "paid" || state === "chargeable") return runOutside(ctx, node, charge);

@@ -45,7 +45,14 @@ export async function applyPlatformEvent(admin: SupabaseClient<Database>, stripe
       if (!subscription) return; // a one-off invoice: no subscription, no billing status
       // a failure still unpaid when re-fetched starts dunning, once per attempt (EN163); one paid since starts none
       const failed = event.type === "invoice.payment_failed" && invoice.status === "open" && invoice.attempt_count > 0 ? { id: invoiceId, attempt: invoice.attempt_count } : null;
-      return applySubscription(admin, stripe, subscription, failed);
+      await applySubscription(admin, stripe, subscription, failed);
+      // Task 101: a renewal paid when re-fetched is agency.payment_received in the alert client, once per invoice (the dunning ends on it)
+      const customer = idOf(invoice.customer);
+      if (event.type === "invoice.paid" && invoice.status === "paid" && customer && CUS.test(customer)) {
+        const { error } = await admin.rpc("billing_payment_received", { p_customer_id: customer, p_invoice_id: invoiceId });
+        if (error) throw new DbError("record the client's payment", error.code);
+      }
+      return;
     }
     case "checkout.session.completed":
     case "checkout.session.async_payment_succeeded":

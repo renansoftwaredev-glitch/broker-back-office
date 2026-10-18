@@ -12,7 +12,7 @@ export const STEP_GROUPS = ["Send a message", "Wait or decide", "Update records"
 export type StepGroup = (typeof STEP_GROUPS)[number];
 
 /** A step and a trigger only the agency's own client (agencies.alert_client_id) can use: its billing of its clients (Task 25). */
-export const AGENCY_ONLY = new Set(["stripe.invoice_pay_link", "agency.payment_failed"]);
+export const AGENCY_ONLY = new Set(["stripe.invoice_pay_link", "agency.payment_failed", "agency.payment_received"]);
 
 type Words = { group: StepGroup; title: string; does: string; also?: string };
 

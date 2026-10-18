@@ -492,8 +492,8 @@
           "type": "if_else",
           "branches": [
             {
-              "label": "A part payment",
-              "when": {"any": [{"all": [{"field": "invoice.part_payment", "op": "eq", "value": "true"}]}]},
+              "label": "A deposit or part payment",
+              "when": {"any": [{"all": [{"field": "invoice.deposit", "op": "eq", "value": "true"}]}]},
               "nodes": [{"id": "n_partpay1x", "type": "exit"}]
             }
           ],
@@ -633,7 +633,7 @@
     "name": "Invoice reminders",
     "definition": {
       "schema": 1,
-      "triggers": [{"id": "t_isent001", "kind": "invoice.sent", "params": {}}],
+      "triggers": [{"id": "t_isent001", "kind": "invoice.sent", "params": {"include_open": true}}],
       "settings": {"subject": "invoice", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false},
       "goals": [{"on": "payment.received", "then": {"exit": true}}, {"on": "invoice.voided", "then": {"exit": true}}],
       "nodes": [
@@ -1014,6 +1014,43 @@
       "goals": [{"on": "payment.received", "then": {"exit": true}}, {"on": "invoice.voided", "then": {"exit": true}}],
       "nodes": [
         {
+          "id": "n_fpcard00",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "Card can't be used",
+              "when": {"any": [{"all": [{"field": "invoice.card_unusable", "op": "eq", "value": "true"}]}]},
+              "nodes": [
+                {"id": "n_fpcard00t", "type": "action", "kind": "add_tag", "params": {"tag": "past_due"}},
+                {
+                  "id": "n_fpcard00m",
+                  "type": "action",
+                  "kind": "send_email",
+                  "purpose": "transactional",
+                  "params": {
+                    "subject": "Your card could not be used for your payment to {{business.name}}",
+                    "body": "Hi {{contact.first_name}},\n\nYour bank did not accept your card for invoice {{invoice.number}}, and it cannot be tried again. You can pay the invoice here with another card: {{invoice.link}}\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}"
+                  },
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_fpcard00a",
+                  "type": "action",
+                  "kind": "internal_notice",
+                  "params": {
+                    "to": "owners_and_admins",
+                    "channels": ["task", "email"],
+                    "message": "The card {{contact.first_name}} used for invoice {{invoice.number}} can't be used (the bank refused it for good), so it is not tried again. They were emailed to pay with another card. Call them if it stays unpaid."
+                  },
+                  "on_fail": {"mode": "continue"}
+                },
+                {"id": "n_fpcard00x", "type": "exit"}
+              ]
+            }
+          ],
+          "else": []
+        },
+        {
           "id": "n_fpalert1",
           "type": "action",
           "kind": "internal_notice",
@@ -1037,6 +1074,42 @@
           "on_fail": {"mode": "task"}
         },
         {"id": "n_fpwait01", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1},
+        {
+          "id": "n_fpcard01",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "Card can't be used",
+              "when": {"any": [{"all": [{"field": "invoice.card_unusable", "op": "eq", "value": "true"}]}]},
+              "nodes": [
+                {
+                  "id": "n_fpcard01m",
+                  "type": "action",
+                  "kind": "send_email",
+                  "purpose": "transactional",
+                  "params": {
+                    "subject": "Your card could not be used for your payment to {{business.name}}",
+                    "body": "Hi {{contact.first_name}},\n\nYour bank did not accept your card for invoice {{invoice.number}}, and it cannot be tried again. You can pay the invoice here with another card: {{invoice.link}}\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}"
+                  },
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_fpcard01a",
+                  "type": "action",
+                  "kind": "internal_notice",
+                  "params": {
+                    "to": "owners_and_admins",
+                    "channels": ["task", "email"],
+                    "message": "The card {{contact.first_name}} used for invoice {{invoice.number}} can't be used (the bank refused it for good), so it is not tried again. They were emailed to pay with another card. Call them if it stays unpaid."
+                  },
+                  "on_fail": {"mode": "continue"}
+                },
+                {"id": "n_fpcard01x", "type": "exit"}
+              ]
+            }
+          ],
+          "else": []
+        },
         {
           "id": "n_fpretry1",
           "type": "action",
@@ -1069,6 +1142,42 @@
           "on_fail": {"mode": "task"}
         },
         {"id": "n_fpwait07", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+        {
+          "id": "n_fpcard02",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "Card can't be used",
+              "when": {"any": [{"all": [{"field": "invoice.card_unusable", "op": "eq", "value": "true"}]}]},
+              "nodes": [
+                {
+                  "id": "n_fpcard02m",
+                  "type": "action",
+                  "kind": "send_email",
+                  "purpose": "transactional",
+                  "params": {
+                    "subject": "Your card could not be used for your payment to {{business.name}}",
+                    "body": "Hi {{contact.first_name}},\n\nYour bank did not accept your card for invoice {{invoice.number}}, and it cannot be tried again. You can pay the invoice here with another card: {{invoice.link}}\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}"
+                  },
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_fpcard02a",
+                  "type": "action",
+                  "kind": "internal_notice",
+                  "params": {
+                    "to": "owners_and_admins",
+                    "channels": ["task", "email"],
+                    "message": "The card {{contact.first_name}} used for invoice {{invoice.number}} can't be used (the bank refused it for good), so it is not tried again. They were emailed to pay with another card. Call them if it stays unpaid."
+                  },
+                  "on_fail": {"mode": "continue"}
+                },
+                {"id": "n_fpcard02x", "type": "exit"}
+              ]
+            }
+          ],
+          "else": []
+        },
         {
           "id": "n_fpretry2",
           "type": "action",
@@ -1146,7 +1255,7 @@
           "id": "n_pcancel1",
           "type": "action",
           "kind": "payment.cancel_subscription",
-          "params": { "at_period_end": true, "which": "older_active" },
+          "params": { "at_period_end": true, "which": "replaced" },
           "on_fail": { "mode": "task" }
         }
       ]
@@ -1188,6 +1297,66 @@
           "kind": "internal_notice",
           "params": {"to": "assigned", "channels": ["email", "in_app"], "message": "{{contact.first_name}} replied. Answer them soon."},
           "on_fail": {"mode": "continue"}
+        }
+      ]
+    }
+  },
+  "estimate_viewed_nudge": {
+    "name": "Call when an estimate is opened",
+    "definition": {
+      "schema": 1,
+      "triggers": [{"id": "t_estview1", "kind": "estimate.viewed", "params": {}}],
+      "settings": {"subject": "invoice", "reentry": "never", "stop_on_reply": true, "pause_on_closed_days": false},
+      "goals": [
+        {"on": "estimate.accepted", "then": {"exit": true}},
+        {"on": "estimate.declined", "then": {"exit": true}},
+        {"on": "estimate.expired", "then": {"exit": true}},
+        {"on": "invoice.voided", "then": {"exit": true}},
+        {"on": "team.replied", "then": {"exit": true}}
+      ],
+      "nodes": [
+        {"id": "n_evwait01", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1},
+        {
+          "id": "n_evtask01",
+          "type": "action",
+          "kind": "create_task",
+          "params": {"title": "Call {{contact.first_name}}: they opened estimate {{estimate.number}} yesterday and have not answered it", "due_in_hours": 0},
+          "on_fail": {"mode": "continue"}
+        }
+      ]
+    }
+  },
+  "low_star_review_alert": {
+    "name": "Tell the team about a low-star review",
+    "definition": {
+      "schema": 1,
+      "triggers": [{"id": "t_review002", "kind": "review.received", "params": {}}],
+      "settings": {"subject": "review", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
+      "goals": [],
+      "nodes": [
+        {
+          "id": "n_lowstar1",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "3 stars or fewer",
+              "when": {"any": [{"all": [{"field": "review.rating", "op": "lte", "value": 3}]}]},
+              "nodes": [
+                {
+                  "id": "n_lowstar2",
+                  "type": "action",
+                  "kind": "internal_notice",
+                  "params": {
+                    "to": "owners_and_admins",
+                    "channels": ["task", "email", "in_app"],
+                    "message": "A Google review of 3 stars or fewer just came in. Read it today and answer it calmly: never argue, and never say they are a customer or what you did for them."
+                  },
+                  "on_fail": {"mode": "continue"}
+                }
+              ]
+            }
+          ],
+          "else": []
         }
       ]
     }

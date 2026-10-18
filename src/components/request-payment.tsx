@@ -111,6 +111,7 @@ export function RequestPaymentForm({ contactId, hasPhone, statusOnly, deals = []
         description: String(data.get("pay-description") ?? ""),
         channel: by,
         request_id,
+        deposit: data.get("pay-deposit") === "on",
       }),
     );
     if (done) form.reset();
@@ -133,6 +134,14 @@ export function RequestPaymentForm({ contactId, hasPhone, statusOnly, deals = []
           ))}
         </SelectField>
       )}
+      {/* Task 101: a deposit: its payment asks for no review and does not mark the job done */}
+      <label className="flex min-h-6 items-start gap-2 text-sm">
+        <input type="checkbox" name="pay-deposit" className="mt-0.5 size-4 shrink-0" aria-describedby="pay-deposit-hint" />
+        <span>
+          This is a deposit
+          <span id="pay-deposit-hint" className="block text-muted-foreground">Paying it does not ask for a review or mark the job done.</span>
+        </span>
+      </label>
       <ChannelChoice name="pay-channel" channel={channel} onChange={setChannel} />
       {statusOnly && <p className="meta">{STATUS_ONLY_HINT}</p>}
       <Button type="submit" disabled={busy} className="w-fit">

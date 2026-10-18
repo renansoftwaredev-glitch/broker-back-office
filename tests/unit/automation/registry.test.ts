@@ -47,6 +47,7 @@ const CORE_TRIGGERS = {
   "appointment.changed": "Appointment changed",
   "appointment.no_show": "Appointment no-show",
   "appointment.completed": "Appointment completed",
+  "appointment.cancelled": "Appointment cancelled", // Task 101
   // Task 29
   "a2p.status_changed": "Texting registration changed",
   // Task 30
@@ -85,6 +86,7 @@ const PAYMENT_TRIGGERS = {
   "estimate.accepted": "Estimate accepted",
   "estimate.declined": "Estimate declined",
   "estimate.expired": "Estimate expired",
+  "estimate.viewed": "Estimate viewed", // Task 101
   "subscription.created": "Subscription started", // Task 37
   "subscription.cancelled": "Subscription cancelled",
   "subscription.charge_upcoming": "Subscription renews soon",
@@ -92,7 +94,7 @@ const PAYMENT_TRIGGERS = {
 };
 // Task 25: the agency's Stripe dunning
 const STRIPE_ACTIONS = { "stripe.invoice_pay_link": "Get the failed invoice's pay link" };
-const STRIPE_TRIGGERS = { "agency.payment_failed": "Agency subscription payment failed" };
+const STRIPE_TRIGGERS = { "agency.payment_failed": "Agency subscription payment failed", "agency.payment_received": "Agency subscription payment received" }; // Task 101
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
   "lead.received": "New lead",
@@ -285,6 +287,7 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["estimate.send", { channel: "sms" }],
   ["payment.cancel_subscription", { at_period_end: true, which: "this" }], // Task 37
   ["payment.cancel_subscription", { at_period_end: false, which: "older_active" }],
+  ["payment.cancel_subscription", { at_period_end: true, which: "replaced" }], // Task 101
   ["payment.retry", { channel: "email" }],
   ["payment.retry", { channel: "sms" }],
   // Task 25
@@ -524,6 +527,8 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["appointment.changed", {}],
   ["appointment.no_show", {}],
   ["appointment.completed", {}],
+  ["appointment.cancelled", {}], // Task 101
+  ["appointment.cancelled", { late: true }],
   ["a2p.status_changed", {}],
   ["message.replied", {}],
   ["call.missed", {}],
@@ -540,6 +545,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["payment.refunded", {}],
   ["invoice.paid", {}],
   ["invoice.sent", {}],
+  ["invoice.sent", { include_open: true }], // Task 101 (C101)
   ["invoice.overdue", {}],
   ["invoice.voided", {}],
   ["invoice.viewed", {}],
@@ -548,12 +554,14 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["estimate.accepted", {}],
   ["estimate.declined", {}],
   ["estimate.expired", {}],
+  ["estimate.viewed", {}], // Task 101
   ["subscription.created", {}], // Task 37
   ["subscription.cancelled", {}],
   ["subscription.charge_upcoming", {}],
   ["subscription.renewal_notice", { days_before: 30 }], // Task 100b
   ["subscription.renewal_notice", { days_before: 30, interval: "year" }],
   ["agency.payment_failed", {}], // Task 25
+  ["agency.payment_received", {}], // Task 101
   ["review.received", {}],
 ];
 

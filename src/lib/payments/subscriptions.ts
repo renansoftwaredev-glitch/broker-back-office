@@ -25,6 +25,7 @@ export async function keepSubscription(db: ScopedDb, provider: string, sub: Prov
     p_started_at: sub.startedAt as string,
     p_synced_at: sub.syncedAt,
     p_amount_varies: sub.amountVaries,
+    p_plan_ref: (sub.planRef ?? null) as string, // null when the provider names none (the generated types call it a string)
   });
   if (error) throw new DbError("keep the subscription", error.code);
   return data as number;
@@ -40,8 +41,9 @@ export type SubscriptionRow = {
   next_charge_on: string | null;
   synced_at: string | null;
   provider_started_at: string | null;
+  plan_ref: string | null; // Task 101: the plan's product at its provider
 };
-export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end, next_charge_on, synced_at, provider_started_at";
+export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end, next_charge_on, synced_at, provider_started_at, plan_ref";
 
 const shows = (now: ProviderSubscription, atPeriodEnd: boolean) => now.status === "canceled" || (atPeriodEnd && now.cancelAtPeriodEnd);
 

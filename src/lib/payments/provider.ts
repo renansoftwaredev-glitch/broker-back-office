@@ -39,6 +39,7 @@ export type ProviderSubscription = {
   startedAt: string | null; // when it started at the provider (fix round 1, I-2)
   syncedAt: string; // when this copy was fetched: an older copy never overwrites a newer one (M-1)
   amountVaries: boolean; // a metered or tiered price has no fixed amount (M-4)
+  planRef?: string | null; // Task 101: the product the plan is of (Stripe prod_…), so a plan change ends only the plan it replaces
 };
 
 /** Where a failed invoice stands at its provider, read just before a retry (EN230). */

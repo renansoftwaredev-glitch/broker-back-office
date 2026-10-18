@@ -1,6 +1,6 @@
 {
   "key": "ai-agency",
-  "version": 16,
+  "version": 17,
   "name": "AI agency",
   "base": "b2b",
   "pipelines": [
@@ -238,7 +238,7 @@
         "schema": 1,
         "triggers": [{"id": "t_dunning01", "kind": "agency.payment_failed", "params": {}}],
         "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
-        "goals": [],
+        "goals": [{"on": "agency.payment_received", "then": {"exit": true}}],
         "nodes": [
           {"id": "n_paylink01", "type": "action", "kind": "stripe.invoice_pay_link", "params": {}, "on_fail": {"mode": "task"}},
           {
@@ -267,7 +267,7 @@
                   "params": {
                     "to": "owners_and_admins",
                     "channels": ["task", "email"],
-                    "message": "10 days since {{contact.first_name}}'s payment failed, with no second failure: check the invoice is paid, and call them if not."
+                    "message": "10 days since {{contact.first_name}}'s payment failed, and no payment came in: call them about the invoice."
                   },
                   "on_fail": {"mode": "continue"}
                 },

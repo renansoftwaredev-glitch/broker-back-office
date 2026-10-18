@@ -146,6 +146,7 @@ const EVENTS: Record<string, [string, string, string]> = {
   "payment.disputed": ["a dispute", "They disputed it", "No dispute"],
   "invoice.voided": ["the invoice to be voided", "Voided", "Not voided"],
   "team.replied": ["a team member's answer", "The team answered", "No answer"],
+  "agency.payment_received": ["their payment to the agency", "They paid", "No payment"], // Task 101
 };
 
 // The minutes after which an event or conditions wait gives up: timeout_minutes, else max_days (EN18).

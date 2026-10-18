@@ -9,6 +9,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { stripSensitive } from "@/lib/funding/sensitive";
+import { stripeCardUnusable } from "../declines";
 import type { PayContext, PaymentEvent, PaymentProvider, ProviderSubscription, RetryState } from "../provider";
 
 /**
@@ -122,8 +123,17 @@ export const stripeProvider: PaymentProvider = {
     if (!/^in_[A-Za-z0-9]{1,250}$/.test(providerInvoiceId)) throw new ProviderError("NO_INVOICE", 400, false, null);
     const account = await connectedAccount(ctx);
     try {
-      await onAccount(() => stripeClient().invoices.pay(providerInvoiceId, {}, { stripeAccount: account, idempotencyKey: `${key}:pay` }));
+      await onAccount(() =>
+        stripeClient()
+          .invoices.pay(providerInvoiceId, {}, { stripeAccount: account, idempotencyKey: `${key}:pay` })
+          .catch((error: unknown) => {
+            // Task 101 (EN245 b): a hard decline (declines.ts) is CARD_UNUSABLE: the retries stop and the workflow asks for another card
+            if (error instanceof Stripe.errors.StripeCardError && stripeCardUnusable(error.decline_code, error.advice_code)) throw new ProviderError("CARD_UNUSABLE", 402, true, null);
+            throw error;
+          }),
+      );
     } catch (error) {
+      if (error instanceof ProviderError && error.code === "CARD_UNUSABLE") throw error;
       if (error instanceof ProviderError && error.status === 402) throw new ProviderError("PAYMENT_DECLINED", 402, true, null);
       throw error;
     }
@@ -220,6 +230,7 @@ export function mirrorOf(sub: Stripe.Subscription, email: string | null, fetched
   const product = first?.price?.product;
   const productName = product && typeof product === "object" && !product.deleted ? product.name : null; // read with expand (PLAN_EXPAND)
   const words = (sub.description ?? first?.price?.nickname ?? productName ?? "").trim();
+  const productId = idOf(product as string | { id: string } | null | undefined); // Task 101: the plan's product, so a plan change ends only the plan it replaces
   return {
     providerSubscriptionId: sub.id,
     customerId: idOf(sub.customer),
@@ -236,6 +247,7 @@ export function mirrorOf(sub: Stripe.Subscription, email: string | null, fetched
     canceledAt: isoOf(sub.canceled_at),
     startedAt: isoOf(sub.start_date),
     syncedAt: fetchedAt.toISOString(),
+    planRef: productId && /^prod_[A-Za-z0-9]{1,250}$/.test(productId) ? productId : null,
   };
 }
 
@@ -252,6 +264,20 @@ const at = (seconds: number | null | undefined) => new Date((seconds ?? Date.now
  * on their PaymentIntent (a refund and a dispute name it too); a checkout counts as paid only when its payment_status is paid (EN162).
  * payment_intent.* events change nothing here: the session and invoice events carry the invoice they pay.
  */
+/** Task 101: whether the invoice's latest attempt was a hard decline: its newest unpaid PaymentIntent's last error (decline code and the
+ *  issuer's advice, declines.ts). A read that fails counts as a soft decline (the retries go on, as before), and says its code only. */
+async function refusedForGood(stripe: Stripe, invoice: Stripe.Invoice, opts: { stripeAccount: string }): Promise<boolean> {
+  const intent = idOf(invoice.payments?.data.find((p) => p.status !== "paid" && p.payment?.type === "payment_intent")?.payment?.payment_intent);
+  if (!intent) return false;
+  try {
+    const error = (await stripe.paymentIntents.retrieve(intent, {}, opts)).last_payment_error;
+    return stripeCardUnusable(error?.decline_code, error?.advice_code);
+  } catch (failure) {
+    console.error("stripe: the failed payment's decline was not read", { code: stripeFailure(failure).code });
+    return false;
+  }
+}
+
 export async function connectEffects(stripe: Stripe, event: Stripe.Event, account: string, stopped = false): Promise<ConnectEffects> {
   if (event.type === "account.application.deauthorized") return { payments: [], deauthorized: true };
   const opts = { stripeAccount: account };
@@ -276,15 +302,17 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
         return { payments: [{ type: "succeeded", providerPaymentId: paymentId, providerInvoiceId: id, amountCents: invoice.amount_paid, method: "other", occurredAt: at(invoice.status_transitions?.paid_at) }] };
       }
       case "invoice.payment_failed": {
-        const invoice = await stripe.invoices.retrieve(id, {}, opts);
+        const invoice = await stripe.invoices.retrieve(id, { expand: ["payments"] }, opts);
         if (invoice.status !== "open" || invoice.attempt_count < 1) return NOTHING;
+        // Task 101 (EN245 b): a hard decline is recorded as STRIPE_CARD_UNUSABLE (the invoice's "Card can't be used"), any other as before
+        const failureCode = (await refusedForGood(stripe, invoice, opts)) ? "STRIPE_CARD_UNUSABLE" : "STRIPE_PAYMENT_FAILED";
         // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored;
         // fix round 1 (M-2): the subscription is re-fetched too, so one not mirrored yet (events come in any order) is mirrored first
         const subscription = idOf(invoice.parent?.subscription_details?.subscription);
         const mirrored = subscription ? await subscriptionWithEmail(stripe, subscription, opts) : null;
         return {
           ...(mirrored && { subscription: mirrored }),
-          payments: [{ type: "failed", providerPaymentId: `${id}:attempt:${invoice.attempt_count}`, providerInvoiceId: id, amountCents: invoice.amount_due, method: "other", failureCode: "STRIPE_PAYMENT_FAILED", occurredAt: at(event.created) }],
+          payments: [{ type: "failed", providerPaymentId: `${id}:attempt:${invoice.attempt_count}`, providerInvoiceId: id, amountCents: invoice.amount_due, method: "other", failureCode, occurredAt: at(event.created) }],
           ...(subscription && { subscriptionInvoice: { providerSubscriptionId: subscription, providerInvoiceId: id, number: invoice.number ?? null, totalCents: invoice.amount_due, url: invoice.hosted_invoice_url ?? null } }),
         };
       }

@@ -84,6 +84,17 @@ export const stripeTriggers: TriggerSpec[] = [
     fields: [],
     describe: () => "A client's subscription payment to the agency fails",
   }),
+  // Task 101: a client's subscription payment to the agency went through (billing_payment_received, once per Stripe invoice); internal:
+  // the agency's own client for alerts only. The dunning ends on it.
+  defineTrigger({
+    kind: "agency.payment_received",
+    connector: "core",
+    label: "Agency subscription payment received",
+    subjects: ["contact"],
+    params: z.strictObject({}),
+    fields: [],
+    describe: () => "A client's subscription payment to the agency goes through",
+  }),
 ];
 
 // ---------------------------------------------------------------- Stripe Connect: the client's own Stripe account (Task 26)

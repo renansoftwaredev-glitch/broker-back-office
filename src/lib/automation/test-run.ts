@@ -74,6 +74,7 @@ const NO_EVENT: Record<string, string> = {
   "estimate.accepted": "Not accepted",
   "estimate.declined": "Not declined",
   "estimate.expired": "Not expired",
+  "agency.payment_received": "No payment", // Task 101
 };
 const EVENT_WORDS: Record<string, string> = {
   "message.replied": "a reply",
@@ -91,6 +92,7 @@ const EVENT_WORDS: Record<string, string> = {
   "estimate.accepted": "the estimate to be accepted",
   "estimate.declined": "the estimate to be declined",
   "estimate.expired": "the estimate to expire",
+  "agency.payment_received": "their payment to the agency", // Task 101
 };
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

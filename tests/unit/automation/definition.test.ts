@@ -446,7 +446,7 @@ describe("parseDefinition", () => {
   });
 
   test("a goal or event wait may name the goal events", () => {
-    expect(GOAL_EVENTS).toEqual(["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered", "appointment.confirmed", "appointment.cancelled", "appointment.reschedule_requested", "payment.disputed", "invoice.voided", "agency.payment_failed", "team.replied", "estimate.accepted", "estimate.declined", "estimate.expired"]);
+    expect(GOAL_EVENTS).toEqual(["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered", "appointment.confirmed", "appointment.cancelled", "appointment.reschedule_requested", "payment.disputed", "invoice.voided", "agency.payment_failed", "agency.payment_received", "team.replied", "estimate.accepted", "estimate.declined", "estimate.expired"]);
   });
 
   test("unknown keys, a wrong schema number and non-objects are refused", () => {

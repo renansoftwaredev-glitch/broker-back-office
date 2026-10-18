@@ -305,6 +305,7 @@ const draftSchema = z
     plan: planSchema.optional(),
     kind: z.enum(["invoice", "estimate"], "Choose an invoice or an estimate").default("invoice"), // Task 36
     expires_on: optionalDay.optional(), // Task 36: an estimate's last valid day (left out: blank)
+    deposit: z.boolean().default(false), // Task 101: a deposit taken as its own invoice (one payment, never an estimate)
   })
   .transform((data, ctx) => {
     // "10" or "12.5" percent is 1000 or 1250 basis points (two decimals at most, read as cents are); an amount is dollars
@@ -336,6 +337,7 @@ export type InvoiceDraftInput = {
   plan?: PlanInput;
   kind?: "invoice" | "estimate"; // Task 36: an estimate (blank: an invoice)
   expires_on?: string; // Task 36: an estimate's last valid day (blank: today plus the client's default days)
+  deposit?: boolean; // Task 101: a deposit taken as its own invoice
 };
 
 const COUPON_COLUMNS = "id, code, kind, value, active, starts_on, ends_on, max_redemptions, limit_per_contact, duration, duration_months";
@@ -518,11 +520,13 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
     // Task 35: how it is paid (a split invoice has no due date of its own: each payment has one)
     const plans = planColumns(data.plan, money0(lines, data.discount, coupon, rates, data.tax_inclusive), before, typedDue, today);
     const due = plans.split_plan || estimate ? null : typedDue;
+    // Task 101: only an invoice paid in one payment is a deposit of its own (a split invoice's parts are read as part payments)
+    const deposit = data.deposit && !estimate && !plans.split_plan && !plans.repeat_plan;
     let id: number;
     let number: string;
     if (before) {
       const { data: rows, error } = await db
-        .update("invoices", { ...money.columns, ...plans, due_on: due, expires_on: expires, title: data.title, terms: data.terms ?? null })
+        .update("invoices", { ...money.columns, ...plans, due_on: due, expires_on: expires, title: data.title, terms: data.terms ?? null, deposit })
         .eq("id", before.id)
         .eq("status", "draft")
         .is("provider_tried_at", null)
@@ -550,6 +554,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
           kind: data.kind,
           due_on: due,
           expires_on: expires,
+          deposit,
           title: data.title,
           terms: data.terms ?? null,
           created_by: userId,
@@ -1231,6 +1236,7 @@ const requestSchema = z.object({
   description: requiredText("Enter what it is for", 200),
   channel: z.enum(["sms", "email"], "Choose text or email"),
   request_id: z.uuid("Open the form again"),
+  deposit: z.boolean().default(false), // Task 101: a deposit: its payment asks for no review and does not mark the job done
 });
 
 /**
@@ -1249,6 +1255,7 @@ export async function requestPayment(input: {
   description: string;
   channel: "sms" | "email";
   request_id: string;
+  deposit?: boolean;
 }): Promise<ActionResult<{ message_id: number; status: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(requestSchema, input);
@@ -1320,6 +1327,7 @@ Pay here: {{invoice.pay_link}}
           description: data.description,
           hosted_url: link.url,
           created_by: userId,
+          deposit: data.deposit,
         },
         { onConflict: "client_id,provider,provider_invoice_id", ignoreDuplicates: true },
       );

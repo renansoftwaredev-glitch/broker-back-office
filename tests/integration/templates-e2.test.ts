@@ -689,7 +689,7 @@ test("the daily summary skips a day with nothing and sends the sentence otherwis
   const today = localDate(new Date(), ZONE);
   const at = (date: string, time: string) => wallClockToIso(`${date}T${time}`, ZONE)!;
   const yesterday = addDays(today, -1);
-  ok(
+  const leads = ok(
     await admin
       .from("contacts")
       .insert([
@@ -718,10 +718,13 @@ test("the daily summary skips a day with nothing and sends the sentence otherwis
       .select("id"),
     "add the tasks",
   );
+  // Task 101: money in yesterday and a reply waiting for an answer
+  ok(await admin.from("payments").insert({ client_id: c, provider: "manual", provider_payment_id: "digest-1", amount_cents: 45_050, status: "succeeded", paid_at: at(yesterday, "10:00") }).select("id"), "a payment yesterday");
+  ok(await admin.from("conversations").insert({ client_id: c, contact_id: leads[0]!.id, last_at: new Date().toISOString(), last_direction: "in", last_channel: "sms" }).select("id"), "a reply waiting");
 
   await fire();
   expect(email.sent.map((s) => [s.to, s.subject, s.body])).toEqual([
-    [ownerEmail, expect.stringContaining("Daily summary"), "Yesterday: 3 new leads, 1 deal won ($1,200.00). Today: 2 tasks due, 1 overdue."],
+    [ownerEmail, expect.stringContaining("Daily summary"), "Yesterday: 3 new leads, 1 deal won ($1,200.00), $450.50 came in.\nWaiting for an answer: 1 reply.\nToday: 2 tasks due, 1 overdue."],
   ]);
   expect((await steps()).at(-1)).toEqual({ status: "done", error_code: null });
   expect(ok(await admin.from("messages").select("purpose, contact_id").eq("client_id", c), "read the messages")).toEqual([{ purpose: "internal", contact_id: null }]);

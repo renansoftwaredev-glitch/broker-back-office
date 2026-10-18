@@ -45,6 +45,7 @@ export type EditorInvoice = {
   one_payment: boolean; // a late fee, or an invoice a repeating one made: paid in one payment
   kind: "invoice" | "estimate"; // Task 36
   expires_on: string | null; // Task 36: an estimate's last valid day
+  deposit: boolean; // Task 101: a deposit taken as its own invoice
 };
 
 type Row = { key: number; description: string; quantity: string; price: string; taxable: boolean };
@@ -96,6 +97,7 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
   const [due, setDue] = useState(invoice?.due_on ?? "");
   const [kind, setKind] = useState<"invoice" | "estimate">(invoice?.kind ?? startAs);
   const [expires, setExpires] = useState(invoice?.expires_on ?? "");
+  const [deposit, setDeposit] = useState(invoice?.deposit ?? false);
   const estimate = kind === "estimate";
   const [plan, setPlan] = useState<PlanState>(() => initialPlan(invoice?.split_plan ?? null, invoice?.repeat_plan ?? null, ""));
   const changePlan = (next: Partial<PlanState>) => setPlan((p) => ({ ...p, ...next }));
@@ -194,6 +196,7 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
         due_on: plan.kind === "split" || estimate ? "" : due,
         kind,
         expires_on: estimate ? expires : "",
+        deposit: !estimate && plan.kind === "one" && deposit,
         title: String(data.get("invoice-title") ?? ""),
         terms: String(data.get("invoice-terms") ?? ""),
         plan: invoice?.one_payment ? undefined : planInput(plan),
@@ -522,6 +525,16 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
               )}
               {options && <TextField key={kind} label="Title" id="invoice-title" autoComplete="off" maxLength={60} defaultValue={invoice?.title ?? (estimate ? "Estimate" : options.title)} error={fieldErrors.title} />}
             </div>
+            {/* Task 101: a deposit taken as its own invoice: its payment asks for no review and does not mark the job done */}
+            {!estimate && plan.kind === "one" && !invoice?.one_payment && (
+              <label className="flex min-h-6 items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5 size-4 shrink-0" checked={deposit} onChange={(e) => setDeposit(e.target.checked)} aria-describedby="invoice-deposit-hint" />
+                <span>
+                  This is a deposit
+                  <span id="invoice-deposit-hint" className="block text-muted-foreground">Paying it does not ask for a review or mark the job done.</span>
+                </span>
+              </label>
+            )}
             {options && (
               <details className="group" open={!!fieldErrors.terms || undefined}>
                 <summary className="w-fit cursor-pointer text-sm font-medium">Terms and notes</summary>

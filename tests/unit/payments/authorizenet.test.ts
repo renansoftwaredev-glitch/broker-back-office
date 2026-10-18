@@ -26,6 +26,7 @@ const tx = (over: Partial<AnetTransaction> = {}): AnetTransaction => ({
   transactionType: "authCaptureTransaction",
   transactionStatus: "capturedPendingSettlement",
   responseCode: 1,
+  responseReasonCode: 1,
   authAmountCents: 12_500,
   invoiceNumber: "T0123456789ABCDEF012",
   cardLast4: "1111",
@@ -98,6 +99,11 @@ describe("what a notification means, from its re-fetched transaction", () => {
   test("a decline or an error is a failed payment; anything without our reference is not ours", () => {
     expect(notificationEffect(authcapture, tx({ responseCode: 2, transactionStatus: "declined" }))).toMatchObject({ kind: "payment", event: { type: "failed", failureCode: "ANET_DECLINED" } });
     expect(notificationEffect(authcapture, tx({ responseCode: 3, transactionStatus: "generalError" }))).toMatchObject({ kind: "payment", event: { type: "failed", failureCode: "ANET_ERROR" } });
+    // Task 101 (EN245 b): a hard decline by its response reason code (the card must be picked up, an invalid number, an expired card)
+    for (const reason of [4, 6, 8, 37, 315, 317])
+      expect(notificationEffect(authcapture, tx({ responseCode: 2, responseReasonCode: reason, transactionStatus: "declined" }))).toMatchObject({ event: { failureCode: "ANET_CARD_UNUSABLE" } });
+    expect(notificationEffect(authcapture, tx({ responseCode: 2, responseReasonCode: 2, transactionStatus: "declined" }))).toMatchObject({ event: { failureCode: "ANET_DECLINED" } });
+    expect(notificationEffect(authcapture, tx({ responseCode: 2, responseReasonCode: null, transactionStatus: "declined" }))).toMatchObject({ event: { failureCode: "ANET_DECLINED" } });
     expect(notificationEffect(authcapture, tx({ invoiceNumber: null }))).toEqual({ kind: "none" });
     expect(notificationEffect(authcapture, tx({ authAmountCents: 0 }))).toEqual({ kind: "none" });
     expect(notificationEffect(authcapture, tx({ transactionStatus: "voided" }))).toEqual({ kind: "none" });

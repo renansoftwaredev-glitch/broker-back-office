@@ -72,7 +72,7 @@ async function stripeShop(name: string) {
 }
 // A subscription on the account: its customer (by email), one item, the period ending `days` from now; delivered as `type`.
 // `started`: when it started at Stripe, in seconds (default: now, a new plan; I-2).
-function subscription(account: string, email: string, days: number, over: Partial<{ status: string; cents: number; started: number }> = {}) {
+function subscription(account: string, email: string, days: number, over: Partial<{ status: string; cents: number; started: number; product: string }> = {}) {
   const customer = sid("cus");
   stripe.customers.set(customer, { id: customer, object: "customer", email, name: "Ana Lopez", account });
   const s = {
@@ -80,6 +80,7 @@ function subscription(account: string, email: string, days: number, over: Partia
     description: "Gold membership", start_date: over.started ?? Math.floor(Date.now() / 1000),
     items: [{ ...stripe.item({}, over.cents ?? 4_900), current_period_end: Math.floor((Date.now() + days * DAY) / 1000), quantity: 1 }],
   };
+  if (over.product) s.items[0]!.price.product = over.product; // Task 101: the plan's product
   stripe.subscriptions.set(s.id, s);
   return s;
 }
@@ -197,18 +198,21 @@ test("cancel at period end calls the provider once even when retried", async () 
   ]);
 });
 
-test("a new subscription for a contact with an active one cancels the old one once", async () => {
+test("a new subscription for a contact with an active one of the same product cancels that one once, and no other plan", async () => {
   const { c, account } = await stripeShop("Upgrade gym");
   const ana = await contact(c);
-  const old = subscription(account, "ana@example.test", 12, { cents: 2_900, started: Math.floor((Date.now() - 400 * DAY) / 1000) });
+  const old = subscription(account, "ana@example.test", 12, { cents: 2_900, started: Math.floor((Date.now() - 400 * DAY) / 1000), product: "prod_gold" });
   await deliver(event("customer.subscription.created", { id: old.id, object: "subscription" }, account));
+  // Task 101: an older plan of another product (a towel service beside the membership) is not the plan an upgrade replaces
+  const towels = subscription(account, "ana@example.test", 12, { cents: 900, started: Math.floor((Date.now() - 300 * DAY) / 1000), product: "prod_towels" });
+  await deliver(event("customer.subscription.created", { id: towels.id, object: "subscription" }, account));
   // I-2: a plan mirrored before the upgrade but started at Stripe after it is not "older" (the order is Stripe's start, not ours)
-  const later = subscription(account, "ana@example.test", 12, { cents: 1_900, started: Math.floor((Date.now() + 60_000) / 1000) });
+  const later = subscription(account, "ana@example.test", 12, { cents: 1_900, started: Math.floor((Date.now() + 60_000) / 1000), product: "prod_gold" });
   await deliver(event("customer.subscription.created", { id: later.id, object: "subscription" }, account));
   await drain();
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("plan_change"));
   // an upgrade: the new plan starts incomplete (nothing yet), then active (subscription.created, once, however often Stripe says so)
-  const upgrade = subscription(account, "ana@example.test", 30, { cents: 7_900, status: "incomplete" });
+  const upgrade = subscription(account, "ana@example.test", 30, { cents: 7_900, status: "incomplete", product: "prod_gold" });
   await deliver(event("customer.subscription.created", { id: upgrade.id, object: "subscription" }, account));
   await drain();
   expect(await runsOf(workflowId)).toEqual([]);
@@ -221,6 +225,8 @@ test("a new subscription for a contact with an active one cancels the old one on
   expect(cancels(old.id)).toHaveLength(1);
   expect(cancels(upgrade.id)).toHaveLength(0);
   expect(cancels(later.id)).toHaveLength(0);
+  expect(cancels(towels.id)).toHaveLength(0);
+  expect((await mirror(old.id))?.plan_ref).toBe("prod_gold");
   expect(await mirror(old.id)).toMatchObject({ contact_id: ana, cancel_at_period_end: true, status: "active" });
   expect(await mirror(upgrade.id)).toMatchObject({ contact_id: ana, cancel_at_period_end: false, status: "active" });
   // Stripe ends the old plan at its period's end: subscription.cancelled, the old plan canceled here; nothing is cancelled again
@@ -578,4 +584,111 @@ test("an owner cancels a subscription from its contact page, in words; staff can
     { action: "subscription.cancel_requested", actor_user_id: owner.id },
     { action: "subscription.cancel", actor_user_id: owner.id },
   ]);
+});
+
+// Task 101 item 10: two older plans of the same product: none is ended on a guess; a task asks a person which one.
+test("a plan change with two older plans of the same product ends neither and makes a task", async () => {
+  const { c, account } = await stripeShop("Two plans gym");
+  await contact(c);
+  const first = subscription(account, "ana@example.test", 12, { started: Math.floor((Date.now() - 400 * DAY) / 1000), product: "prod_gold" });
+  const second = subscription(account, "ana@example.test", 12, { started: Math.floor((Date.now() - 200 * DAY) / 1000), product: "prod_gold" });
+  for (const s of [first, second]) await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  await drain();
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("plan_change"));
+  const upgrade = subscription(account, "ana@example.test", 30, { product: "prod_gold" });
+  await deliver(event("customer.subscription.created", { id: upgrade.id, object: "subscription" }, account));
+  await drain();
+  await ticks(fakeEmail());
+  expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
+  expect([cancels(first.id), cancels(second.id)]).toEqual([[], []]);
+  expect(await tasksOf(c)).toEqual([expect.stringContaining("more than one older plan of the same product")]);
+});
+
+// Task 101 item 7 (EN245 b): a renewal's charge refused for good (Stripe's hard decline: here a stolen card) is never charged again; the
+// customer is asked for another card and the team gets a task. A soft one (insufficient funds) keeps the ladder.
+async function declined(name: string, error: { decline_code?: string; advice_code?: string }) {
+  const { c, account } = await stripeShop(name);
+  const ana = await contact(c);
+  const s = subscription(account, "ana@example.test", 30);
+  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  await drain();
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("failed_payment"));
+  const inv = sid("in");
+  const intent = sid("pi");
+  stripe.paymentIntents.set(intent, { id: intent, object: "payment_intent", status: "requires_payment_method", last_payment_error: { type: "card_error", code: "card_declined", ...error }, account });
+  stripe.invoices.set(inv, {
+    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, next_payment_attempt: null, amount_due: 4_900, amount_paid: 0, number: "GOLD-0011",
+    hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
+    payments: { object: "list", data: [{ status: "open", payment: { type: "payment_intent", payment_intent: intent } }], has_more: false },
+  });
+  await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
+  const kept = ok(await admin.from("invoices").select("id, card_unusable_at").eq("provider_invoice_id", inv).single(), "the kept invoice");
+  await drain();
+  const email = fakeEmail();
+  await ticks(email, 2);
+  return { c, ana, inv, kept, email, workflowId };
+}
+
+test("EN245 b: a hard decline is recorded as such, and the run asks for another card instead of retrying", async () => {
+  const { c, ana, inv, kept, email, workflowId } = await declined("Stolen card gym", { decline_code: "stolen_card" });
+  expect(ok(await admin.from("payments").select("status, failure_code").eq("invoice_id", kept.id), "the failure")).toEqual([{ status: "failed", failure_code: "STRIPE_CARD_UNUSABLE" }]);
+  expect(kept.card_unusable_at).not.toBeNull();
+  expect((await runsOf(workflowId)).map((r) => [r.status, r.node_id])).toEqual([["exited", "n_fpcard00x"]]);
+  expect(notices(email).map((m) => m.subject)).toEqual([expect.stringContaining("Your card could not be used")]);
+  expect(notices(email)[0]!.body).toContain("with another card");
+  expect(notices(email)[0]!.body).not.toMatch(/try again tomorrow/);
+  expect(await tasksOf(c)).toEqual([expect.stringContaining("can't be used")]);
+  expect(await tagsOf(ana)).toContain("past_due");
+  expect(stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`)).toEqual([]);
+});
+
+test("EN245 b: the issuer's do-not-try-again is a hard decline too; a soft decline keeps the ladder", async () => {
+  const hard = await declined("Advice gym", { decline_code: "generic_decline", advice_code: "do_not_try_again" });
+  expect(hard.kept.card_unusable_at).not.toBeNull();
+  const soft = await declined("Soft gym", { decline_code: "insufficient_funds", advice_code: "try_again_later" });
+  expect(ok(await admin.from("payments").select("failure_code").eq("invoice_id", soft.kept.id), "the failure")).toEqual([{ failure_code: "STRIPE_PAYMENT_FAILED" }]);
+  expect(soft.kept.card_unusable_at).toBeNull();
+  const [run] = await runsOf(soft.workflowId);
+  expect([run!.status, run!.node_id]).toEqual(["active", "n_fpwait01"]);
+  expect(notices(soft.email).map((m) => m.subject)).toEqual([expect.stringContaining("did not go through")]);
+});
+
+test("EN245 b: the workflow's own charge refused for good marks the card, and the next retry is not tried", async () => {
+  const { c, account } = await stripeShop("Lost card gym");
+  await contact(c);
+  const s = subscription(account, "ana@example.test", 30);
+  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  await drain();
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("failed_payment"));
+  const inv = sid("in");
+  stripe.invoices.set(inv, {
+    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, next_payment_attempt: null, amount_due: 4_900, amount_paid: 0, number: "GOLD-0012",
+    hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
+  });
+  await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
+  await drain();
+  const email = fakeEmail();
+  await ticks(email, 2);
+  const [run] = await runsOf(workflowId);
+  // Stripe refuses the retry's charge: the card was reported lost
+  stripe.failOn.push({
+    path: new RegExp(`^/v1/invoices/${inv}/pay$`),
+    times: 1,
+    answer: { status: 402, body: { error: { type: "card_error", code: "card_declined", decline_code: "lost_card", message: "Your card was declined." } } },
+  });
+  await due(run!.id);
+  await ticks(email, 2);
+  const kept = ok(await admin.from("invoices").select("card_unusable_at").eq("provider_invoice_id", inv).single(), "the kept invoice");
+  expect(kept.card_unusable_at).not.toBeNull();
+  expect(ok(await admin.from("step_runs").select("status, error_code").eq("enrollment_id", run!.id).eq("node_id", "n_fpretry1").single(), "the retry")).toEqual({ status: "failed", error_code: "CARD_UNUSABLE" });
+  // the next stop before a retry takes the card's path: no second charge
+  const pays = () => stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`);
+  expect(pays()).toHaveLength(1);
+  for (let i = 0; i < 4 && (await runsOf(workflowId))[0]!.status === "active"; i++) {
+    await due(run!.id);
+    await ticks(email, 2);
+  }
+  expect((await runsOf(workflowId)).map((r) => [r.status, r.node_id])).toEqual([["exited", "n_fpcard02x"]]);
+  expect(pays()).toHaveLength(1);
+  expect(email.sent.filter((m) => m.subject.includes("Your card could not be used"))).toHaveLength(1);
 });

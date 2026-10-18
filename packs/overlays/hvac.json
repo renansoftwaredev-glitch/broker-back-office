@@ -1,6 +1,6 @@
 {
   "key": "hvac",
-  "version": 14,
+  "version": 15,
   "name": "HVAC",
   "base": "job-estimate",
   "pipelines": [
@@ -160,7 +160,7 @@
               },
               {
                 "label": "A visit is booked",
-                "when": {"any": [{"all": [{"field": "appointment.status", "op": "not_empty"}]}]},
+                "when": {"any": [{"all": [{"field": "contact.future_appointment", "op": "eq", "value": "true"}]}]},
                 "nodes": [{"id": "n_tunebkdx", "type": "exit"}]
               }
             ],

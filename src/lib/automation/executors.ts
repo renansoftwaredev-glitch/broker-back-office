@@ -176,14 +176,20 @@ async function sendToTeam(ctx: StepContext, step: ExecutorStep): ReturnType<Exec
 
 // ---------------------------------------------------------------- "Send the daily summary" (Task 23)
 
-export type Digest = { new_leads: number; deals_won: number; won_cents: number; tasks_due: number; tasks_overdue: number; collected_cents: number };
+export type Digest = { new_leads: number; deals_won: number; won_cents: number; tasks_due: number; tasks_overdue: number; collected_cents: number; replies_waiting: number };
 const count = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
 
-/** The summary's one fixed sentence (mode A): client_daily_digest's numbers and nothing else. */
-export const digestSentence = (d: Digest): string =>
-  `Yesterday: ${count(d.new_leads, "new lead", "new leads")}, ${count(d.deals_won, "deal", "deals")} won (${formatMoney(d.won_cents)}). ` +
-  `Today: ${count(d.tasks_due, "task", "tasks")} due, ${formatCount(d.tasks_overdue)} overdue.`;
-const nothing = (d: Digest) => d.new_leads + d.deals_won + d.won_cents + d.tasks_due + d.tasks_overdue + d.collected_cents === 0;
+/** The summary (mode A): client_daily_digest's numbers and nothing else, one line each, in plain words (Task 101: what the owner acts on,
+ *  research 1.12 and 4.5 [A]). `money`: the amounts, left out for a funding or credit-repair client, whose money only the money grant reads
+ *  (EN10): the stored copy of a team email is read by every member. */
+export const digestSentence = (d: Digest, money = true): string =>
+  [
+    `Yesterday: ${count(d.new_leads, "new lead", "new leads")}, ${count(d.deals_won, "deal", "deals")} won${money ? ` (${formatMoney(d.won_cents)})` : ""}` +
+      `${money ? `, ${formatMoney(d.collected_cents)} came in` : ""}.`,
+    `Waiting for an answer: ${count(d.replies_waiting, "reply", "replies")}.`,
+    `Today: ${count(d.tasks_due, "task", "tasks")} due, ${formatCount(d.tasks_overdue)} overdue.`,
+  ].join("\n");
+const nothing = (d: Digest) => d.new_leads + d.deals_won + d.won_cents + d.tasks_due + d.tasks_overdue + d.collected_cents + d.replies_waiting === 0;
 
 // The summary's email for engine_begin, as a staff notice's (purpose internal: no consent gate, no quiet hours, never held by the sending
 // hours): to the owners and admins, through the client's own sender, about the client's local day. Nothing is sent with no sender
@@ -200,7 +206,7 @@ async function digestEmail(ctx: StepContext, node: ActionNode): Promise<Prepared
   return {
     provider: ctx.client.settings?.email_provider ?? "email",
     connection: connectionProviders(["email_provider"], ctx.client.settings)[0]!,
-    send: { channel: "email", purpose: "internal", to_user_ids: users, subject: `Daily summary for ${ctx.client.name}`, body: digestSentence(digest) },
+    send: { channel: "email", purpose: "internal", to_user_ids: users, subject: `Daily summary for ${ctx.client.name}`, body: digestSentence(digest, !ctx.statusOnly) },
   };
 }
 
@@ -465,6 +471,7 @@ const createLink: Executor = async (ctx, node, key, step) => {
         total_cents: cents,
         description,
         hosted_url: link.url,
+        deposit: isDeposit, // Task 101: its payment asks for no review and ends no job
       },
       { onConflict: "client_id,provider,provider_invoice_id", ignoreDuplicates: true },
     );
@@ -520,11 +527,11 @@ async function runSubscription(ctx: StepContext): Promise<SubscriptionRow | null
 // subscription and renewal. The step names
 // the provider's connection, so a refusal for access holds it (CONNECTION_INVALID).
 const cancelSubscription: Executor = async (ctx, node, key, step) => {
-  const { at_period_end: atPeriodEnd, which } = node.params as { at_period_end: boolean; which: "this" | "older_active" };
+  const { at_period_end: atPeriodEnd, which } = node.params as { at_period_end: boolean; which: "this" | "older_active" | "replaced" };
   const sub = await runSubscription(ctx);
   if (!sub) throw new ProviderError("NO_SUBSCRIPTION", 400, false, null);
   let targets = [sub];
-  if (which === "older_active") {
+  if (which === "older_active" || which === "replaced") {
     if (sub.contact_id === null) return { status: "done", code: "NO_OTHER_SUBSCRIPTION" };
     // fix round 1 (I-2): "older" is Stripe's own start, not the order the mirror saw them in
     if (!sub.provider_started_at) return { status: "done", code: "NO_OTHER_SUBSCRIPTION" };
@@ -539,11 +546,16 @@ const cancelSubscription: Executor = async (ctx, node, key, step) => {
       .limit(20);
     if (error) throw new DbError("read the contact's subscriptions", error.code);
     targets = (data ?? []) as SubscriptionRow[];
+    // Task 101: only the plan this one replaces: the same product (a plan with none named is no match); two or more is for a person
+    if (which === "replaced") {
+      targets = sub.plan_ref ? targets.filter((t) => t.plan_ref === sub.plan_ref) : [];
+      if (targets.length > 1) throw new ProviderError("PLAN_UNCLEAR", 400, false, null);
+    }
   }
   step.connection = sub.provider;
   let changed = 0;
   for (const target of targets) if (await cancelAtProvider(payContext(ctx), target, atPeriodEnd, `${key}:${target.id}`, null)) changed++;
-  const code = changed > 0 ? undefined : which === "older_active" && targets.length === 0 ? "NO_OTHER_SUBSCRIPTION" : "ALREADY_CANCELLED";
+  const code = changed > 0 ? undefined : which !== "this" && targets.length === 0 ? "NO_OTHER_SUBSCRIPTION" : "ALREADY_CANCELLED";
   return { status: "done", providerRef: sub.provider_subscription_id, ...(code && { code }) };
 };
 
@@ -555,6 +567,8 @@ const retryPayment: Executor = async (ctx, _node, key, step) => {
   const invoice = await loadInvoice(ctx.db, ctx.run);
   if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
   if (invoice.status === "paid") return { status: "done", code: "ALREADY_PAID" };
+  // Task 101 (EN245 b): a card refused for good is never charged again (Visa and Mastercard forbid it; Stripe's hard declines)
+  if (invoice.card_unusable_at) throw new ProviderError("CARD_UNUSABLE", 402, false, null);
   if (!["open", "partially_paid"].includes(invoice.status)) throw new ProviderError("NO_INVOICE", 400, false, null);
   const provider = isPaymentProvider(invoice.provider) ? paymentProvider(invoice.provider) : null;
   if (!provider?.retryCharge || !invoice.provider_invoice_id) throw new ProviderError("RETRY_NOT_SUPPORTED", 400, false, null);
@@ -563,7 +577,17 @@ const retryPayment: Executor = async (ctx, _node, key, step) => {
   if (state === "paid") return { status: "done", code: "ALREADY_PAID" };
   if (state === "provider_retrying") return { status: "done", code: "PROVIDER_RETRYING" };
   if (state === "closed") throw new ProviderError("INVOICE_CLOSED", 400, false, null);
-  await provider.retryCharge(payContext(ctx), invoice.provider_invoice_id, key);
+  try {
+    await provider.retryCharge(payContext(ctx), invoice.provider_invoice_id, key);
+  } catch (error) {
+    // Task 101: refused for good: the invoice says so at once (the provider's own failed-payment event says it again), so the workflow's
+    // "Card can't be used" path and every later retry see it without waiting for that event
+    if (error instanceof ProviderError && error.code === "CARD_UNUSABLE") {
+      const { error: markError } = await ctx.db.update("invoices", { card_unusable_at: new Date(ctx.now).toISOString() }).eq("id", invoice.id).is("card_unusable_at", null);
+      if (markError) throw new DbError("mark the card unusable", markError.code);
+    }
+    throw error;
+  }
   return { status: "done", providerRef: invoice.provider_invoice_id };
 };
 

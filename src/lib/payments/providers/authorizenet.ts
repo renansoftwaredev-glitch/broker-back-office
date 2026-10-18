@@ -19,6 +19,7 @@ import { retryRepeats } from "@/lib/monitoring/webhooks";
 import { isRecord } from "@/lib/record";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
+import { anetCardUnusable } from "../declines";
 import type { PayContext, PaymentEvent, PaymentProvider } from "../provider";
 import { recordProviderPayment } from "../record";
 
@@ -253,6 +254,7 @@ export type AnetTransaction = {
   transactionType: string;
   transactionStatus: string;
   responseCode: number;
+  responseReasonCode: number | null; // Task 101: why a declined one was declined (declines.ts reads the hard ones)
   authAmountCents: number;
   invoiceNumber: string | null;
   cardLast4: string | null;
@@ -284,6 +286,7 @@ export async function transactionDetails(creds: AnetCredentials, transId: string
     transactionType: str(t.transactionType, 64) ?? "",
     transactionStatus: str(t.transactionStatus, 64) ?? "",
     responseCode: Number(t.responseCode) || 0,
+    responseReasonCode: /^\d{1,4}$/.test(String(t.responseReasonCode ?? "")) ? Number(t.responseReasonCode) : null,
     authAmountCents: cents(t.authAmount),
     invoiceNumber: str((t.order as { invoiceNumber?: unknown } | undefined)?.invoiceNumber, 20),
     cardLast4: card && /\d{4}$/.test(card) ? card.slice(-4) : null,
@@ -314,8 +317,9 @@ export function notificationEffect(eventType: string, tx: AnetTransaction): Anet
   if (PAYMENT_EVENTS.has(eventType)) {
     if (!tx.invoiceNumber || tx.authAmountCents <= 0) return { kind: "none" };
     const base = { providerPaymentId: tx.transId, providerInvoiceId: tx.invoiceNumber, amountCents: tx.authAmountCents, method: "card", occurredAt: at };
+    // Task 101 (EN245 b): a hard decline (the card must be picked up, its number is invalid, it has expired) is ANET_CARD_UNUSABLE
     if (eventType === `${P}fraud.declined` || tx.responseCode === 2 || tx.transactionStatus === "declined")
-      return { kind: "payment", event: { type: "failed", ...base, failureCode: "ANET_DECLINED" } };
+      return { kind: "payment", event: { type: "failed", ...base, failureCode: anetCardUnusable(tx.responseReasonCode) ? "ANET_CARD_UNUSABLE" : "ANET_DECLINED" } };
     if (tx.responseCode === 3) return { kind: "payment", event: { type: "failed", ...base, failureCode: "ANET_ERROR" } };
     if (CAPTURED.has(tx.transactionStatus) && (tx.responseCode === 1 || eventType === `${P}fraud.approved`)) return { kind: "payment", event: { type: "succeeded", ...base } };
     return { kind: "none" };

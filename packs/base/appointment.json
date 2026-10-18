@@ -1,6 +1,6 @@
 {
   "key": "appointment",
-  "version": 14,
+  "version": 15,
   "name": "Appointment-based business",
   "archetype": "appointment",
   "pipelines": [
@@ -230,7 +230,7 @@
             "branches": [
               {
                 "label": "A visit is booked",
-                "when": {"any": [{"all": [{"field": "appointment.status", "op": "not_empty"}]}]},
+                "when": {"any": [{"all": [{"field": "contact.future_appointment", "op": "eq", "value": "true"}]}]},
                 "nodes": [{"id": "n_rbbookedx", "type": "exit"}]
               }
             ],
@@ -258,7 +258,7 @@
             "branches": [
               {
                 "label": "A visit is booked",
-                "when": {"any": [{"all": [{"field": "appointment.status", "op": "not_empty"}]}]},
+                "when": {"any": [{"all": [{"field": "contact.future_appointment", "op": "eq", "value": "true"}]}]},
                 "nodes": [{"id": "n_rbbook02x", "type": "exit"}]
               }
             ],
@@ -270,6 +270,28 @@
             "kind": "create_task",
             "params": {"title": "Call {{contact.first_name}} to book their next visit"},
             "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "late_cancel_refill": {
+      "name": "Fill a late cancellation",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_latecan1", "kind": "appointment.cancelled", "params": {"late": true}}],
+        "settings": {"subject": "appointment", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_latecan1",
+            "type": "action",
+            "kind": "internal_notice",
+            "params": {
+              "to": "owners_and_admins",
+              "channels": ["task", "email", "in_app"],
+              "message": "{{contact.first_name}}'s visit on {{appointment.when}} was cancelled less than 2 days ahead. Offer the time to someone who wants an earlier visit."
+            },
+            "on_fail": {"mode": "continue"}
           }
         ]
       }

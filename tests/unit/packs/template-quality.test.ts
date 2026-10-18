@@ -73,9 +73,13 @@ const TYPES: Record<string, Type> = {
   lead_nurture: "nurture",
   referral_ask: "referral",
   win_back_lost: "win_back",
+  // Task 101: the engine gaps' templates
+  estimate_viewed_nudge: "estimate",
+  low_star_review_alert: "internal",
+  late_cancel_refill: "internal",
 };
-// No event says the agency was paid (only agency.payment_failed exists), so its dunning waits for a second failure instead of a payment goal.
-const NO_PAYMENT_EVENT = new Set(["agency_dunning"]);
+// Task 101: the agency is paid through its own event (agency.payment_received), which its dunning's payment goal is.
+const PAYMENT_GOAL: Record<string, string> = { agency_dunning: "agency.payment_received" };
 
 const MARKETING: readonly Type[] = ["review", "estimate", "nurture", "reactivation", "win_back", "referral", "rebook"];
 const STOP_ON_REPLY: readonly Type[] = ["speed", "no_show", "estimate", "nurture", "reactivation", "win_back", "referral", "invoice_chase", "review", "rebook", "service_reminder"];
@@ -235,7 +239,10 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
   // Q1: messages at two or more times, outside an event wait's timeout list, need a goal that ends them
   const sequence = paths.some((path) => new Set(messagesOn(path).filter((h) => !h.guarded).map((h) => h.at)).size >= 2);
   if (sequence && def.goals.length === 0 && !def.settings.stop_on_reply) add("Q1", "messages at two or more times and no goal");
-  for (const goal of REQUIRED_GOALS[type] ?? []) if (longest >= 1 && !goals.has(goal) && !(NO_PAYMENT_EVENT.has(key) && goal === "payment.received")) add("Q1", `needs the goal ${goal}`);
+  for (const required of REQUIRED_GOALS[type] ?? []) {
+    const goal = required === "payment.received" ? (PAYMENT_GOAL[key] ?? required) : required;
+    if (longest >= 1 && !goals.has(goal)) add("Q1", `needs the goal ${goal}`);
+  }
   // Q2
   if (STOP_ON_REPLY.includes(type) && longest >= 1 && !goals.has("message.replied")) add("Q2", "does not stop on a reply");
   // Q3
@@ -366,9 +373,12 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
   // Q19
   if (type === "review") {
     if (actions.some((n) => n.kind === "ai_classify")) add("Q19", "sorts people before asking");
-    // the asked-once tags, and whether the paid invoice is a part payment (a deposit is not the work done: review M11, R1-I1)
-    const otherConditions = nodes.some((n) => n.type === "if_else" && n.branches.some((b) => b.when.any.some((s) => s.all.some((c) => !["contact.tags", "invoice.part_payment"].includes(c.field)))));
-    if (otherConditions) add("Q19", "branches on something other than the already-asked tag or a part payment");
+    // the asked-once tags, and whether the paid invoice is a deposit or a part payment (a deposit is not the work done: review M11, R1-I1,
+    // Task 101)
+    const otherConditions = nodes.some(
+      (n) => n.type === "if_else" && n.branches.some((b) => b.when.any.some((s) => s.all.some((c) => !["contact.tags", "invoice.part_payment", "invoice.deposit"].includes(c.field)))),
+    );
+    if (otherConditions) add("Q19", "branches on something other than the already-asked tag or a deposit or part payment");
     for (const path of paths) if (messagesOn(path).filter((h) => placeholderKeys(allText(h.node)).includes("review.link")).length > 2) add("Q19", "more than two asks");
     for (const trigger of def.triggers) {
       const params = (trigger.params ?? {}) as { pipeline_key?: string; stage_key?: string; stage_kind?: string };

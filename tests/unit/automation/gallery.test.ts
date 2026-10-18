@@ -80,6 +80,7 @@ test("a shared template appears once, under For every business", () => {
   expect(gallery.map((t) => [t.category, t.name])).toEqual([
     [EVERY_BUSINESS, "Answer a missed call"],
     [EVERY_BUSINESS, "Appointment reminders"],
+    [EVERY_BUSINESS, "Call when an estimate is opened"], // Task 101
     [EVERY_BUSINESS, "Daily summary"],
     [EVERY_BUSINESS, "Estimate follow-up"], // Task 36
     [EVERY_BUSINESS, "Failed payment recovery"], // Task 37
@@ -93,6 +94,7 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
     [EVERY_BUSINESS, "Subscription renewal reminder"],
+    [EVERY_BUSINESS, "Tell the team about a low-star review"], // Task 101
     [EVERY_BUSINESS, "Tell the team about a reply"], // Task 100c
     [EVERY_BUSINESS, "Yearly plan renewal notice"], // Task 100b
     ["AI agency", "A2P status on the onboarding deal"],
@@ -101,6 +103,7 @@ test("a shared template appears once, under For every business", () => {
     ["AI agency", "Onboarding stage checklists"],
     ["AI agency", "Sales stage checklists"],
     ["Appointment-based business", "Book the next visit"], // Task 100c: the templates each pack was missing
+    ["Appointment-based business", "Fill a late cancellation"], // Task 101
     ["B2B services and coaching", "Long-term nurture"],
     ["Funding brokerage", "Partner referral received"], // Task 94b
     ["High-ticket consult business", "Referral ask"], // the consult base's (the job-estimate base has its own)
@@ -210,6 +213,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "appointment.changed": { params: {}, reads: "Starts when an appointment's time changes." },
   "appointment.no_show": { params: {}, reads: "Starts when an appointment is marked no-show." },
   "appointment.completed": { params: {}, reads: "Starts when an appointment is marked completed." },
+  "appointment.cancelled": { params: { late: true }, reads: "Starts when an appointment is cancelled less than 2 days ahead." }, // Task 101
   "a2p.status_changed": { params: {}, reads: "Starts when the texting registration changes status." },
   "message.replied": { params: {}, reads: "Starts when a contact replies." },
   "call.missed": { params: {}, reads: "Starts when a call to one of your numbers is not answered." },
@@ -230,6 +234,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "invoice.viewed": { params: {}, reads: "Starts when a customer opens an invoice for the first time." },
   "invoice.created": { params: {}, reads: "Starts when a repeating invoice makes its next invoice." },
   "estimate.sent": { params: {}, reads: "Starts when an estimate is sent." }, // Task 36
+  "estimate.viewed": { params: {}, reads: "Starts when a customer opens an estimate for the first time." }, // Task 101
   "estimate.accepted": { params: {}, reads: "Starts when a customer accepts an estimate." },
   "estimate.declined": { params: {}, reads: "Starts when a customer declines an estimate." },
   "estimate.expired": { params: {}, reads: "Starts when an estimate passes its valid-until day unanswered." },
@@ -238,6 +243,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "subscription.charge_upcoming": { params: {}, reads: "Starts when a subscription renews in 3 days." },
   "subscription.renewal_notice": { params: { days_before: 30, interval: "year" }, reads: "Starts when a yearly subscription renews in 30 days." }, // Task 100b
   "agency.payment_failed": { params: {}, reads: "Starts when a client's subscription payment to the agency fails." },
+  "agency.payment_received": { params: {}, reads: "Starts when a client's subscription payment to the agency goes through." }, // Task 101
   "review.received": { params: {}, reads: "Starts when a new Google review comes in." },
 };
 
@@ -346,9 +352,10 @@ test("the funding and credit repair templates show only for clients on that pack
   expect(keys("credit-repair")).not.toContain("funding_status_check");
   for (const other of ["hvac", "ai-agency", null]) {
     expect(keys(other)).toEqual([
-      "missed_call_text_back", "appointment_reminders", "daily_digest", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "no_show_rebook", "payment_receipt",
-      "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "reply_alert", "renewal_notice_annual", "agency_a2p_status",
-      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "second_visit_rebook", "lead_nurture", "referral_ask",
+      "missed_call_text_back", "appointment_reminders", "estimate_viewed_nudge", "daily_digest", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "no_show_rebook",
+      "payment_receipt", "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "low_star_review_alert", "reply_alert",
+      "renewal_notice_annual", "agency_a2p_status",
+      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "second_visit_rebook", "late_cancel_refill", "lead_nurture", "referral_ask",
       "seasonal_tune_up", "deposit_on_won", "win_back_lost", "payment_link_on_complete", "conflict_check_notice", "member_welcome", "win_back_lapsed", "storm_check_in",
     ]);
   }

@@ -15,6 +15,7 @@
 //   POST /v1/refunds; GET /v1/charges/{id}, /v1/disputes/{id}, /v1/invoice_payments (by PaymentIntent, Task 92-4)
 //   GET /v1/customers/{id}; POST /v1/subscriptions/{id} (cancel_at_period_end), DELETE /v1/subscriptions/{id} (cancelled now);
 //   POST /v1/invoices/{id}/pay (an open invoice paid off session; failOn answers a decline) (Task 37)
+//   GET /v1/payment_intents/{id}          a failed payment's last error (decline_code, advice_code) (Task 101)
 //   POST /oauth/token                     a code from `codes`, once: a second use answers invalid_grant and revokes the account (row 11)
 //   POST /oauth/deauthorize               a connected account answers its id; any other invalid_client (row 13)
 // Every request needs `Authorization: Bearer <the mock's key>` (else 401). An Idempotency-Key used again with the same body gets the first
@@ -28,7 +29,7 @@ import type { AddressInfo } from "node:net";
 
 export type MockItem = {
   id: string;
-  price: { id: string; object: "price"; metadata: Record<string, string>; unit_amount: number; recurring: { interval: string; interval_count?: number } | null };
+  price: { id: string; object: "price"; metadata: Record<string, string>; unit_amount: number; recurring: { interval: string; interval_count?: number } | null; product?: string };
   current_period_end?: number; // Task 37: a connected account's subscription (seconds)
   quantity?: number;
 };
@@ -78,6 +79,8 @@ export type MockLink = { id: string; object: "payment_link"; url: string; active
 export type MockCharge = { id: string; object: "charge"; amount: number; amount_refunded: number; payment_intent: string | null; account?: string };
 export type MockDispute = { id: string; object: "dispute"; amount: number; charge: string; payment_intent: string | null; status: string; account?: string };
 export type MockCustomer = { id: string; object: "customer"; email: string | null; name: string | null; account?: string };
+// Task 101: a PaymentIntent's last error, for a failed invoice's decline
+export type MockPaymentIntent = { id: string; object: "payment_intent"; status: string; last_payment_error: { type: string; code?: string; decline_code?: string; advice_code?: string } | null; account?: string };
 export type MockAnswer = { status: number; body: unknown };
 
 export type StripeMock = {
@@ -92,6 +95,7 @@ export type StripeMock = {
   charges: Map<string, MockCharge>;
   disputes: Map<string, MockDispute>;
   customers: Map<string, MockCustomer>;
+  paymentIntents: Map<string, MockPaymentIntent>; // Task 101
   /** OAuth codes Stripe would give the owner, each for one account; `connected`: the accounts connected to the platform (Task 26). */
   codes: Map<string, string>;
   connected: Set<string>;
@@ -141,6 +145,7 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
     charges: new Map(),
     disputes: new Map(),
     customers: new Map(),
+    paymentIntents: new Map(),
     codes: new Map(),
     connected: new Set(),
     prices: [],
@@ -284,6 +289,10 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
     if (method === "GET" && (match = /^\/v1\/invoices\/([A-Za-z0-9_]+)$/.exec(pathname))) {
       const i = mine(mock.invoices.get(match[1]!), account);
       return i ? { status: 200, body: i } : ERROR(404, "invalid_request_error", "resource_missing");
+    }
+    if (method === "GET" && (match = /^\/v1\/payment_intents\/([A-Za-z0-9_]+)$/.exec(pathname))) {
+      const intent = mine(mock.paymentIntents.get(match[1]!), account);
+      return intent ? { status: 200, body: intent } : ERROR(404, "invalid_request_error", "resource_missing");
     }
     if (method === "GET" && (match = /^\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)$/.exec(pathname))) {
       const s = mine(mock.sessions.get(match[1]!), account);

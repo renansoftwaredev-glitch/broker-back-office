@@ -228,6 +228,7 @@ const EVENT_WORDS: Record<string, string> = {
   "payment.disputed": "a dispute",
   "invoice.voided": "the invoice to be voided",
   "team.replied": "a team member's answer",
+  "agency.payment_received": "their payment to the agency", // Task 101
 };
 
 /** A definition in sentences: each trigger's own sentence, and one line per step in order. A step with steps of its own says them in its
