@@ -1,0 +1,14 @@
+### Task R4b-3: call transcripts and a 3-line AI summary per call (LANE 1; after R4b-2 lands on feat)
+
+**Spec:** docs/superpowers/specs/2026-10-16-conversations-design.md "R4b" ("In the thread": transcripts and AI summary) and its Rules/Testing sections. Builds on R4b-1 (calls in the thread, outcomes) and R4b-2 (browser calls), Task 93 (call recording per number + notice), Task 33 / EN213 / EN217 / EN218 (runAiStep, AI tier, usage_take('ai_messages'), dollar cap, funding/credit and hipaa exclusions).
+
+**Verify first (live docs, record URLs + dates):** how Twilio transcribes (a) a call recording and (b) a voicemail today — Voice Intelligence / transcription of a Recording resource vs. the older `transcribe` on `<Record>`; webhook/callback shape and signature; per-minute price (label [A], billed to the client's own Twilio); languages; limits. Pick the current, supported path; say which and why.
+
+**Build:**
+1. Transcripts only where a recording or voicemail exists (the number's recording setting decides; nothing records because of this task). Request transcription through the client's own Twilio account; receive it on a signed callback (same signature check, idempotent per recording); store the text on the call (new table or columns — your choice, RLS same as calls, members read, service role writes), masked: card numbers, SSNs and other sensitive numbers removed before storing (reuse stripSensitive / mask_sensitive).
+2. AI summary: 3 short lines — what they wanted, what was agreed, next step — from the masked transcript via runAiStep (summarize, Haiku), under every existing guard: status-only (funding/credit) and hipaa clients get NO summary (the transcript still shows); AI tier / ai_addon / agency-own rules; usage_take('ai_messages', 1, false) before the call; the dollar cap; no prompt or output logged. On refusal/limit the call shows the transcript and a plain line why there is no summary.
+3. In the thread and on the contact timeline: the call entry gains "Transcript" (collapsed, readable, copy) and "Summary"; a "Transcribing…" state until the callback; failures in words. Staff without the money grant see the same as today (calls are not money).
+4. Retention: transcripts and summaries go with the call (calls-trim; a deleted client's purge).
+5. Workflow use (small): the summary is NOT a placeholder in customer messages (never sent to the customer); it may appear in internal task/alert text.
+
+**Rules:** functions from NEWEST bodies (calls, call_record, call_preview etc. re-created in R4b-1/R4b-2), grants restated, no overloads; never re-create send_gate or health_check unless needed (say why); migrations via `npx supabase migration new … </dev/null`; mocks first (impeccable, Operate) at 1440 and 390; plain words; WCAG; tests seen failing first; full gate under the e2e lock; lawyer packet note: transcription and AI on recorded calls (two-party consent states) — never a gate.

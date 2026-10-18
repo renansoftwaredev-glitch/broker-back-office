@@ -1601,3 +1601,4 @@ Ruling EN319: a declined browser call says "Call declined here. Anyone else it r
 Ruling EN320: conversation_composer.test.sql fails on Sundays (~06:00–23:00 UTC) because its fixture looks for a weekday-afternoon zone; fix the fixture as Task C154 in lane 2 next; until then a Sunday failure of exactly those tests is accepted in a gate with this evidence — cost: test:db is red on Sundays until C154 lands.
 Carry C155: lift the browser-call provider to the (app) layout so leaving a client's pages does not hang up (R4b-2 fix concern 4).
 Scoped re-review dispatched (task-r4b-2-fix-1-package.diff).
+Task R4b-3: brief written (task-r4b-3-brief.md); dispatch after R4b-2 lands on feat.
