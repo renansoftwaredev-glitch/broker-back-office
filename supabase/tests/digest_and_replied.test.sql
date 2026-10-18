@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(30);
+select plan(32);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -120,6 +120,19 @@ insert into tasks (client_id, title, due_at, done_at)
     (null, null)) v (due, done);                             -- no due time: neither
 -- the client in Deleted has a lead yesterday, which no summary reports
 insert into contacts (client_id, first_name, created_at) select (select x from fx), 'lead', '2026-02-09 12:00-05';
+-- Task 101: money in yesterday (net of what was refunded of it since) and the replies waiting now
+insert into payments (client_id, provider, provider_payment_id, amount_cents, refunded_cents, status, paid_at)
+  select (select a from fx), 'manual', v.ref, v.cents, v.refunded, v.st, v.paid
+  from (values
+    ('p1', 10000, 2500, 'partially_refunded', '2026-02-09 09:00-05'::timestamptz), -- yesterday: 75.00 net
+    ('p2', 4000, 0, 'succeeded', '2026-02-09 23:59-05'),                          -- yesterday: 40.00
+    ('p3', 3000, 3000, 'refunded', '2026-02-09 12:00-05'),                        -- yesterday, all given back: 0
+    ('p4', 9000, 0, 'succeeded', '2026-02-10 00:01-05'),                          -- today: not yet
+    ('p5', 5000, 0, 'failed', null)) v (ref, cents, refunded, st, paid);          -- failed: not money in
+insert into conversations (client_id, contact_id, last_at, last_direction, last_channel, archived_at)
+  select k.client_id, k.id, now(), v.dir, 'sms', v.archived
+  from (select client_id, id, row_number() over (order by id) as n from contacts where client_id = (select a from fx)) k
+  join (values (1, 'in', null::timestamptz), (2, 'in', null), (3, 'out', null), (4, 'in', now())) v (n, dir, archived) on v.n = k.n;
 
 select is((select prosecdef from pg_proc where oid = 'public.client_daily_digest(bigint, date)'::regprocedure), false, 'client_daily_digest runs as its caller');
 select is((select proconfig from pg_proc where oid = 'public.client_daily_digest(bigint, date)'::regprocedure), array['search_path=""'], 'with an empty search_path');
@@ -129,14 +142,19 @@ select is(has_function_privilege('anon', 'public.client_daily_digest(bigint, dat
 
 set local role service_role;
 select results_eq($$select * from client_daily_digest((select a from fx), '2026-02-10')$$,
-  $$values (2, 2, 120500::bigint, 2, 2, 0::bigint)$$,
-  'yesterday''s leads and won deals, today''s open tasks and the open ones already late, in the client''s own day');
+  $$values (2, 2, 120500::bigint, 2, 2, 11500::bigint, 2)$$,
+  'yesterday''s leads, won deals and money in, today''s open tasks and the open ones already late, in the client''s own day, and the replies waiting');
+select results_eq($$select collected_cents from client_daily_digest((select a from fx), '2026-02-11')$$,
+  $$values (9000::bigint)$$, 'Task 101: money in is the day''s, net of refunds');
+select is((select pg_get_function_result('public.client_daily_digest(bigint, date)'::regprocedure)),
+  'TABLE(new_leads integer, deals_won integer, won_cents bigint, tasks_due integer, tasks_overdue integer, collected_cents bigint, replies_waiting integer)',
+  'Task 101: one function, its columns as the step reads them');
 select results_eq($$select new_leads, deals_won, won_cents from client_daily_digest((select a from fx), '2026-02-11')$$,
   $$values (1, 1, 9000::bigint)$$, 'the next day counts the next day');
 select results_eq($$select tasks_due, tasks_overdue from client_daily_digest((select a from fx), '2026-02-11')$$,
   $$values (1, 4)$$, 'and what was due on the 10th is late on the 11th');
 select results_eq($$select * from client_daily_digest((select c from fx), '2026-02-10')$$,
-  $$values (0, 0, 0::bigint, 0, 0, 0::bigint)$$, 'a client with nothing gets all zeros');
+  $$values (0, 0, 0::bigint, 0, 0, 0::bigint, 0)$$, 'a client with nothing gets all zeros');
 select is((select count(*) from client_daily_digest((select x from fx), '2026-02-10')), 0::bigint, 'a client in Deleted gets no row (EN100)');
 select is((select count(*) from client_daily_digest(-1, '2026-02-10')), 0::bigint, 'nor does a client that does not exist');
 reset role;
