@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { browserCallFailed, type IncomingCaller, incomingCaller, voiceToken } from "@/lib/actions/calls";
 import { loadDevice } from "@/lib/calls/voice-sdk";
 import { MY_CALLS_WORDS } from "@/lib/calls/words";
-import { formatPhone } from "@/lib/contacts/phone";
 
 // Calls in this browser (Task R4b-2), held by the client's layout so a call survives moving between the client's pages. For a person who
 // takes calls in the browser (Browser or Both) on a client that can call, the Device registers when the client opens: its token comes from
@@ -20,6 +19,9 @@ type PhoneApi = { available: boolean; connect: (call: { callId: number; key: str
 const PhoneContext = createContext<PhoneApi>({ available: false, connect: async () => MY_CALLS_WORDS.browserFailed });
 /** The Call button's way to call in this browser; `available` is false outside a client's pages. */
 export const usePhone = () => useContext(PhoneContext);
+
+// (312) 555-0111 for a US or Canada number, else as Twilio gives it: no phone library on every client page
+const spoken = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
 
 type Live = { call: Call; label: string; since: number | null; muted: boolean };
 type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null };
@@ -60,7 +62,7 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
       const gone = () => setRinging((r) => (r?.call === call ? null : r));
       for (const event of ["cancel", "disconnect", "reject", "error"]) call.on(event, gone);
       setRinging({ call, from, contactId, card: null });
-      setSaid(`Incoming call from ${formatPhone(from) || "an unknown number"}.`);
+      setSaid(`Incoming call from ${spoken(from) || "an unknown number"}.`);
       if (contactId) {
         void incomingCaller({ clientId, contactId })
           .then((card) => card.ok && setRinging((r) => (r?.call === call ? { ...r, card: card.data } : r)))
@@ -94,8 +96,10 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
   useEffect(() => {
     let left = false;
     if (register) {
+      // a Device still being made when this effect is left goes to the next one (React runs effects twice in development); it opens
+      // nothing until it registers or calls
       ensure()
-        .then((made) => (left ? made.destroy() : made.register()))
+        .then((made) => (left ? undefined : made.register()))
         .catch(() => undefined); // not registered: calls in do not ring here; Call still tries and says why
     }
     return () => {
@@ -147,7 +151,7 @@ export function PhoneProvider({ clientId, register, children }: { clientId: numb
     r.call.accept();
     channel.current?.postMessage(r.call.parameters.CallSid);
     setRinging(null);
-    follow(r.call, r.card?.name ?? (formatPhone(r.from) || "Unknown caller"), Date.now());
+    follow(r.call, r.card?.name ?? (spoken(r.from) || "Unknown caller"), Date.now());
   }
   function decline() {
     ringing?.call.reject();
@@ -234,7 +238,7 @@ function IncomingCall({ ringing, clientId, onAnswer, onDecline }: { ringing: Rin
     };
   }, []);
   const card = ringing.card;
-  const number = formatPhone(card?.phone ?? ringing.from) || "Unknown number";
+  const number = spoken(card?.phone ?? ringing.from) || "Unknown number";
   return (
     <dialog
       ref={dialog}
