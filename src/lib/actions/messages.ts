@@ -11,6 +11,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { oneOffAction, oneOffProblem, oneOffWords, type Recipient, recipientOf } from "@/lib/automation/one-off";
 import { addressList } from "@/lib/conversations/compose";
+import { assistOf } from "@/lib/conversations/suggest";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { wallClockToIso } from "@/lib/time";
@@ -45,9 +46,21 @@ const rules = <T extends Words>(m: T, ctx: z.RefinementCtx) => {
   if (m.channel === "email" && m.from) ctx.addIssue({ code: "custom", path: ["from"], message: "An email goes from the connected address" });
 };
 
-const messageSchema = z.object({ contact_id: recordId("Choose a contact"), ...words, request_id: z.uuid("Open the form again") }).superRefine(rules);
+// Task R4c-1: the suggestion the words came from (Suggest reply), with its proof; the send records `suggested` or `edited` when it holds
+const suggestion = z.object({ text: z.string().max(5000), proof: z.string().max(100) }).nullish();
+const messageSchema = z.object({ contact_id: recordId("Choose a contact"), ...words, request_id: z.uuid("Open the form again"), suggestion }).superRefine(rules);
 
-type MessageInput = { contact_id: number; channel: "sms" | "email"; subject: string; body: string; request_id: string; from?: string | null; cc?: string; bcc?: string };
+type MessageInput = {
+  contact_id: number;
+  channel: "sms" | "email";
+  subject: string;
+  body: string;
+  request_id: string;
+  from?: string | null;
+  cc?: string;
+  bcc?: string;
+  suggestion?: { text: string; proof: string } | null;
+};
 
 // A number the composer offers is one of the client's, under the member's own session.
 async function checkNumber(supabase: Supabase, clientId: number, from: string | null | undefined) {
@@ -63,6 +76,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
     const { data, supabase, userId } = await begin(messageSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
     await checkNumber(supabase, to.clientId, data.from);
+    const aiAssist = assistOf({ userId, contactId: data.contact_id, channel: data.channel, suggestion: data.suggestion, body: data.body });
     return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
       channel: data.channel,
       subject: data.subject,
@@ -72,6 +86,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
       ...(data.from && { from: data.from }),
       ...(data.cc?.length && { cc: data.cc }),
       ...(data.bcc?.length && { bcc: data.bcc }),
+      ...(aiAssist && { aiAssist }),
     });
   });
 }

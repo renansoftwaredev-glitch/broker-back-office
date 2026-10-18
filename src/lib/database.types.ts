@@ -1539,14 +1539,14 @@ isOneToOne: false
                   ]
                 },"messages": {
                   Row: {
-                    "bcc": (string)[] | null,"body": string | null,"cc": (string)[] | null,"channel": string,"client_id": number,"client_number": string | null,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
+                    "ai_assist": string | null,"bcc": (string)[] | null,"body": string | null,"cc": (string)[] | null,"channel": string,"client_id": number,"client_number": string | null,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "bcc"?: (string)[] | null,"body"?: string | null,"cc"?: (string)[] | null,"channel": string,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                    "ai_assist"?: string | null,"bcc"?: (string)[] | null,"body"?: string | null,"cc"?: (string)[] | null,"channel": string,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "bcc"?: (string)[] | null,"body"?: string | null,"cc"?: (string)[] | null,"channel"?: string,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                    "ai_assist"?: string | null,"bcc"?: (string)[] | null,"body"?: string | null,"cc"?: (string)[] | null,"channel"?: string,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4008,6 +4008,9 @@ isOneToOne: false
                            },
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined
+                           },
+"reply_suggest_take":
+{ Args: { "p_client_id": number }; Returns: boolean
                            },
 "resend_event":
 { Args: { "p_bounce_type": string,"p_client_id": number,"p_email_id": string,"p_event_id": string,"p_to": string,"p_type": string }; Returns: string

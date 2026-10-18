@@ -953,7 +953,7 @@ async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 
 // ---------------------------------------------------------------- AI steps (Task 33)
 
-const AI_KINDS: Record<string, Exclude<AiKind, "call">> = { ai_classify: "classify", ai_draft: "draft", ai_summarize: "summarize" };
+const AI_KINDS: Record<string, Exclude<AiKind, "call" | "reply">> = { ai_classify: "classify", ai_draft: "draft", ai_summarize: "summarize" };
 // What a demo client's AI step writes: no call, no cost (a demo agency never spends on Trifecta's key).
 const DEMO_AI = { draft: "Thank you for taking the time to share this. We are glad you visited and hope to see you again soon.", summarize: "Demo summary: the AI writes the real one for a client with the AI add-on." };
 

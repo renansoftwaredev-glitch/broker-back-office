@@ -7,11 +7,16 @@
 // counts follow; the sidebar's badge refreshes itself on the inbox's "conversations:changed" event.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { AiError, type AiFacts, aiConfigured, runAiStep } from "@/lib/ai/step";
+import { isStatusOnly } from "@/lib/automation/content";
 import { readInbox, type InboxRow } from "@/lib/conversations/inbox";
 import { mentionsIn } from "@/lib/conversations/notes";
+import { replyBlocked, replyInput, SUGGEST_WORDS, suggestionProof, THREAD_MESSAGES } from "@/lib/conversations/suggest";
 import { BULK_MAX, CHANNELS } from "@/lib/conversations/words";
 import { getClient } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
@@ -182,5 +187,80 @@ export async function bulkConversations(input: z.input<typeof bulkSchema>): Prom
     if (error) throw dbFailure(error, "change the conversations");
     refresh();
     return { ok: true, data: { count: count ?? 0 } };
+  });
+}
+
+// ---------------------------------------------------------------- Suggest reply (Task R4c-1)
+
+const suggestSchema = z.object({ conversationId: recordId(), channel: z.enum(["sms", "email"]) });
+
+/** A suggested reply for the composer's channel. The conversation is read under the member's own session first: one they cannot read
+ *  answers as one that does not exist (CV001). Then, as R4b-3's summary: never for a funding or credit client (before anything else is
+ *  read), the member's 10 a minute [A], having AI, healthcare and the dollar cap (ai_step_facts), a key, the inputs (the member's own reads),
+ *  the plan's written replies (usage_take, before the call), the call on Claude Haiku 5.5 and its cost added to the month (a refused or
+ *  unusable answer too). Nothing is sent and nothing is stored; the proof lets Send record that the message came from it. */
+export async function suggestReply(input: { conversationId: number; channel: "sms" | "email" }): Promise<ActionResult<{ text: string; proof: string | null }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(suggestSchema, input);
+    const { data: conversation, error } = await supabase.from("conversations").select("client_id, contact_id, clients!inner(pack_key, name)").eq("id", data.conversationId).maybeSingle();
+    if (error) throw dbFailure(error, "read the conversation");
+    if (!conversation) throw dbFailure({ code: "CV001" }, "read the conversation");
+    const { client_id: clientId, contact_id: contactId } = conversation;
+    const client = conversation.clients as { pack_key: string | null; name: string };
+    if (isStatusOnly(client.pack_key)) throw fail(SUGGEST_WORDS.off);
+    const { data: allowed, error: takeError } = await supabase.rpc("reply_suggest_take", { p_client_id: clientId });
+    if (takeError) throw dbFailure(takeError, "count the suggestions");
+    if (!allowed) throw fail(SUGGEST_WORDS.busy);
+
+    const db = scopedDb(createAdminSupabase(), clientId);
+    const facts = await db.rpc("ai_step_facts", {});
+    if (facts.error) throw dbFailure(facts.error, "read the AI add-on");
+    const ai = facts.data as AiFacts | null;
+    const blocked = replyBlocked(false, ai);
+    if (blocked === "used_up") throw fail(SUGGEST_WORDS.usedUp);
+    if (blocked || !aiConfigured()) throw fail(SUGGEST_WORDS.off);
+
+    // the inputs, read as the member: the newest messages that reached (or came from) the contact, their first name, the open deal's stage
+    const mine = { client_id: clientId, contact_id: contactId };
+    const [messages, contact, deal] = await Promise.all([
+      supabase
+        .from("messages")
+        .select("direction, body")
+        .match(mine)
+        .not("status", "in", "(failed,blocked,undelivered)")
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(THREAD_MESSAGES),
+      supabase.from("contacts").select("first_name").eq("client_id", clientId).eq("id", contactId).maybeSingle(),
+      supabase.from("opportunities").select("pipeline_stages(name)").match({ ...mine, status: "open" }).order("updated_at", { ascending: false }).limit(1),
+    ]);
+    for (const read of [messages, contact, deal]) if (read.error) throw dbFailure(read.error, "read the conversation");
+    const stage = (deal.data?.[0]?.pipeline_stages as { name: string } | null | undefined)?.name ?? null;
+    const replyIn = replyInput({
+      messages: (messages.data ?? []).map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
+      firstName: contact.data?.first_name ?? null,
+      stage,
+      business: client.name,
+    });
+
+    if (ai!.plan_counts) {
+      const taken = await db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false });
+      if (taken.error) throw dbFailure(taken.error, "count the written replies");
+      if (taken.data === "limit") throw fail(SUGGEST_WORDS.usedUp);
+    }
+    const spent = async (usage: { model: string; costMicrocents: number }) => {
+      const added = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
+      if (added.error) throw dbFailure(added.error, "count the AI use");
+    };
+    try {
+      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs });
+      await spent(out);
+      return { ok: true, data: { text: out.output, proof: suggestionProof({ userId, contactId, channel: data.channel, text: out.output }) } };
+    } catch (failure) {
+      if (!(failure instanceof AiError)) throw failure;
+      if (failure.usage) await spent(failure.usage);
+      console.error("suggest reply: not written", { code: failure.code, clientId });
+      throw fail(SUGGEST_WORDS.failed);
+    }
   });
 }

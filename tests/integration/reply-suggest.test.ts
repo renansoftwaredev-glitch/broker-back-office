@@ -1,0 +1,197 @@
+// Task R4c-1: "Suggest reply" end to end against the local Supabase, the Claude mock (tests/integration/mocks/anthropic.ts, through
+// ANTHROPIC_BASE_URL as the e2e run uses it) and the Twilio mock. The action takes the conversation and the channel only and reads the rest
+// under the member's own session: the newest messages masked, never a note. A funding or credit client, a healthcare pack and a client with
+// no AI get no suggestion and no AI call; past the month's AI the member reads the plain words; another client's conversation answers as one
+// that does not exist. A message sent from the suggestion records `suggested`, or `edited` once its words changed. No log holds the words.
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("next/cache", () => ({ refresh: () => undefined })); // the composer's page refresh; no page here
+// the real AI step, watched: what the action hands it
+vi.mock("@/lib/ai/step", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/ai/step")>();
+  return { ...real, runAiStep: vi.fn(real.runAiStep) };
+});
+
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { suggestReply } from "@/lib/actions/conversations";
+import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
+import { sendContactMessage } from "@/lib/actions/messages";
+import { runAiStep } from "@/lib/ai/step";
+import { SUGGEST_WORDS } from "@/lib/conversations/suggest";
+import { Fixture, localAdmin, type Member, ok } from "./db";
+import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
+import { startTwilioMock, type TwilioMock } from "./mocks/twilio";
+
+const admin = localAdmin();
+const PHONE = "+12125550199";
+const CARD = "4111 1111 1111 1111";
+const NOTE = "internal: she is a slow payer";
+const REPLY = "Yes, Friday works. We will text you the time.";
+let fx: Fixture;
+let other: Fixture;
+let owner: Member;
+let claude: AnthropicMock;
+let twilio: TwilioMock;
+let logged: unknown[][] = [];
+const HIPAA_PACK = `r4c1-med-${randomUUID().slice(0, 6)}`;
+
+const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18) ?? "America/Chicago";
+
+type Thread = { clientId: number; contactId: number; conversationId: number; number: string };
+// A client texting through its own Twilio (mock) account, a contact who agreed to texts, their text in (with a card number), a failed text
+// out, and an internal note. `ai`: the AI add-on; `pack`: the client's pack.
+async function thread(name: string, { ai = true, pack = null as { key: string; version: number } | null, fixture = fx } = {}): Promise<Thread> {
+  const clientId = ok(
+    await admin.from("clients").insert({ agency_id: fixture.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, pack_key: pack?.key ?? null, pack_version: pack?.version ?? null }).select("id").single(),
+    "make a client",
+  ).id;
+  const account = twilio.addAccount();
+  const number = twilio.addNumber(account, `+1312555${String(Math.floor(1000 + Math.random() * 9000))}`);
+  if (fixture === fx && !pack) { // a funding client texts through GoHighLevel; the guards need no sending
+    session.client = owner.client;
+    expect(await connectTwilio({ client_id: clientId, account_sid: account.sid, auth_token: account.token })).toEqual({ ok: true, data: { client_id: clientId } });
+    expect(await attachTwilioNumbers({ client_id: clientId, provider_refs: [number.sid] })).toMatchObject({ ok: true });
+    ok(await admin.from("messaging_settings").update({ a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", clientId).select("client_id"), "approve A2P");
+  }
+  if (ai) ok(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "give the AI add-on");
+  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Silva", phone: PHONE, timezone: openZone() }).select("id").single(), "make a contact").id;
+  ok(
+    await admin
+      .from("consents")
+      .insert({ client_id: clientId, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() })
+      .select("id"),
+    "record consent",
+  );
+  ok(
+    await admin
+      .from("messages")
+      .insert([
+        { client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", body: `Hi, my card is ${CARD}. Can you come Friday?`, created_at: new Date(Date.now() - 120_000).toISOString() },
+        { client_id: clientId, contact_id: contactId, channel: "sms", direction: "out", purpose: "transactional", status: "failed", provider: "twilio", body: "A text that never went", created_at: new Date(Date.now() - 60_000).toISOString() },
+      ])
+      .select("id"),
+    "their text, and ours that failed",
+  );
+  const conversationId = ok(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id;
+  ok(await admin.from("conversation_notes").insert({ client_id: clientId, conversation_id: conversationId, author_user_id: owner.id, body: NOTE }).select("id"), "an internal note");
+  return { clientId, contactId, conversationId, number: number.phone_number };
+}
+
+const aiCalls = () => claude.requests.length;
+const assists = async (clientId: number) =>
+  ok(await admin.from("messages").select("body, ai_assist").eq("client_id", clientId).eq("direction", "out").neq("status", "failed").order("id"), "read the sent messages");
+
+beforeAll(async () => {
+  claude = await startAnthropicMock();
+  claude.answer = { text: REPLY };
+  vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
+  vi.stubEnv("ANTHROPIC_API_KEY", "int-anthropic-mock-only");
+  vi.stubEnv("LINK_TOKEN_SECRET", "r4c1-integration-secret-of-32-bytes!");
+  twilio = await startTwilioMock();
+  fx = await Fixture.create(admin);
+  other = await Fixture.create(admin);
+  owner = await fx.owner();
+  ok(await admin.from("packs").insert({ key: HIPAA_PACK, version: 1, name: "R4c-1 medical", archetype: "visit", definition: { compliance_flags: ["hipaa"], extensions: {} } }).select("id"), "a healthcare pack");
+});
+beforeEach(() => {
+  logged = [];
+  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
+  vi.mocked(runAiStep).mockClear();
+});
+afterEach(async () => {
+  vi.mocked(console.error).mockRestore();
+  const text = JSON.stringify(logged);
+  for (const words of [REPLY, CARD, NOTE, "Friday", PHONE]) expect(text).not.toContain(words);
+  await fx.resetClients();
+  await other.resetClients();
+});
+afterAll(async () => {
+  await fx.cleanup();
+  await other.cleanup();
+  await admin.from("packs").delete().eq("key", HIPAA_PACK);
+  await claude.close();
+  await twilio.close();
+  vi.unstubAllEnvs();
+});
+
+test("a client with AI gets a reply on Haiku from the masked thread only; sent as given it is suggested, changed it is edited", async () => {
+  const t = await thread("Suggest");
+  session.client = owner.client;
+  const before = aiCalls();
+  const result = await suggestReply({ conversationId: t.conversationId, channel: "sms" });
+  expect(result).toEqual({ ok: true, data: { text: REPLY, proof: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) } });
+  expect(aiCalls()).toBe(before + 1);
+  expect(claude.requests.at(-1)).toEqual({ model: "claude-haiku-5-5" });
+  // what the AI read: the thread masked, oldest first; the failed text, the note, the phone and the last name never
+  const step = vi.mocked(runAiStep).mock.calls[0]![0];
+  expect(step).toMatchObject({ kind: "reply", channel: "sms" });
+  expect(step.input).toEqual({ "thread.messages": "Contact: Hi, my card is [number removed]. Can you come Friday?", "contact.first_name": "Ana", "business.name": expect.stringMatching(/^Suggest /) });
+  expect(JSON.stringify(step)).not.toMatch(/4111|never went|slow payer|Silva|2125550199/);
+  // its cost is counted with the client's AI use
+  expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", t.clientId), "read the AI use")[0]?.calls).toBe(1);
+
+  const { text, proof } = (result as { data: { text: string; proof: string } }).data;
+  const send = (body: string, suggestion: { text: string; proof: string } | null) =>
+    sendContactMessage({ contact_id: t.contactId, channel: "sms", subject: "", body, from: t.number, request_id: randomUUID(), suggestion });
+  expect(await send(text, { text, proof })).toMatchObject({ ok: true });
+  expect(await send(`${text} Thanks, Ana!`, { text, proof })).toMatchObject({ ok: true });
+  expect(await send("Written by hand.", null)).toMatchObject({ ok: true });
+  expect(await send("Forged.", { text: "Forged.", proof: "x".repeat(43) })).toMatchObject({ ok: true });
+  expect((await assists(t.clientId)).map((m) => m.ai_assist)).toEqual(["suggested", "edited", null, null]);
+});
+
+test("an email reply is written for email", async () => {
+  const t = await thread("Suggest email");
+  session.client = owner.client;
+  expect(await suggestReply({ conversationId: t.conversationId, channel: "email" })).toMatchObject({ ok: true, data: { text: REPLY } });
+  expect(vi.mocked(runAiStep).mock.calls[0]![0]).toMatchObject({ kind: "reply", channel: "email" });
+});
+
+test("no suggestion and no AI call for a funding client, a healthcare pack, a client without AI; past the month's AI, the plain words", async () => {
+  const member = await fx.member("admin"); // its own count of suggestions a minute
+  const funding = ok(await admin.from("packs").select("key, version").eq("key", "funding").order("version", { ascending: false }).limit(1).single(), "the funding pack");
+  const cases = [await thread("Funding", { pack: funding }), await thread("Medical", { pack: { key: HIPAA_PACK, version: 1 } }), await thread("No AI", { ai: false })];
+  session.client = member.client;
+  const before = aiCalls();
+  for (const t of cases) expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.off });
+
+  const capped = await thread("Capped");
+  ok(await admin.from("messaging_settings").update({ ai_monthly_cap_cents: 0 }).eq("client_id", capped.clientId).select("client_id"), "set the cap to nothing");
+  expect(await suggestReply({ conversationId: capped.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.usedUp });
+  expect(SUGGEST_WORDS.usedUp).toBe("Your plan's AI replies for this month are used up.");
+
+  // a plan with AI counts each suggestion against its written replies; at the limit nothing is called
+  const limited = await thread("Limited", { ai: false });
+  ok(await admin.from("client_plans").upsert({ client_id: limited.clientId, plan_key: "starter" }, { onConflict: "client_id" }).select("client_id"), "put the client on Starter");
+  const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit" }).format(new Date())}-01`;
+  ok(await admin.from("usage_counters").upsert({ client_id: limited.clientId, metric: "ai_messages", month, used: 1_500 }, { onConflict: "client_id,metric,month" }).select("client_id"), "use up the written replies");
+  session.client = member.client;
+  expect(await suggestReply({ conversationId: limited.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.usedUp });
+
+  expect(aiCalls()).toBe(before);
+  expect(runAiStep).not.toHaveBeenCalled();
+});
+
+test("another client's conversation answers as one that does not exist; staff reach only their clients; 10 a minute per member", async () => {
+  const mine = await thread("Mine", { ai: false });
+  const theirs = await thread("Theirs", { fixture: other });
+  const staff = await fx.member("staff");
+  const notFound = { ok: false, error: CODE_MESSAGES.CV001 };
+  session.client = owner.client;
+  const before = aiCalls();
+  expect(await suggestReply({ conversationId: theirs.conversationId, channel: "sms" })).toEqual(notFound);
+  expect(await suggestReply({ conversationId: 999_999_999, channel: "sms" })).toEqual(notFound);
+  session.client = staff.client; // assigned to no client
+  expect(await suggestReply({ conversationId: mine.conversationId, channel: "sms" })).toEqual(notFound);
+  expect(aiCalls()).toBe(before);
+
+  const member = await fx.member("admin");
+  session.client = member.client;
+  for (let n = 0; n < 10; n++) expect(await suggestReply({ conversationId: mine.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.off });
+  expect(await suggestReply({ conversationId: mine.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.busy });
+});

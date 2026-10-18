@@ -96,6 +96,8 @@ export type OneOff = {
   from?: string;
   cc?: string[];
   bcc?: string[];
+  // Task R4c-1: the member's words came from a suggestion (Suggest reply): sent as given, or edited; recorded on the message
+  aiAssist?: "suggested" | "edited";
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -214,9 +216,13 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   }
   const messageId = begun.message_id!;
   // the number this text goes from, so the composer starts from it next time (Task R4a-2), and who an email was copied to (fix round 1,
-  // M2), shown in the thread; a failure to record them never stops the send
-  const extra = channel === "sms" ? (message.from ? { client_number: message.from } : null) : copies.length > 0 ? { cc: message.cc?.length ? message.cc : null, bcc: message.bcc?.length ? message.bcc : null } : null;
-  if (extra) {
+  // M2), shown in the thread, and whether the words came from a suggestion (Task R4c-1); a failure to record them never stops the send
+  const extra = {
+    ...(channel === "sms" && message.from && { client_number: message.from }),
+    ...(channel === "email" && copies.length > 0 && { cc: message.cc?.length ? message.cc : null, bcc: message.bcc?.length ? message.bcc : null }),
+    ...(message.aiAssist && { ai_assist: message.aiAssist }),
+  };
+  if (Object.keys(extra).length > 0) {
     const { error: extraError } = await db.update("messages", extra).eq("id", messageId);
     if (extraError) console.error("one-off message: its number or copies were not recorded", { code: extraError.code, clientId: to.clientId, messageId });
   }
