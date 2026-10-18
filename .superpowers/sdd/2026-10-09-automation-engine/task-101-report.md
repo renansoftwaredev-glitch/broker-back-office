@@ -40,7 +40,7 @@ signature or columns change: `client_daily_digest` (from 20261013004845), `subsc
 
 1. **C101 (EN248).** "Invoice sent" takes `include_open` (a tick, left out when unticked). `private.invoice_catch_up_sweep()` (cron
    `invoice-catch-up`, hourly at :23): for an enabled invoice-subject workflow whose current version has an "Invoice sent" trigger with
-   include_open, switched on within 2 days [A], one `invoice.catch_up` event per invoice (kind invoice or payment link) sent before the
+   include_open, switched on within 2 days [A], one `invoice.catch_up` event per invoice (kind invoice only: a payment link has no due date; corrected in fix round 1, M-7) sent before the
    switch-on, still open or partly paid, due today or later (client's zone), with no run of that workflow (once per invoice and workflow,
    across switch-offs), external id `invoice_open:<invoice>:w<workflow>:<enabled_at>`, at most 500 per sweep. The matcher: that kind starts
    "Invoice sent" triggers only in the workflow its match names (as manual and the stale catch-up); its own kind is no goal and no event

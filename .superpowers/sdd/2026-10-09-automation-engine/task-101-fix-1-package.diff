@@ -1,0 +1,505 @@
+diff --git a/docs/go-live.md b/docs/go-live.md
+index 92dfb378..47282b9b 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -564,6 +564,8 @@ On a staging client connected to a Stripe test account through Connect, with a s
+    - The five `customer.subscription.*` events reach the "Connected accounts" destination (section 11 (d), step 4) and change the subscription in the app: create, change, pause, resume and cancel one in Stripe's dashboard and see each in the app.
+ 2. **No second charge while Stripe retries (EN230).** While Stripe has a next attempt set on a failed renewal, the app's retry sends the customer the pay link and charges nothing. Once Stripe has no next attempt, the app's retry charges the saved card once.
+ 3. **Stripe's own retries.** Stripe's Smart Retries run beside the app's: decide with Renan which one stays on for clients who switch on failed-payment recovery, so a card is not tried twice in a day.
++4. **Hard declines (Task 101).** Fail a renewal with Stripe's test card for a stolen card (decline code `stolen_card`): the payment in the app reads `STRIPE_CARD_UNUSABLE`, the invoice's "Card can't be used" is Yes, and the failed-payment workflow asks for another card instead of retrying. With an invoice that has two failed attempts, check that the list `invoice.payments` (expanded on `invoices.retrieve`) gives each payment its `created` time: the app takes the newest attempt by that time, not by the list's order.
++5. **A client's payment to the agency after a failure (Task 101).** On Trifecta's own test account, fail a client's subscription renewal, then pay it (update the card in Stripe's hosted invoice page): the platform webhook's `invoice.paid` for that renewal reaches the app, the client's billing reads Active again, and the alert client's dunning run for that client ends (agency.payment_received) without a "Second failed payment" task.
+ 
+ ### (b) Authorize.net, in the sandbox (Task 41)
+ 
+@@ -572,7 +574,8 @@ On a staging client connected to an Authorize.net sandbox account (`AUTHORIZENET
+ 1. **Paying twice (C1).** Check whether `transactionSettings.duplicateWindow` (at most 28800 seconds) in the hosted payment request stops a second payment with the same card, without stopping a new try after a decline. Report the answer; the app does not send it today, and two payments of one invoice are recorded as an overpaid invoice.
+ 2. **A transaction not found (C4).** When a payment notification names a transaction that Authorize.net's details call cannot find (error E00040), the app marks the notification done, so the payment is not recorded. Check on real sandbox notifications whether a new transaction is ever not found right away, then decide: keep this, or answer 500 so Authorize.net sends it again (which risks Authorize.net switching the webhook off for a truly unknown id).
+ 3. **What a real notification looks like (C7).** One real sandbox payment, one void and one refund: the app accepts the signature (the `X-ANET-Signature` header), a body that starts with a byte-order mark, the void notification's transaction id, and the refund's amount (`authAmount`). A refused notification answers 401; five in a row show on Agency HQ's Health (section 11 (d)).
+-4. **Release note for clients moving from GoHighLevel.** A new Transaction Key ends the old one after 24 hours. A client whose GoHighLevel still takes payments through the same Authorize.net account must give GoHighLevel the new key the same day, or keep GoHighLevel's key until the cutover.
++4. **Hard declines (Task 101).** Make a declined sandbox payment with a test card that gives response reason 4 (pick up the card), 6 (an invalid card number) or 8 (an expired card): the transaction details (`getTransactionDetails`) carry `responseReasonCode`, and the payment in the app reads `ANET_CARD_UNUSABLE`. If the field is missing, hard declines there keep reading as soft (`ANET_DECLINED`), today's behaviour: report it.
++5. **Release note for clients moving from GoHighLevel.** A new Transaction Key ends the old one after 24 hours. A client whose GoHighLevel still takes payments through the same Authorize.net account must give GoHighLevel the new key the same day, or keep GoHighLevel's key until the cutover.
+ 
+ ### (c) Click-throughs on real accounts
+ 
+diff --git a/src/components/estimate-view-beacon.tsx b/src/components/estimate-view-beacon.tsx
+index 30f22ed3..42f95caf 100644
+--- a/src/components/estimate-view-beacon.tsx
++++ b/src/components/estimate-view-beacon.tsx
+@@ -4,14 +4,32 @@ import { useParams } from "next/navigation";
+ import { startTransition, useEffect } from "react";
+ import { recordEstimateView } from "@/app/(public)/e/[token]/actions";
+ 
++// About how long a person looks at the page before it counts as opened (Ruling EN333 [A]).
++export const VIEW_AFTER_MS = 2_000;
++
+ // The customer's estimate page (Task 101): the first open is recorded once the page has loaded in a browser (rendering writes nothing), so
+-// a link scanner that only fetches the page starts no workflow. Draws nothing.
++// a link scanner that only fetches the page starts no workflow. Fix round 1 (EN333, M-6): and only once the page has been visible for
++// about 2 seconds (a hidden tab counts from its first visibilitychange to visible), so a scanner that runs the page's script in the
++// background (Safe Links detonation, sandboxed URL checks) does not use up the once-only first view. Draws nothing.
+ export function EstimateViewBeacon() {
+   const { token } = useParams<{ token: string }>();
+   useEffect(() => {
+-    startTransition(() => {
+-      void recordEstimateView(token);
+-    });
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    const arm = () => {
++      if (document.visibilityState !== "visible" || timer) return;
++      document.removeEventListener("visibilitychange", arm);
++      timer = setTimeout(() => {
++        startTransition(() => {
++          void recordEstimateView(token);
++        });
++      }, VIEW_AFTER_MS);
++    };
++    arm();
++    if (!timer) document.addEventListener("visibilitychange", arm);
++    return () => {
++      document.removeEventListener("visibilitychange", arm);
++      if (timer) clearTimeout(timer);
++    };
+   }, [token]);
+   return null;
+ }
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 820414de..55e58e07 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -270,7 +270,7 @@ export const REASON_TEXT: Record<string, string> = {
+   RETRY_NOT_SUPPORTED: "the invoice's provider cannot charge the saved card again",
+   PAYMENT_DECLINED: "the card was declined again",
+   CARD_UNUSABLE: "the card can't be used any more (the bank refused it for good), so it was not tried again; the customer needs to pay with another card", // Task 101
+-  PLAN_UNCLEAR: "the contact has more than one older plan of the same product, so none was ended; choose which one to end", // Task 101
++  PLAN_UNCLEAR: "it is not clear which older plan this one replaces (another product, or more than one), so none was ended; choose which one to end", // Task 101
+   STRIPE_UNKNOWN_STATUS: "Stripe gave the subscription a status this app does not know yet",
+   PROVIDER_RETRYING: "the payment provider will try this payment again itself, so the card was not charged twice", // EN230
+   CANCEL_OUT_OF_DATE: "the subscription changed at the payment provider since; the next run sees it as it is now",
+diff --git a/src/lib/automation/executors.ts b/src/lib/automation/executors.ts
+index b8d13a0b..781b4ed5 100644
+--- a/src/lib/automation/executors.ts
++++ b/src/lib/automation/executors.ts
+@@ -16,7 +16,7 @@ import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
+ import { DEFAULT_DEPOSIT_BP, depositCents } from "@/lib/payments/deposit-caps";
+ import { type PayContext, paymentProvider, paymentRegistry } from "@/lib/payments/provider";
+ import { type PayAmount, percentOf } from "@/lib/payments/spec";
+-import { cancelAtProvider, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
++import { cancelAtProvider, replacedPlan, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
+ import { newLinkToken } from "@/lib/proposals/token";
+ import { missingPrefill, prefillValues } from "@/lib/signing/fields";
+ import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
+@@ -546,10 +546,10 @@ const cancelSubscription: Executor = async (ctx, node, key, step) => {
+       .limit(20);
+     if (error) throw new DbError("read the contact's subscriptions", error.code);
+     targets = (data ?? []) as SubscriptionRow[];
+-    // Task 101: only the plan this one replaces: the same product (a plan with none named is no match); two or more is for a person
++    // Task 101 (fix round 1, I-2): only the plan this one replaces, else a person chooses (replacedPlan)
+     if (which === "replaced") {
+-      targets = sub.plan_ref ? targets.filter((t) => t.plan_ref === sub.plan_ref) : [];
+-      if (targets.length > 1) throw new ProviderError("PLAN_UNCLEAR", 400, false, null);
++      const replaced = replacedPlan(sub, targets);
++      targets = replaced ? [replaced] : [];
+     }
+   }
+   step.connection = sub.provider;
+diff --git a/src/lib/automation/goals.ts b/src/lib/automation/goals.ts
+index 68df20a8..b263b507 100644
+--- a/src/lib/automation/goals.ts
++++ b/src/lib/automation/goals.ts
+@@ -104,7 +104,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
+     goal: "Get paid",
+     title: "End the old plan on an upgrade",
+     when: "When a subscription starts",
+-    rest: ", cancel the contact's older plan of the same product when its paid period ends; with more than one, give your team a task to choose.",
++    rest: ", cancel the contact's older plan of the same product when its paid period ends; otherwise your team gets a task to choose.",
+   },
+   agency_dunning: {
+     goal: "Get paid",
+diff --git a/src/lib/payments/providers/stripe.ts b/src/lib/payments/providers/stripe.ts
+index 778441ef..dcc6f8cd 100644
+--- a/src/lib/payments/providers/stripe.ts
++++ b/src/lib/payments/providers/stripe.ts
+@@ -264,20 +264,27 @@ const at = (seconds: number | null | undefined) => new Date((seconds ?? Date.now
+  * on their PaymentIntent (a refund and a dispute name it too); a checkout counts as paid only when its payment_status is paid (EN162).
+  * payment_intent.* events change nothing here: the session and invoice events carry the invoice they pay.
+  */
+-/** Task 101: whether the invoice's latest attempt was a hard decline: its newest unpaid PaymentIntent's last error (decline code and the
+- *  issuer's advice, declines.ts). A read that fails counts as a soft decline (the retries go on, as before), and says its code only. */
+-async function refusedForGood(stripe: Stripe, invoice: Stripe.Invoice, opts: { stripeAccount: string }): Promise<boolean> {
+-  const intent = idOf(invoice.payments?.data.find((p) => p.status !== "paid" && p.payment?.type === "payment_intent")?.payment?.payment_intent);
+-  if (!intent) return false;
++/** Task 101: what the invoice's latest attempt was: a hard decline, a soft one, or not read. The newest unpaid PaymentIntent by its
++ *  InvoicePayment's `created` (fix round 1, M-3: never the list's order), then its last error (decline code and the issuer's advice,
++ *  declines.ts). A read that fails is "unread" (M-1): recorded as STRIPE_DECLINE_UNREAD, which neither sets nor clears "Card can't be
++ *  used", so a known hard decline is never cleared by it; the retries go on as for a soft one. Logs its code only. */
++export async function declineKind(stripe: Stripe, invoice: Stripe.Invoice, opts: { stripeAccount: string }): Promise<"hard" | "soft" | "unread"> {
++  const newest = (invoice.payments?.data ?? [])
++    .filter((p) => p.status !== "paid" && p.payment?.type === "payment_intent")
++    .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))[0];
++  const intent = idOf(newest?.payment?.payment_intent);
++  if (!intent) return "soft";
+   try {
+     const error = (await stripe.paymentIntents.retrieve(intent, {}, opts)).last_payment_error;
+-    return stripeCardUnusable(error?.decline_code, error?.advice_code);
++    return stripeCardUnusable(error?.decline_code, error?.advice_code) ? "hard" : "soft";
+   } catch (failure) {
+     console.error("stripe: the failed payment's decline was not read", { code: stripeFailure(failure).code });
+-    return false;
++    return "unread";
+   }
+ }
+ 
++const FAILURE_CODES = { hard: "STRIPE_CARD_UNUSABLE", soft: "STRIPE_PAYMENT_FAILED", unread: "STRIPE_DECLINE_UNREAD" } as const;
++
+ export async function connectEffects(stripe: Stripe, event: Stripe.Event, account: string, stopped = false): Promise<ConnectEffects> {
+   if (event.type === "account.application.deauthorized") return { payments: [], deauthorized: true };
+   const opts = { stripeAccount: account };
+@@ -304,8 +311,9 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
+       case "invoice.payment_failed": {
+         const invoice = await stripe.invoices.retrieve(id, { expand: ["payments"] }, opts);
+         if (invoice.status !== "open" || invoice.attempt_count < 1) return NOTHING;
+-        // Task 101 (EN245 b): a hard decline is recorded as STRIPE_CARD_UNUSABLE (the invoice's "Card can't be used"), any other as before
+-        const failureCode = (await refusedForGood(stripe, invoice, opts)) ? "STRIPE_CARD_UNUSABLE" : "STRIPE_PAYMENT_FAILED";
++        // Task 101 (EN245 b): a hard decline is recorded as STRIPE_CARD_UNUSABLE (the invoice's "Card can't be used"), a soft one as
++        // before, one not read as STRIPE_DECLINE_UNREAD
++        const failureCode = FAILURE_CODES[await declineKind(stripe, invoice, opts)];
+         // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored;
+         // fix round 1 (M-2): the subscription is re-fetched too, so one not mirrored yet (events come in any order) is mirrored first
+         const subscription = idOf(invoice.parent?.subscription_details?.subscription);
+diff --git a/src/lib/payments/spec.ts b/src/lib/payments/spec.ts
+index 429188a6..007c7b97 100644
+--- a/src/lib/payments/spec.ts
++++ b/src/lib/payments/spec.ts
+@@ -84,7 +84,8 @@ export const paymentActions: ActionSpec[] = [
+   // the end of the period it is paid for, or now; "older_active" ends every other running plan of the contact at the same provider that
+   // started there before this one, add-ons too, so an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
+   // Task 101: "replaced" ends only the plan this one replaces: the contact's older running plan at the same provider of the same product;
+-  // none ends nothing (NO_OTHER_SUBSCRIPTION), more than one makes a task for a person (PLAN_UNCLEAR), never a guess.
++  // no older plan ends nothing (NO_OTHER_SUBSCRIPTION); anything else (another product, two of it, a product not known) makes a task for
++  // a person (PLAN_UNCLEAR, fix round 1 I-2), never a guess.
+   defineAction({
+     kind: "payment.cancel_subscription",
+     connector: "core",
+@@ -103,7 +104,7 @@ export const paymentActions: ActionSpec[] = [
+         label: "Which subscription",
+         input: "select",
+         options: ["this", "replaced", "older_active"],
+-        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The plan this replaces is the contact's older running plan of the same product; with more than one, a task asks a person which to end. Older plans of the same contact means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
++        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The plan this replaces is the contact's older running plan of the same product; when that is not clear (another product, or more than one), a task asks a person which to end. Older plans of the same contact means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
+       },
+       { key: "at_period_end", label: "Let it run to the end of the period already paid", input: "checkbox", checked: true, help: "Untick it to end it now." },
+     ],
+diff --git a/src/lib/payments/subscriptions.ts b/src/lib/payments/subscriptions.ts
+index 63f32f32..a7eda04e 100644
+--- a/src/lib/payments/subscriptions.ts
++++ b/src/lib/payments/subscriptions.ts
+@@ -45,6 +45,19 @@ export type SubscriptionRow = {
+ };
+ export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end, next_charge_on, synced_at, provider_started_at, plan_ref";
+ 
++/**
++ * Task 101 (fix round 1, I-2): what "The plan this one replaces" ends, of the contact's older running plans at the same provider. None:
++ * nothing (null: NO_OTHER_SUBSCRIPTION). Exactly one of the same product: that one. Anything else is for a person (PLAN_UNCLEAR, which the
++ * step's on_fail turns into a task): no plan of that product (Stripe's tiers are products of their own, so Basic to Premium changes it),
++ * two of it, or a product not known on the new plan or an older one (a copy kept before Task 101 has none). Never a guess.
++ */
++export function replacedPlan(sub: Pick<SubscriptionRow, "plan_ref">, older: SubscriptionRow[]): SubscriptionRow | null {
++  if (older.length === 0) return null;
++  const same = sub.plan_ref && older.every((t) => t.plan_ref !== null) ? older.filter((t) => t.plan_ref === sub.plan_ref) : [];
++  if (same.length !== 1) throw new ProviderError("PLAN_UNCLEAR", 400, false, null);
++  return same[0]!;
++}
++
+ const shows = (now: ProviderSubscription, atPeriodEnd: boolean) => now.status === "canceled" || (atPeriodEnd && now.cancelAtPeriodEnd);
+ 
+ /**
+diff --git a/supabase/migrations/20261018180724_invoice_reminder_catch_up.sql b/supabase/migrations/20261018180724_invoice_reminder_catch_up.sql
+index cd54c810..33966b49 100644
+--- a/supabase/migrations/20261018180724_invoice_reminder_catch_up.sql
++++ b/supabase/migrations/20261018180724_invoice_reminder_catch_up.sql
+@@ -5,12 +5,15 @@
+ --    still starts on every invoice.sent as before.
+ --  * private.invoice_catch_up_sweep() (hourly at :23): for each switched-on workflow for invoices whose current version has an
+ --    "Invoice sent" trigger with include_open, switched on in the last 2 days [A: a missed hour or day loses nothing], one
+---    invoice.catch_up event per invoice sent before the switch-on and still open, due today or later in the client's zone, that has no
+---    run of that workflow yet (once per invoice and workflow, however often it is switched off and on). The event names its workflow
+---    (match.workflow_id), so only that workflow starts on it.
++--    invoice.catch_up event per invoice (kind invoice: a payment link has no due date, so no reminder to wait for) sent before the
++--    switch-on and still open, due today or later in the client's zone, that has no run of that workflow yet (once per invoice and
++--    workflow, however often it is switched off and on). The event names its workflow (match.workflow_id), so only that workflow starts on
++--    it. Fix round 1: an invoice whose event exists already never holds one of the 500 places (I-1), and a contact takes no more events
++--    than its runs of the workflow left under the matcher's 10 a day (EN332), so a later hour takes the rest.
+ --  * engine_match_events (re-created from its newest body, 20261014041844_review_subject.sql): an invoice.catch_up event starts
+ --    "Invoice sent" triggers (as lead.received also starts contact.created) and only in the workflow it names; its own kind is no goal and no
+---    event wait, so no other run of the invoice or the contact is resumed, ended or stopped by it, and no other invoice.sent workflow starts
++--    event wait, so no other run of the invoice or the contact is resumed, ended or stopped by it (a condition wait is re-checked, as on
++--    any event, never resumed), and no other invoice.sent workflow starts
+ --    again (EN248: never a fake invoice.sent). Its sends meet the send gate and quiet hours as any run's.
+ 
+ create or replace function public.engine_match_events(p_limit int) returns setof bigint
+@@ -303,25 +306,40 @@ begin
+       and c.status = 'active' and c.deleted_at is null
+       and not exists (select 1 from public.messaging_settings m where m.client_id = wf.client_id and m.paused_reason is not null)
+   ),
+-  open_invoices as (
++  candidates as (
+     select f.workflow_id, i.client_id, i.id, i.contact_id, i.provider, i.kind,
+            format('invoice_open:%s:w%s:%s', i.id, f.workflow_id, extract(epoch from f.enabled_at)) as catch_up_id
+     from flows f
+     join public.invoices i
+-      on i.client_id = f.client_id and i.kind in ('invoice', 'payment_link') and i.status in ('open', 'partially_paid')
++      on i.client_id = f.client_id and i.kind = 'invoice' and i.status in ('open', 'partially_paid')
+      and i.sent_at is not null and i.sent_at < f.enabled_at
+      and i.due_on >= (now() at time zone f.timezone)::date
+     where not exists (select 1 from public.enrollments r
+                       where r.workflow_id = f.workflow_id and r.subject_type = 'invoice' and r.subject_id = i.id and not r.test)
+-    order by i.id
++  ),
++  -- fix round 1 (I-1): an invoice whose event exists already (it started no run: a contact filter, a set-aside event) is out before the
++  -- limit, so it never holds a place another invoice needs; (EN332, M-2) a contact takes no more events than its runs of this workflow left
++  -- under the matcher's 10 a day (RUNS_PER_DAY), so a later hour inside the window takes the rest instead of losing them
++  open_invoices as (
++    select c.*,
++           row_number() over (partition by c.workflow_id, c.contact_id order by c.id) as n,
++           (select count(*) from public.enrollments r
++            where r.workflow_id = c.workflow_id and r.contact_id = c.contact_id and not r.test and r.started_at > now() - interval '24 hours') as used
++    from candidates c
++    where not exists (select 1 from private.automation_events a where a.client_id = c.client_id and a.source = 'db' and a.external_id = c.catch_up_id)
++  ),
++  picked as (
++    select o.workflow_id, o.client_id, o.id, o.contact_id, o.provider, o.kind, o.catch_up_id
++    from open_invoices o
++    where o.contact_id is null or o.n + o.used <= 10
++    order by o.id
+     limit 500 -- ponytail: a client with more open invoices gets the rest at the next hours' sweeps (2 days of them)
+   ),
+   added as (
+     insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+     select o.client_id, 'invoice.catch_up', 'db', o.catch_up_id, 'invoice', o.id, o.contact_id,
+            jsonb_build_object('match', jsonb_build_object('provider', o.provider, 'kind', o.kind, 'workflow_id', o.workflow_id))
+-    from open_invoices o
+-    where not exists (select 1 from private.automation_events a where a.client_id = o.client_id and a.source = 'db' and a.external_id = o.catch_up_id)
++    from picked o
+     on conflict (client_id, source, external_id) do nothing
+     returning 1
+   )
+diff --git a/supabase/migrations/20261018181008_card_unusable.sql b/supabase/migrations/20261018181008_card_unusable.sql
+index 567f5751..54c3917a 100644
+--- a/supabase/migrations/20261018181008_card_unusable.sql
++++ b/supabase/migrations/20261018181008_card_unusable.sql
+@@ -3,6 +3,8 @@
+ --    src/lib/payments/declines.ts, checked against Stripe's and Authorize.net's own lists on 2026-10-18). Set by a failed payment whose code
+ --    ends in CARD_UNUSABLE (STRIPE_CARD_UNUSABLE, ANET_CARD_UNUSABLE; payment_record keeps the code the provider's webhook gave) and by
+ --    "Try the payment again" when its own charge is refused that way; a later soft decline (a card that can be tried again) clears it.
++--    Fix round 1 (M-1): a failure whose decline could not be read (code ending in DECLINE_UNREAD: Stripe's PaymentIntent read failed)
++--    neither sets nor clears it, so a known hard decline is never cleared by a failed read.
+ --    "Try the payment again" charges nothing and sends nothing while it is set; the workflows' condition "Card can't be used" reads it.
+ --  * private.payment_card_unusable(): after a payment row is added or its status or code changes. Security definer (payment_record and
+ --    the actions write payments as the service role or through definers; the invoice is written for them).
+@@ -14,7 +16,7 @@ create function private.payment_card_unusable() returns trigger
+ language plpgsql security definer set search_path = ''
+ as $$
+ begin
+-  if new.status <> 'failed' or new.invoice_id is null then
++  if new.status <> 'failed' or new.invoice_id is null or new.failure_code like '%DECLINE_UNREAD' then
+     return null;
+   end if;
+   update public.invoices i
+diff --git a/supabase/tests/engine_gaps.test.sql b/supabase/tests/engine_gaps.test.sql
+index 1557e8be..4c6eca6f 100644
+--- a/supabase/tests/engine_gaps.test.sql
++++ b/supabase/tests/engine_gaps.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(31);
++select plan(33);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -74,6 +74,13 @@ select payment_record((select a from fx), '{"provider": "stripe", "type": "faile
+ reset role;
+ select is((select card_unusable_at from invoices where provider_invoice_id = 'in_card'), null, 'a later soft decline (a new card tried) clears it');
+ select is((select card_unusable_at from invoices where provider_invoice_id = 'in_full'), null, 'a payment that went through marks nothing');
++-- fix round 1 (M-1): a failure whose decline could not be read neither sets nor clears the flag
++set local role service_role;
++select payment_record((select a from fx), '{"provider": "stripe", "type": "failed", "providerPaymentId": "in_card:attempt:3", "providerInvoiceId": "in_card", "amountCents": 1000, "method": "other", "failureCode": "STRIPE_CARD_UNUSABLE"}');
++select payment_record((select a from fx), '{"provider": "stripe", "type": "failed", "providerPaymentId": "in_card:attempt:4", "providerInvoiceId": "in_card", "amountCents": 1000, "method": "other", "failureCode": "STRIPE_DECLINE_UNREAD"}');
++reset role;
++select isnt((select card_unusable_at from invoices where provider_invoice_id = 'in_card'), null, 'M-1: an unread decline after a hard one leaves the flag set');
++select is((select failure_code from payments where provider_payment_id = 'in_card:attempt:4'), 'STRIPE_DECLINE_UNREAD', 'and keeps its own code');
+ select is((select prosecdef from pg_proc where oid = 'private.payment_card_unusable()'::regprocedure), true, 'the trigger runs as its owner');
+ 
+ -- ---------------------------------------------------------------- 3. estimate.viewed
+diff --git a/supabase/tests/invoice_catch_up.test.sql b/supabase/tests/invoice_catch_up.test.sql
+index 62ad0115..2b5a637b 100644
+--- a/supabase/tests/invoice_catch_up.test.sql
++++ b/supabase/tests/invoice_catch_up.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(16);
++select plan(20);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -97,5 +97,37 @@ select is(private.invoice_catch_up_sweep(), 0, 'a switch-on more than 2 days ago
+ update workflows set enabled_at = now() - interval '1 minute' where id = (select id from w);
+ select is(private.invoice_catch_up_sweep(), 1, 'switched on again with no run left: the open invoice is caught up again');
+ 
++-- ---------------------------------------------------------------- fix round 1
++
++-- I-1: 501 invoices whose events exist already (they started no run) take none of the 500 places: the next open invoice still gets its own
++set local engine.bulk = on;
++insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description, sent_at, due_on)
++  select a, ana, 'manual', 'invoice', 'open', 1000, 'stuck ' || g, now() - interval '1 day', (now() at time zone 'America/Chicago')::date + 5
++  from fx, generate_series(1, 501) g;
++insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description, sent_at, due_on)
++  select a, ana, 'manual', 'invoice', 'open', 1000, 'next', now() - interval '1 day', (now() at time zone 'America/Chicago')::date + 5 from fx;
++set local engine.bulk = off;
++insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload, processed_at)
++  select i.client_id, 'invoice.catch_up', 'db', format('invoice_open:%s:w%s:%s', i.id, w.id, extract(epoch from wf.enabled_at)), 'invoice', i.id,
++         i.contact_id, '{"match": {}}'::jsonb, now()
++  from invoices i, w join workflows wf on wf.id = w.id where i.description like 'stuck %';
++select is(private.invoice_catch_up_sweep(), 1, 'I-1: invoices whose events exist already hold no place; the next one gets its event');
++select is((select subject_id from private.automation_events a join invoices i on i.id = a.subject_id
++           where a.kind = 'invoice.catch_up' and i.description = 'next'), (select id from invoices where description = 'next'), 'it is the next invoice''s');
++
++-- EN332: a contact already at 10 runs of the workflow in 24 hours gets no event now (the matcher would refuse the start); a later hour does
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, email) select a, 'Bo', 'bo@example.test' from fx;
++insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description, sent_at, due_on)
++  select k.client_id, k.id, 'manual', 'invoice', 'open', 1000, 'bo', now() - interval '1 day', (now() at time zone 'America/Chicago')::date + 5
++  from contacts k where k.first_name = 'Bo';
++set local engine.bulk = off;
++insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, status, started_at)
++  select k.client_id, w.id, wf.current_version_id, k.id, 'contact', k.id, 'n_wait01', 'completed', now() - interval '1 hour'
++  from contacts k, w join workflows wf on wf.id = w.id, generate_series(1, 10) g where k.first_name = 'Bo';
++select is(private.invoice_catch_up_sweep(), 0, 'EN332: a contact at 10 runs today gets no event yet');
++update enrollments set started_at = now() - interval '25 hours' where contact_id = (select id from contacts where first_name = 'Bo');
++select is(private.invoice_catch_up_sweep(), 1, 'a later hour, under the cap again, takes it');
++
+ select * from finish();
+ rollback;
+diff --git a/tests/integration/mocks/stripe.ts b/tests/integration/mocks/stripe.ts
+index 4c152d0d..de520cb7 100644
+--- a/tests/integration/mocks/stripe.ts
++++ b/tests/integration/mocks/stripe.ts
+@@ -60,7 +60,7 @@ export type MockInvoice = {
+   number?: string | null;
+   amount_due?: number;
+   amount_paid?: number;
+-  payments?: { object: "list"; data: { status: string; payment: { type: string; payment_intent: string } }[]; has_more: false };
++  payments?: { object: "list"; data: { status: string; created?: number; payment: { type: string; payment_intent: string } }[]; has_more: false };
+   form?: Record<string, string>;
+   items?: { description: string | null; amount: number; quantity: number }[]; // Task 35: each invoice item, as sent
+ };
+diff --git a/tests/integration/payments-subscriptions.test.ts b/tests/integration/payments-subscriptions.test.ts
+index 19002d47..263d47e5 100644
+--- a/tests/integration/payments-subscriptions.test.ts
++++ b/tests/integration/payments-subscriptions.test.ts
+@@ -601,7 +601,26 @@ test("a plan change with two older plans of the same product ends neither and ma
+   await ticks(fakeEmail());
+   expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
+   expect([cancels(first.id), cancels(second.id)]).toEqual([[], []]);
+-  expect(await tasksOf(c)).toEqual([expect.stringContaining("more than one older plan of the same product")]);
++  expect(await tasksOf(c)).toEqual([expect.stringContaining("not clear which older plan this one replaces")]);
++});
++
++// Task 101 fix round 1 (I-2): Stripe's tiers are products of their own, so Basic to Premium (a new subscription) changes the product: no
++// plan of the same product is older, so none is ended on a guess and a person is asked; both plans are left as they are.
++test("a plan change from Basic to Premium cancels nothing and makes a task", async () => {
++  const { c, account } = await stripeShop("Tier gym");
++  await contact(c);
++  const basic = subscription(account, "ana@example.test", 12, { started: Math.floor((Date.now() - 100 * DAY) / 1000), product: "prod_basic" });
++  await deliver(event("customer.subscription.created", { id: basic.id, object: "subscription" }, account));
++  await drain();
++  const { workflowId } = await publishWorkflow(fx, { id: c }, template("plan_change"));
++  const premium = subscription(account, "ana@example.test", 30, { product: "prod_premium" });
++  await deliver(event("customer.subscription.created", { id: premium.id, object: "subscription" }, account));
++  await drain();
++  await ticks(fakeEmail());
++  expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
++  expect([cancels(basic.id), cancels(premium.id)]).toEqual([[], []]);
++  expect(await tasksOf(c)).toEqual([expect.stringContaining("not clear which older plan this one replaces")]);
++  expect(await mirror(basic.id)).toMatchObject({ status: "active", cancel_at_period_end: false });
+ });
+ 
+ // Task 101 item 7 (EN245 b): a renewal's charge refused for good (Stripe's hard decline: here a stolen card) is never charged again; the
+diff --git a/tests/unit/automation/task-101.test.ts b/tests/unit/automation/task-101.test.ts
+index d38aedc2..01b3d72b 100644
+--- a/tests/unit/automation/task-101.test.ts
++++ b/tests/unit/automation/task-101.test.ts
+@@ -1,5 +1,8 @@
+ // Task 101 (template engine gaps): the triggers, conditions and words the research-backed templates needed, and the templates that use them.
+-import { describe, expect, test } from "vitest";
++import type Stripe from "stripe";
++import { describe, expect, test, vi } from "vitest";
++
++vi.mock("server-only", () => ({}));
+ import { actionSpec, triggerSpec } from "@/lib/automation/catalog";
+ import { type BranchWhen, type ConditionFacts, CONDITION_FIELDS, describeWhen, matchesWhen } from "@/lib/automation/conditions";
+ import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+@@ -7,6 +10,8 @@ import { templateGoal } from "@/lib/automation/goals";
+ import { triggerPicks } from "@/lib/automation/trigger-picker";
+ import { loadAllPacks } from "@/lib/packs/load";
+ import { ANET_HARD_REASONS, anetCardUnusable, STRIPE_HARD_DECLINES, stripeCardUnusable } from "@/lib/payments/declines";
++import { declineKind } from "@/lib/payments/providers/stripe";
++import { replacedPlan, type SubscriptionRow } from "@/lib/payments/subscriptions";
+ 
+ const packs = loadAllPacks();
+ const pack = (key: string) => packs.find((p) => p.key === key)!;
+@@ -200,3 +205,53 @@ describe("10. plan change ends only the plan it replaces", () => {
+     expect(template("hvac", "plan_change").nodes).toMatchObject([{ kind: "payment.cancel_subscription", params: { which: "replaced", at_period_end: true }, on_fail: { mode: "task" } }]);
+   });
+ });
++
++describe("fix round 1", () => {
++  const plan = (id: number, plan_ref: string | null): SubscriptionRow => ({
++    id, contact_id: 1, provider: "stripe", provider_subscription_id: `sub_${id}`, status: "active", cancel_at_period_end: false, next_charge_on: null,
++    synced_at: null, provider_started_at: null, plan_ref,
++  });
++
++  // I-2: the plan an upgrade replaces is ended only when it is clear; otherwise a person chooses (the step's on_fail: a task)
++  test("replacedPlan: none older, one of the same product, anything else for a person", () => {
++    const unclear = (sub: { plan_ref: string | null }, older: SubscriptionRow[]) => {
++      try {
++        replacedPlan(sub, older);
++        return "ended one";
++      } catch (error) {
++        return (error as { code?: string }).code;
++      }
++    };
++    expect(replacedPlan({ plan_ref: "prod_gold" }, [])).toBeNull(); // NO_OTHER_SUBSCRIPTION
++    expect(replacedPlan({ plan_ref: "prod_gold" }, [plan(1, "prod_gold")])?.id).toBe(1);
++    expect(replacedPlan({ plan_ref: "prod_gold" }, [plan(1, "prod_gold"), plan(2, "prod_towels")])?.id).toBe(1); // an add-on of another product stays
++    expect(unclear({ plan_ref: "prod_premium" }, [plan(1, "prod_basic")])).toBe("PLAN_UNCLEAR"); // Basic to Premium
++    expect(unclear({ plan_ref: "prod_gold" }, [plan(1, "prod_gold"), plan(2, "prod_gold")])).toBe("PLAN_UNCLEAR"); // two of it
++    expect(unclear({ plan_ref: null }, [plan(1, "prod_gold")])).toBe("PLAN_UNCLEAR"); // the new plan's product not known
++    expect(unclear({ plan_ref: "prod_gold" }, [plan(1, "prod_gold"), plan(2, null)])).toBe("PLAN_UNCLEAR"); // an older one's not known
++  });
++
++  // M-1, M-3: the newest attempt by its created time, whatever the list's order; a read that fails is "unread", never "soft"
++  test("declineKind: the newest unpaid attempt decides; a failed read is unread", async () => {
++    const errors: Record<string, { decline_code?: string; advice_code?: string } | "fails"> = { pi_old: { decline_code: "stolen_card" }, pi_new: { decline_code: "insufficient_funds" }, pi_broken: "fails" };
++    const stripe = {
++      paymentIntents: {
++        retrieve: async (id: string) => {
++          const e = errors[id];
++          if (e === "fails") throw new Error("network");
++          return { last_payment_error: e };
++        },
++      },
++    } as unknown as Stripe;
++    const invoice = (payments: [string, number, string][]) =>
++      ({ payments: { data: payments.map(([pi, created, status]) => ({ status, created, payment: { type: "payment_intent", payment_intent: pi } })) } }) as unknown as Stripe.Invoice;
++    const opts = { stripeAccount: "acct_1" };
++    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
++    expect(await declineKind(stripe, invoice([["pi_old", 100, "open"], ["pi_new", 200, "open"]]), opts)).toBe("soft");
++    expect(await declineKind(stripe, invoice([["pi_new", 100, "open"], ["pi_old", 200, "open"]]), opts)).toBe("hard");
++    expect(await declineKind(stripe, invoice([["pi_old", 300, "paid"], ["pi_new", 200, "open"]]), opts)).toBe("soft"); // a paid one is no attempt
++    expect(await declineKind(stripe, invoice([["pi_broken", 200, "open"]]), opts)).toBe("unread");
++    expect(await declineKind(stripe, invoice([]), opts)).toBe("soft");
++    quiet.mockRestore();
++  });
++});
