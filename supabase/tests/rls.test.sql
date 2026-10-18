@@ -135,6 +135,8 @@ insert into messaging_settings (client_id) select id from clients;
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
 -- calls (Task 83; written by call_record only): one per client, on its number
 insert into calls (client_id, phone_number_id, provider, provider_call_id, direction) select client_id, id, 'twilio', 'CA' || md5(id::text), 'in' from phone_numbers;
+-- call_transcripts (Task R4b-3; written by the service role only): one per call
+insert into call_transcripts (call_id, client_id, source_ref) select id, client_id, 'RE' || md5(id::text) from calls;
 -- conversations (Task R4a-1; written by the messages and calls triggers only): the message above made one per contact; each client's owner
 -- (M on A, M2 on C) stars it. A star has no client_id: its isolation is the conversation's (supabase/tests/conversations.test.sql)
 insert into conversation_stars (user_id, conversation_id)
@@ -530,7 +532,7 @@ select is(
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
                                  'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters', 'workflow_versions', 'enrollments', 'step_runs',
-                                 'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
+                                 'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls', 'call_transcripts',
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',

@@ -124,6 +124,8 @@ insert into messaging_settings (client_id) select id from clients;
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
 -- calls (Task 83; written by call_record only): one per client, on its number
 insert into calls (client_id, phone_number_id, provider, provider_call_id, direction) select client_id, id, 'twilio', 'CA' || md5(id::text), 'in' from phone_numbers;
+-- call_transcripts (Task R4b-3; written by the service role only): one per call
+insert into call_transcripts (call_id, client_id, source_ref) select id, client_id, 'RE' || md5(id::text) from calls;
 -- saved replies and Send later (Task R4a-2): one of each per client (the message above made a conversation per contact)
 insert into snippets (client_id, name, body) select id, 'Hello', 'Hi there' from clients;
 insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)

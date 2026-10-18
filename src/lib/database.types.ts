@@ -305,6 +305,26 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"call_transcripts": {
+                  Row: {
+                    "body": string | null,"call_id": number,"client_id": number,"created_at": string,"failure": string | null,"source_ref": string,"status": string,"summary": string | null,"summary_skip": string | null,"transcript_sid": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body"?: string | null,"call_id": number,"client_id": number,"created_at"?: string,"failure"?: string | null,"source_ref": string,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "body"?: string | null,"call_id"?: number,"client_id"?: number,"created_at"?: string,"failure"?: string | null,"source_ref"?: string,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "call_transcripts_client_id_call_id_fkey"
+      columns: ["client_id","call_id"]
+isOneToOne: false
+      referencedRelation: "calls"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"calls": {
                   Row: {
                     "answered": boolean | null,"answered_by": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
