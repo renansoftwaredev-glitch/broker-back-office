@@ -92,7 +92,16 @@ test.describe.serial("agency hq", () => {
         return (await fetch("/api/errors", { method: "POST", headers: { "content-type": "application/json" }, body })).status;
       }, route);
       expect(status).toBe(204);
-      await page.reload();
+      // Task C158 (C153): an error the page really throws goes through the browser's own report with its shape as the code, so Health says
+      // more than "TypeError" (the address is changed first, so this test's row is its own)
+      const sent = page.waitForResponse((r) => r.url().endsWith("/api/errors") && r.request().method() === "POST");
+      await page.evaluate((path) => {
+        history.replaceState(null, "", `${path}/live`);
+        setTimeout(() => (null as unknown as HTMLElement).focus());
+      }, route);
+      await sent;
+      await page.goto("/hq");
+      await hydrated(page);
       // one System health line (Task 98-1c), open while a check found a problem; the errors behind its Details
       const health = page.getByRole("region", { name: "System health" });
       await expect(health).toContainText("System health: 1 problem found.");
@@ -104,6 +113,9 @@ test.describe.serial("agency hq", () => {
       await expect(reported).toContainText("In the browser");
       await expect(reported).toContainText("TypeError");
       await expect(page.locator("main")).not.toContainText("pat@example.com");
+      const thrown = errors.getByRole("row").filter({ hasText: `${route}/live` });
+      await expect(thrown).toContainText("In the browser");
+      await expect(thrown).toContainText("TypeError (read.null.focus)");
     } finally {
       await removeHealthProblem(key);
       await removeAppErrors(route);
