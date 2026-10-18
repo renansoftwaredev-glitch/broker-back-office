@@ -1810,7 +1810,7 @@ export async function seedComposer(clientId: number): Promise<{ dex: number; car
   const admin = adminClient();
   const zones = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
   const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
-  const timezone = zones.find((z) => hourIn(z) >= 11 && hourIn(z) <= 17);
+  const timezone = zones.find((z) => hourIn(z) >= 12 && hourIn(z) <= 17); // from noon: Sundays open at 12:00 (as C154)
   if (!timezone) throw new Error("no zone is in the afternoon now");
   const number = `+1312555${String(clientId % 10000).padStart(4, "0")}`;
   must(await admin.from("messaging_settings").upsert({ client_id: clientId, sms_provider: "twilio", email_provider: "resend" }, { onConflict: "client_id" }).select("client_id"), "text through Twilio, email through Resend");
@@ -1845,7 +1845,7 @@ export async function seedDemoConversation(clientId: number): Promise<number> {
   const admin = adminClient();
   const zones = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
   const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
-  const timezone = zones.find((z) => hourIn(z) >= 11 && hourIn(z) <= 17);
+  const timezone = zones.find((z) => hourIn(z) >= 12 && hourIn(z) <= 17); // from noon: Sundays open at 12:00 (as C154)
   if (!timezone) throw new Error("no zone is in the afternoon now");
   must(await admin.from("messaging_settings").upsert({ client_id: clientId, sms_provider: "twilio", a2p_status: "approved", a2p_provider: "twilio" }, { onConflict: "client_id" }).select("client_id"), "approve the demo client's texting");
   const mara = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Mara", last_name: "Demo", phone: "+13125550181", email: "mara.e2e@example.test", timezone }).select("id").single(), "add Mara").id;
