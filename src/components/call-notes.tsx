@@ -1,17 +1,23 @@
 "use client";
 
 import { ChevronRight, Copy, LoaderCircle } from "lucide-react";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { SUMMARY_LABELS, type TranscriptView } from "@/lib/calls/words";
+import { refreshWhile, SUMMARY_LABELS, settled, type TranscriptView } from "@/lib/calls/words";
 
 // Task R4b-3: under a call with a recording or voicemail, in the thread and on the contact's timeline: "Writing out …" until Twilio's
 // callback, a failure in words, or the AI summary (three labelled lines, or why there is none) and the transcript, collapsed, with Copy.
-// Staff see it as they see the call (calls are not money). The text is shown as text only, never as markup.
+// Staff see it as they see the call (calls are not money). The text is shown as text only, never as markup. Fix round 1: while something is
+// still coming the page looks again every 20 s [A] (I-3: the inbox's live updates listen to conversations only); each card is named by its
+// call's time (M-5: one landmark name per call); Copy that cannot reach the clipboard says so (M-6).
 const SPEAKER = /^(Contact|Team): /;
 
-export function CallNotes({ view, noun, className }: { view: TranscriptView; noun: "call" | "voicemail"; className?: string }) {
+export function CallNotes({ view, noun, when, className }: { view: TranscriptView; noun: "call" | "voicemail"; when: string; className?: string }) {
   const [copied, setCopied] = useState("");
+  const router = useRouter();
+  const done = settled(view);
+  useEffect(() => (done ? undefined : refreshWhile(() => router.refresh())), [done, router]);
   if (view.kind !== "done") {
     return (
       <p role={view.kind === "pending" ? "status" : undefined} className={`flex items-center gap-2 text-xs text-muted-foreground ${className ?? ""}`}>
@@ -21,13 +27,16 @@ export function CallNotes({ view, noun, className }: { view: TranscriptView; nou
     );
   }
   const lines = view.body === "" ? [] : view.body.split("\n");
-  const copy = () =>
-    navigator.clipboard.writeText(view.body).then(
-      () => setCopied("Transcript copied."),
-      () => setCopied("Copy did not work. Select the text and copy it."),
-    );
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(view.body); // no clipboard (an insecure page, some embedded browsers) throws here
+      setCopied("Transcript copied.");
+    } catch {
+      setCopied("Copy did not work. Select the text and copy it.");
+    }
+  };
   return (
-    <section aria-label={noun === "call" ? "Call notes" : "Voicemail notes"} className={`w-full max-w-md overflow-hidden rounded-lg border bg-card text-left shadow-xs ${className ?? ""}`}>
+    <section aria-label={`${noun === "call" ? "Call notes" : "Voicemail notes"}, ${when}`} className={`w-full max-w-md overflow-hidden rounded-lg border bg-card text-left shadow-xs ${className ?? ""}`}>
       {view.summary && (
         <div className="px-3.5 py-3">
           <h3 className="mb-2 text-xs font-semibold text-muted-foreground">AI summary</h3>

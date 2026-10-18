@@ -98,10 +98,8 @@ test.describe.serial("call transcripts", () => {
     await axe(page);
 
     await ready(account, transcript);
-    await expect(async () => {
-      await page.reload();
-      await expect(page.getByRole("region", { name: "Call notes" }).getByRole("heading", { name: "AI summary" })).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 20_000 });
+    // fix round 1 (review I-3): no reload; the notes look again every 20 s [A] while the transcript is still coming
+    await expect(page.getByRole("region", { name: "Call notes" }).getByRole("heading", { name: "AI summary" })).toBeVisible({ timeout: 45_000 });
     expect(claude.requests).toEqual([{ model: "claude-haiku-5-5" }]);
     const call = page.getByRole("region", { name: "Call notes" });
     await expect(call.getByRole("definition")).toHaveText([claude.answer.wanted!, claude.answer.agreed!, claude.answer.next_step!]);

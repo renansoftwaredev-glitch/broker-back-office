@@ -235,7 +235,7 @@ function CallEntry({ c, clientId, contactId, phone, timeZone, now, day, placed, 
         </div>
       ))}
       {/* Task R4b-3: the transcript and its AI summary, once Twilio wrote the recording or voicemail out */}
-      {transcript && <CallNotes view={transcriptView(transcript, now, noun)} noun={noun} className="mt-1" />}
+      {transcript && <CallNotes view={transcriptView(transcript, now, noun)} noun={noun} when={timeWords(c.created_at, timeZone)} className="mt-1" />}
       {outcomeOffered(c, now) && <CallOutcome callId={c.id} outcome={c.outcome} locked={outcomeLocked(c.outcome_at, now)} />}
       {phone && !calling.ready.missing && <CallButton clientId={clientId} contactId={contactId} phone={phone} ready={calling.ready} admin={calling.admin} label="Call back" />}
     </li>

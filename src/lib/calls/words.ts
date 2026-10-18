@@ -133,8 +133,12 @@ export function callRefusal(reason: string, until: string | undefined, timeZone:
 
 export const SUMMARY_LABELS = ["Wanted", "Agreed", "Next step"] as const;
 export const summaryLines = (summary: string | null): string[] | null => (summary === null ? null : summary.split("\n"));
-const TRANSCRIPT_LATE_MINUTES = 30; // [A] Twilio's batch transcription takes minutes; past this the callback is taken as lost
-const SUMMARY_LATE_MINUTES = 10; // [A] the summary is written right after the transcript (one call to the AI, 20 s at most)
+const TRANSCRIPT_SLOW_MINUTES = 30; // [A] Twilio's batch transcription takes minutes; past this it is "still being written"
+// EN327: the engine tick's sweep fetches a transcript whose callback never came until 24 h [A] after the request; only then it did not arrive
+export const TRANSCRIPT_SWEEP_HOURS = 24;
+// the summary is written right after the transcript; the sweep writes a lost one again until an hour [A] after the text was stored
+export const SUMMARY_SWEEP_MINUTES = 60;
+export const REFRESH_MS = 20_000; // [A] review I-3: how often the notes look again while something is still coming
 
 const SKIP_WORDS: Record<string, string> = {
   AI_PACK_EXCLUDED: "No AI summary: AI is off for funding and credit clients.",
@@ -156,16 +160,27 @@ export type TranscriptView =
  *  words, or the text with its summary (or why there is none, or that it is being written). */
 export function transcriptView(row: TranscriptRow, now: Date, noun: "call" | "voicemail"): TranscriptView {
   const minutes = (iso: string) => (now.getTime() - Date.parse(iso)) / 60_000;
+  // review M-9: a failure says what to do instead
+  const listen = noun === "call" ? "Play the recording to hear the call." : "Play the voicemail to hear it.";
   if (row.status === "requested") {
-    return minutes(row.created_at) > TRANSCRIPT_LATE_MINUTES
-      ? { kind: "failed", words: "The transcript did not arrive." }
-      : { kind: "pending", words: `Writing out the ${noun}. This takes a minute or two.` };
+    const age = minutes(row.created_at);
+    if (age > TRANSCRIPT_SWEEP_HOURS * 60) return { kind: "failed", words: `The transcript did not arrive. ${listen}` };
+    return { kind: "pending", words: age > TRANSCRIPT_SLOW_MINUTES ? "The transcript is still being written." : `Writing out the ${noun}. This takes a minute or two.` };
   }
   if (row.status !== "done" || row.body === null) {
-    return { kind: "failed", words: row.failure === "TOO_SHORT" ? "The recording is too short to write out." : "The transcript could not be made." };
+    return { kind: "failed", words: row.failure === "TOO_SHORT" ? "The recording is too short to write out." : `The transcript could not be made. ${listen}` };
   }
   const summary = summaryLines(row.summary);
-  const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_LATE_MINUTES;
+  const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_SWEEP_MINUTES;
   const why = summary || writing ? null : (SKIP_WORDS[row.summary_skip ?? ""] ?? NOT_WRITTEN);
   return { kind: "done", body: row.body, summary, why, writing };
+}
+
+/** Whether nothing more can arrive for these notes (review I-3): no refresh is needed. */
+export const settled = (view: TranscriptView): boolean => view.kind === "failed" || (view.kind === "done" && !view.writing);
+
+/** Calls `refresh` every REFRESH_MS until the returned stop is called (CallNotes: router.refresh() while the notes are not settled). */
+export function refreshWhile(refresh: () => void, ms = REFRESH_MS): () => void {
+  const timer = setInterval(refresh, ms);
+  return () => clearInterval(timer);
 }

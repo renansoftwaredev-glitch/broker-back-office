@@ -1159,6 +1159,7 @@ const callsSchema = z
       .max(200, "Use 200 characters or fewer")
       .transform((text) => text || null),
   })
+  .extend({ transcribe_calls: z.boolean("Tick or untick Write out recorded calls and voicemails").optional() }) // Task R4b-3 fix round 1 (EN325); left out: unchanged
   .refine((v) => !v.record_calls || v.record_notice !== null, { path: ["record_notice"], message: "Write what callers hear first, or turn recording off." });
 const CALLS_NO_APP_URL = "This app's web address is not set up yet, so calls cannot come here. Ask whoever runs the app.";
 const NUMBER_GONE = "This number is not in this Twilio account any more. Refresh the page.";
@@ -1185,6 +1186,7 @@ export async function saveNumberCalls(input: {
   voicemail_greeting: string | null;
   record_calls: boolean;
   record_notice: string;
+  transcribe_calls?: boolean;
 }): Promise<ActionResult<{ voice_on: boolean }>> {
   return attempt(async () => {
     const { data, db, client, userId } = await twilioAdmin(callsSchema, input);
@@ -1219,6 +1221,7 @@ export async function saveNumberCalls(input: {
       p_actor: userId,
       p_record_calls: data.record_calls,
       ...(data.record_notice !== null && { p_record_notice: data.record_notice }), // left out: the stored words stay
+      ...(data.transcribe_calls !== undefined && { p_transcribe_calls: data.transcribe_calls })
     });
     if (saved.error) {
       // Twilio already sends the calls here, but the earlier setup was not kept: put it back now, or it would be lost (EN143)

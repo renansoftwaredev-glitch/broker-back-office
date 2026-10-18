@@ -101,6 +101,22 @@ test.describe.serial("calls", () => {
     await hydrated(page);
     await openConnection(card(page));
     await expect(card(page).getByRole("group", { name: "Calls to +13125550188" }).getByLabel("Record calls")).toBeChecked();
+    // Task R4b-3 fix round 1 (EN325): writing recordings out is on by default, says who bills it, and can be turned off
+    const group = card(page).getByRole("group", { name: "Calls to +13125550188" });
+    const transcribe = group.getByLabel("Write out recorded calls and voicemails");
+    await expect(transcribe).toBeChecked();
+    await expect(transcribe).toHaveAccessibleDescription(/Twilio bills writing them out to your Twilio account, about \$0\.024 a minute\./);
+    await transcribe.uncheck();
+    await group.getByRole("button", { name: "Save call settings" }).click();
+    await expect(group.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+    await page.reload();
+    await hydrated(page);
+    await openConnection(card(page));
+    const again = card(page).getByRole("group", { name: "Calls to +13125550188" });
+    await expect(again.getByLabel("Write out recorded calls and voicemails")).not.toBeChecked();
+    await again.getByLabel("Write out recorded calls and voicemails").check();
+    await again.getByRole("button", { name: "Save call settings" }).click();
+    await expect(again.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(violations.map((v) => v.id)).toEqual([]);
   });
@@ -128,7 +144,7 @@ test.describe.serial("calls", () => {
     await hydrated(page);
     const twilioCard = card(page);
     await expect(twilioCard).toContainText(
-      'Calls to +13125550188: taken here, ringing +13125550100 for 20 seconds, then voicemail with the usual greeting. Calls are recorded; callers hear "This call may be recorded." first.',
+      'Calls to +13125550188: taken here, ringing +13125550100 for 20 seconds, then voicemail with the usual greeting. Calls are recorded; callers hear "This call may be recorded." first. Recorded calls and voicemails are written out.',
     );
     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
   });

@@ -281,7 +281,7 @@ export function Timeline({
                 <p className="meta">A new {call.noun} can take a minute to be ready.</p>
               </div>
             )}
-            {notes && <CallNotes view={notes.view} noun={notes.noun} className="mt-2" />}
+            {notes && <CallNotes view={notes.view} noun={notes.noun} when={formatDateTime(activity.created_at, timeZone)} className="mt-2" />}
             </div>
           </li>
         );

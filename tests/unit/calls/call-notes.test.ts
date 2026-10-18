@@ -1,17 +1,19 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 import { CallNotes } from "@/components/call-notes";
 import { Timeline } from "@/components/contact-sections";
 import type { TranscriptView } from "@/lib/calls/words";
 
 // Task R4b-3: what the thread and the contact's timeline show under a call with a recording or voicemail.
-const html = (view: TranscriptView, noun: "call" | "voicemail" = "call") => renderToStaticMarkup(createElement(CallNotes, { view, noun }));
+const html = (view: TranscriptView, noun: "call" | "voicemail" = "call") => renderToStaticMarkup(createElement(CallNotes, { view, noun, when: "4:12 PM" }));
 
 describe("CallNotes", () => {
   test("the summary as three labelled lines, the transcript collapsed with who said what, and Copy", () => {
     const out = html({ kind: "done", body: "Contact: The AC blows <b>warm</b> air.\nTeam: Thursday works.", summary: ["A visit.", "Thursday.", "Text the booking."], why: null, writing: false });
-    expect(out).toContain('aria-label="Call notes"');
+    expect(out).toContain('aria-label="Call notes, 4:12 PM"'); // review M-5: one name per call
     expect(out).toContain("<h3");
     expect(out).toContain("AI summary");
     expect(out).toMatch(/<dt[^>]*>Wanted<\/dt><dd[^>]*>A visit\.<\/dd>/);
@@ -32,7 +34,7 @@ describe("CallNotes", () => {
     );
     expect(html({ kind: "done", body: "Contact: hi", summary: null, why: null, writing: true })).toMatch(/role="status"[^>]*>.*Writing the AI summary\./);
     const silent = html({ kind: "done", body: "", summary: null, why: "Nobody spoke on this recording.", writing: false }, "voicemail");
-    expect(silent).toContain('aria-label="Voicemail notes"');
+    expect(silent).toContain('aria-label="Voicemail notes, 4:12 PM"');
     expect(silent).not.toContain("<details");
   });
 

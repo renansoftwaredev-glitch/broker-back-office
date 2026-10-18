@@ -84,7 +84,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
     // the client's Twilio numbers (Task 27) and their call settings (Task 83)
-    supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice").eq("client_id", clientId).order("e164"),
+    supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls").eq("client_id", clientId).order("e164"),
     // the core GHL connection, which GoHighLevel texting rides on (Task 70)
     supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
     // the Business Profile locations whose reviews come in (Task 31)

@@ -11,7 +11,8 @@ import { CALLS_WARNING, callsSentence, FORWARD_MAX, type NumberCalls } from "@/l
 // One number's call settings on the Twilio card (engine Task 83), in one form with one Save: "Take calls here", up to 3 numbers that ring
 // at once, the ring time and the voicemail greeting (empty: the usual one, which names the business). Owners and admins change them; every
 // other member reads them in one sentence. Before the first switch-on the form says what taking calls here does. Nothing here promises
-// that the caller's number shows on a forward phone (EN145). Task 93: "Record calls" (off by default) and what callers hear first.
+// that the caller's number shows on a forward phone (EN145). Task 93: "Record calls" (off by default) and what callers hear first. Task R4b-3
+// fix round 1 (EN325, EN326): "Write out recorded calls and voicemails" (on by default; off for a hipaa client's new number) and its cost.
 
 export function NumberCallSettings({ clientId, number, business, admin }: { clientId: number; number: NumberCalls; business: string; admin: boolean }) {
   if (!admin) return <p className="text-sm">{callsSentence(number)}</p>;
@@ -41,6 +42,7 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
         voicemail_greeting: String(form.get(id("greeting")) ?? ""),
         record_calls: form.get(id("record")) === "on",
         record_notice: String(form.get(id("notice")) ?? ""),
+        transcribe_calls: form.get(id("transcribe")) === "on",
       }),
     );
     if (!done) return;
@@ -99,7 +101,7 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
         </label>
         <p id={id("record-hint")} className="meta">
           Off unless you turn it on. Callers hear &quot;{number.record_notice}&quot; first, then the call is recorded once someone answers. Recordings
-          stay in your Twilio account and play on the contact&apos;s page, like voicemails.
+          stay in your Twilio account and play on the contact&apos;s page, like voicemails. Writing them out is set below.
         </p>
         <TextField
           label="What callers hear first"
@@ -110,6 +112,14 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
           hint="Said before the call rings while recording is on. It cannot be empty then."
           error={fieldErrors.record_notice}
         />
+        <label className="flex min-h-6 items-center gap-2 text-sm">
+          <input type="checkbox" name={id("transcribe")} defaultChecked={number.transcribe_calls} className="size-4" aria-describedby={id("transcribe-hint")} />
+          Write out recorded calls and voicemails
+        </label>
+        <p id={id("transcribe-hint")} className="meta">
+          Each recorded call and voicemail is written out on the contact&apos;s page, with a short AI summary where the plan includes AI. Twilio bills
+          writing them out to your Twilio account, about $0.024 a minute.
+        </p>
         <div>
           <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>
             {busy ? "Saving…" : "Save call settings"}

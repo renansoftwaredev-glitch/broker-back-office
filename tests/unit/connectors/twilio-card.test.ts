@@ -77,8 +77,8 @@ describe("the Twilio card", () => {
 // and the call lines of the contact's timeline with the voicemail's own address.
 describe("calls", () => {
   const calls = [
-    { id: 4, e164: "+13125550188", voice_on: false, forward_to: [], ring_seconds: 20, voicemail_greeting: null, record_calls: false, record_notice: "This call may be recorded." },
-    { id: 5, e164: "+13125550189", voice_on: true, forward_to: ["+13125550100", "+13125550101"], ring_seconds: 25, voicemail_greeting: "Hi", record_calls: true, record_notice: "This call may be recorded." },
+    { id: 4, e164: "+13125550188", voice_on: false, forward_to: [], ring_seconds: 20, voicemail_greeting: null, record_calls: false, record_notice: "This call may be recorded.", transcribe_calls: false },
+    { id: 5, e164: "+13125550189", voice_on: true, forward_to: ["+13125550100", "+13125550101"], ring_seconds: 25, voicemail_greeting: "Hi", record_calls: true, record_notice: "This call may be recorded.", transcribe_calls: true },
   ];
   const withCalls = (admin: boolean) =>
     card(
@@ -102,13 +102,19 @@ describe("calls", () => {
     expect(html).toContain('value="+13125550101"');
     expect(html).toContain("You&#x27;ve reached Northside.");
     expect(html.match(/<button[^>]*>Save call settings<\/button>/g)).toHaveLength(2);
+    // Task R4b-3 fix round 1 (EN325): each number's transcript switch, with who bills it and about how much
+    expect(html.match(/name="calls_\d_transcribe"[^>]*\/>Write out recorded calls and voicemails<\/label>/g)).toHaveLength(2);
+    expect(html).toMatch(/name="calls_5_transcribe"[^>]*checked=""/);
+    expect(html).not.toMatch(/name="calls_4_transcribe"[^>]*checked=""/);
+    expect(html).toContain("Twilio bills writing them out to your Twilio account, about $0.024 a minute.");
+    expect(html).toContain("Recordings stay in your Twilio account and play on the contact&#x27;s page, like voicemails. Writing them out is set below.");
   });
 
   test("staff read the call settings in words, with no field and no button", () => {
     const html = withCalls(false);
     expect(html).toContain("Calls to +13125550188: not taken here.");
     expect(html).toContain(
-      "Calls to +13125550189: taken here, ringing +13125550100, +13125550101 for 25 seconds, then voicemail with your own greeting. Calls are recorded; callers hear &quot;This call may be recorded.&quot; first.",
+      "Calls to +13125550189: taken here, ringing +13125550100, +13125550101 for 25 seconds, then voicemail with your own greeting. Calls are recorded; callers hear &quot;This call may be recorded.&quot; first. Recorded calls and voicemails are written out.",
     );
     expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
     expect(html).not.toContain("<input");

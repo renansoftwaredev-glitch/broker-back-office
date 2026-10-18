@@ -67,13 +67,15 @@ export type NumberCalls = {
   voicemail_greeting: string | null;
   record_calls: boolean;
   record_notice: string;
+  transcribe_calls: boolean; // Task R4b-3 fix round 1 (EN325): recorded calls and voicemails written out
 };
 
 /** The settings in one sentence, for staff (no promise that the caller's number shows on the forward phone, EN145). */
 export function callsSentence(n: NumberCalls): string {
   if (!n.voice_on) return `Calls to ${n.e164}: not taken here.`;
   const greeting = n.voicemail_greeting ? "your own greeting" : "the usual greeting";
-  if (n.forward_to.length === 0) return `Calls to ${n.e164}: taken here, straight to voicemail with ${greeting}.`;
+  const written = n.transcribe_calls ? (n.record_calls && n.forward_to.length > 0 ? " Recorded calls and voicemails are written out." : " Voicemails are written out.") : "";
+  if (n.forward_to.length === 0) return `Calls to ${n.e164}: taken here, straight to voicemail with ${greeting}.${written}`;
   const recorded = n.record_calls ? ` Calls are recorded; callers hear "${n.record_notice}" first.` : "";
-  return `Calls to ${n.e164}: taken here, ringing ${n.forward_to.join(", ")} for ${n.ring_seconds} seconds, then voicemail with ${greeting}.${recorded}`;
+  return `Calls to ${n.e164}: taken here, ringing ${n.forward_to.join(", ")} for ${n.ring_seconds} seconds, then voicemail with ${greeting}.${recorded}${written}`;
 }
