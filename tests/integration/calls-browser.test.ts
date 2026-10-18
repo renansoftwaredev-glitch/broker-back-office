@@ -191,6 +191,40 @@ test("a key or app Twilio says is gone is made again, and what is left of the ol
   expect(JSON.parse((await secretOf(clientId))!).api_key_sid).toBe(account.keys[0]!.sid);
 });
 
+test("N-4: a request that failed to make the key and app lets its turn go, so the next token makes them at once", async () => {
+  const { clientId, account } = await callingClient("Browser Make Fails");
+  await mode(owner, "browser");
+  twilio.failApp.push({ status: 500, body: { code: 20500, message: "Internal Server Error", status: 500 } });
+  expect(await as(owner, () => voiceToken({ clientId }))).toEqual({ ok: false, error: MY_CALLS_WORDS.browserFailed });
+  expect([account.keys.length, account.apps.length]).toEqual([0, 0]); // no key without its app
+  const started = Date.now();
+  await token(owner, clientId);
+  expect(Date.now() - started).toBeLessThan(5000); // not the 10 s [A] a held lease would cost
+  expect([account.keys.length, account.apps.length]).toEqual([1, 1]);
+});
+
+test("M-3: a token puts the app's addresses right when the app's address has changed since it was made", async () => {
+  const { clientId, account } = await callingClient("Browser Moved");
+  await mode(owner, "browser");
+  await token(owner, clientId);
+  const before = twilio.requests.filter((r) => r.method === "POST" && /\/Applications\/AP[0-9a-f]{32}\.json$/.test(r.path)).length;
+  await token(owner, clientId);
+  expect(twilio.requests.filter((r) => r.method === "POST" && /\/Applications\/AP[0-9a-f]{32}\.json$/.test(r.path))).toHaveLength(before); // unchanged: no update
+  vi.stubEnv("APP_URL", "https://new.example.com");
+  try {
+    await token(owner, clientId);
+    expect(account.apps[0]).toMatchObject({
+      voice_url: "https://new.example.com/api/hooks/twilio/voice/out",
+      voice_method: "POST",
+      status_callback: "https://new.example.com/api/hooks/twilio/voice/status?way=browser",
+      status_callback_method: "POST",
+    });
+    expect([account.keys.length, account.apps.length]).toEqual([1, 1]);
+  } finally {
+    vi.stubEnv("APP_URL", APP);
+  }
+});
+
 test("a browser call: voice/out checks the call's key, the person and Twilio's signature, then dials the contact once; its end comes to the status step", async () => {
   const { clientId, account, number, ann } = await callingClient("Browser Call");
   await mode(owner, "browser");
@@ -266,7 +300,7 @@ test("a call in rings the browser of each person who takes calls there, and the 
   expect(ring.status).toBe(200);
   const leg = `statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg"`;
   const client = (m: Member) => `<Client ${leg}><Identity>${ident(m, clientId)}</Identity><Parameter name="contact" value="${ann}"/></Client>`;
-  const people = [owner, adminBoth].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const people = [adminBoth, owner]; // EN316: neither is assigned, so the most recently signed in first
   expect(ring.body).toBe(
     `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after"><Number ${leg}>${FORWARD}</Number>${people.map(client).join("")}</Dial></Response>`,
   );

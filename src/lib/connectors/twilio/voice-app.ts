@@ -4,8 +4,8 @@
 // {api_key_sid, api_key_secret, app_sid} are kept in Vault as conn_twilio_voice_<client> and read for one token at a time, never logged.
 // Once per client: call_voice_claim (an advisory lock per client, then Vault re-read, then a 60-second lease) lets one request make them
 // while the others wait and read. Each later token checks both are still there (GET each); one Twilio says is gone (404) is made again,
-// with what is left of the old pair deleted there. Disconnect deletes both at Twilio when it can (removeVoiceApp); the database drops the
-// secret with the connection either way. The pages are in task-r4b-2-report.md.
+// with what is left of the old pair deleted there; an app whose addresses no longer match APP_URL is updated (M-3). Disconnect deletes
+// both at Twilio when it can (removeVoiceApp); the database drops the secret with the connection either way. The pages are in task-r4b-2-report.md.
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -31,15 +31,29 @@ async function saved(db: ScopedDb, clientId: number): Promise<VoiceApp | null> {
   return read.data ? (JSON.parse(read.data as string) as VoiceApp) : null;
 }
 
-// Whether Twilio still has it: only a 404 says it is gone (any other failure keeps the pair; a token made with it simply fails)
-async function present(auth: TwilioAuth, path: string): Promise<boolean> {
+// Whether Twilio still has it: its answer, or null when Twilio says it is gone (only a 404; any other failure keeps the pair as {}, and a
+// token made with it simply fails)
+async function present<T extends object>(auth: TwilioAuth, path: string): Promise<T | null> {
   try {
-    await twilioCall(auth, "api", path);
-    return true;
+    return await twilioCall<T>(auth, "api", path);
   } catch (failure) {
-    if (failure instanceof ProviderError && failure.status === 404) return false;
-    return true;
+    if (failure instanceof ProviderError && failure.status === 404) return null;
+    return {} as T;
   }
+}
+
+type AppAnswer = { voice_url?: unknown; status_callback?: unknown };
+// The app's addresses follow APP_URL (fix round 1, M-3): an app made before a domain change is pointed at the new one, else every browser
+// call would go to the old domain. Best effort: a failure is logged as a code and tried again with the next token.
+async function follow(auth: TwilioAuth, sid: string, app: AppAnswer, clientId: number) {
+  const urls = browserAppUrls();
+  if (app.voice_url === undefined || (app.voice_url === urls.voice && app.status_callback === urls.status)) return; // unread, or right
+  await twilioCall(auth, "api", appPath(auth, sid), {
+    method: "POST",
+    form: { VoiceUrl: urls.voice, VoiceMethod: "POST", StatusCallback: urls.status, StatusCallbackMethod: "POST" },
+  }).catch((failure: unknown) => {
+    console.error("twilio: calling app address not updated", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId });
+  });
 }
 
 // Deletes what it is given at Twilio; already gone (404) is done, any other failure is logged as a code (best effort)
@@ -78,15 +92,21 @@ export async function voiceApp(db: ScopedDb, clientId: number, auth: TwilioAuth)
   for (let tries = 0; tries < TRIES; tries++) {
     const now = await saved(db, clientId);
     if (now && now.api_key_sid !== gone) {
-      const [key, app] = await Promise.all([present(auth, keyPath(auth, now.api_key_sid)), present(auth, appPath(auth, now.app_sid))]);
-      if (key && app) return now;
+      const [key, app] = await Promise.all([present(auth, keyPath(auth, now.api_key_sid)), present<AppAnswer>(auth, appPath(auth, now.app_sid))]);
+      if (key && app) {
+        await follow(auth, now.app_sid, app, clientId);
+        return now;
+      }
       gone = now.api_key_sid;
       await remove(auth, { api_key_sid: key ? now.api_key_sid : undefined, app_sid: app ? now.app_sid : undefined }, clientId);
     }
     const claim = await db.rpc("call_voice_claim", { p_lease: lease, ...(gone && { p_gone: gone }) });
     if (claim.error) throw notReached(new DbError("claim the calling key", claim.error.code));
     if (claim.data === "mine") {
-      const made = await make(auth, clientId);
+      const made = await make(auth, clientId).catch(async (failure: unknown) => {
+        await db.rpc("call_voice_store", { p_lease: lease }); // no secret: the lease is let go, so the next request tries at once (N-4)
+        throw failure;
+      });
       const stored = await db.rpc("call_voice_store", { p_lease: lease, p_secret: JSON.stringify(made) });
       if (stored.error || stored.data !== true) {
         await remove(auth, made, clientId); // the lease ran out, or the client was disconnected meanwhile

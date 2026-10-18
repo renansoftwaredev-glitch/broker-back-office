@@ -15,7 +15,7 @@
 --    and the client is still connected. p_gone: the key Twilio said is gone, whose secret is dropped first (so the next is made), unless
 --    another request already replaced it.
 --  * private.twilio_disconnected re-created from its newest body (20261013071004_a2p_fixes.sql): Disconnect (the connection's delete)
---    also drops the calling key's secret and its lease, in the same transaction. Revoke restated.
+--    also drops the calling key's secret and its lease, in the same transaction, under the calling key's per-client lock. Revoke restated.
 
 alter table public.calls
   add column way text check (way is null or way in ('phone', 'browser')),
@@ -119,23 +119,28 @@ grant execute on function public.call_start(bigint, bigint, bigint, text, boolea
 -- ---------------------------------------------------------------- the people a call in rings in the browser
 
 -- The reach rule of private.client_ids_of, read from the client's side (its owners and admins, and its assigned staff; a client in Deleted
--- has none), limited to people whose mode is browser or both. Ordered, so the same ten are rung each time.
+-- has none), limited to people whose mode is browser or both. Ruling EN316: the people assigned to the client first, then the others, each
+-- by most recently active (their last sign-in; never signed in last), then by id, so the same ten are rung each time.
 create function public.call_browser_members(p_client_id bigint) returns setof uuid
 language sql stable security definer set search_path = ''
 as $$
+  with reach as (
+    select m.user_id, false as assigned
+    from public.clients c
+    join public.agency_members m on m.agency_id = c.agency_id
+    where c.id = p_client_id and c.deleted_at is null and m.role in ('owner', 'admin')
+    union all
+    select a.user_id, true
+    from public.client_assignments a
+    join public.clients c on c.id = a.client_id
+    where a.client_id = p_client_id and c.deleted_at is null
+  )
   select s.user_id
   from public.user_call_settings s
+  join (select r.user_id, bool_or(r.assigned) as assigned from reach r group by r.user_id) r on r.user_id = s.user_id
+  left join auth.users u on u.id = s.user_id
   where s.mode in ('browser', 'both')
-    and s.user_id in (select m.user_id
-                      from public.clients c
-                      join public.agency_members m on m.agency_id = c.agency_id
-                      where c.id = p_client_id and c.deleted_at is null and m.role in ('owner', 'admin')
-                      union all
-                      select a.user_id
-                      from public.client_assignments a
-                      join public.clients c on c.id = a.client_id
-                      where a.client_id = p_client_id and c.deleted_at is null)
-  order by s.user_id
+  order by r.assigned desc, u.last_sign_in_at desc nulls last, s.user_id
   limit 10;
 $$;
 revoke execute on function public.call_browser_members(bigint) from public, anon, authenticated;
@@ -181,11 +186,16 @@ $$;
 revoke execute on function public.call_voice_claim(bigint, uuid, text) from public, anon, authenticated;
 grant execute on function public.call_voice_claim(bigint, uuid, text) to service_role;
 
-create function public.call_voice_store(p_client_id bigint, p_lease uuid, p_secret text) returns boolean
+-- No p_secret: the holder failed to make the key and app, and lets its lease go so the next request tries at once (fix round 1, N-4)
+create function public.call_voice_store(p_client_id bigint, p_lease uuid, p_secret text default null) returns boolean
 language plpgsql security definer set search_path = ''
 as $$
 begin
   perform pg_advisory_xact_lock(hashtextextended('call_voice:' || p_client_id, 0));
+  if p_secret is null then
+    delete from private.voice_leases l where l.client_id = p_client_id and l.lease = p_lease;
+    return false;
+  end if;
   if not exists (select 1 from private.voice_leases l where l.client_id = p_client_id and l.lease = p_lease)
      or not exists (select 1 from public.connections c where c.client_id = p_client_id and c.provider = 'twilio') then
     return false;
@@ -210,7 +220,10 @@ begin
     set twilio_account_sid = null,
         messaging_service_sid = null
     where s.client_id = old.client_id;
-    -- Task R4b-2: the calling key and app's secret and lease go too (the app deletes them at Twilio first, when it can)
+    -- Task R4b-2: the calling key and app's secret and lease go too (the app deletes them at Twilio first, when it can). Under the same
+    -- per-client lock as call_voice_store (fix round 1, M-1): a store that committed first is seen and deleted here; one that waits finds
+    -- no connection and stores nothing
+    perform pg_advisory_xact_lock(hashtextextended('call_voice:' || old.client_id, 0));
     delete from vault.secrets v where v.name = 'conn_twilio_voice_' || old.client_id;
     delete from private.voice_leases l where l.client_id = old.client_id;
     -- a live client is told through a2p_status_set (it emits to the client and its onboarding deal); a client being deleted, or in

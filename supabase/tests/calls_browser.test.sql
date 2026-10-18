@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(53);
 
 -- Self-contained (as calls_outbound.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -115,11 +115,22 @@ select is((select array_agg(u order by u) from public.call_browser_members((sele
   array['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333']::uuid[], 'client B: staff assigned elsewhere are not rung');
 select is((select array_agg(u) from public.call_browser_members((select c from fx)) u), array['22222222-2222-2222-2222-222222222222']::uuid[],
   'another agency''s client rings its own people only');
-insert into auth.users (id, email) select ('00000000-0000-0000-0000-0000000000' || lpad(i::text, 2, '0'))::uuid, 'many' || i || '@a.example' from generate_series(10, 21) i;
+-- EN316: assigned people first, then the others, each by most recently active (last sign-in), so a busy agency's owners never crowd
+-- out the client's own staff
+update auth.users set last_sign_in_at = now() - interval '1 minute' where id = (select m from fx);
+update auth.users set last_sign_in_at = now() - interval '1 hour' where id = (select s from fx);
+select is((select array_agg(u) from public.call_browser_members((select a from fx)) u),
+  array['44444444-4444-4444-4444-444444444444', '11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333']::uuid[],
+  'EN316: the assigned staff first, then the owner (signed in a minute ago), then the admin (never signed in)');
+insert into auth.users (id, email, last_sign_in_at)
+  select ('00000000-0000-0000-0000-0000000000' || lpad(i::text, 2, '0'))::uuid, 'many' || i || '@a.example', now() - i * interval '1 day' from generate_series(10, 21) i;
 insert into agency_members (agency_id, user_id, role) select (select agency_id from clients where name = 'A'), id, 'staff' from auth.users where email like 'many%';
 insert into client_assignments (agency_id, client_id, user_id) select (select agency_id from clients where name = 'A'), (select a from fx), id from auth.users where email like 'many%';
 insert into user_call_settings (user_id, mode) select id, 'browser' from auth.users where email like 'many%';
 select is((select count(*) from public.call_browser_members((select a from fx))), 10::bigint, 'at most 10 [A] people are rung');
+select is((select array_agg(u) from public.call_browser_members((select a from fx)) u),
+  array['44444444-4444-4444-4444-444444444444'::uuid] || array(select ('00000000-0000-0000-0000-0000000000' || i)::uuid from generate_series(10, 18) i),
+  'EN316: thirteen assigned people fill the ten before any owner or admin, the most recently active first');
 update clients set deleted_at = now() where name = 'B';
 select is((select count(*) from public.call_browser_members((select b from fx))), 0::bigint, 'a client in Deleted rings nobody');
 update clients set deleted_at = null where name = 'B';
@@ -154,6 +165,15 @@ reset role;
 update private.voice_leases set until = now() - interval '1 second';
 set local role service_role;
 select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000c'), 'mine', 'a lease past its 60 s [A] is taken over');
+select is(public.call_voice_store((select a from fx), '00000000-0000-0000-0000-00000000000f', null), false, 'N-4: a non-holder cannot let the lease go');
+select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000f'), 'busy', 'so it still runs');
+select is(public.call_voice_store((select a from fx), '00000000-0000-0000-0000-00000000000c', null), false,
+  'N-4: a holder whose making failed lets its lease go (no secret)');
+select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000f'), 'mine', 'and the next request makes them at once');
+select is(public.call_voice_claim((select a from fx), '00000000-0000-0000-0000-00000000000c'), 'busy', 'while the failed one waits like any other');
+reset role;
+update private.voice_leases set lease = '00000000-0000-0000-0000-00000000000c' where client_id = (select a from fx);
+set local role service_role;
 select is(public.call_voice_claim((select b from fx), '00000000-0000-0000-0000-00000000000e'), 'mine', 'client B''s lease is its own');
 select is(public.call_voice_store((select b from fx), '00000000-0000-0000-0000-00000000000e', '{"api_key_sid": "SK2"}'), false,
   'but nothing is stored for a client with no Twilio connection');
@@ -176,6 +196,15 @@ delete from connections where client_id = (select a from fx) and provider = 'twi
 select is((select count(*) from vault.secrets where name = 'conn_twilio_voice_' || (select a from fx)), 0::bigint,
   'deleting the Twilio connection drops the calling key''s secret in the same transaction');
 select is((select count(*) from private.voice_leases where client_id = (select a from fx)), 0::bigint, 'and its lease');
+-- M-1: Disconnect takes the same per-client lock as the store, so a store racing it either commits first (and its secret is deleted here)
+-- or waits, then finds no connection and stores nothing
+insert into connections (client_id, provider, status, vault_secret_name) select c, 'twilio', 'connected', 'conn_twilio_' || c from fx;
+delete from connections where client_id = (select c from fx) and provider = 'twilio';
+select ok(exists (select 1 from pg_locks l, fx
+                  where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted and l.objsubid = 1
+                    and l.classid = ((hashtextextended('call_voice:' || fx.c, 0) >> 32) & 4294967295)::oid
+                    and l.objid = (hashtextextended('call_voice:' || fx.c, 0) & 4294967295)::oid),
+  'M-1: deleting the Twilio connection holds the client''s calling-key lock');
 
 -- ---------------------------------------------------------------- the columns and the functions
 

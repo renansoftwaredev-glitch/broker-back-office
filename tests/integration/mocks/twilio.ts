@@ -21,6 +21,8 @@
 //                                                                         StatusCallbackMethod): sid AP…
 //   GET|DELETE /2010-04-01/Accounts/{AC}/Applications/{AP}.json           one app; delete: 204 with no body (Task R4b-2; the pages are in
 //                                                                         task-r4b-2-report.md)
+//   POST /2010-04-01/Accounts/{AC}/Applications/{AP}.json                 an app's update (VoiceUrl, VoiceMethod, StatusCallback,
+//                                                                         StatusCallbackMethod; the fields not sent are kept): 200 with the app
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
 //   GET  /v1/CustomerProfiles/{BU}                                        a Trust Hub customer profile (trusthub.twilio.com; Task 29)
@@ -103,6 +105,8 @@ export type TwilioMock = {
   failBuy: MockAnswer[];
   /** The next answers for a Messaging Service create, one per create, in order. */
   failService: MockAnswer[];
+  /** The next answers for a TwiML App create, one per create, in order (Task R4b-2). */
+  failApp: MockAnswer[];
   /** A2P records the API returns (made in the Console), Task 29. */
   addProfile(account: MockAccount): string;
   addBrand(account: MockAccount, options?: Partial<Omit<MockBrand, "sid">>): MockBrand;
@@ -185,6 +189,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     failCall: [],
     failBuy: [],
     failService: [],
+    failApp: [],
     recordings: new Map(),
     voiceOnAttach: null,
     requests: [],
@@ -319,6 +324,8 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       return json(response, 201, { ...key, date_created: new Date().toUTCString(), date_updated: new Date().toUTCString() });
     }
     if (rest === "/Applications.json" && method === "POST") {
+      const fail = mock.failApp.shift();
+      if (fail) return json(response, fail.status, fail.body ?? {});
       const app: MockApp = {
         sid: sid("AP"),
         friendly_name: form.FriendlyName ?? "",
@@ -329,6 +336,15 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       };
       account.apps.push(app);
       return json(response, 201, { ...app, account_sid: account.sid });
+    }
+    if (rest && (m = /^\/Applications\/(AP[0-9a-f]{32})\.json$/.exec(rest)) && method === "POST") {
+      const app = account.apps.find((x) => x.sid === m![1]);
+      if (!app) return error(response, 404, 20404, "The requested resource was not found");
+      if (form.VoiceUrl !== undefined) app.voice_url = form.VoiceUrl;
+      if (form.VoiceMethod !== undefined) app.voice_method = form.VoiceMethod;
+      if (form.StatusCallback !== undefined) app.status_callback = form.StatusCallback;
+      if (form.StatusCallbackMethod !== undefined) app.status_callback_method = form.StatusCallbackMethod;
+      return json(response, 200, { ...app, account_sid: account.sid });
     }
     if (rest && (m = /^\/(Keys|Applications)\/((?:SK|AP)[0-9a-f]{32})\.json$/.exec(rest)) && (method === "GET" || method === "DELETE")) {
       const list: { sid: string }[] = m[1] === "Keys" ? account.keys : account.apps;

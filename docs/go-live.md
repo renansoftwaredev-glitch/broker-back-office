@@ -133,11 +133,16 @@ begin
   perform public.ghl_connection_save(v_client, 'go-live-vault-check', 'not-a-real-token');
   insert into public.connections (client_id, provider, status) values (v_client, 'google', 'connected');
   perform vault.create_secret('not-a-real-token', 'conn_google_' || v_client);
+  -- calls in the browser (Task R4b-2): the Twilio connection's delete also drops the calling key's secret (private.twilio_disconnected)
+  insert into public.connections (client_id, provider, status) values (v_client, 'twilio', 'connected');
+  perform vault.create_secret('not-a-real-token', 'conn_twilio_' || v_client);
+  perform vault.create_secret('{"api_key_sid": "SKnot-real"}', 'conn_twilio_voice_' || v_client);
   insert into public.webhook_endpoints (client_id, direction, name, url)
     values (v_client, 'out', 'go-live vault check', 'https://example.com/go-live-vault-check') returning id into v_endpoint;
   perform vault.create_secret('not-a-real-secret', 'conn_hook_' || v_endpoint);
-  v_names := array['ghl_token_' || v_client, 'conn_google_' || v_client, 'conn_hook_' || v_endpoint];
-  if (select count(*) from vault.secrets where name = any (v_names)) <> 3 then
+  v_names := array['ghl_token_' || v_client, 'conn_google_' || v_client, 'conn_twilio_' || v_client, 'conn_twilio_voice_' || v_client,
+                    'conn_hook_' || v_endpoint];
+  if (select count(*) from vault.secrets where name = any (v_names)) <> 5 then
     raise exception 'FAILED: the secrets were not stored';
   end if;
   delete from public.clients where id = v_client;
@@ -574,5 +579,5 @@ The connection guides in the app name menus from the providers' own help pages a
 
 - **Make, n8n and Google Ads lead forms** (Tasks 45 and 47, M7): the menu path to Make's **Break** error handler (`docs/connectors/recipes.md`), and whether Google's lead-form **Key** field takes the 50-character `whsec_…` key with `+`, `/` and `=` in it.
 - **Calendly**: section 11 (d).
-- **Twilio** (Tasks 27 to 29 and 83): a call recording plays in the app (the app fetches it with the client's Auth Token); forward one call and answer it: the answered leg's `ParentCallSid` equals the inbound call's `CallSid`; text "Stop." and "STOP!!!" to a test number and see whether Twilio itself replies with its stop confirmation (the app counts both as a stop and sends no confirmation of its own, so if Twilio does not reply, nobody confirms the stop: report it). Never share one Twilio account between staging and production.
+- **Twilio** (Tasks 27 to 29 and 83): a call recording plays in the app (the app fetches it with the client's Auth Token); forward one call and answer it: the answered leg's `ParentCallSid` equals the inbound call's `CallSid`; text "Stop." and "STOP!!!" to a test number and see whether Twilio itself replies with its stop confirmation (the app counts both as a stop and sends no confirmation of its own, so if Twilio does not reply, nobody confirms the stop: report it). Never share one Twilio account between staging and production. Calls in the browser (Task R4b-2), on a test client with a person in **Both**: a call out from **This browser** reaches a phone, and a call in to the client's number rings that person's open page; both prove Twilio accepts the browser identity (`u<user id without hyphens>_c<client id>`, letters, digits and `_` only). With two people ringing in the browser plus a forward number, one presses **Decline**: the others and the forward number must keep ringing (Decline ignores the call, Ruling EN315). A call out from the browser whose request carries an empty `To` dials only the contact. Deleting a client drops its calling key's secret, but the key and the "Trifecta calls in the browser" TwiML App stay in the client's own Twilio account (harmless without the secret); delete them in the Console when the client leaves.
 - **GoHighLevel** (Task 70): the first real send and the first real export confirm two values the GoHighLevel documentation left open: the `status` value in the send body (the app sends `pending`) and the export's date format (the app sends ISO 8601).
