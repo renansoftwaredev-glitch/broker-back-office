@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(92);
+select plan(93);
 
 -- Self-contained (as conversations.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -27,12 +27,13 @@ insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
 insert into messaging_settings (client_id) select id from clients;
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550100', 'PN' || repeat('0', 32) from clients where name = 'A';
--- the zones where it is the middle of the night now, and where texts may go now (a weekday afternoon), whatever the clock says
+-- the zones where it is the middle of the night now, and where texts may go now (an afternoon, 13:00-18:00: open on every day, Sundays
+-- included, as they open at noon), whatever the clock and the weekday say (Task C154: on a Sunday no zone had a weekday afternoon)
 create temp table zones as
 select (select name from pg_timezone_names where name ~ '^(America|Europe|Asia|Africa|Australia|Pacific)/[A-Za-z_]+$'
           and (now() at time zone name)::time between '01:00' and '06:00' order by name limit 1) as night,
        (select name from pg_timezone_names where name ~ '^(America|Europe|Asia|Africa|Australia|Pacific)/[A-Za-z_]+$'
-          and (now() at time zone name)::time between '13:00' and '18:00' and extract(isodow from (now() at time zone name)) < 7
+          and (now() at time zone name)::time between '13:00' and '18:00'
         order by name limit 1) as open;
 insert into contacts (client_id, first_name, phone, email, timezone)
   select c.id, v.f, v.p, v.e, v.z from clients c
@@ -56,11 +57,13 @@ select (select id from clients where name = 'A') as a, (select id from clients w
        '55555555-5555-5555-5555-555555555555'::uuid as s2, '22222222-2222-2222-2222-222222222222'::uuid as m2;
 grant select on fx, zones to authenticated, service_role;
 select isnt((select night from zones), null, 'a zone in the middle of the night exists now');
+select isnt((select open from zones), null, 'a zone where texts may go now exists');
 
 create function pg_temp.as_user(p_user uuid, p_aal text default 'aal2') returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
 $$;
--- a time in Chicago, p_days from today, at p_time
+-- a time in Chicago, p_days from today, at p_time; the Send later tests use 14:30 and 15:00, open on every day (10:30 two days from a Friday was a
+-- Sunday morning, in quiet hours: Task C154)
 create function pg_temp.chicago(p_days int, p_time time) returns timestamptz language sql as $$
   select ((now() at time zone 'America/Chicago')::date + p_days + p_time) at time zone 'America/Chicago';
 $$;
@@ -108,7 +111,7 @@ select is((select count(*) from snippets), 1::bigint, 'one left');
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
 create temp table added on commit drop as
-select public.scheduled_message_add((select ann from fx), 'sms', '+13125550100', '', 'See you {{contact.first_name}}', '{}', '{}', pg_temp.chicago(2, '10:30')) as r;
+select public.scheduled_message_add((select ann from fx), 'sms', '+13125550100', '', 'See you {{contact.first_name}}', '{}', '{}', pg_temp.chicago(2, '14:30')) as r;
 reset role;
 select ok((select r ? 'id' from added), 'the owner schedules a text from the client''s number');
 create temp table ids as select (select (r ->> 'id')::bigint from added) as t;
@@ -123,12 +126,12 @@ select results_eq($$select public.scheduled_message_add((select cy from fx), 'em
   $$values (true)$$, 'an email has no quiet hours: 3 AM is fine');
 select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', null, '', 'Late', '{}', '{}', now() - interval '1 minute')$$, 'CV003', null, 'never in the past');
 select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', null, '', 'Far', '{}', '{}', now() + interval '400 days')$$, 'CV003', null, 'nor more than a year out');
-select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', '+13125559999', '', 'Hi', '{}', '{}', pg_temp.chicago(2, '10:30'))$$, 'CV005', null,
+select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', '+13125559999', '', 'Hi', '{}', '{}', pg_temp.chicago(2, '14:30'))$$, 'CV005', null,
   'a number that is not the client''s');
-select throws_ok($$select public.scheduled_message_add((select cy from fx), 'email', null, '', 'No subject', '{}', '{}', pg_temp.chicago(2, '10:30'))$$, '22023', null, 'an email needs a subject');
-select throws_ok($$select public.scheduled_message_add((select cy from fx), 'email', null, 'S', 'Hi', '{not-an-address}', '{}', pg_temp.chicago(2, '10:30'))$$, '22023', null,
+select throws_ok($$select public.scheduled_message_add((select cy from fx), 'email', null, '', 'No subject', '{}', '{}', pg_temp.chicago(2, '14:30'))$$, '22023', null, 'an email needs a subject');
+select throws_ok($$select public.scheduled_message_add((select cy from fx), 'email', null, 'S', 'Hi', '{not-an-address}', '{}', pg_temp.chicago(2, '14:30'))$$, '22023', null,
   'a copy that is not an address');
-select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', null, '', 'Hi', '{x@example.com}', '{}', pg_temp.chicago(2, '10:30'))$$, '22023', null, 'a text has no copies');
+select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', null, '', 'Hi', '{x@example.com}', '{}', pg_temp.chicago(2, '14:30'))$$, '22023', null, 'a text has no copies');
 -- quiet hours: 3 AM in Chicago, Ann's zone
 select results_eq($$select (public.scheduled_message_add((select ann from fx), 'sms', null, '', 'Early', '{}', '{}', pg_temp.chicago(3, '03:00')) ->> 'quiet_until')::timestamptz$$,
   $$select (((pg_temp.chicago(3, '00:00') at time zone 'America/Chicago')::date
@@ -141,11 +144,11 @@ select is((select count(*) from scheduled_messages where body = 'Early'), 0::big
 -- not yours is the same as unknown
 select pg_temp.as_user((select m2 from fx));
 set local role authenticated;
-select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', null, '', 'Hi', '{}', '{}', pg_temp.chicago(2, '10:30'))$$, 'CV001', null,
+select throws_ok($$select public.scheduled_message_add((select ann from fx), 'sms', null, '', 'Hi', '{}', '{}', pg_temp.chicago(2, '14:30'))$$, 'CV001', null,
   'another agency''s owner cannot schedule to A''s contact: CV001');
-select throws_ok($$select public.scheduled_message_add(-1, 'sms', null, '', 'Hi', '{}', '{}', pg_temp.chicago(2, '10:30'))$$, 'CV001', null, 'the same as an unknown contact');
-select throws_ok($$select public.scheduled_message_edit((select t from ids), '', 'Mine now', '{}', '{}', pg_temp.chicago(2, '11:00'))$$, 'CV002', null, 'nor edit A''s row: CV002');
-select throws_ok($$select public.scheduled_message_edit(-1, '', 'x', '{}', '{}', pg_temp.chicago(2, '11:00'))$$, 'CV002', null, 'the same as an unknown id');
+select throws_ok($$select public.scheduled_message_add(-1, 'sms', null, '', 'Hi', '{}', '{}', pg_temp.chicago(2, '14:30'))$$, 'CV001', null, 'the same as an unknown contact');
+select throws_ok($$select public.scheduled_message_edit((select t from ids), '', 'Mine now', '{}', '{}', pg_temp.chicago(2, '15:00'))$$, 'CV002', null, 'nor edit A''s row: CV002');
+select throws_ok($$select public.scheduled_message_edit(-1, '', 'x', '{}', '{}', pg_temp.chicago(2, '15:00'))$$, 'CV002', null, 'the same as an unknown id');
 select throws_ok($$select public.scheduled_message_cancel((select t from ids))$$, 'CV002', null, 'nor cancel it: CV002');
 select throws_ok($$select public.scheduled_message_cancel(-1)$$, 'CV002', null, 'the same as an unknown id');
 select is((select count(*) from scheduled_messages), 0::bigint, 'and reads none of A''s');
@@ -161,21 +164,21 @@ select is((select count(*) from scheduled_messages), 2::bigint, 'assigned staff 
 select throws_ok($$insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)
                    select a, 1, ann, 'sms', 'x', now(), s from fx$$, '42501', null, 'members never write the table itself');
 select throws_ok($$update scheduled_messages set body = 'x'$$, '42501', null, 'nor update it');
-select results_eq($$select public.scheduled_message_edit((select t from ids), '', 'See you soon', '{}', '{}', pg_temp.chicago(2, '11:00')) ->> 'id'$$,
+select results_eq($$select public.scheduled_message_edit((select t from ids), '', 'See you soon', '{}', '{}', pg_temp.chicago(2, '15:00')) ->> 'id'$$,
   $$select t::text from ids$$, 'assigned staff edit it');
 reset role;
-select results_eq($$select body, send_at = pg_temp.chicago(2, '11:00') from scheduled_messages where id = (select t from ids)$$, $$values ('See you soon', true)$$, 'the words and time changed');
+select results_eq($$select body, send_at = pg_temp.chicago(2, '15:00') from scheduled_messages where id = (select t from ids)$$, $$values ('See you soon', true)$$, 'the words and time changed');
 
 update scheduled_messages set send_at = now() + interval '30 seconds' where id = (select t from ids);
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
-select throws_ok($$select public.scheduled_message_edit((select t from ids), '', 'Too late', '{}', '{}', pg_temp.chicago(2, '11:00'))$$, 'CV004', null,
+select throws_ok($$select public.scheduled_message_edit((select t from ids), '', 'Too late', '{}', '{}', pg_temp.chicago(2, '15:00'))$$, 'CV004', null,
   'no edit within a minute of sending');
 reset role;
 update scheduled_messages set status = 'sent', send_at = now() - interval '1 minute' where id = (select t from ids);
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
-select throws_ok($$select public.scheduled_message_edit((select t from ids), '', 'After', '{}', '{}', pg_temp.chicago(2, '11:00'))$$, 'CV004', null, 'no edit after sending');
+select throws_ok($$select public.scheduled_message_edit((select t from ids), '', 'After', '{}', '{}', pg_temp.chicago(2, '15:00'))$$, 'CV004', null, 'no edit after sending');
 select throws_ok($$select public.scheduled_message_cancel((select t from ids))$$, 'CV004', null, 'no cancel after sending');
 select lives_ok($$select public.scheduled_message_cancel((select id from scheduled_messages where channel = 'email'))$$, 'cancel one still scheduled');
 reset role;
@@ -291,9 +294,9 @@ grant select on fx2 to authenticated, service_role;
 
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
-select throws_ok($$select public.scheduled_message_add((select gil from fx2), 'email', null, 'Re: 078-05-1120', 'Hi', '{}', '{}', pg_temp.chicago(2, '10:30'))$$,
+select throws_ok($$select public.scheduled_message_add((select gil from fx2), 'email', null, 'Re: 078-05-1120', 'Hi', '{}', '{}', pg_temp.chicago(2, '14:30'))$$,
   'CR020', null, 'Send later refuses a sensitive number in the subject');
-select throws_ok($$select public.scheduled_message_add((select gil from fx2), 'email', null, 'Hi', 'My SSN is 078-05-1120', '{}', '{}', pg_temp.chicago(2, '10:30'))$$,
+select throws_ok($$select public.scheduled_message_add((select gil from fx2), 'email', null, 'Hi', 'My SSN is 078-05-1120', '{}', '{}', pg_temp.chicago(2, '14:30'))$$,
   'CR020', null, 'and in the words');
 select throws_ok($$insert into snippets (client_id, name, body) select a, 'Card 4111 1111 1111 1111', 'x' from fx$$, 'CR020', null, 'a saved reply''s name');
 select throws_ok($$insert into snippets (client_id, folder, name, body) select a, '078-05-1120', 'F', 'x' from fx$$, 'CR020', null, 'its folder');
@@ -305,10 +308,10 @@ reset role;
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
 create temp table m8 as
-select (public.scheduled_message_add((select gil from fx2), 'sms', null, '', 'Text to Gil', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as gil_sms,
-       (public.scheduled_message_add((select gil from fx2), 'email', null, 'S', 'Email to Gil', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as gil_email,
-       (public.scheduled_message_add((select hana from fx2), 'email', null, 'S', 'Email to Hana', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as hana_email,
-       (public.scheduled_message_add((select ivo from fx2), 'sms', null, '', 'Text to Ivo', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as ivo_sms;
+select (public.scheduled_message_add((select gil from fx2), 'sms', null, '', 'Text to Gil', '{}', '{}', pg_temp.chicago(2, '14:30')) ->> 'id')::bigint as gil_sms,
+       (public.scheduled_message_add((select gil from fx2), 'email', null, 'S', 'Email to Gil', '{}', '{}', pg_temp.chicago(2, '14:30')) ->> 'id')::bigint as gil_email,
+       (public.scheduled_message_add((select hana from fx2), 'email', null, 'S', 'Email to Hana', '{}', '{}', pg_temp.chicago(2, '14:30')) ->> 'id')::bigint as hana_email,
+       (public.scheduled_message_add((select ivo from fx2), 'sms', null, '', 'Text to Ivo', '{}', '{}', pg_temp.chicago(2, '14:30')) ->> 'id')::bigint as ivo_sms;
 reset role;
 select isnt((select gil_sms from m8), null, 'four scheduled (Gil text and email, Hana email, Ivo text)');
 insert into consents (client_id, contact_id, channel, purpose, status, source) select a, gil, 'sms', 'marketing', 'revoked', 'manual' from fx, fx2;
