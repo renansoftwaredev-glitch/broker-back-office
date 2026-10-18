@@ -200,8 +200,9 @@ export function Composer(props: ComposerProps) {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    // the keys of an input method still choosing a word (its Enter confirms the word) are the input method's (Task C158, C152 review m1)
-    if (event.nativeEvent.isComposing) return;
+    // the keys of an input method still choosing a word (its Enter confirms the word) are the input method's (Task C158, C152 review m1);
+    // Safari sends that Enter just after the composition ends, with key code 229 (fix round 1, I2)
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (open) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();

@@ -391,6 +391,14 @@ test.describe.serial("conversations", () => {
     await box.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })));
     await expect(box).toHaveValue("Hi /on");
     await expect(box).toHaveAttribute("aria-expanded", "true");
+    // fix round 1 (review I2): Safari sends that Enter after the composition ended, with isComposing false and key code 229
+    await box.evaluate((el) => {
+      const safari = new KeyboardEvent("keydown", { key: "Enter", isComposing: false, bubbles: true, cancelable: true });
+      Object.defineProperty(safari, "keyCode", { value: 229 });
+      el.dispatchEvent(safari);
+    });
+    await expect(box).toHaveValue("Hi /on");
+    await expect(box).toHaveAttribute("aria-expanded", "true");
     await box.press("Enter");
     await expect(box).toHaveValue("Hi Hi {{contact.first_name}}, this is {{business.name}}. We are on our way now. See you soon.");
     await expect(box).toHaveAttribute("aria-expanded", "false");
