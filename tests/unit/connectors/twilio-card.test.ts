@@ -110,6 +110,17 @@ describe("calls", () => {
     expect(html).toContain("Recordings stay in your Twilio account and play on the contact&#x27;s page, like voicemails. Writing them out is set below.");
   });
 
+  // re-review R-5: a healthcare client sees why the switch starts off
+  test("a healthcare (hipaa) client's switch says when to turn it on; others do not see that line", () => {
+    const hipaa = card(
+      renderToStaticMarkup(
+        ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "med", hipaa: true, calls, business: "Northside" }, clientId: 7, admin: true }),
+      ),
+    );
+    expect(hipaa.match(/Healthcare: turn this on only once your agreement with Twilio \(a BAA\) covers call transcripts\./g)).toHaveLength(2);
+    expect(withCalls(true)).not.toContain("Healthcare: turn this on");
+  });
+
   test("staff read the call settings in words, with no field and no button", () => {
     const html = withCalls(false);
     expect(html).toContain("Calls to +13125550188: not taken here.");

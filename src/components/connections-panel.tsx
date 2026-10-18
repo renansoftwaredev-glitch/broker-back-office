@@ -42,6 +42,7 @@ type Facts = {
   ghl?: { sync: string; a2p: boolean };
   calls?: NumberCalls[];
   business?: string;
+  hipaa?: boolean; // Task R4b-3 re-review R-5: the client's pack is hipaa (the transcript switch says when to turn it on)
   lastBooking?: string | null;
   invites?: Partial<Record<"google" | "stripe", InviteView>>;
 };
@@ -224,7 +225,7 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
           {card.key === "twilio" &&
             connection &&
             facts.calls?.map((n) => (
-              <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} admin={admin && connection.status === "connected"} />
+              <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} hipaa={facts.hipaa === true} admin={admin && connection.status === "connected"} />
             ))}
           {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
           {admin && redirect && connection && (card.key === "google" ? <GoogleConnect clientId={clientId} again /> : <StripeConnect clientId={clientId} again />)}

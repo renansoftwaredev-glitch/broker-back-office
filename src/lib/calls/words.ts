@@ -138,7 +138,10 @@ const TRANSCRIPT_SLOW_MINUTES = 30; // [A] Twilio's batch transcription takes mi
 export const TRANSCRIPT_SWEEP_HOURS = 24;
 // the summary is written right after the transcript; the sweep writes a lost one again until an hour [A] after the text was stored
 export const SUMMARY_SWEEP_MINUTES = 60;
-export const REFRESH_MS = 20_000; // [A] review I-3: how often the notes look again while something is still coming
+// review I-3 and re-review R-2: how often the notes look again while something is still coming: every 20 s [A] while it should come soon
+// (the first 30 minutes of a transcript, the first 10 of a summary), then every 5 minutes [A]
+export const REFRESH_MS = { early: 20_000, late: 300_000 } as const;
+const SUMMARY_SOON_MINUTES = 10;
 
 const SKIP_WORDS: Record<string, string> = {
   AI_PACK_EXCLUDED: "No AI summary: AI is off for funding and credit clients.",
@@ -153,8 +156,8 @@ const NOT_WRITTEN = "No AI summary: it could not be written for this call.";
 
 export type TranscriptRow = { status: string; body: string | null; summary: string | null; summary_skip: string | null; failure: string | null; created_at: string; updated_at: string };
 export type TranscriptView =
-  | { kind: "pending" | "failed"; words: string }
-  | { kind: "done"; body: string; summary: string[] | null; why: string | null; writing: boolean };
+  | { kind: "pending" | "failed"; words: string; late?: boolean }
+  | { kind: "done"; body: string; summary: string[] | null; why: string | null; writing: boolean; late?: boolean };
 
 /** What the thread and the timeline show under a call with a recording or voicemail: "Writing out …" until Twilio's callback, a failure in
  *  words, or the text with its summary (or why there is none, or that it is being written). */
@@ -165,7 +168,8 @@ export function transcriptView(row: TranscriptRow, now: Date, noun: "call" | "vo
   if (row.status === "requested") {
     const age = minutes(row.created_at);
     if (age > TRANSCRIPT_SWEEP_HOURS * 60) return { kind: "failed", words: `The transcript did not arrive. ${listen}` };
-    return { kind: "pending", words: age > TRANSCRIPT_SLOW_MINUTES ? "The transcript is still being written." : `Writing out the ${noun}. This takes a minute or two.` };
+    const late = age > TRANSCRIPT_SLOW_MINUTES;
+    return { kind: "pending", words: late ? "The transcript is still being written." : `Writing out the ${noun}. This takes a minute or two.`, late };
   }
   if (row.status !== "done" || row.body === null) {
     return { kind: "failed", words: row.failure === "TOO_SHORT" ? "The recording is too short to write out." : `The transcript could not be made. ${listen}` };
@@ -173,14 +177,48 @@ export function transcriptView(row: TranscriptRow, now: Date, noun: "call" | "vo
   const summary = summaryLines(row.summary);
   const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_SWEEP_MINUTES;
   const why = summary || writing ? null : (SKIP_WORDS[row.summary_skip ?? ""] ?? NOT_WRITTEN);
-  return { kind: "done", body: row.body, summary, why, writing };
+  return { kind: "done", body: row.body, summary, why, writing, ...(writing && { late: minutes(row.updated_at) > SUMMARY_SOON_MINUTES }) };
 }
 
 /** Whether nothing more can arrive for these notes (review I-3): no refresh is needed. */
 export const settled = (view: TranscriptView): boolean => view.kind === "failed" || (view.kind === "done" && !view.writing);
 
-/** Calls `refresh` every REFRESH_MS until the returned stop is called (CallNotes: router.refresh() while the notes are not settled). */
-export function refreshWhile(refresh: () => void, ms = REFRESH_MS): () => void {
-  const timer = setInterval(refresh, ms);
-  return () => clearInterval(timer);
+// One timer per page (re-review R-2): every unsettled card registers what it wants, the shortest wins, and the page refreshes once per
+// period however many cards wait (each card's refresh is the same router.refresh()). Nothing while the tab is hidden; one look when it is
+// shown again. The last card to stop clears the timer and the listener.
+const waiting = new Map<symbol, { refresh: () => void; ms: number }>();
+let timer: ReturnType<typeof setInterval> | null = null;
+let period = 0;
+const hidden = () => typeof document !== "undefined" && document.hidden;
+const look = () => {
+  if (!hidden()) waiting.values().next().value?.refresh();
+};
+const onVisible = () => {
+  if (!hidden()) look();
+};
+function retime() {
+  const ms = Math.min(...[...waiting.values()].map((w) => w.ms));
+  if (waiting.size === 0) {
+    if (timer) clearInterval(timer);
+    timer = null;
+    period = 0;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+    return;
+  }
+  if (ms === period && timer) return;
+  if (timer) clearInterval(timer);
+  else if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
+  period = ms;
+  timer = setInterval(look, ms);
+}
+
+/** Registers one unsettled card: the page refreshes every 20 s, or 5 minutes once `late`, until the returned stop is called. */
+export function refreshWhile(refresh: () => void, late = false): () => void {
+  const key = Symbol("call notes");
+  waiting.set(key, { refresh, ms: late ? REFRESH_MS.late : REFRESH_MS.early });
+  retime();
+  return () => {
+    waiting.delete(key);
+    retime();
+  };
 }

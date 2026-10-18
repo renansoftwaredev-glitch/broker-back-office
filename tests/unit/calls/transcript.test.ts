@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TRANSCRIPT_MAX, transcriptText } from "@/lib/calls/transcript-text";
 import { refreshWhile, SUMMARY_LABELS, settled, summaryLines, transcriptView } from "@/lib/calls/words";
-import { vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 // Task R4b-3: a call's transcript as stored (who said what, card numbers and SSNs removed) and as the thread shows it.
 const s = (sentence_index: number, media_channel: number, transcript: string) => ({ sentence_index, media_channel, transcript });
@@ -64,10 +64,10 @@ describe("transcriptView", () => {
 
   // EN327: still being written until the sweep's window ends (24 h [A]); only then it did not arrive, with what to do instead
   it("writing it out, still being written after 30 minutes [A], and only after 24 hours [A] it did not arrive", () => {
-    expect(transcriptView(row({}), now, "call")).toEqual({ kind: "pending", words: "Writing out the call. This takes a minute or two." });
+    expect(transcriptView(row({}), now, "call")).toEqual({ kind: "pending", words: "Writing out the call. This takes a minute or two.", late: false });
     expect(transcriptView(row({}), now, "voicemail")).toMatchObject({ words: "Writing out the voicemail. This takes a minute or two." });
-    expect(transcriptView(row({ created_at: "2026-10-18T17:20:00Z" }), now, "call")).toEqual({ kind: "pending", words: "The transcript is still being written." });
-    expect(transcriptView(row({ created_at: "2026-10-17T18:30:00Z" }), now, "call")).toEqual({ kind: "pending", words: "The transcript is still being written." });
+    expect(transcriptView(row({ created_at: "2026-10-18T17:20:00Z" }), now, "call")).toEqual({ kind: "pending", words: "The transcript is still being written.", late: true });
+    expect(transcriptView(row({ created_at: "2026-10-17T18:30:00Z" }), now, "call")).toEqual({ kind: "pending", words: "The transcript is still being written.", late: true });
     expect(transcriptView(row({ created_at: "2026-10-17T17:59:00Z" }), now, "call")).toEqual({ kind: "failed", words: "The transcript did not arrive. Play the recording to hear the call." });
     expect(transcriptView(row({ created_at: "2026-10-17T17:59:00Z" }), now, "voicemail")).toMatchObject({ words: "The transcript did not arrive. Play the voicemail to hear it." });
   });
@@ -90,7 +90,8 @@ describe("transcriptView", () => {
     expect(transcriptView(row({ status: "done", body: "x", summary_skip: "AI_HTTP_529" }), now, "call")).toMatchObject({ why: "No AI summary: it could not be written for this call." });
     expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T17:59:00Z" }), now, "call")).toMatchObject({ why: null, summary: null, writing: true });
     // the sweep tries a lost summary again for an hour [A]; only then it could not be written
-    expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T17:10:00Z" }), now, "call")).toMatchObject({ writing: true, why: null });
+    expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T17:55:00Z" }), now, "call")).toMatchObject({ writing: true, late: false });
+    expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T17:10:00Z" }), now, "call")).toMatchObject({ writing: true, why: null, late: true });
     expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T16:59:00Z" }), now, "call")).toMatchObject({ writing: false, why: "No AI summary: it could not be written for this call." });
   });
 
@@ -110,21 +111,68 @@ describe("refreshWhile", () => {
     expect(settled({ kind: "failed", words: "x" })).toBe(true);
   });
 
-  it("refreshes every 20 s [A] until stopped", () => {
+});
+
+// fix round 2, R-2: one timer per page, 20 s [A] early and 5 minutes [A] late, nothing while the tab is hidden and one look on return
+describe("refreshWhile, shared", () => {
+  const listeners = new Map<string, () => void>();
+  const doc = { hidden: false, addEventListener: (type: string, fn: () => void) => listeners.set(type, fn), removeEventListener: (type: string) => listeners.delete(type) };
+  beforeEach(() => {
     vi.useFakeTimers();
-    try {
-      const refresh = vi.fn();
-      const stop = refreshWhile(refresh);
-      vi.advanceTimersByTime(19_999);
-      expect(refresh).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(40_001);
-      expect(refresh).toHaveBeenCalledTimes(3);
-      stop();
-      vi.advanceTimersByTime(60_000);
-      expect(refresh).toHaveBeenCalledTimes(3);
-    } finally {
-      vi.useRealTimers();
-    }
+    doc.hidden = false;
+    vi.stubGlobal("document", doc);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("three cards on a page: one refresh every 20 s; none once all three stop", () => {
+    const refresh = vi.fn();
+    const stops = [refreshWhile(refresh, false), refreshWhile(refresh, false), refreshWhile(refresh, false)];
+    vi.advanceTimersByTime(19_999);
+    expect(refresh).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(40_001);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    stops[0]!();
+    stops[1]!();
+    vi.advanceTimersByTime(20_000);
+    expect(refresh).toHaveBeenCalledTimes(4);
+    stops[2]!();
+    vi.advanceTimersByTime(60_000);
+    expect(refresh).toHaveBeenCalledTimes(4);
+    expect(listeners.size).toBe(0);
+  });
+
+  it("late notes look every 5 minutes; an early card joining makes it 20 s, and leaving makes it 5 minutes again", () => {
+    const refresh = vi.fn();
+    const stopLate = refreshWhile(refresh, true);
+    vi.advanceTimersByTime(299_999);
+    expect(refresh).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const stopEarly = refreshWhile(refresh, false);
+    vi.advanceTimersByTime(20_000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    stopEarly();
+    vi.advanceTimersByTime(299_999);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    stopLate();
+  });
+
+  it("a hidden tab never refreshes; it looks once when it is shown again", () => {
+    const refresh = vi.fn();
+    const stop = refreshWhile(refresh, false);
+    doc.hidden = true;
+    listeners.get("visibilitychange")!();
+    vi.advanceTimersByTime(60_000);
+    expect(refresh).not.toHaveBeenCalled();
+    doc.hidden = false;
+    listeners.get("visibilitychange")!();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    stop();
   });
 });
 

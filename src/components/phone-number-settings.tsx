@@ -14,12 +14,12 @@ import { CALLS_WARNING, callsSentence, FORWARD_MAX, type NumberCalls } from "@/l
 // that the caller's number shows on a forward phone (EN145). Task 93: "Record calls" (off by default) and what callers hear first. Task R4b-3
 // fix round 1 (EN325, EN326): "Write out recorded calls and voicemails" (on by default; off for a hipaa client's new number) and its cost.
 
-export function NumberCallSettings({ clientId, number, business, admin }: { clientId: number; number: NumberCalls; business: string; admin: boolean }) {
+export function NumberCallSettings({ clientId, number, business, hipaa = false, admin }: { clientId: number; number: NumberCalls; business: string; hipaa?: boolean; admin: boolean }) {
   if (!admin) return <p className="text-sm">{callsSentence(number)}</p>;
-  return <CallsForm clientId={clientId} number={number} business={business} />;
+  return <CallsForm clientId={clientId} number={number} business={business} hipaa={hipaa} />;
 }
 
-function CallsForm({ clientId, number, business }: { clientId: number; number: NumberCalls; business: string }) {
+function CallsForm({ clientId, number, business, hipaa }: { clientId: number; number: NumberCalls; business: string; hipaa: boolean }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
@@ -119,6 +119,7 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
         <p id={id("transcribe-hint")} className="meta">
           Each recorded call and voicemail is written out on the contact&apos;s page, with a short AI summary where the plan includes AI. Twilio bills
           writing them out to your Twilio account, about $0.024 a minute.
+          {hipaa && " Healthcare: turn this on only once your agreement with Twilio (a BAA) covers call transcripts."}
         </p>
         <div>
           <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>
