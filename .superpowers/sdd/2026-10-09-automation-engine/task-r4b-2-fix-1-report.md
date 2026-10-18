@@ -117,3 +117,53 @@
 - **"Most recently active" for the ring cap** means `auth.users.last_sign_in_at`. Cost: a refresh-only session ranks by its old sign-in. Upgrade: stamp a time on each token mint.
 - **Decline's words:** "Call declined here. Anyone else it rings can still answer." Cost: none.
 - **The composer test's Sunday gap** (concern 1): fix the fixture in a small task. Cost: a red test:db on Sunday mornings until then.
+
+## Rebase and gate (after re-review 1, Approved)
+
+**New head: `118f57c9`.** Unpushed. It is 17 commits on origin/feat/automation-engine `74f617a4`: the R4b-2 code plus the controller's chore(sdd) commits.
+
+**N-10 and N-11:** commit `38cfdda0` before the rebase, `118f57c9` after it.
+- **N-10:** `decline()` posts the CallSid on the BroadcastChannel, so the person's other tabs stop ringing too.
+- **N-11:** Answer has `aria-disabled` while `micProblem()` runs (`Ringing.checking`), and a second press returns early.
+- **Seen failing first:** e2e "a call in shows…", run alone under the lock.
+  - N-10 first: the other tab's pop-up stayed (line 198).
+  - With N-10 in, N-11 failed: Answer never had `aria-disabled` (line 209).
+  - The stand-in gained `__voice.micDelay`, so the microphone check can be held open.
+  - After both fixes, calls-browser passed 4/4.
+
+**Rebase:** `git fetch origin && git rebase origin/feat/automation-engine` gave 17/17 with no conflicts. **Re-stamp: no.** `20261018012623_calls_browser.sql` already sorts after feat's newest, `20261017212339_calls_outbound.sql`.
+
+**Gate on `118f57c9`** (553xx, app 3100; every full suite under the lock):
+- **db reset, seed:packs, demo:seed:** OK.
+- **gen:types:** no diff (identical once line endings are set aside).
+- **test:db:** 137 files, 6739 tests, 6732 passed.
+  - 7 failed, all in `conversation_composer.test.sql`: tests **46, 48, 50, 52, 55, 56, 86** (the weekday-afternoon tests).
+  - The gate ran on Sunday 2026-10-18, so these are **accepted under Ruling EN320**.
+  - All other files passed, `calls_browser` 53/53.
+- **unit:** 250 files, **5637/5637**.
+- **int:** 76 files, **767/767**.
+- **typecheck:** OK.
+- **lint:** 0 errors. The 2 warnings are in ledger mock files.
+- **build:** OK. No `__voiceShim` in `.next/static`.
+- **FULL e2e:** 418 tests: **410 passed, 2 failed, 6 did not run** (the 6 skipped after the failures in serial groups), 42.8 min. Both failures are in `conversations.spec.ts`:
+  - **:532**, "a demo agency's composer offers Text and records a send as Demo: not sent": `Demo: not sent.` was not visible (line 551).
+  - **:647**, "a note with an @mention…": the note read "…staff@example.com bout the rattle…a". This is the known keystroke-order race after the @ picker (C142 (q) / C152, which lane 2 is fixing).
+  - The dev server logged repeated `Error: aborted` / ECONNRESET during the run.
+  - **CPU right after the run: 76%, 83%, 95%.** Top processes by CPU time: TextInputHost (187k s), Discord, explorer, Docker, Battle.net.
+  - **The failed file alone, once, under the lock: `conversations.spec.ts` 16/16 passed.** This is a load finding. Neither test touches R4b-2 code. It needs a ruling.
+- **demo:reset:** OK.
+
+**N-12 screenshots** were retaken during the e2e slot, at 1440 and 390, into `LEDGER\design\built\r4b-2\`:
+- `my-calls`, `call-how`, `dialer` and `incoming`;
+- new: `dialer-end` (scrolled to the end: the page clears the dialer, and the dialer sits above Send a message, with the leave line);
+- new: `incoming-mic` (the blocked-microphone alert in the pop-up).
+
+The temporary spec was deleted from `tests/e2e/`. Its new version is kept as `design\mock-src\shots-r4b2.spec.ts.txt`.
+
+**EN321 check of :532** ("a demo agency's composer offers Text and records a send as Demo: not sent"):
+- Command: `npx playwright test tests/e2e/conversations.spec.ts:532 --repeat-each=3`, alone, under the lock.
+- **Result: 3 passed, 0 failed** (1.4 min).
+- CPU before the run: 60%, 70%, 95%. CPU after: 52%, 52%, 44%.
+- So :532's failure in the full run counts as load under EN321.
+- :647 is the known C152 caret race (a wrong value) and is handled separately.
+- demo:reset: OK. Head unchanged at `118f57c9`, unpushed.

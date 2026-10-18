@@ -1,0 +1,93 @@
+import { expect, type Page, test } from "@playwright/test";
+import { startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
+import { TWILIO_MOCK_PORT } from "./app-url";
+import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedCallingClient, seedOpenDeal, setCallMode } from "./users";
+import { installVoiceShim } from "./voice-shim";
+
+// Task R4b-2 screenshots (temporary; never staged): My calls, Call how?, the dialer and the incoming pop-up, at 1440 and 390.
+const OUT = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r4b-2";
+const email = "e2e-shots-r4b2@example.com";
+const CLIENT = "Lakeside Heating & Air";
+let owner: Credentials;
+let clientId = 0;
+let ann = 0;
+let twilio: TwilioMock;
+
+const shoot = async (page: Page, name: string, toEnd = false) => {
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.mouse.move(0, 0);
+    if (toEnd) await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/r4b-2-${name}-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+};
+
+test.beforeAll(async () => {
+  await deleteClientsNamed(CLIENT);
+  twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
+  const made = await createMember(email, { role: "owner" });
+  owner = { email, password: made.password, totpSecret: await enrollTotp(email, made.password) };
+  clientId = await createPackClient(owner, CLIENT, "hvac");
+  const account = twilio.addAccount();
+  twilio.addNumber(account, "+13125550178");
+  ann = await seedCallingClient(clientId, account, "+13125550178");
+  await seedOpenDeal(clientId, ann, "New furnace");
+  await setCallMode(email, "both", "+13125550190");
+});
+test.afterAll(async () => {
+  await deleteClientsNamed(CLIENT);
+  await deleteUserByEmail(email);
+  await twilio.close();
+});
+
+test("shots", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const context = await browser.newContext();
+  await installVoiceShim(context);
+  const page = await context.newPage();
+  await loginWithMfa(page, owner);
+  await page.goto(`/clients/${clientId}/settings/my-calls`);
+  await hydrated(page);
+  await page.getByRole("radio", { name: /^Browser/ }).check();
+  await page.getByRole("radio", { name: /^Both/ }).check();
+  await expect(page.getByText("Microphone ready.")).toBeVisible();
+  await shoot(page, "my-calls");
+
+  await page.goto(`/clients/${clientId}/contacts/${ann}`);
+  await hydrated(page);
+  await page.getByRole("button", { name: "Call (312) 555-0111" }).first().click();
+  await expect(page.getByRole("button", { name: "This browser" })).toBeVisible();
+  await shoot(page, "call-how");
+
+  await page.getByRole("button", { name: "This browser" }).click();
+  await expect(page.getByRole("region", { name: "Call in this browser" })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __voice: { last: () => { accept: () => void } } }).__voice.last().accept());
+  await page.getByRole("button", { name: "Keypad" }).click();
+  await page.waitForTimeout(2200);
+  await shoot(page, "dialer");
+  await shoot(page, "dialer-end", true); // fix round 1 M-7: the page's end scrolls clear of the dialer, which sits above Send a message
+  await page.getByRole("button", { name: "Hang up" }).click();
+
+  await page.evaluate((contact) => (window as unknown as { __voice: { ring: (f: string, c: string, s: string) => boolean } }).__voice.ring("+13125550111", contact, "CA0123456789abcdef0123456789abcdef"), String(ann));
+  await expect(page.getByRole("alertdialog")).toContainText("Open deal: New furnace");
+  await shoot(page, "incoming");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Decline" }).click();
+  await context.close();
+
+  // fix round 1 N-2: Answer with the microphone blocked says why in the pop-up
+  const denied = await browser.newContext();
+  await installVoiceShim(denied, "denied");
+  const other = await denied.newPage();
+  await loginWithMfa(other, owner);
+  await other.goto(`/clients/${clientId}/contacts/${ann}`);
+  await hydrated(other);
+  await expect.poll(() => other.evaluate(() => (window as unknown as { __voice: { log: { registered: number } } }).__voice.log.registered)).toBeGreaterThan(0);
+  await other.evaluate((contact) => (window as unknown as { __voice: { ring: (f: string, c: string, s: string) => boolean } }).__voice.ring("+13125550111", contact, "CA0123456789abcdef0123456789abcdee"), String(ann));
+  await other.getByRole("alertdialog").getByRole("button", { name: "Answer" }).click();
+  await expect(other.getByRole("alertdialog").getByRole("alert")).toBeVisible();
+  await shoot(other, "incoming-mic");
+  await denied.close();
+});
