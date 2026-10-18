@@ -1,21 +1,25 @@
 "use client";
 
 import { Phone } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { usePhone } from "@/components/phone";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveMyCalls, setCallOutcome, startCall } from "@/lib/actions/calls";
 import type { CallReady } from "@/lib/calls/ready";
-import { MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
+import { micProblem } from "@/lib/calls/mic";
+import { CALL_MODES, type CallMode, MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
 
-// Calls out by ring-my-phone (Task R4b-1): the Call button on a phone number (the thread's header, a call's Call back, the contact page,
-// the deal page), a call's outcome buttons in the thread, and Settings > My calls. Each press is one action; what happened is said in a
+// Calls out by ring-my-phone (Task R4b-1) and in this browser (Task R4b-2, through the client's PhoneProvider): the Call button on a phone
+// number (the thread's header, a call's Call back, the contact page, the deal page), a call's outcome buttons in the thread, and Settings > My calls. Each press is one action; what happened is said in a
 // polite status line, a refusal in an alert; the actions refresh the page so the thread shows the call.
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
-/** Call (or Call back): names the number it calls. When the person cannot call yet, a plain line says what is missing and where to add it. */
+/** Call (or Call back): names the number it calls. When the person cannot call yet, a plain line says what is missing and where to add it.
+ *  Task R4b-2: in this browser or by their phone; Both asks which, the last choice on this device first. A browser call checks the
+ *  microphone first; a blocked or missing one says what to do and offers the phone instead (when they have a cell). */
 export function CallButton({ clientId, contactId, phone, ready, admin, label = "Call" }: {
   clientId: number;
   contactId: number;
@@ -24,14 +28,22 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
   admin: boolean;
   label?: "Call" | "Call back";
 }) {
+  const browser = usePhone();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [problem, setProblem] = useState("");
   const [asking, setAsking] = useState(false); // a closed day or their quiet hours: the question is in the status line (EN312, EN313)
+  const [choosing, setChoosing] = useState<Way[] | null>(null); // Both: this browser or my phone
+  const [fallback, setFallback] = useState(false); // the browser could not call: my phone instead
+  const [way, setWay] = useState<Way>("phone");
   const anyway = useRef<HTMLButtonElement>(null);
+  const firstChoice = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (asking) anyway.current?.focus();
   }, [asking]);
+  useEffect(() => {
+    if (choosing) firstChoice.current?.focus();
+  }, [choosing]);
   if (ready.missing === "cell") {
     return (
       <span className="text-xs text-muted-foreground">
@@ -46,39 +58,93 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
       </span>
     );
   }
+  // a demo agency's call is recorded, never made (EN283); the browser only where this client's pages hold the dialer
+  const ways: Way[] = ready.demo ? ["phone"] : ready.ways.filter((w) => w === "phone" || browser.available);
 
-  async function call(confirmed = false) {
+  function press() {
+    if (busy) return;
+    if (ways.length < 2) return void call(ways[0] ?? "phone");
+    setStatus("");
+    setProblem("");
+    setAsking(false);
+    setFallback(false);
+    const last = lastWay();
+    setChoosing(last && ways.includes(last) ? [last, ...ways.filter((w) => w !== last)] : ways);
+  }
+
+  async function call(chosen: Way, confirmed = false) {
     if (busy) return;
     setBusy(true);
     setStatus("");
     setProblem("");
     setAsking(false);
+    setFallback(false);
+    setChoosing(null);
+    setWay(chosen);
     try {
-      const result = await startCall({ clientId, contactId, anyway: confirmed });
+      if (chosen === "browser") {
+        const mic = await micProblem();
+        if (mic) {
+          setProblem(mic);
+          setFallback(ways.includes("phone"));
+          return;
+        }
+      }
+      const result = await startCall({ clientId, contactId, anyway: confirmed, way: chosen });
       if (!result.ok) setProblem(result.error);
       else if ("ask" in result.data) {
         setStatus(result.data.ask);
         setAsking(true);
-      } else setStatus(result.data.demo ? MY_CALLS_WORDS.demo : `Calling your phone ending ${result.data.cellEnding}. Answer it and press 1, and we connect you.`);
+      } else if (result.data.demo) setStatus(MY_CALLS_WORDS.demo);
+      else if (chosen === "browser") {
+        const failed = await browser.connect({ callId: result.data.callId, key: result.data.key!, label: phone });
+        if (failed) {
+          setProblem(failed);
+          setFallback(ways.includes("phone"));
+        } else setStatus(`Calling ${phone} in this browser.`);
+      } else setStatus(`Calling your phone ending ${result.data.cellEnding}. Answer it and press 1, and we connect you.`);
     } catch {
       setProblem(OFFLINE);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   return (
     <span className="inline-flex max-w-full flex-col items-start gap-1">
-      <Button type="button" variant="outline" size="sm" onClick={() => call()} aria-disabled={busy} aria-label={`${label} ${phone}`}>
+      <Button type="button" variant="outline" size="sm" onClick={press} aria-disabled={busy} aria-label={`${label} ${phone}`}>
         <Phone aria-hidden="true" />
         {label}
       </Button>
+      {choosing && (
+        <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5">
+          {choosing.map((w, i) => (
+            <Button
+              key={w}
+              ref={i === 0 ? firstChoice : undefined}
+              type="button"
+              size="xs"
+              variant={i === 0 ? "default" : "outline"}
+              onClick={() => {
+                rememberWay(w);
+                void call(w);
+              }}
+            >
+              {WAY_WORDS[w]}
+            </Button>
+          ))}
+          <Button type="button" size="xs" variant="ghost" onClick={() => setChoosing(null)}>
+            Cancel
+          </Button>
+        </span>
+      )}
       {/* always in the page, so the first words are announced (review N-5) */}
       <span role="status" className="text-xs text-muted-foreground">
         {status}
       </span>
       {asking && (
         <span className="flex flex-wrap gap-1.5">
-          <Button ref={anyway} type="button" size="xs" onClick={() => call(true)} aria-disabled={busy}>
+          <Button ref={anyway} type="button" size="xs" onClick={() => call(way, true)} aria-disabled={busy}>
             Call anyway
           </Button>
           <Button
@@ -99,8 +165,32 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
           {problem}
         </span>
       )}
+      {fallback && (
+        <Button type="button" size="xs" variant="outline" onClick={() => call("phone")}>
+          Call from my phone
+        </Button>
+      )}
     </span>
   );
+}
+
+type Way = "browser" | "phone";
+const WAY_WORDS: Record<Way, string> = { browser: "This browser", phone: "My phone" };
+const WAY_KEY = "calls.way"; // the last choice on this device (Both); per-device convenience only
+function lastWay(): Way | null {
+  try {
+    const saved = window.localStorage.getItem(WAY_KEY);
+    return saved === "browser" || saved === "phone" ? saved : null;
+  } catch {
+    return null; // storage blocked: no remembered choice
+  }
+}
+function rememberWay(w: Way) {
+  try {
+    window.localStorage.setItem(WAY_KEY, w);
+  } catch {
+    // storage blocked: nothing remembered
+  }
 }
 
 /** A call's outcome (a group, the chosen one pressed). It can change for 15 minutes after the first choice; after that it is a line. */
@@ -151,25 +241,48 @@ export function CallOutcome({ callId, outcome, locked }: { callId: number; outco
   );
 }
 
-/** Settings > My calls: how they take calls (My phone only, EN309) and the cell rung first. */
-export function MyCallsForm({ cell }: { cell: string }) {
+/** Settings > My calls: how they take calls (Browser, My phone or Both; R4b-2) and the cell rung first. Choosing Browser or Both asks for the
+ *  microphone once and says whether it works. */
+export function MyCallsForm({ cell, mode }: { cell: string; mode: CallMode }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
+  const [chosen, setChosen] = useState<CallMode>(mode);
+  const [mic, setMic] = useState("");
+  const headingId = useId();
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus("");
-    const saved = await submit(() => saveMyCalls({ cell: String(new FormData(event.currentTarget).get("cell") ?? "") }));
-    if (saved) setStatus(saved.cell ? MY_CALLS_WORDS.saved : MY_CALLS_WORDS.cleared);
+    const form = new FormData(event.currentTarget);
+    const saved = await submit(() => saveMyCalls({ cell: String(form.get("cell") ?? ""), mode: chosen }));
+    if (saved) setStatus(chosen === "browser" || (chosen === "both" && !saved.cell) ? MY_CALLS_WORDS.savedBrowser : saved.cell ? MY_CALLS_WORDS.saved : MY_CALLS_WORDS.cleared);
+  }
+
+  async function choose(next: CallMode) {
+    setChosen(next);
+    setMic("");
+    if (next !== "phone") setMic((await micProblem()) ?? MY_CALLS_WORDS.micReady);
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-xl flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-sm font-semibold">How I take calls</h2>
-        <p className="text-sm">{MY_CALLS_WORDS.phoneMode}</p>
-        <p className="meta">{MY_CALLS_WORDS.how}</p>
-      </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend id={headingId} className="text-sm font-semibold">
+          How I take calls
+        </legend>
+        {CALL_MODES.map((m) => (
+          <label key={m.key} className="flex items-start gap-2">
+            <input type="radio" name="mode" value={m.key} checked={chosen === m.key} onChange={() => void choose(m.key)} className="mt-1 size-4" />
+            <span className="flex flex-col">
+              <span className="text-sm font-medium">{m.label}</span>
+              <span className="meta">{m.how}</span>
+            </span>
+          </label>
+        ))}
+        <p id={`${headingId}-mic`} role="status" className="min-h-5 text-sm">
+          {mic}
+        </p>
+      </fieldset>
       <TextField id="cell" name="cell" label="My cell number" type="tel" autoComplete="tel" inputMode="tel" defaultValue={cell} hint={MY_CALLS_WORDS.cellHint} error={fieldErrors.cell} />
       <FormError id="my-calls-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <p role="status" className="min-h-5 text-sm">

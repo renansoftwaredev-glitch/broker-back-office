@@ -1,0 +1,273 @@
+"use client";
+
+import type { Call, Device } from "@twilio/voice-sdk";
+import { Grid3x3, Mic, MicOff, PhoneOff } from "lucide-react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { AppLink } from "@/components/app-link";
+import { Button } from "@/components/ui/button";
+import { browserCallFailed, type IncomingCaller, incomingCaller, voiceToken } from "@/lib/actions/calls";
+import { loadDevice } from "@/lib/calls/voice-sdk";
+import { MY_CALLS_WORDS } from "@/lib/calls/words";
+import { formatPhone } from "@/lib/contacts/phone";
+
+// Calls in this browser (Task R4b-2), held by the client's layout so a call survives moving between the client's pages. For a person who
+// takes calls in the browser (Browser or Both) on a client that can call, the Device registers when the client opens: its token comes from
+// voiceToken and is renewed before it ends (tokenWillExpire), and it is destroyed (unregistered) when the person leaves the client's pages
+// or signs out. A call in shows a pop-up (an alertdialog, focus on Answer) with the caller, their contact card and open deal; answering in
+// one tab stops the ring in the person's other tabs. A call, in or out, shows the dialer: who, a timer that is not announced, Mute, Keypad
+// and Hang up. The SDK is loaded only then (loadDevice). The token stays in memory; it never goes into an address, storage or a log.
+type PhoneApi = { available: boolean; connect: (call: { callId: number; key: string; label: string }) => Promise<string | null> };
+const PhoneContext = createContext<PhoneApi>({ available: false, connect: async () => MY_CALLS_WORDS.browserFailed });
+/** The Call button's way to call in this browser; `available` is false outside a client's pages. */
+export const usePhone = () => useContext(PhoneContext);
+
+type Live = { call: Call; label: string; since: number | null; muted: boolean };
+type Ringing = { call: Call; from: string; contactId: number | null; card: IncomingCaller | null };
+
+export function PhoneProvider({ clientId, register, children }: { clientId: number; register: boolean; children: ReactNode }) {
+  const device = useRef<Device | null>(null);
+  const making = useRef<Promise<Device> | null>(null);
+  const channel = useRef<BroadcastChannel | null>(null);
+  const ringingNow = useRef<Ringing | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
+  const [ringing, setRinging] = useState<Ringing | null>(null);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    ringingNow.current = ringing;
+  }, [ringing]);
+
+  // a call in, out, or answered: the dialer follows it until it ends
+  const follow = useCallback((call: Call, label: string, since: number | null, onEnd?: (accepted: boolean) => void) => {
+    let accepted = since !== null;
+    setLive({ call, label, since, muted: false });
+    call.on("accept", () => {
+      accepted = true;
+      setLive((l) => (l?.call === call ? { ...l, since: l.since ?? Date.now() } : l));
+    });
+    call.on("mute", (muted: boolean) => setLive((l) => (l?.call === call ? { ...l, muted } : l)));
+    const end = () => {
+      setLive((l) => (l?.call === call ? null : l));
+      setSaid("Call ended.");
+      onEnd?.(accepted);
+    };
+    for (const event of ["disconnect", "cancel", "reject", "error"]) call.on(event, end);
+  }, []);
+
+  const incoming = useCallback(
+    (call: Call) => {
+      const from = call.parameters.From ?? "";
+      const contactId = Number(call.customParameters.get("contact")) || null;
+      const gone = () => setRinging((r) => (r?.call === call ? null : r));
+      for (const event of ["cancel", "disconnect", "reject", "error"]) call.on(event, gone);
+      setRinging({ call, from, contactId, card: null });
+      setSaid(`Incoming call from ${formatPhone(from) || "an unknown number"}.`);
+      if (contactId) {
+        void incomingCaller({ clientId, contactId })
+          .then((card) => card.ok && setRinging((r) => (r?.call === call ? { ...r, card: card.data } : r)))
+          .catch(() => undefined); // the pop-up keeps the number
+      }
+    },
+    [clientId],
+  );
+
+  // the one Device for this client, made on first need; the token is asked for again before it ends
+  const ensure = useCallback((): Promise<Device> => {
+    if (device.current) return Promise.resolve(device.current);
+    const token = async () => {
+      const answer = await voiceToken({ clientId });
+      if (!answer.ok) throw new Error(answer.error);
+      return answer.data.token;
+    };
+    making.current ??= (async () => {
+      const [first, DeviceClass] = await Promise.all([token(), loadDevice()]);
+      const made = new DeviceClass(first, { closeProtection: true });
+      made.on("tokenWillExpire", () => void token().then((next) => made.updateToken(next), () => undefined));
+      made.on("incoming", incoming);
+      device.current = made;
+      return made;
+    })().finally(() => {
+      making.current = null;
+    });
+    return making.current;
+  }, [clientId, incoming]);
+
+  useEffect(() => {
+    let left = false;
+    if (register) {
+      ensure()
+        .then((made) => (left ? made.destroy() : made.register()))
+        .catch(() => undefined); // not registered: calls in do not ring here; Call still tries and says why
+    }
+    return () => {
+      left = true;
+      device.current?.destroy(); // unregisters: leaving the client's pages, or signing out
+      device.current = null;
+    };
+  }, [register, ensure]);
+
+  // answering in one tab stops the ring in the person's other tabs on this client
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const tabs = new BroadcastChannel(`calls-in-${clientId}`);
+    tabs.onmessage = (message: MessageEvent<string>) => {
+      const r = ringingNow.current;
+      if (r && r.call.parameters.CallSid === message.data) {
+        r.call.ignore();
+        setRinging(null);
+      }
+    };
+    channel.current = tabs;
+    return () => {
+      tabs.close();
+      channel.current = null;
+    };
+  }, [clientId]);
+
+  const connect = useCallback(
+    async ({ callId, key, label }: { callId: number; key: string; label: string }) => {
+      // the call row exists: whatever stops the browser before Twilio connects it closes it, so it never reads "starting"
+      const failed = () => void browserCallFailed({ callId }).catch(() => undefined);
+      try {
+        const made = await ensure();
+        const call = await made.connect({ params: { call: String(callId), k: key } });
+        follow(call, label, null, (accepted) => accepted || failed());
+        setSaid(`Calling ${label}.`);
+        return null;
+      } catch {
+        failed();
+        return MY_CALLS_WORDS.browserFailed;
+      }
+    },
+    [ensure, follow],
+  );
+
+  function answer() {
+    const r = ringing;
+    if (!r) return;
+    r.call.accept();
+    channel.current?.postMessage(r.call.parameters.CallSid);
+    setRinging(null);
+    follow(r.call, r.card?.name ?? (formatPhone(r.from) || "Unknown caller"), Date.now());
+  }
+  function decline() {
+    ringing?.call.reject();
+    setRinging(null);
+    setSaid("Call declined.");
+  }
+
+  return (
+    <PhoneContext.Provider value={{ available: register, connect }}>
+      {children}
+      {/* only where calls can ring here: in the page before the first words, so they are announced (R4b-1 review N-5) */}
+      {register && (
+        <p role="status" className="sr-only">
+          {said}
+        </p>
+      )}
+      {ringing && <IncomingCall ringing={ringing} clientId={clientId} onAnswer={answer} onDecline={decline} />}
+      {live && <Dialer live={live} />}
+    </PhoneContext.Provider>
+  );
+}
+
+const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+/** The call in progress: who, its time (role timer: never announced), Mute or Unmute, the Keypad (DTMF) and Hang up. */
+function Dialer({ live }: { live: Live }) {
+  const [pad, setPad] = useState(false);
+  const [now, setNow] = useState(0);
+  const padId = useId();
+  useEffect(() => {
+    if (live.since === null) return;
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [live.since]);
+  const seconds = live.since === null || now === 0 ? 0 : Math.max(0, Math.floor((now - live.since) / 1000));
+  return (
+    <section aria-label="Call in this browser" className="fixed inset-x-4 bottom-4 z-40 rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg sm:left-auto sm:w-80">
+      <p className="font-medium break-words">{live.label}</p>
+      <p className="text-xs text-muted-foreground">
+        {live.since === null ? "Calling…" : "On the call"} <span role="timer">{clock(seconds)}</span>
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={() => live.call.mute(!live.muted)}>
+          {live.muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
+          {live.muted ? "Unmute" : "Mute"}
+        </Button>
+        <Button type="button" size="sm" variant="outline" aria-expanded={pad} aria-controls={padId} onClick={() => setPad(!pad)}>
+          <Grid3x3 aria-hidden="true" />
+          Keypad
+        </Button>
+        <Button type="button" size="sm" variant="destructive" onClick={() => live.call.disconnect()}>
+          <PhoneOff aria-hidden="true" />
+          Hang up
+        </Button>
+      </div>
+      {pad && (
+        <div id={padId} role="group" aria-label="Keypad" className="mt-3 grid grid-cols-3 gap-2">
+          {DIGITS.map((digit) => (
+            <Button key={digit} type="button" size="sm" variant="outline" onClick={() => live.call.sendDigits(digit)}>
+              {digit}
+            </Button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A call in: a modal alertdialog (focus trapped, on Answer; Escape declines; focus goes back where it was) with the caller's card. */
+function IncomingCall({ ringing, clientId, onAnswer, onDecline }: { ringing: Ringing; clientId: number; onAnswer: () => void; onDecline: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const answer = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const bodyId = useId();
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const open = dialog.current;
+    open?.showModal();
+    answer.current?.focus();
+    return () => {
+      if (open?.open) open.close();
+      if (before?.isConnected) before.focus();
+    };
+  }, []);
+  const card = ringing.card;
+  const number = formatPhone(card?.phone ?? ringing.from) || "Unknown number";
+  return (
+    <dialog
+      ref={dialog}
+      role="alertdialog"
+      aria-labelledby={titleId}
+      aria-describedby={bodyId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onDecline();
+      }}
+      className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+    >
+      <h2 id={titleId} className="section-title">
+        Incoming call
+      </h2>
+      <div id={bodyId} className="mt-2 flex flex-col gap-1">
+        <p className="text-lg font-semibold break-words">{card?.name ?? number}</p>
+        {card?.name && <p className="text-sm">{number}</p>}
+        {card && <p className="text-sm text-muted-foreground">{card.deal ? `Open deal: ${card.deal.name}${card.deal.stage ? `, ${card.deal.stage}` : ""}` : "No open deal."}</p>}
+      </div>
+      {card && (
+        <p className="mt-2 text-sm">
+          <AppLink href={`/clients/${clientId}/contacts/${card.contactId}`}>Open contact</AppLink>
+        </p>
+      )}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={onDecline}>
+          Decline
+        </Button>
+        <Button ref={answer} type="button" onClick={onAnswer}>
+          Answer
+        </Button>
+      </div>
+    </dialog>
+  );
+}

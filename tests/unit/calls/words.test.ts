@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { askWords, callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords } from "@/lib/calls/words";
+import { askWords, CALL_MODES, callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords, takesBrowserCalls } from "@/lib/calls/words";
 import { maskPhone } from "@/lib/contacts/phone";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -107,6 +107,7 @@ test("the words name no provider, promise nothing and pass the claims check", ()
   const all = [
     ...Object.values(MY_CALLS_WORDS),
     ...OUTCOMES.map((o) => o.words),
+    ...CALL_MODES.flatMap((m) => [m.label, m.how]), // Task R4b-2: Browser, My phone, Both
     ...["DND", "OPTED_OUT", "COUNSEL_HOLD", "CLOSED_DAY", "GATE_ERROR"].map((code) => callRefusal(code, "2026-10-19 05:00:00+00", "America/Chicago")),
     askWords({ business: "Northside Heating", first: "Ann", closed: true, quiet: true, local: "9:15 PM", why: "after" }),
     askWords({ business: "Northside Heating", first: "Ann", closed: false, quiet: true, local: "10:00 AM", why: "sunday" }),
@@ -117,4 +118,9 @@ test("the words name no provider, promise nothing and pass the claims check", ()
     expect(words).not.toMatch(/twilio|\bAI\b|openai|claude/i);
     expect(claimProblems(words), words).toEqual([]);
   }
+});
+
+test("calls in this browser are taken in Browser and Both only (R4b-2)", () => {
+  expect(CALL_MODES.map((m) => m.key)).toEqual(["browser", "phone", "both"]);
+  expect(["browser", "both", "phone", null, undefined, "pager"].map(takesBrowserCalls)).toEqual([true, true, false, false, false, false]);
 });

@@ -76,10 +76,10 @@ export const takesBrowserCalls = (mode: string | null | undefined) => mode === "
 export const MY_CALLS_WORDS = {
   intro: "How you take calls. These settings are yours: they apply on every client you work on.",
   how: "When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number.",
-  phoneMode: "My phone",
   cellHint: "A US or Canada mobile number. The contact sees the business number, never this one.",
   cellInvalid: "Enter a US or Canada number, like (312) 555-0123.",
   saved: "Saved. Call buttons ring this cell first.",
+  savedBrowser: "Saved. Calls ring in this browser while the app is open.",
   cleared: "Saved. Add a cell to make calls.",
   needCell: "To call, add your cell in My calls.",
   needNumber: "To call, connect a texting and calling number in Connections.",
