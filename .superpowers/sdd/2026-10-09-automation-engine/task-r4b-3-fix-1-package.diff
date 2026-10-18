@@ -1,0 +1,1057 @@
+diff --git a/docs/go-live.md b/docs/go-live.md
+index 03c9d4b1..a15dce97 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -580,4 +580,13 @@ The connection guides in the app name menus from the providers' own help pages a
+ - **Make, n8n and Google Ads lead forms** (Tasks 45 and 47, M7): the menu path to Make's **Break** error handler (`docs/connectors/recipes.md`), and whether Google's lead-form **Key** field takes the 50-character `whsec_…` key with `+`, `/` and `=` in it.
+ - **Calendly**: section 11 (d).
+ - **Twilio** (Tasks 27 to 29 and 83): a call recording plays in the app (the app fetches it with the client's Auth Token); forward one call and answer it: the answered leg's `ParentCallSid` equals the inbound call's `CallSid`; text "Stop." and "STOP!!!" to a test number and see whether Twilio itself replies with its stop confirmation (the app counts both as a stop and sends no confirmation of its own, so if Twilio does not reply, nobody confirms the stop: report it). Never share one Twilio account between staging and production. Calls in the browser (Task R4b-2), on a test client with a person in **Both**: a call out from **This browser** reaches a phone, and a call in to the client's number rings that person's open page; both prove Twilio accepts the browser identity (`u<user id without hyphens>_c<client id>`, letters, digits and `_` only). With two people ringing in the browser plus a forward number, one presses **Decline**: the others and the forward number must keep ringing (Decline ignores the call, Ruling EN315). A call out from the browser whose request carries an empty `To` dials only the contact. Deleting a client drops its calling key's secret, but the key and the "Trifecta calls in the browser" TwiML App stay in the client's own Twilio account (harmless without the secret); delete them in the Console when the client leaves.
++- **Twilio call transcripts** (Task R4b-3), on a test client with recording on and its number's "Write out recorded calls and voicemails" on (none of these blocks go-live; the engine tick's sweep reads a transcript by its id within about 15 minutes even when its callback is refused):
++  - (a) record one call and leave one voicemail: Twilio's "transcript available" request to `/api/hooks/twilio/transcript` passes the signature check (Vercel's log shows no 403 for it), and say whether it came as a form or as JSON with `bodySHA256`;
++  - (b) in the client's Twilio Console, under Conversation Intelligence, one Service "Trifecta call transcripts" (`trifecta-call-transcripts`) exists, Auto Transcribe off, PII redaction on, its webhook this app's address; note its SID's first two letters;
++  - (c) on a call in, a call out by ring-my-phone and a call out from the browser: the caller's words read "Contact" and the team's "Team" (Twilio's channel numbering);
++  - (d) read one real redacted transcript: Twilio's redaction also hides names and dates ("a visit on [DATE]"), which the AI summary then cannot use. Renan decides whether clients that are neither funding, credit nor healthcare read the unredacted text and rely on the app's own masking (cards, SSNs and any run of 8 or more digits or number words);
++  - (e) time from hang-up to the summary on screen.
++  - Healthcare (hipaa) clients: Twilio's Conversation Intelligence for Voice is HIPAA eligible (since 2025-09-30) under the client's own BAA with Twilio; the switch starts off for them (EN326) and the client turns it on once its BAA covers it. Conversation Intelligence is not PCI compliant.
++  - Retention: the app's copy of a transcript goes with its call (13 months, 5 years for funding and credit clients, a deleted client's purge), but Twilio keeps its own Transcript, like the recording, in the client's Twilio account until deleted there.
++  - The voice route's `maxDuration` is 60 s (the transcript request runs after its answer).
+ - **GoHighLevel** (Task 70): the first real send and the first real export confirm two values the GoHighLevel documentation left open: the `status` value in the send body (the app sends `pending`) and the export's date format (the app sends ISO 8601).
+diff --git a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+index 3e9fedbb..33c2f620 100644
+--- a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+@@ -84,7 +84,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
+     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
+     // the client's Twilio numbers (Task 27) and their call settings (Task 83)
+-    supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice").eq("client_id", clientId).order("e164"),
++    supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls").eq("client_id", clientId).order("e164"),
+     // the core GHL connection, which GoHighLevel texting rides on (Task 70)
+     supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
+     // the Business Profile locations whose reviews come in (Task 31)
+diff --git a/src/app/api/engine/route.ts b/src/app/api/engine/route.ts
+index 5ccbd107..b2dc10ac 100644
+--- a/src/app/api/engine/route.ts
++++ b/src/app/api/engine/route.ts
+@@ -1,12 +1,15 @@
+ import { liveProviders } from "@/lib/automation/providers";
+ import { runEngine } from "@/lib/automation/run";
++import { sweepTranscripts } from "@/lib/calls/transcripts";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { bearerMatches, failureCode } from "@/lib/sync/worker";
+ 
+ // The engine tick (spec 4.2). pg_cron calls it every 30 seconds (migration engine_cron) with `Authorization: Bearer <WORKER_SECRET>`.
+ // It is outside the proxy's session check (src/proxy.ts), so the secret is the only thing that guards it. A tick works for
+-// ENGINE_BUDGET_MS (35 s), then finishes the steps in flight.
++// ENGINE_BUDGET_MS (35 s), then finishes the steps in flight. Task R4b-3 fix round 1 (review I-1): then, in what is left of the minute
++// (until 50 s [A]), the call transcripts sweep: transcripts whose callback never came, read by their id, and summaries an after() lost.
+ export const maxDuration = 60;
++const SWEEP_UNTIL_MS = 50_000;
+ 
+ const reply = (error: string, status: number) => Response.json({ error }, { status });
+ 
+@@ -24,11 +27,14 @@ export async function POST(request: Request) {
+   if (!secret) return reply("Engine not configured", 500); // nothing more: not which variable, not what the caller sent
+   if (!bearerMatches(request.headers.get("authorization"), secret)) return reply("Unauthorized", 401);
+ 
++  const began = Date.now();
+   try {
+     const { events, started, steps, stalled } = await runEngine({ admin: createAdminSupabase(), providers: liveProviders(), alertEmails: memberEmails });
+     // EN43: steps that went up (a database error that stalls on purpose, or a lost outcome left for the next claim); each is logged
+     // by run with its code, this is the tick's count
+     if (stalled > 0) console.error("engine steps stalled", { count: stalled });
++    // a failing sweep never fails the tick: it is logged by code and tried again on the next one
++    await sweepTranscripts({ admin: createAdminSupabase(), deadline: began + SWEEP_UNTIL_MS }).catch((error: unknown) => console.error("call transcript sweep failed", { code: failureCode(error) }));
+     return Response.json({ events, started, steps });
+   } catch (error) {
+     console.error("engine failed", { code: failureCode(error) }); // the code only: a message can hold a contact
+diff --git a/src/app/api/hooks/twilio/voice/[step]/route.ts b/src/app/api/hooks/twilio/voice/[step]/route.ts
+index 0e4b5c25..faa455cc 100644
+--- a/src/app/api/hooks/twilio/voice/[step]/route.ts
++++ b/src/app/api/hooks/twilio/voice/[step]/route.ts
+@@ -48,7 +48,9 @@ import { failureCode } from "@/lib/sync/worker";
+ // calls (call_connect set it), signed over that address, and closed through call_record as a call out's end.
+ // Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
+ // address or a token.
+-export const maxDuration = 20;
++// Task R4b-3 fix round 1 (review M-4): the recording step asks Twilio to write the recording out after its answer (after() counts inside
++// this), up to four requests of 5 s on an account's first transcript, so 60 s, not 20
++export const maxDuration = 60;
+ 
+ const MAX_BODY = 65_536; // [A] a voice request is a few kilobytes
+ const E164 = /^\+[1-9][0-9]{1,14}$/;
+diff --git a/src/components/call-notes.tsx b/src/components/call-notes.tsx
+index 04137761..77d0a3ef 100644
+--- a/src/components/call-notes.tsx
++++ b/src/components/call-notes.tsx
+@@ -1,17 +1,23 @@
+ "use client";
+ 
+ import { ChevronRight, Copy, LoaderCircle } from "lucide-react";
+-import { useState } from "react";
++import { useRouter } from "next/navigation";
++import { useEffect, useState } from "react";
+ import { Button } from "@/components/ui/button";
+-import { SUMMARY_LABELS, type TranscriptView } from "@/lib/calls/words";
++import { refreshWhile, SUMMARY_LABELS, settled, type TranscriptView } from "@/lib/calls/words";
+ 
+ // Task R4b-3: under a call with a recording or voicemail, in the thread and on the contact's timeline: "Writing out …" until Twilio's
+ // callback, a failure in words, or the AI summary (three labelled lines, or why there is none) and the transcript, collapsed, with Copy.
+-// Staff see it as they see the call (calls are not money). The text is shown as text only, never as markup.
++// Staff see it as they see the call (calls are not money). The text is shown as text only, never as markup. Fix round 1: while something is
++// still coming the page looks again every 20 s [A] (I-3: the inbox's live updates listen to conversations only); each card is named by its
++// call's time (M-5: one landmark name per call); Copy that cannot reach the clipboard says so (M-6).
+ const SPEAKER = /^(Contact|Team): /;
+ 
+-export function CallNotes({ view, noun, className }: { view: TranscriptView; noun: "call" | "voicemail"; className?: string }) {
++export function CallNotes({ view, noun, when, className }: { view: TranscriptView; noun: "call" | "voicemail"; when: string; className?: string }) {
+   const [copied, setCopied] = useState("");
++  const router = useRouter();
++  const done = settled(view);
++  useEffect(() => (done ? undefined : refreshWhile(() => router.refresh())), [done, router]);
+   if (view.kind !== "done") {
+     return (
+       <p role={view.kind === "pending" ? "status" : undefined} className={`flex items-center gap-2 text-xs text-muted-foreground ${className ?? ""}`}>
+@@ -21,13 +27,16 @@ export function CallNotes({ view, noun, className }: { view: TranscriptView; nou
+     );
+   }
+   const lines = view.body === "" ? [] : view.body.split("\n");
+-  const copy = () =>
+-    navigator.clipboard.writeText(view.body).then(
+-      () => setCopied("Transcript copied."),
+-      () => setCopied("Copy did not work. Select the text and copy it."),
+-    );
++  const copy = async () => {
++    try {
++      await navigator.clipboard.writeText(view.body); // no clipboard (an insecure page, some embedded browsers) throws here
++      setCopied("Transcript copied.");
++    } catch {
++      setCopied("Copy did not work. Select the text and copy it.");
++    }
++  };
+   return (
+-    <section aria-label={noun === "call" ? "Call notes" : "Voicemail notes"} className={`w-full max-w-md overflow-hidden rounded-lg border bg-card text-left shadow-xs ${className ?? ""}`}>
++    <section aria-label={`${noun === "call" ? "Call notes" : "Voicemail notes"}, ${when}`} className={`w-full max-w-md overflow-hidden rounded-lg border bg-card text-left shadow-xs ${className ?? ""}`}>
+       {view.summary && (
+         <div className="px-3.5 py-3">
+           <h3 className="mb-2 text-xs font-semibold text-muted-foreground">AI summary</h3>
+diff --git a/src/components/contact-sections.tsx b/src/components/contact-sections.tsx
+index 48c4f802..2fb65c6c 100644
+--- a/src/components/contact-sections.tsx
++++ b/src/components/contact-sections.tsx
+@@ -281,7 +281,7 @@ export function Timeline({
+                 <p className="meta">A new {call.noun} can take a minute to be ready.</p>
+               </div>
+             )}
+-            {notes && <CallNotes view={notes.view} noun={notes.noun} className="mt-2" />}
++            {notes && <CallNotes view={notes.view} noun={notes.noun} when={formatDateTime(activity.created_at, timeZone)} className="mt-2" />}
+             </div>
+           </li>
+         );
+diff --git a/src/components/conversations/thread.tsx b/src/components/conversations/thread.tsx
+index d7e9e138..7d98be3f 100644
+--- a/src/components/conversations/thread.tsx
++++ b/src/components/conversations/thread.tsx
+@@ -235,7 +235,7 @@ function CallEntry({ c, clientId, contactId, phone, timeZone, now, day, placed,
+         </div>
+       ))}
+       {/* Task R4b-3: the transcript and its AI summary, once Twilio wrote the recording or voicemail out */}
+-      {transcript && <CallNotes view={transcriptView(transcript, now, noun)} noun={noun} className="mt-1" />}
++      {transcript && <CallNotes view={transcriptView(transcript, now, noun)} noun={noun} when={timeWords(c.created_at, timeZone)} className="mt-1" />}
+       {outcomeOffered(c, now) && <CallOutcome callId={c.id} outcome={c.outcome} locked={outcomeLocked(c.outcome_at, now)} />}
+       {phone && !calling.ready.missing && <CallButton clientId={clientId} contactId={contactId} phone={phone} ready={calling.ready} admin={calling.admin} label="Call back" />}
+     </li>
+diff --git a/src/components/phone-number-settings.tsx b/src/components/phone-number-settings.tsx
+index c6a29c5e..8925606c 100644
+--- a/src/components/phone-number-settings.tsx
++++ b/src/components/phone-number-settings.tsx
+@@ -11,7 +11,8 @@ import { CALLS_WARNING, callsSentence, FORWARD_MAX, type NumberCalls } from "@/l
+ // One number's call settings on the Twilio card (engine Task 83), in one form with one Save: "Take calls here", up to 3 numbers that ring
+ // at once, the ring time and the voicemail greeting (empty: the usual one, which names the business). Owners and admins change them; every
+ // other member reads them in one sentence. Before the first switch-on the form says what taking calls here does. Nothing here promises
+-// that the caller's number shows on a forward phone (EN145). Task 93: "Record calls" (off by default) and what callers hear first.
++// that the caller's number shows on a forward phone (EN145). Task 93: "Record calls" (off by default) and what callers hear first. Task R4b-3
++// fix round 1 (EN325, EN326): "Write out recorded calls and voicemails" (on by default; off for a hipaa client's new number) and its cost.
+ 
+ export function NumberCallSettings({ clientId, number, business, admin }: { clientId: number; number: NumberCalls; business: string; admin: boolean }) {
+   if (!admin) return <p className="text-sm">{callsSentence(number)}</p>;
+@@ -41,6 +42,7 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
+         voicemail_greeting: String(form.get(id("greeting")) ?? ""),
+         record_calls: form.get(id("record")) === "on",
+         record_notice: String(form.get(id("notice")) ?? ""),
++        transcribe_calls: form.get(id("transcribe")) === "on",
+       }),
+     );
+     if (!done) return;
+@@ -99,7 +101,7 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
+         </label>
+         <p id={id("record-hint")} className="meta">
+           Off unless you turn it on. Callers hear &quot;{number.record_notice}&quot; first, then the call is recorded once someone answers. Recordings
+-          stay in your Twilio account and play on the contact&apos;s page, like voicemails.
++          stay in your Twilio account and play on the contact&apos;s page, like voicemails. Writing them out is set below.
+         </p>
+         <TextField
+           label="What callers hear first"
+@@ -110,6 +112,14 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
+           hint="Said before the call rings while recording is on. It cannot be empty then."
+           error={fieldErrors.record_notice}
+         />
++        <label className="flex min-h-6 items-center gap-2 text-sm">
++          <input type="checkbox" name={id("transcribe")} defaultChecked={number.transcribe_calls} className="size-4" aria-describedby={id("transcribe-hint")} />
++          Write out recorded calls and voicemails
++        </label>
++        <p id={id("transcribe-hint")} className="meta">
++          Each recorded call and voicemail is written out on the contact&apos;s page, with a short AI summary where the plan includes AI. Twilio bills
++          writing them out to your Twilio account, about $0.024 a minute.
++        </p>
+         <div>
+           <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>
+             {busy ? "Saving…" : "Save call settings"}
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index e4286c0a..6f9188f3 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -1159,6 +1159,7 @@ const callsSchema = z
+       .max(200, "Use 200 characters or fewer")
+       .transform((text) => text || null),
+   })
++  .extend({ transcribe_calls: z.boolean("Tick or untick Write out recorded calls and voicemails").optional() }) // Task R4b-3 fix round 1 (EN325); left out: unchanged
+   .refine((v) => !v.record_calls || v.record_notice !== null, { path: ["record_notice"], message: "Write what callers hear first, or turn recording off." });
+ const CALLS_NO_APP_URL = "This app's web address is not set up yet, so calls cannot come here. Ask whoever runs the app.";
+ const NUMBER_GONE = "This number is not in this Twilio account any more. Refresh the page.";
+@@ -1185,6 +1186,7 @@ export async function saveNumberCalls(input: {
+   voicemail_greeting: string | null;
+   record_calls: boolean;
+   record_notice: string;
++  transcribe_calls?: boolean;
+ }): Promise<ActionResult<{ voice_on: boolean }>> {
+   return attempt(async () => {
+     const { data, db, client, userId } = await twilioAdmin(callsSchema, input);
+@@ -1219,6 +1221,7 @@ export async function saveNumberCalls(input: {
+       p_actor: userId,
+       p_record_calls: data.record_calls,
+       ...(data.record_notice !== null && { p_record_notice: data.record_notice }), // left out: the stored words stay
++      ...(data.transcribe_calls !== undefined && { p_transcribe_calls: data.transcribe_calls })
+     });
+     if (saved.error) {
+       // Twilio already sends the calls here, but the earlier setup was not kept: put it back now, or it would be lost (EN143)
+diff --git a/src/lib/calls/transcript-text.ts b/src/lib/calls/transcript-text.ts
+index 53d72ddc..a0a85c79 100644
+--- a/src/lib/calls/transcript-text.ts
++++ b/src/lib/calls/transcript-text.ts
+@@ -2,17 +2,26 @@
+ // read 2026-10-18: sentence_index, media_channel, transcript). Who spoke: a <Dial> recording is two channels, "the parent call will always be in
+ // the first channel and the child call will always be in the second" (https://www.twilio.com/docs/voice/twiml/dial, read 2026-10-18). The parent
+ // leg of a call in is the caller; of a call out it is the person who placed it (ring-my-phone's cell, or the browser). A voicemail is one
+-// channel: the caller. Card numbers and SSNs are removed here, before anything is stored or sent to the AI (stripSensitive). Pure.
++// channel: the caller. Card numbers and SSNs are removed here, before anything is stored or sent to the AI (stripSensitive); fix round 1
++// (review I-2) then any other run of 8 or more digits (a bank account, a routing number) and of 8 or more number words, which neither
++// stripSensitive nor Twilio's redaction (no bank entity) catches. Long order numbers are lost too; phone numbers Twilio redacts already. Pure.
+ import { stripSensitive } from "@/lib/funding/sensitive";
+ 
+ export type Sentence = { sentence_index: number; media_channel: number; transcript: string };
+ export const TRANSCRIPT_MAX = 60_000; // the table's ceiling: about an hour and a half of talk [A]
+ const CUT = "[The rest of the call is not shown.]";
++const WORD = "(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)";
++// 8 or more number words, with spaces, commas, dots or dashes between them
++const SPOKEN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){7,}\\b`, "gi");
++// 8 or more digits, with single spaces, dashes or dots between them (CARD_PATTERN's joining)
++const DIGITS = /\d(?:[ .-]?\d){7,}/g;
++const mask = (line: string) => stripSensitive(line).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");
+ 
+ export function transcriptText(sentences: readonly Sentence[], direction: "in" | "out"): string {
+   const spoken = sentences.filter((s) => s.transcript.trim() !== "").toSorted((a, b) => a.sentence_index - b.sentence_index);
+-  // ponytail: the lowest channel number is the parent leg (Twilio numbers them 1 and 2, or 0 and 1); one channel is a voicemail
+-  const first = Math.min(...spoken.map((s) => s.media_channel));
++  // the parent leg is channel 1, or 0 when Twilio numbers from 0 (review M-3: never the lowest that spoke; a silent caller stays the caller).
++  // ponytail: go-live check 1(c) confirms the numbering, then this can be one constant
++  const first = sentences.some((s) => s.media_channel === 0) ? 0 : 1;
+   const who = (channel: number) => ((channel === first) === (direction === "in") ? "Contact" : "Team");
+   const lines: string[] = [];
+   let last: string | null = null;
+@@ -23,7 +32,7 @@ export function transcriptText(sentences: readonly Sentence[], direction: "in" |
+     else lines.push(`${speaker}: ${words}`);
+     last = speaker;
+   }
+-  const masked = lines.map((line) => stripSensitive(line).text);
++  const masked = lines.map(mask);
+   let text = masked.join("\n");
+   if (text.length <= TRANSCRIPT_MAX) return text;
+   text = "";
+diff --git a/src/lib/calls/transcripts.ts b/src/lib/calls/transcripts.ts
+index 778dd3f2..0d858502 100644
+--- a/src/lib/calls/transcripts.ts
++++ b/src/lib/calls/transcripts.ts
+@@ -10,14 +10,21 @@
+ // One Service per account, found by its UniqueName (listed, not guessed) and made the first time; its webhook follows APP_URL. Auto-transcribe
+ // stays off (only what we ask for is written out) and Twilio's own PII redaction is on; stripSensitive then removes card numbers and SSNs
+ // again before the text is stored (transcriptText). The text and the summary are never logged; logs hold codes and ids only.
++// Fix round 1: each number's switch decides (EN325, EN326); a Service changed in the Console is put back (M-2); a callback that finds the
++// transcript still queued or in progress leaves it requested (M-1); and the engine tick's sweep (I-1) fetches by SID what a callback never
++// brought and writes a summary an after() lost, so the webhook is only the fast path.
+ import "server-only";
+ import type Anthropic from "@anthropic-ai/sdk";
+ import { after } from "next/server";
+ import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
+ import { appUrl } from "@/lib/app-url";
++import { isStatusOnly } from "@/lib/automation/content";
+ import { DbError, ProviderError } from "@/lib/automation/errors";
+-import { type TwilioAuth, twilioCall } from "@/lib/connectors/twilio/client";
+-import type { ScopedDb } from "@/lib/sync/scoped-db";
++import { type TwilioAuth, twilioCall, twilioCredentials } from "@/lib/connectors/twilio/client";
++import type { SupabaseClient } from "@supabase/supabase-js";
++import type { Database } from "@/lib/database.types";
++import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
++import { SUMMARY_SWEEP_MINUTES, TRANSCRIPT_SWEEP_HOURS } from "./words";
+ import { type Sentence, transcriptText } from "./transcript-text";
+ 
+ export const SERVICE_NAME = "trifecta-call-transcripts"; // the Service's UniqueName in the client's account
+@@ -30,7 +37,7 @@ const MAX_PAGES = 5; // [A] 5 × 5,000 sentences: far past the stored text's cei
+ export const transcriptHookUrl = () => appUrl("/api/hooks/twilio/transcript");
+ 
+ /** Work for after the answer (next/server's after, within the route's maxDuration); with no request scope (tests, scripts) it runs now.
+- *  ponytail: a lost after() leaves a transcript "requested" or a summary unwritten; the thread says so after 30 or 10 minutes [A]. */
++ *  Work an after() lost is picked up by sweepTranscripts (I-1). */
+ export async function later(work: () => Promise<unknown>): Promise<void> {
+   try {
+     after(work);
+@@ -39,12 +46,13 @@ export async function later(work: () => Promise<unknown>): Promise<void> {
+   }
+ }
+ 
+-type ServiceAnswer = { sid?: unknown; unique_name?: unknown; webhook_url?: unknown };
++type ServiceAnswer = { sid?: unknown; unique_name?: unknown; webhook_url?: unknown; webhook_http_method?: unknown; auto_transcribe?: unknown; auto_redaction?: unknown };
+ const code = (failure: unknown) => (failure instanceof ProviderError || failure instanceof DbError ? (failure.code ?? "UNEXPECTED") : "UNEXPECTED");
+ const safeCode = (value: string) => (/^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : "UNEXPECTED");
+ 
+ // The account's transcript Service: found by its UniqueName, made when missing (a second request making it at the same moment fails
+-// on the name and finds the first), its webhook pointed at this app when APP_URL changed.
++// on the name and finds the first), put back to our settings when they differ (APP_URL changed, or someone turned auto-transcribe on or
++// redaction off in the client's Console, review M-2).
+ async function transcriptService(auth: TwilioAuth): Promise<string> {
+   const find = async () => {
+     const list = await twilioCall<{ services?: ServiceAnswer[] }>(auth, "intelligence", "/v2/Services", { query: { PageSize: "100" }, deadline: soon() });
+@@ -64,17 +72,28 @@ async function transcriptService(auth: TwilioAuth): Promise<string> {
+       if (!service) throw failure;
+     }
+     if (typeof service.sid !== "string" || !SERVICE.test(service.sid)) throw new ProviderError("TWILIO_ANSWER_INVALID", 201, true, null);
+-  } else if (service.webhook_url !== url) {
+-    await twilioCall(auth, "intelligence", `/v2/Services/${service.sid as string}`, { method: "POST", form: { WebhookUrl: url, WebhookHttpMethod: "POST" }, deadline: soon() });
++  } else if (service.webhook_url !== url || String(service.webhook_http_method) !== "POST" || String(service.auto_transcribe) !== "false" || String(service.auto_redaction) !== "true") {
++    await twilioCall(auth, "intelligence", `/v2/Services/${service.sid as string}`, {
++      method: "POST",
++      form: { WebhookUrl: url, WebhookHttpMethod: "POST", AutoTranscribe: "false", AutoRedaction: "true" },
++      deadline: soon(),
++    });
+   }
+   return service.sid as string;
+ }
+ 
+-/** A recording or voicemail just completed (the voice route's recording step): ask the client's own Twilio to write it out. One per call
+- *  (the row's key): a repeated callback, or a second recording on the same call, asks nothing. Never throws: a failure is stored as a
+- *  code (the thread says it in words) and logged as one; the call itself is already recorded. ponytail: a callback that came before the
+- *  transcript id is saved finds nothing (batch transcription takes minutes); the thread then says it did not arrive after 30 minutes. */
++/** A recording or voicemail just completed (the voice route's recording step): ask the client's own Twilio to write it out, when the call's
++ *  number has its switch on (EN325; the call's own number, so calls out are covered too; no number, nothing). One per call (the row's
++ *  key): a repeated callback, or a second recording on the same call, asks nothing. Never throws: a failure is stored as a code (the
++ *  thread says it in words) and logged as one; the call itself is already recorded. A callback that comes before the transcript id is
++ *  saved finds nothing; the sweep fetches it by that id later. */
+ export async function requestTranscript(db: ScopedDb, auth: TwilioAuth, call: { id: number; recordingSid: string; seconds: number | null }): Promise<void> {
++  const read = await db.select("calls", "phone_numbers(transcribe_calls)").eq("id", call.id).maybeSingle();
++  if (read.error) {
++    console.error("call transcript: number not read", { code: `DB_${read.error.code}`, callId: call.id });
++    return;
++  }
++  if ((read.data as { phone_numbers: { transcribe_calls: boolean } | null } | null)?.phone_numbers?.transcribe_calls !== true) return;
+   const short = call.seconds !== null && call.seconds < 2; // Twilio does not transcribe under two seconds
+   const made = await db.insert("call_transcripts", { call_id: call.id, source_ref: call.recordingSid, ...(short && { status: "failed", failure: "TOO_SHORT" }) });
+   if (made.error) {
+@@ -101,16 +120,19 @@ export async function requestTranscript(db: ScopedDb, auth: TwilioAuth, call: {
+ }
+ 
+ type TranscriptAnswer = { status?: unknown };
++const ENDED = new Set(["failed", "canceled", "error"]); // Twilio's statuses that never become completed
+ type SentencesAnswer = { sentences?: Sentence[]; meta?: { next_page_url?: unknown } };
+ 
+-/** Twilio's callback said the transcript is ready: read its sentences (redacted), store the text masked, once. Returns whether this request
+- *  stored it (a repeated callback, or one racing it, stores nothing and returns false). */
++/** Twilio's callback (or the sweep) says the transcript may be ready: read it by its SID from the client's own account and, once completed,
++ *  its sentences (redacted); store the text masked, once. Still queued or in progress: nothing changes (M-1). Returns whether this request
++ *  stored text (a repeated callback, or one racing it, stores nothing and returns false). */
+ export async function receiveTranscript(db: ScopedDb, auth: TwilioAuth, row: { call_id: number; transcript_sid: string; direction: "in" | "out" }): Promise<boolean> {
+   let text: string | null = null;
+   let failure: string | null = null;
+   try {
+     const transcript = await twilioCall<TranscriptAnswer>(auth, "intelligence", `/v2/Transcripts/${row.transcript_sid}`, { deadline: soon() });
+-    if (transcript.status !== "completed") failure = "TRANSCRIPT_NOT_COMPLETED";
++    if (ENDED.has(String(transcript.status))) failure = "TRANSCRIPT_FAILED";
++    else if (transcript.status !== "completed") return false;
+     else {
+       const sentences: Sentence[] = [];
+       let path: string | null = `/v2/Transcripts/${row.transcript_sid}/Sentences`;
+@@ -185,3 +207,78 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
+     console.error("call summary: failed", { code: code(failure), callId });
+   }
+ }
++
++// ---------------------------------------------------------------- the sweep (review I-1)
++
++const SWEEP_AFTER_MINUTES = 15; // [A] a callback normally comes within minutes; before this the sweep leaves a transcript to it
++const SUMMARY_AFTER_MINUTES = 10; // [A] the summary is written right after the text; a later one was lost with its after()
++const SWEEP_ROWS = 10; // [A] transcripts per tick, each a few requests of at most 5 s
++const SWEEP_SUMMARIES = 3; // [A] summaries per tick, each up to 20 s of the AI
++const NEEDS_MS = { transcript: 3 * DEADLINE_MS, summary: 25_000 }; // what one more of each needs before the tick's deadline
++
++type SweepRow = {
++  call_id: number;
++  client_id: number;
++  transcript_sid: string | null;
++  calls: { direction: string; clients: { pack_key: string | null; deleted_at: string | null } | null } | null;
++};
++
++/** The engine tick's sweep, after runEngine, until `deadline` (epoch ms): (a) transcripts requested 15 minutes to 24 hours ago [A] whose
++ *  callback never came (refused, early, lost) are read by their SID from the client's own Twilio account, then summarized; (b) stored
++ *  transcripts whose summary was not written 10 to 60 minutes after the text [A] (a lost after()) are summarized. Bounded per tick; one
++ *  client's failure never stops the others; logs hold codes and ids only. The one cross-client read is here (ruling 53); everything after
++ *  it is scoped to the row's client. */
++export async function sweepTranscripts(opts: { admin: SupabaseClient<Database>; deadline: number; ai?: Anthropic }): Promise<{ transcripts: number; summaries: number }> {
++  const { admin } = opts;
++  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
++  const columns = "call_id, client_id, transcript_sid, calls(direction, clients(pack_key, deleted_at))";
++  const live = (row: SweepRow) => !!row.calls?.clients && row.calls.clients.deleted_at === null;
++  let transcripts = 0;
++  let summaries = 0;
++
++  const lost = await admin
++    .from("call_transcripts")
++    .select(columns)
++    .eq("status", "requested")
++    .not("transcript_sid", "is", null)
++    .lt("created_at", ago(SWEEP_AFTER_MINUTES))
++    .gt("created_at", ago(TRANSCRIPT_SWEEP_HOURS * 60))
++    .order("created_at")
++    .limit(SWEEP_ROWS);
++  if (lost.error) throw new DbError("find transcripts not back", lost.error.code);
++  for (const row of (lost.data ?? []) as unknown as SweepRow[]) {
++    if (Date.now() + NEEDS_MS.transcript > opts.deadline) break;
++    if (!live(row)) continue;
++    const db = scopedDb(admin, row.client_id);
++    try {
++      const { auth } = await twilioCredentials(db, { connected: false });
++      const stored = await receiveTranscript(db, auth, { call_id: row.call_id, transcript_sid: row.transcript_sid!, direction: row.calls!.direction === "out" ? "out" : "in" });
++      transcripts++;
++      if (stored && summaries < SWEEP_SUMMARIES && Date.now() + NEEDS_MS.summary <= opts.deadline) {
++        await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls!.clients!.pack_key), ai: opts.ai });
++        summaries++;
++      }
++    } catch (failure) {
++      console.error("call transcript sweep: not read", { code: safeCode(code(failure)), callId: row.call_id });
++    }
++  }
++
++  const unwritten = await admin
++    .from("call_transcripts")
++    .select(columns)
++    .eq("status", "done")
++    .is("summary", null)
++    .is("summary_skip", null)
++    .lt("updated_at", ago(SUMMARY_AFTER_MINUTES))
++    .gt("updated_at", ago(SUMMARY_SWEEP_MINUTES))
++    .order("updated_at")
++    .limit(SWEEP_SUMMARIES);
++  if (unwritten.error) throw new DbError("find summaries not written", unwritten.error.code);
++  for (const row of (unwritten.data ?? []) as unknown as SweepRow[]) {
++    if (summaries >= SWEEP_SUMMARIES || Date.now() + NEEDS_MS.summary > opts.deadline) break;
++    if (!live(row)) continue;
++    await summarizeCall(scopedDb(admin, row.client_id), row.call_id, { statusOnly: isStatusOnly(row.calls!.clients!.pack_key), ai: opts.ai });
++    summaries++;
++  }
++  return { transcripts, summaries };
++}
+diff --git a/src/lib/calls/words.ts b/src/lib/calls/words.ts
+index 36308ea7..4359785b 100644
+--- a/src/lib/calls/words.ts
++++ b/src/lib/calls/words.ts
+@@ -133,8 +133,12 @@ export function callRefusal(reason: string, until: string | undefined, timeZone:
+ 
+ export const SUMMARY_LABELS = ["Wanted", "Agreed", "Next step"] as const;
+ export const summaryLines = (summary: string | null): string[] | null => (summary === null ? null : summary.split("\n"));
+-const TRANSCRIPT_LATE_MINUTES = 30; // [A] Twilio's batch transcription takes minutes; past this the callback is taken as lost
+-const SUMMARY_LATE_MINUTES = 10; // [A] the summary is written right after the transcript (one call to the AI, 20 s at most)
++const TRANSCRIPT_SLOW_MINUTES = 30; // [A] Twilio's batch transcription takes minutes; past this it is "still being written"
++// EN327: the engine tick's sweep fetches a transcript whose callback never came until 24 h [A] after the request; only then it did not arrive
++export const TRANSCRIPT_SWEEP_HOURS = 24;
++// the summary is written right after the transcript; the sweep writes a lost one again until an hour [A] after the text was stored
++export const SUMMARY_SWEEP_MINUTES = 60;
++export const REFRESH_MS = 20_000; // [A] review I-3: how often the notes look again while something is still coming
+ 
+ const SKIP_WORDS: Record<string, string> = {
+   AI_PACK_EXCLUDED: "No AI summary: AI is off for funding and credit clients.",
+@@ -156,16 +160,27 @@ export type TranscriptView =
+  *  words, or the text with its summary (or why there is none, or that it is being written). */
+ export function transcriptView(row: TranscriptRow, now: Date, noun: "call" | "voicemail"): TranscriptView {
+   const minutes = (iso: string) => (now.getTime() - Date.parse(iso)) / 60_000;
++  // review M-9: a failure says what to do instead
++  const listen = noun === "call" ? "Play the recording to hear the call." : "Play the voicemail to hear it.";
+   if (row.status === "requested") {
+-    return minutes(row.created_at) > TRANSCRIPT_LATE_MINUTES
+-      ? { kind: "failed", words: "The transcript did not arrive." }
+-      : { kind: "pending", words: `Writing out the ${noun}. This takes a minute or two.` };
++    const age = minutes(row.created_at);
++    if (age > TRANSCRIPT_SWEEP_HOURS * 60) return { kind: "failed", words: `The transcript did not arrive. ${listen}` };
++    return { kind: "pending", words: age > TRANSCRIPT_SLOW_MINUTES ? "The transcript is still being written." : `Writing out the ${noun}. This takes a minute or two.` };
+   }
+   if (row.status !== "done" || row.body === null) {
+-    return { kind: "failed", words: row.failure === "TOO_SHORT" ? "The recording is too short to write out." : "The transcript could not be made." };
++    return { kind: "failed", words: row.failure === "TOO_SHORT" ? "The recording is too short to write out." : `The transcript could not be made. ${listen}` };
+   }
+   const summary = summaryLines(row.summary);
+-  const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_LATE_MINUTES;
++  const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_SWEEP_MINUTES;
+   const why = summary || writing ? null : (SKIP_WORDS[row.summary_skip ?? ""] ?? NOT_WRITTEN);
+   return { kind: "done", body: row.body, summary, why, writing };
+ }
++
++/** Whether nothing more can arrive for these notes (review I-3): no refresh is needed. */
++export const settled = (view: TranscriptView): boolean => view.kind === "failed" || (view.kind === "done" && !view.writing);
++
++/** Calls `refresh` every REFRESH_MS until the returned stop is called (CallNotes: router.refresh() while the notes are not settled). */
++export function refreshWhile(refresh: () => void, ms = REFRESH_MS): () => void {
++  const timer = setInterval(refresh, ms);
++  return () => clearInterval(timer);
++}
+diff --git a/src/lib/connectors/twilio/spec.ts b/src/lib/connectors/twilio/spec.ts
+index f7d637c4..6039ffbf 100644
+--- a/src/lib/connectors/twilio/spec.ts
++++ b/src/lib/connectors/twilio/spec.ts
+@@ -67,13 +67,15 @@ export type NumberCalls = {
+   voicemail_greeting: string | null;
+   record_calls: boolean;
+   record_notice: string;
++  transcribe_calls: boolean; // Task R4b-3 fix round 1 (EN325): recorded calls and voicemails written out
+ };
+ 
+ /** The settings in one sentence, for staff (no promise that the caller's number shows on the forward phone, EN145). */
+ export function callsSentence(n: NumberCalls): string {
+   if (!n.voice_on) return `Calls to ${n.e164}: not taken here.`;
+   const greeting = n.voicemail_greeting ? "your own greeting" : "the usual greeting";
+-  if (n.forward_to.length === 0) return `Calls to ${n.e164}: taken here, straight to voicemail with ${greeting}.`;
++  const written = n.transcribe_calls ? (n.record_calls && n.forward_to.length > 0 ? " Recorded calls and voicemails are written out." : " Voicemails are written out.") : "";
++  if (n.forward_to.length === 0) return `Calls to ${n.e164}: taken here, straight to voicemail with ${greeting}.${written}`;
+   const recorded = n.record_calls ? ` Calls are recorded; callers hear "${n.record_notice}" first.` : "";
+-  return `Calls to ${n.e164}: taken here, ringing ${n.forward_to.join(", ")} for ${n.ring_seconds} seconds, then voicemail with ${greeting}.${recorded}`;
++  return `Calls to ${n.e164}: taken here, ringing ${n.forward_to.join(", ")} for ${n.ring_seconds} seconds, then voicemail with ${greeting}.${recorded}${written}`;
+ }
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 2dd27218..9af1c9a8 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1947,14 +1947,14 @@ isOneToOne: false
+                   ]
+                 },"phone_numbers": {
+                   Row: {
+-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
++                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
++                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                   }
+                   Update: {
+-                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"provider"?: string,"provider_ref"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
++                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"provider"?: string,"provider_ref"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                   }
+                   Relationships: [
+                     {
+@@ -3849,7 +3849,7 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
+                            },
+ "number_calls_set":
+-{ Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_record_calls"?: boolean,"p_record_notice"?: string,"p_ring_seconds": number,"p_voice_on": boolean }; Returns: undefined
++{ Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_record_calls"?: boolean,"p_record_notice"?: string,"p_ring_seconds": number,"p_transcribe_calls"?: boolean,"p_voice_on": boolean }; Returns: undefined
+                            },
+ "number_voice_before":
+ { Args: { "p_client_id": number,"p_phone_number_id": number }; Returns: Json
+diff --git a/supabase/migrations/20261018184723_call_transcripts_switch.sql b/supabase/migrations/20261018184723_call_transcripts_switch.sql
+new file mode 100644
+index 00000000..611940ac
+--- /dev/null
++++ b/supabase/migrations/20261018184723_call_transcripts_switch.sql
+@@ -0,0 +1,65 @@
++-- Task R4b-3 fix round 1, Rulings EN325 and EN326: each number's switch "Write out recorded calls and voicemails". Transcription is billed
++-- by Twilio to the client's own account (about $0.024 a minute [A]), so an owner or admin can turn it off per number. It is on by default,
++-- except where the client's pack is hipaa (the client needs a Twilio BAA that covers Intelligence first), and it is never empty.
++--  * phone_numbers.transcribe_calls boolean not null default true: existing numbers get the default now; a new number of a hipaa client
++--    starts off through a definer trigger (private.phone_numbers_transcribe_default, which reads the client's pack through
++--    private.pack_hipaa, the same test as ai_step_facts: the pack version's compliance_flags hold 'hipaa'); the owner turns it on through
++--    number_calls_set. Members read it with the rest of the number.
++--  * public.number_calls_set takes it as a trailing argument p_transcribe_calls (null: unchanged), so it is dropped and re-created from its
++--    newest body (20261014131505_call_recording.sql) with no overload left; grants restated. Nothing else is re-created.
++
++create function private.pack_hipaa(p_client_id bigint) returns boolean
++language sql stable security definer set search_path = ''
++as $$
++  select coalesce((select coalesce(p.definition -> 'compliance_flags', '[]'::jsonb) ? 'hipaa'
++                   from public.clients c
++                   join public.packs p on p.key = c.pack_key and p.version = c.pack_version
++                   where c.id = p_client_id), false);
++$$;
++revoke execute on function private.pack_hipaa(bigint) from public, anon, authenticated, service_role;
++
++alter table public.phone_numbers add column transcribe_calls boolean not null default true;
++update public.phone_numbers n set transcribe_calls = false where private.pack_hipaa(n.client_id);
++
++create function private.phone_numbers_transcribe_default() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if private.pack_hipaa(new.client_id) then
++    new.transcribe_calls := false; -- EN326: a hipaa client's new number starts off
++  end if;
++  return new;
++end;
++$$;
++revoke execute on function private.phone_numbers_transcribe_default() from public, anon, authenticated, service_role;
++create trigger phone_numbers_transcribe_default before insert on public.phone_numbers
++  for each row execute function private.phone_numbers_transcribe_default();
++
++drop function public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text);
++create function public.number_calls_set(p_client_id bigint, p_phone_number_id bigint, p_voice_on boolean, p_forward_to text[], p_ring_seconds int,
++                                        p_greeting text, p_before jsonb, p_actor uuid,
++                                        p_record_calls boolean default null, p_record_notice text default null,
++                                        p_transcribe_calls boolean default null) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  update public.phone_numbers n
++  set voice_on = p_voice_on, forward_to = coalesce(p_forward_to, '{}'), ring_seconds = p_ring_seconds, voicemail_greeting = p_greeting,
++      record_calls = coalesce(p_record_calls, n.record_calls), record_notice = coalesce(p_record_notice, n.record_notice),
++      transcribe_calls = coalesce(p_transcribe_calls, n.transcribe_calls)
++  where n.id = p_phone_number_id and n.client_id = p_client_id;
++  if not found then
++    raise exception 'number not found' using errcode = 'P0002';
++  end if;
++  if p_voice_on and p_before is not null then
++    insert into private.number_voice_before (phone_number_id, before) values (p_phone_number_id, p_before) on conflict (phone_number_id) do nothing;
++  elsif not p_voice_on then
++    delete from private.number_voice_before b where b.phone_number_id = p_phone_number_id;
++  end if;
++  perform private.audit(c.agency_id, c.id, 'messaging.number_calls_set', 'phone_number', p_phone_number_id::text, null, null, p_actor)
++  from public.clients c
++  where c.id = p_client_id;
++end;
++$$;
++revoke execute on function public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean) from public, anon, authenticated;
++grant execute on function public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean) to service_role;
+diff --git a/supabase/tests/call_transcripts.test.sql b/supabase/tests/call_transcripts.test.sql
+index efd598ee..6fc07468 100644
+--- a/supabase/tests/call_transcripts.test.sql
++++ b/supabase/tests/call_transcripts.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(36);
++select plan(46);
+ 
+ -- Self-contained (as calls.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
+ do $$ begin
+@@ -132,5 +132,31 @@ select is((select code from private.purge_deleted_clients() where client_id = (s
+ select is((select count(*) from call_transcripts where client_id = (select c from fx)), 0::bigint, 'and its calls'' transcripts with it');
+ select is((select count(*) from call_transcripts where client_id = (select a from fx)), 1::bigint, 'another client''s stay');
+ 
++-- ---------------------------------------------------------------- fix round 1, EN325/EN326: each number's transcript switch
++
++insert into packs (key, version, name, archetype, definition) values ('r4b3-med', 1, 'R4b-3 med', 'visit', '{"compliance_flags": ["hipaa"], "extensions": {}}');
++insert into clients (agency_id, name, pack_key, pack_version, created_at) select id, 'Med', 'r4b3-med', 1, now() - interval '1 day' from agencies where name = 'agency-1';
++insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550401', 'PN' || md5('a401') from clients where name = 'A';
++insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550402', 'PN' || md5('m402') from clients where name = 'Med';
++select is((select transcribe_calls from phone_numbers where e164 = '+13125550401'), true, 'a number writes out its recordings by default (EN325)');
++select is((select transcribe_calls from phone_numbers where e164 = '+13125550402'), false, 'a hipaa client''s number does not, until the owner turns it on (EN326)');
++select public.number_calls_set((select id from clients where name = 'Med'), (select id from phone_numbers where e164 = '+13125550402'), false, '{}', 20, null, null,
++                               '11111111-1111-1111-1111-111111111111', null, null, true);
++select is((select transcribe_calls from phone_numbers where e164 = '+13125550402'), true, 'the owner turns it on for a hipaa client''s number');
++select is((select attnotnull from pg_attribute where attrelid = 'public.phone_numbers'::regclass and attname = 'transcribe_calls'), true, 'the switch is never empty');
++select public.number_calls_set((select id from clients where name = 'A'), (select id from phone_numbers where e164 = '+13125550401'), false, '{}', 20, null, null,
++                               '11111111-1111-1111-1111-111111111111', null, null, false);
++select is((select transcribe_calls from phone_numbers where e164 = '+13125550401'), false, 'number_calls_set turns it off');
++select public.number_calls_set((select id from clients where name = 'A'), (select id from phone_numbers where e164 = '+13125550401'), false, '{}', 20, null, null,
++                               '11111111-1111-1111-1111-111111111111');
++select is((select transcribe_calls from phone_numbers where e164 = '+13125550401'), false, 'left out, it stays as it was');
++select ok(not has_function_privilege('authenticated', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)', 'execute')
++          and has_function_privilege('service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)', 'execute'),
++  'number_calls_set: the service role only');
++select is((select count(*) from pg_proc where proname = 'number_calls_set'), 1::bigint, 'no overload is left');
++select ok(not has_function_privilege('authenticated', 'private.pack_hipaa(bigint)', 'execute') and not has_function_privilege('service_role', 'private.pack_hipaa(bigint)', 'execute'),
++  'pack_hipaa is for the database itself');
++select is((select prosecdef from pg_proc where oid = 'private.phone_numbers_transcribe_default()'::regprocedure), true, 'the default is set by a definer trigger (it reads the pack)');
++
+ select * from finish();
+ rollback;
+diff --git a/supabase/tests/calls.test.sql b/supabase/tests/calls.test.sql
+index fe215ee9..c5bc5fc0 100644
+--- a/supabase/tests/calls.test.sql
++++ b/supabase/tests/calls.test.sql
+@@ -168,15 +168,15 @@ select is((select count(*) from information_schema.tables where table_schema = '
+ reset role;
+ 
+ select is((select count(*) from pg_proc p
+-           where p.oid in ('public.call_record(bigint, jsonb)'::regprocedure, 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text)'::regprocedure,
++           where p.oid in ('public.call_record(bigint, jsonb)'::regprocedure, 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)'::regprocedure,
+                            'public.number_voice_before(bigint, bigint)'::regprocedure, 'private.enrollment_from_call()'::regprocedure)
+              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
+   4::bigint, 'the four are postgres-owned definers with an empty search_path');
+ select is((select array_agg(f || ':' || r order by f, r) from unnest(array['anon', 'authenticated', 'service_role']) r,
+-             unnest(array['public.call_record(bigint, jsonb)', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text)',
++             unnest(array['public.call_record(bigint, jsonb)', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)',
+                           'public.number_voice_before(bigint, bigint)', 'private.enrollment_from_call()', 'private.calls_trim()']) f
+            where has_function_privilege(r, f, 'execute')),
+-  array['public.call_record(bigint, jsonb):service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text):service_role',
++  array['public.call_record(bigint, jsonb):service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean):service_role',
+         'public.number_voice_before(bigint, bigint):service_role'],
+   'only the service role runs them; no API role runs the trigger or the trim');
+ 
+diff --git a/tests/e2e/calls-transcripts.spec.ts b/tests/e2e/calls-transcripts.spec.ts
+index 30c0f2c1..f1d49333 100644
+--- a/tests/e2e/calls-transcripts.spec.ts
++++ b/tests/e2e/calls-transcripts.spec.ts
+@@ -98,10 +98,8 @@ test.describe.serial("call transcripts", () => {
+     await axe(page);
+ 
+     await ready(account, transcript);
+-    await expect(async () => {
+-      await page.reload();
+-      await expect(page.getByRole("region", { name: "Call notes" }).getByRole("heading", { name: "AI summary" })).toBeVisible({ timeout: 1_000 });
+-    }).toPass({ timeout: 20_000 });
++    // fix round 1 (review I-3): no reload; the notes look again every 20 s [A] while the transcript is still coming
++    await expect(page.getByRole("region", { name: "Call notes" }).getByRole("heading", { name: "AI summary" })).toBeVisible({ timeout: 45_000 });
+     expect(claude.requests).toEqual([{ model: "claude-haiku-5-5" }]);
+     const call = page.getByRole("region", { name: "Call notes" });
+     await expect(call.getByRole("definition")).toHaveText([claude.answer.wanted!, claude.answer.agreed!, claude.answer.next_step!]);
+diff --git a/tests/e2e/calls.spec.ts b/tests/e2e/calls.spec.ts
+index 41ad8f70..d0c1c754 100644
+--- a/tests/e2e/calls.spec.ts
++++ b/tests/e2e/calls.spec.ts
+@@ -101,6 +101,22 @@ test.describe.serial("calls", () => {
+     await hydrated(page);
+     await openConnection(card(page));
+     await expect(card(page).getByRole("group", { name: "Calls to +13125550188" }).getByLabel("Record calls")).toBeChecked();
++    // Task R4b-3 fix round 1 (EN325): writing recordings out is on by default, says who bills it, and can be turned off
++    const group = card(page).getByRole("group", { name: "Calls to +13125550188" });
++    const transcribe = group.getByLabel("Write out recorded calls and voicemails");
++    await expect(transcribe).toBeChecked();
++    await expect(transcribe).toHaveAccessibleDescription(/Twilio bills writing them out to your Twilio account, about \$0\.024 a minute\./);
++    await transcribe.uncheck();
++    await group.getByRole("button", { name: "Save call settings" }).click();
++    await expect(group.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
++    await page.reload();
++    await hydrated(page);
++    await openConnection(card(page));
++    const again = card(page).getByRole("group", { name: "Calls to +13125550188" });
++    await expect(again.getByLabel("Write out recorded calls and voicemails")).not.toBeChecked();
++    await again.getByLabel("Write out recorded calls and voicemails").check();
++    await again.getByRole("button", { name: "Save call settings" }).click();
++    await expect(again.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+     expect(violations.map((v) => v.id)).toEqual([]);
+   });
+@@ -128,7 +144,7 @@ test.describe.serial("calls", () => {
+     await hydrated(page);
+     const twilioCard = card(page);
+     await expect(twilioCard).toContainText(
+-      'Calls to +13125550188: taken here, ringing +13125550100 for 20 seconds, then voicemail with the usual greeting. Calls are recorded; callers hear "This call may be recorded." first.',
++      'Calls to +13125550188: taken here, ringing +13125550100 for 20 seconds, then voicemail with the usual greeting. Calls are recorded; callers hear "This call may be recorded." first. Recorded calls and voicemails are written out.',
+     );
+     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
+   });
+diff --git a/tests/integration/call-transcripts.test.ts b/tests/integration/call-transcripts.test.ts
+index 3ccbefa7..fcda5ad4 100644
+--- a/tests/integration/call-transcripts.test.ts
++++ b/tests/integration/call-transcripts.test.ts
+@@ -13,10 +13,10 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
+ import { POST as transcriptRoute } from "@/app/api/hooks/twilio/transcript/route";
+ import { POST as voiceRoute } from "@/app/api/hooks/twilio/voice/[step]/route";
+ import { attachTwilioNumbers, connectTwilio, saveNumberCalls } from "@/lib/actions/connections";
+-import { SERVICE_NAME, summarizeCall } from "@/lib/calls/transcripts";
++import { SERVICE_NAME, summarizeCall, sweepTranscripts } from "@/lib/calls/transcripts";
+ import { twilioSignature } from "@/lib/connectors/twilio/signature";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+-import { Fixture, localAdmin, type Member, ok } from "./db";
++import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+ import { type MockAccount, type MockNumber, type MockSentence, startTwilioMock, type TwilioMock } from "./mocks/twilio";
+ 
+ const admin = localAdmin();
+@@ -204,7 +204,7 @@ test("many sentences come over pages; nobody speaking stores empty text and no s
+   const l = c.account.transcripts.find((x) => x.source_sid === lost.recording)!;
+   l.status = "failed";
+   expect(await hook(ready(c.account, l.sid), c.account.token)).toBe(200);
+-  expect(await rowOf(lost.callId)).toMatchObject({ status: "failed", failure: "TRANSCRIPT_NOT_COMPLETED", body: null });
++  expect(await rowOf(lost.callId)).toMatchObject({ status: "failed", failure: "TRANSCRIPT_FAILED", body: null });
+ });
+ 
+ test("a voicemail under two seconds is not sent to Twilio; Twilio refusing the request is stored as a failure", async () => {
+@@ -262,3 +262,74 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
+   expect((await rowOf(limited))?.summary_skip).toBe("AI_REPLIES_USED_UP");
+   expect(ai.create).not.toHaveBeenCalled();
+ });
++
++// ---------------------------------------------------------------- fix round 1
++
++test("EN325: with the number's switch off, a recording is not written out: no Service, no Transcript, no row", async () => {
++  const c = await recordingClient("Transcripts off");
++  ok(await admin.from("phone_numbers").update({ transcribe_calls: false }).eq("client_id", c.clientId).select("id"), "turn writing out off");
++  const call = await recorded(c);
++  expect(c.account.intelligence).toHaveLength(0);
++  expect(c.account.transcripts).toHaveLength(0);
++  expect(await rowOf(call.callId)).toBeNull();
++  // a call out on that number too: the call's own number decides
++  ok(await admin.from("phone_numbers").update({ transcribe_calls: true }).eq("client_id", c.clientId).select("id"), "turn it back on");
++  const again = await recorded(c);
++  expect(c.account.transcripts).toHaveLength(1);
++  expect((await rowOf(again.callId))?.status).toBe("requested");
++});
++
++test("M-1: a callback that reads the transcript still queued or in progress leaves it requested; M-2: a Service changed in the Console is put back", async () => {
++  const c = await recordingClient("Transcripts M1");
++  const call = await recorded(c);
++  const t = c.account.transcripts[0]!;
++  t.status = "in-progress";
++  expect(await hook(ready(c.account, t.sid), c.account.token)).toBe(200);
++  expect(await rowOf(call.callId)).toMatchObject({ status: "requested", failure: null });
++  // someone turned auto-transcribe on and redaction off in the client's Console: the next request puts both back, with the webhook
++  const service = c.account.intelligence[0]!;
++  service.auto_transcribe = "true";
++  service.auto_redaction = "false";
++  await recorded(c);
++  expect(service).toMatchObject({ auto_transcribe: "false", auto_redaction: "true", webhook_url: `${APP}/api/hooks/twilio/transcript`, webhook_http_method: "POST" });
++});
++
++test("I-1: the engine tick's sweep fetches a transcript whose callback never came, writes a lost summary, and calls nothing twice", async () => {
++  const c = await recordingClient("Transcripts sweep");
++  await withAddon(c.clientId);
++  const lost = await recorded(c);
++  const t = c.account.transcripts.find((x) => x.source_sid === lost.recording)!;
++  t.status = "completed";
++  t.sentences = sentences();
++  const ai = fakeAi();
++  const sweep = () => sweepTranscripts({ admin, ai: ai.client, deadline: Date.now() + 50_000 });
++  // too new: the callback may still come (15 minutes [A])
++  await sweep();
++  expect((await rowOf(lost.callId))?.status).toBe("requested");
++  await admin.from("call_transcripts").update({ created_at: new Date(Date.now() - 20 * 60_000).toISOString() }).eq("call_id", lost.callId);
++  await sweep();
++  expect(await rowOf(lost.callId)).toMatchObject({ status: "done", body: expect.stringContaining("Contact: Hi"), summary: `${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}` });
++  expect(ai.create).toHaveBeenCalledTimes(1);
++  // a stored transcript whose summary was lost (after() cut off): written by the sweep after 10 minutes [A]
++  const quiet = await recorded(c, "RecordVerb", "30");
++  const q = c.account.transcripts.find((x) => x.source_sid === quiet.recording)!;
++  q.status = "completed";
++  q.sentences = sentences();
++  expect(await hook(ready(c.account, q.sid), c.account.token)).toBe(200); // the route's own try finds no key
++  // set_updated_at would put the time back to now: the change goes in with triggers off, as a lost after() leaves it
++  superuserExec(`do $$ begin set local session_replication_role = replica; update public.call_transcripts set summary_skip = null, updated_at = now() - interval '15 minutes' where call_id = ${quiet.callId}; end $$`);
++  await sweep();
++  expect((await rowOf(quiet.callId))?.summary).toBe(`${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}`);
++  expect(ai.create).toHaveBeenCalledTimes(2);
++  // a third sweep finds nothing to do; one still in progress at Twilio stays requested; one older than 24 hours [A] is left alone
++  const slow = await recorded(c, "RecordVerb", "30");
++  c.account.transcripts.find((x) => x.source_sid === slow.recording)!.status = "in-progress";
++  const old = await recorded(c, "RecordVerb", "30");
++  c.account.transcripts.find((x) => x.source_sid === old.recording)!.status = "completed";
++  await admin.from("call_transcripts").update({ created_at: new Date(Date.now() - 20 * 60_000).toISOString() }).eq("call_id", slow.callId);
++  await admin.from("call_transcripts").update({ created_at: new Date(Date.now() - 25 * 3_600_000).toISOString() }).eq("call_id", old.callId);
++  await sweep();
++  expect(ai.create).toHaveBeenCalledTimes(2);
++  expect((await rowOf(slow.callId))?.status).toBe("requested");
++  expect((await rowOf(old.callId))?.status).toBe("requested");
++});
+diff --git a/tests/integration/mocks/twilio.ts b/tests/integration/mocks/twilio.ts
+index e12fa944..1cd70e0f 100644
+--- a/tests/integration/mocks/twilio.ts
++++ b/tests/integration/mocks/twilio.ts
+@@ -403,6 +403,8 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
+       if (!service) return error(response, 404, 20404, "The requested resource was not found");
+       if (form.WebhookUrl !== undefined) service.webhook_url = form.WebhookUrl;
+       if (form.WebhookHttpMethod !== undefined) service.webhook_http_method = form.WebhookHttpMethod;
++      if (form.AutoTranscribe !== undefined) service.auto_transcribe = form.AutoTranscribe;
++      if (form.AutoRedaction !== undefined) service.auto_redaction = form.AutoRedaction;
+       return json(response, 200, { ...service, account_sid: account.sid });
+     }
+     if (path === "/v2/Transcripts" && method === "POST") {
+diff --git a/tests/unit/calls/call-notes.test.ts b/tests/unit/calls/call-notes.test.ts
+index a7d12a31..1c526d9d 100644
+--- a/tests/unit/calls/call-notes.test.ts
++++ b/tests/unit/calls/call-notes.test.ts
+@@ -1,17 +1,19 @@
+ import { createElement } from "react";
+ import { renderToStaticMarkup } from "react-dom/server";
+-import { describe, expect, test } from "vitest";
++import { describe, expect, test, vi } from "vitest";
++
++vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
+ import { CallNotes } from "@/components/call-notes";
+ import { Timeline } from "@/components/contact-sections";
+ import type { TranscriptView } from "@/lib/calls/words";
+ 
+ // Task R4b-3: what the thread and the contact's timeline show under a call with a recording or voicemail.
+-const html = (view: TranscriptView, noun: "call" | "voicemail" = "call") => renderToStaticMarkup(createElement(CallNotes, { view, noun }));
++const html = (view: TranscriptView, noun: "call" | "voicemail" = "call") => renderToStaticMarkup(createElement(CallNotes, { view, noun, when: "4:12 PM" }));
+ 
+ describe("CallNotes", () => {
+   test("the summary as three labelled lines, the transcript collapsed with who said what, and Copy", () => {
+     const out = html({ kind: "done", body: "Contact: The AC blows <b>warm</b> air.\nTeam: Thursday works.", summary: ["A visit.", "Thursday.", "Text the booking."], why: null, writing: false });
+-    expect(out).toContain('aria-label="Call notes"');
++    expect(out).toContain('aria-label="Call notes, 4:12 PM"'); // review M-5: one name per call
+     expect(out).toContain("<h3");
+     expect(out).toContain("AI summary");
+     expect(out).toMatch(/<dt[^>]*>Wanted<\/dt><dd[^>]*>A visit\.<\/dd>/);
+@@ -32,7 +34,7 @@ describe("CallNotes", () => {
+     );
+     expect(html({ kind: "done", body: "Contact: hi", summary: null, why: null, writing: true })).toMatch(/role="status"[^>]*>.*Writing the AI summary\./);
+     const silent = html({ kind: "done", body: "", summary: null, why: "Nobody spoke on this recording.", writing: false }, "voicemail");
+-    expect(silent).toContain('aria-label="Voicemail notes"');
++    expect(silent).toContain('aria-label="Voicemail notes, 4:12 PM"');
+     expect(silent).not.toContain("<details");
+   });
+ 
+diff --git a/tests/unit/calls/transcript.test.ts b/tests/unit/calls/transcript.test.ts
+index 1a302325..0bb0ddc0 100644
+--- a/tests/unit/calls/transcript.test.ts
++++ b/tests/unit/calls/transcript.test.ts
+@@ -1,6 +1,7 @@
+ import { describe, expect, it } from "vitest";
+ import { TRANSCRIPT_MAX, transcriptText } from "@/lib/calls/transcript-text";
+-import { SUMMARY_LABELS, summaryLines, transcriptView } from "@/lib/calls/words";
++import { refreshWhile, SUMMARY_LABELS, settled, summaryLines, transcriptView } from "@/lib/calls/words";
++import { vi } from "vitest";
+ 
+ // Task R4b-3: a call's transcript as stored (who said what, card numbers and SSNs removed) and as the thread shows it.
+ const s = (sentence_index: number, media_channel: number, transcript: string) => ({ sentence_index, media_channel, transcript });
+@@ -26,6 +27,24 @@ describe("transcriptText", () => {
+     expect(text).toContain("[removed]");
+   });
+ 
++  // fix round 1, M-3: the parent leg is channel 1 (0 when Twilio numbers from 0), not the lowest channel that spoke
++  it("a call in where only the team's channel spoke: still the team", () => {
++    expect(transcriptText([s(0, 2, "Hello? Is anyone there?")], "in")).toBe("Team: Hello? Is anyone there?");
++    expect(transcriptText([s(0, 1, "Hi."), s(1, 0, "Hello.")], "in")).toBe("Team: Hi.\nContact: Hello.");
++  });
++
++  // fix round 1, I-2: any other long number (a bank account, a routing number), in digits or said as words, is removed too
++  it("runs of 8 or more digits or number words are removed; short numbers and amounts stay", () => {
++    const t = (words: string) => transcriptText([s(0, 1, words)], "in");
++    expect(t("Routing 071000013, account 4822019377.")).toBe("Contact: Routing [removed], account [removed].");
++    expect(t("It is 4822 0193 77 or 4822-0193.77")).toBe("Contact: It is [removed] or [removed]");
++    expect(t("My card is four one one one one one one one one one one one one one one one.")).toBe("Contact: My card is [removed].");
++    expect(t("Social two one nine, zero nine, nine nine nine nine.")).toBe("Contact: Social [removed].");
++    expect(t("Account oh four eight two two zero one nine three seven")).toBe("Contact: Account [removed]");
++    expect(t("Between 8 and 10, it was $1,500, call 555-0111, on 10/18/2026.")).toBe("Contact: Between 8 and 10, it was $1,500, call 555-0111, on 10/18/2026.");
++    expect(t("One two three four, I have five kids.")).toBe("Contact: One two three four, I have five kids.");
++  });
++
+   it("nobody spoke: empty text; blank sentences are dropped", () => {
+     expect(transcriptText([], "in")).toBe("");
+     expect(transcriptText([s(0, 1, "  ")], "in")).toBe("");
+@@ -43,14 +62,18 @@ describe("transcriptView", () => {
+   const now = new Date("2026-10-18T18:00:00Z");
+   const row = (over: Record<string, unknown>) => ({ status: "requested", body: null, summary: null, summary_skip: null, failure: null, created_at: "2026-10-18T17:55:00Z", updated_at: "2026-10-18T17:55:00Z", ...over });
+ 
+-  it("writing it out, then too late after 30 minutes [A]", () => {
++  // EN327: still being written until the sweep's window ends (24 h [A]); only then it did not arrive, with what to do instead
++  it("writing it out, still being written after 30 minutes [A], and only after 24 hours [A] it did not arrive", () => {
+     expect(transcriptView(row({}), now, "call")).toEqual({ kind: "pending", words: "Writing out the call. This takes a minute or two." });
+     expect(transcriptView(row({}), now, "voicemail")).toMatchObject({ words: "Writing out the voicemail. This takes a minute or two." });
+-    expect(transcriptView(row({ created_at: "2026-10-18T17:20:00Z" }), now, "call")).toEqual({ kind: "failed", words: "The transcript did not arrive." });
++    expect(transcriptView(row({ created_at: "2026-10-18T17:20:00Z" }), now, "call")).toEqual({ kind: "pending", words: "The transcript is still being written." });
++    expect(transcriptView(row({ created_at: "2026-10-17T18:30:00Z" }), now, "call")).toEqual({ kind: "pending", words: "The transcript is still being written." });
++    expect(transcriptView(row({ created_at: "2026-10-17T17:59:00Z" }), now, "call")).toEqual({ kind: "failed", words: "The transcript did not arrive. Play the recording to hear the call." });
++    expect(transcriptView(row({ created_at: "2026-10-17T17:59:00Z" }), now, "voicemail")).toMatchObject({ words: "The transcript did not arrive. Play the voicemail to hear it." });
+   });
+ 
+   it("a failure in words, never a code", () => {
+-    expect(transcriptView(row({ status: "failed", failure: "TWILIO_20404" }), now, "call")).toEqual({ kind: "failed", words: "The transcript could not be made." });
++    expect(transcriptView(row({ status: "failed", failure: "TWILIO_20404" }), now, "call")).toEqual({ kind: "failed", words: "The transcript could not be made. Play the recording to hear the call." });
+     expect(transcriptView(row({ status: "failed", failure: "TOO_SHORT" }), now, "call")).toEqual({ kind: "failed", words: "The recording is too short to write out." });
+   });
+ 
+@@ -66,7 +89,9 @@ describe("transcriptView", () => {
+     expect(transcriptView(row({ status: "done", body: "", summary_skip: "NO_SPEECH" }), now, "call")).toMatchObject({ body: "", why: "Nobody spoke on this recording." });
+     expect(transcriptView(row({ status: "done", body: "x", summary_skip: "AI_HTTP_529" }), now, "call")).toMatchObject({ why: "No AI summary: it could not be written for this call." });
+     expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T17:59:00Z" }), now, "call")).toMatchObject({ why: null, summary: null, writing: true });
+-    expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T17:40:00Z" }), now, "call")).toMatchObject({ writing: false, why: "No AI summary: it could not be written for this call." });
++    // the sweep tries a lost summary again for an hour [A]; only then it could not be written
++    expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T17:10:00Z" }), now, "call")).toMatchObject({ writing: true, why: null });
++    expect(transcriptView(row({ status: "done", body: "x", updated_at: "2026-10-18T16:59:00Z" }), now, "call")).toMatchObject({ writing: false, why: "No AI summary: it could not be written for this call." });
+   });
+ 
+   it("the summary's labels and its lines", () => {
+@@ -76,6 +101,33 @@ describe("transcriptView", () => {
+   });
+ });
+ 
++// fix round 1, I-3: the notes refresh themselves while something is still coming, and stop once it has
++describe("refreshWhile", () => {
++  it("settled only when nothing more can arrive", () => {
++    expect(settled({ kind: "pending", words: "x" })).toBe(false);
++    expect(settled({ kind: "done", body: "x", summary: null, why: null, writing: true })).toBe(false);
++    expect(settled({ kind: "done", body: "x", summary: ["a", "b", "c"], why: null, writing: false })).toBe(true);
++    expect(settled({ kind: "failed", words: "x" })).toBe(true);
++  });
++
++  it("refreshes every 20 s [A] until stopped", () => {
++    vi.useFakeTimers();
++    try {
++      const refresh = vi.fn();
++      const stop = refreshWhile(refresh);
++      vi.advanceTimersByTime(19_999);
++      expect(refresh).not.toHaveBeenCalled();
++      vi.advanceTimersByTime(40_001);
++      expect(refresh).toHaveBeenCalledTimes(3);
++      stop();
++      vi.advanceTimersByTime(60_000);
++      expect(refresh).toHaveBeenCalledTimes(3);
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++});
++
+ // Task R4b-3 (5): a call's transcript and summary never reach a customer: no placeholder names them, so no message can carry them
+ describe("workflow use", () => {
+   it("no placeholder reads a call's transcript or summary", async () => {
+diff --git a/tests/unit/connectors/twilio-card.test.ts b/tests/unit/connectors/twilio-card.test.ts
+index 470f5aa1..92aabac3 100644
+--- a/tests/unit/connectors/twilio-card.test.ts
++++ b/tests/unit/connectors/twilio-card.test.ts
+@@ -77,8 +77,8 @@ describe("the Twilio card", () => {
+ // and the call lines of the contact's timeline with the voicemail's own address.
+ describe("calls", () => {
+   const calls = [
+-    { id: 4, e164: "+13125550188", voice_on: false, forward_to: [], ring_seconds: 20, voicemail_greeting: null, record_calls: false, record_notice: "This call may be recorded." },
+-    { id: 5, e164: "+13125550189", voice_on: true, forward_to: ["+13125550100", "+13125550101"], ring_seconds: 25, voicemail_greeting: "Hi", record_calls: true, record_notice: "This call may be recorded." },
++    { id: 4, e164: "+13125550188", voice_on: false, forward_to: [], ring_seconds: 20, voicemail_greeting: null, record_calls: false, record_notice: "This call may be recorded.", transcribe_calls: false },
++    { id: 5, e164: "+13125550189", voice_on: true, forward_to: ["+13125550100", "+13125550101"], ring_seconds: 25, voicemail_greeting: "Hi", record_calls: true, record_notice: "This call may be recorded.", transcribe_calls: true },
+   ];
+   const withCalls = (admin: boolean) =>
+     card(
+@@ -102,13 +102,19 @@ describe("calls", () => {
+     expect(html).toContain('value="+13125550101"');
+     expect(html).toContain("You&#x27;ve reached Northside.");
+     expect(html.match(/<button[^>]*>Save call settings<\/button>/g)).toHaveLength(2);
++    // Task R4b-3 fix round 1 (EN325): each number's transcript switch, with who bills it and about how much
++    expect(html.match(/name="calls_\d_transcribe"[^>]*\/>Write out recorded calls and voicemails<\/label>/g)).toHaveLength(2);
++    expect(html).toMatch(/name="calls_5_transcribe"[^>]*checked=""/);
++    expect(html).not.toMatch(/name="calls_4_transcribe"[^>]*checked=""/);
++    expect(html).toContain("Twilio bills writing them out to your Twilio account, about $0.024 a minute.");
++    expect(html).toContain("Recordings stay in your Twilio account and play on the contact&#x27;s page, like voicemails. Writing them out is set below.");
+   });
+ 
+   test("staff read the call settings in words, with no field and no button", () => {
+     const html = withCalls(false);
+     expect(html).toContain("Calls to +13125550188: not taken here.");
+     expect(html).toContain(
+-      "Calls to +13125550189: taken here, ringing +13125550100, +13125550101 for 25 seconds, then voicemail with your own greeting. Calls are recorded; callers hear &quot;This call may be recorded.&quot; first.",
++      "Calls to +13125550189: taken here, ringing +13125550100, +13125550101 for 25 seconds, then voicemail with your own greeting. Calls are recorded; callers hear &quot;This call may be recorded.&quot; first. Recorded calls and voicemails are written out.",
+     );
+     expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
+     expect(html).not.toContain("<input");
