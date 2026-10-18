@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(46);
 
 -- Self-contained (as calls.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -131,6 +131,32 @@ update clients set deleted_at = now() - interval '31 days' where id = (select c 
 select is((select code from private.purge_deleted_clients() where client_id = (select c from fx)), 'PURGED', 'the purge removes the deleted client');
 select is((select count(*) from call_transcripts where client_id = (select c from fx)), 0::bigint, 'and its calls'' transcripts with it');
 select is((select count(*) from call_transcripts where client_id = (select a from fx)), 1::bigint, 'another client''s stay');
+
+-- ---------------------------------------------------------------- fix round 1, EN325/EN326: each number's transcript switch
+
+insert into packs (key, version, name, archetype, definition) values ('r4b3-med', 1, 'R4b-3 med', 'visit', '{"compliance_flags": ["hipaa"], "extensions": {}}');
+insert into clients (agency_id, name, pack_key, pack_version, created_at) select id, 'Med', 'r4b3-med', 1, now() - interval '1 day' from agencies where name = 'agency-1';
+insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550401', 'PN' || md5('a401') from clients where name = 'A';
+insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550402', 'PN' || md5('m402') from clients where name = 'Med';
+select is((select transcribe_calls from phone_numbers where e164 = '+13125550401'), true, 'a number writes out its recordings by default (EN325)');
+select is((select transcribe_calls from phone_numbers where e164 = '+13125550402'), false, 'a hipaa client''s number does not, until the owner turns it on (EN326)');
+select public.number_calls_set((select id from clients where name = 'Med'), (select id from phone_numbers where e164 = '+13125550402'), false, '{}', 20, null, null,
+                               '11111111-1111-1111-1111-111111111111', null, null, true);
+select is((select transcribe_calls from phone_numbers where e164 = '+13125550402'), true, 'the owner turns it on for a hipaa client''s number');
+select is((select attnotnull from pg_attribute where attrelid = 'public.phone_numbers'::regclass and attname = 'transcribe_calls'), true, 'the switch is never empty');
+select public.number_calls_set((select id from clients where name = 'A'), (select id from phone_numbers where e164 = '+13125550401'), false, '{}', 20, null, null,
+                               '11111111-1111-1111-1111-111111111111', null, null, false);
+select is((select transcribe_calls from phone_numbers where e164 = '+13125550401'), false, 'number_calls_set turns it off');
+select public.number_calls_set((select id from clients where name = 'A'), (select id from phone_numbers where e164 = '+13125550401'), false, '{}', 20, null, null,
+                               '11111111-1111-1111-1111-111111111111');
+select is((select transcribe_calls from phone_numbers where e164 = '+13125550401'), false, 'left out, it stays as it was');
+select ok(not has_function_privilege('authenticated', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)', 'execute')
+          and has_function_privilege('service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)', 'execute'),
+  'number_calls_set: the service role only');
+select is((select count(*) from pg_proc where proname = 'number_calls_set'), 1::bigint, 'no overload is left');
+select ok(not has_function_privilege('authenticated', 'private.pack_hipaa(bigint)', 'execute') and not has_function_privilege('service_role', 'private.pack_hipaa(bigint)', 'execute'),
+  'pack_hipaa is for the database itself');
+select is((select prosecdef from pg_proc where oid = 'private.phone_numbers_transcribe_default()'::regprocedure), true, 'the default is set by a definer trigger (it reads the pack)');
 
 select * from finish();
 rollback;

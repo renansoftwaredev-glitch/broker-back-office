@@ -168,15 +168,15 @@ select is((select count(*) from information_schema.tables where table_schema = '
 reset role;
 
 select is((select count(*) from pg_proc p
-           where p.oid in ('public.call_record(bigint, jsonb)'::regprocedure, 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text)'::regprocedure,
+           where p.oid in ('public.call_record(bigint, jsonb)'::regprocedure, 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)'::regprocedure,
                            'public.number_voice_before(bigint, bigint)'::regprocedure, 'private.enrollment_from_call()'::regprocedure)
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
   4::bigint, 'the four are postgres-owned definers with an empty search_path');
 select is((select array_agg(f || ':' || r order by f, r) from unnest(array['anon', 'authenticated', 'service_role']) r,
-             unnest(array['public.call_record(bigint, jsonb)', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text)',
+             unnest(array['public.call_record(bigint, jsonb)', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)',
                           'public.number_voice_before(bigint, bigint)', 'private.enrollment_from_call()', 'private.calls_trim()']) f
            where has_function_privilege(r, f, 'execute')),
-  array['public.call_record(bigint, jsonb):service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text):service_role',
+  array['public.call_record(bigint, jsonb):service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean):service_role',
         'public.number_voice_before(bigint, bigint):service_role'],
   'only the service role runs them; no API role runs the trigger or the trim');
 
