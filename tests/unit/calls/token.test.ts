@@ -18,6 +18,7 @@ const KEY = { sid: `SK${"1".repeat(32)}`, secret: "s3cr3t-of-the-key" };
 const ACCOUNT = `AC${"2".repeat(32)}`;
 const APP = `AP${"3".repeat(32)}`;
 const USER = "44444444-4444-4444-4444-444444444444";
+const BARE = USER.replaceAll("-", ""); // the identity carries the user id without its hyphens (Twilio allows letters, digits and _ only)
 const NOW = new Date("2026-10-17T15:00:00Z");
 
 const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
@@ -31,7 +32,7 @@ test("the token is Twilio's documented JWT: its header, then the payload of the 
   const iat = NOW.getTime() / 1000;
   expect(body).toEqual({
     jti: expect.stringMatching(new RegExp(`^${KEY.sid}-[0-9a-f]{16}$`)), // the page's SK…-<unique> form
-    grants: { identity: `u${USER}-c7`, voice: { incoming: { allow: true }, outgoing: { application_sid: APP } } },
+    grants: { identity: `u${BARE}_c7`, voice: { incoming: { allow: true }, outgoing: { application_sid: APP } } },
     iat,
     exp: iat + 3600,
     iss: KEY.sid,
@@ -56,9 +57,19 @@ test("incoming calls only for someone who takes calls in the browser", () => {
 });
 
 test("an identity names the person and the client, and reads back only from Twilio's client: address of that shape", () => {
-  expect(voiceIdentity(USER, 7)).toBe(`u${USER}-c7`);
-  expect(identityOf(`client:u${USER}-c7`)).toEqual({ userId: USER, clientId: 7 });
-  for (const other of [undefined, "", `u${USER}-c7`, `client:u${USER}-c0`, "client:uABCDEF00-4444-4444-4444-444444444444-c7", "client:alice", "+13125550111", `client:u${USER}-c7x`]) {
+  expect(voiceIdentity(USER, 7)).toBe(`u${BARE}_c7`);
+  expect(identityOf(`client:u${BARE}_c7`)).toEqual({ userId: USER, clientId: 7 });
+  for (const other of [undefined, "", `u${BARE}_c7`, `client:u${BARE}_c0`, `client:u${USER}-c7`, `client:u${USER}_c7`, "client:uABCDEF00444444444444444444444444_c7", "client:alice", "+13125550111", `client:u${BARE}_c7x`]) {
     expect(identityOf(other)).toBeNull();
+  }
+});
+
+// Twilio's Access Token and Device pages: "The identity may only contain alpha-numeric and underscore characters", at most 121 of them.
+test("a real identity, at its longest, passes Twilio's allowed pattern", () => {
+  const TWILIO = /^[A-Za-z0-9_]{1,121}$/;
+  for (const [user, client] of [[USER, 7], [crypto.randomUUID(), 1], ["ffffffff-ffff-ffff-ffff-ffffffffffff", Number.MAX_SAFE_INTEGER]] as const) {
+    const identity = voiceIdentity(user, client);
+    expect(identity).toMatch(TWILIO);
+    expect(identityOf(`client:${identity}`)).toEqual({ userId: user, clientId: client });
   }
 });

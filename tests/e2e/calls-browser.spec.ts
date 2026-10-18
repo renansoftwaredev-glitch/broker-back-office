@@ -97,7 +97,7 @@ test.describe.serial("calls in the browser", () => {
     const [params] = (await voiceLog(page)).connects;
     expect(Object.keys(params!).sort()).toEqual(["call", "k"]);
     const url = `${APP_URL}/api/hooks/twilio/voice/out`;
-    const fields = { AccountSid: account.sid, ApiVersion: "2010-04-01", ApplicationSid: account.apps[0]!.sid, CallSid: sid(), CallStatus: "ringing", Direction: "inbound", From: `client:u${ownerId}-c${clientId}`, To: "", ...params };
+    const fields = { AccountSid: account.sid, ApiVersion: "2010-04-01", ApplicationSid: account.apps[0]!.sid, CallSid: sid(), CallStatus: "ringing", Direction: "inbound", From: `client:u${ownerId.replaceAll("-", "")}_c${clientId}`, To: "", ...params };
     const post = (body: Record<string, string>) =>
       fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": twilioSignature(account.token, url, body) }, body: new URLSearchParams(body) });
     expect((await post({ ...fields, To: "+13125550111" })).status).toBe(404); // a number the browser names is never dialled

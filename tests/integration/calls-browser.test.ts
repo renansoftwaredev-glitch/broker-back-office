@@ -77,6 +77,8 @@ async function post(route: (request: Request, context: never) => Promise<Respons
   const response = await route(new Request(url, { method: "POST", headers, body: new URLSearchParams(fields).toString() }), { params: Promise.resolve({ step }) } as never);
   return { status: response.status, body: await response.text() };
 }
+// the identity a person rings as: u<user id without hyphens>_c<client id> (Twilio allows letters, digits and _ only)
+const ident = (m: { id: string }, clientId: number) => `u${m.id.replaceAll("-", "")}_c${clientId}`;
 const VOICE_URL = `${APP}/api/hooks/twilio/voice/out`;
 // The TwiML App's request for a call the browser made (device.connect({ params: { call, k } })): From is the person's client address, To
 // is empty (no To param was given), and the params come in the form
@@ -87,9 +89,9 @@ const browserFields = (account: MockAccount, member: Member, clientId: number, c
   CallSid: sid("CA"),
   CallStatus: "ringing",
   Called: "",
-  Caller: `client:u${member.id}-c${clientId}`,
+  Caller: `client:${ident(member, clientId)}`,
   Direction: "inbound",
-  From: `client:u${member.id}-c${clientId}`,
+  From: `client:${ident(member, clientId)}`,
   To: "",
   call: String(call),
   k: key,
@@ -149,7 +151,7 @@ test("two people asking at once on a new client make one key and one app in its 
   for (const [t, member] of [[mine, owner], [theirs, staff]] as const) {
     const [header, payload, signature] = t.split(".");
     expect(signature).toBe(createHmac("sha256", key.secret).update(`${header}.${payload}`).digest("base64url")); // signed with the client's key
-    expect(decode(t)).toMatchObject({ iss: key.sid, sub: account.sid, grants: { identity: `u${member.id}-c${clientId}`, voice: { incoming: { allow: true }, outgoing: { application_sid: app.sid } } } });
+    expect(decode(t)).toMatchObject({ iss: key.sid, sub: account.sid, grants: { identity: ident(member, clientId), voice: { incoming: { allow: true }, outgoing: { application_sid: app.sid } } } });
   }
   // later tokens read Vault and check the key and app are still there; nothing new is made
   await token(owner, clientId);
@@ -263,7 +265,7 @@ test("a call in rings the browser of each person who takes calls there, and the 
   const ring = await post(stepRoute, `${APP}/api/hooks/twilio/voice/in`, { AccountSid: account.sid, CallSid: callSid, From: ANN, To: number.phone_number, Direction: "inbound", CallStatus: "ringing", ApiVersion: "2010-04-01" }, account.token, "in");
   expect(ring.status).toBe(200);
   const leg = `statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg"`;
-  const client = (m: Member) => `<Client ${leg}><Identity>u${m.id}-c${clientId}</Identity><Parameter name="contact" value="${ann}"/></Client>`;
+  const client = (m: Member) => `<Client ${leg}><Identity>${ident(m, clientId)}</Identity><Parameter name="contact" value="${ann}"/></Client>`;
   const people = [owner, adminBoth].sort((a, b) => (a.id < b.id ? -1 : 1));
   expect(ring.body).toBe(
     `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after"><Number ${leg}>${FORWARD}</Number>${people.map(client).join("")}</Dial></Response>`,
@@ -280,7 +282,7 @@ test("a call in rings the browser of each person who takes calls there, and the 
   const outsider = await fx.member("staff");
   expect((await as(outsider, () => incomingCaller({ clientId, contactId: ann }))).ok).toBe(false);
 
-  const answered = { AccountSid: account.sid, CallSid: sid("CA"), ParentCallSid: callSid, CallStatus: "in-progress", From: ANN, To: `client:u${adminBoth.id}-c${clientId}`, Direction: "outbound-dial", ApiVersion: "2010-04-01" };
+  const answered = { AccountSid: account.sid, CallSid: sid("CA"), ParentCallSid: callSid, CallStatus: "in-progress", From: ANN, To: `client:${ident(adminBoth, clientId)}`, Direction: "outbound-dial", ApiVersion: "2010-04-01" };
   expect((await post(stepRoute, `${APP}/api/hooks/twilio/voice/leg`, answered, account.token, "leg")).status).toBe(200);
   expect(ok(await admin.from("calls").select("answered, answered_by").eq("provider_call_id", callSid).single(), "the call")).toEqual({ answered: true, answered_by: adminBoth.id });
 });
