@@ -3,6 +3,8 @@
 --    src/lib/payments/declines.ts, checked against Stripe's and Authorize.net's own lists on 2026-10-18). Set by a failed payment whose code
 --    ends in CARD_UNUSABLE (STRIPE_CARD_UNUSABLE, ANET_CARD_UNUSABLE; payment_record keeps the code the provider's webhook gave) and by
 --    "Try the payment again" when its own charge is refused that way; a later soft decline (a card that can be tried again) clears it.
+--    Fix round 1 (M-1): a failure whose decline could not be read (code ending in DECLINE_UNREAD: Stripe's PaymentIntent read failed)
+--    neither sets nor clears it, so a known hard decline is never cleared by a failed read.
 --    "Try the payment again" charges nothing and sends nothing while it is set; the workflows' condition "Card can't be used" reads it.
 --  * private.payment_card_unusable(): after a payment row is added or its status or code changes. Security definer (payment_record and
 --    the actions write payments as the service role or through definers; the invoice is written for them).
@@ -14,7 +16,7 @@ create function private.payment_card_unusable() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  if new.status <> 'failed' or new.invoice_id is null then
+  if new.status <> 'failed' or new.invoice_id is null or new.failure_code like '%DECLINE_UNREAD' then
     return null;
   end if;
   update public.invoices i

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(33);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -74,6 +74,13 @@ select payment_record((select a from fx), '{"provider": "stripe", "type": "faile
 reset role;
 select is((select card_unusable_at from invoices where provider_invoice_id = 'in_card'), null, 'a later soft decline (a new card tried) clears it');
 select is((select card_unusable_at from invoices where provider_invoice_id = 'in_full'), null, 'a payment that went through marks nothing');
+-- fix round 1 (M-1): a failure whose decline could not be read neither sets nor clears the flag
+set local role service_role;
+select payment_record((select a from fx), '{"provider": "stripe", "type": "failed", "providerPaymentId": "in_card:attempt:3", "providerInvoiceId": "in_card", "amountCents": 1000, "method": "other", "failureCode": "STRIPE_CARD_UNUSABLE"}');
+select payment_record((select a from fx), '{"provider": "stripe", "type": "failed", "providerPaymentId": "in_card:attempt:4", "providerInvoiceId": "in_card", "amountCents": 1000, "method": "other", "failureCode": "STRIPE_DECLINE_UNREAD"}');
+reset role;
+select isnt((select card_unusable_at from invoices where provider_invoice_id = 'in_card'), null, 'M-1: an unread decline after a hard one leaves the flag set');
+select is((select failure_code from payments where provider_payment_id = 'in_card:attempt:4'), 'STRIPE_DECLINE_UNREAD', 'and keeps its own code');
 select is((select prosecdef from pg_proc where oid = 'private.payment_card_unusable()'::regprocedure), true, 'the trigger runs as its owner');
 
 -- ---------------------------------------------------------------- 3. estimate.viewed

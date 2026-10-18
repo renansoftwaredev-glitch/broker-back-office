@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(20);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -96,6 +96,38 @@ delete from enrollments where workflow_id = (select id from w);
 select is(private.invoice_catch_up_sweep(), 0, 'a switch-on more than 2 days ago: nothing');
 update workflows set enabled_at = now() - interval '1 minute' where id = (select id from w);
 select is(private.invoice_catch_up_sweep(), 1, 'switched on again with no run left: the open invoice is caught up again');
+
+-- ---------------------------------------------------------------- fix round 1
+
+-- I-1: 501 invoices whose events exist already (they started no run) take none of the 500 places: the next open invoice still gets its own
+set local engine.bulk = on;
+insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description, sent_at, due_on)
+  select a, ana, 'manual', 'invoice', 'open', 1000, 'stuck ' || g, now() - interval '1 day', (now() at time zone 'America/Chicago')::date + 5
+  from fx, generate_series(1, 501) g;
+insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description, sent_at, due_on)
+  select a, ana, 'manual', 'invoice', 'open', 1000, 'next', now() - interval '1 day', (now() at time zone 'America/Chicago')::date + 5 from fx;
+set local engine.bulk = off;
+insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload, processed_at)
+  select i.client_id, 'invoice.catch_up', 'db', format('invoice_open:%s:w%s:%s', i.id, w.id, extract(epoch from wf.enabled_at)), 'invoice', i.id,
+         i.contact_id, '{"match": {}}'::jsonb, now()
+  from invoices i, w join workflows wf on wf.id = w.id where i.description like 'stuck %';
+select is(private.invoice_catch_up_sweep(), 1, 'I-1: invoices whose events exist already hold no place; the next one gets its event');
+select is((select subject_id from private.automation_events a join invoices i on i.id = a.subject_id
+           where a.kind = 'invoice.catch_up' and i.description = 'next'), (select id from invoices where description = 'next'), 'it is the next invoice''s');
+
+-- EN332: a contact already at 10 runs of the workflow in 24 hours gets no event now (the matcher would refuse the start); a later hour does
+set local engine.bulk = on;
+insert into contacts (client_id, first_name, email) select a, 'Bo', 'bo@example.test' from fx;
+insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description, sent_at, due_on)
+  select k.client_id, k.id, 'manual', 'invoice', 'open', 1000, 'bo', now() - interval '1 day', (now() at time zone 'America/Chicago')::date + 5
+  from contacts k where k.first_name = 'Bo';
+set local engine.bulk = off;
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, status, started_at)
+  select k.client_id, w.id, wf.current_version_id, k.id, 'contact', k.id, 'n_wait01', 'completed', now() - interval '1 hour'
+  from contacts k, w join workflows wf on wf.id = w.id, generate_series(1, 10) g where k.first_name = 'Bo';
+select is(private.invoice_catch_up_sweep(), 0, 'EN332: a contact at 10 runs today gets no event yet');
+update enrollments set started_at = now() - interval '25 hours' where contact_id = (select id from contacts where first_name = 'Bo');
+select is(private.invoice_catch_up_sweep(), 1, 'a later hour, under the cap again, takes it');
 
 select * from finish();
 rollback;

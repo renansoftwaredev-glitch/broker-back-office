@@ -5,12 +5,15 @@
 --    still starts on every invoice.sent as before.
 --  * private.invoice_catch_up_sweep() (hourly at :23): for each switched-on workflow for invoices whose current version has an
 --    "Invoice sent" trigger with include_open, switched on in the last 2 days [A: a missed hour or day loses nothing], one
---    invoice.catch_up event per invoice sent before the switch-on and still open, due today or later in the client's zone, that has no
---    run of that workflow yet (once per invoice and workflow, however often it is switched off and on). The event names its workflow
---    (match.workflow_id), so only that workflow starts on it.
+--    invoice.catch_up event per invoice (kind invoice: a payment link has no due date, so no reminder to wait for) sent before the
+--    switch-on and still open, due today or later in the client's zone, that has no run of that workflow yet (once per invoice and
+--    workflow, however often it is switched off and on). The event names its workflow (match.workflow_id), so only that workflow starts on
+--    it. Fix round 1: an invoice whose event exists already never holds one of the 500 places (I-1), and a contact takes no more events
+--    than its runs of the workflow left under the matcher's 10 a day (EN332), so a later hour takes the rest.
 --  * engine_match_events (re-created from its newest body, 20261014041844_review_subject.sql): an invoice.catch_up event starts
 --    "Invoice sent" triggers (as lead.received also starts contact.created) and only in the workflow it names; its own kind is no goal and no
---    event wait, so no other run of the invoice or the contact is resumed, ended or stopped by it, and no other invoice.sent workflow starts
+--    event wait, so no other run of the invoice or the contact is resumed, ended or stopped by it (a condition wait is re-checked, as on
+--    any event, never resumed), and no other invoice.sent workflow starts
 --    again (EN248: never a fake invoice.sent). Its sends meet the send gate and quiet hours as any run's.
 
 create or replace function public.engine_match_events(p_limit int) returns setof bigint
@@ -303,25 +306,40 @@ begin
       and c.status = 'active' and c.deleted_at is null
       and not exists (select 1 from public.messaging_settings m where m.client_id = wf.client_id and m.paused_reason is not null)
   ),
-  open_invoices as (
+  candidates as (
     select f.workflow_id, i.client_id, i.id, i.contact_id, i.provider, i.kind,
            format('invoice_open:%s:w%s:%s', i.id, f.workflow_id, extract(epoch from f.enabled_at)) as catch_up_id
     from flows f
     join public.invoices i
-      on i.client_id = f.client_id and i.kind in ('invoice', 'payment_link') and i.status in ('open', 'partially_paid')
+      on i.client_id = f.client_id and i.kind = 'invoice' and i.status in ('open', 'partially_paid')
      and i.sent_at is not null and i.sent_at < f.enabled_at
      and i.due_on >= (now() at time zone f.timezone)::date
     where not exists (select 1 from public.enrollments r
                       where r.workflow_id = f.workflow_id and r.subject_type = 'invoice' and r.subject_id = i.id and not r.test)
-    order by i.id
+  ),
+  -- fix round 1 (I-1): an invoice whose event exists already (it started no run: a contact filter, a set-aside event) is out before the
+  -- limit, so it never holds a place another invoice needs; (EN332, M-2) a contact takes no more events than its runs of this workflow left
+  -- under the matcher's 10 a day (RUNS_PER_DAY), so a later hour inside the window takes the rest instead of losing them
+  open_invoices as (
+    select c.*,
+           row_number() over (partition by c.workflow_id, c.contact_id order by c.id) as n,
+           (select count(*) from public.enrollments r
+            where r.workflow_id = c.workflow_id and r.contact_id = c.contact_id and not r.test and r.started_at > now() - interval '24 hours') as used
+    from candidates c
+    where not exists (select 1 from private.automation_events a where a.client_id = c.client_id and a.source = 'db' and a.external_id = c.catch_up_id)
+  ),
+  picked as (
+    select o.workflow_id, o.client_id, o.id, o.contact_id, o.provider, o.kind, o.catch_up_id
+    from open_invoices o
+    where o.contact_id is null or o.n + o.used <= 10
+    order by o.id
     limit 500 -- ponytail: a client with more open invoices gets the rest at the next hours' sweeps (2 days of them)
   ),
   added as (
     insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
     select o.client_id, 'invoice.catch_up', 'db', o.catch_up_id, 'invoice', o.id, o.contact_id,
            jsonb_build_object('match', jsonb_build_object('provider', o.provider, 'kind', o.kind, 'workflow_id', o.workflow_id))
-    from open_invoices o
-    where not exists (select 1 from private.automation_events a where a.client_id = o.client_id and a.source = 'db' and a.external_id = o.catch_up_id)
+    from picked o
     on conflict (client_id, source, external_id) do nothing
     returning 1
   )
