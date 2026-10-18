@@ -1,139 +1,181 @@
-# Handoff — Trifecta CRM build (updated 2026-10-16 late evening, for a new Claude session on Renan's PC)
+# Handoff — Trifecta CRM build (updated 2026-10-18 early morning, for a new Claude account on Renan's PC)
 
-Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-10-09-automation-engine/progress.md` (LEDGER). Everything is on GitHub (`renansoftwaredev-glitch/trifecta-crm`) and in the PC folders below. The ledger has every ruling (EN1–EN262) and every task line. When the ledger and git disagree, trust git, then add a ledger line saying what you found.
+Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-10-09-automation-engine/progress.md` (LEDGER). Everything is on GitHub (`renansoftwaredev-glitch/trifecta-crm`) and in the PC folders below. The ledger has every ruling (EN1–EN316) and every task line. When the ledger and git disagree, trust git, then add a ledger line saying what you found.
 
 ## Where everything is (Renan's PC, Windows)
 - **Lane 1 (main build):** `C:\Users\Renan\Desktop\AI CRM Platform Automations`, branch `feat/automation-engine`.
   - Stack `AI_CRM_Platform_Engine` on 553xx, app 3100.
   - Agent context: LEDGER `pc-context.md`.
-- **Lane 2:** `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\lane2`, now on branch `feat/lane2m`.
+  - **Its local branch is NOT origin feat right now** (see In flight 2). The R4b-2 work is backed up on GitHub as `feat/lane1-r4b2`.
+- **Lane 2:** `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\lane2`, on branch `feat/lane2v` (= origin feat 74f617a4, no commits yet).
   - Stack `AI_CRM_Platform_Lane2` on 563xx, app 3200.
   - Never stage the skip-worktree files `supabase/config.toml` and `tests/unit/scripts/demo-safety.test.ts`.
-  - Agent context: `pc-context-lane2.md`.
-- **Release worktree:** `...\Worktrees\release-1`, on `release/r4` (shipped).
+  - Agent context: `pc-context-lane2.md`. Its "never push" line is overridden by the controller for lane branches.
+- **Release worktree:** `...\Worktrees\release-1`, on `release/r5` (shipped).
   - Stack `AI_CRM_Platform_Release` on 573xx, app 3300 (stopped).
-  - Never delete its `.design-scratch/`.
-  - It is free between releases, so reviewers can use it detached.
-- **Staging folder:** `C:\Users\Renan\Desktop\AI CRM Platform Staging`, the ONLY folder linked to staging Supabase (ref `uclvrurgjogbrqejpbxr`). Renan runs backups, `db push`, `seed:packs` and his deploy commits there.
-- **Backups:** `C:\Users\Renan\Desktop\AI CRM Platform Backups\staging-db\<stamp>`. The latest is `20261016-1656`, taken before Release 4.
+  - Never delete its `.design-scratch/`. It holds untracked ledger copies from the R5 prep; move them out by hand before the next release prep, or lint with ignore patterns.
+- **Staging folder:** `C:\Users\Renan\Desktop\AI CRM Platform Staging`, the ONLY folder linked to staging Supabase (ref `uclvrurgjogbrqejpbxr`). It is now on main (Renan's "deploy release 5" 8936e227). Renan runs backups, `db push`, `seed:packs` and his deploy commits there.
+- **Backups:** `C:\Users\Renan\Desktop\AI CRM Platform Backups\staging-db\<stamp>`. The latest was taken 2026-10-17 ~9:10 PM, before Release 5.
 - **Memory:** `C:\Users\Renan\.claude\projects\C--Users-Renan-Desktop-AI-CRM-Platform\memory\` (index MEMORY.md).
+- **e2e lock (EN268/EN292):** `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\e2e.lock`.
+  - Every FULL suite (test:db, int, build, full e2e) and every Playwright run takes it: a text file with holder, suite and start time.
+  - Others wait while it exists; delete it after, even on failure.
+  - After a stop or crash, check whether its holder is still alive, and delete it if not.
 
 ## Staging now (https://trifecta-crm.vercel.app)
-- **Release 4 shipped 2026-10-16.** main = `fae2ec1a` (Renan's "deploy release 4" on `a6d96c5d`).
-  - 19 migrations pushed, the last `20261016175539_invoice_carries`.
-  - 23 cron jobs, all succeeding.
-  - Packs: ai-agency 15, roofing 14; appointment, funding, hvac, job-estimate, plumbing and visit 13; b2b, consult, credit-repair, law-firm and membership 12.
-  - Health: all checks passing. The Vault check was run, with Success.
-- **Vercel Production:** `STRIPE_WEBHOOK_PATH_KEY` is set (Production only). Stripe and Authorize.net are not connected on staging, so release step 9 was skipped.
-  - **The Function Region is still iad1** (`X-Vercel-Id: iad1::iad1`). Renan skipped the pdx1 change. It is the biggest speed win: Vercel → Settings → Functions → pdx1, then redeploy. Remind him once, but don't push.
-- **Pending with Renan:** Release 4 Step 12, the next-day cron check (the SQL is in LEDGER `release-4-report.md`). Ask for his screenshot.
-- The staging service_role key was pasted in chat on 2026-10-15. Rotate it before real client data lands on staging. Production gets its own key.
+- **Release 5 shipped 2026-10-17.** main = `8936e227` (Renan's "deploy release 5" on `ab6fdf84`).
+  - 16 migrations pushed, the last `20261017204340_conversation_search_fixes`.
+  - 25 cron jobs.
+  - `conversations` is in the `supabase_realtime` publication.
+  - The `vault_dispose_url` Vault secret was MISSING since Release 1 and was added at R5 step 6.3. The nightly vault disposal had never called the app before.
+  - Packs: ai-agency 16, roofing 15; appointment, hvac, job-estimate, plumbing and visit 14; b2b, consult, funding, law-firm and membership 13; credit-repair 12.
+  - `POST /api/engine` answers 401. CSP carries `wss://…supabase.co`.
+- Contents: the Conversations inbox (R4a-1..3), Task 102, 92-9, 92-12, 92-10a/b, 92-11, 92-13 (/api 404), C134. Release notes: LEDGER `release-5-report.md`.
+- **Pending with Renan:**
+  - **R5 Step 11**, the after-deploy click-through (inbox, composer, Send later, notes, search, export, live tabs, folders);
+  - **R5 Step 12**, the next-day cron screenshot (25 rows, `vault-orphans` and `signing-written-sweep` ran; Vercel log `POST /api/vault/dispose` 200).
+  Both are in `release-5-report.md`. Ask for them; one step at a time.
+- **The Function Region is still iad1.** pdx1 is the biggest speed win (Vercel → Settings → Functions → pdx1, redeploy). Remind him once at most; don't push.
+- **The staging service_role key has shown in chat twice** (2026-10-15, and a screenshot on 2026-10-17). Rotate it before real client data lands on staging; give Renan steps when he asks. Production gets its own key.
+- `npm ci` in Staging reported "9 high severity vulnerabilities" (npm audit). Not looked at yet; a candidate for a lane-2 task (check what they are; no `--force`).
 
 ## In flight at the handoff (check these FIRST)
-1. **Merge R4a-1 (lane 1).** The approved Conversations inbox is being rebased onto `origin/feat/lane2l`, with its migration re-stamped after `20261017014903_redact_text_cap`, then the full gate and a fast-forward push of feat. Brief: LEDGER `merge-r4a-1-brief.md`.
-   - **Done if** `origin/feat/automation-engine` contains `65799a1c` plus the R4a-1 commits (local rebased head was `b6b4f549` before the gate) and LEDGER `merge-r4a-1-report.md` exists.
-   - Otherwise, look at `git status` and `git log origin/feat/automation-engine..feat/automation-engine` in lane 1. Finish the gate per the brief, or re-dispatch an implementer with the brief. Never force-push.
-2. **Task 92-10b (lane 2),** builder words: C52, C78, C82, C83, C103, C105, C106, C109, C111, C112, C117, C121.
-   - The implementer is DONE: 13 commits on `feat/lane2m` (base `65799a1c`), pushed. Report and package are in LEDGER (`task-92-10b-report.md`, `task-92-10b-package.diff`).
-   - An opus **review was running** at the handoff. **Done if** LEDGER `task-92-10b-review.md` has a verdict. Otherwise dispatch a fresh opus reviewer with the brief, report and package.
-   - **Then:** fix rounds if needed, "Task 92-10b: complete", and merge it the EN252 way (rebase `feat/lane2m` onto the newest `origin/feat`; it has no migration; gate; push as `feat/lane2n`). Lane 1 then rebases onto it, or fast-forwards if it has no unpushed commits.
-   - EN263: the texting needs say "Set up texting for this client" without the provider's name.
-3. **Ledger not committed** since 96a9a4fb, with many new files (briefs, reports, reviews, packages, the spec). When lane 1 is free, commit them by path with `git add -f` and `git commit -- <paths>`, then push feat. Never do this during a merge or rebase.
+Renan said "take a break" on 2026-10-17 late. Both agents were stopped by the controller; the stray Playwright, next dev and CPU-burner processes were killed and the lock removed.
+1. **Release 5:** shipped; Steps 11 and 12 are pending with Renan (above).
+2. **Lane 1, Task R4b-2 (calls in the browser):** 5 commits `b337d3c0…d6221120` on 846b337e. Unpushed to feat, backed up as `origin/feat/lane1-r4b2`. Migration `20261018012623_calls_browser` (unpushed, may be edited in place).
+   - The review is done (`task-r4b-2-review.md`): spec not met on **I-1**, the identity `u<uuid>-c<id>` has hyphens; Twilio allows only letters, digits and underscores, so real calls would fail.
+   - Fix round 1 was dispatched and stopped before any commit. Its full list: I-1, M-1–M-7, N-1–N-8, with Rulings EN315 (Decline = ignore) and EN316 (ring cap order). Re-dispatch a fresh opus implementer with `task-r4b-2-brief.md`, `task-r4b-2-report.md` and `task-r4b-2-review.md`; the fix list is the last "Fix round 1 dispatched" entry in progress.md.
+   - Then the scoped re-review, then rebase onto origin feat `74f617a4` (re-stamp `20261018012623` only if it sorts before feat's newest; it shouldn't), the full gate under the lock, and a fast-forward push of feat.
+3. **Lane 2, Task C152 (flaky Conversations e2e):** `conversations.spec.ts` ~:349 (saved-replies `/` picker shows 0 options under load) and ~:647 (a keystroke lands out of order after the @ picker). Branch `feat/lane2v` from 74f617a4, no commits. The task: root cause first (a real product race or only the test), then `--repeat-each=5` under a CPU burner before and after. Re-dispatch with that prompt (in progress.md, "Task C152").
 
-## Next work queue
-- **Lane 1: Conversations (R4), Renan's top ask.** "do it just like go highlevel"; "calls too"; the Call button works BOTH ways, browser or ring-my-phone, and each person picks. Spec: LEDGER `r4-conversations-spec.md`. Renan said "do what you think is best", so it is approved. Move the spec into `docs/superpowers/specs/2026-10-16-conversations-design.md` with the next ledger commit.
-  - **R4a-2,** the composer (brief ready: LEDGER `task-r4a-2-brief.md`): the Text/Email switch, segment counter, `/` snippets with a Saved replies settings page and pack snippets, Send later via `scheduled_messages` drained by the minute job, and drafts in localStorage.
-  - **R4a-3,** to write: internal notes with @mentions (`conversation_notes`, `notification_add`), message-text search (tsvector + GIN, invoker), bulk actions, Export conversation (CSV), and live updates (Supabase Realtime on `conversations`).
-  - **R4b-1/2/3,** calls: `user_call_settings` (mode, cell); ring-my-phone through the Twilio REST API; the outbound route `/api/hooks/twilio/voice/out`; the browser dialer through `@twilio/voice-sdk` (the one new dependency; per-client API key and TwiML App via the Twilio API, stored in Vault; tokens per user); incoming calls to the browser via `<Client>`; call outcomes firing a `call.outcome` trigger; Twilio transcripts plus an AI summary per call (no summary for funding/credit clients).
-  - **R4c,** AI replies: Suggest reply first, then Auto-pilot with handover, off by default.
-- **Lane 2 queue,** non-conflicting with Conversations:
-  - 92-10a, workflow folders;
-  - 92-11, documents and storage;
-  - 92-13, docs, plus C135 (go-live lists 17 cron jobs, not 23), C136 (unused `CONNECT_EVENTS`) and **C137 (a POST to an unknown `/api/*` path answers 200: add an `src/app/api/[...rest]/route.ts` 404 before Stripe goes live)**;
-  - C134, three sends that still use their first read: the engine repeat send, Mark as sent and `sendEstimate`;
-  - Task 101, template engine gaps, including C101 (reminders for invoices already open when the template is switched on);
-  - Task 98 batches 4 and 5 (design polish; batch 4 after R4a-2 lands its Settings page);
-  - watch rows C140 and C141 (load flakes).
-- **Release 5** (when Conversations R4a is in, or sooner if Renan asks):
-  - **Contents so far:** 92-9 funding deadlines plus HQ in fewer calls (C126); Task 102 (inbound texts show on the contact page, with a backfill on push); 92-12 (test fixes, the redact cap, the invoice editor no longer shifting, the signing "Sent again" notice); the R4a-1 inbox; 92-10b when merged.
-  - **How:** follow `release-4-brief.md` / `release-4-report.md`, cutting a release/r5 branch from the feat head.
-  - **New notes for Renan:** the Conversations menu item; inbound texts now visible (the backfill runs during db push); the re-stamped migrations list.
-- **Parked by Renan** (do not start unless he asks): Task 103 (client health score, AI morning brief, call grader). Skipped: SOP library, EOD reports, quiet-client alert.
-- **Later:** R5 (booking pages, forms, chat widget); production go-live (domain, Google production app, Supabase Pro, Vercel Pro, live Stripe and Twilio, A2P 10DLC); the lawyer packet (never a gate).
+## Next work queue (Renan, 2026-10-17: keep the current order — match GoHighLevel first)
+- **Lane 1, Conversations calls and AI:**
+  - finish R4b-2;
+  - **R4b-3**, transcripts (Twilio transcription of recordings) plus a 3-line AI summary per call. There is no summary for funding or credit clients; use `runAiStep` with its guards. Brief not written; spec in `docs/superpowers/specs/2026-10-16-conversations-design.md`.
+  - **R4c-1**, Suggest reply; then **R4c-2**, Auto-pilot with handover (off by default, after 20 suggested replies sent).
+- **Then (GHL parity, in order):**
+  - R5 booking pages and calendars, forms and surveys, the website chat widget;
+  - the pipelines upgrade (plan on `docs/pipelines-upgrade-spec`);
+  - the GHL parity pack (1a);
+  - custom objects (approved 2026-10-11, plan not written);
+  - more inbox channels (inbound email, MMS, Facebook/Instagram/Google messages);
+  - the AI receptionist.
+- **Then Trifecta's own:** the audit tool (2c; plan on `origin/docs/audit-tool-plan`, decisions approved 2026-10-12, EN238 not a gate), then the **outbound engine (2e)**, which is Renan's "AI that finds ICP leads, nurtures and books" idea. Its plan is `docs/research/agency-ops/outbound-trygtm-product.md`; ROADMAP row 2e. Also the content studio (2d), the Claude panel (2b), get found (4b) and the brand kit (1b). Renan was told how 2e works; he chose to keep it after parity.
+- **Lane 2 queue:**
+  - C152 (in flight);
+  - Task 101 (template engine gaps, incl. C101; carries in ledger: estimate.viewed, low-star review alert, daily digest, hard-decline branch, next-visit check, agency payment received, plan_change);
+  - the C142 polish sweep (items a–u in task-92-plan.md);
+  - Task 98 batch 5 (empty states, StatusBadge over Chip, Home polish, demo seed with invoices/signing/partner);
+  - carries C144–C151 (claim time limit, the engine "Send an estimate" claim, editInvoice installment guard, stuck claimed draft, Realtime DELETE leak (C148), inbound email body cap, vault removal-path gap, the vault backlog Health check);
+  - the npm audit check;
+  - watch rows C140, C141, C143.
+- **Release 6:** when R4b (calls) is in. Contents so far: R4b-1 (ring-my-phone with press-1, outcomes, the `call.outcome` trigger), 92-11 extras, Task 98-4 (design), Merge 98-4, plus R4b-2 once done.
+  - Same procedure as Release 5 (`release-5-brief.md`/`-report.md`).
+  - Update the stale `docs/releases/release-5-notes.md` stub into release-6 notes.
+  - The new migration `20261017212339_calls_outbound` adds a cron change (calls-trim close); check the cron list.
+- **Parked by Renan:** Task 103 (health score, AI morning brief, call grader). Skipped: SOP library, EOD reports, quiet-client alert.
+- **Production go-live (later):**
+  - own domain;
+  - Google production app verification (weeks; start early);
+  - Supabase Pro and Vercel Pro;
+  - live Stripe and Twilio;
+  - A2P 10DLC (about 10–15 days);
+  - rotate keys;
+  - real-Twilio checks listed in go-live §12 (press-1 Digits, browser calls each way, Decline=ignore, CSP with the SDK);
+  - the lawyer packet (never a gate).
 
-## Decisions waiting on Renan (from release-4-report.md)
+## Decisions waiting on Renan
 1. Function Region pdx1.
 2. Stripe Smart Retries for "Failed payment recovery".
 3. When to run the partner portal cutover.
 4. Deleting staging backups older than the last three.
 5. Whether admins should see Health.
-6. Moving staging to Supabase's new JWT signing keys, which makes pages faster. That is an account change; write him the steps when he says so.
+6. Moving staging to Supabase's new JWT signing keys (an account change; write him the steps when he says so).
+7. Rotating the staging service-role key (shown in chat twice).
 
 ## Hard rules (Renan's, binding)
-- Never read `.env.local` or `.demo/login.md`. Keys go only into Vercel or a terminal, typed by Renan. If he pastes a secret in chat, tell him plainly.
+- Never read `.env.local` or `.demo/login.md`. Keys go only into Vercel or a terminal, typed by Renan. If he pastes or shows a secret in chat, tell him plainly.
 - Ask before: pushing to main, any staging db push, any merge to main, anything irreversible or account-related. Pushing `feat/automation-engine` and lane branches as steps finish is fine.
-- Every release ends with Renan's empty "deploy release N" commit from the Staging folder; give him the exact PowerShell. The staging `db push` runs from the Staging folder BEFORE main moves.
+- Every release ends with Renan's empty "deploy release N" commit from the Staging folder; give him the exact PowerShell. The staging `db push` runs from the Staging folder BEFORE main moves. Paste SQL blocks into chat when he asks ("just send it here").
 - Never use `--linked` or `--db-url` against hosted; never run `supabase config push`.
-- Never `git add -A`; stage by path. Never stage `docs/design/slogan-options.png`, `docs/screenshots/`, `scripts/walkthrough/` or `.superpowers/` in code commits.
+- Never `git add -A`; stage by path. Never stage `docs/design/slogan-options.png`, `docs/screenshots/`, `scripts/walkthrough/` or `.superpowers/` in code commits. Ledger commits are separate `chore(sdd)` commits with `git add -f` by path.
 - Migrations:
-  - only via `npx supabase migration new`;
-  - never edit a migration that has run anywhere shared (an unpushed one may be edited in place, as R4a-1 did);
+  - only via `npx supabase migration new … </dev/null` (it hangs on stdin otherwise);
+  - never edit a migration that has run anywhere shared (an unpushed, never-shared one may be edited in place);
   - re-create functions from their NEWEST bodies, with grants restated;
   - no overloads.
 - No AI or tool names in client-facing text; never copy GHL branding or wording; numbers are facts or labelled [A].
 - Credit repair is on hold. Funding offers go to business owners with consent, never by text. Lawyer questions never block anything.
 - No reports to other sessions; this overrides the global CLAUDE.md report-handoff rule.
-- Keep going without check-ins. Decide and log "Ruling ENnnn: what — why — cost". Talk to Renan in plain, short words, ONE step at a time when he must click or type something.
-- Never run unit and e2e at the same time. Run `npm run demo:reset` after e2e. Gates must pass on the FIRST run now (92-12, EN258 warm-up). A failure is a finding: name it and decide; don't silently rerun.
+- Keep going without check-ins. Decide and log "Ruling ENnnn: what — why — cost". **The next ruling is EN317.** Implementers leave proposals unnumbered; the controller numbers them. Talk to Renan in plain, short words, ONE step at a time when he must click or type something.
+- **The PC is shared with Renan's heavy apps** (Roblox Studio, Blender, Discord; he keeps them open; TextInputHost has been seen at ~70% CPU). So:
+  - one full suite at a time across all lanes (the lock);
+  - a failure under load is a finding: sample the CPU, run each failed file alone once, and report;
+  - accepting a load failure needs a ruling with evidence (EN267/EN291/EN306 pattern);
+  - never silently rerun.
+- Never run unit and e2e at the same time. Run `npm run demo:reset` after e2e.
 - Old partner portal at `C:\Users\Renan\Desktop\partner-portal`: read the source only; never read `app.env`, `dev.env` or `dev.db*`; never run it.
-- The Chrome extension was not connected this session. GHL study in Renan's Chrome is allowed (memory "GHL study allowed"), read-only.
+- GHL study in Renan's Chrome is allowed (memory "GHL study allowed"), read-only.
 
 ## How this build is run (the SDD rhythm)
 - **Per task:**
   1. Brief in LEDGER (`task-<id>-brief.md`).
-  2. Implementer (opus, background).
+  2. Implementer (opus, background) on its lane branch.
   3. Review package: `git diff BASE..HEAD -- . ':(exclude).superpowers' ':(exclude).claude'` into `task-<id>-package.diff`.
   4. Opus reviewer, writing `task-<id>-review.md`.
   5. Fix rounds: resume the implementer with SendMessage.
   6. Scoped re-review: resume the reviewer.
   7. "Task <id>: complete" in the ledger.
 - **Merges between lanes (EN252 pattern):**
-  - build the lane's work on top of `origin/feat` as a new lane branch (`feat/lane2X`), re-stamping migrations that sort before feat's newest, run the full gate, and push;
-  - lane 1 then rebases its unpushed commits onto that branch, so feat always moves as a fast-forward;
-  - no merges into lane 1 while its implementer is working (EN235).
-- One committer per checkout at a time. Reviewers can use the release worktree when both lanes are busy.
+  - build the lane's work on top of `origin/feat` as a new lane branch (`feat/lane2X`), re-stamping migrations that sort before feat's newest, run the full gate, push, then fast-forward feat (`git push origin origin/feat/lane2X:refs/heads/feat/automation-engine`);
+  - lane 1 rebases its unpushed commits onto feat when its task completes;
+  - no rebases while an implementer is working in that checkout (EN235).
+- One committer per checkout at a time. Reviewers run focused tests only (no Playwright) while another lane holds the lock.
 
-## Releases to staging (as Release 4 ran)
-1. Cut `release/rN` from the feat head in the release worktree, drop `.superpowers/` and `.claude/skills/subagent-driven-development`, revert the local ports commit (dca4a380) if present, then `git merge origin/main`.
+## Releases to staging (as Release 5 ran; `release-5-brief.md`, `release-5-report.md`)
+1. Cut `release/rN` from the feat head in the release worktree, drop `.superpowers/` and `.claude/skills/subagent-driven-development`, revert dca4a380 if present, then `git merge origin/main`.
 2. Re-stamp any migration that sorts before staging's newest (EN13).
-3. Run the full gate on 573xx, including build.
-4. Write Renan's steps, as in release-4-report.md.
+3. Run the full gate on 573xx, including build, under the lock.
+4. Write Renan's steps (Steps 0–13).
 5. Get his yes, then push the branch.
 6. Then, one step at a time, with Renan:
-   1. the backup;
-   2. the Staging folder on the release, with `npm ci` and deleting `.next\dev\types`;
-   3. the pre-push SQL checks;
-   4. `migration list`, the dry run and `db push`;
-   5. the cron check;
-   6. his OK, then `git push origin <sha>:refs/heads/main`;
-   7. his deploy commit;
-   8. `seed:packs` (he types the service role key from https://supabase.com/dashboard/project/uclvrurgjogbrqejpbxr/settings/api-keys, then closes the window);
-   9. the checks.
+   1. Vercel variables;
+   2. the backup;
+   3. the Staging folder on the release (`npm ci`, delete `.next\dev\types`);
+   4. the pre-push SQL checks (get the numbers, or a yes to "all as expected");
+   5. `migration list`, the dry run and `db push`;
+   6. the post-push checks (cron list, publication, vault secrets, go-live §4 block — "Success. No rows returned" means passed);
+   7. his OK, then `git push origin <sha>:refs/heads/main`;
+   8. his deploy commit plus `curl` 401;
+   9. `seed:packs` (he types the service role key in a new window and types `exit` after);
+   10. the click-through;
+   11. the next-day cron screenshot.
 
-## Rulings this session (EN234–EN262; full text in the ledger)
-- EN234–EN247: Release 3; lane and merge order; the Twilio AccountSid mismatch; Speed (EN237); counsel is not a gate (EN238); template quality (EN239); webhook alerts (EN240); 92-5 on current feat (EN247).
-- EN248: C101 goes to Task 101.
-- EN249: the Merge 99 re-stamps.
-- EN250: send from the claimed invoice row.
-- EN251: C126 folded into 92-9.
-- EN252: lane-branch merges.
-- EN253: Release 4 scope.
-- EN254: 92-12 in lane 2.
-- EN255: deadline job locks only acting lines.
-- EN256: rerun the 4 e2e files with workers=1.
-- EN257: Conversations next, like GHL.
-- EN258: e2e warm-up instead of bigger timeouts.
-- EN259: the 22-systems picks, later parked.
-- EN260: Conversations is core.
-- EN261: an unread message is never lost (inbound_seq).
-- EN262: a 180 s warm-up limit.
+## Rulings since the last handoff (EN263–EN316; full text in the ledger)
+- EN263: texting needs words without the provider name.
+- EN264: notes don't move the list.
+- EN265: expression GIN indexes, 'simple'.
+- EN266: Realtime on conversations only.
+- EN267: accept a load-failed gate with evidence.
+- EN268 and EN292: the one-suite lock.
+- EN269: a pack template installs published; turn it on.
+- EN270–EN280: the composer (drain in the engine tick, from_number, client_number, team edit/cancel, quiet hours, no saved replies for status-only packs, the email fallback needs an email, the contact page keeps its form, CC/BCC follow contact opt-outs, >24 h late cancelled).
+- EN281: folder delete lock order.
+- EN282: names in quotes.
+- EN283/EN284: demo composer channels, and the demo texting approved.
+- EN285: the narrowed proxy matcher.
+- EN286: C102 SKIP keeps.
+- EN287–EN290: one claim for every send, a coupon-use log at the point of no return, estimate words, the claim-time re-read.
+- EN291: accept C134's load gate.
+- EN293: staff see Saved replies.
+- EN294–EN302: R4a-3 (bulk Assign for all members, export POST, the export cap, mention alert text, CSP ws/wss, live skip, deleted-note row, Note tab, the Saturday test fix).
+- EN303: Realtime DELETE leak accepted (C148).
+- EN304–EN307: vault sweep, Storage removal, accept 92-11's gate, the orphan pass.
+- EN308: Release 5 scope.
+- EN309: R4b-1 offers My phone only.
+- EN310: press-1 Gather.
+- EN311: missed-call consent never covers call.outcome.
+- EN312/EN313: Call anyway on closed days and in quiet hours.
+- EN314: staff see My calls.
+- EN315: Decline = ignore.
+- EN316: ring cap order.

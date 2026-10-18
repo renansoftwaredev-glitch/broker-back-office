@@ -197,3 +197,46 @@ location", "Option B on every proposal", "Option A when you pick it", "Blank lin
 clear its fields. Blank ones are left out when you save.", the row summaries ("16.67% off 12 months of the monthly fee", "Calls answered 98% · texts
 sent in time 95% within 60 seconds", "Pilot 14 days · onboarding 7 days · prices valid 30 days", "No demo workspace link yet", "No questions yet",
 "No module sold on its own yet"), "Needs a booking link and reply email to send options".
+
+## Fix round 1 (review `task-98-4-review.md`: 4 Important, 5 Minor, 3 Nits; all fixed)
+
+**Commit:** 5ad4c9f0 fix(design): Task 98-4 fix round 1: save bar clear of focus and announced, C01 disconnect focus and remove-only rows
+(I1-I4, M1-M5, N1-N3). **Pushed:** `origin/feat/lane2t` = 5ad4c9f0. No migration, SQL, RLS, money or engine change.
+
+| # | Item | Done | Where |
+|---|---|---|---|
+| I1 | The save bar never covers the focused field, at every width it shows | **Done** | `globals.css`: `html:has([data-sticky-bar])` scroll padding 5.5rem (9rem and main padding 9rem under 768 px); `offer-form.tsx`: the form's `onFocus` scrolls a field that takes focus under the bar clear of it (+16 px). Scroll padding alone was not enough: the first check at 1440 failed (the Recommend box at 894 px under the bar at 840), because the browser does not scroll a field that is already in the window. plans.spec "tabbing down an open plan never leaves the focused field under the save bar, at 1440 and 390" tabs 30 times through Growth at each width. |
+| I2 | "Unsaved changes" in the live region | **Done** | One `role="status"` line: "Saved." after a save, "Unsaved changes" (amber) after an edit, announced once as it appears. |
+| I3 | C01: a stable line outside the row, with focus, after Disconnect | **Done** | `connection-row.tsx`: `ConnectionsNotice`, the list's own status line (above the rows, `tabIndex=-1`, kept in the accessibility tree when empty); `connection-controls.tsx`: `DisconnectControl outside` says "Disconnected <provider>. …" there and the line takes focus; it stays mounted through the refresh. payments.spec waits for the row to go (the heading count 0), then checks "Disconnected Stripe. To remove Trifecta completely, check the connected apps in your Stripe dashboard." has focus. |
+| I4 | A hidden provider shows only its status and Disconnect; no server calls for the rest | **Done** | `connections-panel.tsx`: a hidden row renders the sentence and `DisconnectControl` only (Twilio with its own question), never `TwilioControls`, so Connect, Check, Numbers, Find a number and the registration neither render nor load. Unit `twilio-card.test.ts`: a connected Twilio on funding and on credit repair has exactly one Disconnect and none of Account SID, Auth Token, Check again, Connect again, Use these numbers, Find a number, Area code, Texting registration, the numbers line. |
+| M1 | Staff read who can act | **Done** | "This client's industry pack does not use Stripe. An owner or admin can disconnect it to remove the access it still has."; `stripe-card.test.ts` checks it. |
+| M2 | "clients" rows link their client | **Done** | `labels.ts`: `client` and `clients` read "Client"; `isClientRow`; the page links both. Unit: labels.test (`isClientRow`, `objectWords("clients")`) and pages.test (a "clients" and a "client" row both link `/clients/7` as "Acme"). |
+| M3 | Clients' pack and zone line regular on a phone | **Done** | `max-md:font-normal max-md:text-muted-foreground` on both columns. |
+| M4 | Whole dollars; "Lines match the monthly fee" | **Done** | The summaries' prices drop ".00" ("$497", "$1,497 setup per location", "$49 a month"); cents stay when there are some. A match reads "Lines match the monthly fee" (green); a mismatch keeps the full sentence (amber). |
+| M5 | Delete closed day asks; focus back to ⋮ | **Done** | `closed-days-form.tsx`: "Delete <label>?" ("<dates> stops being a closed day for this client."), Cancel / Delete closed day; the dialog remembers ⋮, so Cancel, Escape, or closing after a refusal (shown in the dialog) gives focus back to ⋮; after a delete the row is gone and the list's heading takes focus with "Deleted <label>." (as before). connections.spec: Cancel → ⋮ focused, then the delete. |
+| N1 | One primary | **Done** | An open part's Close is a secondary button. |
+| N2 | No "Point at an action…"; no unreachable tooltip | **Done** | Meta is "Times are in UTC."; the code has no `title`; it stays in `data-code` only (not on screen, not announced). team.spec and pages.test check there is no title. |
+| N3 | Add pipeline in the page header | **Done** | `pipeline-editor.tsx` `PipelinesHeader`: the sentence on the left, **Add pipeline** (outline, aria-expanded) on the right, its form opening under the row (focus to the name; Close or a save gives focus back to the button). HVAC Pipelines 1,612 px at 1440. |
+
+**Tests:**
+- Touched unit files (proposals, audit, team, connectors, authorizenet, time): **44 files, 745 passed**.
+- `npm run typecheck`: clean. `npm run lint`: **0 errors**, 2 warnings (the old ledger mock sources).
+- E2E under the EN292 lock (it waited about an hour for lane 1's and Release 5's gates): agency-os, settings, connections,
+  clients-contacts, plans, proposals, payments and team: **76 passed, 1 failed, 21 did not run**.
+  - The failure was the new save-bar check at 1440 (scroll padding alone, see I1). The 21 that did not run were plans.spec's serial tests after it.
+  - After the focus fix, plans.spec alone under the lock: **27/27 passed**.
+  - Every spec named for this round passed in its last run (agency-os, settings, connections, clients-contacts in the first run).
+- `npm run demo:reset`: done after each run.
+- Screenshots retaken into `built/98-4/` (all 15 pages at 1440 and 390), after demo:reset. axe: none. scrollWidth equals the width on every shot.
+  Heights: Plans and prices 1,233 px; Pipelines 1,612 px (390: 2,596); Audit log 3,124 px; Clients at 390 911 px.
+
+**New copy (claimProblems clean):**
+- "Lines match the monthly fee"
+- "Disconnected <provider>. …"
+- "An owner or admin can disconnect it to remove the access it still has."
+- "Delete <label>?"
+- "<dates> stops being a closed day for this client."
+
+**Concerns:**
+- The focus fix scrolls with `window.scrollBy`, which assumes the document is the scroller (true for the app shell today).
+- The full e2e suite was not re-run after this round. The eight specs above cover every file this round changed.

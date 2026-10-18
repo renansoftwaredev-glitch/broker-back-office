@@ -1,0 +1,1392 @@
+5ad4c9f0 fix(design): Task 98-4 fix round 1: save bar clear of focus and announced, C01 disconnect focus and remove-only rows (I1-I4, M1-M5, N1-N3)
+ src/app/(app)/agency/audit/page.tsx                | 11 ++---
+ .../clients/[clientId]/settings/pipelines/page.tsx |  7 ++-
+ src/app/globals.css                                | 13 ++++++
+ src/components/client-list.tsx                     |  5 ++-
+ src/components/closed-days-form.tsx                | 50 ++++++++++++++--------
+ src/components/connection-controls.tsx             | 13 ++++--
+ src/components/connection-row.tsx                  | 23 +++++++++-
+ src/components/connections-panel.tsx               | 36 ++++++++++------
+ src/components/offer-form.tsx                      | 46 +++++++++++++++-----
+ src/components/pipeline-editor.tsx                 | 45 ++++++++++++++-----
+ src/lib/audit/labels.ts                            |  9 +++-
+ tests/e2e/connections.spec.ts                      |  7 ++-
+ tests/e2e/payments.spec.ts                         |  5 ++-
+ tests/e2e/plans.spec.ts                            | 24 ++++++++++-
+ tests/e2e/proposals.spec.ts                        |  2 +-
+ tests/e2e/settings.spec.ts                         |  4 +-
+ tests/e2e/team.spec.ts                             |  2 +-
+ tests/unit/audit/labels.test.ts                    |  6 ++-
+ tests/unit/connectors/stripe-card.test.ts          |  4 +-
+ tests/unit/connectors/twilio-card.test.ts          | 16 +++++++
+ tests/unit/proposals/offer-form.test.ts            | 10 +++--
+ tests/unit/team/pages.test.ts                      | 23 +++++++++-
+ 22 files changed, 280 insertions(+), 81 deletions(-)
+diff --git a/src/app/(app)/agency/audit/page.tsx b/src/app/(app)/agency/audit/page.tsx
+index aec1661d..d4e4b6e8 100644
+--- a/src/app/(app)/agency/audit/page.tsx
++++ b/src/app/(app)/agency/audit/page.tsx
+@@ -1,20 +1,20 @@
+ import { Building2, ScrollText } from "lucide-react";
+ import { z } from "zod";
+ import { AppLink } from "@/components/app-link";
+ import { EmptyState } from "@/components/empty-state";
+ import { PageHeader } from "@/components/page-header";
+ import { SelectField, TextField } from "@/components/text-field";
+ import { FilterForm } from "@/components/filter-form";
+ import { type DataColumn, DataList } from "@/components/ui/data-list";
+ import { auditDiff } from "@/lib/audit/diff";
+-import { auditDay, auditLabel, auditPlace, auditTime, objectWords, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
++import { auditDay, auditLabel, auditPlace, auditTime, isClientRow, objectWords, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
+ import { administeredAgencies } from "@/lib/data/administered";
+ import { param, rows } from "@/lib/data/load";
+ import { getAgencyTeam } from "@/lib/data/team";
+ import { humanize } from "@/lib/format";
+ import { positiveInt } from "@/lib/ids";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { addDays } from "@/lib/time";
+ 
+ export const metadata = { title: "Audit log" };
+ 
+@@ -104,39 +104,40 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
+   const about = (entry: Entry): { words: string; href: string | null } => {
+     const sides = [entry.after, entry.before].filter((side) => side && typeof side === "object" && !Array.isArray(side)) as Record<string, unknown>[];
+     const subject = sides.find((side) => typeof side.user_id === "string")?.user_id as string | undefined;
+     if (entry.object_type === "agency_members" && subject) return { words: who(subject), href: emails.has(subject) ? "/agency/team" : null };
+     const grant = sides.find((side) => typeof side.grant === "string")?.grant as string | undefined;
+     if (entry.object_type === "client_grant" && entry.object_id && grant) return { words: `${who(entry.object_id)} (${humanize(grant)})`, href: null };
+     const client = entry.client_id !== null && clientNames.has(entry.client_id) ? entry.client_id : null;
+     const id = Number(entry.object_id);
+     const record = entry.object_type ? RECORDS[entry.object_type] : undefined;
+     if (record && client !== null && record.names.has(id)) return { words: record.names.get(id)!, href: record.href(client, id) };
+-    if (entry.object_type === "client" && client !== null) return { words: clientNames.get(client)!, href: `/clients/${client}` };
++    if (isClientRow(entry.object_type) && client !== null) return { words: clientNames.get(client)!, href: `/clients/${client}` };
+     const place = auditPlace(entry.object_type, client);
+     const words = [objectWords(entry.object_type), !place && entry.object_id && `#${entry.object_id}`].filter(Boolean).join(" ");
+     return { words, href: place };
+   };
+   const filters = { member, client: client && String(client), area: area === "all" ? null : area, from, to };
+   const href = (pageNumber: number) => {
+     const search = new URLSearchParams(Object.entries({ ...filters, page: pageNumber > 1 ? String(pageNumber) : null }).filter((e): e is [string, string] => !!e[1]));
+     return `/agency/audit${search.size ? `?${search}` : ""}`;
+   };
+   const filtered = Object.values(filters).some(Boolean);
+   const now = new Date();
+ 
+   const columns: DataColumn<Entry>[] = [
+     {
+       header: "What happened",
+       phone: "title",
+-      // the sentence only; the code is its tooltip, for whoever maintains the app (no dotted code on screen, Task 98-4c)
+-      cell: (entry) => <span title={entry.action} data-code={entry.action} className="font-semibold">{auditLabel(entry.action)}</span>,
++      // the sentence only (no dotted code on screen, Task 98-4c); the code stays in data-code for whoever maintains the app (fix round 1, N2:
++      // no title tooltip, which reaches neither keyboard nor touch)
++      cell: (entry) => <span data-code={entry.action} className="font-semibold">{auditLabel(entry.action)}</span>,
+     },
+     { header: "Time", phone: "aside", className: "whitespace-nowrap text-muted-foreground", cell: (entry) => auditTime(entry.created_at) },
+     { header: "Who", phone: "meta", className: "[overflow-wrap:anywhere] max-md:font-normal", cell: (entry) => who(entry.actor_user_id) },
+     {
+       header: "Client",
+       phone: "meta",
+       className: "[overflow-wrap:anywhere] max-md:font-normal",
+       cell: (entry) => (entry.client_id === null ? "None" : (clientNames.get(entry.client_id) ?? "Deleted client")),
+     },
+     {
+@@ -163,21 +164,21 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
+               </details>
+             )}
+           </div>
+         );
+       },
+     },
+   ];
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+-      <PageHeader title="Audit log" intro={INTRO} meta="Times are in UTC. Point at an action to see its code." />
++      <PageHeader title="Audit log" intro={INTRO} meta="Times are in UTC." />
+       <FilterForm action="/agency/audit" label="Filter the audit log" filtered={filtered} quiet={shown.length === 0} className="card p-4">
+         <SelectField label="Who" id="member" defaultValue={member ?? ""}>
+           <option value="">Anyone</option>
+           {members.map((m) => (
+             <option key={m.userId} value={m.userId}>{m.email}</option>
+           ))}
+         </SelectField>
+         <SelectField label="Client" id="client" defaultValue={client ? String(client) : ""}>
+           <option value="">All clients</option>
+           {clients.map((c) => (
+diff --git a/src/app/(app)/clients/[clientId]/settings/pipelines/page.tsx b/src/app/(app)/clients/[clientId]/settings/pipelines/page.tsx
+index 657ce93b..17dd5933 100644
+--- a/src/app/(app)/clients/[clientId]/settings/pipelines/page.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/pipelines/page.tsx
+@@ -1,34 +1,33 @@
+-import { AddPipeline, PipelineEditor } from "@/components/pipeline-editor";
++import { PipelineEditor, PipelinesHeader } from "@/components/pipeline-editor";
+ import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ export const metadata = { title: "Pipeline settings" };
+ 
+ export default async function PipelinesSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/pipelines">) {
+   const clientId = parseId((await params).clientId);
+   const supabase = await createServerSupabase();
+   const [client, roles, pipelineRows, stageRows] = await Promise.all([
+     getClient(clientId),
+     getMemberRoles(),
+     supabase.from("pipelines").select("id, key, name").eq("client_id", clientId).order("position").order("id"),
+     supabase.from("pipeline_stages").select("id, pipeline_id, key, name, kind").eq("client_id", clientId).order("position").order("id"),
+   ]);
+   const pipelines = rows(pipelineRows, "load the pipelines");
+   const stages = rows(stageRows, "load the stages");
+   const readOnly = !canManageBilling(roles, client.agency_id); // staff: the database refuses their settings writes
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+-      <p className="max-w-[70ch] text-sm text-muted-foreground">
++      <PipelinesHeader clientId={clientId} takenKeys={pipelines.map((p) => p.key)} readOnly={readOnly}>
+         Stages are shown in the order the board lists them: drag a stage by its handle, or move it from its menu. A stage&apos;s type (open, won
+         or lost) is fixed once it is created, and a pipeline keeps at least one open stage, exactly one won stage and at least one lost stage.
+-      </p>
+-      {!readOnly && <AddPipeline clientId={clientId} takenKeys={pipelines.map((p) => p.key)} />}
++      </PipelinesHeader>
+       {/* Task 98-4e: two pipelines side by side on a wide screen, so HVAC's five fit in about one and a half screens */}
+       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
+         {pipelines.map((pipeline) => (
+           <PipelineEditor key={pipeline.id} clientId={clientId} pipeline={pipeline} stages={stages.filter((s) => s.pipeline_id === pipeline.id)} readOnly={readOnly} />
+         ))}
+       </div>
+     </div>
+   );
+ }
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 1d60d18c..ef0a2974 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -400,20 +400,33 @@
+       outline: 2px solid var(--ring);
+       outline-offset: -2px;
+     }
+   }
+   /* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). */
+   @media (width < 48rem) {
+     main:has([data-pinned-bar]) {
+       padding-bottom: 6rem;
+     }
+   }
++  /* Task 98-4 fix round 1 (I1): a bar that stays at the bottom at every width (Plans and prices' save bar, about 60 px on a wide screen; on a
++     phone up to an error line, the status and a 44 px button): focus scrolls clear of it, and the page's last line too. */
++  html:has([data-sticky-bar]) {
++    scroll-padding-bottom: 5.5rem;
++  }
++  @media (width < 48rem) {
++    html:has([data-sticky-bar]) {
++      scroll-padding-bottom: 9rem;
++    }
++    main:has([data-sticky-bar]) {
++      padding-bottom: 9rem;
++    }
++  }
+   /* Task 95b: the workflows list. Rows of 68 px; under 768 px each row stacks (name, switch and menu; then status and setup) and the runs
+      column goes (the attention line names failed runs). The table keeps its roles; only its boxes change. */
+   .wf-table tbody tr {
+     height: 4.25rem;
+   }
+   .wf-table tbody tr:hover {
+     background: var(--surface-2);
+   }
+   /* Task 97: a ticked row is tinted (the tick says it in words); the tick column is narrow */
+   .wf-table tbody tr[data-ticked] {
+diff --git a/src/components/client-list.tsx b/src/components/client-list.tsx
+index 5b7b5431..f4b365a0 100644
+--- a/src/components/client-list.tsx
++++ b/src/components/client-list.tsx
+@@ -71,22 +71,23 @@ function ClientTable({ rows, say }: { rows: ClientRow[]; say: Say }) {
+   function deleted(row: ClientRow) {
+     settled.current = true;
+     dialog.current?.close();
+     say(`Deleted ${row.name}. You can restore it from Deleted for ${CLIENT_PURGE_DAYS} days.`, false, true);
+     router.refresh();
+   }
+ 
+   // Task 98-4b: the name is the row's link; Delete client waits in the row's ⋮ (owners only), with Open beside it
+   const columns: DataColumn<ClientRow>[] = [
+     { header: "Client", phone: "title", cell: (c) => <Link href={`/clients/${c.id}`} className="row-link [overflow-wrap:anywhere]">{c.name}</Link> },
+-    { header: "Industry pack", phone: "meta", cell: (c) => c.pack, className: "whitespace-nowrap" },
+-    { header: "Time zone", phone: "meta", cell: (c) => c.timezone, className: "whitespace-nowrap" },
++    // regular weight on a phone's meta line, so it does not compete with the name (fix round 1, M3)
++    { header: "Industry pack", phone: "meta", cell: (c) => c.pack, className: "whitespace-nowrap max-md:font-normal max-md:text-muted-foreground" },
++    { header: "Time zone", phone: "meta", cell: (c) => c.timezone, className: "whitespace-nowrap max-md:font-normal max-md:text-muted-foreground" },
+     { header: "Status", phone: "aside", cell: (c) => <StatusBadge status={c.status} /> },
+     ...(deletes
+       ? [{
+           header: <span className="sr-only">Actions</span>,
+           phone: "aside" as const,
+           className: "md:w-px",
+           cell: (c: ClientRow) =>
+             c.deletable && (
+               <span className="relative z-10 flex justify-end">
+                 <RowMenu
+diff --git a/src/components/closed-days-form.tsx b/src/components/closed-days-form.tsx
+index 18c97d70..063e1706 100644
+--- a/src/components/closed-days-form.tsx
++++ b/src/components/closed-days-form.tsx
+@@ -1,14 +1,14 @@
+ "use client";
+ 
+ import { useRouter } from "next/navigation";
+-import { type FormEvent, useState } from "react";
++import { type FormEvent, useId, useRef, useState } from "react";
+ import { FormError, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { RowMenu } from "@/components/ui/row-menu";
+ import { useSubmit } from "@/components/use-submit";
+ import { deleteClosedDay, saveClosedDay } from "@/lib/actions/connections";
+ 
+ // A client's closed days (engine Task 15): the list for everyone, and for owners and admins a form (Label, From, To, Repeat every year) and
+ // Delete in each row's ⋮ (Task 98-4). Christmas every year is three fields and Save: To may stay empty for one day.
+ 
+ export type ClosedDayRow = { id: number; label: string; starts_on: string; ends_on: string; repeats_yearly: boolean };
+@@ -109,32 +109,46 @@ function AddDay({ clientId, onAdded }: { clientId: number; onAdded: (message: st
+       <div>
+         <Button type="submit" disabled={busy}>Save</Button>
+       </div>
+     </form>
+   );
+ }
+ 
+ // Task 98-4 (audit S5): Delete waits in the row's ⋮, so no Delete sits in a list row; a refusal shows beside it.
+ function DeleteDay({ row, onDeleted }: { row: ClosedDayRow; onDeleted: () => void }) {
+   const router = useRouter();
++  const dialog = useRef<HTMLDialogElement>(null);
++  const titleId = useId();
+   const { busy, error, submit } = useSubmit();
++  // Fix round 1 (M5): it asks first, like every other destructive ⋮ item. The dialog remembers ⋮ (RowMenu's `opens`), so Cancel, Escape or
++  // a refusal read and closed give focus back to ⋮; after a delete the row is gone and the list's heading takes focus (onDeleted).
++  async function onDelete() {
++    if (!(await submit(() => deleteClosedDay({ id: row.id })))) return;
++    dialog.current?.close();
++    onDeleted();
++    router.refresh();
++  }
+   return (
+-    <div className="flex items-center justify-end gap-2">
+-      <FormError id={`closed-${row.id}-error`} message={error} />
+-      <RowMenu
+-        label={`More actions for ${row.label}`}
+-        disabled={busy}
+-        items={[
+-          {
+-            label: "Delete closed day",
+-            destructive: true,
+-            run: async () => {
+-              if (!(await submit(() => deleteClosedDay({ id: row.id })))) return;
+-              onDeleted();
+-              router.refresh();
+-            },
+-          },
+-        ]}
+-      />
++    <div className="flex items-center justify-end">
++      <RowMenu label={`More actions for ${row.label}`} items={[{ label: "Delete closed day", destructive: true, opens: true, run: () => dialog.current?.showModal() }]} />
++      <dialog
++        ref={dialog}
++        aria-labelledby={titleId}
++        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-popover p-6 text-left text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
++      >
++        <h2 id={titleId} className="section-title [overflow-wrap:anywhere]">Delete {row.label}?</h2>
++        <p className="mt-2 text-sm">{`${datesOf(row)} stops being a closed day for this client.`}</p>
++        <div className="mt-2">
++          <FormError id={`closed-${row.id}-error`} message={error} />
++        </div>
++        <div className="mt-4 flex justify-end gap-2">
++          <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
++            Cancel
++          </Button>
++          <Button type="button" variant="destructive" disabled={busy} onClick={onDelete}>
++            Delete closed day
++          </Button>
++        </div>
++      </dialog>
+     </div>
+   );
+ }
+diff --git a/src/components/connection-controls.tsx b/src/components/connection-controls.tsx
+index 82e3ccab..857dff28 100644
+--- a/src/components/connection-controls.tsx
++++ b/src/components/connection-controls.tsx
+@@ -1,16 +1,17 @@
+ "use client";
+ 
+ import { unstable_rethrow, useRouter } from "next/navigation";
+ import { type FormEvent, useEffect, useId, useRef, useState, useTransition } from "react";
+ import { FormError, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
++import { useConnectionsNotice } from "@/components/connection-row";
+ import { useSubmit } from "@/components/use-submit";
+ import { connectAuthorizeNet, connectCalendly, disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
+ 
+ // "Connect Stripe" on the Stripe card (engine Task 26), for owners and admins: the first of two clicks. The action sends the browser to
+ // Stripe's own page (the second click is Stripe's Connect) and answers only when it refuses, in words shown here. Its redirect is Next's
+ // to finish, so it is rethrown inside the transition rather than read as a failure (as GoogleConnect).
+ export function StripeConnect({ clientId, again }: { clientId: number; again: boolean }) {
+   const errorId = useId();
+   const [pending, startTransition] = useTransition();
+   const [error, setError] = useState<string | null>(null);
+@@ -37,43 +38,49 @@ export function StripeConnect({ clientId, again }: { clientId: number; again: bo
+         </Button>
+       </div>
+       <FormError id={errorId} message={error} />
+     </form>
+   );
+ }
+ 
+ // "Disconnect" with a confirm (EN28 16), for owners and admins, on a card that has no controls of its own for it (Google, Stripe): one
+ // button, then "Yes, disconnect <name>". After it the button goes with the connection; the card's one sentence on what to check at the
+ // provider stays here and takes focus (WCAG 2.4.3), so this control stays mounted while the page refreshes.
+-export function DisconnectControl({ clientId, provider, name, connected, question }: { clientId: number; provider: string; name: string; connected: boolean; question: string }) {
++// `outside` (fix round 1, I3): this row leaves the list once its connection is gone (a card the pack hides, C01), so the words, as
++// "Disconnected <name>. …", go to the list's own status line (ConnectionsNotice), which takes focus and outlives the refresh.
++export function DisconnectControl({ clientId, provider, name, connected, question, outside = false }: { clientId: number; provider: string; name: string; connected: boolean; question: string; outside?: boolean }) {
++  const say = useConnectionsNotice();
+   const router = useRouter();
+   const { formRef, busy, error, submit } = useSubmit();
+   const [notice, setNotice] = useState("");
+   const [confirming, setConfirming] = useState(false);
+   const errorId = useId();
+   const yesRef = useRef<HTMLButtonElement>(null);
+   const disconnectRef = useRef<HTMLButtonElement>(null);
+   const noticeRef = useRef<HTMLParagraphElement>(null);
+   const asked = useRef(false);
+   useEffect(() => {
+     if (confirming) yesRef.current?.focus();
+     else if (asked.current) disconnectRef.current?.focus();
+   }, [confirming]);
+   const described = error ? errorId : undefined;
+ 
+   async function disconnect() {
+     const done = await submit(() => disconnectProvider({ client_id: clientId, provider }));
+     if (!done) return setConfirming(false);
+     asked.current = false;
+     setConfirming(false);
+-    setNotice(done.message);
+-    noticeRef.current?.focus();
++    if (outside && say) say(done.message.replace(/^Disconnected\./, `Disconnected ${name}.`));
++    else {
++      setNotice(done.message);
++      noticeRef.current?.focus();
++    }
+     router.refresh();
+   }
+ 
+   return (
+     <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex flex-col gap-2" aria-label={`${name} connection`}>
+       {connected && !confirming && (
+         <div>
+           <Button
+             ref={disconnectRef}
+             type="button"
+diff --git a/src/components/connection-row.tsx b/src/components/connection-row.tsx
+index b6790c41..33b76b7e 100644
+--- a/src/components/connection-row.tsx
++++ b/src/components/connection-row.tsx
+@@ -1,21 +1,42 @@
+ "use client";
+ 
+ import { ChevronDown } from "lucide-react";
+-import { type ReactNode, useId, useState } from "react";
++import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+ import { Button } from "@/components/ui/button";
+ 
+ // One outside account on a client's Connections page (Task 98-4e, direction §3.5, C125): its name and what it does in one line, its status,
+ // and its action. `action`: a button that acts at once (Connect Google, which goes to Google's page). `toggle`: the words of the button that
+ // opens the rest under the row (Connect for a form that takes keys, Manage once there is a connection, Details for reading); its name ends
+ // with the account's name ("Connect Twilio texting"). The rest stays in the page while it is closed (hidden), so it keeps what was typed
+ // and stays open through the page's refresh after a save.
++// Fix round 1 (I3): the Connections list's own status line, above the rows. A row that leaves the list once its account is gone (a card the
++// client's pack hides, C01) says what happened here, and focus moves here: this line stays mounted through the page's refresh, so focus is never
++// lost to the page (WCAG 2.4.3).
++const NoticeContext = createContext<((words: string) => void) | null>(null);
++export const useConnectionsNotice = () => useContext(NoticeContext);
++export function ConnectionsNotice({ children }: { children: ReactNode }) {
++  const ref = useRef<HTMLParagraphElement>(null);
++  const [notice, setNotice] = useState({ words: "", turn: 0 });
++  useEffect(() => {
++    if (notice.turn) ref.current?.focus();
++  }, [notice.turn]);
++  return (
++    <NoticeContext value={(words) => setNotice((current) => ({ words, turn: current.turn + 1 }))}>
++      <p ref={ref} id="connections-notice" role="status" tabIndex={-1} className="px-5 pb-3 text-sm font-medium outline-none empty:sr-only max-md:px-4">
++        {notice.words}
++      </p>
++      {children}
++    </NoticeContext>
++  );
++}
++
+ export function ConnectionRow({ name, icon, does, status, note, action, toggle, children }: {
+   name: string;
+   icon: ReactNode;
+   does: string;
+   status: ReactNode;
+   note?: ReactNode;
+   action?: ReactNode;
+   toggle?: "Connect" | "Manage" | "Details" | null;
+   children?: ReactNode;
+ }) {
+diff --git a/src/components/connections-panel.tsx b/src/components/connections-panel.tsx
+index c89a4e81..71e9b603 100644
+--- a/src/components/connections-panel.tsx
++++ b/src/components/connections-panel.tsx
+@@ -1,15 +1,15 @@
+ import { CalendarDays, CreditCard, Mail, MessageSquareText, Plug, Send, Smartphone, Webhook } from "lucide-react";
+ import type { ReactNode } from "react";
+ import { AuthorizeNetConnect, CalendlyConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
+ import { ConnectInvite, type InviteView } from "@/components/connect-invite";
+-import { ConnectionRow } from "@/components/connection-row";
++import { ConnectionRow, ConnectionsNotice } from "@/components/connection-row";
+ import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
+ import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
+ import { GhlTextingControls } from "@/components/ghl-texting-card";
+ import { ResendControls } from "@/components/resend-card";
+ import { NumberCallSettings } from "@/components/phone-number-settings";
+ import { TwilioControls } from "@/components/twilio-card";
+ import { buttonVariants } from "@/components/ui/button";
+ import { Chip, type ChipTone } from "@/components/ui/chip";
+ import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
+ import { ANET_INVALID_WORDS, ANET_WEBHOOK_INACTIVE, ANET_WEBHOOK_INACTIVE_STATUS, ANET_WEBHOOK_INACTIVE_WORDS } from "@/lib/connectors/authorizenet/spec";
+@@ -48,20 +48,25 @@ type Facts = {
+ const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS, ...STRIPE_INVALID_WORDS, ...ANET_INVALID_WORDS, ...CALENDLY_INVALID_WORDS };
+ 
+ // What stops after a Disconnect, asked before it (Google and Stripe, Task 26; Authorize.net, Task 41). Twilio and Resend ask in their own controls.
+ const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
+   google: "Disconnect Google? Workflow email through Gmail and calendar bookings stop until it is connected again.",
+   stripe: "Disconnect Stripe? Payment links and invoices stop until it is connected again. Your payments stay in your Stripe account.",
+   authorize_net: "Disconnect Authorize.net? Payment links and invoices stop until it is connected again. Your payments stay in your Authorize.net account.",
+   calendly: "Disconnect Calendly? New bookings stop coming in. Appointments already here stay.",
+ };
+ 
++// The question before Disconnect on a row the client's pack hides (C01), for a provider whose card asks in its own controls elsewhere.
++const REMOVE_ONLY_QUESTIONS: Readonly<Record<string, string>> = {
++  twilio: "Disconnect Twilio? Texts stop until it is connected again. Your numbers stay in your Twilio account.",
++};
++
+ // The status chip's colour: a working connection, one that needs a person (stopped, or waiting for DNS), or none yet. Always with words.
+ const statusTone = (status: string): ChipTone => (status === "Connected" ? "success" : status === "Not connected" ? "neutral" : "warning");
+ 
+ // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
+ // connection the provider stopped says so plainly (INVALID_WORDS), never with its code.
+ function cardStatus(card: ConnectorCard, facts: Facts): string {
+   if (isWebhookCard(card)) {
+     const direction = card.key === "webhooks_in" ? "in" : "out";
+     return facts.endpoints.some((e) => e.direction === direction && e.enabled) ? "Connected" : "Not connected";
+   }
+@@ -122,28 +127,30 @@ const KEYED = new Set(["twilio", "resend", "authorize_net", "calendly"]);
+ // The first sentence of what a card does is its line; the rest opens with the row.
+ const firstSentence = (does: string) => /^.+?[.!?](?=\s|$)/.exec(does)?.[0] ?? does;
+ 
+ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
+   return (
+     <section aria-labelledby="connections-title" className="card flex min-w-0 flex-col">
+       <div className="px-5 pt-4 pb-3 max-md:px-4">
+         <h2 id="connections-title" className="section-title">Connections</h2>
+         <p className="meta">Each outside account this client uses, with its status. Connect opens what it needs.</p>
+       </div>
+-      <ul aria-label="Connections" className="flex flex-col border-t">
+-        {CONNECTOR_CARDS.map((card) => {
+-          const connection = connectionOf(card, facts);
+-          const hidden = !!facts.packKey && !!card.hiddenForPacks?.includes(facts.packKey);
+-          if (hidden && !connection) return null;
+-          return <Row key={card.key} card={card} connection={connection} hidden={hidden} facts={facts} clientId={clientId} admin={admin} />;
+-        })}
+-      </ul>
++      <ConnectionsNotice>
++        <ul aria-label="Connections" className="flex flex-col border-t">
++          {CONNECTOR_CARDS.map((card) => {
++            const connection = connectionOf(card, facts);
++            const hidden = !!facts.packKey && !!card.hiddenForPacks?.includes(facts.packKey);
++            if (hidden && !connection) return null;
++            return <Row key={card.key} card={card} connection={connection} hidden={hidden} facts={facts} clientId={clientId} admin={admin} />;
++          })}
++        </ul>
++      </ConnectionsNotice>
+     </section>
+   );
+ }
+ 
+ function Row({ card, connection, hidden, facts, clientId, admin }: {
+   card: ConnectorCard;
+   connection: Connection | undefined;
+   hidden: boolean;
+   facts: Facts;
+   clientId: number;
+@@ -181,24 +188,29 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
+     <ConnectionRow
+       name={card.label}
+       icon={ICONS[card.key] ?? <Plug />}
+       does={lead}
+       status={chip}
+       note={missing && <p className="text-sm">Still needed: {missing}</p>}
+       action={admin && !hidden && redirect && !connection && (card.key === "google" ? <GoogleConnect clientId={clientId} again={false} /> : <StripeConnect clientId={clientId} again={false} />)}
+       toggle={toggle}
+     >
+       {hidden ? (
++        // Fix round 1 (I4, M1): only what removes the account. Every other Twilio control is refused for these packs (TWILIO_NOT_FOR_PACK),
++        // so none renders and none loads; staff read who can act.
+         <>
+-          <p className="text-sm">{`This client's industry pack does not use ${card.label}. Disconnect it to remove the access it still has.`}</p>
+-          {disconnect}
+-          {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
++          <p className="text-sm">
++            {`This client's industry pack does not use ${card.label}. ${admin ? "Disconnect it" : "An owner or admin can disconnect it"} to remove the access it still has.`}
++          </p>
++          {admin && (
++            <DisconnectControl clientId={clientId} provider={card.key} name={card.label} connected question={DISCONNECT_QUESTIONS[card.key] ?? REMOVE_ONLY_QUESTIONS[card.key] ?? `Disconnect ${card.label}?`} outside />
++          )}
+         </>
+       ) : (
+         <>
+           {rest && <p className="max-w-prose text-sm">{rest}</p>}
+           {allowed && <p className="text-sm">{allowed}</p>}
+           {notAllowed && <p className="text-sm">{notAllowed}</p>}
+           {card.key === "calendly" && connection?.status === "connected" && (
+             <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
+           )}
+           {card.key === "calendly" && <p className="meta">{CALENDLY_TEXTS}</p>}
+diff --git a/src/components/offer-form.tsx b/src/components/offer-form.tsx
+index b608bcaf..e376793d 100644
+--- a/src/components/offer-form.tsx
++++ b/src/components/offer-form.tsx
+@@ -1,15 +1,15 @@
+ "use client";
+ 
+ import { CircleAlert, CircleCheck, Lock, Pencil, Save } from "lucide-react";
+ import { useRouter } from "next/navigation";
+-import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
++import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+ import { flushSync } from "react-dom";
+ import { OptionCard, recommendedOption } from "@/components/proposal-view";
+ import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { Chip } from "@/components/ui/chip";
+ import { useSubmit } from "@/components/use-submit";
+ import { saveAgencyOffer } from "@/lib/actions/offer";
+ import { toCents } from "@/lib/money";
+ import { AI_TIERS, DEFAULT_SETUP, isCore, USAGE_METRIC_KEYS, USAGE_METRICS, type AiTier } from "@/lib/plans/setup";
+ import { planOption } from "@/lib/proposals/build";
+@@ -115,20 +115,21 @@ const moduleHint = (key: string): string | undefined =>
+ // The agency's plans and prices (spec §7). Each field's id is its path in the action's input ("plans.growth.monthly"), so a field error
+ // lands under the right field. `readOnly` (an admin) shows the saved values in a disabled fieldset, with no blank rows and no Save.
+ // `today` (YYYY-MM-DD) is the send day the previews assume.
+ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: number; values: OfferFormValues; readOnly: boolean; today: string }) {
+   const router = useRouter();
+   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+   const [form, setForm] = useState(() => (readOnly ? values : withBlankRows(values)));
+   const [saved, setSaved] = useState(false);
+   const [dirty, setDirty] = useState(false);
+   const [open, setOpen] = useState<OfferSection | null>(null);
++  const bar = useRef<HTMLDivElement>(null);
+   // Field errors name groups and lines by position. A removal moves the rows after it up, so the last save's errors on groups and lines
+   // (ids holding ".groups.") are hidden until the next save; every other error stays.
+   const [rowsMoved, setRowsMoved] = useState(false);
+   const rowKeyed = (id: string) => rowsMoved && id.includes(".groups.");
+   const fieldIds = Object.keys(fieldErrors);
+   // The group whose "Remove group" waits for Yes or No, as "plans.<plan>.groups.<n>".
+   const [confirming, setConfirming] = useState<string | null>(null);
+ 
+   // Each edit works on a copy, so the state is never changed in place.
+   function edit(change: (draft: Values) => void) {
+@@ -233,38 +234,39 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
+     router.refresh();
+   }
+ 
+   // Task 98-4a: a summary per plan and one row per other part, each opening its editor under it, one at a time. The editors stay in the
+   // page while closed (hidden), so what was typed is kept and Save sends every part at once.
+   const opener = (section: OfferSection, name: string) => {
+     const shown = open === section;
+     return (
+       <Button
+         type="button"
+-        variant={shown ? "default" : "outline"}
++        variant={shown ? "secondary" : "outline"}
+         size="sm"
+         aria-expanded={shown}
+         aria-controls={`offer-${section}`}
+         onClick={() => setOpen(shown ? null : section)}
+       >
+         {!shown && !readOnly && <Pencil aria-hidden="true" />}
+         {shown ? "Close" : readOnly ? "View" : "Edit"}
+         <span className="sr-only">{` ${name}`}</span>
+       </Button>
+     );
+   };
+   // a part with a field in error says so on its summary, so a closed one is never missed
+   const flagged = (section: OfferSection) =>
+     fieldIds.some((id) => !rowKeyed(id) && sectionOf(id) === section) && <Chip tone="danger" className="ml-1">Check this</Chip>;
++  // the summaries' prices: whole dollars ("$497"), cents only when there are some ("$497.50") (fix round 1, M4)
+   const money = (text: string) => {
+     const cents = typedCents(text);
+-    return cents === null ? null : usdExact(cents);
++    return cents === null ? null : cents % 100 === 0 ? usdExact(cents).replace(/\.00$/, "") : usdExact(cents);
+   };
+   const summaries: Record<ExtraSection, string> = {
+     addons: (() => {
+       const priced = OPTIONAL_MODULES.flatMap((key) => {
+         const price = form.addon_prices[key];
+         const parts = [money(price?.monthly ?? "") && `${money(price!.monthly)} a month`, money(price?.setup ?? "") && `${money(price!.setup)} setup`].filter(Boolean);
+         return parts.length > 0 ? [`${MODULES[key].name} ${parts.join(", ")}`] : [];
+       });
+       return priced.length > 0 ? priced.join(" · ") : "No module sold on its own yet";
+     })(),
+@@ -292,21 +294,35 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
+         </p>
+         <div className="col-start-2 row-span-2 row-start-1 md:col-start-3 md:row-span-1">{opener(section, EXTRA_TITLES[section])}</div>
+       </div>
+       <div id={`offer-${section}`} hidden={open !== section} className="border-t border-dashed px-5 py-4 max-md:px-4">
+         {node}
+       </div>
+     </li>
+   );
+ 
+   return (
+-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
++    <form
++      ref={formRef}
++      method="post"
++      onSubmit={onSubmit}
++      noValidate
++      className="flex flex-col gap-6"
++      // Fix round 1 (I1, WCAG 2.4.11): a field that takes focus under the save bar is scrolled clear of it. The scroll padding
++      // (globals.css) covers a field the browser must scroll to; this covers one already in the window, which the browser leaves where it is.
++      onFocus={(event) => {
++        const target = event.target as HTMLElement;
++        if (!bar.current || bar.current.contains(target)) return;
++        const covered = target.getBoundingClientRect().bottom - bar.current.getBoundingClientRect().top;
++        if (covered > 0) window.scrollBy({ top: covered + 16 });
++      }}
++    >
+       {readOnly && (
+         <p className="flex items-center gap-2 text-sm">
+           <Lock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+           Only an owner can change plans and prices.
+         </p>
+       )}
+       {fieldErrors.recommended && <p className="max-w-3xl text-sm text-destructive">{fieldErrors.recommended}</p>}
+       <section aria-labelledby="offer-plans" className="flex min-w-0 flex-col gap-3">
+         <h2 id="offer-plans" className="section-title">Plans</h2>
+         <div className="grid min-w-0 gap-4 lg:grid-cols-3">
+@@ -332,24 +348,31 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
+                     <span className="text-[1.75rem] leading-9 font-semibold tracking-tight tabular-nums">{monthly ?? "No monthly fee"}</span>
+                     {monthly && <span className="meta">a month per location</span>}
+                   </p>
+                   <p className="meta">{setup ? `${setup} setup per location` : "No setup fee"}</p>
+                   <p className="meta">{key === "starter" ? "Option B on every proposal" : "Option A when you pick it"}</p>
+                 </div>
+                 <div className="flex flex-col gap-1 text-[0.8125rem] leading-5 text-muted-foreground">
+                   <span>{`${CORE_MODULES.length + plan.includes.length} modules${tier ? ` · ${tier} included` : ""}`}</span>
+                   {plan.usage.trim() && <span className="line-clamp-2">{plan.usage.trim()}</span>}
+                   {/* the line check: green with a tick once the lines match the fee, else what is left to place */}
+-                  <span className={`flex items-start gap-1.5 font-medium ${checks[i]!.endsWith("They match.") ? "text-success" : "text-warning"}`}>
+-                    {checks[i]!.endsWith("They match.") ? <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> : <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
+-                    {checks[i]}
+-                  </span>
++                  {checks[i]!.endsWith("They match.") ? (
++                    <span className="flex items-start gap-1.5 font-medium text-success">
++                      <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
++                      Lines match the monthly fee
++                    </span>
++                  ) : (
++                    <span className="flex items-start gap-1.5 font-medium text-warning">
++                      <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
++                      {checks[i]}
++                    </span>
++                  )}
+                 </div>
+                 <div className="mt-auto flex justify-end border-t pt-3">{opener(key, name)}</div>
+               </article>
+             );
+           })}
+         </div>
+         {/* the mark's rule, for the boxes in the plans' editors (their description) */}
+         <p id="recommended-hint" hidden={!(PLAN_KEYS as readonly string[]).includes(open ?? "")} className="meta max-w-3xl">{`Recommended badge: ${OFFER_HELP.recommended}`}</p>
+         {PLAN_KEYS.map((key, i) => {
+           const plan = form.plans[key];
+@@ -642,28 +665,31 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
+               </Button>
+             </div>
+           )}
+         </Section>)}
+         </ul>
+       </section>
+       {!readOnly && (
+         <>
+           {/* "Check the highlighted fields" goes with the field errors when every one of them was hidden by a removal. */}
+           {/* Task 98-4a: the save bar stays at the bottom of the window (pinned on a phone), with what is unsaved */}
++          {/* data-sticky-bar: focus scrolls clear of it at every width (globals.css, fix round 1 I1) */}
+           <div
+             data-pinned-bar
++            data-sticky-bar
++            ref={bar}
+             className="sticky bottom-0 z-10 -mx-8 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-background/95 px-8 py-3 backdrop-blur max-md:fixed max-md:inset-x-0 max-md:mx-0 max-md:px-4"
+           >
+             <div className="flex min-w-0 flex-col">
+               <FormError id="offer-error" message={fieldIds.length > 0 && fieldIds.every(rowKeyed) ? null : error} />
+-              <p role="status" className="text-sm font-medium">{saved ? "Saved." : ""}</p>
+-              {dirty && !saved && <p className="text-sm font-medium text-warning">Unsaved changes</p>}
++              {/* one live line, so a screen reader hears "Unsaved changes" once when it appears, and "Saved." after a save (fix round 1, I2) */}
++              <p role="status" className={`text-sm font-medium ${!saved && dirty ? "text-warning" : ""}`}>{saved ? "Saved." : dirty ? "Unsaved changes" : ""}</p>
+             </div>
+             <Button type="submit" disabled={busy} className="max-md:h-11 max-md:flex-1">
+               <Save aria-hidden="true" />
+               Save plans and prices
+             </Button>
+           </div>
+         </>
+       )}
+     </form>
+   );
+diff --git a/src/components/pipeline-editor.tsx b/src/components/pipeline-editor.tsx
+index 58d4e9af..3cef44ab 100644
+--- a/src/components/pipeline-editor.tsx
++++ b/src/components/pipeline-editor.tsx
+@@ -1,13 +1,13 @@
+ "use client";
+ 
+-import { GripVertical, X } from "lucide-react";
++import { GripVertical, Plus, X } from "lucide-react";
+ import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react";
+ import { Collapsible, CloseProvider } from "@/components/collapsible";
+ import { DeleteStageDialog } from "@/components/delete-stage-button";
+ import { NameForm } from "@/components/name-form";
+ import { FormError } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { Chip } from "@/components/ui/chip";
+ import { RowMenu } from "@/components/ui/row-menu";
+ import { useReorder } from "@/components/use-reorder";
+ import { reorderStages, upsertPipeline, upsertStage } from "@/lib/actions/settings";
+@@ -68,23 +68,23 @@ export function PipelineEditor({
+         <span className="meta shrink-0">{stages.length === 1 ? "1 stage" : `${stages.length} stages`}</span>
+         {!readOnly && (
+           <RowMenu
+             id={menuId("pipeline")}
+             label={`More actions for pipeline ${pipeline.name}`}
+             items={[{ label: "Rename pipeline", opens: true, run: () => setRenaming("pipeline") }]}
+           />
+         )}
+       </div>
+       {renaming === "pipeline" && (
+-        <RenamePanel title={`Rename pipeline ${pipeline.name}`} onClose={() => close("pipeline")}>
++        <FormPanel title={`Rename pipeline ${pipeline.name}`} onClose={() => close("pipeline")}>
+           <NameForm submitLabel="Save name" initial={pipeline.name} save={(name) => upsertPipeline({ client_id: clientId, key: pipeline.key, name })} />
+-        </RenamePanel>
++        </FormPanel>
+       )}
+       <p role="status" className="sr-only">{announcement}</p>
+       <div className="px-5 empty:hidden">
+         <FormError id={`${heading}-error`} message={error} />
+       </div>
+       {stages.length === 0 ? (
+         <p className="meta border-t px-5 py-3">This pipeline has no stages yet. A pipeline needs at least one open stage, one won stage and one lost stage.</p>
+       ) : (
+         <ol aria-label={`Stages of ${pipeline.name}`} className="flex flex-col border-t">
+           {stages.map((stage, index) => (
+@@ -121,27 +121,27 @@ export function PipelineEditor({
+                     index={index}
+                     count={stages.length}
+                     id={menuId(stage.id)}
+                     onRename={() => setRenaming(stage.id)}
+                     onMove={(by) => move(index, by, menuId(stage.id))}
+                     onDeleted={() => title.current?.focus()}
+                   />
+                 )}
+               </div>
+               {renaming === stage.id && (
+-                <RenamePanel title={`Rename ${stage.name}`} onClose={() => close(stage.id)}>
++                <FormPanel title={`Rename ${stage.name}`} onClose={() => close(stage.id)}>
+                   <NameForm
+                     submitLabel="Save name"
+                     initial={stage.name}
+                     save={(name) => upsertStage({ client_id: clientId, pipeline_id: pipeline.id, key: stage.key, name, kind: stage.kind as StageKind })}
+                   />
+-                </RenamePanel>
++                </FormPanel>
+               )}
+             </li>
+           ))}
+         </ol>
+       )}
+       {!readOnly && (
+         <div className="border-t px-5 py-3 text-sm">
+           <Collapsible flat title={`Add stage to ${pipeline.name}`}>
+             <NameForm
+               submitLabel="Add stage"
+@@ -174,38 +174,61 @@ function StageMenu({ stage, index, count, id, onRename, onMove, onDeleted }: {
+           { label: "Move down", disabled: index === count - 1, run: () => onMove(1) },
+           { label: "Delete stage", destructive: true, opens: true, run: () => dialog.current?.showModal() },
+         ]}
+       />
+       <DeleteStageDialog stageId={stage.id} name={stage.name} dialogRef={dialog} onDeleted={onDeleted} />
+     </>
+   );
+ }
+ 
+ // The rename form under its row: a named region, focus to the name field when it opens; Close, or the form's own save, closes it.
+-function RenamePanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
++function FormPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+   const box = useRef<HTMLDivElement>(null);
+   useEffect(() => box.current?.querySelector<HTMLInputElement>("input:not([type=hidden])")?.focus(), []); // once, as it opens
+   return (
+     <div
+       ref={box}
+       role="region"
+       aria-label={title}
+-      className="mx-2 mb-3 flex flex-col gap-2 rounded-md border bg-surface-2 p-4"
++      className="mb-3 flex flex-col gap-2 rounded-md border bg-surface-2 p-4 [li_&]:mx-2"
+     >
+       <div className="flex items-center justify-between gap-3">
+         <p className="text-sm font-semibold">{title}</p>
+         <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" title="Close" onClick={onClose}>
+           <X aria-hidden="true" />
+         </Button>
+       </div>
+       <CloseProvider close={onClose}>{children}</CloseProvider>
+     </div>
+   );
+ }
+ 
+-export function AddPipeline({ clientId, takenKeys }: { clientId: number; takenKeys: string[] }) {
++// Fix round 1 (N3): the page's own header row: the sentence on the left and, for owners and admins, Add pipeline on the right (as the mock),
++// which opens its form under the row; Close or a save gives focus back to the button.
++export function PipelinesHeader({ clientId, takenKeys, readOnly, children }: { clientId: number; takenKeys: string[]; readOnly: boolean; children: ReactNode }) {
++  const [open, setOpen] = useState(false);
++  const button = useRef<HTMLButtonElement>(null);
++  const close = () => {
++    setOpen(false);
++    queueMicrotask(() => button.current?.focus());
++  };
+   return (
+-    <Collapsible title="Add pipeline">
+-      <NameForm submitLabel="Add pipeline" clear save={(name) => upsertPipeline({ client_id: clientId, key: keyFromName(name, takenKeys), name })} />
+-    </Collapsible>
++    <div className="flex min-w-0 flex-col gap-3">
++      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
++        <p className="max-w-[70ch] text-sm text-muted-foreground">{children}</p>
++        {!readOnly && (
++          <Button ref={button} type="button" variant="outline" aria-expanded={open} aria-controls="add-pipeline-panel" onClick={() => (open ? close() : setOpen(true))}>
++            <Plus aria-hidden="true" />
++            Add pipeline
++          </Button>
++        )}
++      </div>
++      <div id="add-pipeline-panel" hidden={!open}>
++        {open && (
++          <FormPanel title="Add pipeline" onClose={close}>
++            <NameForm submitLabel="Add pipeline" clear save={(name) => upsertPipeline({ client_id: clientId, key: keyFromName(name, takenKeys), name })} />
++          </FormPanel>
++        )}
++      </div>
++    </div>
+   );
+ }
+diff --git a/src/lib/audit/labels.ts b/src/lib/audit/labels.ts
+index 827e38fc..4b43ebfb 100644
+--- a/src/lib/audit/labels.ts
++++ b/src/lib/audit/labels.ts
+@@ -1,20 +1,20 @@
+ import { humanize } from "@/lib/format";
+ 
+ // Every action the database writes to audit_log today, in plain words for the Audit log page: the team functions (member.*), the settings
+ // trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>),
+ // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
+ // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
+ // (security_incident.*, read by owners only), lender_set_status (lender.*), the state deadline functions (deadline.*) and the money audit
+ // trigger on fees, commissions, commission events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
+ // engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*), its connections (connection.*), its
+-// settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) reads "Another change", its code in a tooltip (Task 98-4c).
++// settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) reads "Another change", its code kept out of sight (Task 98-4c).
+ const SETTINGS = {
+   field_definitions: "a custom field",
+   pipelines: "a pipeline",
+   pipeline_stages: "a stage",
+   locations: "a location",
+   client_billing: "billing",
+   // the automation engine's settings tables (Tasks 3 and 5; edited on the Connections and Closed days pages, Task 15)
+   client_closed_days: "a closed day",
+   messaging_settings: "the sending rules",
+   // Documents & Contracts templates (engine Task 85b): a template's create, change and archive, and its fields (M18)
+@@ -154,28 +154,31 @@ export const AUDIT_LABELS: Record<string, string> = {
+   "plan.assigned": "Changed the plan",
+   "plan.addon_added": "Added an add-on",
+   "plan.addon_removed": "Removed an add-on",
+   "plan.ai_tier_set": "Changed the AI add-on",
+   "plan.internal_set": "Changed the own-account setting",
+   ...Object.fromEntries(
+     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
+   ),
+ };
+ 
+-// Task 98-4c: no dotted code on screen. A code with no label yet (a later feature's) reads as this; the page keeps the code in a tooltip.
++// Task 98-4c: no dotted code on screen. A code with no label yet (a later feature's) reads as this; the page keeps the code in data-code.
+ export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? "Another change";
+ 
+ // What a row is about, in words (Task 98-4c), by the row's object_type; any other type reads as its words ("some_table" → "Some table").
+ // `page`: where it lives on the client's pages (or the agency's), so About can link there. A record with a page of its own (a workflow, a
+ // lender, a partner, a contact, a client) is linked by the Audit log page itself, once it has read that the record still exists.
+ const OBJECTS: Record<string, { words: string; page?: string }> = {
+   agency_offer: { words: "Plans and prices", page: "/agency/offer" },
++  // a client row: "client" from the delete and restore functions, "clients" (the table's name) from the settings trigger (fix round 1, M2)
++  client: { words: "Client" },
++  clients: { words: "Client" },
+   pipelines: { words: "Pipeline", page: "settings/pipelines" },
+   pipeline_stages: { words: "Stage", page: "settings/pipelines" },
+   field_definitions: { words: "Custom field", page: "settings/fields" },
+   locations: { words: "Location", page: "settings/locations" },
+   client_billing: { words: "Billing", page: "settings/billing" },
+   client_plans: { words: "Plan", page: "settings/plan" },
+   client_closed_days: { words: "Closed day", page: "settings/closed-days" },
+   messaging_settings: { words: "Sending rules", page: "settings/connections" },
+   connection: { words: "Connection", page: "settings/connections" },
+   webhook_endpoint: { words: "Webhook", page: "settings/connections" },
+@@ -188,20 +191,22 @@ const OBJECTS: Record<string, { words: string; page?: string }> = {
+   signing_request: { words: "Signing request", page: "documents" },
+   deal_fees: { words: "Fee line" },
+   lender_commission_rules: { words: "Commission rule" },
+   client_fee_defaults: { words: "Default client fee" },
+   state_deadline: { words: "State deadline" },
+   workflow: { words: "Workflow" },
+   agency_members: { words: "Member" },
+   client_grant: { words: "Access" },
+ };
+ export const objectWords = (type: string | null): string => (type ? (OBJECTS[type]?.words ?? humanize(type)) : "");
++// A row about a client itself, whichever writer named its type.
++export const isClientRow = (type: string | null): boolean => type === "client" || type === "clients";
+ // The page a row's object lives on: a client's page ("/clients/7/settings/pipelines") while the row names a client, or the agency's own.
+ export function auditPlace(type: string | null, clientId: number | null): string | null {
+   const page = type ? OBJECTS[type]?.page : undefined;
+   if (!page) return null;
+   if (page.startsWith("/")) return page;
+   return clientId === null ? null : `/clients/${clientId}/${page}`;
+ }
+ 
+ // The UTC day a row's group is headed with ("Today, Oct 17, 2026"), and its time on the row ("8:17 PM"). The page says times are in UTC.
+ const UTC_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+diff --git a/tests/e2e/connections.spec.ts b/tests/e2e/connections.spec.ts
+index 84bcb4a7..9b6ed691 100644
+--- a/tests/e2e/connections.spec.ts
++++ b/tests/e2e/connections.spec.ts
+@@ -252,21 +252,26 @@ test.describe.serial("connections", () => {
+     // a range that ends before it starts is refused on its field
+     await page.getByLabel("Label", { exact: true }).fill("Inventory");
+     await page.getByLabel("From", { exact: true }).fill("2026-11-10");
+     await page.getByLabel("To", { exact: true }).fill("2026-11-09");
+     await page.getByRole("button", { name: "Save", exact: true }).click();
+     await expect(page.getByLabel("To", { exact: true })).toBeFocused();
+     await expect(page.getByText("End on or after the first day")).toBeVisible();
+     await page.getByLabel("To", { exact: true }).fill("2026-11-12");
+     await page.getByRole("button", { name: "Save", exact: true }).click();
+     await expect(page.getByRole("status")).toHaveText("Added Inventory.");
+-    await menuAction(page, "More actions for Inventory", "Delete closed day"); // Task 98-4: in the row's menu
++    await menuAction(page, "More actions for Inventory", "Delete closed day"); // Task 98-4: in the row's menu, and it asks first (fix round 1, M5)
++    const question = page.getByRole("dialog", { name: "Delete Inventory?" });
++    await question.getByRole("button", { name: "Cancel" }).click();
++    await expect(page.getByRole("button", { name: "More actions for Inventory" })).toBeFocused(); // Cancel gives focus back to the menu
++    await menuAction(page, "More actions for Inventory", "Delete closed day");
++    await question.getByRole("button", { name: "Delete closed day" }).click();
+     await expect(page.getByRole("status")).toHaveText("Deleted Inventory.");
+     await expect(page.getByRole("row", { name: /Inventory/ })).toHaveCount(0);
+     await expect(page.getByRole("heading", { name: "Closed days", exact: true })).toBeFocused();
+   });
+ 
+   test("an owner connects Google in two clicks and lands back on the page with Google connected", async ({ page }) => {
+     const google = await startGoogleMock({ port: GOOGLE_MOCK_PORT, clientId: GOOGLE_TEST_CLIENT.id, clientSecret: GOOGLE_TEST_CLIENT.secret });
+     google.consent = "page"; // Google's own page, with its Allow button
+     try {
+       await loginWithMfa(page, owner);
+diff --git a/tests/e2e/payments.spec.ts b/tests/e2e/payments.spec.ts
+index 5545aeb2..bc12daac 100644
+--- a/tests/e2e/payments.spec.ts
++++ b/tests/e2e/payments.spec.ts
+@@ -282,21 +282,24 @@ test.describe.serial("payments", () => {
+     const cards = page.getByRole("list", { name: "Connections" });
+     const card = cards.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stripe", exact: true }) });
+     await expect(card).toContainText("Connected");
+     await expect(card.getByRole("button", { name: /^Connect Stripe/ })).toHaveCount(0); // never offered to this pack
+     await openConnection(card);
+     await expect(card).toContainText("This client's industry pack does not use Stripe. Disconnect it to remove the access it still has.");
+     await expect(card.getByRole("button", { name: "Send an invite link" })).toHaveCount(0);
+     await axe(page);
+     await card.getByRole("button", { name: "Disconnect", exact: true }).click();
+     await card.getByRole("button", { name: "Yes, disconnect Stripe" }).click();
+-    await expect(card.getByRole("status").filter({ hasText: "Disconnected." })).toBeFocused();
++    // the row goes with the connection once the page is read again; the list's own line says what happened and keeps focus (fix round 1, I3)
++    await expect(cards.getByRole("heading", { name: "Stripe", exact: true })).toHaveCount(0);
++    const said = page.getByRole("status").filter({ hasText: "Disconnected Stripe. To remove Trifecta completely, check the connected apps in your Stripe dashboard." });
++    await expect(said).toBeFocused();
+     expect(await connectionOf(moved, "stripe")).toBeNull();
+     expect(stripe.connected.has(account)).toBe(false); // Stripe was told
+     await open(page, `/clients/${moved}/settings/connections`);
+     await expect(cards.getByRole("heading", { name: "Stripe", exact: true })).toHaveCount(0); // hidden again, as there is nothing to remove
+   });
+ 
+   // Task 41: the funding client's card route. The owner pastes the three keys in one form; Authorize.net becomes the default; the customer's
+   // pay page names the business only and holds no card field, and its Pay button posts a fresh form token to Authorize.net's page (the mock)
+   test("an owner connects Authorize.net for a funding client, and the customer's pay page holds no card field", async ({ page, browser }) => {
+     const anet = await startAnetMock({ port: ANET_MOCK_PORT });
+diff --git a/tests/e2e/plans.spec.ts b/tests/e2e/plans.spec.ts
+index 4fc1f76f..84a4edb8 100644
+--- a/tests/e2e/plans.spec.ts
++++ b/tests/e2e/plans.spec.ts
+@@ -156,21 +156,21 @@ test.describe.serial("plans and entitlements", () => {
+     await includes(starter).getByLabel(CALENDAR).uncheck();
+     await openPart(page, "Add-ons");
+     await calendar.getByLabel("Monthly price per location ($)").fill("19");
+     await calendar.getByLabel("One-time setup fee ($)").fill("49");
+     await openPart(page, "Services");
+     await content.getByLabel("Monthly price ($)").fill("550");
+     await saveOffer(page);
+     await page.reload();
+     await hydrated(page);
+     // the rows say each part in one line, before anything is opened
+-    await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Add-ons" }) })).toContainText("Calendar and booking $19.00 a month, $49.00 setup");
++    await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Add-ons" }) })).toContainText("Calendar and booking $19 a month, $49 setup");
+     await openPart(page, "Starter");
+     await expect(includes(starter).getByLabel(CALENDAR)).not.toBeChecked();
+     await openPart(page, "Growth");
+     await expect(includes(growth).getByLabel(CALENDAR)).toBeChecked(); // only Starter changed
+     await openPart(page, "Add-ons");
+     await expect(calendar.getByLabel("Monthly price per location ($)")).toHaveValue("19.00");
+     await expect(calendar.getByLabel("One-time setup fee ($)")).toHaveValue("49.00");
+     await openPart(page, "Services");
+     await expect(content.getByLabel("Monthly price ($)")).toHaveValue("550.00");
+     await expect(content.getByLabel("Setup fee ($)")).toHaveValue("197.00"); // the launch price, saved with the rest
+@@ -196,20 +196,42 @@ test.describe.serial("plans and entitlements", () => {
+     await openPart(page, "Add-ons");
+     await expect(calendar.getByLabel("Monthly price per location ($)")).toHaveValue("19.00");
+ 
+     // The Audit log names the first save (it made the row) and the second (it changed it).
+     await page.goto("/agency/audit");
+     const log = page.getByRole("table", { name: "Audit log entries" });
+     await expect(auditRows(log, "settings.agency_offer.insert")).toContainText("Added plans and prices");
+     await expect(auditRows(log, "settings.agency_offer.update")).toContainText("Changed plans and prices");
+   });
+ 
++  // Task 98-4 fix round 1 (I1): the save bar stays at the bottom at every width (sticky on a wide screen, pinned on a phone); tabbing down an
++  // open plan never leaves the focused field under it (WCAG 2.4.11)
++  test("tabbing down an open plan never leaves the focused field under the save bar, at 1440 and 390", async ({ page }) => {
++    await openOffer(page, owner);
++    const bar = page.locator("[data-sticky-bar]");
++    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
++      await page.setViewportSize({ width, height });
++      await openPart(page, "Growth");
++      await page.getByRole("group", { name: "Growth" }).getByLabel("Name", { exact: true }).focus();
++      for (let i = 0; i < 30; i++) {
++        await page.keyboard.press("Tab");
++        const field = await page.evaluate(() => {
++          const box = document.activeElement!.getBoundingClientRect();
++          return { top: box.top, bottom: box.bottom, inBar: !!document.activeElement!.closest("[data-sticky-bar]") };
++        });
++        const cover = (await bar.boundingBox())!;
++        expect(field.inBar, `${width}: tab ${i}`).toBe(false); // the plan's own fields, not the bar
++        expect(field.bottom, `${width}: tab ${i} ends above the bar`).toBeLessThanOrEqual(cover.y + 1);
++      }
++    }
++  });
++
+   test("changing a plan's price leaves an existing client's fee as it was", async ({ page }) => {
+     const client = await createPackClient(owner, "E2E Plans fee", "hvac");
+     await putOnPlan(client, { plan_key: "starter" });
+     await loginWithMfa(page, owner);
+     await page.goto(`/clients/${client}/settings/billing`);
+     await hydrated(page);
+     await page.getByLabel("Monthly fee ($)").fill("497");
+     await page.getByRole("button", { name: "Save billing" }).click();
+     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+ 
+diff --git a/tests/e2e/proposals.spec.ts b/tests/e2e/proposals.spec.ts
+index 78ea1e16..4c1ed393 100644
+--- a/tests/e2e/proposals.spec.ts
++++ b/tests/e2e/proposals.spec.ts
+@@ -93,21 +93,21 @@ test.describe.serial("proposals", () => {
+     await fillLine(growth, "Your new platform", "Every lead in one place", "1000");
+     // The check and the preview follow each keystroke; the spoken copy waits until typing stops (about 800 ms).
+     const short = "Lines add up to $1,000.00 of $1,497.00 a month. $497.00 still to place.";
+     expect(await spoken(growth).textContent()).not.toBe(short);
+     await expect(check(growth)).toHaveText(short);
+     await expect(spoken(growth)).toHaveText(short);
+     await expect(growthPreview.getByRole("rowheader", { name: /^Every lead in one place/ })).toBeVisible();
+     await expect(growthPreview.getByRole("rowgroup").filter({ hasText: "Your new platform" })).toContainText("$1,000.00");
+     await expect(growthPreview).toContainText("Setup per location: $2,500.00");
+     // The summary card follows too
+-    await expect(page.getByRole("article", { name: "Growth" })).toContainText("$1,497.00");
++    await expect(page.getByRole("article", { name: "Growth" })).toContainText("$1,497a month per location"); // whole dollars (fix round 1, M4)
+     // Recommend Starter: its preview takes the badge, and so will the proposals sent from now on.
+     await openPart(page, "Starter");
+     await starter.getByLabel("Recommend this plan on proposals").check();
+     await expect(starterPreview.getByText("Recommended", { exact: true })).toBeVisible();
+     await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
+     await expect(page.getByRole("article", { name: "Starter" })).toContainText("Recommended on proposals");
+     await openPart(page, "Terms");
+     await page.getByLabel("Booking link").fill("https://cal.example.com/e2e");
+     await page.getByLabel("Reply email").fill("e2e-proposals@example.com");
+     await page.getByRole("button", { name: "Save plans and prices" }).click();
+diff --git a/tests/e2e/settings.spec.ts b/tests/e2e/settings.spec.ts
+index 12ea3458..9149bb04 100644
+--- a/tests/e2e/settings.spec.ts
++++ b/tests/e2e/settings.spec.ts
+@@ -229,21 +229,23 @@ test.describe.serial("client settings and packs", () => {
+     await pipeline.getByRole("button", { name: "More actions for stage Sold" }).click(); // Unsold estimates has a Sold stage too
+     await page.getByRole("menuitem", { name: "Delete stage" }).click();
+     dialog = page.getByRole("dialog", { name: "Delete stage Sold?" });
+     await dialog.getByRole("button", { name: "Delete stage", exact: true }).click();
+     await expect(dialog.getByRole("alert")).toContainText("only won stage");
+     await dialog.getByRole("button", { name: "Cancel" }).click();
+   });
+ 
+   test("adds a pipeline and renames it", async ({ page }) => {
+     await open(page, `${clientUrl}/settings/pipelines`);
+-    const add = await expand(page, "Add pipeline");
++    await page.getByRole("button", { name: "Add pipeline", expanded: false }).click(); // fix round 1 (N3): the page header's button
++    const add = page.getByRole("region", { name: "Add pipeline" });
++    await expect(add.getByLabel("Name (required)")).toBeFocused();
+     await add.getByLabel("Name (required)").fill("Referral program");
+     await add.getByRole("button", { name: "Add pipeline" }).click();
+     const created = page.getByRole("region", { name: "Referral program", exact: true });
+     await expect(created).toContainText("no stages yet");
+     await menuAction(page, "More actions for pipeline Referral program", "Rename pipeline");
+     const rename = page.getByRole("region", { name: "Rename pipeline Referral program" });
+     await rename.getByLabel("Name (required)").fill("Referral rewards");
+     await rename.getByRole("button", { name: "Save name" }).click();
+     await expect(page.getByRole("region", { name: "Referral rewards", exact: true })).toBeVisible();
+   });
+diff --git a/tests/e2e/team.spec.ts b/tests/e2e/team.spec.ts
+index 9654fc2d..0c409f94 100644
+--- a/tests/e2e/team.spec.ts
++++ b/tests/e2e/team.spec.ts
+@@ -171,21 +171,21 @@ test.describe.serial("team and audit log", () => {
+ 
+     const log = page.getByRole("table", { name: "Audit log entries" });
+     // Task 98-4c: a filter applies as it is chosen (no Apply); the action is a sentence, its code only the tooltip; rows sit under their day
+     await hydrated(page);
+     await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+     await page.getByLabel("Area").selectOption("team");
+     await expect(page).toHaveURL(/area=team/);
+     const invited = auditRows(log, "member.invited").filter({ hasText: staffEmail });
+     await expect(invited).toHaveCount(1); // inviting again sent an email and wrote nothing
+     await expect(invited).toContainText("Invited a member"); // the action in words
+-    await expect(invited.locator('[data-code="member.invited"]')).toHaveAttribute("title", "member.invited"); // its code in the tooltip
++    await expect(invited.locator('[data-code="member.invited"]')).not.toHaveAttribute("title"); // the code is no tooltip either (fix round 1, N2)
+     await expect(invited).toContainText(adminEmail); // who invited
+     await expect(log.getByRole("columnheader", { name: /^Today, [A-Z][a-z]{2} \d{1,2}, \d{4}$/ })).toHaveCount(1);
+     const codes = await log.locator("[data-code]").evaluateAll((all) => all.map((el) => el.getAttribute("data-code")!));
+     const text = await log.innerText();
+     for (const code of codes) expect(text, code).not.toContain(code); // no dotted code on screen
+     await expect(auditRows(log, "settings.")).toHaveCount(0);
+ 
+     await page.getByLabel("Area").selectOption("settings");
+     await expect(page).toHaveURL(/area=settings/);
+     await page.getByLabel("Client", { exact: true }).selectOption({ label: CLIENT_A });
+diff --git a/tests/unit/audit/labels.test.ts b/tests/unit/audit/labels.test.ts
+index 90772ef2..3df57fda 100644
+--- a/tests/unit/audit/labels.test.ts
++++ b/tests/unit/audit/labels.test.ts
+@@ -1,12 +1,12 @@
+ import { expect, test } from "vitest";
+-import { AUDIT_LABELS, auditDay, auditLabel, auditPlace, auditTime, objectWords, SETTINGS_ACTION } from "@/lib/audit/labels";
++import { AUDIT_LABELS, auditDay, auditLabel, auditPlace, auditTime, isClientRow, objectWords, SETTINGS_ACTION } from "@/lib/audit/labels";
+ 
+ // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
+ // agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
+ // functions (authorizations, tradelines, incidents, lender status, the money audit trigger: money.*, and the engine workflow and run
+ // functions: workflow.*, runs.*), and plans and entitlements' client_plan_set (plan.assigned, plan.addon_added, plan.addon_removed,
+ // plan.ai_tier_set), client_internal_set (plan.internal_set) and the launch backfill (plan.assigned, written with no actor).
+ const CODES = [
+   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
+   "client.created", "client.updated", "client.deleted", "client.delete", "client.restore", "client.files_removed",
+   ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings", "signing_templates", "signing_fields", "scoring_rules"].flatMap((table) =>
+@@ -144,17 +144,21 @@ test("days, times and what a row is about read in words", () => {
+   const now = new Date("2026-10-17T22:00:00Z");
+   expect(auditDay("2026-10-17T20:17:10Z", now)).toBe("Today, Oct 17, 2026");
+   expect(auditDay("2026-10-16T23:59:00Z", now)).toBe("Yesterday, Oct 16, 2026");
+   expect(auditDay("2026-10-14T01:00:00Z", now)).toBe("Wednesday, Oct 14, 2026");
+   expect(auditDay("2026-10-18T00:30:00Z", new Date("2026-10-17T23:00:00Z"))).toBe("Sunday, Oct 18, 2026"); // a row ahead of the clock
+   expect(auditTime("2026-10-17T20:17:10Z")).toBe("8:17 PM");
+   expect(objectWords("deal_fees")).toBe("Fee line");
+   expect(objectWords("messaging_settings")).toBe("Sending rules");
+   expect(objectWords("some_new_table")).toBe("Some new table");
+   expect(objectWords(null)).toBe("");
++  expect(objectWords("clients")).toBe("Client"); // the settings trigger names the table (fix round 1, M2)
++  expect(isClientRow("clients")).toBe(true);
++  expect(isClientRow("client")).toBe(true);
++  expect(isClientRow("client_plans")).toBe(false);
+   for (const words of ["workflow", "pipeline_stages", "client_plans", "webhook_endpoint", "signing_request"].map(objectWords)) expect(words).not.toMatch(/[_.]/);
+   expect(auditPlace("pipeline_stages", 7)).toBe("/clients/7/settings/pipelines");
+   expect(auditPlace("messaging_settings", 7)).toBe("/clients/7/settings/connections");
+   expect(auditPlace("agency_offer", null)).toBe("/agency/offer");
+   expect(auditPlace("pipeline_stages", null)).toBeNull(); // no client, no page
+   expect(auditPlace("deal_fees", 7)).toBeNull();
+ });
+diff --git a/tests/unit/connectors/stripe-card.test.ts b/tests/unit/connectors/stripe-card.test.ts
+index 846a3d0f..0a7eca31 100644
+--- a/tests/unit/connectors/stripe-card.test.ts
++++ b/tests/unit/connectors/stripe-card.test.ts
+@@ -84,13 +84,15 @@ test("the deposit template needs a payment provider until one is connected, and
+ 
+ // C01 (Task 98-4e): a connected account is always disconnectable, even on a client whose pack hides the card (moved to funding or credit repair)
+ test("a client whose pack hides Stripe keeps its row while an account is connected, with Disconnect only", () => {
+   const connected = [{ provider: "stripe", status: "connected", last_error_code: null }];
+   for (const packKey of ["funding", "credit-repair"]) {
+     expect(card(panel([], { packKey }), "Stripe"), packKey).toBe("");
+     const html = card(panel(connected, { packKey }), "Stripe");
+     expect(html, packKey).toMatch(/<button[^>]*>Disconnect<\/button>/);
+     expect(html, packKey).not.toMatch(/Connect Stripe|Send an invite link/);
+     expect(html, packKey).toContain("This client&#x27;s industry pack does not use Stripe. Disconnect it to remove the access it still has.");
+-    expect(card(panel(connected, { packKey, admin: false }), "Stripe"), packKey).not.toMatch(/<button[^>]*>(?!Details<)/); // staff read it only
++    const staff = card(panel(connected, { packKey, admin: false }), "Stripe");
++    expect(staff, packKey).not.toMatch(/<button[^>]*>(?!Details<)/); // staff read it only
++    expect(staff, packKey).toContain("An owner or admin can disconnect it to remove the access it still has."); // fix round 1, M1
+   }
+ });
+diff --git a/tests/unit/connectors/twilio-card.test.ts b/tests/unit/connectors/twilio-card.test.ts
+index 08ed004e..60af2779 100644
+--- a/tests/unit/connectors/twilio-card.test.ts
++++ b/tests/unit/connectors/twilio-card.test.ts
+@@ -142,10 +142,26 @@ describe("calls", () => {
+     expect(html).toContain("Call, 4 min, answered, recorded");
+     expect(html).toContain('<audio controls="" preload="none" src="/clients/7/calls/6/voicemail?part=recording" aria-label="Call recording, 3:05"');
+     expect(html).toContain(">Open the recording</a>");
+     // review M4: the player shows no error words, so a plain link opens the same address, with a line on new voicemails
+     expect(html).toContain('<a href="/clients/7/calls/2/voicemail"');
+     expect(html).toContain(">Open the voicemail</a>");
+     expect(html).toContain("A new voicemail can take a minute to be ready.");
+     expect(html.match(/Open the voicemail/g)).toHaveLength(1);
+   });
+ });
++
++// Fix round 1 (I4, C01): a Twilio account still connected on a client whose pack hides Twilio (funding, credit repair) shows its status and
++// Disconnect only: every other Twilio control is refused for these packs, so none renders (and none loads its numbers or registration)
++test("a connected Twilio on a funding or credit-repair client offers Disconnect only", () => {
++  const connected = [{ provider: "twilio", status: "connected", last_error_code: null }];
++  for (const packKey of ["funding", "credit-repair"]) {
++    expect(card(panel([], { packKey })), packKey).toBe(""); // nothing connected: no row
++    const html = card(panel(connected, { packKey, numbers: ["+13125550188"] }));
++    expect(html, packKey).toContain("Connected");
++    expect(html, packKey).toMatch(/<button[^>]*>Disconnect<\/button>/);
++    expect(html.match(/<button[^>]*>Disconnect<\/button>/g), packKey).toHaveLength(1);
++    for (const control of ["Account SID", "Auth Token", "Check again", "Connect again", "Use these numbers", "Find a number", "Area code", "Texting registration", "Numbers texting through Trifecta"])
++      expect(html, `${packKey}: ${control}`).not.toContain(control);
++    expect(html, packKey).toContain("This client&#x27;s industry pack does not use Twilio texting. Disconnect it to remove the access it still has.");
++  }
++});
+diff --git a/tests/unit/proposals/offer-form.test.ts b/tests/unit/proposals/offer-form.test.ts
+index f157fe83..afc9c275 100644
+--- a/tests/unit/proposals/offer-form.test.ts
++++ b/tests/unit/proposals/offer-form.test.ts
+@@ -209,20 +209,24 @@ test("every plan and every other part starts closed: its editor is in the page b
+   expect(read).toContain(`View<span class="sr-only"> Growth</span>`);
+   expect(read).not.toContain("Edit<span");
+ });
+ 
+ test("a plan's summary says its price, setup, option, modules and line check; the rows say each part in one line", () => {
+   const values = { ...toOfferForm(offer), recommended: "growth" as const };
+   const html = unescape(render(values));
+   const summary = (key: string) => html.slice(html.indexOf(`id="offer-${key}-name"`), html.indexOf(`aria-controls="offer-${key}"`));
+   expect(summary("growth")).toContain("Recommended on proposals");
+   expect(summary("starter")).not.toContain("Recommended on proposals");
+-  expect(summary("growth")).toContain("$1,497.00");
++  expect(summary("growth")).toContain(">$1,497<"); // whole dollars on a summary (fix round 1, M4)
++  expect(summary("growth")).toContain("$2,500 setup per location");
+   expect(summary("growth")).toContain("a month per location");
+   expect(summary("growth")).toContain("Option A when you pick it");
+   expect(summary("starter")).toContain("Option B on every proposal");
+-  expect(summary("growth")).toContain("Lines add up to $1,497.00 of $1,497.00 a month. They match.");
++  expect(summary("growth")).toContain("Lines match the monthly fee"); // the short line once they match (fix round 1, M4)
++  expect(summary("growth")).not.toContain("They match.");
++  const short = { ...values, plans: { ...values.plans, growth: { ...values.plans.growth, monthly: "1500" } } };
++  expect(unescape(render(short))).toContain("$3.00 still to place."); // a mismatch keeps the full sentence, in amber
+   expect(html).toContain("16.67% off 12 months of the monthly fee");
+   expect(html).toContain("Pilot 14 days · onboarding 7 days · prices valid 30 days");
+-  for (const words of ["Recommended on proposals", "Check this", "Unsaved changes", "% off 12 months of the monthly fee", "No demo workspace link yet", "No questions yet", "Option B on every proposal", "Option A when you pick it", "a month per location", "Blank lines and groups are left out when you save."])
++  for (const words of ["Recommended on proposals", "Check this", "Unsaved changes", "% off 12 months of the monthly fee", "No demo workspace link yet", "No questions yet", "Option B on every proposal", "Option A when you pick it", "a month per location", "Blank lines and groups are left out when you save.", "Lines match the monthly fee"])
+     expect(claimProblems(words), words).toEqual([]);
+ });
+diff --git a/tests/unit/team/pages.test.ts b/tests/unit/team/pages.test.ts
+index 726c97cf..16eeec5e 100644
+--- a/tests/unit/team/pages.test.ts
++++ b/tests/unit/team/pages.test.ts
+@@ -13,20 +13,21 @@ vi.mock("@/lib/data/load", async (load) => ({
+   ...(await load<typeof import("@/lib/data/load")>()),
+   getMemberRoles: async () => state.roles,
+   getUserId: async () => ME,
+ }));
+ vi.mock("@/lib/data/team", () => ({ getAgencyTeam: state.team }));
+ 
+ import AuditLogPage from "@/app/(app)/agency/audit/page";
+ import TeamPage from "@/app/(app)/agency/team/page";
+ import { EmptyState } from "@/components/empty-state";
+ import { TeamTable } from "@/components/team-table";
++import { AppLink } from "@/components/app-link";
+ import { DataList } from "@/components/ui/data-list";
+ import { fake } from "../actions/fake-supabase";
+ 
+ const ME = "11111111-1111-1111-1111-111111111111";
+ const OTHER = "22222222-2222-2222-2222-222222222222";
+ 
+ // The pages are async server components: awaiting one gives its tree, read here without rendering the client parts.
+ const text = (node: ReactNode): string =>
+   Array.isArray(node) ? node.map(text).join("") : typeof node === "string" || typeof node === "number" ? String(node) : isValidElement<{ children?: ReactNode }>(node) ? text(node.props.children) : "";
+ function find(node: ReactNode, type: unknown): { props: Record<string, unknown> } | undefined {
+@@ -101,36 +102,54 @@ test("the Audit log names each action in words with its code, and lists the chan
+     row(2, "client.updated", { id: 7, name: "Acme", tag_options: ["a"], updated_at: "x" }, { id: 7, name: "Acme", tag_options: ["a", "b"], updated_at: "y" }),
+     row(3, "settings.pipelines.update", { name: "Sales" }, { name: "Sales 2" }),
+     row(4, "member.invited", null, { user_id: OTHER, role: "staff", client_ids: [7] }),
+     row(5, "settings.client_billing.update", { client_id: 7, monthly_fee_cents: 50000 }, { client_id: 7, monthly_fee_cents: 60000 }),
+     { ...row(6, "settings.agency_offer.update", { annual_discount_bp: 1000 }, { annual_discount_bp: 1500 }), client_id: null },
+   ]);
+   const tree = await audit();
+   const page = entries(tree);
+   for (const words of ["Saved the GoHighLevel connection", "Changed a client", "Changed a pipeline", "Invited a member", "Changed billing", "Changed plans and prices"])
+     expect(page).toContain(words);
+-  // the code is the tooltip only: never words on the page (Task 98-4c)
++  // the code is never words on the page, nor a tooltip (Task 98-4c, fix round 1 N2): data-code only
+   const actions = ["ghl.connection_saved", "client.updated", "settings.pipelines.update", "member.invited", "settings.client_billing.update", "settings.agency_offer.update"];
+-  expect(codes(tree).map((props) => props.title)).toEqual(actions);
++  expect(codes(tree).map((props) => props.title)).toEqual(actions.map(() => undefined));
+   expect(codes(tree).map((props) => props["data-code"])).toEqual(actions);
+   for (const code of actions) expect(page + text(tree)).not.toContain(code);
+   expect(page).toContain("Oct 9, 2026"); // the rows sit under their UTC day
+   expect(page).toContain("12:00 PM"); // the time alone on the row
+   expect(page).toContain("monthly_fee_cents: 50000 → 60000");
+   expect(page).toContain("annual_discount_bp: 1000 → 1500");
+   expect(page).toContain("ghl_location_id: loc-old → loc-new");
+   expect(page).toContain('tag_options: ["a"] → ["a","b"]');
+   expect(page).toContain("name: Sales → Sales 2");
+   expect(page).not.toContain("role:"); // a team row is not expanded
+   expect(state.team).toHaveBeenCalledOnce();
+ });
+ 
++// Fix round 1 (M2): the settings trigger writes a client's own rows with the table's name, "clients"; About names and links the client
++test("a row about a client links to it, whether its type is client or clients", async () => {
++  const at = (id: number, action: string, type: string) => ({
++    id, created_at: "2026-10-09T12:00:00Z", actor_user_id: ME, client_id: 7, action, object_type: type, object_id: "7", before: null, after: null,
++  });
++  fake.ok("audit_log.select", [at(1, "client.updated", "clients"), at(2, "client.delete", "client")]);
++  const tree = await audit();
++  const about = (row: number) => {
++    const list = find(tree, DataList)?.props as List;
++    return list.columns[4]!.cell(list.rows[row]) as ReactNode;
++  };
++  for (const row of [0, 1]) {
++    const link = find(about(row), AppLink);
++    expect(link?.props.href, String(row)).toBe("/clients/7");
++    expect(text(about(row)), String(row)).toBe("Acme");
++  }
++});
++
+ test("a grant row names the member and the grant, never the bare user id (Funding Task 1)", async () => {
+   const grant = (id: number, action: string, user: string, before: unknown, after: unknown) => ({
+     id, created_at: "2026-10-09T12:00:00Z", actor_user_id: ME, client_id: 7, action, object_type: "client_grant", object_id: user, before, after,
+   });
+   const GONE = "99999999-9999-9999-9999-999999999999";
+   fake.ok("audit_log.select", [grant(1, "grant.added", OTHER, null, { grant: "vault" }), grant(2, "grant.removed", GONE, { grant: "money" }, null)]);
+   const page = entries(await audit());
+   for (const words of ["Gave access", "Removed access", "owner@example.com (Vault)", "Former member (Money)"]) expect(page).toContain(words);
+   expect(page).not.toContain(GONE);
+ });

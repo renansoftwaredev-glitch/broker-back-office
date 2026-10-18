@@ -117,3 +117,46 @@ Playwright (EN292 lock).
   keyboard or touch. Consider dropping the sentence and keeping the code in `title` and `data-code` only.
 - **N3.** Pipelines keep "Add pipeline" as a full-width collapsible card above the grid. The mock has a "+ Add pipeline" button in the
   section's header.
+
+---
+
+## Fix round 1 re-review (755f2f27..5ad4c9f0, one commit, 22 files)
+
+**Read:** "Fix round 1" in the report, the full diff 755f2f27..5ad4c9f0, and the retaken shots (`14b` at 390, `403` at 1440).
+**Ran:** focused unit tests (connectors, proposals, audit, team, authorizenet, time): **44 files, 745 passed**. No Playwright.
+
+**Verdict: Approved.** Every finding is fixed. The two items below are not blocking.
+
+| # | Fixed? | How it was checked |
+|---|---|---|
+| I1 | Yes | The bar carries `data-sticky-bar`. `html:has([data-sticky-bar])` sets `scroll-padding-bottom` at every width: 5.5rem, or 9rem under 48rem, where main's bottom padding is also 9rem. The form's `onFocus` scrolls a field the bar covers until it is 16 px above the bar. React's `onFocus` bubbles, and it runs before the browser's own scroll, so both cases are covered: a field already in the window is handled by the helper, a field off screen by the helper and then by the padding. The new e2e tabs 30 times through Growth at 1440 and at 390. |
+| I2 | Yes | There is one `role="status"` line: "Saved." after a save, "Unsaved changes" after an edit. It is announced once, when it first appears. |
+| I3 | Yes | `ConnectionsNotice` holds the list's own status line, above the `<ul>`. It is a client component in the same position across `router.refresh()`, so its state and the focus survive the row unmounting. `DisconnectControl outside` writes "Disconnected Stripe. …" there. The e2e no longer races: it first waits for the Stripe heading count to reach 0 (the refresh has landed), then checks that the line has focus. |
+| I4 | Yes | A hidden row renders only the sentence and, for owners and admins, `DisconnectControl`; Twilio gets its own question. `TwilioControls` is gone, and with it `Numbers` and `A2pSection`, so `listTwilioNumbers` and `loadA2p` are never called. Disconnect goes through `disconnectProvider`, which skips `twilioAdmin`. New unit test: on funding and on credit repair, one Disconnect and none of the nine other controls. |
+| M1 | Yes | Staff read "An owner or admin can disconnect it …". |
+| M2 | Yes | `isClientRow` accepts `client` and `clients`, and both read "Client". The unit tests cover both. |
+| M3 | Yes | The meta line uses `max-md:font-normal max-md:text-muted-foreground`. |
+| M4 | Yes | Whole dollars drop ".00"; prices with cents keep them. A match reads "Lines match the monthly fee". A mismatch keeps the full sentence, in amber. |
+| M5 | Yes | Delete closed day now asks first, in a modal. Opening it through `opens` makes the dialog remember ⋮, so Cancel, Escape, or closing after a refusal returns focus there. After a delete, focus goes to the heading, as before. The menu is no longer disabled while the delete runs. |
+| N1 | Yes | Close is a secondary button. |
+| N2 | Yes | The sentence and the `title` are gone; the code is in `data-code` only. |
+| N3 | Yes | `PipelinesHeader` puts an outline "Add pipeline" button in the header, with `aria-expanded`. Its form opens under the header row and takes focus; Close or a save returns focus to the button. The shot matches the mock. |
+
+**Regressions in plans, proposals, payments and team: none found.**
+- Plans and proposals: the save payload and the action are unchanged. The only changes are the summary words and two test expectations.
+- Payments: `DisconnectControl` without `outside` is unchanged on every other row and page; `useConnectionsNotice` is `null` outside the list.
+- Team: only the `title` attribute changed.
+
+### Minor
+
+**R1-m1. The I1 focus helper only works while the document is the scroller.**
+- It uses `window.scrollBy`, and `scroll-padding-bottom` is set on `html`. That holds today: `(app)/layout.tsx` main has no overflow, so the document scrolls.
+- If the page or `main` ever gets its own scrolling area, both stop working without any error.
+- Sturdier fix: give the form's fields a `scroll-margin-bottom` the size of the bar, and call `target.scrollIntoView({ block: "nearest" })` when the bar covers the field. This works in any scroll container and replaces the arithmetic.
+
+### Nit
+
+**R1-n1. The Twilio question on a hidden row overstates what happens.**
+- It reads "Disconnect Twilio? Texts stop until it is connected again." On funding and credit repair, Twilio cannot be connected again; `connectTwilio` refuses it.
+- It also says "Twilio" while the button says "Yes, disconnect Twilio texting".
+- Suggest: "Disconnect Twilio texting? Texts through Twilio stop. Your numbers stay in your Twilio account."
