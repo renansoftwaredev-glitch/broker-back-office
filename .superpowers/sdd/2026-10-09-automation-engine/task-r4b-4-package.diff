@@ -1,0 +1,2949 @@
+diff --git a/src/app/(app)/clients/[clientId]/conversations/page.tsx b/src/app/(app)/clients/[clientId]/conversations/page.tsx
+index 698fd428..1c704b91 100644
+--- a/src/app/(app)/clients/[clientId]/conversations/page.tsx
++++ b/src/app/(app)/clients/[clientId]/conversations/page.tsx
+@@ -201,7 +201,7 @@ function composerProps(
+     defaultChannel: conversation.last_channel === "email" ? "email" : "sms",
+     off: { sms, email },
+     numbers: data.numbers,
+-    defaultNumber: messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? null,
++    defaultNumber: messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? data.defaultNumber,
+     emailFrom: data.emailFrom,
+     replySubject: (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200),
+     snippets: data.snippets,
+diff --git a/src/app/(app)/clients/[clientId]/layout.tsx b/src/app/(app)/clients/[clientId]/layout.tsx
+index 1274958e..0ad420f1 100644
+--- a/src/app/(app)/clients/[clientId]/layout.tsx
++++ b/src/app/(app)/clients/[clientId]/layout.tsx
+@@ -1,7 +1,8 @@
++import { TopBarDialer } from "@/components/dialer";
+ import { PhoneProvider } from "@/components/phone";
+ import { UsageNotice } from "@/components/usage-notice";
+ import { callReadiness } from "@/lib/calls/ready";
+-import { getClient, parseId } from "@/lib/data/load";
++import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+ import { getEntitlements } from "@/lib/plans/entitlements";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+@@ -10,16 +11,19 @@ import { createServerSupabase } from "@/lib/supabase/server";
+ // 80%). The entitlements read is shared (cache) with every gated page of the same render; getClient answers 404 for a client the user
+ // cannot reach. Task R4b-2: the client's calls in this browser (PhoneProvider) live here, so a call goes on while the person moves between the
+ // client's pages; it registers for calls in only for a person who takes calls in the browser on a client that can call (never a demo
+-// agency), and a failed read only leaves it unregistered.
++// agency), and a failed read only leaves it unregistered. Task R4b-4: the top bar's phone button (TopBarDialer) lives here too, inside the
++// PhoneProvider, so its calls run as any Call press; a failed read leaves it out.
+ export default async function ClientLayout({ children, params }: LayoutProps<"/clients/[clientId]">) {
+   const clientId = parseId((await params).clientId);
+-  const [, { usage }, calling] = await Promise.all([
++  const [client, { usage }, calling, roles] = await Promise.all([
+     getClient(clientId),
+     getEntitlements(clientId),
+     createServerSupabase().then((supabase) => callReadiness(supabase, clientId)).catch(() => null),
++    getMemberRoles(),
+   ]);
+   return (
+     <PhoneProvider clientId={clientId} register={!!calling && !calling.demo && calling.missing === null && calling.ways.includes("browser")}>
++      {calling && <TopBarDialer clientId={clientId} ready={calling} admin={canManageBilling(roles, client.agency_id)} />}
+       <div className="flex flex-col gap-6">
+         <UsageNotice usage={usage} band="high" />
+         {children}
+diff --git a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+index 6bb71949..9d1050f7 100644
+--- a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+@@ -83,8 +83,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+       .maybeSingle(),
+     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
+     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
+-    // the client's Twilio numbers (Task 27) and their call settings (Task 83)
+-    supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls").eq("client_id", clientId).order("e164"),
++    // the client's Twilio numbers (Task 27); their names and call settings are on Settings, Phone numbers (Task R4b-4)
++    supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
+     // the core GHL connection, which GoHighLevel texting rides on (Task 70)
+     supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
+     // the Business Profile locations whose reviews come in (Task 31)
+@@ -96,11 +96,6 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+   ]);
+   const admin = powers.admin;
+   const numberRows = rows(numbers, "load the numbers");
+-  // Task R4b-3 re-review R-5: a healthcare (hipaa) pack, the test ai_step_facts and pack_hipaa use, so the transcript switch says why it is off
+-  const flags = client.pack_key
+-    ? (await supabase.from("packs").select("flags:definition->compliance_flags").eq("key", client.pack_key).eq("version", client.pack_version ?? 0).maybeSingle()).data
+-    : null;
+-  const hipaa = Array.isArray(flags?.flags) && flags.flags.includes("hipaa");
+   // a Resend endpoint (Task 58) is the Resend card's own: made and kept by Connect, never listed or changed as a webhook
+   const endpointRows = rows(endpoints, "load the webhooks").filter((e) => e.preset !== "resend");
+   const connectionRows = rows(connections, "load the connections");
+@@ -201,12 +196,10 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+           connections: connectionRows,
+           endpoints: endpointRows,
+           numbers: numberRows.map((n) => n.e164),
+-          calls: numberRows,
+           business: client.name,
+           lastBooking: lastBooking ? formatDateTime(lastBooking, client.timezone) : null,
+           invites: { google: latestInvite("google"), stripe: latestInvite("stripe") },
+           packKey: client.pack_key,
+-          hipaa,
+           // the A2P status through Twilio (Task 29), in words for every member
+           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",
+           // GoHighLevel texting (Task 70): the core connection and the owner's confirmation of this client's own campaign
+diff --git a/src/app/(app)/clients/[clientId]/settings/phone-numbers/loading.tsx b/src/app/(app)/clients/[clientId]/settings/phone-numbers/loading.tsx
+new file mode 100644
+index 00000000..22ae6a24
+--- /dev/null
++++ b/src/app/(app)/clients/[clientId]/settings/phone-numbers/loading.tsx
+@@ -0,0 +1,2 @@
++// Task R4b-4: this Settings tab's loading state; the Settings header and menu stay.
++export { SettingsTabLoading as default } from "@/components/page-skeleton";
+diff --git a/src/app/(app)/clients/[clientId]/settings/phone-numbers/page.tsx b/src/app/(app)/clients/[clientId]/settings/phone-numbers/page.tsx
+new file mode 100644
+index 00000000..ba23a227
+--- /dev/null
++++ b/src/app/(app)/clients/[clientId]/settings/phone-numbers/page.tsx
+@@ -0,0 +1,85 @@
++import Link from "next/link";
++import { AddNumber, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
++import { isStatusOnly } from "@/lib/automation/content";
++import { getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
++import { createServerSupabase } from "@/lib/supabase/server";
++
++export const metadata = { title: "Phone numbers" };
++
++// Settings > Phone numbers (Task R4b-4, Ruling EN345): the client's Twilio numbers, one row each, the default first. Every member reads
++// them (row-level security); owners and admins name them, choose the default, change their call settings (moved here from the
++// Connections page) and add a number while Twilio is connected. Nothing here calls Twilio on load. Funding and credit-repair clients text
++// through GoHighLevel only, so they have no numbers here (the menu leaves the page out).
++export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[clientId]/settings/phone-numbers">) {
++  const clientId = parseId((await params).clientId);
++  const supabase = await createServerSupabase();
++  const [client, powers, numbers, twilio] = await Promise.all([
++    getClient(clientId),
++    getClientPowers(clientId),
++    supabase
++      .from("phone_numbers")
++      .select("id, e164, label, number_type, is_default, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls")
++      .eq("client_id", clientId)
++      .order("is_default", { ascending: false })
++      .order("created_at")
++      .order("id"),
++    supabase.from("connections").select("status").eq("client_id", clientId).eq("provider", "twilio").maybeSingle(),
++  ]);
++  const list: PhoneNumberRow[] = rows(numbers, "load the numbers");
++  if (twilio.error) throw new Error(`could not load the Twilio connection (${twilio.error.code})`);
++  const connected = twilio.data?.status === "connected";
++  const admin = powers.admin;
++  // Task R4b-3 re-review R-5: a healthcare (hipaa) pack, so the transcript switch says when to turn it on (as the Connections page)
++  const flags = client.pack_key
++    ? (await supabase.from("packs").select("flags:definition->compliance_flags").eq("key", client.pack_key).eq("version", client.pack_version ?? 0).maybeSingle()).data
++    : null;
++  const hipaa = Array.isArray(flags?.flags) && flags.flags.includes("hipaa");
++  const connections = `/clients/${clientId}/settings/connections`;
++
++  return (
++    <div className="flex min-w-0 flex-col gap-6">
++      <section aria-labelledby="phone-numbers-title" className="card flex min-w-0 flex-col">
++        <div className="px-5 pt-4 pb-3 max-md:px-4">
++          <h2 id="phone-numbers-title" className="section-title">
++            Phone numbers
++          </h2>
++          <p className="meta max-w-prose">
++            The numbers this business texts and calls from, in its own Twilio account. The default is used when nothing else picks a number: a
++            conversation that never texted, and a call to someone who never texted. Workflow texts let Twilio pick among them.
++          </p>
++        </div>
++        {isStatusOnly(client.pack_key) ? (
++          <p className="border-t px-5 py-4 text-sm max-md:px-4">This client texts through GoHighLevel, so it has no phone numbers here.</p>
++        ) : list.length === 0 ? (
++          <p className="border-t px-5 py-4 text-sm max-md:px-4">
++            No numbers yet.{" "}
++            {!connected ? (
++              admin ? (
++                <>
++                  Connect Twilio first in{" "}
++                  <Link href={connections} className="underline underline-offset-4 hover:no-underline">
++                    Settings, Connections
++                  </Link>
++                  .
++                </>
++              ) : (
++                "Ask an owner to connect a phone number."
++              )
++            ) : admin ? (
++              "Add one below, or use a number already in the Twilio account from Settings, Connections."
++            ) : (
++              "Ask an owner to connect a phone number."
++            )}
++          </p>
++        ) : (
++          <ul aria-label="Phone numbers" className="flex flex-col">
++            {list.map((n) => (
++              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} />
++            ))}
++          </ul>
++        )}
++      </section>
++      {admin && connected && !isStatusOnly(client.pack_key) && <AddNumber clientId={clientId} />}
++    </div>
++  );
++}
+diff --git a/src/components/calls.tsx b/src/components/calls.tsx
+index 1dd75d70..841fb3ec 100644
+--- a/src/components/calls.tsx
++++ b/src/components/calls.tsx
+@@ -6,27 +6,32 @@ import { AppLink } from "@/components/app-link";
+ import { usePhone } from "@/components/phone";
+ import { FormError, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
++import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+ import { useSubmit } from "@/components/use-submit";
+ import { saveMyCalls, setCallOutcome, startCall } from "@/lib/actions/calls";
+ import type { CallReady } from "@/lib/calls/ready";
+ import { micProblem } from "@/lib/calls/mic";
+-import { CALL_MODES, type CallMode, MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
++import { CALL_MODES, type CallMode, missingWords, MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
+ 
+ // Calls out by ring-my-phone (Task R4b-1) and in this browser (Task R4b-2, through the client's PhoneProvider): the Call button on a phone
+ // number (the thread's header, a call's Call back, the contact page, the deal page), a call's outcome buttons in the thread, and Settings > My calls. Each press is one action; what happened is said in a
+ // polite status line, a refusal in an alert; the actions refresh the page so the thread shows the call.
+ const OFFLINE = "Could not reach the server. Check your connection and try again.";
+ 
+-/** Call (or Call back): names the number it calls. When the person cannot call yet, a plain line says what is missing and where to add it.
+- *  Task R4b-2: in this browser or by their phone; Both asks which, the last choice on this device first. A browser call checks the
+- *  microphone first; a blocked or missing one says what to do and offers the phone instead (when they have a cell). */
+-export function CallButton({ clientId, contactId, phone, ready, admin, label = "Call" }: {
++/** Call (or Call back): names the number it calls. Task R4b-2: in this browser or by their phone; Both asks which, the last choice on this
++ *  device first. A browser call checks the microphone first; a blocked or missing one says what to do and offers the phone instead (when
++ *  they have a cell). Task R4b-4 (EN344): the button always shows; when the person cannot call yet, pressing it says what is missing and
++ *  where to add it (missingWords, the dialer's words). `compact`: the words are for screen readers below 768 px (the thread's header);
++ *  `start`: pressed once as it appears (the dialer, after it found or made the contact). */
++export function CallButton({ clientId, contactId, phone, ready, admin, label = "Call", compact = false, start = false }: {
+   clientId: number;
+   contactId: number;
+   phone: string; // as people write it: (312) 555-0111
+   ready: CallReady;
+   admin: boolean;
+-  label?: "Call" | "Call back";
++  label?: string;
++  compact?: boolean;
++  start?: boolean;
+ }) {
+   const browser = usePhone();
+   const [busy, setBusy] = useState(false);
+@@ -45,25 +50,14 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+   useEffect(() => {
+     if (choosing) firstChoice.current?.focus();
+   }, [choosing]);
+-  if (ready.missing === "cell") {
+-    return (
+-      <span className="text-xs text-muted-foreground">
+-        {MY_CALLS_WORDS.needCell} <AppLink href={`/clients/${clientId}/settings/my-calls`}>Open My calls</AppLink>
+-      </span>
+-    );
+-  }
+-  if (ready.missing === "number") {
+-    return (
+-      <span className="text-xs text-muted-foreground">
+-        {admin ? MY_CALLS_WORDS.needNumber : MY_CALLS_WORDS.needNumberStaff} <AppLink href={`/clients/${clientId}/settings/connections`}>Open Connections</AppLink>
+-      </span>
+-    );
+-  }
++  const missing = missingWords(ready, admin);
++  const [shown, setShown] = useState(false); // the missing words, once Call is pressed
+   // a demo agency's call is recorded, never made (EN283); the browser only where this client's pages hold the dialer
+   const ways: Way[] = ready.demo ? ["phone"] : ready.ways.filter((w) => w === "phone" || browser.available);
+ 
+   function press() {
+     if (busy) return;
++    if (missing) return setShown(true);
+     if (ways.length < 2) return void call(ways[0] ?? "phone");
+     setStatus("");
+     setProblem("");
+@@ -119,12 +113,21 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+     }
+   }
+ 
++  // the dialer's Call: pressed once as it appears
++  const started = useRef(false);
++  useEffect(() => {
++    if (!start || started.current) return;
++    started.current = true;
++    press();
++  });
++
+   return (
+     <span className="inline-flex max-w-full flex-col items-start gap-1">
+       <Button ref={callButton} type="button" variant="outline" size="sm" onClick={press} aria-disabled={busy} aria-label={`${label} ${phone}`}>
+         <Phone aria-hidden="true" />
+-        {label}
++        <span className={compact ? "max-md:sr-only" : undefined}>{label}</span>
+       </Button>
++
+       {choosing && (
+         <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5" onKeyDown={(event) => event.key === "Escape" && notNow()}>
+           {choosing.map((w, i) => (
+@@ -149,7 +152,13 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+       )}
+       {/* always in the page, so the first words are announced (review N-5) */}
+       <span role="status" className="text-xs text-muted-foreground">
+-        {status}
++        {shown && missing ? (
++          <>
++            {missing.words} {missing.link && <AppLink href={`/clients/${clientId}/settings/${missing.link.slug}`}>{missing.link.text}</AppLink>}
++          </>
++        ) : (
++          status
++        )}
+       </span>
+       {asking && (
+         <span className="flex flex-wrap gap-1.5">
+@@ -183,6 +192,32 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
+   );
+ }
+ 
++const NO_PHONE = "No phone number on this contact";
++
++/** The thread header's Call for a contact with no phone (Task R4b-4, EN344): shown but disabled, the reason as its tooltip and its
++ *  description; the words are for screen readers below 768 px, as the Call beside it. */
++export function NoPhoneCall({ label }: { label: string }) {
++  const id = useId();
++  return (
++    <>
++      <Tooltip>
++        <TooltipTrigger
++          render={
++            <Button type="button" variant="outline" size="sm" aria-disabled="true" aria-describedby={id}>
++              <Phone aria-hidden="true" />
++              <span className="max-md:sr-only">{label}</span>
++            </Button>
++          }
++        />
++        <TooltipContent>{NO_PHONE}</TooltipContent>
++      </Tooltip>
++      <span id={id} hidden>
++        {NO_PHONE}
++      </span>
++    </>
++  );
++}
++
+ type Way = "browser" | "phone";
+ const WAY_WORDS: Record<Way, string> = { browser: "This browser", phone: "My phone" };
+ const WAY_KEY = "calls.way"; // the last choice on this device (Both); per-device convenience only
+diff --git a/src/components/connections-panel.tsx b/src/components/connections-panel.tsx
+index 188ddc73..4bfe010d 100644
+--- a/src/components/connections-panel.tsx
++++ b/src/components/connections-panel.tsx
+@@ -7,7 +7,7 @@ import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
+ import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
+ import { GhlTextingControls } from "@/components/ghl-texting-card";
+ import { ResendControls } from "@/components/resend-card";
+-import { NumberCallSettings } from "@/components/phone-number-settings";
++import { AppLink } from "@/components/app-link";
+ import { TwilioControls } from "@/components/twilio-card";
+ import { buttonVariants } from "@/components/ui/button";
+ import { Chip, type ChipTone } from "@/components/ui/chip";
+@@ -18,7 +18,7 @@ import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } fr
+ import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
+ import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
+ import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
+-import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
++import { CALLS_BILLED, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
+ 
+ // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
+ // who bills for it, and what must happen first (one row each since Task 98-4e). Every member sees them; owners and admins also get a card's own connect button (Google,
+@@ -29,8 +29,8 @@ import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } fr
+ type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
+ // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
+ // Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
+-// GoHighLevel campaign is confirmed (Task 70); calls: each Twilio number's call settings (Task 83), for every member in words and for
+-// owners and admins as a form while Twilio is connected; business: the client's name, which the usual voicemail greeting says;
++// GoHighLevel campaign is confirmed (Task 70); business: the client's name, which the missed-call text says (each number's call
++// settings moved to Settings, Phone numbers in Task R4b-4);
+ // lastBooking: when the newest Calendly booking came in, in words in the client's zone, or null for none yet (Task 48); invites: the
+ // newest invite link per provider, in words, for owners and admins (Task 69)
+ type Facts = {
+@@ -40,9 +40,7 @@ type Facts = {
+   packKey?: string | null;
+   a2p?: A2pStatus;
+   ghl?: { sync: string; a2p: boolean };
+-  calls?: NumberCalls[];
+   business?: string;
+-  hipaa?: boolean; // Task R4b-3 re-review R-5: the client's pack is hipaa (the transcript switch says when to turn it on)
+   lastBooking?: string | null;
+   invites?: Partial<Record<"google" | "stripe", InviteView>>;
+ };
+@@ -222,11 +220,12 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
+           {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
+           {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
+           {card.key === "twilio" && <p className="meta">{textBackLine(facts.business ?? "")}</p>}
+-          {card.key === "twilio" &&
+-            connection &&
+-            facts.calls?.map((n) => (
+-              <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} hipaa={facts.hipaa === true} admin={admin && connection.status === "connected"} />
+-            ))}
++          {/* Task R4b-4 (EN345): each number's name, default and call settings live on Settings, Phone numbers */}
++          {card.key === "twilio" && connection && (
++            <p className="text-sm">
++              <AppLink href={`/clients/${clientId}/settings/phone-numbers`}>Manage phone numbers</AppLink>
++            </p>
++          )}
+           {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
+           {admin && redirect && connection && (card.key === "google" ? <GoogleConnect clientId={clientId} again /> : <StripeConnect clientId={clientId} again />)}
+           {admin && redirect && <ConnectInvite clientId={clientId} provider={card.key as "google" | "stripe"} label={card.label} invite={facts.invites?.[card.key as "google" | "stripe"] ?? null} />}
+diff --git a/src/components/conversations/thread.tsx b/src/components/conversations/thread.tsx
+index b022abf6..3055542f 100644
+--- a/src/components/conversations/thread.tsx
++++ b/src/components/conversations/thread.tsx
+@@ -3,7 +3,7 @@ import Link from "next/link";
+ import { Fragment } from "react";
+ import { cn } from "cn";
+ import { CallNotes } from "@/components/call-notes";
+-import { CallButton, CallOutcome } from "@/components/calls";
++import { CallButton, CallOutcome, NoPhoneCall } from "@/components/calls";
+ import { Composer, type ComposerProps } from "@/components/conversations/composer";
+ import { DeletedNote, NoteActions } from "@/components/conversations/note";
+ import { ScheduledActions } from "@/components/conversations/scheduled";
+@@ -30,7 +30,8 @@ import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/wo
+ // Task R4a-3: an internal note sits in time order too, marked "Internal note" with its author, so it is never taken for a message; its author
+ // may edit or delete it for 15 minutes; a deleted one says "Note deleted"
+ // Task R4b-1: the header's Call rings the person's cell, then the contact (ring-my-phone); each call says who made it, where it stands, its
+-// outcome buttons (a call made or answered; changeable for 15 minutes) and Call back
++// outcome buttons (a call made or answered; changeable for 15 minutes) and Call back. Task R4b-4: the header's "Call <first name>" sits
++// beside Star and Archive, shown even when calling is not set up (pressing it says what is missing) and, disabled, for a contact with no phone
+ type Entry = { at: string } & (
+   | { kind: "message"; m: Thread["messages"][number] }
+   | { kind: "call"; c: Thread["calls"][number] }
+@@ -76,12 +77,13 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
+           <p className="meta">
+             {[formatPhone(contact.phone) || "No phone", owner ? `Owner: ${owner}` : "No owner", conversation.archived_at ? "Archived" : null].filter(Boolean).join(" · ")}
+           </p>
+-          {contact.phone && (
+-            <div className="mt-1.5">
+-              <CallButton clientId={clientId} contactId={contact.id} phone={formatPhone(contact.phone)} ready={calling.ready} admin={calling.admin} />
+-            </div>
+-          )}
+         </div>
++        {/* Task R4b-4 (EN344): Call <first name> beside the thread's own buttons, always; what is missing opens under it when pressed */}
++        {contact.phone ? (
++          <CallButton clientId={clientId} contactId={contact.id} phone={formatPhone(contact.phone)} ready={calling.ready} admin={calling.admin} label={`Call ${first}`} compact />
++        ) : (
++          <NoPhoneCall label={`Call ${first}`} />
++        )}
+         <ThreadActions
+           id={conversation.id}
+           unread={conversation.unread}
+diff --git a/src/components/dialer.tsx b/src/components/dialer.tsx
+new file mode 100644
+index 00000000..c96b9ffb
+--- /dev/null
++++ b/src/components/dialer.tsx
+@@ -0,0 +1,234 @@
++"use client";
++
++import { Delete, Grid3x3, Phone, Search, UserPlus } from "lucide-react";
++import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
++import { createPortal } from "react-dom";
++import { AppLink } from "@/components/app-link";
++import { CallButton } from "@/components/calls";
++import { Button, buttonVariants } from "@/components/ui/button";
++import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
++import { type Dialed, dialNumber } from "@/lib/actions/calls";
++import { searchContacts } from "@/lib/actions/contacts";
++import type { CallReady } from "@/lib/calls/ready";
++import { dialE164, missingWords, spokenNumber } from "@/lib/calls/words";
++import type { ContactListRow } from "@/lib/contacts/search";
++
++// The top bar's phone button (Task R4b-4, Ruling EN344), on a client's pages: it opens "Make a call", where the person searches the client's
++// contacts (name, phone or email: searchContacts, their own session) and presses Call on one, or types a number (the keyboard or the
++// keypad). A typed number is called only as a contact of the client: dialNumber finds the contact with that number, or asks "Add … as a
++// new contact and call?" and makes one (source Dialer); then the call runs as any Call press (CallButton: My phone, This browser or Both;
++// the PhoneProvider's dialer shows a browser call). When calling is not set up the panel says what is missing (missingWords). The client's
++// layout renders this inside its PhoneProvider and puts it into the top bar's slot (a portal), so a browser call can start from here.
++const OFFLINE = "Could not reach the server. Check your connection and try again.";
++const SHOWN = 5; // [A] contacts listed for a search
++const WAIT_MS = 250; // [A] a search starts this long after the last key
++
++export function TopBarDialer(props: { clientId: number; ready: CallReady; admin: boolean }) {
++  // the slot top-bar.tsx draws; none on the server, so the button appears once the page is hydrated
++  const slot = useSyncExternalStore(
++    () => () => undefined,
++    () => document.querySelector<HTMLElement>('[data-slot="top-bar-phone"]'),
++    () => null,
++  );
++  return slot ? createPortal(<DialerButton {...props} />, slot) : null;
++}
++
++function DialerButton({ clientId, ready, admin }: { clientId: number; ready: CallReady; admin: boolean }) {
++  const titleId = useId();
++  const field = useRef<HTMLInputElement>(null);
++  const missing = missingWords(ready, admin);
++  return (
++    <Popover>
++      <PopoverTrigger aria-label="Make a call" className={buttonVariants({ variant: "ghost", size: "sm", className: "aria-expanded:bg-accent max-md:size-9 max-md:px-0" })}>
++        <Phone aria-hidden="true" className="size-4" />
++        <span className="max-lg:sr-only">Call</span>
++      </PopoverTrigger>
++      <PopoverContent align="end" aria-labelledby={titleId} initialFocus={missing ? true : field} className="w-[min(22rem,calc(100vw-2rem))] gap-3 p-4">
++        <h2 id={titleId} className="text-[0.9375rem] font-semibold">
++          Make a call
++        </h2>
++        {missing ? (
++          <p className="rounded-md border bg-surface-2 p-3 text-sm">
++            {missing.words} {missing.link && <AppLink href={`/clients/${clientId}/settings/${missing.link.slug}`}>{missing.link.text}</AppLink>}
++            {missing.link && "."}
++          </p>
++        ) : (
++          <DialPanel clientId={clientId} ready={ready} admin={admin} field={field} />
++        )}
++      </PopoverContent>
++    </Popover>
++  );
++}
++
++const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "0"];
++
++function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready: CallReady; admin: boolean; field: React.RefObject<HTMLInputElement | null> }) {
++  const [q, setQ] = useState("");
++  const [found, setFound] = useState<{ q: string; contacts: ContactListRow[] } | null>(null);
++  const [pad, setPad] = useState(false);
++  const [dialed, setDialed] = useState<Dialed | null>(null);
++  const [busy, setBusy] = useState(false);
++  const [problem, setProblem] = useState("");
++  const padId = useId();
++  const ids = useId();
++  const yes = useRef<HTMLButtonElement>(null);
++  const asking = !!dialed && "ask" in dialed;
++  useEffect(() => {
++    if (asking) yes.current?.focus(); // the question takes focus on its yes, so the keyboard answers it at once
++  }, [asking]);
++  const number = dialE164(q);
++  const term = q.trim();
++  const searching = term.length >= 2; // search_contacts matches names, emails and 3 or more digits of a phone
++
++  // the client's contacts for the words typed, the newest search only
++  useEffect(() => {
++    if (!searching) return;
++    let live = true;
++    const wait = setTimeout(() => {
++      searchContacts(clientId, term, "", 0).then(
++        (result) => live && (result.ok ? setFound({ q: term, contacts: result.data.contacts.slice(0, SHOWN) }) : setProblem(result.error)),
++        () => live && setProblem(OFFLINE),
++      );
++    }, WAIT_MS);
++    return () => {
++      live = false;
++      clearTimeout(wait);
++    };
++  }, [clientId, term, searching]);
++
++  function type(next: string) {
++    setQ(next);
++    setDialed(null);
++    setProblem("");
++  }
++
++  async function dial(create = false) {
++    if (busy || !number) return;
++    setBusy(true);
++    setProblem("");
++    try {
++      const result = await dialNumber({ clientId, number: q, create });
++      if (result.ok) setDialed(result.data);
++      else setProblem(result.error);
++    } catch {
++      setProblem(OFFLINE);
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  const contacts = searching && found?.q === term ? found.contacts : null;
++  return (
++    <div className="flex flex-col gap-3">
++      <div className="flex flex-col gap-1.5">
++        <label htmlFor={`${ids}-q`} className="text-[0.8125rem] font-medium">
++          Search contacts or type a number
++        </label>
++        <div className="flex gap-2">
++          <span className="relative min-w-0 flex-1">
++            <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
++            <input
++              ref={field}
++              id={`${ids}-q`}
++              type="search"
++              inputMode={pad ? "tel" : "text"}
++              autoComplete="off"
++              maxLength={100}
++              placeholder="Name, phone or email"
++              value={q}
++              onChange={(event) => type(event.target.value)}
++              onKeyDown={(event) => {
++                if (event.key === "Enter" && number) {
++                  event.preventDefault();
++                  void dial();
++                }
++              }}
++              className="h-9 w-full rounded-md border border-input bg-card pr-2 pl-8 text-sm tabular-nums"
++            />
++          </span>
++          <Button type="button" variant="outline" size="icon" aria-label="Keypad" aria-expanded={pad} aria-controls={padId} onClick={() => setPad(!pad)}>
++            <Grid3x3 aria-hidden="true" />
++          </Button>
++        </div>
++      </div>
++
++      {pad && (
++        <div id={padId} role="group" aria-label="Keypad" className="grid grid-cols-3 gap-2">
++          {KEYS.map((key) => (
++            <Button key={key} type="button" variant="outline" className="h-11 text-base tabular-nums" aria-label={key === "+" ? "Plus" : undefined} onClick={() => type(q + key)}>
++              {key}
++            </Button>
++          ))}
++          <Button type="button" variant="outline" className="h-11" aria-label="Delete the last digit" onClick={() => type(q.slice(0, -1))} aria-disabled={!q}>
++            <Delete aria-hidden="true" />
++          </Button>
++        </div>
++      )}
++
++      {contacts && (
++        <ul aria-label="Contacts found" className="flex flex-col rounded-md border">
++          {contacts.length === 0 && <li className="p-3 text-sm text-muted-foreground">No contact matches.</li>}
++          {contacts.map((c) => (
++            <li key={c.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-t px-3 py-2 first:border-t-0">
++              <span className="min-w-0">
++                <span className="block truncate font-medium">{c.name}</span>
++                <span className="block truncate text-xs text-muted-foreground tabular-nums">{[c.phone || "No phone", c.email].filter(Boolean).join(" · ")}</span>
++              </span>
++              {c.phone && <CallButton clientId={clientId} contactId={c.id} phone={c.phone} ready={ready} admin={admin} />}
++            </li>
++          ))}
++        </ul>
++      )}
++
++      {/* kept while the question shows: removing the focused button would send focus to the panel instead of the question's yes */}
++      {number && !(dialed && "contactId" in dialed) && (
++        <Button type="button" className="h-10 w-full" onClick={() => void dial()} aria-disabled={busy}>
++          <Phone aria-hidden="true" />
++          Call {spokenNumber(number)}
++        </Button>
++      )}
++
++      {dialed && "ask" in dialed && (
++        <div role="group" aria-labelledby={`${ids}-ask`} className="flex flex-col gap-2 rounded-md border bg-surface-2 p-3">
++          <p id={`${ids}-ask`} className="text-sm font-medium">
++            Add {dialed.phone} as a new contact and call?
++          </p>
++          <p className="text-xs text-muted-foreground">The contact is saved with the source Dialer. You can add a name after the call.</p>
++          <div className="flex flex-wrap gap-2">
++            <Button ref={yes} type="button" size="sm" onClick={() => void dial(true)} aria-disabled={busy}>
++              <UserPlus aria-hidden="true" />
++              Add and call
++            </Button>
++            <Button
++              type="button"
++              size="sm"
++              variant="ghost"
++              onClick={() => {
++                setDialed(null);
++                field.current?.focus();
++              }}
++            >
++              Cancel
++            </Button>
++          </div>
++        </div>
++      )}
++
++      {dialed && "contactId" in dialed && (
++        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-md border px-3 py-2">
++          <span className="min-w-0">
++            <span className="block truncate font-medium">{dialed.name}</span>
++            <span className="block text-xs text-muted-foreground tabular-nums">{dialed.phone}</span>
++          </span>
++          <CallButton key={dialed.contactId} clientId={clientId} contactId={dialed.contactId} phone={dialed.phone} ready={ready} admin={admin} start />
++        </div>
++      )}
++
++      {problem && (
++        <p role="alert" className="text-sm text-destructive">
++          {problem}
++        </p>
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/phone-numbers.tsx b/src/components/phone-numbers.tsx
+new file mode 100644
+index 00000000..0a836392
+--- /dev/null
++++ b/src/components/phone-numbers.tsx
+@@ -0,0 +1,259 @@
++"use client";
++
++import { Check, ChevronDown, Phone, Search } from "lucide-react";
++import { useRouter } from "next/navigation";
++import { type FormEvent, useEffect, useId, useRef, useState } from "react";
++import { NumberCallSettings } from "@/components/phone-number-settings";
++import { FormError, TextField } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { Chip } from "@/components/ui/chip";
++import { RowMenu } from "@/components/ui/row-menu";
++import { useSubmit } from "@/components/use-submit";
++import { buyTwilioNumber, type FoundNumbers, findTwilioNumbers } from "@/lib/actions/connections";
++import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
++import { spokenNumber } from "@/lib/calls/words";
++import type { NumberCalls } from "@/lib/connectors/twilio/spec";
++
++// Settings > Phone numbers (Task R4b-4, Ruling EN345): one row per number of the client: its name, the number, Local or Toll-free when
++// known, and Default; owners and admins rename it and make it the default from the row's menu. "Call settings" opens the number's own
++// settings under its row (moved here from the Connections page's Twilio row; staff read them in one sentence). Add a number (owners and
++// admins, Twilio connected): search Twilio's numbers by area code or by city and state, choose one, and buy it only after the yes to
++// "Buy <number> for $<price> a month on your Twilio account?", the price being Twilio's.
++export type PhoneNumberRow = NumberCalls & { label: string | null; number_type: string | null; is_default: boolean };
++const TYPE_WORDS: Record<string, string> = { local: "Local", toll_free: "Toll-free", mobile: "Mobile" };
++
++export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa }: {
++  clientId: number;
++  number: PhoneNumberRow;
++  admin: boolean;
++  editable: boolean; // owners and admins while Twilio is connected: the call settings are a form
++  business: string;
++  hipaa: boolean;
++}) {
++  const router = useRouter();
++  const [open, setOpen] = useState(false);
++  const [renaming, setRenaming] = useState(false);
++  const [status, setStatus] = useState("");
++  const [problem, setProblem] = useState("");
++  const menu = useRef<HTMLButtonElement>(null);
++  const settingsId = useId();
++  const spoken = spokenNumber(number.e164);
++  const name = number.label ?? spoken;
++
++  async function makeDefault() {
++    setStatus("");
++    setProblem("");
++    try {
++      const done = await makeNumberDefault({ phoneNumberId: number.id });
++      if (!done.ok) return setProblem(done.error);
++      setStatus(`${name} is the default number now.`);
++      router.refresh();
++    } catch {
++      setProblem("Could not reach the server. Check your connection and try again.");
++    }
++  }
++
++  return (
++    <li className="flex flex-col border-t">
++      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5 max-md:px-4">
++        <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-surface-2 max-md:hidden">
++          <Phone className="size-4" />
++        </span>
++        <div className="min-w-0 flex-1">
++          <p className="font-semibold [overflow-wrap:anywhere]">{name}</p>
++          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-muted-foreground">
++            {number.label && <span className="tabular-nums">{spoken}</span>}
++            {number.number_type && TYPE_WORDS[number.number_type] && <span>{TYPE_WORDS[number.number_type]}</span>}
++            {number.is_default && (
++              <Chip tone="brand">
++                <Check aria-hidden="true" />
++                Default
++              </Chip>
++            )}
++            <span>{number.voice_on ? "Takes calls here" : "Calls not taken here"}</span>
++          </p>
++        </div>
++        <div className="flex items-center gap-1">
++          <Button type="button" variant="ghost" size="sm" aria-expanded={open} aria-controls={settingsId} onClick={() => setOpen(!open)}>
++            Call settings
++            <ChevronDown aria-hidden="true" className={open ? "rotate-180 motion-reduce:transition-none" : undefined} />
++            <span className="sr-only"> for {name}</span>
++          </Button>
++          {admin && (
++            <RowMenu
++              label={`More for ${name}`}
++              triggerRef={menu}
++              items={[
++                { label: "Rename", run: () => setRenaming(true), opens: true },
++                ...(number.is_default ? [] : [{ label: "Make default", run: () => void makeDefault() }]),
++              ]}
++            />
++          )}
++        </div>
++      </div>
++      <p role="status" className="px-5 pl-[4.5rem] text-sm empty:hidden max-md:px-4">
++        {status}
++      </p>
++      {problem && (
++        <p role="alert" className="px-5 pb-2 pl-[4.5rem] text-sm text-destructive max-md:px-4">
++          {problem}
++        </p>
++      )}
++      {renaming && (
++        <RenameForm
++          number={number}
++          onDone={(saved) => {
++            setRenaming(false);
++            if (saved !== undefined) setStatus(saved ? `Renamed to ${saved}.` : "Name cleared.");
++            menu.current?.focus();
++          }}
++        />
++      )}
++      {open && (
++        <div id={settingsId} className="px-5 pb-5 pl-[4.5rem] max-md:px-4">
++          <NumberCallSettings clientId={clientId} number={number} business={business} hipaa={hipaa} admin={editable} />
++        </div>
++      )}
++    </li>
++  );
++}
++
++// The name, at most 60 characters [A]; blank clears it. Escape or Cancel closes it; focus goes back to the row's menu.
++function RenameForm({ number, onDone }: { number: PhoneNumberRow; onDone: (saved?: string) => void }) {
++  const router = useRouter();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  const id = `label_${number.id}`;
++  const errorId = useId();
++  useEffect(() => document.getElementById(id)?.focus(), [id]);
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const label = String(new FormData(event.currentTarget).get(id) ?? "").trim();
++    if (!(await submit(() => setNumberLabel({ phoneNumberId: number.id, label })))) return;
++    router.refresh();
++    onDone(label);
++  }
++
++  return (
++    <form
++      ref={formRef}
++      method="post"
++      onSubmit={onSubmit}
++      onKeyDown={(event) => event.key === "Escape" && onDone()}
++      noValidate
++      aria-label={`Rename ${spokenNumber(number.e164)}`}
++      className="flex flex-wrap items-end gap-2 px-5 pb-4 pl-[4.5rem] max-md:px-4"
++    >
++      <div className="w-full max-w-80">
++        <TextField label="Name" id={id} maxLength={60} autoComplete="off" defaultValue={number.label ?? ""} hint="Up to 60 characters, like Front desk." error={fieldErrors.label} />
++      </div>
++      <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>
++        Save name
++      </Button>
++      <Button type="button" variant="ghost" onClick={() => onDone()}>
++        Cancel
++      </Button>
++      <FormError id={errorId} message={error && !fieldErrors.label ? error : null} />
++    </form>
++  );
++}
++
++/** Add a number: search Twilio's available local numbers in the client's own account, choose one, and buy it after the price question. */
++export function AddNumber({ clientId }: { clientId: number }) {
++  const router = useRouter();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  const [found, setFound] = useState<FoundNumbers | null>(null);
++  const [chosen, setChosen] = useState<string | null>(null);
++  const [status, setStatus] = useState("");
++  const errorId = useId();
++  const questionId = useId();
++  const yes = useRef<HTMLButtonElement>(null);
++  useEffect(() => {
++    if (chosen) yes.current?.focus();
++  }, [chosen]);
++
++  async function onSearch(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setStatus("");
++    setChosen(null);
++    setFound(null);
++    const form = new FormData(event.currentTarget);
++    const field = (name: string) => String(form.get(name) ?? "").trim() || undefined;
++    const result = await submit(() => findTwilioNumbers({ client_id: clientId, area_code: field("area_code"), city: field("city"), state: field("state") }));
++    setFound(result);
++    if (result) setStatus(`Twilio has ${result.numbers.length} ${result.numbers.length === 1 ? "number" : "numbers"}. Twilio's price for a local number: $${result.monthly_price} a month.`);
++  }
++
++  async function buy() {
++    if (!found || !chosen || busy) return;
++    const done = await submit(() => buyTwilioNumber({ client_id: clientId, e164: chosen, monthly_price: found.monthly_price }));
++    setChosen(null);
++    if (!done) return;
++    setFound(null); // a second buy needs a new search and price
++    setStatus(`Bought ${spokenNumber(done.e164)}. It texts for this business now; turn on Take calls here in its call settings to take calls.`);
++    router.refresh();
++  }
++
++  return (
++    <section aria-labelledby="add-number-title" className="card flex min-w-0 flex-col gap-4 p-5 max-md:p-4">
++      <div>
++        <h2 id="add-number-title" className="section-title">
++          Add a number
++        </h2>
++        <p className="meta">A new local number from Twilio, bought in this business&apos;s own Twilio account. Twilio bills it there each month.</p>
++      </div>
++      <form ref={formRef} method="post" onSubmit={onSearch} noValidate aria-label="Search Twilio's numbers" className="flex flex-wrap items-end gap-3">
++        <div className="w-36 max-md:w-full">
++          <TextField label="Area code" id="area_code" inputMode="numeric" maxLength={3} autoComplete="off" error={fieldErrors.area_code} />
++        </div>
++        <p className="pb-2 text-[0.8125rem] text-muted-foreground">or</p>
++        <div className="w-56 max-md:w-full">
++          <TextField label="City" id="city" maxLength={60} autoComplete="off" error={fieldErrors.city} />
++        </div>
++        <div className="w-24 max-md:w-full">
++          <TextField label="State" id="state" maxLength={2} autoComplete="off" hint="Like PA" error={fieldErrors.state} />
++        </div>
++        <Button type="submit" variant="outline" disabled={busy} className="mb-px">
++          <Search aria-hidden="true" />
++          Search
++        </Button>
++      </form>
++      <FormError id={errorId} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
++      <p role="status" className="text-sm empty:hidden">
++        {status}
++      </p>
++      {found && (
++        <ul aria-label="Numbers Twilio has" className="flex max-w-2xl flex-col rounded-md border">
++          {found.numbers.map((n) => (
++            <li key={n.e164} className="flex flex-wrap items-center justify-between gap-3 border-t px-3.5 py-2.5 first:border-t-0">
++              <span>
++                <span className="block font-semibold tabular-nums">{spokenNumber(n.e164)}</span>
++                {n.place && <span className="block text-xs text-muted-foreground">{n.place}</span>}
++              </span>
++              <Button type="button" variant="outline" size="sm" aria-pressed={chosen === n.e164} className="aria-pressed:bg-accent" onClick={() => setChosen(n.e164)}>
++                {chosen === n.e164 && <Check aria-hidden="true" />}
++                Choose<span className="sr-only"> {spokenNumber(n.e164)}</span>
++              </Button>
++            </li>
++          ))}
++        </ul>
++      )}
++      {found && chosen && (
++        <div role="group" aria-labelledby={questionId} className="flex max-w-2xl flex-col gap-2.5 rounded-md border bg-surface-2 p-4">
++          <p id={questionId} className="text-[0.9375rem] font-semibold">
++            Buy {spokenNumber(chosen)} for ${found.monthly_price} a month on your Twilio account?
++          </p>
++          <p className="meta">The price is Twilio&apos;s. The number texts for this business at once; turn on Take calls here in its call settings to take calls.</p>
++          <div className="flex flex-wrap gap-2">
++            <Button ref={yes} type="button" disabled={busy} onClick={() => void buy()}>
++              Yes, buy it
++            </Button>
++            <Button type="button" variant="ghost" onClick={() => setChosen(null)}>
++              Cancel
++            </Button>
++          </div>
++        </div>
++      )}
++    </section>
++  );
++}
+diff --git a/src/components/top-bar.tsx b/src/components/top-bar.tsx
+index ff4e0cef..62f8aa69 100644
+--- a/src/components/top-bar.tsx
++++ b/src/components/top-bar.tsx
+@@ -32,6 +32,8 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
+       <CommandPalette clients={clients} offer={offer} owner={owner} />
+       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
+         {demo && <StatusBadge status="Demo data" />}
++        {/* Task R4b-4: on a client's pages its layout puts the phone button here (TopBarDialer), at every width */}
++        <div data-slot="top-bar-phone" className="contents" />
+         {/* max-md:hidden: the server draws this group before it knows the width, and a phone must not show it until hydration hides it */}
+         {wide && (
+           <div className="flex items-center gap-1 max-md:hidden md:gap-2">
+diff --git a/src/components/twilio-card.tsx b/src/components/twilio-card.tsx
+index 918dc580..9fe8397d 100644
+--- a/src/components/twilio-card.tsx
++++ b/src/components/twilio-card.tsx
+@@ -6,12 +6,12 @@ import { A2pSection } from "@/components/a2p-form";
+ import { FormError, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+-import { attachTwilioNumbers, buyTwilioNumber, checkTwilio, connectTwilio, disconnectProvider, findTwilioNumber, listTwilioNumbers } from "@/lib/actions/connections";
+-import { buyLabel, NUMBER_STATE_WORDS, NUMBER_WARNING, type TwilioNumber } from "@/lib/connectors/twilio/spec";
++import { attachTwilioNumbers, checkTwilio, connectTwilio, disconnectProvider, listTwilioNumbers } from "@/lib/actions/connections";
++import { NUMBER_STATE_WORDS, NUMBER_WARNING, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+ 
+ // The Twilio card's controls (engine Task 27), for owners and admins: paste the Account SID and the Auth Token and press Connect (two
+-// steps); Check again; Disconnect with a confirm; the account's numbers with a tick each and "Use these numbers"; and Find a number, which
+-// shows Twilio's monthly price before the explicit "Buy this number" click. Staff see the card in words only (connections-panel.tsx).
++// steps); Check again; Disconnect with a confirm; and the account's numbers with a tick each and "Use these numbers". Buying a new number
++// moved to Settings, Phone numbers (Task R4b-4). Staff see the card in words only (connections-panel.tsx).
+ // The Auth Token field is a password field that is cleared after each try and never filled back in.
+ 
+ export function TwilioControls({ clientId, connection }: { clientId: number; connection: "connected" | "invalid" | "pending" | null }) {
+@@ -28,7 +28,6 @@ export function TwilioControls({ clientId, connection }: { clientId: number; con
+       <ConnectForm clientId={clientId} again={connection !== null} />
+       {connection !== null && <CheckAndDisconnect clientId={clientId} onDisconnected={disconnected} />}
+       {connection === "connected" && <Numbers clientId={clientId} />}
+-      {connection === "connected" && <FindNumber clientId={clientId} />}
+       {connection === "connected" && <A2pSection clientId={clientId} />}
+     </div>
+   );
+@@ -185,7 +184,7 @@ function Numbers({ clientId }: { clientId: number }) {
+     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
+       <fieldset className="flex flex-col gap-2">
+         <legend className="text-sm font-medium">Numbers in this Twilio account</legend>
+-        {numbers.length === 0 && <p className="meta">This Twilio account has no numbers yet. Find one below.</p>}
++        {numbers.length === 0 && <p className="meta">This Twilio account has no numbers yet. Add one in Settings, Phone numbers.</p>}
+         {numbers.map((n) => (
+           <label key={n.provider_ref} className="flex min-h-6 items-center gap-2 text-sm">
+             <input type="checkbox" name="twilio_number" value={n.provider_ref} disabled={n.state === "ours"} defaultChecked={n.state === "ours"} className="size-4" />
+@@ -208,49 +207,3 @@ function Numbers({ clientId }: { clientId: number }) {
+     </form>
+   );
+ }
+-
+-function FindNumber({ clientId }: { clientId: number }) {
+-  const router = useRouter();
+-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+-  const [found, setFound] = useState<{ e164: string; name: string; monthly_price: string } | null>(null);
+-  const [status, setStatus] = useState("");
+-  const errorId = useId();
+-
+-  async function onFind(event: FormEvent<HTMLFormElement>) {
+-    event.preventDefault();
+-    setStatus("");
+-    setFound(null);
+-    const area = String(new FormData(event.currentTarget).get("twilio_area_code") ?? "");
+-    setFound(await submit(() => findTwilioNumber({ client_id: clientId, area_code: area })));
+-  }
+-  async function buy() {
+-    if (!found) return;
+-    setStatus("");
+-    const done = await submit(() => buyTwilioNumber({ client_id: clientId, e164: found.e164, monthly_price: found.monthly_price }));
+-    setFound(null); // a second buy needs a new search and price
+-    if (!done) return;
+-    setStatus(`Bought ${done.e164}. It texts through Trifecta now.`);
+-    router.refresh();
+-  }
+-
+-  return (
+-    <form ref={formRef} method="post" onSubmit={onFind} noValidate className="flex flex-col gap-2" aria-label="Find a number">
+-      <TextField label="Area code" id="twilio_area_code" inputMode="numeric" maxLength={3} hint="A new local number from Twilio, in your client's Twilio account." error={fieldErrors.area_code} />
+-      <div>
+-        <Button type="submit" variant="outline" disabled={busy}>Find a number</Button>
+-      </div>
+-      {found && (
+-        <div className="flex flex-col gap-2">
+-          <p className="text-sm">
+-            {found.name}: ${found.monthly_price} a month, the price Twilio gives for a local number.
+-          </p>
+-          <div>
+-            <Button type="button" disabled={busy} onClick={buy} className="h-auto py-2 text-left whitespace-normal">{buyLabel(found.monthly_price)}</Button>
+-          </div>
+-        </div>
+-      )}
+-      <FormError id={errorId} message={error} />
+-      <p role="status" className="min-h-5 text-sm">{status}</p>
+-    </form>
+-  );
+-}
+diff --git a/src/lib/actions/calls.ts b/src/lib/actions/calls.ts
+index ad8277d5..faab3e9d 100644
+--- a/src/lib/actions/calls.ts
++++ b/src/lib/actions/calls.ts
+@@ -15,7 +15,7 @@ import { z } from "zod";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { kickEngine } from "@/lib/automation/kick";
+ import { voiceAccessToken, voiceIdentity } from "@/lib/calls/token";
+-import { askWords, CALL_MODES, callRefusal, cellE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, type QuietWhy, takesBrowserCalls } from "@/lib/calls/words";
++import { askWords, CALL_MODES, callRefusal, cellE164, dialE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, pickNumber, type QuietWhy, spokenNumber, takesBrowserCalls } from "@/lib/calls/words";
+ import { inactiveCode, twilioCredentials } from "@/lib/connectors/twilio/client";
+ import { outStatusUrl, outUrl, ringAgent } from "@/lib/connectors/twilio/voice";
+ import { voiceApp } from "@/lib/connectors/twilio/voice-app";
+@@ -24,6 +24,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId } from "./common";
++import { createContact } from "./contacts";
+ import type { ActionResult } from "./result";
+ 
+ const MODE_KEYS = CALL_MODES.map((m) => m.key) as [(typeof CALL_MODES)[number]["key"], ...(typeof CALL_MODES)[number]["key"][]];
+@@ -76,7 +77,7 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
+     const { data, supabase } = await begin(startSchema, input);
+     const [client, numbers, last] = await Promise.all([
+       supabase.from("clients").select("id, name, timezone").eq("id", data.clientId).maybeSingle(),
+-      supabase.from("phone_numbers").select("id, e164").eq("client_id", data.clientId).eq("provider", "twilio").order("e164"),
++      supabase.from("phone_numbers").select("id, e164, is_default").eq("client_id", data.clientId).eq("provider", "twilio").order("e164"),
+       supabase
+         .from("messages")
+         .select("client_number")
+@@ -88,8 +89,7 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
+     ]);
+     for (const read of [client, numbers, last]) if (read.error) throw dbFailure(read.error, "start the call");
+     if (!client.data) throw fail(CODE_MESSAGES.CL001!);
+-    const list = numbers.data ?? [];
+-    const number = list.find((n) => n.e164 === last.data?.[0]?.client_number) ?? list[0] ?? null;
++    const number = pickNumber(numbers.data ?? [], last.data?.[0]?.client_number); // Task R4b-4: else the client's default
+     const key = randomBytes(24).toString("base64url"); // only in the addresses Twilio gets; the database keeps its hash
+     const started = await supabase.rpc("call_start", {
+       p_client_id: data.clientId,
+@@ -140,6 +140,38 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
+   });
+ }
+ 
++const dialSchema = z.object({ clientId: recordId(), number: z.string().max(40, MY_CALLS_WORDS.cellInvalid), create: z.boolean().optional() });
++export type Dialed = { contactId: number; name: string; phone: string } | { ask: true; phone: string };
++
++/**
++ * The top bar's dialer (Task R4b-4, EN344): a typed number is called only as a contact of the client. The member's own session finds the
++ * client's contact with that number (the oldest); none: the person is asked, and their yes (`create`) makes one with the source Dialer and
++ * no name. The call then starts as any Call press, with that contact's id (call_start takes no number: the R4b-2 toll-fraud rule).
++ */
++export async function dialNumber(input: z.input<typeof dialSchema>): Promise<ActionResult<Dialed>> {
++  return attempt<Dialed>(async () => {
++    const { data, supabase } = await begin(dialSchema, input);
++    const e164 = dialE164(data.number);
++    if (!e164) throw fail(MY_CALLS_WORDS.cellInvalid);
++    const phone = spokenNumber(e164);
++    const client = await supabase.from("clients").select("id").eq("id", data.clientId).maybeSingle();
++    if (client.error) throw dbFailure(client.error, "find the contact");
++    if (!client.data) throw fail(MY_CALLS_WORDS.notFound);
++    const find = async () => {
++      const found = await supabase.from("contacts").select("id, first_name, last_name, email").eq("client_id", data.clientId).eq("phone", e164).order("id").limit(1);
++      if (found.error) throw dbFailure(found.error, "find the contact");
++      const c = found.data?.[0];
++      return c ? { contactId: c.id, name: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || phone, phone } : null;
++    };
++    const known = await find();
++    if (known) return { ok: true, data: known };
++    if (!data.create) return { ok: true, data: { ask: true, phone } };
++    const made = await createContact({ client_id: data.clientId, phone: e164, source: "Dialer" });
++    if (!made.ok) return made;
++    return { ok: true, data: { contactId: made.data.id, name: phone, phone } };
++  });
++}
++
+ const failedSchema = z.object({ callId: recordId() });
+ 
+ /** The browser could not connect a call it started (R4b-2): the person's own browser call, still ringing, is closed as not connected, so
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index d9ea87b2..a8ebe064 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -156,12 +156,15 @@ export const CODE_MESSAGES: Record<string, string> = {
+   CL001: "This contact was not found. Open the contact again.",
+   CL002: "To call, add your cell in Settings, My calls.",
+   CL003: "This contact has no phone number to call.",
+-  CL004: "This business has no number to call from. An owner or admin can connect one in Settings, Connections.",
++  CL004: "This business has no number to call from. An owner or admin can connect one in Settings, Phone numbers.",
+   CL005: "This call was not found. Open the conversation again.",
+   CL006: "An outcome is chosen once a call made or answered has ended, within a day of its end.",
+   CL007: "A call's outcome can be changed for 15 minutes after it is chosen. This one can no longer change.",
+   CL008: "You already have a call ringing. Finish it first.",
+   CL009: "To call in this browser, choose Browser or Both in Settings, My calls.",
++  // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
++  // not reachable now reads the same (no oracle)
++  PN001: "This number was not found. Refresh the page.",
+ };
+ 
+ // Plain messages only: the database error text is never passed on to the user.
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index 6f9188f3..7556cb8e 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -44,7 +44,7 @@ import {
+ import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account";
+ import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
+ import { inboundUrl } from "@/lib/connectors/twilio/inbound";
+-import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
++import { attachNumber, buyNumber, ensureService, listNumbers, localPrice, ownedNumber, readNumber, searchLocal, serviceNumbers } from "@/lib/connectors/twilio/numbers";
+ import { ACCOUNT_SID, AUTH_TOKEN, FORWARD_MAX, INACTIVE_WORDS, twilioCard, type TwilioNumber, VOICE_ELSEWHERE_WORDS } from "@/lib/connectors/twilio/spec";
+ import { setNumberVoice, type VoiceBefore } from "@/lib/connectors/twilio/voice";
+ import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
+@@ -709,25 +709,40 @@ export async function attachTwilioNumbers(
+   });
+ }
+ 
+-const findSchema = z.object({ client_id: clientId, area_code: z.string().trim().regex(/^[2-9][0-9]{2}$/, "Enter a 3-digit US area code, like 312") });
++// Task R4b-4: an area code, or a city and its state (a US state's two letters)
++const findSchema = z
++  .object({
++    client_id: clientId,
++    area_code: z.string().trim().regex(/^([2-9][0-9]{2})?$/, "Enter a 3-digit US area code, like 312").optional(),
++    city: z.string().trim().max(60, "Use 60 characters or fewer.").regex(/^[A-Za-z .'-]*$/, "Use letters only, like Allentown").optional(),
++    state: z.string().trim().toUpperCase().regex(/^([A-Z]{2})?$/, "Enter the state's two letters, like PA.").optional(),
++  })
++  .superRefine((v, ctx) => {
++    if (v.area_code) return;
++    if (!v.city) ctx.addIssue({ code: "custom", path: ["area_code"], message: "Enter an area code, or a city and its state." });
++    else if (!v.state) ctx.addIssue({ code: "custom", path: ["state"], message: "Enter the state's two letters, like PA." });
++  });
++export type FoundNumbers = { numbers: { e164: string; place: string | null }[]; monthly_price: string };
+ 
+-/** The first available local number in that area code, with Twilio's monthly price for it (EN28 4, EN114). Buys nothing. */
+-export async function findTwilioNumber(input: { client_id: number; area_code: string }): Promise<ActionResult<{ e164: string; name: string; monthly_price: string }>> {
++/** Available local numbers by area code, or by city and state, with Twilio's monthly price for a local number (EN28 4, EN114). Buys nothing. */
++export async function findTwilioNumbers(input: { client_id: number; area_code?: string; city?: string; state?: string }): Promise<ActionResult<FoundNumbers>> {
+   return attempt(async () => {
+     const { data, db, client } = await twilioAdmin(findSchema, input);
+     const { auth } = await storedTwilio(db, client);
+-    let found: Awaited<ReturnType<typeof findLocal>>;
++    const where = data.area_code ? { areaCode: data.area_code } : { city: data.city!, state: data.state! };
++    const near = data.area_code ? `area code ${data.area_code}` : `${data.city}, ${data.state}`;
++    let found: Awaited<ReturnType<typeof searchLocal>>;
+     let price: string | null = null;
+     try {
+-      found = await findLocal(auth, data.area_code);
+-      if (typeof found === "object") price = await localPrice(auth);
++      found = await searchLocal(auth, where);
++      if (Array.isArray(found) && found.length > 0) price = await localPrice(auth);
+     } catch (failure) {
+       return twilioFailed(failure, client, "find a number");
+     }
+-    if (found === "none") throw fail(`Twilio has no number in area code ${data.area_code} right now. Try another area code.`);
+-    if (found === "address") throw fail(`Twilio needs an address on file for the numbers in area code ${data.area_code}. Try another area code.`);
++    if (found === "address") throw fail(`Twilio needs an address on file for the numbers in ${near}. Try another area code.`);
++    if (found.length === 0) throw fail(`Twilio has no number in ${near} right now. Try another area code.`);
+     if (!price) throw fail(TWILIO_PRICE_UNREAD);
+-    return { ok: true, data: { e164: found.e164, name: found.name, monthly_price: price } };
++    return { ok: true, data: { numbers: found, monthly_price: price } };
+   });
+ }
+ 
+@@ -737,10 +752,17 @@ const buySchema = z.object({
+   monthly_price: z.string().regex(/^[0-9]{1,4}(\.[0-9]{1,4})?$/, "Find a number first"),
+ });
+ 
++// [A] a buy's claim stops counting after this long, so a server that stopped mid-buy never blocks the next one for long
++const BUY_CLAIM_MS = 2 * 60_000;
++const BUY_BUSY = "A number is being bought for this business now. Wait a minute, then refresh the page.";
++const BUY_UNSURE = "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice.";
++
+ /**
+- * The explicit second click, "Buy this number for $<price> a month, billed by Twilio to your Twilio account": the price is read again and
+- * nothing is bought when it is not the one shown. The number is bought in the client's own account, recorded (audited, ids only) and added
+- * to its service. At most once: a lost answer is never retried, and the owner is told to look before trying again.
++ * The owner's yes to "Buy <number> for $<price> a month on your Twilio account?": the price is read again and nothing is bought when it is
++ * not the one shown. At most once (Task R4b-4): the client's buy claim (messaging_settings.number_buy_claimed_at) lets one buy run at a
++ * time, and the account is asked for the number first, so a second press or a retry after a lost answer records the number Twilio already
++ * sold instead of buying another. Bought in the client's own account, recorded (audited, ids only; local; the default when it is the
++ * first) and added to its service, as a number connected today is: its calls stay as they were until Take calls here is switched on.
+  */
+ export async function buyTwilioNumber(input: { client_id: number; e164: string; monthly_price: string }): Promise<ActionResult<{ e164: string }>> {
+   return attempt(async () => {
+@@ -755,26 +777,53 @@ export async function buyTwilioNumber(input: { client_id: number; e164: string;
+     }
+     if (!price) throw fail(TWILIO_PRICE_UNREAD);
+     if (price !== data.monthly_price) throw fail("The price changed: check it again");
+-    let bought: { sid: string; phone_number: string };
++
++    const claimedAt = new Date().toISOString();
++    const claim = await db
++      .update("messaging_settings", { number_buy_claimed_at: claimedAt })
++      .or(`number_buy_claimed_at.is.null,number_buy_claimed_at.lt.${new Date(Date.now() - BUY_CLAIM_MS).toISOString()}`)
++      .select("client_id");
++    if (claim.error) throw dbFailure(claim.error, "buy the number");
++    if (!claim.data?.length) throw fail(BUY_BUSY);
+     try {
+-      bought = await buyNumber(auth, data.e164);
+-    } catch (failure) {
+-      console.error("twilio: buy a number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+-      if (failure instanceof ProviderError && failure.status !== null && failure.status >= 400 && failure.status < 500) {
+-        throw fail(failure.status === 401 ? INACTIVE_WORDS : "Twilio did not sell this number. Find another one.");
++      let bought: { sid: string; phone_number: string } | null;
++      try {
++        bought = await ownedNumber(auth, data.e164);
++      } catch (failure) {
++        return twilioFailed(failure, client, "look for the number");
+       }
+-      if (failure instanceof ProviderError && !failure.reached) throw fail("Twilio did not answer, so nothing was bought. Try again.");
+-      throw fail("Not sure it was bought: refresh the list before trying again");
+-    }
+-    const recorded = await db.rpc("twilio_number_bought", { p_e164: bought.phone_number, p_provider_ref: bought.sid, p_actor: userId });
+-    if (recorded.error) throw dbFailure(recorded.error, "save the number");
+-    try {
+-      await attachNumber(auth, serviceSid, bought.sid);
+-    } catch (failure) {
+-      console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+-      throw fail("The number was bought, but it could not be added for texting. Refresh the list and tick it.");
++      if (!bought) {
++        try {
++          bought = await buyNumber(auth, data.e164);
++        } catch (failure) {
++          console.error("twilio: buy a number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
++          if (failure instanceof ProviderError && failure.status !== null && failure.status >= 400 && failure.status < 500) {
++            throw fail(failure.status === 401 ? INACTIVE_WORDS : "Twilio did not sell this number. Find another one.");
++          }
++          if (failure instanceof ProviderError && !failure.reached) throw fail("Twilio did not answer, so nothing was bought. Try again.");
++          throw fail(BUY_UNSURE);
++        }
++      }
++      const known = await db.select("phone_numbers", "id").eq("provider", "twilio").eq("provider_ref", bought.sid).maybeSingle();
++      if (known.error) throw dbFailure(known.error, "save the number");
++      if (!known.data) {
++        const recorded = await db.rpc("twilio_number_bought", { p_e164: bought.phone_number, p_provider_ref: bought.sid, p_actor: userId });
++        if (recorded.error?.code === "23505") throw fail("This number is used by another business here."); // two clients on one Twilio account
++        if (recorded.error) throw dbFailure(recorded.error, "save the number");
++        const typed = await db.update("phone_numbers", { number_type: "local" }).eq("id", recorded.data as number);
++        if (typed.error) console.error("twilio: the number's type not recorded", { code: typed.error.code, clientId: client });
++      }
++      try {
++        await attachNumber(auth, serviceSid, bought.sid);
++      } catch (failure) {
++        console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
++        throw fail("The number was bought, but it could not be added for texting. Refresh the list and tick it.");
++      }
++      return { ok: true, data: { e164: bought.phone_number } };
++    } finally {
++      const released = await db.update("messaging_settings", { number_buy_claimed_at: null }).eq("number_buy_claimed_at", claimedAt);
++      if (released.error) console.error("twilio: the buy claim not released", { code: released.error.code, clientId: client }); // it lapses
+     }
+-    return { ok: true, data: { e164: bought.phone_number } };
+   });
+ }
+ 
+diff --git a/src/lib/actions/phone-numbers.ts b/src/lib/actions/phone-numbers.ts
+new file mode 100644
+index 00000000..8192301a
+--- /dev/null
++++ b/src/lib/actions/phone-numbers.ts
+@@ -0,0 +1,35 @@
++"use server";
++
++// Settings > Phone numbers (Task R4b-4, Ruling EN345): a number's name and the client's default number, through the member's own session
++// (phone_number_label_set and phone_number_default_set check owner or admin, and give one refusal for a number that is missing or another
++// client's). Searching and buying a number stay with the Twilio actions (connections.ts).
++import { refresh } from "next/cache";
++import { z } from "zod";
++import { attempt, begin, dbFailure, recordId } from "./common";
++import type { ActionResult } from "./result";
++
++const labelSchema = z.object({ phoneNumberId: recordId(), label: z.string().trim().max(60, "Use 60 characters or fewer.") });
++
++/** Names a number ("Front desk"); blank clears the name. */
++export async function setNumberLabel(input: z.input<typeof labelSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(labelSchema, input);
++    const { error } = await supabase.rpc("phone_number_label_set", { p_phone_number_id: data.phoneNumberId, p_label: data.label });
++    if (error) throw dbFailure(error, "save the number's name");
++    refresh();
++    return { ok: true, data: { id: data.phoneNumberId } };
++  });
++}
++
++const defaultSchema = z.object({ phoneNumberId: recordId() });
++
++/** Makes the number the client's default: calls and new conversations go from it when nothing else picks a number. */
++export async function makeNumberDefault(input: z.input<typeof defaultSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(defaultSchema, input);
++    const { error } = await supabase.rpc("phone_number_default_set", { p_phone_number_id: data.phoneNumberId });
++    if (error) throw dbFailure(error, "make the number the default");
++    refresh();
++    return { ok: true, data: { id: data.phoneNumberId } };
++  });
++}
+diff --git a/src/lib/calls/words.ts b/src/lib/calls/words.ts
+index 17a6a78a..1876ce0f 100644
+--- a/src/lib/calls/words.ts
++++ b/src/lib/calls/words.ts
+@@ -1,5 +1,6 @@
+ // Calls out by ring-my-phone (Task R4b-1): the rules and words the Call button, the thread, Settings > My calls and the actions share. Pure,
+ // with no server imports. call_outcome_set (supabase/migrations/20261017212339_calls_outbound.sql) holds the same outcome rules.
++import type { CallReady } from "@/lib/calls/ready";
+ import { normalizePhone } from "@/lib/contacts/phone";
+ 
+ /** The outcome buttons, in order [A]; the database accepts these five only (calls_outcome_choice). */
+@@ -40,6 +41,35 @@ export function cellE164(raw: string): string | null {
+   return e164 && /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) ? e164 : null;
+ }
+ 
++/** Task R4b-4: a number typed in the top bar's dialer, as E.164: a US or Canada number written any common way ((484) 555-0123, 484.555.0123,
++ *  +1 484 555 0123); null for letters (no vanity words), another country, or an impossible area code or exchange. */
++export function dialE164(raw: string): string | null {
++  const typed = raw.trim();
++  if (!/^\+?[0-9 ().-]+$/.test(typed)) return null;
++  const digits = typed.replace(/\D/g, "");
++  const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
++  if (typed.startsWith("+") && digits.length !== 11) return null; // a + is +1 here
++  return /^[2-9][0-9]{2}[2-9][0-9]{6}$/.test(ten) ? `+1${ten}` : null;
++}
++
++/** (484) 555-0123 for a US or Canada number, else as stored (no phone library in the dialer). */
++export const spokenNumber = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
++
++/** Task R4b-4 (EN344): what stops this person calling on this client, in the same words on every Call button and in the dialer, with
++ *  where to fix it (a Settings page's slug); null when nothing is missing. Staff get no link for the number: an owner connects it. */
++export function missingWords(ready: CallReady, admin: boolean): { words: string; link: { slug: string; text: string } | null } | null {
++  if (ready.missing === "cell") return { words: MY_CALLS_WORDS.needCell, link: { slug: "my-calls", text: "Add your cell in Settings, My calls" } };
++  if (ready.missing !== "number") return null;
++  return admin
++    ? { words: MY_CALLS_WORDS.needNumber, link: { slug: "phone-numbers", text: "Connect a phone number in Settings, Phone numbers" } }
++    : { words: MY_CALLS_WORDS.needNumberStaff, link: null };
++}
++
++/** Task R4b-4 (EN345): the number a call goes from: the one the contact last texted with, else the client's default, else the first. */
++export function pickNumber<T extends { e164: string; is_default: boolean }>(numbers: T[], last: string | null | undefined): T | null {
++  return numbers.find((n) => n.e164 === last) ?? numbers.find((n) => n.is_default) ?? numbers[0] ?? null;
++}
++
+ /** Who made a call, in words: "Outgoing call by you", "… by sam@example.com", or "Incoming call". */
+ export function placedWords(call: { direction: string; placedBy: string | null }, userId: string, emails: ReadonlyMap<string, string>): string {
+   if (call.direction !== "out") return "Incoming call";
+@@ -81,9 +111,10 @@ export const MY_CALLS_WORDS = {
+   saved: "Saved. Call buttons ring this cell first.",
+   savedBrowser: "Saved. Calls ring in this browser while this business is open in the app.",
+   cleared: "Saved. Add a cell to make calls.",
+-  needCell: "To call, add your cell in My calls.",
+-  needNumber: "To call, connect a texting and calling number in Connections.",
+-  needNumberStaff: "Calls need a texting and calling number. An owner or admin can connect one in Connections.",
++  // Task R4b-4: the same words on every Call button and in the dialer (missingWords)
++  needCell: "To call by your phone, we ring your cell first.",
++  needNumber: "Calls need a phone number on this business.",
++  needNumberStaff: "Calls need a phone number on this business. Ask an owner to connect a phone number.",
+   ringing: "Calling your phone. Answer it and press 1, and we connect you.",
+   demo: "Demo: not called.",
+   notConnected: "Texting and calling is not connected for this business. An owner or admin can connect it in Settings, Connections.",
+diff --git a/src/lib/connectors/twilio/numbers.ts b/src/lib/connectors/twilio/numbers.ts
+index 3951cc98..2c615661 100644
+--- a/src/lib/connectors/twilio/numbers.ts
++++ b/src/lib/connectors/twilio/numbers.ts
+@@ -93,18 +93,35 @@ export async function attachNumber(auth: TwilioAuth, serviceSid: string, numberS
+   }
+ }
+ 
+-/** The first available local number with texting in that US area code that needs no address on file (EN114), or why there is none. */
+-export async function findLocal(auth: TwilioAuth, areaCode: string): Promise<{ e164: string; name: string } | "none" | "address"> {
+-  const { available_phone_numbers: found = [] } = await twilioCall<{ available_phone_numbers?: { phone_number: string; friendly_name?: string; address_requirements?: string }[] }>(
++/** Up to SEARCH_SIZE [A] available local numbers with texting, by US area code or by city and state, that need no address on file (EN114);
++ *  "address" when Twilio found some but every one needs an address. Task R4b-4: a list to choose from, with each number's place. */
++export const SEARCH_SIZE = 10;
++type Available = { phone_number: string; friendly_name?: string; address_requirements?: string; locality?: string | null; region?: string | null };
++export async function searchLocal(
++  auth: TwilioAuth,
++  where: { areaCode: string } | { city: string; state: string },
++): Promise<{ e164: string; place: string | null }[] | "address"> {
++  const near: Record<string, string> = "areaCode" in where ? { AreaCode: where.areaCode } : { InLocality: where.city, InRegion: where.state };
++  const { available_phone_numbers: found = [] } = await twilioCall<{ available_phone_numbers?: Available[] }>(
+     auth,
+     "api",
+     `/2010-04-01/Accounts/${auth.accountSid}/AvailablePhoneNumbers/US/Local.json`,
+-    { query: { AreaCode: areaCode, SmsEnabled: "true", ExcludeAllAddressRequired: "true", PageSize: "1" } },
++    { query: { ...near, SmsEnabled: "true", ExcludeAllAddressRequired: "true", PageSize: String(SEARCH_SIZE) } },
+   );
+-  const first = found[0];
+-  if (!first) return "none";
+-  if (first.address_requirements !== "none") return "address";
+-  return { e164: first.phone_number, name: first.friendly_name || first.phone_number };
++  const usable = found.filter((n) => n.address_requirements === "none" && /^\+1[2-9][0-9]{9}$/.test(n.phone_number));
++  if (usable.length === 0 && found.length > 0) return "address";
++  return usable.map((n) => ({ e164: n.phone_number, place: [n.locality, n.region].filter(Boolean).join(", ") || null }));
++}
++
++/** The account's own number with this E.164, or null (Task R4b-4: a buy looks here first, so a retry never buys a second). */
++export async function ownedNumber(auth: TwilioAuth, e164: string): Promise<Incoming | null> {
++  const { incoming_phone_numbers: numbers = [] } = await twilioCall<{ incoming_phone_numbers?: Incoming[] }>(
++    auth,
++    "api",
++    `/2010-04-01/Accounts/${auth.accountSid}/IncomingPhoneNumbers.json`,
++    { query: { PhoneNumber: e164 } },
++  );
++  return numbers.find((n) => n.phone_number === e164 && /^PN[0-9a-f]{32}$/.test(n.sid)) ?? null;
+ }
+ 
+ /** Twilio's monthly price of a US local number for this account (current_price: its discounts included), or null when the Pricing API
+diff --git a/src/lib/connectors/twilio/spec.ts b/src/lib/connectors/twilio/spec.ts
+index 6039ffbf..928668ca 100644
+--- a/src/lib/connectors/twilio/spec.ts
++++ b/src/lib/connectors/twilio/spec.ts
+@@ -34,9 +34,6 @@ export const TWILIO_INVALID_WORDS: Readonly<Record<string, string>> = {
+ export const NUMBER_WARNING =
+   "Texts to these numbers will come to Trifecta. Whatever they were set up for before (another app, an old GoHighLevel setup) stops getting them.";
+ 
+-/** "Buy this number for $1.15 a month, billed by Twilio to your Twilio account" (the second, explicit click). */
+-export const buyLabel = (price: string) => `Buy this number for $${price} a month, billed by Twilio to your Twilio account`;
+-
+ export type TwilioNumber = { provider_ref: string; e164: string; name: string; state: "ours" | "elsewhere" | "free" };
+ export const NUMBER_STATE_WORDS: Record<TwilioNumber["state"], string> = {
+   ours: "texting through Trifecta",
+diff --git a/src/lib/conversations/inbox.ts b/src/lib/conversations/inbox.ts
+index d1afb79b..6d9e4144 100644
+--- a/src/lib/conversations/inbox.ts
++++ b/src/lib/conversations/inbox.ts
+@@ -157,7 +157,7 @@ export type Snippet = { id: number; name: string; folder: string | null; body: s
+ export async function readComposer(supabase: Supabase, clientId: number, contactId: number, emailProvider: string | null) {
+   const connection = emailProvider === "gmail" ? "google" : emailProvider;
+   const [numbers, snippets, from, dnd, stopped] = await Promise.all([
+-    supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
++    supabase.from("phone_numbers").select("e164, is_default").eq("client_id", clientId).order("e164"),
+     supabase.from("snippets").select("id, name, folder, body, channel").eq("client_id", clientId).order("folder", { nullsFirst: true }).order("name"),
+     connection ? supabase.from("connections").select("account_ref").eq("client_id", clientId).eq("provider", connection).eq("status", "connected").limit(1) : null,
+     supabase.from("contact_dnd").select("channel").eq("client_id", clientId).eq("contact_id", contactId),
+@@ -165,6 +165,8 @@ export async function readComposer(supabase: Supabase, clientId: number, contact
+   ]);
+   return {
+     numbers: rows(numbers, "load the business's numbers").map((n) => n.e164),
++    // Task R4b-4: the client's default number, where a conversation that never texted starts from
++    defaultNumber: rows(numbers, "load the business's numbers").find((n) => n.is_default)?.e164 ?? null,
+     snippets: rows(snippets, "load the saved replies") as Snippet[],
+     emailFrom: (from ? rows(from, "load the email address")[0]?.account_ref : null) ?? null,
+     dnd: rows(dnd, "load Do not disturb").map((d) => d.channel),
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 791e5fdf..98a5c1a3 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1565,14 +1565,14 @@ isOneToOne: false
+                   ]
+                 },"messaging_settings": {
+                   Row: {
+-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
++                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"number_buy_claimed_at": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
++                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"number_buy_claimed_at"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                   }
+                   Update: {
+-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
++                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"number_buy_claimed_at"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+@@ -1947,14 +1947,14 @@ isOneToOne: false
+                   ]
+                 },"phone_numbers": {
+                   Row: {
+-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
++                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
++                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                   }
+                   Update: {
+-                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"provider"?: string,"provider_ref"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
++                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider"?: string,"provider_ref"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                   }
+                   Relationships: [
+                     {
+@@ -3982,6 +3982,12 @@ isOneToOne: false
+ "payout_void":
+ { Args: { "p_client_id": number,"p_payout_id": number,"p_reason": string }; Returns: undefined
+                            },
++"phone_number_default_set":
++{ Args: { "p_phone_number_id": number }; Returns: undefined
++                           },
++"phone_number_label_set":
++{ Args: { "p_label": string,"p_phone_number_id": number }; Returns: undefined
++                           },
+ "program_mark_submitted":
+ { Args: { "p_program_id": number }; Returns: number
+                            },
+diff --git a/src/lib/nav.ts b/src/lib/nav.ts
+index 8cdf72c5..6b047c11 100644
+--- a/src/lib/nav.ts
++++ b/src/lib/nav.ts
+@@ -140,7 +140,7 @@ export function menuHome(pathname: string, items: NavItem[]): NavItem | undefine
+ // ---- Settings (Task 96f, direction §3.5): a home grouped by job instead of a row of 15 tabs. One list feeds the home, its sub-menu, the
+ // palette and the route test. `admin`: owners and admins only (today's Access, Billing and Plan tabs); `packs`: only on those packs.
+ 
+-export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; money?: boolean };
++export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean };
+ export type SettingsGroup = { label: string; pages: SettingsPage[] };
+ 
+ const FUNDING_AND_CREDIT = ["funding", "credit-repair"] as const;
+@@ -167,6 +167,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
+     label: "Messages and connections",
+     pages: [
+       { slug: "connections", label: "Connections", does: "Texting, email, calendar, payments and webhooks, with phone numbers and texting registration." },
++      // Task R4b-4 (EN345): not for funding and credit repair, whose texts go through GoHighLevel only (no Twilio numbers)
++      { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: FUNDING_AND_CREDIT },
+       { slug: "saved-replies", label: "Saved replies", does: "Short replies to insert by typing / when you write to a customer." },
+       { slug: "my-calls", label: "My calls", does: "The cell we ring when you press Call. Yours alone, on every client." },
+     ],
+@@ -206,7 +208,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
+ export function settingsFor({ admin, packKey }: { admin: boolean; packKey: string | null }): SettingsGroup[] {
+   return SETTINGS_GROUPS.map((group) => ({
+     label: group.label,
+-    pages: group.pages.filter((page) => (!page.admin || admin) && (!page.packs || (packKey !== null && page.packs.includes(packKey)))),
++    pages: group.pages.filter(
++      (page) => (!page.admin || admin) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)),
++    ),
+   })).filter((group) => group.pages.length > 0);
+ }
+ 
+diff --git a/supabase/migrations/20261019192940_phone_numbers_default.sql b/supabase/migrations/20261019192940_phone_numbers_default.sql
+new file mode 100644
+index 00000000..112d800e
+--- /dev/null
++++ b/supabase/migrations/20261019192940_phone_numbers_default.sql
+@@ -0,0 +1,132 @@
++-- Task R4b-4 (Ruling EN345): Settings > Phone numbers.
++--  * phone_numbers.label: a name an owner or admin gives a number ("Front desk"), at most 60 characters [A], trimmed, null when none.
++--  * phone_numbers.number_type: Twilio's type of the number when Trifecta knows it (a number bought in the app is 'local'); null otherwise.
++--    Nothing calls Twilio to fill it.
++--  * phone_numbers.is_default: the client's one default number, used for calls and texts out when nothing else picks one (a conversation
++--    that never texted, a call to a contact who never texted). Exactly one per client that has numbers: a partial unique index; the first
++--    number in becomes it; when it is deleted the oldest number left takes over; the backfill makes each client's oldest number its default.
++--    Workflow texts are unchanged: they go through the client's Messaging Service, which picks the sender (no From).
++--  * messaging_settings.number_buy_claimed_at: a number being bought for the client (Add a number), so a double click or a retry never buys
++--    two; the service role sets and clears it after the owner's or admin's check in TypeScript.
++--  * Row-level security unchanged: members read phone_numbers; the name and the default change only through the two definer functions below,
++--    for owners and admins (CR007), with one refusal (PN001) for a number that is missing, another client's, or unreachable (no MFA).
++
++alter table public.phone_numbers
++  add column label text constraint phone_numbers_label_check check (label is null or (label = btrim(label) and char_length(label) between 1 and 60)),
++  add column number_type text constraint phone_numbers_number_type_check check (number_type is null or number_type in ('local', 'toll_free', 'mobile')),
++  add column is_default boolean not null default false;
++
++create unique index phone_numbers_one_default on public.phone_numbers (client_id) where is_default;
++
++alter table public.messaging_settings add column number_buy_claimed_at timestamptz;
++
++-- ---------------------------------------------------------------- the first number in becomes the default
++
++-- one writer at a time per client for its default (the insert below, the delete trigger and phone_number_default_set)
++create function private.phone_numbers_default_lock(p_client_id bigint) returns void
++language sql security definer set search_path = ''
++as $$
++  select pg_advisory_xact_lock(hashtextextended('phone_numbers_default:' || p_client_id, 0));
++$$;
++revoke execute on function private.phone_numbers_default_lock(bigint) from public, anon, authenticated, service_role;
++
++create function private.phone_numbers_default_first() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  perform private.phone_numbers_default_lock(new.client_id);
++  if not exists (select 1 from public.phone_numbers n where n.client_id = new.client_id and n.is_default) then
++    new.is_default := true;
++  end if;
++  return new;
++end;
++$$;
++revoke execute on function private.phone_numbers_default_first() from public, anon, authenticated, service_role;
++
++create trigger phone_numbers_default_first before insert on public.phone_numbers
++  for each row execute function private.phone_numbers_default_first();
++
++-- ---------------------------------------------------------------- the default deleted: the oldest number left takes over
++
++-- An after-row trigger runs once the whole delete is done, so a Disconnect (every number of the client in one delete) promotes none.
++create function private.phone_numbers_default_gone() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  perform private.phone_numbers_default_lock(old.client_id);
++  update public.phone_numbers n set is_default = true
++  where n.id = (select x.id from public.phone_numbers x where x.client_id = old.client_id order by x.created_at, x.id limit 1)
++    and not exists (select 1 from public.phone_numbers d where d.client_id = old.client_id and d.is_default);
++  return null;
++end;
++$$;
++revoke execute on function private.phone_numbers_default_gone() from public, anon, authenticated, service_role;
++
++create trigger phone_numbers_default_gone after delete on public.phone_numbers
++  for each row when (old.is_default) execute function private.phone_numbers_default_gone();
++
++-- ---------------------------------------------------------------- the backfill: each client's oldest number
++
++create function private.phone_numbers_default_backfill() returns int
++language plpgsql set search_path = ''
++as $$
++declare
++  v_count int;
++begin
++  update public.phone_numbers n set is_default = true
++  where n.id in (select distinct on (x.client_id) x.id from public.phone_numbers x order by x.client_id, x.created_at, x.id)
++    and not exists (select 1 from public.phone_numbers d where d.client_id = n.client_id and d.is_default);
++  get diagnostics v_count = row_count;
++  return v_count;
++end;
++$$;
++revoke execute on function private.phone_numbers_default_backfill() from public, anon, authenticated, service_role;
++
++select private.phone_numbers_default_backfill();
++
++-- ---------------------------------------------------------------- owners and admins: a number's name, and the default
++
++-- The number this member reaches (aal2, their clients), locked; else PN001, the same for a missing id and another client's number.
++create function private.phone_number_reached(p_phone_number_id bigint) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client bigint;
++begin
++  select n.client_id into v_client from public.phone_numbers n
++  where n.id = p_phone_number_id and n.client_id = any (array(select private.accessible_client_ids()));
++  if v_client is null then
++    raise exception 'number not found' using errcode = 'PN001';
++  end if;
++  perform private.require_client_admin(v_client);
++  return v_client;
++end;
++$$;
++revoke execute on function private.phone_number_reached(bigint) from public, anon, authenticated, service_role;
++
++-- The name, trimmed; blank clears it. More than 60 characters is refused by the column's check (23514).
++create function public.phone_number_label_set(p_phone_number_id bigint, p_label text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  perform private.phone_number_reached(p_phone_number_id);
++  update public.phone_numbers n set label = nullif(btrim(p_label), '') where n.id = p_phone_number_id;
++end;
++$$;
++revoke execute on function public.phone_number_label_set(bigint, text) from public, anon, service_role;
++grant execute on function public.phone_number_label_set(bigint, text) to authenticated;
++
++-- This number becomes the client's default; the one before stops being it (first, so the unique index holds at every statement).
++create function public.phone_number_default_set(p_phone_number_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client bigint := private.phone_number_reached(p_phone_number_id);
++begin
++  perform private.phone_numbers_default_lock(v_client);
++  update public.phone_numbers n set is_default = false where n.client_id = v_client and n.is_default and n.id <> p_phone_number_id;
++  update public.phone_numbers n set is_default = true where n.id = p_phone_number_id and not n.is_default;
++end;
++$$;
++revoke execute on function public.phone_number_default_set(bigint) from public, anon, service_role;
++grant execute on function public.phone_number_default_set(bigint) to authenticated;
+diff --git a/supabase/tests/phone_numbers_default.test.sql b/supabase/tests/phone_numbers_default.test.sql
+new file mode 100644
+index 00000000..66e393bb
+--- /dev/null
++++ b/supabase/tests/phone_numbers_default.test.sql
+@@ -0,0 +1,160 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(47);
++
++-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task R4b-4 (Ruling EN345): Settings > Phone numbers. Each number's name (label, at most 60 characters), its type when stored, and the
++-- client's one default number (a partial unique index; the first number in becomes it, the oldest left takes over when it goes, the
++-- backfill picks each client's oldest). Owners and admins name a number and make it the default through two definer functions; staff are
++-- refused; another client's number and a missing id get the same refusal. Members still only read phone_numbers.
++-- Fixtures (superuser; rolled back): agency 1 with owner m and staff s (assigned to A), clients A and B; agency 2 with owner m2 (client C).
++insert into auth.users (id, email) values
++  ('11111111-1111-1111-1111-111111111111', 'owner@a.example'), ('22222222-2222-2222-2222-222222222222', 'owner@c.example'),
++  ('44444444-4444-4444-4444-444444444444', 'staff@a.example');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
++               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
++    on v.n = a.name;
++insert into clients (agency_id, name, created_at)
++  select a.id, v.c, now() - interval '1 day' from agencies a join (values ('agency-1', 'A'), ('agency-1', 'B'), ('agency-2', 'C')) v (n, c) on v.n = a.name;
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
++
++create function pg_temp.as_user(p_user uuid, p_aal text default 'aal2') returns void language sql as $$
++  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
++$$;
++grant execute on function pg_temp.as_user(uuid, text) to authenticated;
++create function pg_temp.num(p_client text, p_e164 text, p_ago interval default '0'::interval) returns bigint language sql as $$
++  insert into phone_numbers (client_id, provider, e164, provider_ref, created_at)
++  select c.id, 'twilio', p_e164, 'PN' || md5(p_e164), now() - p_ago from clients c where c.name = p_client returning id;
++$$;
++create function pg_temp.defaults(p_client text) returns text[] language sql as $$
++  select coalesce(array_agg(n.e164 order by n.e164), '{}') from phone_numbers n join clients c on c.id = n.client_id where c.name = p_client and n.is_default;
++$$;
++create function pg_temp.label_as(p_user uuid, p_number bigint, p_label text, p_aal text default 'aal2') returns void language plpgsql as $$
++begin
++  perform pg_temp.as_user(p_user, p_aal);
++  set local role authenticated;
++  perform public.phone_number_label_set(p_number, p_label);
++end;
++$$;
++grant execute on function pg_temp.label_as(uuid, bigint, text, text) to authenticated;
++create function pg_temp.default_as(p_user uuid, p_number bigint, p_aal text default 'aal2') returns void language plpgsql as $$
++begin
++  perform pg_temp.as_user(p_user, p_aal);
++  set local role authenticated;
++  perform public.phone_number_default_set(p_number);
++end;
++$$;
++grant execute on function pg_temp.default_as(uuid, bigint, text) to authenticated;
++
++-- ---------------------------------------------------------------- the columns and their checks
++
++select has_column('public', 'phone_numbers', 'label', 'a number has a name');
++select has_column('public', 'phone_numbers', 'is_default', 'and a default flag');
++select col_not_null('public', 'phone_numbers', 'is_default', 'never null');
++select col_default_is('public', 'phone_numbers', 'is_default', 'false', 'false unless set');
++select has_column('public', 'phone_numbers', 'number_type', 'and its type when known');
++select has_column('public', 'messaging_settings', 'number_buy_claimed_at', 'a buy in progress is claimed on the client''s messaging settings');
++select has_index('public', 'phone_numbers', 'phone_numbers_one_default', 'one default per client, by a partial unique index');
++
++-- the first number in becomes the default; the next does not
++create temp table fx as
++select pg_temp.num('A', '+13125550101', '3 days') as a1, pg_temp.num('A', '+13125550102', '2 days') as a2, pg_temp.num('A', '+13125550103', '1 day') as a3,
++       pg_temp.num('C', '+13125550301') as c1,
++       '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2, '44444444-4444-4444-4444-444444444444'::uuid as s;
++grant select on fx to authenticated;
++select is(pg_temp.defaults('A'), array['+13125550101'], 'the client''s first number becomes its default');
++select is(pg_temp.defaults('C'), array['+13125550301'], 'each client has its own');
++select is(pg_temp.defaults('B'), '{}'::text[], 'a client with no number has none');
++select throws_ok($$update phone_numbers set is_default = true where id = (select a2 from fx)$$, '23505', null, 'never two defaults on one client');
++
++select throws_ok($$update phone_numbers set label = repeat('x', 61) where id = (select a1 from fx)$$, '23514', null, 'a name is at most 60 characters');
++select lives_ok($$update phone_numbers set label = repeat('x', 60) where id = (select a1 from fx)$$, '60 is fine');
++select throws_ok($$update phone_numbers set label = '' where id = (select a1 from fx)$$, '23514', null, 'an empty name is null, not empty');
++select throws_ok($$update phone_numbers set label = ' Front desk' where id = (select a1 from fx)$$, '23514', null, 'a name has no outer spaces');
++select throws_ok($$update phone_numbers set number_type = 'pager' where id = (select a1 from fx)$$, '23514', null, 'local, toll_free or mobile');
++select lives_ok($$update phone_numbers set number_type = 'toll_free' where id = (select a1 from fx)$$, 'toll_free is a type');
++update phone_numbers set label = null, number_type = null where id = (select a1 from fx);
++
++-- ---------------------------------------------------------------- phone_number_label_set
++
++select lives_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), '  Front desk  ')$$, 'the owner names a number');
++reset role;
++select is((select label from phone_numbers where id = (select a2 from fx)), 'Front desk', 'trimmed');
++select lives_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), '   ')$$, 'a blank name');
++reset role;
++select is((select label from phone_numbers where id = (select a2 from fx)), null, 'clears it');
++select throws_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), repeat('y', 61))$$, '23514', null, '61 characters: refused');
++reset role;
++select throws_ok($$select pg_temp.label_as((select s from fx), (select a2 from fx), 'Staff line')$$, 'CR007', 'Only owners and admins can do this.', 'staff cannot name a number');
++reset role;
++select throws_ok($$select pg_temp.label_as((select m2 from fx), (select a2 from fx), 'Theirs')$$, 'PN001', null, 'another client''s number: not found');
++reset role;
++select throws_ok($$select pg_temp.label_as((select m from fx), -1, 'Nothing')$$, 'PN001', null, 'a missing id: the same refusal');
++reset role;
++select throws_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), 'No MFA', 'aal1')$$, 'PN001', null, 'before MFA (aal1): not found');
++reset role;
++select is((select label from phone_numbers where id = (select a2 from fx)), null, 'none of those changed it');
++
++-- ---------------------------------------------------------------- phone_number_default_set
++
++select lives_ok($$select pg_temp.default_as((select m from fx), (select a3 from fx))$$, 'the owner makes another number the default');
++reset role;
++select is(pg_temp.defaults('A'), array['+13125550103'], 'it alone is the default now');
++select lives_ok($$select pg_temp.default_as((select m from fx), (select a3 from fx))$$, 'making the default the default again');
++reset role;
++select is(pg_temp.defaults('A'), array['+13125550103'], 'changes nothing');
++select throws_ok($$select pg_temp.default_as((select s from fx), (select a1 from fx))$$, 'CR007', 'Only owners and admins can do this.', 'staff cannot');
++reset role;
++select throws_ok($$select pg_temp.default_as((select m2 from fx), (select a1 from fx))$$, 'PN001', null, 'another client''s owner: not found');
++reset role;
++select throws_ok($$select pg_temp.default_as((select m from fx), -1)$$, 'PN001', null, 'a missing id: the same refusal');
++reset role;
++select is(pg_temp.defaults('A'), array['+13125550103'], 'none of those moved it');
++select is(pg_temp.defaults('C'), array['+13125550301'], 'and C''s stays C''s');
++
++-- ---------------------------------------------------------------- the default goes: the oldest left takes over; all go: none
++
++delete from phone_numbers where id = (select a3 from fx);
++select is(pg_temp.defaults('A'), array['+13125550101'], 'the default deleted: the oldest number left becomes the default');
++delete from phone_numbers where client_id = (select id from clients where name = 'A');
++select is(pg_temp.defaults('A'), '{}'::text[], 'every number deleted (Disconnect): none');
++
++-- ---------------------------------------------------------------- the backfill: each client's oldest number, where none is set
++
++alter table phone_numbers disable trigger phone_numbers_default_first;
++select pg_temp.num('B', '+13125550201', '1 day'), pg_temp.num('B', '+13125550202', '3 days'), pg_temp.num('B', '+13125550203', '2 days');
++alter table phone_numbers enable trigger phone_numbers_default_first;
++select is(pg_temp.defaults('B'), '{}'::text[], '(numbers in with no default, as before this task)');
++select is(private.phone_numbers_default_backfill(), 1, 'the backfill sets one client''s default');
++select is(pg_temp.defaults('B'), array['+13125550202'], 'its oldest number');
++select is(pg_temp.defaults('C'), array['+13125550301'], 'a client that has one keeps it');
++select is(private.phone_numbers_default_backfill(), 0, 'run again: nothing to do');
++
++-- ---------------------------------------------------------------- row-level security unchanged: members read, never write
++
++select pg_temp.as_user((select s from fx));
++set local role authenticated;
++select is((select count(*) from phone_numbers), 0::bigint, 'staff of A read A''s numbers (none left), never B''s or C''s');
++select throws_ok($$update phone_numbers set label = 'x' where true$$, '42501', null, 'members never update numbers directly');
++reset role;
++select is(
++  (select array_agg(p.proname::text || ':' || r.rolname::text order by p.proname::text, r.rolname::text) from pg_proc p cross join pg_roles r
++    where p.pronamespace = 'public'::regnamespace and p.proname in ('phone_number_label_set', 'phone_number_default_set')
++      and r.rolname in ('anon', 'authenticated', 'service_role') and has_function_privilege(r.rolname, p.oid, 'execute')),
++  array['phone_number_default_set:authenticated', 'phone_number_label_set:authenticated'],
++  'members call the two functions; anon and the service role do not');
++select is((select count(*)::int from pg_proc p where p.proname in ('phone_number_label_set', 'phone_number_default_set') and p.prosecdef), 2, 'both are definers');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/agency-os.spec.ts b/tests/e2e/agency-os.spec.ts
+index 6def22e0..43b560a7 100644
+--- a/tests/e2e/agency-os.spec.ts
++++ b/tests/e2e/agency-os.spec.ts
+@@ -149,7 +149,7 @@ test.describe.serial("agency os", () => {
+     const tabs = page.getByRole("navigation", { name: "Settings pages" });
+     await expect(tabs.getByRole("link", { name: "Locations", exact: true })).toBeVisible(); // the page loaded
+     await expect(tabs.getByRole("link", { name: "Billing" })).toHaveCount(0);
+-    await expect(tabs.getByRole("link")).toHaveCount(11); // Locations to Sync with Scoring (Task 71), then Connections and Closed days, which staff read too (EF21), Saved replies (R4a-2) and My calls (R4b-1)
++    await expect(tabs.getByRole("link")).toHaveCount(12); // Locations to Sync with Scoring (Task 71), then Connections and Closed days, which staff read too (EF21), Saved replies (R4a-2), My calls (R4b-1) and Phone numbers (R4b-4)
+     const response = await page.goto(`/clients/${clientId}/settings/billing`);
+     expect(response?.status()).toBe(404);
+     await expect(page.getByText("This page could not be found.")).toBeVisible();
+diff --git a/tests/e2e/calls-dialer.spec.ts b/tests/e2e/calls-dialer.spec.ts
+new file mode 100644
+index 00000000..8d559c48
+--- /dev/null
++++ b/tests/e2e/calls-dialer.spec.ts
+@@ -0,0 +1,262 @@
++import AxeBuilder from "@axe-core/playwright";
++import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
++import { type MockAccount, startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
++import { TWILIO_MOCK_PORT } from "./app-url";
++import { type Credentials, hydrated, loginWithMfa } from "./helpers";
++import {
++  callContact, contactsWithPhone, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, phoneNumbersOf, seedCallingClient,
++  seedThreadWith, setCallMode, setMessagingService,
++} from "./users";
++import { installVoiceShim, type VoiceLog } from "./voice-shim";
++
++// Calling where people expect it (Task R4b-4, Rulings EN344 and EN345), with the dialer's SDK replaced by the test stand-in (voice-shim.ts)
++// and Twilio by its mock: the top bar's phone button opens "Make a call" from the keyboard and gives focus back on Escape; a search and
++// Call starts a call in this browser; a typed number (keypad and keyboard) that is a contact's calls that contact, and a new one asks
++// first, then makes the contact (source Dialer) and calls it; the thread header's "Call <first name>" calls on a ready client, says what is
++// missing on one that is not set up, and is disabled for a contact with no phone; Settings, Phone numbers renames a number, buys one after
++// the price question, and makes it the default. axe at each step, and nothing scrolls sideways at 390 px.
++const ownerEmail = "e2e-calls-dialer-owner@example.com";
++const READY = "E2E Dialer Ready";
++const NOT_READY = "E2E Dialer Not Ready";
++const NUMBER = "+13125550176";
++const ANN_PHONE = "(312) 555-0111";
++let owner: Credentials;
++let clientId = 0;
++let bareId = 0;
++let ann = 0;
++let twilio: TwilioMock;
++let account: MockAccount;
++
++const axe = async (page: Page) => {
++  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
++  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
++};
++// polled: an open panel is placed again a frame after the window changes size
++const noSidewaysScroll = async (page: Page, what: string) => {
++  await page.setViewportSize({ width: 390, height: 844 });
++  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: `${what} does not scroll sideways at 390 px` }).toBe(true);
++  await page.setViewportSize({ width: 1440, height: 900 });
++};
++const voiceLog = (page: Page) => page.evaluate(() => JSON.parse(JSON.stringify((window as unknown as { __voice: { log: VoiceLog } }).__voice.log)) as VoiceLog);
++
++async function signedIn(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
++  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
++  await installVoiceShim(context, "ok");
++  const page = await context.newPage();
++  await loginWithMfa(page, owner);
++  return { context, page };
++}
++// a page of the client, with the browser registered for calls in
++async function onContacts(page: Page) {
++  await page.goto(`/clients/${clientId}/contacts`);
++  await hydrated(page);
++  await expect.poll(async () => (await voiceLog(page)).registered).toBeGreaterThan(0);
++}
++// the top bar's phone button, pressed: its panel and its field
++async function openDialer(page: Page) {
++  await onContacts(page);
++  await page.getByRole("button", { name: "Make a call" }).click();
++  const panel = page.getByRole("dialog", { name: "Make a call" });
++  return { panel, field: panel.getByLabel("Search contacts or type a number") };
++}
++// the contact's quiet hours may ask first, depending on the hour where the contact's number is ("Call anyway?", EN313)
++async function calling(panel: Locator) {
++  await expect(panel.getByRole("status").filter({ hasText: /Calling your phone ending 0190|Call anyway\?/ })).toBeVisible();
++  const asked = panel.getByRole("button", { name: "Call anyway" });
++  if (await asked.isVisible()) await asked.click();
++  await expect(panel.getByRole("status").filter({ hasText: "Calling your phone ending 0190. Answer it and press 1, and we connect you." })).toBeVisible();
++}
++
++test.describe.serial("calling where people expect it", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(READY); // left by an interrupted run
++    await deleteClientsNamed(NOT_READY);
++    twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
++    const made = await createMember(ownerEmail, { role: "owner" });
++    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
++    clientId = await createPackClient(owner, READY, "hvac");
++    bareId = await createPackClient(owner, NOT_READY, "hvac");
++    account = twilio.addAccount();
++    twilio.addNumber(account, NUMBER);
++    ann = await seedCallingClient(clientId, account, NUMBER);
++    await setCallMode(ownerEmail, "both", "+13125550190");
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(READY);
++    await deleteClientsNamed(NOT_READY);
++    await deleteUserByEmail(ownerEmail);
++    await twilio.close();
++  });
++
++  test("the top bar's phone button: the keyboard opens it and Escape gives focus back; a search and Call calls in this browser", async ({ browser }) => {
++    const { context, page } = await signedIn(browser);
++    await onContacts(page);
++    const button = page.getByRole("button", { name: "Make a call" });
++    await button.focus();
++    await page.keyboard.press("Enter");
++    const panel = page.getByRole("dialog", { name: "Make a call" });
++    const field = panel.getByLabel("Search contacts or type a number");
++    await expect(field).toBeFocused();
++    await page.keyboard.press("Escape");
++    await expect(panel).toHaveCount(0);
++    await expect(button).toBeFocused();
++
++    await button.click();
++    await field.fill("Ann");
++    const found = panel.getByRole("list", { name: "Contacts found" });
++    await expect(found).toContainText("Ann Caller");
++    await expect(found).toContainText(ANN_PHONE);
++    await axe(page);
++    await noSidewaysScroll(page, "the dialer");
++    await found.getByRole("button", { name: `Call ${ANN_PHONE}` }).click();
++    await panel.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "This browser" }).click();
++    const dialer = page.getByRole("region", { name: "Call in this browser" });
++    await expect(dialer).toBeVisible();
++    await expect.poll(async () => (await voiceLog(page)).connects.length).toBe(1);
++    expect(await callContact(Number((await voiceLog(page)).connects[0]!.call))).toBe(ann); // the call is Ann's, by her contact id
++    await dialer.getByRole("button", { name: "Hang up" }).click();
++    await expect(dialer).toHaveCount(0);
++    await context.close();
++  });
++
++  test("a typed number: a contact's calls that contact; a new one asks, then Add and call makes the contact and calls it", async ({ browser }) => {
++    await endCallsOf(ownerEmail);
++    const { context, page } = await signedIn(browser);
++    // Ann's number, typed: the panel lists Ann, and the big Call finds her (no new contact) and calls her by my phone
++    let { panel, field } = await openDialer(page);
++    await field.fill(ANN_PHONE);
++    await expect(panel.getByRole("list", { name: "Contacts found" })).toContainText("Ann Caller");
++    await panel.getByRole("button", { name: `Call ${ANN_PHONE}`, exact: true }).last().click();
++    await panel.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "My phone" }).click();
++    await calling(panel);
++    expect(await contactsWithPhone(clientId, "+13125550111")).toEqual([{ id: ann, source: null }]);
++    const placed = account.calls.length;
++    expect(account.calls.at(-1)!.to).toBe("+13125550190");
++
++    // a new number, part on the keypad (real buttons with names) and part on the keyboard
++    await endCallsOf(ownerEmail);
++    ({ panel, field } = await openDialer(page));
++    await panel.getByRole("button", { name: "Keypad" }).click();
++    const pad = panel.getByRole("group", { name: "Keypad" });
++    for (const digit of "484") await pad.getByRole("button", { name: digit, exact: true }).click();
++    await field.focus();
++    await page.keyboard.press("End"); // typing goes on after the keypad's digits
++    await field.pressSequentially("5550123");
++    await expect(field).toHaveValue("4845550123");
++    await pad.getByRole("button", { name: "Delete the last digit" }).click();
++    await pad.getByRole("button", { name: "3", exact: true }).click();
++    await panel.getByRole("button", { name: "Call (484) 555-0123" }).click();
++    const ask = panel.getByRole("group", { name: "Add (484) 555-0123 as a new contact and call?" });
++    await expect(ask.getByRole("button", { name: "Add and call" })).toBeFocused();
++    expect(await contactsWithPhone(clientId, "+14845550123")).toEqual([]); // asking makes nothing
++    await axe(page);
++    await ask.getByRole("button", { name: "Add and call" }).click();
++    await panel.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "My phone" }).click();
++    await calling(panel);
++    expect(await contactsWithPhone(clientId, "+14845550123")).toEqual([{ id: expect.any(Number), source: "Dialer" }]);
++    expect(account.calls).toHaveLength(placed + 1);
++    await noSidewaysScroll(page, "the dialer after a call");
++    await context.close();
++  });
++
++  test("the thread header's Call <first name>: it calls on a ready client, says what is missing on one not set up, and is disabled with no phone", async ({ browser }) => {
++    await endCallsOf(ownerEmail);
++    const { context, page } = await signedIn(browser);
++    const bea = await seedThreadWith(clientId, "Bea", "+13125550131");
++    await page.goto(`/clients/${clientId}/conversations?c=${bea.conversationId}`);
++    await hydrated(page);
++    const call = page.getByRole("button", { name: "Call Bea (312) 555-0131" });
++    await expect(call).toBeVisible();
++    await call.click();
++    await expect(page.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "This browser" })).toBeFocused();
++    await page.keyboard.press("Escape");
++    await expect(call).toBeFocused();
++    await axe(page);
++
++    // not set up: the button shows; pressing it says what is missing, with the link for an owner; the top bar's panel says the same
++    const cy = await seedThreadWith(bareId, "Cy", "+13125550132");
++    await page.goto(`/clients/${bareId}/conversations?c=${cy.conversationId}`);
++    await hydrated(page);
++    await page.getByRole("button", { name: "Call Cy (312) 555-0132" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "Calls need a phone number on this business." })).toBeVisible();
++    await expect(page.getByRole("link", { name: "Connect a phone number in Settings, Phone numbers" })).toHaveAttribute("href", `/clients/${bareId}/settings/phone-numbers`);
++    await page.getByRole("button", { name: "Make a call" }).click();
++    const panel = page.getByRole("dialog", { name: "Make a call" });
++    await expect(panel).toContainText("Calls need a phone number on this business. Connect a phone number in Settings, Phone numbers.");
++    await axe(page);
++    await page.keyboard.press("Escape");
++
++    // no phone on the contact: shown, disabled, and why
++    const dee = await seedThreadWith(bareId, "Dee", null);
++    await page.goto(`/clients/${bareId}/conversations?c=${dee.conversationId}`);
++    await hydrated(page);
++    const none = page.getByRole("button", { name: "Call Dee" });
++    await expect(none).toHaveAttribute("aria-disabled", "true");
++    await expect(none).toHaveAccessibleDescription("No phone number on this contact");
++    await none.hover();
++    await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText("No phone number on this contact"); // the tooltip
++    await axe(page);
++    await noSidewaysScroll(page, "the thread header");
++    await page.setViewportSize({ width: 390, height: 844 });
++    await expect(page.getByRole("button", { name: "Call Dee" })).toBeVisible(); // its name stays for screen readers below 768 px
++    await context.close();
++  });
++
++  test("Settings, Phone numbers: rename a number, buy one after the price question, and make it the default", async ({ browser }) => {
++    const { context, page } = await signedIn(browser);
++    const service = { sid: `MG${"a".repeat(32)}`, friendly_name: `Trifecta ${clientId}`, inbound_request_url: null, use_inbound_webhook_on_number: false, numbers: [] as string[] };
++    account.services.push(service);
++    await setMessagingService(clientId, service.sid);
++    twilio.available = [
++      { phone_number: "+14845550123", friendly_name: "(484) 555-0123", address_requirements: "none", locality: "Allentown", region: "PA" },
++      { phone_number: "+14845550168", friendly_name: "(484) 555-0168", address_requirements: "none", locality: "Bethlehem", region: "PA" },
++    ];
++    await page.goto(`/clients/${clientId}/settings/phone-numbers`);
++    await hydrated(page);
++    const list = page.getByRole("list", { name: "Phone numbers" });
++    await expect(list).toContainText("(312) 555-0176");
++    await expect(list).toContainText("Default");
++
++    // rename from the row's menu: the field takes focus; Save; the menu button gets focus back
++    const more = page.getByRole("button", { name: "More for (312) 555-0176" });
++    await more.click();
++    await page.getByRole("menuitem", { name: "Rename" }).click();
++    const name = page.getByLabel("Name", { exact: true });
++    await expect(name).toBeFocused();
++    await name.fill("Front desk");
++    await page.getByRole("button", { name: "Save name" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "Renamed to Front desk." })).toBeVisible();
++    await expect(list).toContainText("Front desk");
++    await expect(page.getByRole("button", { name: "More for Front desk" })).toBeFocused();
++
++    // Add a number: search, Twilio's price, choose, the question in words, the yes
++    const add = page.getByRole("region", { name: "Add a number" });
++    await add.getByLabel("Area code").fill("484");
++    await add.getByRole("button", { name: "Search" }).click();
++    await expect(add.getByRole("status").filter({ hasText: "Twilio's price for a local number: $1.15 a month." })).toBeVisible();
++    const found = add.getByRole("list", { name: "Numbers Twilio has" });
++    await expect(found).toContainText("Allentown, PA");
++    expect(account.numbers).toHaveLength(1); // searching buys nothing
++    await found.getByRole("button", { name: "Choose (484) 555-0123" }).click();
++    const question = add.getByRole("group", { name: "Buy (484) 555-0123 for $1.15 a month on your Twilio account?" });
++    await expect(question.getByRole("button", { name: "Yes, buy it" })).toBeFocused();
++    await axe(page);
++    await noSidewaysScroll(page, "Phone numbers with the price question");
++    await question.getByRole("button", { name: "Yes, buy it" }).click();
++    await expect(add.getByRole("status").filter({ hasText: "Bought (484) 555-0123." })).toBeVisible();
++    await expect(list).toContainText("(484) 555-0123");
++    expect(account.numbers.map((n) => n.phone_number)).toEqual([NUMBER, "+14845550123"]);
++    expect(service.numbers).toHaveLength(1); // it texts through the client's service
++
++    // make the bought number the default
++    await page.getByRole("button", { name: "More for (484) 555-0123" }).click();
++    await page.getByRole("menuitem", { name: "Make default" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "(484) 555-0123 is the default number now." })).toBeVisible();
++    expect(await phoneNumbersOf(clientId)).toEqual([
++      { e164: NUMBER, label: "Front desk", is_default: false },
++      { e164: "+14845550123", label: null, is_default: true },
++    ]);
++    await axe(page);
++    await context.close();
++  });
++});
+diff --git a/tests/e2e/calls-out.spec.ts b/tests/e2e/calls-out.spec.ts
+index 302d34e6..45c3edd3 100644
+--- a/tests/e2e/calls-out.spec.ts
++++ b/tests/e2e/calls-out.spec.ts
+@@ -52,11 +52,12 @@ test.describe.serial("calls out", () => {
+ 
+   test("My calls saves a cell; Call on the contact rings it; the thread shows the call and its outcome starts a workflow", async ({ page }) => {
+     await loginWithMfa(page, owner);
+-    // no cell yet: the contact page says what is missing and where to add it
++    // no cell yet: Call on the contact page says what is missing and where to add it (Task R4b-4: the button shows; pressing it says so)
+     await page.goto(`/clients/${clientId}/contacts/${ann}`);
+     await hydrated(page);
+-    await expect(page.getByText("To call, add your cell in My calls.")).toBeVisible();
+-    await page.getByRole("link", { name: "Open My calls" }).click();
++    await page.getByRole("button", { name: "Call (312) 555-0111" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "To call by your phone, we ring your cell first." })).toBeVisible();
++    await page.getByRole("link", { name: "Add your cell in Settings, My calls" }).click();
+ 
+     // Settings, My calls: My phone, why, and the cell
+     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/my-calls$`));
+@@ -107,7 +108,7 @@ test.describe.serial("calls out", () => {
+     await outcome.getByRole("button", { name: "Booked" }).click();
+     await expect(thread.getByRole("status").filter({ hasText: "Outcome saved: Booked." })).toBeVisible();
+     await expect(outcome.getByRole("button", { name: "Booked" })).toHaveAttribute("aria-pressed", "true");
+-    await expect(page.getByRole("button", { name: "Call (312) 555-0111" })).toBeVisible(); // the header's Call
++    await expect(page.getByRole("button", { name: "Call Ann (312) 555-0111" })).toBeVisible(); // the header's Call (Task R4b-4: Call <first name>)
+     await expect(thread.getByRole("button", { name: "Call back (312) 555-0111" })).toBeVisible();
+     await page.mouse.move(0, 0); // review N-3: axe reads the pressed button's settled colours
+     await page.waitForTimeout(500);
+diff --git a/tests/e2e/calls.spec.ts b/tests/e2e/calls.spec.ts
+index d0c1c754..3023f349 100644
+--- a/tests/e2e/calls.spec.ts
++++ b/tests/e2e/calls.spec.ts
+@@ -7,7 +7,8 @@ import { createMember, createMemberInEmptyAgency, createPackClient, deleteAgency
+ 
+ // Calls on the client's own Twilio numbers (engine Task 83): an owner switches calls on for a number with a forward number and the default
+ // greeting in one form with one Save, and the card says who bills the minutes; a member plays a voicemail from the contact's timeline with
+-// one click; the voicemail's address answers 404 to a member of another agency. Twilio is the mock on TWILIO_MOCK_PORT (the app was
++// one click; the voicemail's address answers 404 to a member of another agency. Task R4b-4: the number's call settings are on Settings,
++// Phone numbers (the Twilio card links there). Twilio is the mock on TWILIO_MOCK_PORT (the app was
+ // started with TWILIO_BASE_URL pointing at it, playwright.config.ts).
+ const ownerEmail = "e2e-calls-owner@example.com";
+ const staffEmail = "e2e-calls-staff@example.com";
+@@ -23,6 +24,15 @@ let voicemailPath = "";
+ 
+ const card = (page: Page) =>
+   page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Twilio texting", exact: true }) });
++// Task R4b-4 (EN345): a number's call settings open under its row on Settings, Phone numbers
++async function numberCalls(page: Page, go = true) {
++  if (go) {
++    await page.goto(`/clients/${clientId}/settings/phone-numbers`);
++    await hydrated(page);
++  }
++  await page.getByRole("button", { name: "Call settings for (312) 555-0188" }).click();
++  return page.getByRole("group", { name: "Calls to +13125550188" });
++}
+ 
+ test.describe.serial("calls", () => {
+   test.beforeAll(async () => {
+@@ -63,8 +73,11 @@ test.describe.serial("calls", () => {
+     await expect(twilioCard).toContainText("Calls and voicemail are billed by Twilio to your Twilio account.");
+     await expect(twilioCard).toContainText(`We text callers you miss: "Sorry we missed your call at ${CLIENT}. How can we help?"`);
+ 
+-    // one form, one Save: take calls here, one forward number, the default greeting
+-    const calls = twilioCard.getByRole("group", { name: "Calls to +13125550188" });
++    // one form, one Save: take calls here, one forward number, the default greeting (Settings, Phone numbers, Task R4b-4)
++    await twilioCard.getByRole("link", { name: "Manage phone numbers" }).click();
++    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/phone-numbers$`));
++    await hydrated(page);
++    const calls = await numberCalls(page, false);
+     await expect(calls).toContainText("Calls to this number will come to Trifecta. Whatever answered them before stops.");
+     await calls.getByLabel("Take calls here").check();
+     await calls.getByLabel("Forward to, number 1").fill("+13125550100");
+@@ -82,10 +95,7 @@ test.describe.serial("calls", () => {
+ 
+   test("an owner turns recording on for the number: callers hear the notice first, and it cannot be empty (Task 93)", async ({ page }) => {
+     await loginWithMfa(page, owner);
+-    await page.goto(`/clients/${clientId}/settings/connections`);
+-    await hydrated(page);
+-    await openConnection(card(page));
+-    const calls = card(page).getByRole("group", { name: "Calls to +13125550188" });
++    const calls = await numberCalls(page);
+     const record = calls.getByLabel("Record calls");
+     await expect(record).not.toBeChecked(); // off by default
+     await expect(calls).toContainText('Callers hear "This call may be recorded." first');
+@@ -99,10 +109,9 @@ test.describe.serial("calls", () => {
+     await expect(calls.getByRole("status").filter({ hasText: "Saved. Calls to +13125550188 come to Trifecta now." })).toBeVisible();
+     await page.reload();
+     await hydrated(page);
+-    await openConnection(card(page));
+-    await expect(card(page).getByRole("group", { name: "Calls to +13125550188" }).getByLabel("Record calls")).toBeChecked();
++    const group = await numberCalls(page, false);
++    await expect(group.getByLabel("Record calls")).toBeChecked();
+     // Task R4b-3 fix round 1 (EN325): writing recordings out is on by default, says who bills it, and can be turned off
+-    const group = card(page).getByRole("group", { name: "Calls to +13125550188" });
+     const transcribe = group.getByLabel("Write out recorded calls and voicemails");
+     await expect(transcribe).toBeChecked();
+     await expect(transcribe).toHaveAccessibleDescription(/Twilio bills writing them out to your Twilio account, about \$0\.024 a minute\./);
+@@ -111,8 +120,7 @@ test.describe.serial("calls", () => {
+     await expect(group.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+     await page.reload();
+     await hydrated(page);
+-    await openConnection(card(page));
+-    const again = card(page).getByRole("group", { name: "Calls to +13125550188" });
++    const again = await numberCalls(page, false);
+     await expect(again.getByLabel("Write out recorded calls and voicemails")).not.toBeChecked();
+     await again.getByLabel("Write out recorded calls and voicemails").check();
+     await again.getByRole("button", { name: "Save call settings" }).click();
+@@ -140,13 +148,15 @@ test.describe.serial("calls", () => {
+ 
+   test("staff see the call settings in words", async ({ page }) => {
+     await loginWithMfa(page, staff);
+-    await page.goto(`/clients/${clientId}/settings/connections`);
++    await page.goto(`/clients/${clientId}/settings/phone-numbers`);
+     await hydrated(page);
+-    const twilioCard = card(page);
+-    await expect(twilioCard).toContainText(
++    await page.getByRole("button", { name: "Call settings for (312) 555-0188" }).click();
++    const numbers = page.getByRole("list", { name: "Phone numbers" });
++    await expect(numbers).toContainText(
+       'Calls to +13125550188: taken here, ringing +13125550100 for 20 seconds, then voicemail with the usual greeting. Calls are recorded; callers hear "This call may be recorded." first. Recorded calls and voicemails are written out.',
+     );
+-    await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
++    await expect(numbers.locator("input, select, textarea")).toHaveCount(0);
++    await expect(numbers.getByRole("button", { name: /^More for/ })).toHaveCount(0); // no Rename or Make default for staff
+   });
+ 
+   test("a member plays a voicemail from the contact's timeline", async ({ page }) => {
+diff --git a/tests/e2e/clients-contacts.spec.ts b/tests/e2e/clients-contacts.spec.ts
+index c0717e72..94fd45be 100644
+--- a/tests/e2e/clients-contacts.spec.ts
++++ b/tests/e2e/clients-contacts.spec.ts
+@@ -213,7 +213,9 @@ test.describe.serial("clients and contacts", () => {
+     // Task 98-2b: no Delete button on the page; Send a message is the first action, Delete contact waits in the header's ⋮ menu
+     await expect(page.getByRole("button", { name: "Delete contact" })).toHaveCount(0);
+     const actions = page.locator('[data-slot="page-header"]').getByRole("button");
+-    await expect(actions.first()).toHaveText("Send a message");
++    // Task R4b-4: Call shows beside the phone in the header even before calling is set up (pressing it says what is missing)
++    await expect(actions.first()).toHaveText("Call");
++    await expect(actions.nth(1)).toHaveText("Send a message");
+     const more = page.getByRole("button", { name: `More actions for ${contactName}` });
+     await menuAction(page, `More actions for ${contactName}`, "Delete contact");
+     const dialog = page.getByRole("dialog");
+diff --git a/tests/e2e/navigation.spec.ts b/tests/e2e/navigation.spec.ts
+index 0b83e986..716467fe 100644
+--- a/tests/e2e/navigation.spec.ts
++++ b/tests/e2e/navigation.spec.ts
+@@ -249,7 +249,7 @@ test.describe.serial("find your way", () => {
+       "Import and sync",
+     ]);
+     await axe(page);
+-    const hvac = ["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
++    const hvac = ["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
+     const funding = ["registrations", "fees", "authorizations", "vault-log"];
+     for (const [id, slugs] of [[clientId, hvac], [fundingId, funding]] as const) {
+       for (const slug of slugs) {
+@@ -336,7 +336,9 @@ test.describe.serial("find your way", () => {
+     await page.setViewportSize({ width: 1440, height: 900 });
+     await page.goto(pages[1]![0]);
+     await hydrated(page);
+-    await expect(page.locator('[data-slot="page-header"]').getByRole("button").first()).toHaveText("Send a message");
++    // Task R4b-4: Call shows beside the phone even before calling is set up (pressing it says what is missing); then Send a message
++    await expect(page.locator('[data-slot="page-header"]').getByRole("button").first()).toHaveText("Call");
++    await expect(page.locator('[data-slot="page-header"]').getByRole("button").nth(1)).toHaveText("Send a message");
+     await expect(page.getByRole("button", { name: "Delete contact" })).toHaveCount(0);
+     await page.goto(pages[2]![0]);
+     await expect(page.getByRole("region", { name: "Where this deal is" })).toContainText(/^Now: /);
+diff --git a/tests/e2e/twilio.spec.ts b/tests/e2e/twilio.spec.ts
+index 3a8e85b8..ddbb388c 100644
+--- a/tests/e2e/twilio.spec.ts
++++ b/tests/e2e/twilio.spec.ts
+@@ -71,16 +71,9 @@ test.describe.serial("twilio", () => {
+     await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550188");
+     expect(account.services[0]!.numbers).toEqual([existing.sid]);
+ 
+-    // Find a number, read the price, Buy this number
+-    await twilioCard.getByLabel("Area code").fill("312");
+-    await twilioCard.getByRole("button", { name: "Find a number" }).click();
+-    const buy = twilioCard.getByRole("button", { name: "Buy this number for $1.15 a month, billed by Twilio to your Twilio account" });
+-    await expect(buy).toBeVisible();
+-    expect(account.numbers).toHaveLength(1); // finding buys nothing
+-    await buy.click();
+-    await expect(twilioCard.getByRole("status").filter({ hasText: "Bought +13125550142. It texts through Trifecta now." })).toBeVisible();
+-    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550142, +13125550188");
+-    expect(account.numbers.map((n) => n.phone_number)).toEqual(["+13125550188", "+13125550142"]);
++    // a new number is bought on Settings, Phone numbers (Task R4b-4; phone-numbers.spec.ts): the card links there
++    await expect(twilioCard.getByRole("link", { name: "Manage phone numbers" })).toHaveAttribute("href", `/clients/${clientId}/settings/phone-numbers`);
++    await expect(twilioCard.getByRole("button", { name: "Find a number" })).toHaveCount(0);
+ 
+     expect(await page.content()).not.toContain(account.token);
+     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+@@ -96,7 +89,7 @@ test.describe.serial("twilio", () => {
+     const twilioCard = card(page);
+     await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
+     await expect(twilioCard).toContainText(BILLED);
+-    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550142, +13125550188");
++    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550188");
+     await expect(changeButtons(twilioCard)).toHaveCount(0);
+     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
+     await expect(page.getByLabel("Auth Token")).toHaveCount(0);
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index bc811a41..750c4e0d 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -1998,3 +1998,48 @@ export async function seedReplyThread(clientId: number, contactId: number, ai: b
+ export async function aiAssists(contactId: number): Promise<(string | null)[]> {
+   return must(await adminClient().from("messages").select("ai_assist").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages").map((m) => m.ai_assist);
+ }
++
++// Task R4b-4: a contact (no phone when `phone` is null) with one message in, so it has a conversation; the contact's and the
++// conversation's ids
++export async function seedThreadWith(clientId: number, first: string, phone: string | null): Promise<{ contactId: number; conversationId: number }> {
++  const admin = adminClient();
++  const contactId = must(
++    await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: "Thread", phone, email: phone ? null : `${first.toLowerCase()}.r4b4@example.test` }).select("id").single(),
++    `add ${first}`,
++  ).id;
++  must(
++    await admin
++      .from("messages")
++      .insert(
++        phone
++          ? { client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SMe2er4b4${contactId}`, body: "Hello there" }
++          : { client_id: clientId, contact_id: contactId, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: "Hello", body: "Hello there", sent_at: new Date().toISOString() },
++      )
++      .select("id"),
++    `${first}'s message`,
++  );
++  return { contactId, conversationId: must(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id };
++}
++// Task R4b-4: the client's contacts with this phone, oldest first
++export async function contactsWithPhone(clientId: number, e164: string): Promise<{ id: number; source: string | null }[]> {
++  return must(await adminClient().from("contacts").select("id, source").eq("client_id", clientId).eq("phone", e164).order("id"), "read the contacts");
++}
++// Task R4b-4: the person's calls out are over (call_start holds a second call while one rang in the last 45 seconds)
++export async function endCallsOf(email: string): Promise<void> {
++  const admin = adminClient();
++  const user = await findUserByEmail(admin, email);
++  if (!user) throw new Error(`No user ${email}`);
++  must(await admin.from("calls").update({ status: "ended", created_at: new Date(Date.now() - 120_000).toISOString() }).eq("placed_by", user.id).select("id"), "end the calls");
++}
++// Task R4b-4: the client's Messaging Service in the Twilio mock's account (a bought number joins it)
++export async function setMessagingService(clientId: number, service: string): Promise<void> {
++  must(await adminClient().from("messaging_settings").update({ messaging_service_sid: service }).eq("client_id", clientId).select("client_id"), "set the Messaging Service");
++}
++// Task R4b-4: the client's numbers, oldest first: number, name, default
++export async function phoneNumbersOf(clientId: number): Promise<{ e164: string; label: string | null; is_default: boolean }[]> {
++  return must(await adminClient().from("phone_numbers").select("e164, label, is_default").eq("client_id", clientId).order("created_at").order("id"), "read the numbers");
++}
++// Task R4b-4: the contact a call was made to
++export async function callContact(callId: number): Promise<number | null> {
++  return must(await adminClient().from("calls").select("contact_id").eq("id", callId).single(), "read the call").contact_id;
++}
+diff --git a/tests/integration/connectors-twilio.test.ts b/tests/integration/connectors-twilio.test.ts
+index 8b7b153a..8577da88 100644
+--- a/tests/integration/connectors-twilio.test.ts
++++ b/tests/integration/connectors-twilio.test.ts
+@@ -28,7 +28,7 @@ import {
+   checkTwilio,
+   connectTwilio,
+   disconnectProvider,
+-  findTwilioNumber,
++  findTwilioNumbers,
+   listTwilioNumbers,
+ } from "@/lib/actions/connections";
+ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+@@ -284,8 +284,8 @@ test("buying a number needs an explicit confirm, and a changed price buys nothin
+   expect((await connect(c, account)).ok).toBe(true);
+   const buys = () => twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /IncomingPhoneNumbers\.json$/.test(r.path)).length;
+ 
+-  const found = await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }));
+-  expect(found).toEqual({ ok: true, data: { e164: "+13125550142", name: "(312) 555-0142", monthly_price: "1.15" } });
++  const found = await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }));
++  expect(found).toEqual({ ok: true, data: { numbers: [{ e164: "+13125550142", place: null }], monthly_price: "1.15" } });
+   expect(twilio.requests.find((r) => r.path.endsWith("/AvailablePhoneNumbers/US/Local.json"))).toBeDefined();
+   expect(buys()).toBe(0); // finding buys nothing
+ 
+@@ -309,22 +309,22 @@ test("a number that needs an address, an unreadable price, or a lost buy answer
+   expect((await connect(c, account)).ok).toBe(true);
+   // the search leaves out numbers that need an address; one that still says it needs one is refused (EN114)
+   twilio.available = [{ phone_number: "+13125550143", friendly_name: "(312) 555-0143", address_requirements: "local" }];
+-  expect(await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }))).toEqual({
++  expect(await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }))).toEqual({
+     ok: false,
+     error: "Twilio needs an address on file for the numbers in area code 312. Try another area code.",
+   });
+   twilio.available = [];
+-  expect(await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "Twilio has no number in area code 312 right now. Try another area code." });
++  expect(await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "Twilio has no number in area code 312 right now. Try another area code." });
+   twilio.available = [{ phone_number: "+13125550144", friendly_name: "(312) 555-0144", address_requirements: "none" }];
+   twilio.pricingStatus = 401;
+-  expect(await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "We could not read Twilio's price. Check it in your Twilio Console." });
++  expect(await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "We could not read Twilio's price. Check it in your Twilio Console." });
+   expect(await as(owner, () => buyTwilioNumber({ client_id: c, e164: "+13125550144", monthly_price: "1.15" }))).toEqual({ ok: false, error: "We could not read Twilio's price. Check it in your Twilio Console." });
+   twilio.pricingStatus = null;
+-  // the buy's answer is lost: never retried, and the owner is told to look first
++  // the buy's answer is lost: never retried; the owner is told to press Buy again, which looks in the account first (Task R4b-4)
+   twilio.failBuy = [{ status: 500 }];
+   expect(await as(owner, () => buyTwilioNumber({ client_id: c, e164: "+13125550144", monthly_price: "1.15" }))).toEqual({
+     ok: false,
+-    error: "Not sure it was bought: refresh the list before trying again",
++    error: "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice.",
+   });
+   expect(twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /IncomingPhoneNumbers\.json$/.test(r.path))).toHaveLength(1);
+   expect(await numbersOf(c)).toEqual([]);
+diff --git a/tests/integration/mocks/twilio.ts b/tests/integration/mocks/twilio.ts
+index 1cd70e0f..cb16e8ef 100644
+--- a/tests/integration/mocks/twilio.ts
++++ b/tests/integration/mocks/twilio.ts
+@@ -9,7 +9,7 @@
+ //                                                                         VoiceFallbackMethod, StatusCallback, StatusCallbackMethod; Task 83)
+ //   GET  /2010-04-01/Accounts/{AC}/Recordings/{RE}.mp3                    a voicemail's audio, only once it is completed (else 404; Task 83)
+ //   POST /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers.json              buy one (PhoneNumber)
+-//   GET  /2010-04-01/Accounts/{AC}/AvailablePhoneNumbers/US/Local.json    search by AreaCode
++//   GET  /2010-04-01/Accounts/{AC}/AvailablePhoneNumbers/US/Local.json    search by AreaCode, or InLocality and InRegion (Task R4b-4)
+ //   POST /2010-04-01/Accounts/{AC}/Messages.json                          send (MessagingServiceSid, To, Body, StatusCallback; From from the
+ //                                                                         service's sender pool, else 21606)
+ //   GET  /2010-04-01/Accounts/{AC}/Messages/{SM}.json                     a message's status
+@@ -103,7 +103,7 @@ export type TwilioMock = {
+   /** A number already in the account (bought in Twilio's Console). */
+   addNumber(account: MockAccount, e164: string, options?: Partial<Omit<MockNumber, "sid" | "phone_number">>): MockNumber;
+   /** What a local number search finds, in order. */
+-  available: { phone_number: string; friendly_name: string; address_requirements: string }[];
++  available: { phone_number: string; friendly_name: string; address_requirements: string; locality?: string; region?: string }[];
+   /** The monthly price of a local number, as Twilio's Pricing API gives it. */
+   localPrice: string;
+   /** The Pricing API's answer status instead of 200 (401 or 403: it would not give the price to these credentials). */
+@@ -133,7 +133,7 @@ export type TwilioMock = {
+   /** When set, adding a number to a Messaging Service changes its voice_url to this (to show the app reads it back, EN143). */
+   voiceOnAttach: string | null;
+   /** Every request: method, path, the account it was for and its form body. */
+-  requests: { method: string; path: string; account: string | null; form: Record<string, string> }[];
++  requests: { method: string; path: string; account: string | null; form: Record<string, string>; query?: URLSearchParams }[];
+   close(): Promise<void>;
+ };
+ 
+@@ -250,7 +250,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
+       return void response.end(page.body ?? "");
+     }
+     const account = authOf(request);
+-    mock.requests.push({ method, path, account: account?.sid ?? null, form });
++    mock.requests.push({ method, path, account: account?.sid ?? null, form, query: url.searchParams });
+     if (!account) return error(response, 401, 20003, "Authenticate");
+     const own = (p: string) => p.startsWith(`/2010-04-01/Accounts/${account.sid}`);
+     const apiPath = /^\/2010-04-01\/Accounts\/(AC[0-9a-f]{32})(\.json|\/.*)$/.exec(path);
+@@ -264,7 +264,9 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
+     // a suspended or closed account cannot do anything else (task-27-verify.md rows 20, 54: 20005 "Account not active")
+     if (account.status !== "active") return error(response, 401, 20005, "Account not active");
+     if (rest === "/IncomingPhoneNumbers.json" && method === "GET") {
+-      return json(response, 200, { incoming_phone_numbers: account.numbers.map((n) => numberJson(account, n)), next_page_uri: null, page_size: 1000 });
++      const only = url.searchParams.get("PhoneNumber"); // Task R4b-4: one number of the account, by its E.164
++      const listed = account.numbers.filter((n) => !only || n.phone_number === only);
++      return json(response, 200, { incoming_phone_numbers: listed.map((n) => numberJson(account, n)), next_page_uri: null, page_size: 1000 });
+     }
+     if (rest && (m = /^\/IncomingPhoneNumbers\/(PN[0-9a-f]{32})\.json$/.exec(rest)) && method === "GET") {
+       const n = account.numbers.find((x) => x.sid === m![1]);
+@@ -300,7 +302,15 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
+     if (rest === "/AvailablePhoneNumbers/US/Local.json" && method === "GET") {
+       const area = url.searchParams.get("AreaCode") ?? "";
+       const noAddress = url.searchParams.get("ExcludeAllAddressRequired") === "true";
+-      const list = mock.available.filter((a) => a.phone_number.startsWith(`+1${area}`) && (!noAddress || a.address_requirements !== "any"));
++      const locality = url.searchParams.get("InLocality");
++      const region = url.searchParams.get("InRegion");
++      const list = mock.available.filter(
++        (a) =>
++          a.phone_number.startsWith(`+1${area}`) &&
++          (!noAddress || a.address_requirements !== "any") &&
++          (!locality || a.locality?.toLowerCase() === locality.toLowerCase()) &&
++          (!region || a.region === region),
++      );
+       const size = Number(url.searchParams.get("PageSize") ?? 50);
+       return json(response, 200, { available_phone_numbers: list.slice(0, size).map((a) => ({ ...a, iso_country: "US", capabilities: { SMS: true, MMS: true, voice: true } })) });
+     }
+diff --git a/tests/integration/phone-numbers.test.ts b/tests/integration/phone-numbers.test.ts
+new file mode 100644
+index 00000000..4220e857
+--- /dev/null
++++ b/tests/integration/phone-numbers.test.ts
+@@ -0,0 +1,237 @@
++// Task R4b-4 (Rulings EN344, EN345) end to end against the local Supabase and the Twilio mock: the top bar's dialer finds the contact a
++// typed number belongs to, or (after the person's yes) makes one with the source Dialer, and the call then starts with that contact's id
++// only; a call goes from the contact's last texted number, else the client's default; Settings > Phone numbers names a number and makes
++// it the default (owners and admins); Add a number searches Twilio's numbers by area code or city and state with Twilio's price, and buys
++// one at most once (two presses, or a retry after a lost answer, buy one), then puts it on the client's Messaging Service as a number
++// connected today is. Nothing reaches Twilio: TWILIO_BASE_URL points at the mock for the whole file.
++import { randomUUID } from "node:crypto";
++import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
++
++const session = vi.hoisted(() => ({ client: null as unknown }));
++vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
++vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh; no page here
++
++import { dialNumber, saveMyCalls, startCall } from "@/lib/actions/calls";
++import { attachTwilioNumbers, buyTwilioNumber, connectTwilio, findTwilioNumbers } from "@/lib/actions/connections";
++import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
++import { Fixture, localAdmin, type Member, ok } from "./db";
++import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
++
++const admin = localAdmin();
++const APP = "http://app.example.test";
++const CELL = "+13125550190";
++let fx: Fixture;
++let owner: Member;
++let twilio: TwilioMock;
++let logged: unknown[][] = [];
++
++const as = <T>(member: Member, run: () => Promise<T>): Promise<T> => {
++  session.client = member.client;
++  return run();
++};
++const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
++const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
++const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 17)!;
++
++// a client with its own connected Twilio account and `count` numbers on its service (as the Connections page leaves it)
++async function twilioClient(name: string, count = 1) {
++  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: openZone() }).select("id").single(), "make a client").id;
++  const account = twilio.addAccount();
++  const numbers = Array.from({ length: count }, (_, i) => twilio.addNumber(account, `+1312555${String(2000 + Math.floor(Math.random() * 7000) + i)}`));
++  expect((await as(owner, () => connectTwilio({ client_id: clientId, account_sid: account.sid, auth_token: account.token }))).ok).toBe(true);
++  if (count) expect((await as(owner, () => attachTwilioNumbers({ client_id: clientId, provider_refs: numbers.map((n) => n.sid) }))).ok).toBe(true);
++  return { clientId, account, numbers };
++}
++const contactsWith = async (clientId: number, phone: string) => ok(await admin.from("contacts").select("id, source, first_name").eq("client_id", clientId).eq("phone", phone), "read the contacts");
++const callOf = async (id: number) => ok(await admin.from("calls").select("contact_id, phone_number_id").eq("id", id).single(), "read the call");
++const numberRows = async (clientId: number) =>
++  ok(await admin.from("phone_numbers").select("id, e164, label, is_default, number_type, bought_in_app, provider_ref").eq("client_id", clientId).order("id"), "read the numbers");
++const buys = (account: MockAccount) => twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /IncomingPhoneNumbers\.json$/.test(r.path)).length;
++const placed = (result: Awaited<ReturnType<typeof startCall>>) => {
++  if (!result.ok || "ask" in result.data) throw new Error(`the call did not start: ${JSON.stringify(result)}`);
++  return result.data.callId;
++};
++
++beforeAll(async () => {
++  vi.stubEnv("APP_URL", APP);
++  twilio = await startTwilioMock();
++  fx = await Fixture.create(admin);
++  owner = await fx.owner();
++  expect((await as(owner, () => saveMyCalls({ cell: CELL }))).ok).toBe(true);
++});
++beforeEach(() => {
++  logged = [];
++  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
++});
++afterEach(async () => {
++  vi.restoreAllMocks();
++  const text = JSON.stringify(logged);
++  for (const account of twilio.accounts.values()) expect(text).not.toContain(account.token);
++  expect(text).not.toContain("4845550123"); // a typed number is never logged
++  await fx.resetClients();
++});
++afterAll(async () => {
++  await fx.cleanup();
++  await twilio.close();
++  vi.unstubAllEnvs();
++});
++
++// ---------------------------------------------------------------- the dialer (EN344)
++
++test("a typed number that is a contact's finds that contact, makes no new one, and the call starts with its id", async () => {
++  const { clientId } = await twilioClient("Dialer known");
++  const ann = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", last_name: "Lee", phone: "+14845550123", timezone: openZone() }).select("id").single(), "add Ann").id;
++  const found = await as(owner, () => dialNumber({ clientId, number: "(484) 555-0123" }));
++  expect(found).toEqual({ ok: true, data: { contactId: ann, name: "Ann Lee", phone: "(484) 555-0123" } });
++  expect(await contactsWith(clientId, "+14845550123")).toHaveLength(1);
++  const call = placed(await as(owner, () => startCall({ clientId, contactId: ann })));
++  expect((await callOf(call)).contact_id).toBe(ann);
++});
++
++test("a new number asks first; the yes makes a contact with the source Dialer, and the call starts with its id", async () => {
++  const { clientId } = await twilioClient("Dialer new");
++  // another client's contact with the same number is not this client's
++  const elsewhere = await twilioClient("Dialer elsewhere");
++  ok(await admin.from("contacts").insert({ client_id: elsewhere.clientId, first_name: "Bo", phone: "+14845550123" }).select("id"), "add Bo elsewhere");
++
++  expect(await as(owner, () => dialNumber({ clientId, number: "484.555.0123" }))).toEqual({ ok: true, data: { ask: true, phone: "(484) 555-0123" } });
++  expect(await contactsWith(clientId, "+14845550123")).toEqual([]); // asking makes nothing
++  const made = await as(owner, () => dialNumber({ clientId, number: "484.555.0123", create: true }));
++  if (!made.ok || !("contactId" in made.data)) throw new Error(JSON.stringify(made));
++  expect(made.data).toEqual({ contactId: expect.any(Number), name: "(484) 555-0123", phone: "(484) 555-0123" });
++  expect(await contactsWith(clientId, "+14845550123")).toEqual([{ id: made.data.contactId, source: "Dialer", first_name: null }]);
++  // a second yes (a double click) finds the contact just made: still one
++  const contactId = made.data.contactId;
++  expect(await as(owner, () => dialNumber({ clientId, number: "484.555.0123", create: true }))).toMatchObject({ ok: true, data: { contactId } });
++  expect(await contactsWith(clientId, "+14845550123")).toHaveLength(1);
++  const call = await as(owner, () => startCall({ clientId, contactId, anyway: true }));
++  expect((await callOf(placed(call))).contact_id).toBe(contactId);
++});
++
++test("letters, another country and a client the member does not reach are refused; nothing is made", async () => {
++  const { clientId } = await twilioClient("Dialer refusals");
++  for (const number of ["1-800-FLOWERS", "+44 20 7946 0958", "555-0123"]) {
++    expect(await as(owner, () => dialNumber({ clientId, number, create: true }))).toEqual({ ok: false, error: "Enter a US or Canada number, like (312) 555-0123." });
++  }
++  const outsider = await fx.member("staff"); // assigned to nothing
++  expect(await as(outsider, () => dialNumber({ clientId, number: "(484) 555-0123", create: true }))).toEqual({ ok: false, error: "This business was not found. Open it again." });
++  const staff = await fx.member("staff", [clientId]); // staff on the client may dial
++  expect(await as(staff, () => dialNumber({ clientId, number: "(484) 555-0124" }))).toEqual({ ok: true, data: { ask: true, phone: "(484) 555-0124" } });
++  expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "read the contacts")).toEqual([]);
++});
++
++// ---------------------------------------------------------------- the default number (EN345)
++
++test("a call goes from the number the contact last texted with, else the default; owners and admins name a number and move the default", async () => {
++  const { clientId } = await twilioClient("Default number", 2);
++  const [first, second] = await numberRows(clientId);
++  expect([first!.is_default, second!.is_default]).toEqual([true, false]); // the first number in is the default
++  const ann = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", phone: "+13125550111", timezone: openZone() }).select("id").single(), "add Ann").id;
++  const from = async () => {
++    const id = placed(await as(owner, () => startCall({ clientId, contactId: ann })));
++    await admin.from("calls").update({ status: "ended", created_at: new Date(Date.now() - 60_000).toISOString() }).eq("id", id); // free for the next
++    return (await callOf(id)).phone_number_id;
++  };
++  expect(await from()).toBe(first!.id);
++  expect(await as(owner, () => makeNumberDefault({ phoneNumberId: second!.id }))).toEqual({ ok: true, data: { id: second!.id } });
++  expect((await numberRows(clientId)).map((n) => n.is_default)).toEqual([false, true]);
++  expect(await from()).toBe(second!.id);
++  // a text Ann sent to the first number: calls to her go from it again
++  ok(await admin.from("messages").insert({ client_id: clientId, contact_id: ann, channel: "sms", direction: "in", body: "hi", status: "received", client_number: first!.e164 }).select("id"), "Ann texts");
++  expect(await from()).toBe(first!.id);
++
++  expect(await as(owner, () => setNumberLabel({ phoneNumberId: first!.id, label: "  Front desk " }))).toEqual({ ok: true, data: { id: first!.id } });
++  expect((await numberRows(clientId))[0]!.label).toBe("Front desk");
++  expect(await as(owner, () => setNumberLabel({ phoneNumberId: first!.id, label: "x".repeat(61) }))).toMatchObject({ ok: false, fieldErrors: { label: "Use 60 characters or fewer." } });
++  const staff = await fx.member("staff", [clientId]);
++  expect(await as(staff, () => setNumberLabel({ phoneNumberId: first!.id, label: "Mine" }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
++  expect(await as(staff, () => makeNumberDefault({ phoneNumberId: first!.id }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
++  const other = await twilioClient("Default elsewhere");
++  const theirs = (await numberRows(other.clientId))[0]!.id;
++  // staff of this client on another client's number: the same refusal as a missing one
++  expect(await as(staff, () => makeNumberDefault({ phoneNumberId: theirs }))).toEqual({ ok: false, error: "This number was not found. Refresh the page." });
++  expect(await as(staff, () => makeNumberDefault({ phoneNumberId: 2_000_000_000 }))).toEqual({ ok: false, error: "This number was not found. Refresh the page." });
++  expect((await numberRows(other.clientId))[0]!.is_default).toBe(true);
++});
++
++// ---------------------------------------------------------------- Add a number (EN345)
++
++test("the search lists Twilio's numbers by area code, or by city and state, with Twilio's monthly price; staff cannot search", async () => {
++  const { clientId } = await twilioClient("Number search", 0);
++  twilio.available = [
++    { phone_number: "+14845550123", friendly_name: "(484) 555-0123", address_requirements: "none", locality: "Allentown", region: "PA" },
++    { phone_number: "+14845550168", friendly_name: "(484) 555-0168", address_requirements: "none", locality: "Bethlehem", region: "PA" },
++    { phone_number: "+14845550199", friendly_name: "(484) 555-0199", address_requirements: "local", locality: "Allentown", region: "PA" },
++  ];
++  expect(await as(owner, () => findTwilioNumbers({ client_id: clientId, area_code: "484" }))).toEqual({
++    ok: true,
++    data: {
++      monthly_price: "1.15",
++      numbers: [
++        { e164: "+14845550123", place: "Allentown, PA" },
++        { e164: "+14845550168", place: "Bethlehem, PA" },
++      ],
++    },
++  });
++  expect(await as(owner, () => findTwilioNumbers({ client_id: clientId, city: "allentown", state: "pa" }))).toMatchObject({ ok: true, data: { numbers: [{ e164: "+14845550123" }] } });
++  const search = twilio.requests.filter((r) => r.path.endsWith("/AvailablePhoneNumbers/US/Local.json")).at(-1)!;
++  expect([search.query?.get("InLocality"), search.query?.get("InRegion"), search.query?.get("AreaCode")]).toEqual(["allentown", "PA", null]);
++  expect(await as(owner, () => findTwilioNumbers({ client_id: clientId }))).toMatchObject({ ok: false, fieldErrors: { area_code: "Enter an area code, or a city and its state." } });
++  expect(await as(owner, () => findTwilioNumbers({ client_id: clientId, city: "Allentown" }))).toMatchObject({ ok: false, fieldErrors: { state: "Enter the state's two letters, like PA." } });
++  const staff = await fx.member("staff", [clientId]);
++  expect(await as(staff, () => findTwilioNumbers({ client_id: clientId, area_code: "484" }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
++  expect(buys(twilio.accounts.get([...twilio.accounts.keys()].at(-1)!)!)).toBe(0); // searching buys nothing
++});
++
++test("two presses of Buy buy one number; it is recorded once, local, the default when first, and on the client's service", async () => {
++  const { clientId, account } = await twilioClient("Number buy twice", 0);
++  twilio.available = [{ phone_number: "+14845550123", friendly_name: "(484) 555-0123", address_requirements: "none", locality: "Allentown", region: "PA" }];
++  const buy = () => as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550123", monthly_price: "1.15" }));
++  const [one, two] = await Promise.all([buy(), buy()]);
++  expect([one, two]).toContainEqual({ ok: true, data: { e164: "+14845550123" } });
++  expect(buys(account)).toBe(1);
++  // the press after the first finished finds it in the account: nothing more is bought, nothing is recorded twice
++  expect(await buy()).toEqual({ ok: true, data: { e164: "+14845550123" } });
++  expect(buys(account)).toBe(1);
++  const bought = account.numbers.find((n) => n.phone_number === "+14845550123")!;
++  expect((await numberRows(clientId)).map(({ e164, is_default, number_type, bought_in_app, provider_ref }) => ({ e164, is_default, number_type, bought_in_app, provider_ref }))).toEqual([
++    { e164: "+14845550123", is_default: true, number_type: "local", bought_in_app: true, provider_ref: bought.sid },
++  ]);
++  // as a number connected today: on the client's Messaging Service for texts; its calls are left as they were until Take calls here
++  expect(account.services[0]!.numbers).toEqual([bought.sid]);
++  expect(bought.voice_url ?? "").toBe("");
++  expect(ok(await admin.from("messaging_settings").select("number_buy_claimed_at").eq("client_id", clientId).single(), "read the claim").number_buy_claimed_at).toBeNull();
++  const audit = ok(await admin.from("audit_log").select("action").eq("client_id", clientId).eq("action", "messaging.number_bought"), "read the audit");
++  expect(audit).toHaveLength(1);
++});
++
++test("a retry after a lost answer finds the number in the account and records it; it never buys a second", async () => {
++  const { clientId, account } = await twilioClient("Number buy retry", 0);
++  twilio.available = [{ phone_number: "+14845550168", friendly_name: "(484) 555-0168", address_requirements: "none" }];
++  twilio.failBuy = [{ status: 500 }]; // Twilio bought it, the answer was lost
++  const buy = () => as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550168", monthly_price: "1.15" }));
++  expect(await buy()).toEqual({ ok: false, error: "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice." });
++  expect(await numberRows(clientId)).toEqual([]);
++  expect(await buy()).toEqual({ ok: true, data: { e164: "+14845550168" } });
++  expect(buys(account)).toBe(1);
++  expect((await numberRows(clientId)).map((n) => n.e164)).toEqual(["+14845550168"]);
++  // a stale claim (a server that stopped mid-buy) does not block the next buy for long
++  await admin.from("messaging_settings").update({ number_buy_claimed_at: new Date(Date.now() - 5 * 60_000).toISOString() }).eq("client_id", clientId);
++  twilio.available = [{ phone_number: "+14845550169", friendly_name: "(484) 555-0169", address_requirements: "none" }];
++  expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550169", monthly_price: "1.15" }))).toEqual({ ok: true, data: { e164: "+14845550169" } });
++  // a claim held now: the second buyer is told to wait, and nothing is bought
++  await admin.from("messaging_settings").update({ number_buy_claimed_at: new Date().toISOString() }).eq("client_id", clientId);
++  twilio.available = [{ phone_number: "+14845550170", friendly_name: "(484) 555-0170", address_requirements: "none" }];
++  expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550170", monthly_price: "1.15" }))).toEqual({
++    ok: false,
++    error: "A number is being bought for this business now. Wait a minute, then refresh the page.",
++  });
++  expect(buys(account)).toBe(2);
++});
++
++test("staff cannot buy", async () => {
++  const { clientId, account } = await twilioClient("Number buy staff", 0);
++  const staff = await fx.member("staff", [clientId]);
++  expect(await as(staff, () => buyTwilioNumber({ client_id: clientId, e164: "+13125550142", monthly_price: "1.15" }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
++  expect(buys(account)).toBe(0);
++});
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index 5eb57bca..db8481fd 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -138,6 +138,8 @@ const NOT_REASONS: Record<string, string> = {
+   CL007: "an outcome that can no longer change",
+   CL008: "a second call while the person's first still rings (fix round 1, M-1)",
+   CL009: "a call in the browser by someone whose mode is My phone (Task R4b-2)",
++  // Task R4b-4: Settings, Phone numbers (phone_number_label_set, phone_number_default_set), said by CODE_MESSAGES; never a run's reason
++  PN001: "the no-oracle refusal of a number the member does not reach",
+ };
+ const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
+ 
+diff --git a/tests/unit/calls/dial.test.ts b/tests/unit/calls/dial.test.ts
+new file mode 100644
+index 00000000..35f3d180
+--- /dev/null
++++ b/tests/unit/calls/dial.test.ts
+@@ -0,0 +1,52 @@
++import { expect, test } from "vitest";
++import { dialE164, missingWords, pickNumber, spokenNumber } from "@/lib/calls/words";
++
++// Task R4b-4 (Rulings EN344, EN345): the top bar's dialer reads a typed number (US and Canada only, never letters); every Call button and
++// the dialer say what is missing in the same words; and the number a call or a new conversation goes from when nothing else picks one is
++// the client's default.
++
++test("a typed number in any common US way is one E.164 number", () => {
++  for (const typed of ["(484) 555-0123", "484-555-0123", "484.555.0123", "4845550123", "484 555 0123", "+1 484 555 0123", "1 (484) 555-0123", "+14845550123", " 484-555-0123 "]) {
++    expect(dialE164(typed), typed).toBe("+14845550123");
++  }
++});
++
++test("letters, short or long numbers, other countries and impossible area codes are refused", () => {
++  for (const typed of ["1-800-FLOWERS", "484-555-012a", "484555012", "48455501234", "+44 20 7946 0958", "(184) 555-0123", "(484) 155-0123", "", "   ", "+", "484 555 0123 ext 5", "2+4845550123"]) {
++    expect(dialE164(typed), typed).toBeNull();
++  }
++});
++
++test("a number is said as people write it", () => {
++  expect(spokenNumber("+14845550123")).toBe("(484) 555-0123");
++  expect(spokenNumber("+442079460958")).toBe("+442079460958");
++});
++
++test("what is missing, in the same words everywhere: the number (owners and admins get the link), the cell; nothing when ready", () => {
++  const ready = { demo: false, ways: [] as ("browser" | "phone")[] };
++  expect(missingWords({ ...ready, missing: null }, true)).toBeNull();
++  expect(missingWords({ ...ready, missing: "number" }, true)).toEqual({
++    words: "Calls need a phone number on this business.",
++    link: { slug: "phone-numbers", text: "Connect a phone number in Settings, Phone numbers" },
++  });
++  expect(missingWords({ ...ready, missing: "number" }, false)).toEqual({ words: "Calls need a phone number on this business. Ask an owner to connect a phone number.", link: null });
++  for (const admin of [true, false]) {
++    expect(missingWords({ ...ready, missing: "cell" }, admin)).toEqual({
++      words: "To call by your phone, we ring your cell first.",
++      link: { slug: "my-calls", text: "Add your cell in Settings, My calls" },
++    });
++  }
++});
++
++test("the number a call goes from: the one the contact last texted with, else the client's default, else the first", () => {
++  const numbers = [
++    { id: 1, e164: "+13125550101", is_default: false },
++    { id: 2, e164: "+13125550102", is_default: true },
++    { id: 3, e164: "+13125550103", is_default: false },
++  ];
++  expect(pickNumber(numbers, "+13125550103")?.id).toBe(3);
++  expect(pickNumber(numbers, null)?.id).toBe(2);
++  expect(pickNumber(numbers, "+19995550100")?.id).toBe(2); // a number no longer the client's
++  expect(pickNumber(numbers.map((n) => ({ ...n, is_default: false })), null)?.id).toBe(1);
++  expect(pickNumber([], null)).toBeNull();
++});
+diff --git a/tests/unit/connectors/twilio-card.test.ts b/tests/unit/connectors/twilio-card.test.ts
+index 4cf678b3..e2b42b1c 100644
+--- a/tests/unit/connectors/twilio-card.test.ts
++++ b/tests/unit/connectors/twilio-card.test.ts
+@@ -8,6 +8,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({})
+ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }), unstable_rethrow() {}, redirect() {} }));
+ 
+ import { ConnectionsPanel } from "@/components/connections-panel";
++import { NumberCallSettings } from "@/components/phone-number-settings";
+ import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
+ import type { A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
+ 
+@@ -73,25 +74,33 @@ describe("the Twilio card", () => {
+   });
+ });
+ 
+-// Task 83: each number's call settings on the card (a form for owners and admins, one sentence for everyone else), who bills the minutes,
+-// and the call lines of the contact's timeline with the voicemail's own address.
++// Task 83: each number's call settings (a form for owners and admins, one sentence for everyone else), who bills the minutes, and the call
++// lines of the contact's timeline with the voicemail's own address. Task R4b-4 (EN345): the settings moved to Settings, Phone numbers (one
++// NumberCallSettings per number there); the Twilio card keeps who bills calls, the missed-call text and a link to the numbers.
+ describe("calls", () => {
+   const calls = [
+     { id: 4, e164: "+13125550188", voice_on: false, forward_to: [], ring_seconds: 20, voicemail_greeting: null, record_calls: false, record_notice: "This call may be recorded.", transcribe_calls: false },
+     { id: 5, e164: "+13125550189", voice_on: true, forward_to: ["+13125550100", "+13125550101"], ring_seconds: 25, voicemail_greeting: "Hi", record_calls: true, record_notice: "This call may be recorded.", transcribe_calls: true },
+   ];
+-  const withCalls = (admin: boolean) =>
+-    card(
+-      renderToStaticMarkup(
+-        ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "hvac", calls, business: "Northside" }, clientId: 7, admin }),
+-      ),
+-    );
++  const settings = (admin: boolean, hipaa = false) => calls.map((n) => renderToStaticMarkup(NumberCallSettings({ clientId: 7, number: n, business: "Northside", hipaa, admin }))).join("");
++  const twilioRow = (admin: boolean) =>
++    card(renderToStaticMarkup(ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "hvac", business: "Northside" }, clientId: 7, admin })));
++
++  test("the Twilio card says who bills calls and what missed callers are texted, and links to the numbers; it holds no call settings", () => {
++    for (const admin of [true, false]) {
++      const html = twilioRow(admin);
++      expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
++      // Task 93: what the missed-call workflow texts
++      expect(html).toContain("We text callers you miss: &quot;Sorry we missed your call at Northside. How can we help?&quot;");
++      expect(html).toMatch(/<a[^>]*href="\/clients\/7\/settings\/phone-numbers"[^>]*>Manage phone numbers<\/a>/);
++      expect(html).not.toContain("Save call settings");
++      expect(html).not.toContain("Calls to +1312555018");
++    }
++  });
+ 
+-  test("owners and admins get one form per number, with the warning before the first switch-on, and the card says who bills calls", () => {
+-    const html = withCalls(true);
+-    expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
+-    // Task 93: what the missed-call workflow texts, and recording per number (off by default) with what callers hear first
+-    expect(html).toContain("We text callers you miss: &quot;Sorry we missed your call at Northside. How can we help?&quot;");
++  test("owners and admins get one form per number, with the warning before the first switch-on", () => {
++    const html = settings(true);
++    // Task 93: recording per number (off by default) with what callers hear first
+     expect(html.match(/name="calls_\d_record"/g)).toHaveLength(2);
+     expect(html).toMatch(/name="calls_5_record"[^>]*checked=""/);
+     expect(html).toContain("Callers hear &quot;This call may be recorded.&quot; first");
+@@ -112,24 +121,18 @@ describe("calls", () => {
+ 
+   // re-review R-5: a healthcare client sees why the switch starts off
+   test("a healthcare (hipaa) client's switch says when to turn it on; others do not see that line", () => {
+-    const hipaa = card(
+-      renderToStaticMarkup(
+-        ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "med", hipaa: true, calls, business: "Northside" }, clientId: 7, admin: true }),
+-      ),
+-    );
+-    expect(hipaa.match(/Healthcare: turn this on only once your agreement with Twilio \(a BAA\) covers call transcripts\./g)).toHaveLength(2);
+-    expect(withCalls(true)).not.toContain("Healthcare: turn this on");
++    expect(settings(true, true).match(/Healthcare: turn this on only once your agreement with Twilio \(a BAA\) covers call transcripts\./g)).toHaveLength(2);
++    expect(settings(true)).not.toContain("Healthcare: turn this on");
+   });
+ 
+   test("staff read the call settings in words, with no field and no button", () => {
+-    const html = withCalls(false);
++    const html = settings(false);
+     expect(html).toContain("Calls to +13125550188: not taken here.");
+     expect(html).toContain(
+       "Calls to +13125550189: taken here, ringing +13125550100, +13125550101 for 25 seconds, then voicemail with your own greeting. Calls are recorded; callers hear &quot;This call may be recorded.&quot; first. Recorded calls and voicemails are written out.",
+     );
+-    expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
+     expect(html).not.toContain("<input");
+-    expect(html).not.toMatch(/<button[^>]*>(?!Details<)/);
++    expect(html).not.toContain("<button");
+   });
+ 
+   test("the timeline reads a call in words and plays a voicemail from the app's own address", async () => {
+diff --git a/tests/unit/nav.test.ts b/tests/unit/nav.test.ts
+index c1f61ea2..f0877b03 100644
+--- a/tests/unit/nav.test.ts
++++ b/tests/unit/nav.test.ts
+@@ -115,11 +115,15 @@ describe("settings", () => {
+   });
+   it("leaves out owner-and-admin pages for staff, and other packs' pages", () => {
+     const staff = settingsFor({ admin: false, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
+-    expect(staff).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "my-calls", "ghl", "sync"]);
++    expect(staff).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "my-calls", "ghl", "sync"]);
+     const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
+-    expect(admin).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"]);
++    expect(admin).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"]);
+     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
+     expect(funding).toEqual(expect.arrayContaining(["registrations", "fees", "authorizations", "vault-log"]));
+     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("fees");
++    // Task R4b-4: Phone numbers is for clients that text through Twilio; funding and credit repair text through GoHighLevel only
++    expect(funding).not.toContain("phone-numbers");
++    expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("phone-numbers");
++    expect(settingsFor({ admin: true, packKey: null }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("phone-numbers");
+   });
+ });
