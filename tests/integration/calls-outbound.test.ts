@@ -108,6 +108,20 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
+test("a cell the list refuses is never saved, and one saved before is refused at Call in words; nothing rings (R4b-4 fix round 2, I-2)", async () => {
+  expect(await as(owner, () => saveMyCalls({ cell: "(900) 555-0190" }))).toEqual({ ok: false, error: expect.any(String), fieldErrors: { cell: MY_CALLS_WORDS.cellInvalid } });
+  expect(await as(owner, () => saveMyCalls({ cell: "(876) 555-0190" }))).toMatchObject({ ok: false, fieldErrors: { cell: MY_CALLS_WORDS.cellInvalid } });
+  const { clientId, account, ann } = await callingClient("Calls Refused Cell");
+  ok(await admin.from("user_call_settings").update({ cell_e164: "+19005550190" }).eq("user_id", owner.id).select("user_id"), "a premium cell saved before");
+  try {
+    expect(await as(owner, () => startCall({ clientId, contactId: ann }))).toEqual({ ok: false, error: "Your cell number in My calls can't be called. Use a US or Canada mobile number." });
+    expect(account.calls).toHaveLength(0);
+    expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "read the calls")).toEqual([]);
+  } finally {
+    ok(await admin.from("user_call_settings").update({ cell_e164: CELL }).eq("user_id", owner.id).select("user_id"), "put the cell back");
+  }
+});
+
 test("My calls keeps a person's own cell, as E.164, and refuses one that is not US or Canada", async () => {
   expect(await as(owner, () => saveMyCalls({ cell: "+44 20 7946 0958" }))).toEqual({ ok: false, error: expect.any(String), fieldErrors: { cell: MY_CALLS_WORDS.cellInvalid } });
   expect(ok(await owner.client.from("user_call_settings").select("mode, cell_e164").single(), "read the settings")).toEqual({ mode: "phone", cell_e164: CELL });

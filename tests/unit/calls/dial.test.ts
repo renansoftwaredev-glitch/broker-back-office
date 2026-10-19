@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { dialE164, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
+import { cellE164, dialE164, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
 
 // Task R4b-4 (Rulings EN344, EN345): the top bar's dialer reads a typed number (US and Canada only, never letters); every Call button and
 // the dialer say what is missing in the same words; and the number a call or a new conversation goes from when nothing else picks one is
@@ -90,4 +90,12 @@ test("a funding or credit-repair client: calls are not set up, with no link (fix
   for (const admin of [true, false]) {
     expect(missingWords({ demo: false, ways: [], missing: "pack" }, admin)).toEqual({ words: "Calls are not set up for this business.", link: null });
   }
+});
+
+// Fix round 2, I-2 (b): the cell Twilio rings first is a call too (EN350): My calls refuses a cell the list refuses
+test("My calls refuses a premium, foreign NANP or 976 cell; a US, Canada or US territory cell is kept", () => {
+  for (const typed of ["(900) 555-0190", "(876) 555-0190", "(312) 976-0190", "(911) 555-0190"]) expect(cellE164(typed), typed).toBeNull();
+  expect(cellE164("(312) 555-0190")).toBe("+13125550190");
+  expect(cellE164("(416) 555-0190")).toBe("+14165550190");
+  expect(cellE164("(787) 555-0190")).toBe("+17875550190"); // EN353
 });

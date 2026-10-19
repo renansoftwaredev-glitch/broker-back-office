@@ -4,7 +4,8 @@
 -- REFUSED_EXCHANGES; tests/unit/calls/dial.test.ts checks the two match): premium 900 and 976, the N11 codes, the NANP's Caribbean and
 -- Atlantic countries, and the non-geographic 5XX and 700 codes; checked 2026-10-19. The US territories (Puerto Rico, the US Virgin
 -- Islands, Guam, the Northern Mariana Islands, American Samoa) are US customers and are called (Ruling EN353).
--- A number outside the NANP is refused too.
+-- A number outside the NANP is refused too. Fix round 2, I-2: the person's own cell (the first leg Twilio rings) is checked at call_start
+-- (CL011), and call_connect checks the contact's number again when the call connects (it may have been changed meanwhile).
 
 create function private.call_destination_refused(p_e164 text) returns boolean
 language sql immutable set search_path = ''
@@ -67,6 +68,10 @@ begin
     if v_cell is null and not v_demo then
       raise exception 'no cell' using errcode = 'CL002';
     end if;
+    -- fix round 2, I-2 (b): the person's own cell is the first leg Twilio rings, so it is a call too (EN350)
+    if v_cell is not null and not v_demo and private.call_destination_refused(v_cell) then
+      raise exception 'not a cell calls go to' using errcode = 'CL011';
+    end if;
   elsif not v_demo and not exists (select 1 from public.user_call_settings s where s.user_id = (select auth.uid()) and s.mode in ('browser', 'both')) then
     raise exception 'no calls in the browser' using errcode = 'CL009';
   end if;
@@ -109,3 +114,38 @@ end;
 $$;
 revoke execute on function public.call_start(bigint, bigint, bigint, text, boolean, text) from public, anon;
 grant execute on function public.call_start(bigint, bigint, bigint, text, boolean, text) to authenticated;
+
+-- ---------------------------------------------------------------- call_connect (newest body: 20261017212339), with the destination rule
+
+-- The person answered their cell and pressed 1 (EN310), or the browser leg connected: as before, with the contact's number checked again
+-- (fix round 2, I-2 (a)): a phone changed to one calls do not go to while the cell rang gives null, so the route answers 404 and dials
+-- nothing, and the call stays ringing_agent.
+create or replace function public.call_connect(p_client_id bigint, p_call_id bigint, p_call_sid text) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  c public.calls;
+  v_dial jsonb;
+begin
+  if p_call_sid is null or p_call_sid !~ '^CA[0-9a-f]{32}$' then
+    raise exception 'not a call' using errcode = '22023';
+  end if;
+  select * into c from public.calls x where x.id = p_call_id and x.client_id = p_client_id and x.direction = 'out' for update;
+  if c.id is null or c.status is distinct from 'ringing_agent' or (c.provider_call_id not like 'pending-%' and c.provider_call_id <> p_call_sid) then
+    return null;
+  end if;
+  select jsonb_build_object('to', k.phone, 'first_name', k.first_name, 'from', n.e164, 'record_calls', n.record_calls, 'record_notice', n.record_notice)
+  into v_dial
+  from public.contacts k
+  join public.phone_numbers n on n.id = c.phone_number_id and n.client_id = c.client_id
+  where k.id = c.contact_id and k.client_id = c.client_id and k.phone is not null
+    and not private.call_destination_refused(k.phone);
+  if v_dial is null then
+    return null;
+  end if;
+  update public.calls x set status = 'connecting', provider_call_id = p_call_sid where x.id = c.id;
+  return v_dial;
+end;
+$$;
+revoke execute on function public.call_connect(bigint, bigint, text) from public, anon, authenticated;
+grant execute on function public.call_connect(bigint, bigint, text) to service_role;

@@ -35,10 +35,11 @@ export function outcomeOffered(call: OutcomeCall, now: Date): boolean {
 /** Whether the outcome first chosen at `firstAt` can no longer change. */
 export const outcomeLocked = (firstAt: string | null, now: Date): boolean => firstAt !== null && now.getTime() - Date.parse(firstAt) > OUTCOME_MINUTES * 60_000;
 
-/** A cell Trifecta can ring: a valid US or Canada number, as E.164; null otherwise. */
+/** A cell Trifecta can ring: a valid US or Canada number calls go to (EN350: never one the list refuses; R4b-4 fix round 2, I-2), as
+ *  E.164; null otherwise. */
 export function cellE164(raw: string): string | null {
   const e164 = normalizePhone(raw.trim());
-  return e164 && /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) ? e164 : null;
+  return e164 && callableE164(e164) ? e164 : null;
 }
 
 /** Task R4b-4 fix round 1, I-1 (Ruling EN350): calls go to US and Canada geographic numbers only. The NANP area codes that are not: premium

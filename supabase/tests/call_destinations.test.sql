@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(21);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -68,11 +68,33 @@ reset role;
 update calls set status = 'ended', created_at = now() - interval '2 minutes';
 select ok((pg_temp.start('Gu') ->> 'call_id') is not null, 'Guam (671) rings (EN353)');
 reset role;
+-- Fix round 2, I-2 (a): the number is checked again when the call connects (the person pressed 1, or the browser leg): a contact whose
+-- phone was changed to a refused one meanwhile is not dialled, and the call stays as it was
+create temp table ringing as select id from calls where status = 'ringing_agent' order by id desc limit 1;
+update contacts set phone = '+18765550111' where first_name = 'Gu';
+select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)), null, 'a phone changed to 876 while the cell rang: connect dials nothing');
+select is((select status from calls where id = (select id from ringing)), 'ringing_agent', 'and the call is not moved to connecting');
+update contacts set phone = '+16715550111' where first_name = 'Gu';
+select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)) ->> 'to', '+16715550111', 'the same call with a number calls go to: dialled');
+
+-- Fix round 2, I-2 (b): the person's own cell is the first leg Twilio rings: a saved cell the list refuses is refused at Call (CL011)
+update calls set status = 'ended', created_at = now() - interval '2 minutes';
+update user_call_settings set cell_e164 = '+19005550190';
+create temp table before_cell as select count(*) as n from calls;
+select throws_ok($$select pg_temp.start('Us')$$, 'CL011', null, 'a premium (900) cell: refused');
+reset role;
+select is((select count(*) from calls), (select n from before_cell), 'and nothing is written');
+
 select is(
   (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
     where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.rolname, 'public.call_start(bigint, bigint, bigint, text, boolean, text)', 'execute')),
   array['authenticated'], 'call_start: members, never anon (its grants restated)');
 select is((select count(*)::int from pg_proc where proname = 'call_start'), 1, 'one call_start, no overload');
+select is(
+  (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
+    where r.rolname in ('anon', 'authenticated', 'service_role') and has_function_privilege(r.rolname, 'public.call_connect(bigint, bigint, text)', 'execute')),
+  array['service_role'], 'call_connect: the service role only (its grants restated)');
+select is((select count(*)::int from pg_proc where proname = 'call_connect'), 1, 'one call_connect, no overload');
 
 select * from finish();
 rollback;

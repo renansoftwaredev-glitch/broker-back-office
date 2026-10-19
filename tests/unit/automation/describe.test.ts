@@ -139,6 +139,7 @@ const NOT_REASONS: Record<string, string> = {
   CL008: "a second call while the person's first still rings (fix round 1, M-1)",
   CL009: "a call in the browser by someone whose mode is My phone (Task R4b-2)",
   CL010: "a call to a number outside the US and Canada (Task R4b-4 fix round 1, EN350)",
+  CL011: "a call by someone whose saved cell the list refuses (Task R4b-4 fix round 2, I-2)",
   // Task R4b-4: Settings, Phone numbers (phone_number_label_set, phone_number_default_set), said by CODE_MESSAGES; never a run's reason
   PN001: "the no-oracle refusal of a number the member does not reach",
 };
