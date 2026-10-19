@@ -156,12 +156,15 @@ export const CODE_MESSAGES: Record<string, string> = {
   CL001: "This contact was not found. Open the contact again.",
   CL002: "To call, add your cell in Settings, My calls.",
   CL003: "This contact has no phone number to call.",
-  CL004: "This business has no number to call from. An owner or admin can connect one in Settings, Connections.",
+  CL004: "This business has no number to call from. An owner or admin can connect one in Settings, Phone numbers.",
   CL005: "This call was not found. Open the conversation again.",
   CL006: "An outcome is chosen once a call made or answered has ended, within a day of its end.",
   CL007: "A call's outcome can be changed for 15 minutes after it is chosen. This one can no longer change.",
   CL008: "You already have a call ringing. Finish it first.",
   CL009: "To call in this browser, choose Browser or Both in Settings, My calls.",
+  // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
+  // not reachable now reads the same (no oracle)
+  PN001: "This number was not found. Refresh the page.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

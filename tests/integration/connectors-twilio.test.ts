@@ -28,7 +28,7 @@ import {
   checkTwilio,
   connectTwilio,
   disconnectProvider,
-  findTwilioNumber,
+  findTwilioNumbers,
   listTwilioNumbers,
 } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
@@ -284,8 +284,8 @@ test("buying a number needs an explicit confirm, and a changed price buys nothin
   expect((await connect(c, account)).ok).toBe(true);
   const buys = () => twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /IncomingPhoneNumbers\.json$/.test(r.path)).length;
 
-  const found = await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }));
-  expect(found).toEqual({ ok: true, data: { e164: "+13125550142", name: "(312) 555-0142", monthly_price: "1.15" } });
+  const found = await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }));
+  expect(found).toEqual({ ok: true, data: { numbers: [{ e164: "+13125550142", place: null }], monthly_price: "1.15" } });
   expect(twilio.requests.find((r) => r.path.endsWith("/AvailablePhoneNumbers/US/Local.json"))).toBeDefined();
   expect(buys()).toBe(0); // finding buys nothing
 
@@ -309,22 +309,22 @@ test("a number that needs an address, an unreadable price, or a lost buy answer 
   expect((await connect(c, account)).ok).toBe(true);
   // the search leaves out numbers that need an address; one that still says it needs one is refused (EN114)
   twilio.available = [{ phone_number: "+13125550143", friendly_name: "(312) 555-0143", address_requirements: "local" }];
-  expect(await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }))).toEqual({
+  expect(await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }))).toEqual({
     ok: false,
     error: "Twilio needs an address on file for the numbers in area code 312. Try another area code.",
   });
   twilio.available = [];
-  expect(await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "Twilio has no number in area code 312 right now. Try another area code." });
+  expect(await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "Twilio has no number in area code 312 right now. Try another area code." });
   twilio.available = [{ phone_number: "+13125550144", friendly_name: "(312) 555-0144", address_requirements: "none" }];
   twilio.pricingStatus = 401;
-  expect(await as(owner, () => findTwilioNumber({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "We could not read Twilio's price. Check it in your Twilio Console." });
+  expect(await as(owner, () => findTwilioNumbers({ client_id: c, area_code: "312" }))).toEqual({ ok: false, error: "We could not read Twilio's price. Check it in your Twilio Console." });
   expect(await as(owner, () => buyTwilioNumber({ client_id: c, e164: "+13125550144", monthly_price: "1.15" }))).toEqual({ ok: false, error: "We could not read Twilio's price. Check it in your Twilio Console." });
   twilio.pricingStatus = null;
-  // the buy's answer is lost: never retried, and the owner is told to look first
+  // the buy's answer is lost: never retried; the owner is told to press Buy again, which looks in the account first (Task R4b-4)
   twilio.failBuy = [{ status: 500 }];
   expect(await as(owner, () => buyTwilioNumber({ client_id: c, e164: "+13125550144", monthly_price: "1.15" }))).toEqual({
     ok: false,
-    error: "Not sure it was bought: refresh the list before trying again",
+    error: "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice.",
   });
   expect(twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /IncomingPhoneNumbers\.json$/.test(r.path))).toHaveLength(1);
   expect(await numbersOf(c)).toEqual([]);

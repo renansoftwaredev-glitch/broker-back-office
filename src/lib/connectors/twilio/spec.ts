@@ -34,9 +34,6 @@ export const TWILIO_INVALID_WORDS: Readonly<Record<string, string>> = {
 export const NUMBER_WARNING =
   "Texts to these numbers will come to Trifecta. Whatever they were set up for before (another app, an old GoHighLevel setup) stops getting them.";
 
-/** "Buy this number for $1.15 a month, billed by Twilio to your Twilio account" (the second, explicit click). */
-export const buyLabel = (price: string) => `Buy this number for $${price} a month, billed by Twilio to your Twilio account`;
-
 export type TwilioNumber = { provider_ref: string; e164: string; name: string; state: "ours" | "elsewhere" | "free" };
 export const NUMBER_STATE_WORDS: Record<TwilioNumber["state"], string> = {
   ours: "texting through Trifecta",

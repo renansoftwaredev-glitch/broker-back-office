@@ -157,7 +157,7 @@ export type Snippet = { id: number; name: string; folder: string | null; body: s
 export async function readComposer(supabase: Supabase, clientId: number, contactId: number, emailProvider: string | null) {
   const connection = emailProvider === "gmail" ? "google" : emailProvider;
   const [numbers, snippets, from, dnd, stopped] = await Promise.all([
-    supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
+    supabase.from("phone_numbers").select("e164, is_default").eq("client_id", clientId).order("e164"),
     supabase.from("snippets").select("id, name, folder, body, channel").eq("client_id", clientId).order("folder", { nullsFirst: true }).order("name"),
     connection ? supabase.from("connections").select("account_ref").eq("client_id", clientId).eq("provider", connection).eq("status", "connected").limit(1) : null,
     supabase.from("contact_dnd").select("channel").eq("client_id", clientId).eq("contact_id", contactId),
@@ -165,6 +165,8 @@ export async function readComposer(supabase: Supabase, clientId: number, contact
   ]);
   return {
     numbers: rows(numbers, "load the business's numbers").map((n) => n.e164),
+    // Task R4b-4: the client's default number, where a conversation that never texted starts from
+    defaultNumber: rows(numbers, "load the business's numbers").find((n) => n.is_default)?.e164 ?? null,
     snippets: rows(snippets, "load the saved replies") as Snippet[],
     emailFrom: (from ? rows(from, "load the email address")[0]?.account_ref : null) ?? null,
     dnd: rows(dnd, "load Do not disturb").map((d) => d.channel),

@@ -15,7 +15,7 @@ import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
 import { voiceAccessToken, voiceIdentity } from "@/lib/calls/token";
-import { askWords, CALL_MODES, callRefusal, cellE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, type QuietWhy, takesBrowserCalls } from "@/lib/calls/words";
+import { askWords, CALL_MODES, callRefusal, cellE164, dialE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, pickNumber, type QuietWhy, spokenNumber, takesBrowserCalls } from "@/lib/calls/words";
 import { inactiveCode, twilioCredentials } from "@/lib/connectors/twilio/client";
 import { outStatusUrl, outUrl, ringAgent } from "@/lib/connectors/twilio/voice";
 import { voiceApp } from "@/lib/connectors/twilio/voice-app";
@@ -24,6 +24,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId } from "./common";
+import { createContact } from "./contacts";
 import type { ActionResult } from "./result";
 
 const MODE_KEYS = CALL_MODES.map((m) => m.key) as [(typeof CALL_MODES)[number]["key"], ...(typeof CALL_MODES)[number]["key"][]];
@@ -76,7 +77,7 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
     const { data, supabase } = await begin(startSchema, input);
     const [client, numbers, last] = await Promise.all([
       supabase.from("clients").select("id, name, timezone").eq("id", data.clientId).maybeSingle(),
-      supabase.from("phone_numbers").select("id, e164").eq("client_id", data.clientId).eq("provider", "twilio").order("e164"),
+      supabase.from("phone_numbers").select("id, e164, is_default").eq("client_id", data.clientId).eq("provider", "twilio").order("e164"),
       supabase
         .from("messages")
         .select("client_number")
@@ -88,8 +89,7 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
     ]);
     for (const read of [client, numbers, last]) if (read.error) throw dbFailure(read.error, "start the call");
     if (!client.data) throw fail(CODE_MESSAGES.CL001!);
-    const list = numbers.data ?? [];
-    const number = list.find((n) => n.e164 === last.data?.[0]?.client_number) ?? list[0] ?? null;
+    const number = pickNumber(numbers.data ?? [], last.data?.[0]?.client_number); // Task R4b-4: else the client's default
     const key = randomBytes(24).toString("base64url"); // only in the addresses Twilio gets; the database keeps its hash
     const started = await supabase.rpc("call_start", {
       p_client_id: data.clientId,
@@ -137,6 +137,38 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
     }
     refresh();
     return { ok: true, data: { callId, demo: false, cellEnding: result.cell.slice(-4) } };
+  });
+}
+
+const dialSchema = z.object({ clientId: recordId(), number: z.string().max(40, MY_CALLS_WORDS.cellInvalid), create: z.boolean().optional() });
+export type Dialed = { contactId: number; name: string; phone: string } | { ask: true; phone: string };
+
+/**
+ * The top bar's dialer (Task R4b-4, EN344): a typed number is called only as a contact of the client. The member's own session finds the
+ * client's contact with that number (the oldest); none: the person is asked, and their yes (`create`) makes one with the source Dialer and
+ * no name. The call then starts as any Call press, with that contact's id (call_start takes no number: the R4b-2 toll-fraud rule).
+ */
+export async function dialNumber(input: z.input<typeof dialSchema>): Promise<ActionResult<Dialed>> {
+  return attempt<Dialed>(async () => {
+    const { data, supabase } = await begin(dialSchema, input);
+    const e164 = dialE164(data.number);
+    if (!e164) throw fail(MY_CALLS_WORDS.cellInvalid);
+    const phone = spokenNumber(e164);
+    const client = await supabase.from("clients").select("id").eq("id", data.clientId).maybeSingle();
+    if (client.error) throw dbFailure(client.error, "find the contact");
+    if (!client.data) throw fail(MY_CALLS_WORDS.notFound);
+    const find = async () => {
+      const found = await supabase.from("contacts").select("id, first_name, last_name, email").eq("client_id", data.clientId).eq("phone", e164).order("id").limit(1);
+      if (found.error) throw dbFailure(found.error, "find the contact");
+      const c = found.data?.[0];
+      return c ? { contactId: c.id, name: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || phone, phone } : null;
+    };
+    const known = await find();
+    if (known) return { ok: true, data: known };
+    if (!data.create) return { ok: true, data: { ask: true, phone } };
+    const made = await createContact({ client_id: data.clientId, phone: e164, source: "Dialer" });
+    if (!made.ok) return made;
+    return { ok: true, data: { contactId: made.data.id, name: phone, phone } };
   });
 }
 

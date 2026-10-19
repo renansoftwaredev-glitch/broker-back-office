@@ -1,5 +1,6 @@
 // Calls out by ring-my-phone (Task R4b-1): the rules and words the Call button, the thread, Settings > My calls and the actions share. Pure,
 // with no server imports. call_outcome_set (supabase/migrations/20261017212339_calls_outbound.sql) holds the same outcome rules.
+import type { CallReady } from "@/lib/calls/ready";
 import { normalizePhone } from "@/lib/contacts/phone";
 
 /** The outcome buttons, in order [A]; the database accepts these five only (calls_outcome_choice). */
@@ -38,6 +39,35 @@ export const outcomeLocked = (firstAt: string | null, now: Date): boolean => fir
 export function cellE164(raw: string): string | null {
   const e164 = normalizePhone(raw.trim());
   return e164 && /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) ? e164 : null;
+}
+
+/** Task R4b-4: a number typed in the top bar's dialer, as E.164: a US or Canada number written any common way ((484) 555-0123, 484.555.0123,
+ *  +1 484 555 0123); null for letters (no vanity words), another country, or an impossible area code or exchange. */
+export function dialE164(raw: string): string | null {
+  const typed = raw.trim();
+  if (!/^\+?[0-9 ().-]+$/.test(typed)) return null;
+  const digits = typed.replace(/\D/g, "");
+  const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  if (typed.startsWith("+") && digits.length !== 11) return null; // a + is +1 here
+  return /^[2-9][0-9]{2}[2-9][0-9]{6}$/.test(ten) ? `+1${ten}` : null;
+}
+
+/** (484) 555-0123 for a US or Canada number, else as stored (no phone library in the dialer). */
+export const spokenNumber = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+
+/** Task R4b-4 (EN344): what stops this person calling on this client, in the same words on every Call button and in the dialer, with
+ *  where to fix it (a Settings page's slug); null when nothing is missing. Staff get no link for the number: an owner connects it. */
+export function missingWords(ready: CallReady, admin: boolean): { words: string; link: { slug: string; text: string } | null } | null {
+  if (ready.missing === "cell") return { words: MY_CALLS_WORDS.needCell, link: { slug: "my-calls", text: "Add your cell in Settings, My calls" } };
+  if (ready.missing !== "number") return null;
+  return admin
+    ? { words: MY_CALLS_WORDS.needNumber, link: { slug: "phone-numbers", text: "Connect a phone number in Settings, Phone numbers" } }
+    : { words: MY_CALLS_WORDS.needNumberStaff, link: null };
+}
+
+/** Task R4b-4 (EN345): the number a call goes from: the one the contact last texted with, else the client's default, else the first. */
+export function pickNumber<T extends { e164: string; is_default: boolean }>(numbers: T[], last: string | null | undefined): T | null {
+  return numbers.find((n) => n.e164 === last) ?? numbers.find((n) => n.is_default) ?? numbers[0] ?? null;
 }
 
 /** Who made a call, in words: "Outgoing call by you", "… by sam@example.com", or "Incoming call". */
@@ -81,9 +111,10 @@ export const MY_CALLS_WORDS = {
   saved: "Saved. Call buttons ring this cell first.",
   savedBrowser: "Saved. Calls ring in this browser while this business is open in the app.",
   cleared: "Saved. Add a cell to make calls.",
-  needCell: "To call, add your cell in My calls.",
-  needNumber: "To call, connect a texting and calling number in Connections.",
-  needNumberStaff: "Calls need a texting and calling number. An owner or admin can connect one in Connections.",
+  // Task R4b-4: the same words on every Call button and in the dialer (missingWords)
+  needCell: "To call by your phone, we ring your cell first.",
+  needNumber: "Calls need a phone number on this business.",
+  needNumberStaff: "Calls need a phone number on this business. Ask an owner to connect a phone number.",
   ringing: "Calling your phone. Answer it and press 1, and we connect you.",
   demo: "Demo: not called.",
   notConnected: "Texting and calling is not connected for this business. An owner or admin can connect it in Settings, Connections.",

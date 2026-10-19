@@ -44,7 +44,7 @@ import {
 import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
 import { inboundUrl } from "@/lib/connectors/twilio/inbound";
-import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
+import { attachNumber, buyNumber, ensureService, listNumbers, localPrice, ownedNumber, readNumber, searchLocal, serviceNumbers } from "@/lib/connectors/twilio/numbers";
 import { ACCOUNT_SID, AUTH_TOKEN, FORWARD_MAX, INACTIVE_WORDS, twilioCard, type TwilioNumber, VOICE_ELSEWHERE_WORDS } from "@/lib/connectors/twilio/spec";
 import { setNumberVoice, type VoiceBefore } from "@/lib/connectors/twilio/voice";
 import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
@@ -709,25 +709,40 @@ export async function attachTwilioNumbers(
   });
 }
 
-const findSchema = z.object({ client_id: clientId, area_code: z.string().trim().regex(/^[2-9][0-9]{2}$/, "Enter a 3-digit US area code, like 312") });
+// Task R4b-4: an area code, or a city and its state (a US state's two letters)
+const findSchema = z
+  .object({
+    client_id: clientId,
+    area_code: z.string().trim().regex(/^([2-9][0-9]{2})?$/, "Enter a 3-digit US area code, like 312").optional(),
+    city: z.string().trim().max(60, "Use 60 characters or fewer.").regex(/^[A-Za-z .'-]*$/, "Use letters only, like Allentown").optional(),
+    state: z.string().trim().toUpperCase().regex(/^([A-Z]{2})?$/, "Enter the state's two letters, like PA.").optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.area_code) return;
+    if (!v.city) ctx.addIssue({ code: "custom", path: ["area_code"], message: "Enter an area code, or a city and its state." });
+    else if (!v.state) ctx.addIssue({ code: "custom", path: ["state"], message: "Enter the state's two letters, like PA." });
+  });
+export type FoundNumbers = { numbers: { e164: string; place: string | null }[]; monthly_price: string };
 
-/** The first available local number in that area code, with Twilio's monthly price for it (EN28 4, EN114). Buys nothing. */
-export async function findTwilioNumber(input: { client_id: number; area_code: string }): Promise<ActionResult<{ e164: string; name: string; monthly_price: string }>> {
+/** Available local numbers by area code, or by city and state, with Twilio's monthly price for a local number (EN28 4, EN114). Buys nothing. */
+export async function findTwilioNumbers(input: { client_id: number; area_code?: string; city?: string; state?: string }): Promise<ActionResult<FoundNumbers>> {
   return attempt(async () => {
     const { data, db, client } = await twilioAdmin(findSchema, input);
     const { auth } = await storedTwilio(db, client);
-    let found: Awaited<ReturnType<typeof findLocal>>;
+    const where = data.area_code ? { areaCode: data.area_code } : { city: data.city!, state: data.state! };
+    const near = data.area_code ? `area code ${data.area_code}` : `${data.city}, ${data.state}`;
+    let found: Awaited<ReturnType<typeof searchLocal>>;
     let price: string | null = null;
     try {
-      found = await findLocal(auth, data.area_code);
-      if (typeof found === "object") price = await localPrice(auth);
+      found = await searchLocal(auth, where);
+      if (Array.isArray(found) && found.length > 0) price = await localPrice(auth);
     } catch (failure) {
       return twilioFailed(failure, client, "find a number");
     }
-    if (found === "none") throw fail(`Twilio has no number in area code ${data.area_code} right now. Try another area code.`);
-    if (found === "address") throw fail(`Twilio needs an address on file for the numbers in area code ${data.area_code}. Try another area code.`);
+    if (found === "address") throw fail(`Twilio needs an address on file for the numbers in ${near}. Try another area code.`);
+    if (found.length === 0) throw fail(`Twilio has no number in ${near} right now. Try another area code.`);
     if (!price) throw fail(TWILIO_PRICE_UNREAD);
-    return { ok: true, data: { e164: found.e164, name: found.name, monthly_price: price } };
+    return { ok: true, data: { numbers: found, monthly_price: price } };
   });
 }
 
@@ -737,10 +752,17 @@ const buySchema = z.object({
   monthly_price: z.string().regex(/^[0-9]{1,4}(\.[0-9]{1,4})?$/, "Find a number first"),
 });
 
+// [A] a buy's claim stops counting after this long, so a server that stopped mid-buy never blocks the next one for long
+const BUY_CLAIM_MS = 2 * 60_000;
+const BUY_BUSY = "A number is being bought for this business now. Wait a minute, then refresh the page.";
+const BUY_UNSURE = "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice.";
+
 /**
- * The explicit second click, "Buy this number for $<price> a month, billed by Twilio to your Twilio account": the price is read again and
- * nothing is bought when it is not the one shown. The number is bought in the client's own account, recorded (audited, ids only) and added
- * to its service. At most once: a lost answer is never retried, and the owner is told to look before trying again.
+ * The owner's yes to "Buy <number> for $<price> a month on your Twilio account?": the price is read again and nothing is bought when it is
+ * not the one shown. At most once (Task R4b-4): the client's buy claim (messaging_settings.number_buy_claimed_at) lets one buy run at a
+ * time, and the account is asked for the number first, so a second press or a retry after a lost answer records the number Twilio already
+ * sold instead of buying another. Bought in the client's own account, recorded (audited, ids only; local; the default when it is the
+ * first) and added to its service, as a number connected today is: its calls stay as they were until Take calls here is switched on.
  */
 export async function buyTwilioNumber(input: { client_id: number; e164: string; monthly_price: string }): Promise<ActionResult<{ e164: string }>> {
   return attempt(async () => {
@@ -755,26 +777,53 @@ export async function buyTwilioNumber(input: { client_id: number; e164: string; 
     }
     if (!price) throw fail(TWILIO_PRICE_UNREAD);
     if (price !== data.monthly_price) throw fail("The price changed: check it again");
-    let bought: { sid: string; phone_number: string };
+
+    const claimedAt = new Date().toISOString();
+    const claim = await db
+      .update("messaging_settings", { number_buy_claimed_at: claimedAt })
+      .or(`number_buy_claimed_at.is.null,number_buy_claimed_at.lt.${new Date(Date.now() - BUY_CLAIM_MS).toISOString()}`)
+      .select("client_id");
+    if (claim.error) throw dbFailure(claim.error, "buy the number");
+    if (!claim.data?.length) throw fail(BUY_BUSY);
     try {
-      bought = await buyNumber(auth, data.e164);
-    } catch (failure) {
-      console.error("twilio: buy a number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
-      if (failure instanceof ProviderError && failure.status !== null && failure.status >= 400 && failure.status < 500) {
-        throw fail(failure.status === 401 ? INACTIVE_WORDS : "Twilio did not sell this number. Find another one.");
+      let bought: { sid: string; phone_number: string } | null;
+      try {
+        bought = await ownedNumber(auth, data.e164);
+      } catch (failure) {
+        return twilioFailed(failure, client, "look for the number");
       }
-      if (failure instanceof ProviderError && !failure.reached) throw fail("Twilio did not answer, so nothing was bought. Try again.");
-      throw fail("Not sure it was bought: refresh the list before trying again");
+      if (!bought) {
+        try {
+          bought = await buyNumber(auth, data.e164);
+        } catch (failure) {
+          console.error("twilio: buy a number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+          if (failure instanceof ProviderError && failure.status !== null && failure.status >= 400 && failure.status < 500) {
+            throw fail(failure.status === 401 ? INACTIVE_WORDS : "Twilio did not sell this number. Find another one.");
+          }
+          if (failure instanceof ProviderError && !failure.reached) throw fail("Twilio did not answer, so nothing was bought. Try again.");
+          throw fail(BUY_UNSURE);
+        }
+      }
+      const known = await db.select("phone_numbers", "id").eq("provider", "twilio").eq("provider_ref", bought.sid).maybeSingle();
+      if (known.error) throw dbFailure(known.error, "save the number");
+      if (!known.data) {
+        const recorded = await db.rpc("twilio_number_bought", { p_e164: bought.phone_number, p_provider_ref: bought.sid, p_actor: userId });
+        if (recorded.error?.code === "23505") throw fail("This number is used by another business here."); // two clients on one Twilio account
+        if (recorded.error) throw dbFailure(recorded.error, "save the number");
+        const typed = await db.update("phone_numbers", { number_type: "local" }).eq("id", recorded.data as number);
+        if (typed.error) console.error("twilio: the number's type not recorded", { code: typed.error.code, clientId: client });
+      }
+      try {
+        await attachNumber(auth, serviceSid, bought.sid);
+      } catch (failure) {
+        console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+        throw fail("The number was bought, but it could not be added for texting. Refresh the list and tick it.");
+      }
+      return { ok: true, data: { e164: bought.phone_number } };
+    } finally {
+      const released = await db.update("messaging_settings", { number_buy_claimed_at: null }).eq("number_buy_claimed_at", claimedAt);
+      if (released.error) console.error("twilio: the buy claim not released", { code: released.error.code, clientId: client }); // it lapses
     }
-    const recorded = await db.rpc("twilio_number_bought", { p_e164: bought.phone_number, p_provider_ref: bought.sid, p_actor: userId });
-    if (recorded.error) throw dbFailure(recorded.error, "save the number");
-    try {
-      await attachNumber(auth, serviceSid, bought.sid);
-    } catch (failure) {
-      console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
-      throw fail("The number was bought, but it could not be added for texting. Refresh the list and tick it.");
-    }
-    return { ok: true, data: { e164: bought.phone_number } };
   });
 }
 

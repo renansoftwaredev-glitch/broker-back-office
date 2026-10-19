@@ -9,7 +9,7 @@
 //                                                                         VoiceFallbackMethod, StatusCallback, StatusCallbackMethod; Task 83)
 //   GET  /2010-04-01/Accounts/{AC}/Recordings/{RE}.mp3                    a voicemail's audio, only once it is completed (else 404; Task 83)
 //   POST /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers.json              buy one (PhoneNumber)
-//   GET  /2010-04-01/Accounts/{AC}/AvailablePhoneNumbers/US/Local.json    search by AreaCode
+//   GET  /2010-04-01/Accounts/{AC}/AvailablePhoneNumbers/US/Local.json    search by AreaCode, or InLocality and InRegion (Task R4b-4)
 //   POST /2010-04-01/Accounts/{AC}/Messages.json                          send (MessagingServiceSid, To, Body, StatusCallback; From from the
 //                                                                         service's sender pool, else 21606)
 //   GET  /2010-04-01/Accounts/{AC}/Messages/{SM}.json                     a message's status
@@ -103,7 +103,7 @@ export type TwilioMock = {
   /** A number already in the account (bought in Twilio's Console). */
   addNumber(account: MockAccount, e164: string, options?: Partial<Omit<MockNumber, "sid" | "phone_number">>): MockNumber;
   /** What a local number search finds, in order. */
-  available: { phone_number: string; friendly_name: string; address_requirements: string }[];
+  available: { phone_number: string; friendly_name: string; address_requirements: string; locality?: string; region?: string }[];
   /** The monthly price of a local number, as Twilio's Pricing API gives it. */
   localPrice: string;
   /** The Pricing API's answer status instead of 200 (401 or 403: it would not give the price to these credentials). */
@@ -133,7 +133,7 @@ export type TwilioMock = {
   /** When set, adding a number to a Messaging Service changes its voice_url to this (to show the app reads it back, EN143). */
   voiceOnAttach: string | null;
   /** Every request: method, path, the account it was for and its form body. */
-  requests: { method: string; path: string; account: string | null; form: Record<string, string> }[];
+  requests: { method: string; path: string; account: string | null; form: Record<string, string>; query?: URLSearchParams }[];
   close(): Promise<void>;
 };
 
@@ -250,7 +250,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       return void response.end(page.body ?? "");
     }
     const account = authOf(request);
-    mock.requests.push({ method, path, account: account?.sid ?? null, form });
+    mock.requests.push({ method, path, account: account?.sid ?? null, form, query: url.searchParams });
     if (!account) return error(response, 401, 20003, "Authenticate");
     const own = (p: string) => p.startsWith(`/2010-04-01/Accounts/${account.sid}`);
     const apiPath = /^\/2010-04-01\/Accounts\/(AC[0-9a-f]{32})(\.json|\/.*)$/.exec(path);
@@ -264,7 +264,9 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     // a suspended or closed account cannot do anything else (task-27-verify.md rows 20, 54: 20005 "Account not active")
     if (account.status !== "active") return error(response, 401, 20005, "Account not active");
     if (rest === "/IncomingPhoneNumbers.json" && method === "GET") {
-      return json(response, 200, { incoming_phone_numbers: account.numbers.map((n) => numberJson(account, n)), next_page_uri: null, page_size: 1000 });
+      const only = url.searchParams.get("PhoneNumber"); // Task R4b-4: one number of the account, by its E.164
+      const listed = account.numbers.filter((n) => !only || n.phone_number === only);
+      return json(response, 200, { incoming_phone_numbers: listed.map((n) => numberJson(account, n)), next_page_uri: null, page_size: 1000 });
     }
     if (rest && (m = /^\/IncomingPhoneNumbers\/(PN[0-9a-f]{32})\.json$/.exec(rest)) && method === "GET") {
       const n = account.numbers.find((x) => x.sid === m![1]);
@@ -300,7 +302,15 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     if (rest === "/AvailablePhoneNumbers/US/Local.json" && method === "GET") {
       const area = url.searchParams.get("AreaCode") ?? "";
       const noAddress = url.searchParams.get("ExcludeAllAddressRequired") === "true";
-      const list = mock.available.filter((a) => a.phone_number.startsWith(`+1${area}`) && (!noAddress || a.address_requirements !== "any"));
+      const locality = url.searchParams.get("InLocality");
+      const region = url.searchParams.get("InRegion");
+      const list = mock.available.filter(
+        (a) =>
+          a.phone_number.startsWith(`+1${area}`) &&
+          (!noAddress || a.address_requirements !== "any") &&
+          (!locality || a.locality?.toLowerCase() === locality.toLowerCase()) &&
+          (!region || a.region === region),
+      );
       const size = Number(url.searchParams.get("PageSize") ?? 50);
       return json(response, 200, { available_phone_numbers: list.slice(0, size).map((a) => ({ ...a, iso_country: "US", capabilities: { SMS: true, MMS: true, voice: true } })) });
     }

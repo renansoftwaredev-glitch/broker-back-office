@@ -93,18 +93,35 @@ export async function attachNumber(auth: TwilioAuth, serviceSid: string, numberS
   }
 }
 
-/** The first available local number with texting in that US area code that needs no address on file (EN114), or why there is none. */
-export async function findLocal(auth: TwilioAuth, areaCode: string): Promise<{ e164: string; name: string } | "none" | "address"> {
-  const { available_phone_numbers: found = [] } = await twilioCall<{ available_phone_numbers?: { phone_number: string; friendly_name?: string; address_requirements?: string }[] }>(
+/** Up to SEARCH_SIZE [A] available local numbers with texting, by US area code or by city and state, that need no address on file (EN114);
+ *  "address" when Twilio found some but every one needs an address. Task R4b-4: a list to choose from, with each number's place. */
+export const SEARCH_SIZE = 10;
+type Available = { phone_number: string; friendly_name?: string; address_requirements?: string; locality?: string | null; region?: string | null };
+export async function searchLocal(
+  auth: TwilioAuth,
+  where: { areaCode: string } | { city: string; state: string },
+): Promise<{ e164: string; place: string | null }[] | "address"> {
+  const near: Record<string, string> = "areaCode" in where ? { AreaCode: where.areaCode } : { InLocality: where.city, InRegion: where.state };
+  const { available_phone_numbers: found = [] } = await twilioCall<{ available_phone_numbers?: Available[] }>(
     auth,
     "api",
     `/2010-04-01/Accounts/${auth.accountSid}/AvailablePhoneNumbers/US/Local.json`,
-    { query: { AreaCode: areaCode, SmsEnabled: "true", ExcludeAllAddressRequired: "true", PageSize: "1" } },
+    { query: { ...near, SmsEnabled: "true", ExcludeAllAddressRequired: "true", PageSize: String(SEARCH_SIZE) } },
   );
-  const first = found[0];
-  if (!first) return "none";
-  if (first.address_requirements !== "none") return "address";
-  return { e164: first.phone_number, name: first.friendly_name || first.phone_number };
+  const usable = found.filter((n) => n.address_requirements === "none" && /^\+1[2-9][0-9]{9}$/.test(n.phone_number));
+  if (usable.length === 0 && found.length > 0) return "address";
+  return usable.map((n) => ({ e164: n.phone_number, place: [n.locality, n.region].filter(Boolean).join(", ") || null }));
+}
+
+/** The account's own number with this E.164, or null (Task R4b-4: a buy looks here first, so a retry never buys a second). */
+export async function ownedNumber(auth: TwilioAuth, e164: string): Promise<Incoming | null> {
+  const { incoming_phone_numbers: numbers = [] } = await twilioCall<{ incoming_phone_numbers?: Incoming[] }>(
+    auth,
+    "api",
+    `/2010-04-01/Accounts/${auth.accountSid}/IncomingPhoneNumbers.json`,
+    { query: { PhoneNumber: e164 } },
+  );
+  return numbers.find((n) => n.phone_number === e164 && /^PN[0-9a-f]{32}$/.test(n.sid)) ?? null;
 }
 
 /** Twilio's monthly price of a US local number for this account (current_price: its discounts included), or null when the Pricing API

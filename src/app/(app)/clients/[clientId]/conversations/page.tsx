@@ -201,7 +201,7 @@ function composerProps(
     defaultChannel: conversation.last_channel === "email" ? "email" : "sms",
     off: { sms, email },
     numbers: data.numbers,
-    defaultNumber: messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? null,
+    defaultNumber: messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? data.defaultNumber,
     emailFrom: data.emailFrom,
     replySubject: (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200),
     snippets: data.snippets,
