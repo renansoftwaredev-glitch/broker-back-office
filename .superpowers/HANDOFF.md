@@ -40,13 +40,11 @@ Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-1
 - `npm ci` in Staging reported "9 high severity vulnerabilities" (npm audit). Not looked at yet; a candidate for a lane-2 task (check what they are; no `--force`).
 
 ## In flight at the handoff (check these FIRST)
-Renan said "take a break" on 2026-10-17 late. Both agents were stopped by the controller; the stray Playwright, next dev and CPU-burner processes were killed and the lock removed.
-1. **Release 5:** shipped; Steps 11 and 12 are pending with Renan (above).
-2. **Lane 1, Task R4b-2 (calls in the browser):** 5 commits `b337d3c0…d6221120` on 846b337e. Unpushed to feat, backed up as `origin/feat/lane1-r4b2`. Migration `20261018012623_calls_browser` (unpushed, may be edited in place).
-   - The review is done (`task-r4b-2-review.md`): spec not met on **I-1**, the identity `u<uuid>-c<id>` has hyphens; Twilio allows only letters, digits and underscores, so real calls would fail.
-   - Fix round 1 was dispatched and stopped before any commit. Its full list: I-1, M-1–M-7, N-1–N-8, with Rulings EN315 (Decline = ignore) and EN316 (ring cap order). Re-dispatch a fresh opus implementer with `task-r4b-2-brief.md`, `task-r4b-2-report.md` and `task-r4b-2-review.md`; the fix list is the last "Fix round 1 dispatched" entry in progress.md.
-   - Then the scoped re-review, then rebase onto origin feat `74f617a4` (re-stamp `20261018012623` only if it sorts before feat's newest; it shouldn't), the full gate under the lock, and a fast-forward push of feat.
-3. **Lane 2, Task C152 (flaky Conversations e2e):** `conversations.spec.ts` ~:349 (saved-replies `/` picker shows 0 options under load) and ~:647 (a keystroke lands out of order after the @ picker). Branch `feat/lane2v` from 74f617a4, no commits. The task: root cause first (a real product race or only the test), then `--repeat-each=5` under a CPU burner before and after. Re-dispatch with that prompt (in progress.md, "Task C152").
+Renan said "take a break" on 2026-10-19 ~02:00 after the running work. Nothing is running; the lock is free; feat = cbc3818e (pushed).
+Done since 2026-10-18: R4b-2, C152, C154, C158, R4b-3, Task 101, C142, R4c-1, C164 (all complete, on feat). Rulings EN317–EN343; next is **EN344**.
+1. **Release 6: prepared, waiting for Renan's "yes".** `release/r6` head `f257f3e9` in `Worktreeselease-1` (NOT pushed). Ships feat 66330ff5 (R4b-1/2/3, 98-4, C152/C154/C158, Task 101). Full gate green first try (e2e 420/420, csp 3/3). Renan's steps: LEDGER `release-6-report.md` Steps 0–13, one step at a time. On his yes: `git -C "<release-1>" push -u origin release/r6`, backup, Staging folder on origin/release/r6, pre-push SQL, db push (12 migrations), cron 26, his OK, push f257f3e9 to main, his deploy commit, npm ci + seed:packs (13 packs one up), checks. Release 7 then carries R4c-1, C142, C164 (and R4c-2).
+2. **Next lane 1:** R4c-2 Auto-pilot (EN339: business hours in client settings, single-use suggestion nonce + unique index, Send later carries ai_assist, unlock count rule; also re-review f1–f3 are done). Brief not written.
+3. **Next lane 2:** the EN343 lease task (C144 M-3 + C164 review m4, with the review's three design points in progress.md), Task 98 batch 5, npm audit, C148 (Realtime DELETE), watch rows.
 
 ## Next work queue (Renan, 2026-10-17: keep the current order — match GoHighLevel first)
 - **Lane 1, Conversations calls and AI:**
@@ -62,9 +60,6 @@ Renan said "take a break" on 2026-10-17 late. Both agents were stopped by the co
   - the AI receptionist.
 - **Then Trifecta's own:** the audit tool (2c; plan on `origin/docs/audit-tool-plan`, decisions approved 2026-10-12, EN238 not a gate), then the **outbound engine (2e)**, which is Renan's "AI that finds ICP leads, nurtures and books" idea. Its plan is `docs/research/agency-ops/outbound-trygtm-product.md`; ROADMAP row 2e. Also the content studio (2d), the Claude panel (2b), get found (4b) and the brand kit (1b). Renan was told how 2e works; he chose to keep it after parity.
 - **Lane 2 queue:**
-  - C152 (in flight);
-  - Task 101 (template engine gaps, incl. C101; carries in ledger: estimate.viewed, low-star review alert, daily digest, hard-decline branch, next-visit check, agency payment received, plan_change);
-  - the C142 polish sweep (items a–u in task-92-plan.md);
   - Task 98 batch 5 (empty states, StatusBadge over Chip, Home polish, demo seed with invoices/signing/partner);
   - carries C144–C151 (claim time limit, the engine "Send an estimate" claim, editInvoice installment guard, stuck claimed draft, Realtime DELETE leak (C148), inbound email body cap, vault removal-path gap, the vault backlog Health check);
   - the npm audit check;
