@@ -213,7 +213,9 @@ test.describe.serial("clients and contacts", () => {
     // Task 98-2b: no Delete button on the page; Send a message is the first action, Delete contact waits in the header's ⋮ menu
     await expect(page.getByRole("button", { name: "Delete contact" })).toHaveCount(0);
     const actions = page.locator('[data-slot="page-header"]').getByRole("button");
-    await expect(actions.first()).toHaveText("Send a message");
+    // Task R4b-4: Call shows beside the phone in the header even before calling is set up (pressing it says what is missing)
+    await expect(actions.first()).toHaveText("Call");
+    await expect(actions.nth(1)).toHaveText("Send a message");
     const more = page.getByRole("button", { name: `More actions for ${contactName}` });
     await menuAction(page, `More actions for ${contactName}`, "Delete contact");
     const dialog = page.getByRole("dialog");
