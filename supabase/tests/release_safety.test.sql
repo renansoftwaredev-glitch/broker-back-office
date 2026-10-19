@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(72);
+select plan(76);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -276,8 +276,25 @@ select ok(not exists (select 1 from health_problems where key = 'cron_late:signi
 select ok(not exists (select 1 from health_problems where key = 'cron_late:invoice-overdue-sweep'), 'a job with no run is not late while the check has not watched long');
 select pg_temp.ran('health-check', 'succeeded', interval '3 hours');
 select private.health_check();
+select ok(not exists (select 1 from health_problems where key = 'cron_late:invoice-overdue-sweep'),
+  'C165: nor while the job itself was first seen less than twice its schedule ago');
+update private.cron_jobs_seen set first_seen = now() - interval '3 hours' where jobid = (select jobid from cron.job where jobname = 'invoice-overdue-sweep');
+select private.health_check();
 select ok(exists (select 1 from health_problems where key = 'cron_late:invoice-overdue-sweep' and resolved_at is null),
-  'a job with no run is late once the check has watched for more than twice its schedule');
+  'a job with no run is late once the check has watched, and the job was first seen, more than twice its schedule ago');
+-- C165: a brand-new job with no run yet is not late on the check that first sees it, however long the check has watched; late once
+-- twice its schedule has passed since it was first seen; its row goes when the job does
+select cron.schedule('c165-new', '20 * * * *', 'select 1');
+select private.health_check();
+select ok(not exists (select 1 from health_problems where key = 'cron_late:c165-new'), 'C165: a new hourly job with no run yet is not late');
+update private.cron_jobs_seen set first_seen = now() - interval '2 hours 1 minute' where jobid = (select jobid from cron.job where jobname = 'c165-new');
+select private.health_check();
+select ok(exists (select 1 from health_problems where key = 'cron_late:c165-new' and resolved_at is null),
+  'C165: late once two hours have passed since it was first seen with no run');
+create temp table c165 as select jobid from cron.job where jobname = 'c165-new';
+select cron.unschedule('c165-new');
+select private.health_check();
+select ok(not exists (select 1 from private.cron_jobs_seen s join c165 using (jobid)), 'C165: a removed job''s first-seen row goes');
 
 -- the engine behind: a run due 20 minutes ago that the tick would claim, checked only once the engine is switched on (engine_url)
 insert into contacts (client_id, first_name) select a, 'k' from fx;
