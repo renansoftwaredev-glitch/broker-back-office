@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(35);
+select plan(42);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -135,6 +135,19 @@ select throws_ok(format('select public.invoice_remove_draft(%s, %s, null)', (sel
   'This is being sent right now. Try again in a minute.', 'a draft a send holds is not removed');
 update invoices set claim_until = now() - interval '1 second' where id = (select manual from fx);
 select is(public.invoice_remove_draft((select a from fx), (select manual from fx), null), true, 'once its lease lapsed it is removed');
+
+-- ---------------------------------------------------------------- fix round 2 (re-review I-1): the engine waits for its own lease
+
+select ok((select prosecdef from pg_proc where oid = 'public.invoice_send_wait(bigint, bigint, timestamptz)'::regprocedure), 'invoice_send_wait runs as its owner');
+select ok((select proconfig from pg_proc where oid = 'public.invoice_send_wait(bigint, bigint, timestamptz)'::regprocedure) @> array['search_path=""'],
+  'invoice_send_wait has an empty search path');
+select ok(not has_function_privilege('anon', 'public.invoice_send_wait(bigint, bigint, timestamptz)', 'execute'), 'anon cannot make a send wait');
+select ok(not has_function_privilege('authenticated', 'public.invoice_send_wait(bigint, bigint, timestamptz)', 'execute'), 'members cannot make a send wait');
+select ok(has_function_privilege('service_role', 'public.invoice_send_wait(bigint, bigint, timestamptz)', 'execute'), 'the engine makes a send wait');
+insert into private.invoice_send_queue (invoice_id, client_id, tries, lease_until) select stripe, a, 2, now() from fx;
+select is(public.invoice_send_wait((select a from fx), (select stripe from fx), now() + interval '15 minutes'), 1, 'the wait gives the claim''s try back');
+select is((select lease_until from private.invoice_send_queue where invoice_id = (select stripe from fx)), now() + interval '15 minutes',
+  'and waits until the lease''s end');
 
 -- ---------------------------------------------------------------- nothing else is claimed
 

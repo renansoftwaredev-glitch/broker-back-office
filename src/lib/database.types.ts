@@ -3805,6 +3805,9 @@ isOneToOne: false
 "invoice_send_done":
 { Args: { "p_client_id": number,"p_failed": boolean,"p_invoice_id": number,"p_retry_at"?: string }; Returns: undefined
                            },
+"invoice_send_wait":
+{ Args: { "p_client_id": number,"p_invoice_id": number,"p_until": string }; Returns: number
+                           },
 "invoice_totals":
 { Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
               "cents": number,"invoices": number,"status": string

@@ -569,15 +569,31 @@ test("the engine waits for a member's send in flight, then finishes it under tha
   expect(superuserQuery(`select count(*)::int as n from private.invoice_send_queue where invoice_id = ${issued}`)).toEqual([{ n: 0 }]);
 });
 
-// Task C166 review m3: the engine's own lease (a try of its own stopped by the route's time limit) is a try, not a wait: tries are
-// counted, so after the last one the owners are told, as for any try that ends with no outcome.
-test("the engine's own lease left by a stopped try counts as a try, not a wait", async () => {
+// Task C166 re-review I-1: the engine's own lease, left by a try the route stopped, is waited for until it ends, and that wait is no try:
+// the owners are not told while it lives, and once it lapsed the engine finishes the draft under its own request id (a message that went
+// is not sent again).
+test("the engine waits for its own lease left by a stopped try, never gives up during it, then finishes with no second email", async () => {
   const c = await client("Repeat stopped by the route");
   const ana = await contact(c);
   const issued = await nextRepeat(c, ana);
   superuserQuery(`update public.invoices set provider_tried_at = now(), claim_until = now() + interval '15 minutes', claim_request_id = '${requestId(issued)}' where id = ${issued} returning id`);
+  // the stopped try's email went
+  superuserQuery(`insert into public.messages (client_id, contact_id, channel, direction, purpose, status, body, request_id) values (${c}, ${ana}, 'email', 'out', 'transactional', 'sent', 'Invoice', '${requestId(issued)}') returning id`);
   const email = fakeEmail();
+  for (let i = 0; i < 3; i++) {
+    superuserQuery(`update private.invoice_send_queue set lease_until = now() - interval '1 second' where invoice_id = ${issued} returning invoice_id`);
+    await tick({ providers: { email: email.sender }, log: quiet });
+  }
+  expect(email.sent).toEqual([]);
+  expect(ok(await admin.from("notifications").select("text").eq("client_id", c), "read the alerts")).toEqual([]);
+  expect(superuserQuery(`select q.lease_until = i.claim_until as waits from private.invoice_send_queue q join public.invoices i on i.id = q.invoice_id where q.invoice_id = ${issued}`)).toEqual([{ waits: true }]);
+
+  // the lease lapsed: the engine finishes it under its own request id
+  superuserQuery(`update public.invoices set claim_until = now() - interval '1 second' where id = ${issued} returning id`);
+  superuserQuery(`update private.invoice_send_queue set lease_until = now() - interval '1 second' where invoice_id = ${issued} returning invoice_id`);
   await tick({ providers: { email: email.sender }, log: quiet });
   expect(email.sent).toEqual([]);
-  expect(superuserQuery(`select q.tries, q.lease_until < i.claim_until as tried from private.invoice_send_queue q join public.invoices i on i.id = q.invoice_id where q.invoice_id = ${issued}`)).toEqual([{ tries: 1, tried: true }]);
+  expect(ok(await admin.from("invoices").select("status, sent_at").eq("id", issued).single(), "read it")).toEqual({ status: "open", sent_at: expect.any(String) });
+  expect(superuserQuery(`select count(*)::int as n from private.invoice_send_queue where invoice_id = ${issued}`)).toEqual([{ n: 0 }]);
+  expect(ok(await admin.from("notifications").select("text").eq("client_id", c), "read the alerts")).toEqual([]);
 });

@@ -244,7 +244,8 @@ export function requestId(invoiceId: number): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 | (parseInt(h[16]!, 16) & 3)).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-export type IssuedSend = { outcome: "sent" | "failed" | "held" | "dropped"; code?: string; until?: string }; // dropped: voided before it went
+// dropped: voided before it went; busy: its own earlier try's lease lives until `until` (a try the route stopped), so it waits for it
+export type IssuedSend = { outcome: "sent" | "failed" | "held" | "dropped" | "busy"; code?: string; until?: string };
 
 /**
  * Trifecta's own send of a repeating invoice's next one (Task 35; the engine tick claims it from private.invoice_send_queue): by email,
@@ -299,9 +300,10 @@ export async function sendIssuedInvoice(
       try {
         lease = await claimDraft(db, read, provider?.key ?? read.provider, SEND_COLUMNS, requestId(read.id));
       } catch (error) {
-        // review m3: the engine's own lease (a try of its own the route stopped) goes up as a try, so the owners are still told after the
-        // last one; a member's send in flight is waited for, not counted
-        if (error instanceof BeingSent && error.requestId !== requestId(read.id)) return { outcome: "held", code: "BEING_SENT", until: error.until };
+        // a member's send in flight is waited for (held); the engine's own lease, left by a try of its own the route stopped, is waited
+        // for as no try (busy: the drain gives the claim's try back, re-review I-1)
+        if (error instanceof BeingSent)
+          return error.requestId === requestId(read.id) ? { outcome: "busy", code: "BEING_SENT", until: error.until } : { outcome: "held", code: "BEING_SENT", until: error.until };
         throw error;
       }
       claim = lease;

@@ -361,6 +361,16 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
         const facts = { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl, pack_key: client.packKey, demo: client.demo };
         const sent = await sendIssuedInvoice(db, row.invoice_id, { ...facts, location: client.location, settings: client.settings, statusOnly: isStatusOnly(client.packKey) }, { payments: providers.payments, email: providers.email });
+        if (sent.outcome === "busy") {
+          // Task C166 re-review I-1: its own earlier try, stopped by the route, holds the draft's lease: this claim tried nothing, so it
+          // waits until the lease ends and gives its try back; after INVOICE_SEND_TRIES stopped tries the owners are told
+          if (row.tries - 1 >= INVOICE_SEND_TRIES) await done(true);
+          else {
+            const { error } = await db.rpc("invoice_send_wait", { p_invoice_id: row.invoice_id, p_until: sent.until! });
+            if (error) log.error("engine: an invoice send's wait was not recorded", { code: `DB_${error.code}`, ...ids });
+          }
+          continue;
+        }
         if (sent.outcome === "failed") log.error("engine: a repeating invoice was not sent", { code: sent.code, ...ids });
         await done(sent.outcome === "failed", sent.outcome === "held" ? sent.until : undefined);
       } catch (error) {
