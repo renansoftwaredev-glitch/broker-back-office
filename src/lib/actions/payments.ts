@@ -17,7 +17,7 @@ import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, 
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
 import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
 import { estimateMessage, estimateValues, issueEstimateLink } from "@/lib/payments/estimates";
-import { CHANGED_MEANWHILE, changedWords, claimDraft, hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
+import { BEING_SENT, CHANGED_MEANWHILE, changedWords, claimDraft, hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
 import { cancelAtProvider, SUBSCRIPTION_COLUMNS } from "@/lib/payments/subscriptions";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -723,6 +723,7 @@ export async function removeDraftInvoice(input: { invoice_id: number }): Promise
     if (invoice.parent_invoice_id) throw fail(LATE_FEE_DRAFT); // Task 34b review I-2: removed, the next run would make it again
     if (invoice.installment_of) throw fail(PART_OF_PLAN);
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
+    await refuseLeased(db, invoice); // before the provider is asked; invoice_remove_draft refuses it again under its lock
     if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
     // Task 35: a split draft's installments made at the provider are voided there first (they go with it); a repeat never started goes too
     for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) if (part.provider_invoice_id) await voidAtProvider(db, part);
@@ -733,7 +734,7 @@ export async function removeDraftInvoice(input: { invoice_id: number }): Promise
     // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
     // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
     const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId });
-    if (error?.code === "22023" && (error.message === FEE_DRAFT || error.message === LATE_FEE_DRAFT)) throw fail(error.message);
+    if (error?.code === "22023" && [FEE_DRAFT, LATE_FEE_DRAFT, BEING_SENT].includes(error.message)) throw fail(error.message);
     if (error) throw dbFailure(error, "remove the draft");
     return { ok: true, data: { id: invoice.id } };
   });
@@ -751,6 +752,7 @@ export async function voidInvoice(input: { invoice_id: number }): Promise<Action
     if (!["draft", "open"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
     if (invoice.installment_of) throw fail(PART_OF_PLAN); // Task 35: the plan is voided whole, never one payment of it
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
+    await refuseLeased(db, invoice);
     if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
     // Task 35: a split invoice's payments are voided first, at the provider and here (none has a payment: the parent's amount paid is theirs)
     for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) {
@@ -771,6 +773,15 @@ export async function voidInvoice(input: { invoice_id: number }): Promise<Action
     }
     return { ok: true, data: { id: invoice.id } };
   });
+}
+
+// Task C166 review m4: a draft a send holds a live lease on (it may be at the provider right now) is neither removed nor voided under it.
+// Compared on the database's clock: the filter value 'now' is Postgres' own current time.
+async function refuseLeased(db: Db, invoice: InvoiceRow) {
+  if (invoice.status !== "draft") return;
+  const { data, error } = await db.select("invoices", "id").eq("id", invoice.id).gte("claim_until", "now");
+  if (error) throw dbFailure(error, "read the invoice");
+  if (data?.length) throw fail(BEING_SENT);
 }
 
 // The provider's own invoice voided, or its payment link turned off. Refused by the provider: the invoice stays as it is, in words.

@@ -20,7 +20,9 @@
 --    a provider) with no message that may have gone for its request id (none, or only a failed one; review m2) and no payments made
 --    from it: nothing went, so it is let go to the new send as its own fresh claim (design point 3), which a refusal can let go so the
 --    draft can be changed again.
--- No function is re-created here. Nothing else reads the two columns.
+--  * Review m4: public.invoice_remove_draft, re-created from its newest body (20261015112611_invoice_money_fixes.sql) with its grants
+--    restated, refuses a draft under a live lease with the same words, so an owner's Remove never deletes a draft a send is at Stripe
+--    with (the void action checks the lease too).
 
 alter table public.invoices
   add column claim_until timestamptz,
@@ -87,3 +89,40 @@ end;
 $$;
 revoke execute on function public.invoice_claim(bigint, bigint, text, timestamptz, uuid) from public, anon, authenticated;
 grant execute on function public.invoice_claim(bigint, bigint, text, timestamptz, uuid) to service_role;
+
+-- As in 20261015112611_invoice_money_fixes.sql, except: a draft under another send's live lease is refused (review m4).
+create or replace function public.invoice_remove_draft(p_client_id bigint, p_invoice_id bigint, p_actor uuid) returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_status text;
+  v_until timestamptz;
+begin
+  select i.status, i.claim_until into v_status, v_until from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id for update;
+  if not found then
+    return false;
+  end if;
+  if v_status <> 'draft' or exists (select 1 from public.payments p where p.client_id = p_client_id and p.invoice_id = p_invoice_id) then
+    raise exception 'Only a draft with no payment can be removed.' using errcode = '22023';
+  end if;
+  -- Task C166 review m4: a send holds it (it may be at the provider right now)
+  if v_until >= now() then
+    raise exception 'This is being sent right now. Try again in a minute.' using errcode = '22023';
+  end if;
+  -- EN191 (review I1): a fee's draft is voided instead, so the fee line keeps a true record and can be invoiced again
+  if exists (select 1 from public.deal_fees f where f.client_id = p_client_id and f.invoice_id = p_invoice_id)
+     or exists (select 1 from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id and i.deal_fee_id is not null) then
+    raise exception 'This draft bills a fee. Void it instead; the fee can then be invoiced again.' using errcode = '22023';
+  end if;
+  -- Task 34b review I-2: removed, a late fee would be made again at the next run; voided, it is never charged again
+  if exists (select 1 from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id and i.parent_invoice_id is not null) then
+    raise exception 'This draft is a late fee. Void it instead; it is not charged again.' using errcode = '22023';
+  end if;
+  delete from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id;
+  perform private.audit((select c.agency_id from public.clients c where c.id = p_client_id), p_client_id, 'invoice.remove', 'invoice',
+                        p_invoice_id::text, null, null, p_actor);
+  return true;
+end;
+$$;
+revoke execute on function public.invoice_remove_draft(bigint, bigint, uuid) from public, anon, authenticated;
+grant execute on function public.invoice_remove_draft(bigint, bigint, uuid) to service_role;

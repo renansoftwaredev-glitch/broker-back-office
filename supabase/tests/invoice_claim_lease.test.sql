@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(32);
+select plan(34);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -125,6 +125,13 @@ select is((select r ->> 'fresh' from took where what = 'estimate'), 'true', 'an 
 update invoices set claim_until = now() - interval '1 second', claim_request_id = null where id = (select manual from fx);
 insert into took select 'no id', public.invoice_claim((select a from fx), (select manual from fx), 'manual', now(), null);
 select is((select (r ->> 'fresh', r ->> 'request_id') from took where what = 'no id'), ('true'::text, null::text), 'a Mark as sent (no message) is let go too');
+
+-- ---------------------------------------------------------------- review m4: Remove refuses a draft under a live lease
+
+select throws_ok(format('select public.invoice_remove_draft(%s, %s, null)', (select a from fx), (select manual from fx)), '22023',
+  'This is being sent right now. Try again in a minute.', 'a draft a send holds is not removed');
+update invoices set claim_until = now() - interval '1 second' where id = (select manual from fx);
+select is(public.invoice_remove_draft((select a from fx), (select manual from fx), null), true, 'once its lease lapsed it is removed');
 
 -- ---------------------------------------------------------------- nothing else is claimed
 

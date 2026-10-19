@@ -699,3 +699,17 @@ test("a lapsed Manual claim whose message went is kept: the next Send finishes i
   expect(email.sent).toHaveLength(1);
   expect(await row(id)).toMatchObject({ status: "open", sent_at: expect.any(String) });
 });
+
+// Task C166 review m4: a draft a send holds (it may be at Stripe right now) is neither removed nor voided under it; once the lease lapsed,
+// it is.
+test("Remove and Void refuse a draft under a live lease, and work once it lapsed", async () => {
+  const c = await client("Removed while sending");
+  const id = await draft(c, await contact(c));
+  superuserQuery(`update public.invoices set provider_tried_at = now(), claim_until = now() + interval '15 minutes' where id = ${id} returning id`);
+  session.client = owner.client;
+  expect(await removeDraftInvoice({ invoice_id: id })).toEqual(BEING_SENT);
+  expect(await voidInvoice({ invoice_id: id })).toEqual(BEING_SENT);
+  expect(await row(id)).toMatchObject({ status: "draft" });
+  lease(id, "now() - interval '1 second'");
+  expect(await removeDraftInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
+});
