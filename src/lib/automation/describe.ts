@@ -255,7 +255,7 @@ export const REASON_TEXT: Record<string, string> = {
   INVOICE_NOT_SENT: "the invoice made from the estimate is not sent yet",
   ESTIMATE_BY_EMAIL: "an estimate of this client is sent by email, never by text",
   ESTIMATE_PAST_DATE: "the estimate's valid-until day has passed",
-  ESTIMATE_NOT_OPENED: "the estimate changed meanwhile or could not be opened, so nothing was sent", // Task C166 (C164 review m4)
+  ESTIMATE_NOT_OPENED: "the estimate could not be made ready to send, so nothing was sent", // Task C166 (C164 review m4; review m1)
   ESTIMATE_BEING_SENT: "the estimate was being sent from somewhere else at that moment, so nothing was sent", // Task C166
   INVOICE_CLOSED: "the invoice was paid or closed",
   NO_DUE_DATE: "the invoice has no due date",
