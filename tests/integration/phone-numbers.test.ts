@@ -111,7 +111,7 @@ test("a new number asks first; the yes makes a contact with the source Dialer, a
 test("letters, another country and a client the member does not reach are refused; nothing is made", async () => {
   const { clientId } = await twilioClient("Dialer refusals");
   // fix round 1, I-1 (EN350): premium, N11, Caribbean, Pacific and non-geographic numbers too
-  for (const number of ["1-800-FLOWERS", "+44 20 7946 0958", "555-0123", "(876) 555-0123", "(900) 555-0199", "(911) 555-0123", "(787) 555-0123"]) {
+  for (const number of ["1-800-FLOWERS", "+44 20 7946 0958", "555-0123", "(876) 555-0123", "(900) 555-0199", "(911) 555-0123"]) {
     expect(await as(owner, () => dialNumber({ clientId, number, create: true }))).toEqual({ ok: false, error: "Enter a US or Canada number, like (312) 555-0123." });
   }
   const outsider = await fx.member("staff"); // assigned to nothing

@@ -11,8 +11,8 @@ do $$ begin
 end $$;
 
 -- Task R4b-4 fix round 1, I-1 (Ruling EN350): call_start calls US and Canada geographic numbers only. A contact whose number is a
--- premium (900, 976), N11, Caribbean or Pacific (the NANP's other countries and the US territories), non-geographic or non-NANP number is
--- refused with CL010 and nothing is written; a US and a Canadian number ring as before. The same list is the dialer's (words.ts).
+-- premium (900, 976), N11, the NANP's other countries (Caribbean, Atlantic), non-geographic or non-NANP number is
+-- refused with CL010 and nothing is written; a US and a Canadian number, and the US territories (EN353), ring as before. The same list is the dialer's (words.ts).
 insert into auth.users (id, email) values ('11111111-1111-1111-1111-111111111111', 'owner@a.example');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
@@ -53,10 +53,6 @@ select throws_ok($$select pg_temp.start('N11')$$, 'CL010', null, 'an N11 code (9
 reset role;
 select throws_ok($$select pg_temp.start('Ng')$$, 'CL010', null, 'non-geographic 500: refused');
 reset role;
-select throws_ok($$select pg_temp.start('Pr')$$, 'CL010', null, 'Puerto Rico (787): refused');
-reset role;
-select throws_ok($$select pg_temp.start('Gu')$$, 'CL010', null, 'Guam (671): refused');
-reset role;
 select throws_ok($$select pg_temp.start('Uk')$$, 'CL010', null, 'outside the NANP: refused');
 reset role;
 select is((select count(*)::int from calls), 0, 'a refused call writes nothing');
@@ -64,6 +60,13 @@ select ok((pg_temp.start('Us') ->> 'call_id') is not null, 'a US number rings');
 reset role;
 update calls set status = 'ended', created_at = now() - interval '2 minutes';
 select ok((pg_temp.start('Ca') ->> 'call_id') is not null, 'a Canadian number (416) rings');
+reset role;
+-- Ruling EN353: the US territories are US customers
+update calls set status = 'ended', created_at = now() - interval '2 minutes';
+select ok((pg_temp.start('Pr') ->> 'call_id') is not null, 'Puerto Rico (787) rings (EN353)');
+reset role;
+update calls set status = 'ended', created_at = now() - interval '2 minutes';
+select ok((pg_temp.start('Gu') ->> 'call_id') is not null, 'Guam (671) rings (EN353)');
 reset role;
 select is(
   (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r

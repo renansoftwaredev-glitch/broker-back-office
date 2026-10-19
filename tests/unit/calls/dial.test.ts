@@ -55,12 +55,12 @@ test("the number a call goes from: the one the contact last texted with, else th
 // Fix round 1, I-1 (Ruling EN350): calls go to US and Canada geographic numbers only. One list of refused NANP area codes, checked
 // 2026-10-19 against the NANP's Caribbean and Pacific members (nationalnanpa.com could not be reached from this machine; Wikipedia's "Area
 // codes in the Caribbean" and the NANP country list were read instead).
-test("the refused area codes: premium, N11, the NANP's other countries and US territories, and the non-geographic codes", () => {
+test("the refused area codes: premium, N11, the NANP's other countries, and the non-geographic codes; the US territories are called (EN353)", () => {
   for (const code of ["900", "976", "211", "311", "411", "511", "611", "711", "811", "911"]) expect(REFUSED_AREA_CODES, code).toContain(code);
   // the Caribbean and Atlantic members, and the US territories in the Caribbean and the Pacific
   for (const code of ["242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849", "868", "869", "876"])
     expect(REFUSED_AREA_CODES, code).toContain(code);
-  for (const code of ["340", "670", "671", "684", "787", "939"]) expect(REFUSED_AREA_CODES, code).toContain(code);
+  for (const code of ["340", "670", "671", "684", "787", "939"]) expect(REFUSED_AREA_CODES, code).not.toContain(code); // US customers (EN353)
   for (const code of ["500", "533", "544", "566", "577", "588", "700"]) expect(REFUSED_AREA_CODES, code).toContain(code);
   for (const code of ["312", "484", "416", "604", "800"]) expect(REFUSED_AREA_CODES, code).not.toContain(code);
   expect(new Set(REFUSED_AREA_CODES).size).toBe(REFUSED_AREA_CODES.length);
@@ -68,9 +68,11 @@ test("the refused area codes: premium, N11, the NANP's other countries and US te
 });
 
 test("the dialer refuses premium, N11, Caribbean and Pacific, and non-geographic numbers; it takes US and Canada ones", () => {
-  for (const typed of ["(876) 555-0123", "+1 809 555 0123", "(900) 555-0199", "(976) 555-0199", "(911) 555-0123", "(500) 555-0123", "(787) 555-0123", "(671) 555-0123", "(312) 976-0123"]) {
+  for (const typed of ["(876) 555-0123", "+1 809 555 0123", "(900) 555-0199", "(976) 555-0199", "(911) 555-0123", "(500) 555-0123", "(312) 976-0123"]) {
     expect(dialE164(typed), typed).toBeNull();
   }
+  expect(dialE164("(787) 555-0123")).toBe("+17875550123"); // Puerto Rico (EN353)
+  expect(dialE164("(671) 555-0123")).toBe("+16715550123"); // Guam (EN353)
   expect(dialE164("(312) 555-0123")).toBe("+13125550123");
   expect(dialE164("(416) 555-0123")).toBe("+14165550123"); // Toronto
 });

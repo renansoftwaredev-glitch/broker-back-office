@@ -2,7 +2,8 @@
 -- 20261018012623_calls_browser.sql, re-created here with the same signature, its grants restated, no overload) refuses a contact whose
 -- number is not one, with CL010, before anything is written. The list is the dialer's (src/lib/calls/words.ts, REFUSED_AREA_CODES and
 -- REFUSED_EXCHANGES; tests/unit/calls/dial.test.ts checks the two match): premium 900 and 976, the N11 codes, the NANP's Caribbean and
--- Atlantic countries, the US territories in the Caribbean and the Pacific, and the non-geographic 5XX and 700 codes; checked 2026-10-19.
+-- Atlantic countries, and the non-geographic 5XX and 700 codes; checked 2026-10-19. The US territories (Puerto Rico, the US Virgin
+-- Islands, Guam, the Northern Mariana Islands, American Samoa) are US customers and are called (Ruling EN353).
 -- A number outside the NANP is refused too.
 
 create function private.call_destination_refused(p_e164 text) returns boolean
@@ -10,7 +11,7 @@ language sql immutable set search_path = ''
 as $$
   select p_e164 is null
       or p_e164 !~ '^\+1[2-9][0-9]{2}[2-9][0-9]{6}$'
-      or substr(p_e164, 3, 3) = any (array['900', '976', '211', '311', '411', '511', '611', '711', '811', '911', '242', '246', '264', '268', '284', '345', '441', '473', '649', '658', '664', '721', '758', '767', '784', '809', '829', '849', '868', '869', '876', '340', '670', '671', '684', '787', '939', '500', '533', '544', '566', '577', '588', '700']) -- refused_area_codes
+      or substr(p_e164, 3, 3) = any (array['900', '976', '211', '311', '411', '511', '611', '711', '811', '911', '242', '246', '264', '268', '284', '345', '441', '473', '649', '658', '664', '721', '758', '767', '784', '809', '829', '849', '868', '869', '876', '500', '533', '544', '566', '577', '588', '700']) -- refused_area_codes
       or substr(p_e164, 6, 3) = '976';
 $$;
 revoke execute on function private.call_destination_refused(text) from public, anon, authenticated, service_role;

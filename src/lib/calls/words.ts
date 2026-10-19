@@ -42,8 +42,8 @@ export function cellE164(raw: string): string | null {
 }
 
 /** Task R4b-4 fix round 1, I-1 (Ruling EN350): calls go to US and Canada geographic numbers only. The NANP area codes that are not: premium
- *  (900; 976 as an area code too), the N11 service codes, the NANP's Caribbean and Atlantic member countries, the US territories in the
- *  Caribbean and the Pacific, and the non-geographic personal and carrier codes. Checked 2026-10-19 (nationalnanpa.com could not be
+ *  (900; 976 as an area code too), the N11 service codes, the NANP's Caribbean and Atlantic member countries (not the US territories:
+ *  EN353), and the non-geographic personal and carrier codes. Checked 2026-10-19 (nationalnanpa.com could not be
  *  reached from this machine; Wikipedia's "Area codes in the Caribbean" and the NANP member list were read). call_start holds the same list
  *  (private.call_destination_refused; dial.test.ts checks the two match). */
 export const REFUSED_AREA_CODES = [
@@ -52,8 +52,8 @@ export const REFUSED_AREA_CODES = [
   // Bahamas, Barbados, Anguilla, Antigua, British Virgin Islands, Cayman, Bermuda, Grenada, Turks and Caicos, Jamaica (658), Montserrat,
   // Sint Maarten, St Lucia, Dominica, St Vincent, Dominican Republic (809, 829, 849), Trinidad and Tobago, St Kitts and Nevis, Jamaica (876)
   "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849", "868", "869", "876",
-  // US Virgin Islands, Northern Mariana Islands, Guam, American Samoa, Puerto Rico (787, 939)
-  "340", "670", "671", "684", "787", "939",
+  // (Ruling EN353: the US territories are US customers and are called: Puerto Rico 787 and 939, the US Virgin Islands 340, Guam 671, the
+  // Northern Mariana Islands 670, American Samoa 684)
   // non-geographic: personal communications (5XX) and 700
   "500", "533", "544", "566", "577", "588", "700",
 ] as const;
