@@ -6,6 +6,12 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh; no page here
+// the real team, unless a test hands one of its own (C142 j: more people than a note may mention)
+const team = vi.hoisted(() => ({ fake: null as { userId: string; email: string }[] | null }));
+vi.mock("@/lib/data/team", async (real) => {
+  const actual = await real<typeof import("@/lib/data/team")>();
+  return { ...actual, getClientTeam: async (clientId: number) => team.fake ?? actual.getClientTeam(clientId) };
+});
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { addConversationNote, editConversationNote } from "@/lib/actions/conversations";
@@ -46,4 +52,15 @@ test("a note that fits is saved masked, and an edit that masking makes too long 
   const id = (added as { data: { id: number } }).data.id;
   expect(ok(await admin.from("conversation_notes").select("body").eq("id", id).single(), "read the note").body).toBe("Her SSN is [number removed], call after 3");
   expect(await editConversationNote({ id, body: tooLongOnceMasked })).toEqual({ ok: false, error: expect.any(String), fieldErrors: { body: CODE_MESSAGES.CV009 } });
+});
+
+// C142 (j), Task R4a-3 review N-2: more than 50 mentions is said as such, never as "in 5,000 characters or fewer"
+test("a note that mentions more than 50 people is refused under its box with words that say so", async () => {
+  team.fake = Array.from({ length: 51 }, (_, i) => ({ userId: crypto.randomUUID(), email: `p${i}@example.test` }));
+  try {
+    const body = team.fake.map((m) => `@${m.email}`).join(" ");
+    expect(await addConversationNote({ conversationId, body })).toEqual({ ok: false, error: expect.any(String), fieldErrors: { body: "Mention 50 people or fewer in one note" } });
+  } finally {
+    team.fake = null;
+  }
 });

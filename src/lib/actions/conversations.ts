@@ -108,7 +108,10 @@ async function mentioned(supabase: Supabase, table: "conversations" | "conversat
   const { data, error } = await supabase.from(table).select("client_id").eq("id", id).maybeSingle();
   if (error) throw dbFailure(error, "read the conversation");
   if (!data) throw dbFailure({ code: missing }, "read the conversation"); // not reached, or none: the database's own refusal words
-  return mentionsIn(body, await getClientTeam(data.client_id));
+  const ids = mentionsIn(body, await getClientTeam(data.client_id));
+  // the database's cap (22023 there, which would read as the 5,000-character words; C142 j)
+  if (ids.length > 50) throw invalid({ body: "Mention 50 people or fewer in one note" });
+  return ids;
 }
 
 // A refusal of the note's words goes under its box: 22023 (empty or over 5,000), CV009 (over 5,000 once private numbers are masked, fix

@@ -855,6 +855,13 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
     await bar.getByRole("button", { name: "Archive" }).focus();
     await page.keyboard.press("ArrowLeft"); // the toolbar's arrow keys
     await expect(bar.getByRole("button", { name: "Unstar" })).toBeFocused();
+    // one tab stop, the control last focused (C142 k): Tab leaves the toolbar, Shift+Tab comes back to Unstar
+    await expect(bar.locator('[tabindex="0"]')).toHaveCount(1);
+    await expect(bar.getByRole("button", { name: "Unstar" })).toHaveAttribute("tabindex", "0");
+    await page.keyboard.press("Tab");
+    await expect(bar.locator(":focus")).toHaveCount(0);
+    await page.keyboard.press("Shift+Tab");
+    await expect(bar.getByRole("button", { name: "Unstar" })).toBeFocused();
     await axe(page);
     await page.getByLabel("Search conversations by name, phone, email or message").fill("rattling noise");
     await expect(row(page, "Ann Rattle").locator("mark")).toHaveText(["rattling", "noise"]);

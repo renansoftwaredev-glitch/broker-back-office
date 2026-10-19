@@ -62,8 +62,13 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   const [picked, setPicked] = useState<Set<number>>(new Set()); // the rows chosen for a bulk action (Task R4a-3)
   const [acting, setActing] = useState(false);
   const allBox = useRef<HTMLInputElement>(null);
+  // the toolbar is one tab stop (the ARIA toolbar pattern, C142 k): the control last focused in it, else its first; arrow keys move it
+  const bar = useRef<HTMLDivElement>(null);
+  const stop = useRef<Element | null>(null);
+  useEffect(() => rove(bar.current, stop.current));
   const [status, setStatus] = useState("");
   const latest = useRef(0);
+  const fetching = useRef(false); // a search or page on its way, read after an await (C142 n: `busy` there is the render's old value)
   const query = useRef(""); // the search as typed, so a change of filters runs it again
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -109,6 +114,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     drawn.current = drawnAt;
   });
   const live = useLiveConversations(clientId, async (heard) => {
+    const asked = latest.current;
     if (heard === "all") {
       const supabase = await liveClient();
       if (supabase && !(await changedSince(supabase, clientId, drawn.current).catch(() => true))) return;
@@ -117,15 +123,17 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED));
     // an open search runs again, unless the person's own search is on its way (its answer is newer and says how many matched)
     const q = query.current;
-    if (q && !busy) void fetchPage(q, undefined).then((page) => page && query.current === q && setFound({ q, ...page }));
+    if (q && !fetching.current && latest.current === asked) void fetchPage(q, undefined).then((page) => page && query.current === q && setFound({ q, ...page }));
   });
 
   async function fetchPage(q: string, after: InboxRow | undefined) {
     const ticket = ++latest.current;
+    fetching.current = true;
     setBusy(true);
     setProblem("");
     const result = await loadConversations({ clientId, filters, q, before: after ? { at: after.lastAt, id: after.id } : null });
     if (ticket !== latest.current) return null; // a newer search or page was asked for
+    fetching.current = false;
     setBusy(false);
     if (!result.ok) {
       setProblem(result.error);
@@ -149,6 +157,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     query.current = q;
     if (!q) {
       latest.current++; // an answer still on its way is dropped
+      fetching.current = false;
       setBusy(false);
       setFound(null);
       setStatus("");
@@ -236,6 +245,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     if (chosen.length > BULK_MAX) return setProblem(`Choose ${BULK_MAX} conversations or fewer at a time.`);
     setActing(true);
     setProblem("");
+    setStatus(""); // so the same result a second time is announced again (C142 l)
     const result = await bulkConversations({ clientId, action, rows: chosen.map((r) => ({ id: r.id, seen: r.inboundSeq })), owner });
     setActing(false);
     if (!result.ok) return setProblem(result.error);
@@ -373,10 +383,15 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
 
       {shown.length > 0 && (
         <div
+          ref={bar}
           role="toolbar"
           aria-label="Act on the chosen conversations"
           aria-controls="inbox-rows"
           onKeyDown={toolbarKeys}
+          onFocus={(event) => {
+            stop.current = event.target;
+            rove(bar.current, stop.current);
+          }}
           className="flex min-h-11 flex-wrap items-center gap-x-1 gap-y-1 border-b px-4 py-1.5"
         >
           <label className="inline-flex min-h-8 items-center gap-2 text-sm">
@@ -489,7 +504,14 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   );
 }
 
-// The toolbar follows the arrow keys too (the ARIA toolbar pattern), with every control also in the Tab order.
+// The toolbar's controls; `to` (or, when it is gone, the first) is the one in the Tab order.
+function rove(bar: HTMLElement | null, to: Element | null) {
+  const items = [...(bar?.querySelectorAll<HTMLElement>("input, button") ?? [])];
+  const at = items.find((item) => item === to) ?? items[0];
+  for (const item of items) item.tabIndex = item === at ? 0 : -1;
+}
+
+// The toolbar follows the arrow keys (the ARIA toolbar pattern); focus moving there moves its tab stop.
 function toolbarKeys(event: KeyboardEvent<HTMLDivElement>) {
   const items = [...event.currentTarget.querySelectorAll<HTMLElement>("input, button")];
   const at = items.indexOf(document.activeElement as HTMLElement);
