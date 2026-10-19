@@ -37,7 +37,7 @@ export function MoveNextButton({ id, next, primary = true }: { id: number; next:
         <ArrowRight aria-hidden="true" />
         <span className="truncate">Move to {next.name}</span>
       </Button>
-      <p ref={status} tabIndex={-1} role="status" className="text-sm empty:hidden">{moved}</p>
+      <p ref={status} tabIndex={-1} role="status" className="text-sm empty:sr-only">{moved}</p>
       <FormError id="move-next-error" message={error} />
     </div>
   );

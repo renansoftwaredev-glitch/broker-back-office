@@ -63,7 +63,7 @@ export function SubscriptionList(props: { subscriptions: SubscriptionView[]; fir
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <p ref={noticeRef} tabIndex={-1} role="status" className="text-sm empty:hidden focus:outline-none">
+      <p ref={noticeRef} tabIndex={-1} role="status" className="text-sm empty:sr-only focus:outline-none">
         {notice}
       </p>
       {props.subscriptions.length === 0 ? (

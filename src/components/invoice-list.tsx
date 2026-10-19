@@ -383,7 +383,7 @@ export function InvoiceList(props: {
         </ul>
       )}
       <FormError id="invoice-list-error" message={error ?? actionError} />
-      <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="text-sm empty:hidden">
+      <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="text-sm empty:sr-only">
         {notice}
       </p>
       {props.billingHold ? (

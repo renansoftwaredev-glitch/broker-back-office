@@ -78,7 +78,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
           <Plus aria-hidden="true" />
           New deal
         </Button>
-        <p role="status" className="text-sm empty:hidden">{done}</p>
+        <p role="status" className="text-sm empty:sr-only">{done}</p>
       </div>
       <dialog
         ref={dialog}

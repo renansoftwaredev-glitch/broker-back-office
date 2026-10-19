@@ -38,7 +38,7 @@ export function ResultsEmailToggle({ clientId, on, when, lastSent }: { clientId:
         </form>
       </div>
       <FormError id="results-email-error" message={error} />
-      <p role="status" className="meta empty:hidden">{done}</p>
+      <p role="status" className="meta empty:sr-only">{done}</p>
     </div>
   );
 }

@@ -58,7 +58,7 @@ const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
 
 // The question before Disconnect on a row the client's pack hides (C01), for a provider whose card asks in its own controls elsewhere.
 const REMOVE_ONLY_QUESTIONS: Readonly<Record<string, string>> = {
-  twilio: "Disconnect Twilio? Texts stop until it is connected again. Your numbers stay in your Twilio account.",
+  twilio: "Disconnect Twilio texting? Texts through Twilio stop. Your numbers stay in your Twilio account.", // it cannot be connected again here (C142 s)
 };
 
 // The status chip's colour: a working connection, one that needs a person (stopped, or waiting for DNS), or none yet. Always with words.

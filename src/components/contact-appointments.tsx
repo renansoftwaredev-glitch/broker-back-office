@@ -79,7 +79,7 @@ export function ContactAppointments(props: {
         </>
       )}
       <FormError id="appointment-mark-error" message={error} />
-      <p aria-live="polite" className="text-sm empty:hidden">
+      <p aria-live="polite" className="text-sm empty:sr-only">
         {notice}
       </p>
       {props.contactId === null ? (

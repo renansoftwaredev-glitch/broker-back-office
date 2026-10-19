@@ -50,7 +50,7 @@ export function NewInvoiceButton({ clientId, statusOnly }: { clientId: number; s
           <Plus aria-hidden="true" />
           New invoice
         </Button>
-        <p role="status" className="text-sm empty:hidden">{done}</p>
+        <p role="status" className="text-sm empty:sr-only">{done}</p>
       </div>
       <dialog
         ref={dialog}
