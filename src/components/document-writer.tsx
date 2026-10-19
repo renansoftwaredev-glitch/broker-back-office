@@ -58,7 +58,10 @@ const isKey = (key: string | undefined): key is PrefillKey => !!key && (PREFILL_
 
 // a chip's words for screen readers only; never copied (copyWords) and never stored (readLines takes data-merge before any text)
 const HIDDEN = " (filled in from the record)";
-const HIDDEN_COPIED = /\s?\(filled in from the record\)/g; // as a selection gives it: the browser may drop the space before it
+// as a selection gives a chip: its label, then the hidden words (the browser may drop the space before them); the same words typed
+// anywhere else are kept (C142 m)
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const HIDDEN_COPIED = new RegExp(`(${PREFILL_KEYS.map((key) => escaped(PLACEHOLDERS[key]?.label ?? key)).join("|")})\\s?${escaped(HIDDEN.trim())}`, "g");
 
 function chip(key: PrefillKey): HTMLElement {
   const span = document.createElement("span");
@@ -239,7 +242,7 @@ function copyWords(event: ClipboardEvent<HTMLDivElement>) {
   html.append(selection.getRangeAt(0).cloneContents());
   html.querySelectorAll("[data-merge] .sr-only").forEach((hidden) => hidden.remove());
   event.preventDefault();
-  event.clipboardData.setData("text/plain", selection.toString().replace(HIDDEN_COPIED, ""));
+  event.clipboardData.setData("text/plain", selection.toString().replace(HIDDEN_COPIED, "$1"));
   event.clipboardData.setData("text/html", html.innerHTML);
   if (event.type === "cut") document.execCommand("delete");
 }
@@ -623,7 +626,7 @@ export function DocumentWriter({
       </p>
       {/* Task 92-11 (C75): always there, so a screen reader hears the note when it appears or changes (hidden while empty) */}
       <p role="status" aria-live="polite" className={odd.length > 0 ? "rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning" : "sr-only"}>
-        {odd.length > 0 ? `These characters cannot be printed in the PDF and will show as ?: ${odd.slice(0, 12).join(" ")}${odd.length > 12 ? " …" : ""}. Use other letters or symbols.` : ""}
+        {odd.length > 0 ? `These print as ? in the PDF: ${odd.slice(0, 12).join(" ")}${odd.length > 12 ? " …" : ""}` : ""}
       </p>
 
       <div id="writer-panel-write" role="tabpanel" aria-labelledby="writer-tab-write" hidden={tab !== "write"} className="flex min-w-0 flex-col gap-3">

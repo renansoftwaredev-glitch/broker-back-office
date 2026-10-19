@@ -191,7 +191,19 @@ test.describe.serial("write your own document", () => {
     await text.click();
     await page.keyboard.type("Two pages of careful terms for Łódź.");
     // Task 92-11 (C75): the note is a polite live region
-    await expect(page.getByRole("status").filter({ hasText: "These characters cannot be printed in the PDF and will show as ?: Ł ź. Use other letters or symbols." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "These print as ? in the PDF: Ł ź" })).toBeVisible(); // short: it is read whole (C142 m)
+    // C142 (m): the chip's hidden words typed by hand are copied as typed
+    await page.keyboard.type(" Rate (filled in from the record).");
+    const copied = await page.evaluate(() => {
+      const box = document.activeElement!;
+      const selection = document.getSelection()!;
+      selection.selectAllChildren(box);
+      const data = new DataTransfer();
+      box.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+      selection.collapseToEnd();
+      return data.getData("text/plain");
+    });
+    expect(copied).toContain("Rate (filled in from the record).");
     await page.getByLabel("Upload a PDF or photos").check();
     await expect(text).toBeHidden();
     await expect(page.getByLabel("Or photos or scans of the pages")).toBeVisible();
