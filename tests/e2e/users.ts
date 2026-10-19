@@ -2040,6 +2040,6 @@ export async function phoneNumbersOf(clientId: number): Promise<{ e164: string; 
   return must(await adminClient().from("phone_numbers").select("e164, label, is_default").eq("client_id", clientId).order("created_at").order("id"), "read the numbers");
 }
 // Task R4b-4: the contact a call was made to
-export async function callContact(callId: number): Promise<number> {
+export async function callContact(callId: number): Promise<number | null> {
   return must(await adminClient().from("calls").select("contact_id").eq("id", callId).single(), "read the call").contact_id;
 }
