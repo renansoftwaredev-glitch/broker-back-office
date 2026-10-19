@@ -16,8 +16,9 @@
 --    went is answered again (message_begin) and never sent twice.
 --  * public.invoice_claim: the claim. A live lease answers {taken: false, until}; changed meanwhile answers {taken: false}. A lapsed claim
 --    is taken again under the same tried time (the provider's idempotency keys), except a Manual invoice or an estimate (nothing reaches
---    a provider) with no message row for its request id and no payments made from it: nothing went, so it is let go to the new send as
---    its own fresh claim (design point 3), which a refusal can let go so the draft can be changed again.
+--    a provider) with no message that may have gone for its request id (none, or only a failed one; review m2) and no payments made
+--    from it: nothing went, so it is let go to the new send as its own fresh claim (design point 3), which a refusal can let go so the
+--    draft can be changed again.
 -- No function is re-created here. Nothing else reads the two columns.
 
 alter table public.invoices
@@ -53,7 +54,8 @@ begin
     for update;
     if found then
       v_fresh := (v.provider = 'manual' or v.kind = 'estimate') and v.provider_invoice_id is null
-        and not exists (select 1 from public.messages m where m.client_id = p_client_id and m.request_id = v.claim_request_id)
+        and not exists (select 1 from public.messages m where m.client_id = p_client_id and m.request_id = v.claim_request_id
+                        and m.status <> 'failed')
         and not exists (select 1 from public.invoices x where x.client_id = p_client_id and x.installment_of = v.id);
       update public.invoices i
          set provider = case when v_fresh then p_provider else i.provider end,

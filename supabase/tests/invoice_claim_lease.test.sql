@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(30);
+select plan(31);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -27,13 +27,15 @@ set local engine.bulk = off;
 insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description)
   select c.id, k.id, v.provider, v.kind, v.status, 1000, v.what from clients c join contacts k on k.client_id = c.id
   cross join (values ('stripe', 'invoice', 'draft', 'stripe'), ('manual', 'invoice', 'draft', 'manual'), ('manual', 'invoice', 'draft', 'manual sent'),
-                     ('manual', 'invoice', 'draft', 'manual failed'), ('manual', 'invoice', 'draft', 'split'), ('stripe', 'estimate', 'draft', 'estimate'),
+                     ('manual', 'invoice', 'draft', 'manual failed'), ('stripe', 'invoice', 'draft', 'stripe failed'),
+                     ('manual', 'invoice', 'draft', 'split'), ('stripe', 'estimate', 'draft', 'estimate'),
                      ('manual', 'invoice', 'open', 'open')) v (provider, kind, status, what);
 create temp table fx as
   select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
          (select id from contacts) as ana,
          (select id from invoices where description = 'stripe') as stripe, (select id from invoices where description = 'manual') as manual,
          (select id from invoices where description = 'manual sent') as sent, (select id from invoices where description = 'manual failed') as failed,
+         (select id from invoices where description = 'stripe failed') as sfailed,
          (select id from invoices where description = 'split') as split, (select id from invoices where description = 'estimate') as estimate,
          (select id from invoices where description = 'open') as open,
          '11111111-1111-4111-8111-111111111111'::uuid as r1, '22222222-2222-4222-8222-222222222222'::uuid as r2;
@@ -90,11 +92,11 @@ select is((select r from took where what = 'changed free'), '{"taken": false}'::
 -- ---------------------------------------------------------------- Manual and estimates: let go only when no message went for the claim
 
 update invoices set provider_tried_at = now() - interval '1 hour', claim_until = now() - interval '1 second', claim_request_id = (select r1 from fx)
- where id in ((select manual from fx), (select sent from fx), (select failed from fx), (select split from fx), (select estimate from fx));
+ where id in ((select manual from fx), (select sent from fx), (select failed from fx), (select sfailed from fx), (select split from fx), (select estimate from fx));
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body, request_id)
   select a, ana, 'email', 'out', 'transactional', 'sent', 'Hi', r1 from fx;
 update invoices set claim_request_id = '33333333-3333-4333-8333-333333333333' where id = (select manual from fx);
-update invoices set claim_request_id = '44444444-4444-4444-8444-444444444444' where id = (select failed from fx);
+update invoices set claim_request_id = '44444444-4444-4444-8444-444444444444' where id in ((select failed from fx), (select sfailed from fx));
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body, request_id)
   select a, ana, 'email', 'out', 'transactional', 'failed', 'Hi', '44444444-4444-4444-8444-444444444444' from fx;
 update invoices set claim_request_id = '55555555-5555-4555-8555-555555555555' where id in ((select split from fx), (select estimate from fx));
@@ -109,8 +111,11 @@ insert into took select 'sent', public.invoice_claim((select a from fx), (select
 select is((select (r ->> 'fresh', r ->> 'request_id') from took where what = 'sent'), ('false'::text, (select r1 from fx)::text),
   'one whose message exists is kept, and its message''s request id is used again');
 insert into took select 'failed', public.invoice_claim((select a from fx), (select failed from fx), 'manual', now() - interval '1 hour', (select r2 from fx));
-select is((select (r ->> 'fresh', r ->> 'request_id') from took where what = 'failed'), ('false'::text, (select r2 from fx)::text),
-  'one whose message failed is kept (a row exists) and sends under the new request id (the failed one never sends)');
+select is((select (r ->> 'fresh', r ->> 'request_id') from took where what = 'failed'), ('true'::text, (select r2 from fx)::text),
+  'one whose only message failed is let go (nothing may have gone; review m2)');
+insert into took select 'stripe failed', public.invoice_claim((select a from fx), (select sfailed from fx), 'stripe', now() - interval '1 hour', (select r2 from fx));
+select is((select (r ->> 'fresh', r ->> 'request_id') from took where what = 'stripe failed'), ('false'::text, (select r2 from fx)::text),
+  'a Stripe one whose message failed is kept (Stripe may hold it) and sends under the new request id (the failed one never sends)');
 insert into took select 'split', public.invoice_claim((select a from fx), (select split from fx), 'manual', now() - interval '1 hour', (select r2 from fx));
 select is((select (r ->> 'fresh', r ->> 'request_id') from took where what = 'split'), ('false'::text, '55555555-5555-4555-8555-555555555555'::text),
   'one whose payments were made is kept');
