@@ -108,7 +108,7 @@ const TASKS = {
   call: () =>
     `The input is the transcript of one phone call or voicemail. Lines starting "Contact:" are the customer, lines starting "Team:" are the business. Summarize it for the business's team as what the caller wanted, what was agreed and the next step: one short plain sentence each, at most ${CALL_LINE_MAX} characters, no line breaks. Write "Nothing agreed." or "No next step." when the call has none. Use only what the transcript says.`,
   reply: (channel: "sms" | "email") =>
-    `The input holds the newest messages of one conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. Write the business's next reply to the customer as ${channel === "sms" ? `one text message, at most ${REPLY_SMS_MAX} characters. Plain characters only: straight quotes and apostrophes, no emoji` : `the body of one email, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, with no subject line`}. Short, plain and friendly. Answer only from what the conversation and the facts given say. Never promise a price, a date or a time that the thread does not already hold. No placeholders in braces, no signature line with a name.`,
+    `The input holds the newest messages of one conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. Write the business's next reply to the customer as ${channel === "sms" ? `one text message, at most ${REPLY_SMS_MAX} characters. Plain characters only: straight quotes and apostrophes, no emoji` : `the body of one email, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, with no subject line`}. Short, plain and friendly. Answer only from what the conversation and the facts given say. Never promise a price, a date or a time that the thread does not already hold. No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it.`,
 };
 
 export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply">; channel?: never } | { kind: "reply"; channel: "sms" | "email" }) & {
@@ -225,9 +225,12 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
   if (!parsed.success) throw bad();
   let written = ("text" in parsed.data ? parsed.data.text : parsed.data.note).replace(/\r\n?/g, "\n").replace(/\t/g, " ").trim();
   // fix round 1 (review m4): a curly quote makes a text UCS-2 (70 characters a segment), so a text's quotes come back straight
-  if (step.kind === "reply" && step.channel === "sms") written = written.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  // re-review f2: dashes and the ellipsis do the same, so they come back as ASCII too
+  if (step.kind === "reply" && step.channel === "sms")
+    written = written.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/…/g, "...");
   const max = step.kind === "reply" ? (step.channel === "sms" ? REPLY_SMS_MAX : DRAFT_MAX) : step.kind === "draft" ? DRAFT_MAX : NOTE_MAX;
   if (written === "" || written.length > max || CONTROL.test(written) || LINK.test(written)) throw bad();
+  if (step.kind === "reply" && written.includes("[removed]")) throw bad(); // re-review f3: a hidden number or address is never written back
   if (AMOUNT.test(written)) throw new AiError("AI_AMOUNT", null, null, usage);
   return { ...out, output: written };
 }

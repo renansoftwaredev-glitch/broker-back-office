@@ -36,6 +36,7 @@ describe("replyInput", () => {
     expect(thread("My new cell is (312) 555-0199, call me")).toBe("Contact: My new cell is [removed], call me");
     expect(thread("Call +1 (312) 555-0199 today")).toBe("Contact: Call [removed] today");
     expect(thread("Ring 555-0199 after 5")).toBe("Contact: Ring [removed] after 5");
+    expect(thread("Office 312–555–0199 or 312‑555‑0199")).toBe("Contact: Office [removed] or [removed]");
     expect(thread("Or 312.555.0199 or +13125550199")).toBe("Contact: Or [removed] or [removed]");
     expect(thread("Email ana.silva+jobs@example.co.uk please")).toBe("Contact: Email [removed] please");
     // what is not a phone number stays: times, dates, short numbers, an amount's digits

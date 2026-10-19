@@ -18,7 +18,8 @@ const NAME_MAX = 100;
 // Fix round 1 (review I1): an email address, and a phone-like number (7 or more digits with + ( ) . - or single spaces between them), written
 // in a message never reach the AI. Applied after the transcript mask (cards, SSNs, long digit runs); times, dates and short numbers stay.
 const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi;
-const PHONE = /\+?\(?\d(?:[().+-]*\s?[().+-]*\d){6,}\)?/g;
+// separators include the dash family (U+2010–U+2015) that Word, Outlook and pasted signatures write (re-review f1)
+const PHONE = /\+?\(?\d(?:[().+\-‐-―]*\s?[().+\-‐-―]*\d){6,}\)?/g;
 // the mask leaves the "+" of a long international number before its "[removed]"
 const hide = (text: string) => mask(text).replace(EMAIL, "[removed]").replace(PHONE, "[removed]").replace(/\+\s?\[removed\]/g, "[removed]");
 

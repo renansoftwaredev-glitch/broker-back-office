@@ -293,6 +293,13 @@ describe("reply", () => {
     expect(sentTo(email.ai.create).system).not.toMatch(/Plain characters only/);
   });
 
+  it("a text's dashes and ellipsis come back plain; a reply that writes [removed] is refused", async () => {
+    expect((await reply("Thursday — 8–10 am… see you").run).output).toBe("Thursday - 8-10 am... see you");
+    expect(sentTo(reply("Yes.").ai.create).system).toMatch(/never write it/);
+    expect(await code(reply("We will call you at [removed].").run)).toBe("AI_BAD_OUTPUT");
+    expect(await code(reply("Write to [removed].", "email").run)).toBe("AI_BAD_OUTPUT");
+  });
+
   it("an empty answer, a link, control characters or an amount is refused, its cost counted", async () => {
     for (const text of ["  ", "Book at https://example.com", "Book at www.example.com", "Yes\u0007"]) expect(await code(reply(text).run)).toBe("AI_BAD_OUTPUT");
     const priced = reply("The visit is $89.");

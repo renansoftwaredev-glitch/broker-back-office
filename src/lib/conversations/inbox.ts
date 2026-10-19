@@ -91,7 +91,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
   if (!conversation) return null;
   const mine = { client_id: clientId, contact_id: conversation.contact_id };
   const [contact, messages, calls, star, deals, tasks, scheduled, notes] = await Promise.all([
-    supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).single(),
+    supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).maybeSingle(),
     supabase
       .from("messages")
       .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc, ai_assist")
@@ -132,6 +132,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
       .limit(THREAD_LIMIT),
   ]);
   if (contact.error) throw new Error(`could not load the contact (${contact.error.code})`);
+  if (!contact.data) return null; // deleted meanwhile (C163): not found, like a missing conversation
   const messageRows = rows(messages, "load the messages");
   const callRows = rows(calls, "load the calls");
   const noteRows = rows(notes, "load the notes");
