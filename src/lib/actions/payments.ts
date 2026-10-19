@@ -532,7 +532,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
         .is("provider_tried_at", null)
         .select("id, number");
       if (error) throw dbFailure(error, "save the invoice");
-      if (!rows?.length) throw fail(CHANGED_MEANWHILE);
+      if (!rows?.length) throw fail(changedWords(data.kind)); // an estimate says so (C142 i)
       ({ id, number } = rows[0] as { id: number; number: string });
       // a coupon taken off or changed frees its use on this invoice
       const freed = held.filter((couponId) => couponId !== kept?.id);
@@ -599,7 +599,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
             const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).eq("coupon_id", coupon.id);
             if (freeError) throw dbFailure(freeError, "take off the coupon");
           }
-          throw fail(CHANGED_MEANWHILE);
+          throw fail(changedWords(data.kind));
         }
       } else couponDropped = true;
     }

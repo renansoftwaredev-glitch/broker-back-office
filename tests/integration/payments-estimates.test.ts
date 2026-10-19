@@ -676,3 +676,29 @@ test("the accepted estimate's invoice: a save between its read and the claim is 
   expect(shop.onStripe().map((i) => [i.amount_due, i.items?.[0]?.description])).toEqual([[310_000, "Kitchen remodel and permit"]]);
   expect(ok(await admin.from("invoices").select("status, total_cents").eq("id", id).single(), "read the invoice")).toEqual({ status: "open", total_cents: 310_000 });
 });
+
+// C142 (i), Task C134 review N-4: a save of a draft estimate that another tab sends between its read and its write says "estimate"
+test("a draft estimate sent from another tab while it is being saved says the estimate changed", async () => {
+  const c = (await stripeShop("Estimate draft raced")).c;
+  const { ana, deal } = await customer(c);
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft(estimateOf(c, ana, deal));
+  if (!saved.ok) throw new Error(saved.error);
+  const real = owner.client as unknown as { from: (table: string) => unknown };
+  let raced = false;
+  session.client = new Proxy(real, {
+    get(target, key, receiver) {
+      if (key !== "from") return Reflect.get(target, key, receiver);
+      return (table: string) => {
+        // the save reads the client's settings after the estimate: the other tab's send claims it in between
+        if (table === "payment_settings" && !raced) {
+          raced = true;
+          superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${saved.data.id} returning id`);
+        }
+        return real.from(table);
+      };
+    },
+  });
+  expect(await saveInvoiceDraft({ ...estimateOf(c, ana, deal), invoice_id: saved.data.id })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
+  expect(raced).toBe(true);
+});
