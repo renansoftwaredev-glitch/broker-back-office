@@ -6,19 +6,47 @@
 --    that never texted, a call to a contact who never texted). Exactly one per client that has numbers: a partial unique index; the first
 --    number in becomes it; when it is deleted the oldest number left takes over; the backfill makes each client's oldest number its default.
 --    Workflow texts are unchanged: they go through the client's Messaging Service, which picks the sender (no From).
---  * messaging_settings.number_buy_claimed_at: a number being bought for the client (Add a number), so a double click or a retry never buys
---    two; the service role sets and clears it after the owner's or admin's check in TypeScript.
+--  * private.number_buy_claims: a number being bought for the client (Add a number), so a double click or a retry never buys two; claimed
+--    and released through two definer functions for the service role, after the owner's or admin's check in TypeScript. Its own table, so
+--    a claim writes no audit row (fix round 1, m3, Ruling EN352).
 --  * Row-level security unchanged: members read phone_numbers; the name and the default change only through the two definer functions below,
 --    for owners and admins (CR007), with one refusal (PN001) for a number that is missing, another client's, or unreachable (no MFA).
 
 alter table public.phone_numbers
-  add column label text constraint phone_numbers_label_check check (label is null or (label = btrim(label) and char_length(label) between 1 and 60)),
+  add column label text constraint phone_numbers_label_check check (label is null or (label = btrim(label, E' \t\r\n') and char_length(label) between 1 and 60)),
   add column number_type text constraint phone_numbers_number_type_check check (number_type is null or number_type in ('local', 'toll_free', 'mobile')),
   add column is_default boolean not null default false;
 
 create unique index phone_numbers_one_default on public.phone_numbers (client_id) where is_default;
 
-alter table public.messaging_settings add column number_buy_claimed_at timestamptz;
+-- ---------------------------------------------------------------- the buy claim (one buy at a time per client)
+
+create table private.number_buy_claims (
+  client_id bigint primary key references public.clients (id) on delete cascade,
+  claimed_at timestamptz not null default now()
+);
+alter table private.number_buy_claims enable row level security;
+revoke all on private.number_buy_claims from public, anon, authenticated, service_role;
+
+-- The claim's time, or null while another buy holds it; a claim older than 2 minutes [A] lapses (a server that stopped mid-buy).
+create function public.number_buy_claim(p_client_id bigint) returns timestamptz
+language sql security definer set search_path = ''
+as $$
+  insert into private.number_buy_claims as c (client_id, claimed_at) values (p_client_id, clock_timestamp())
+  on conflict (client_id) do update set claimed_at = excluded.claimed_at where c.claimed_at < clock_timestamp() - interval '2 minutes'
+  returning c.claimed_at;
+$$;
+revoke execute on function public.number_buy_claim(bigint) from public, anon, authenticated;
+grant execute on function public.number_buy_claim(bigint) to service_role;
+
+-- Only the buyer's own claim (its time) is released, never a later buyer's.
+create function public.number_buy_release(p_client_id bigint, p_claimed_at timestamptz) returns void
+language sql security definer set search_path = ''
+as $$
+  delete from private.number_buy_claims c where c.client_id = p_client_id and c.claimed_at = p_claimed_at;
+$$;
+revoke execute on function public.number_buy_release(bigint, timestamptz) from public, anon, authenticated;
+grant execute on function public.number_buy_release(bigint, timestamptz) to service_role;
 
 -- ---------------------------------------------------------------- the first number in becomes the default
 
@@ -86,7 +114,8 @@ select private.phone_numbers_default_backfill();
 
 -- ---------------------------------------------------------------- owners and admins: a number's name, and the default
 
--- The number this member reaches (aal2, their clients), locked; else PN001, the same for a missing id and another client's number.
+-- The number this member reaches (aal2, their clients); else PN001, the same for a missing id and another client's number. No row lock:
+-- phone_number_default_set takes the client's advisory lock after it.
 create function private.phone_number_reached(p_phone_number_id bigint) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
@@ -104,13 +133,13 @@ end;
 $$;
 revoke execute on function private.phone_number_reached(bigint) from public, anon, authenticated, service_role;
 
--- The name, trimmed; blank clears it. More than 60 characters is refused by the column's check (23514).
+-- The name, trimmed of spaces, tabs and new lines; blank clears it. More than 60 characters is refused by the column's check (23514).
 create function public.phone_number_label_set(p_phone_number_id bigint, p_label text) returns void
 language plpgsql security definer set search_path = ''
 as $$
 begin
   perform private.phone_number_reached(p_phone_number_id);
-  update public.phone_numbers n set label = nullif(btrim(p_label), '') where n.id = p_phone_number_id;
+  update public.phone_numbers n set label = nullif(btrim(p_label, E' \t\r\n'), '') where n.id = p_phone_number_id;
 end;
 $$;
 revoke execute on function public.phone_number_label_set(bigint, text) from public, anon, service_role;

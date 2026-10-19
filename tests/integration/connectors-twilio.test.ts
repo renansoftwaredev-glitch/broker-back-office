@@ -324,7 +324,7 @@ test("a number that needs an address, an unreadable price, or a lost buy answer 
   twilio.failBuy = [{ status: 500 }];
   expect(await as(owner, () => buyTwilioNumber({ client_id: c, e164: "+13125550144", monthly_price: "1.15" }))).toEqual({
     ok: false,
-    error: "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice.",
+    error: "Not sure it was bought. Choose the number and press Yes, buy it again: it looks in your Twilio account first and never buys a number twice.",
   });
   expect(twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /IncomingPhoneNumbers\.json$/.test(r.path))).toHaveLength(1);
   expect(await numbersOf(c)).toEqual([]);

@@ -88,7 +88,8 @@ export type MockAccount = {
   brands: MockBrand[];
   campaigns: MockCampaign[];
 };
-export type MockAnswer = { status: number; body?: unknown };
+// `sold` (Task R4b-4 fix round 1, m1): a buy that Twilio completes although this answer says otherwise (a sale the app did not see)
+export type MockAnswer = { status: number; body?: unknown; sold?: boolean };
 export type MockA2pError = { error_code: number; description: string };
 export type MockBrand = { sid: string; status: string; identity_status: string; brand_type: string; errors: MockA2pError[] };
 export type MockCampaign = { service: string; sid: string; campaign_status: string; errors: MockA2pError[] };
@@ -291,7 +292,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       const found = mock.available.find((a) => a.phone_number === form.PhoneNumber);
       if (fail) {
         // a lost answer still buys the number at Twilio (the app cannot tell)
-        if (fail.status >= 500 && found) mock.addNumber(account, found.phone_number);
+        if ((fail.status >= 500 || fail.sold) && found) mock.addNumber(account, found.phone_number);
         return json(response, fail.status, fail.body ?? {});
       }
       if (account.type === "Trial") return error(response, 400, 21404, "Trial accounts are allowed only one Twilio number");

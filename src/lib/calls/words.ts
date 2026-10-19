@@ -41,15 +41,40 @@ export function cellE164(raw: string): string | null {
   return e164 && /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) ? e164 : null;
 }
 
+/** Task R4b-4 fix round 1, I-1 (Ruling EN350): calls go to US and Canada geographic numbers only. The NANP area codes that are not: premium
+ *  (900; 976 as an area code too), the N11 service codes, the NANP's Caribbean and Atlantic member countries, the US territories in the
+ *  Caribbean and the Pacific, and the non-geographic personal and carrier codes. Checked 2026-10-19 (nationalnanpa.com could not be
+ *  reached from this machine; Wikipedia's "Area codes in the Caribbean" and the NANP member list were read). call_start holds the same list
+ *  (private.call_destination_refused; dial.test.ts checks the two match). */
+export const REFUSED_AREA_CODES = [
+  "900", "976",
+  "211", "311", "411", "511", "611", "711", "811", "911",
+  // Bahamas, Barbados, Anguilla, Antigua, British Virgin Islands, Cayman, Bermuda, Grenada, Turks and Caicos, Jamaica (658), Montserrat,
+  // Sint Maarten, St Lucia, Dominica, St Vincent, Dominican Republic (809, 829, 849), Trinidad and Tobago, St Kitts and Nevis, Jamaica (876)
+  "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849", "868", "869", "876",
+  // US Virgin Islands, Northern Mariana Islands, Guam, American Samoa, Puerto Rico (787, 939)
+  "340", "670", "671", "684", "787", "939",
+  // non-geographic: personal communications (5XX) and 700
+  "500", "533", "544", "566", "577", "588", "700",
+] as const;
+/** The premium exchange inside ordinary area codes ((213) 976-xxxx). */
+export const REFUSED_EXCHANGES = ["976"] as const;
+
+/** Whether a number is one calls may go to: a US or Canada geographic number (EN350). */
+export const callableE164 = (e164: string): boolean =>
+  /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) &&
+  !(REFUSED_AREA_CODES as readonly string[]).includes(e164.slice(2, 5)) &&
+  !(REFUSED_EXCHANGES as readonly string[]).includes(e164.slice(5, 8));
+
 /** Task R4b-4: a number typed in the top bar's dialer, as E.164: a US or Canada number written any common way ((484) 555-0123, 484.555.0123,
- *  +1 484 555 0123); null for letters (no vanity words), another country, or an impossible area code or exchange. */
+ *  +1 484 555 0123); null for letters (no vanity words), another country, an impossible area code or exchange, or a refused one (EN350). */
 export function dialE164(raw: string): string | null {
   const typed = raw.trim();
   if (!/^\+?[0-9 ().-]+$/.test(typed)) return null;
   const digits = typed.replace(/\D/g, "");
   const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
   if (typed.startsWith("+") && digits.length !== 11) return null; // a + is +1 here
-  return /^[2-9][0-9]{2}[2-9][0-9]{6}$/.test(ten) ? `+1${ten}` : null;
+  return callableE164(`+1${ten}`) ? `+1${ten}` : null;
 }
 
 /** (484) 555-0123 for a US or Canada number, else as stored (no phone library in the dialer). */
@@ -58,6 +83,7 @@ export const spokenNumber = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\
 /** Task R4b-4 (EN344): what stops this person calling on this client, in the same words on every Call button and in the dialer, with
  *  where to fix it (a Settings page's slug); null when nothing is missing. Staff get no link for the number: an owner connects it. */
 export function missingWords(ready: CallReady, admin: boolean): { words: string; link: { slug: string; text: string } | null } | null {
+  if (ready.missing === "pack") return { words: MY_CALLS_WORDS.notSetUp, link: null }; // funding, credit repair (fix round 1, m4)
   if (ready.missing === "cell") return { words: MY_CALLS_WORDS.needCell, link: { slug: "my-calls", text: "Add your cell in Settings, My calls" } };
   if (ready.missing !== "number") return null;
   return admin
@@ -115,6 +141,7 @@ export const MY_CALLS_WORDS = {
   needCell: "To call by your phone, we ring your cell first.",
   needNumber: "Calls need a phone number on this business.",
   needNumberStaff: "Calls need a phone number on this business. Ask an owner to connect a phone number.",
+  notSetUp: "Calls are not set up for this business.", // a funding or credit-repair client: its texts go through GoHighLevel only
   ringing: "Calling your phone. Answer it and press 1, and we connect you.",
   demo: "Demo: not called.",
   notConnected: "Texting and calling is not connected for this business. An owner or admin can connect it in Settings, Connections.",

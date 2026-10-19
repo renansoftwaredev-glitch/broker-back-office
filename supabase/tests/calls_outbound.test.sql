@@ -187,10 +187,9 @@ select is(pg_temp.start((select m from fx), (select k from fx)) ->> 'refused', '
 reset role;
 update messaging_settings set holds = '{"all": false, "workflows": []}' where client_id = (select a from fx);
 select is((select count(*) from calls), (select calls from before_gate), 'a refused or asked call writes nothing');
-select ok((pg_temp.start((select s from fx), (select uk from fx)) ->> 'call_id') is not null,
-  'a number whose zone cannot be told, with no zone set (ZN001), asks nothing and rings (fix round 2, N-9)');
+-- R4b-4 fix round 1 (EN350): calls go to US and Canada numbers only, so a UK number (whose zone cannot be told, ZN001) is refused first
+select throws_ok($$select pg_temp.start((select s from fx), (select uk from fx))$$, 'CL010', null, 'a number outside the US and Canada: refused (EN350)');
 reset role;
-delete from calls where contact_id = (select uk from fx); -- out of the way of the staff call's checks below
 -- "Call anyway" (p_anyway) goes on a closed day, never through Do not disturb
 insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Closed', (now() at time zone 'UTC')::date - 1, (now() at time zone 'UTC')::date + 1 from fx;
 select is(pg_temp.start((select m from fx), (select b from fx), null, 'aal2', true), '{"refused": "DND"}'::jsonb, 'Call anyway never goes through Do not disturb');

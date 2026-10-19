@@ -93,7 +93,7 @@ export async function attachNumber(auth: TwilioAuth, serviceSid: string, numberS
   }
 }
 
-/** Up to SEARCH_SIZE [A] available local numbers with texting, by US area code or by city and state, that need no address on file (EN114);
+/** Up to SEARCH_SIZE [A] available local numbers with texting and calls, by US area code or by city and state, that need no address on file (EN114);
  *  "address" when Twilio found some but every one needs an address. Task R4b-4: a list to choose from, with each number's place. */
 export const SEARCH_SIZE = 10;
 type Available = { phone_number: string; friendly_name?: string; address_requirements?: string; locality?: string | null; region?: string | null };
@@ -106,7 +106,7 @@ export async function searchLocal(
     auth,
     "api",
     `/2010-04-01/Accounts/${auth.accountSid}/AvailablePhoneNumbers/US/Local.json`,
-    { query: { ...near, SmsEnabled: "true", ExcludeAllAddressRequired: "true", PageSize: String(SEARCH_SIZE) } },
+    { query: { ...near, SmsEnabled: "true", VoiceEnabled: "true", ExcludeAllAddressRequired: "true", PageSize: String(SEARCH_SIZE) } }, // fix round 1, m7
   );
   const usable = found.filter((n) => n.address_requirements === "none" && /^\+1[2-9][0-9]{9}$/.test(n.phone_number));
   if (usable.length === 0 && found.length > 0) return "address";

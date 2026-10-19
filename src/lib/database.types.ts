@@ -1565,14 +1565,14 @@ isOneToOne: false
                   ]
                 },"messaging_settings": {
                   Row: {
-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"number_buy_claimed_at": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"number_buy_claimed_at"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"number_buy_claimed_at"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3853,6 +3853,12 @@ isOneToOne: false
                            },
 "notification_add":
 { Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
+                           },
+"number_buy_claim":
+{ Args: { "p_client_id": number }; Returns: string
+                           },
+"number_buy_release":
+{ Args: { "p_claimed_at": string,"p_client_id": number }; Returns: undefined
                            },
 "number_calls_set":
 { Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_record_calls"?: boolean,"p_record_notice"?: string,"p_ring_seconds": number,"p_transcribe_calls"?: boolean,"p_voice_on": boolean }; Returns: undefined

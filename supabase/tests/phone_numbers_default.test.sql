@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(47);
+select plan(59);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -64,7 +64,8 @@ select has_column('public', 'phone_numbers', 'is_default', 'and a default flag')
 select col_not_null('public', 'phone_numbers', 'is_default', 'never null');
 select col_default_is('public', 'phone_numbers', 'is_default', 'false', 'false unless set');
 select has_column('public', 'phone_numbers', 'number_type', 'and its type when known');
-select has_column('public', 'messaging_settings', 'number_buy_claimed_at', 'a buy in progress is claimed on the client''s messaging settings');
+select hasnt_column('public', 'messaging_settings', 'number_buy_claimed_at', 'the buy claim is not on messaging settings (fix round 1, m3: no audit rows)');
+select has_table('private', 'number_buy_claims', 'a buy in progress is claimed in its own private table');
 select has_index('public', 'phone_numbers', 'phone_numbers_one_default', 'one default per client, by a partial unique index');
 
 -- the first number in becomes the default; the next does not
@@ -82,6 +83,7 @@ select throws_ok($$update phone_numbers set label = repeat('x', 61) where id = (
 select lives_ok($$update phone_numbers set label = repeat('x', 60) where id = (select a1 from fx)$$, '60 is fine');
 select throws_ok($$update phone_numbers set label = '' where id = (select a1 from fx)$$, '23514', null, 'an empty name is null, not empty');
 select throws_ok($$update phone_numbers set label = ' Front desk' where id = (select a1 from fx)$$, '23514', null, 'a name has no outer spaces');
+select throws_ok($$update phone_numbers set label = E'Front desk\t' where id = (select a1 from fx)$$, '23514', null, 'nor an outer tab or new line (fix round 1, n2)');
 select throws_ok($$update phone_numbers set number_type = 'pager' where id = (select a1 from fx)$$, '23514', null, 'local, toll_free or mobile');
 select lives_ok($$update phone_numbers set number_type = 'toll_free' where id = (select a1 from fx)$$, 'toll_free is a type');
 update phone_numbers set label = null, number_type = null where id = (select a1 from fx);
@@ -91,7 +93,7 @@ update phone_numbers set label = null, number_type = null where id = (select a1 
 select lives_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), '  Front desk  ')$$, 'the owner names a number');
 reset role;
 select is((select label from phone_numbers where id = (select a2 from fx)), 'Front desk', 'trimmed');
-select lives_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), '   ')$$, 'a blank name');
+select lives_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), E' \t\n ')$$, 'a blank name (spaces, a tab, a new line)');
 reset role;
 select is((select label from phone_numbers where id = (select a2 from fx)), null, 'clears it');
 select throws_ok($$select pg_temp.label_as((select m from fx), (select a2 from fx), repeat('y', 61))$$, '23514', null, '61 characters: refused');
@@ -140,6 +142,27 @@ select is(private.phone_numbers_default_backfill(), 1, 'the backfill sets one cl
 select is(pg_temp.defaults('B'), array['+13125550202'], 'its oldest number');
 select is(pg_temp.defaults('C'), array['+13125550301'], 'a client that has one keeps it');
 select is(private.phone_numbers_default_backfill(), 0, 'run again: nothing to do');
+
+-- ---------------------------------------------------------------- the buy claim (fix round 1, m3, Ruling EN352): one buy at a time per client
+
+create temp table claims (n int, at timestamptz);
+insert into claims select 1, public.number_buy_claim((select id from clients where name = 'A'));
+select ok((select at is not null from claims where n = 1), 'the first buyer claims the client');
+select is(public.number_buy_claim((select id from clients where name = 'A')), null, 'a second buyer while it is held: no claim');
+select ok(public.number_buy_claim((select id from clients where name = 'C')) is not null, 'another client is claimed on its own');
+select lives_ok($$select public.number_buy_release((select id from clients where name = 'A'), now() - interval '1 hour')$$, 'a release with another time');
+select is(public.number_buy_claim((select id from clients where name = 'A')), null, 'leaves the claim');
+select lives_ok($$select public.number_buy_release((select id from clients where name = 'A'), (select at from claims where n = 1))$$, 'its own release');
+select ok(public.number_buy_claim((select id from clients where name = 'A')) is not null, 'frees it');
+update private.number_buy_claims set claimed_at = now() - interval '3 minutes' where client_id = (select id from clients where name = 'A');
+select ok(public.number_buy_claim((select id from clients where name = 'A')) is not null, 'a claim older than 2 minutes lapses');
+select is((select count(*)::int from audit_log where action like 'settings.%' and client_id in (select id from clients)), 0, 'no audit row for a claim');
+select is(
+  (select array_agg(p.proname::text || ':' || r.rolname::text order by p.proname::text, r.rolname::text) from pg_proc p cross join pg_roles r
+    where p.pronamespace = 'public'::regnamespace and p.proname in ('number_buy_claim', 'number_buy_release')
+      and r.rolname in ('anon', 'authenticated', 'service_role') and has_function_privilege(r.rolname, p.oid, 'execute')),
+  array['number_buy_claim:service_role', 'number_buy_release:service_role'],
+  'only the service role claims and releases, after the owner''s or admin''s check in TypeScript');
 
 -- ---------------------------------------------------------------- row-level security unchanged: members read, never write
 

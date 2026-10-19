@@ -162,6 +162,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   CL007: "A call's outcome can be changed for 15 minutes after it is chosen. This one can no longer change.",
   CL008: "You already have a call ringing. Finish it first.",
   CL009: "To call in this browser, choose Browser or Both in Settings, My calls.",
+  CL010: "This contact's number is outside the US and Canada, so it cannot be called from here.", // R4b-4 fix round 1 (EN350)
   // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
   // not reachable now reads the same (no oracle)
   PN001: "This number was not found. Refresh the page.",

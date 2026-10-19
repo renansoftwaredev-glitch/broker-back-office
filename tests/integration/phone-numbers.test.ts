@@ -14,7 +14,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh
 import { dialNumber, saveMyCalls, startCall } from "@/lib/actions/calls";
 import { attachTwilioNumbers, buyTwilioNumber, connectTwilio, findTwilioNumbers } from "@/lib/actions/connections";
 import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
 const admin = localAdmin();
@@ -110,7 +110,8 @@ test("a new number asks first; the yes makes a contact with the source Dialer, a
 
 test("letters, another country and a client the member does not reach are refused; nothing is made", async () => {
   const { clientId } = await twilioClient("Dialer refusals");
-  for (const number of ["1-800-FLOWERS", "+44 20 7946 0958", "555-0123"]) {
+  // fix round 1, I-1 (EN350): premium, N11, Caribbean, Pacific and non-geographic numbers too
+  for (const number of ["1-800-FLOWERS", "+44 20 7946 0958", "555-0123", "(876) 555-0123", "(900) 555-0199", "(911) 555-0123", "(787) 555-0123"]) {
     expect(await as(owner, () => dialNumber({ clientId, number, create: true }))).toEqual({ ok: false, error: "Enter a US or Canada number, like (312) 555-0123." });
   }
   const outsider = await fx.member("staff"); // assigned to nothing
@@ -118,6 +119,17 @@ test("letters, another country and a client the member does not reach are refuse
   const staff = await fx.member("staff", [clientId]); // staff on the client may dial
   expect(await as(staff, () => dialNumber({ clientId, number: "(484) 555-0124" }))).toEqual({ ok: true, data: { ask: true, phone: "(484) 555-0124" } });
   expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "read the contacts")).toEqual([]);
+});
+
+test("call_start refuses a contact whose number is outside the US and Canada, in words, and nothing rings (fix round 1, I-1)", async () => {
+  const { clientId, account } = await twilioClient("Destination refused");
+  const jo = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Jo", phone: "+18765550111", timezone: openZone() }).select("id").single(), "add Jo").id;
+  expect(await as(owner, () => startCall({ clientId, contactId: jo }))).toEqual({
+    ok: false,
+    error: "This contact's number is outside the US and Canada, so it cannot be called from here.",
+  });
+  expect(account.calls).toHaveLength(0);
+  expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "read the calls")).toEqual([]);
 });
 
 // ---------------------------------------------------------------- the default number (EN345)
@@ -176,6 +188,8 @@ test("the search lists Twilio's numbers by area code, or by city and state, with
   expect(await as(owner, () => findTwilioNumbers({ client_id: clientId, city: "allentown", state: "pa" }))).toMatchObject({ ok: true, data: { numbers: [{ e164: "+14845550123" }] } });
   const search = twilio.requests.filter((r) => r.path.endsWith("/AvailablePhoneNumbers/US/Local.json")).at(-1)!;
   expect([search.query?.get("InLocality"), search.query?.get("InRegion"), search.query?.get("AreaCode")]).toEqual(["allentown", "PA", null]);
+  // fix round 1, m7: numbers that text and take calls
+  expect([search.query?.get("SmsEnabled"), search.query?.get("VoiceEnabled")]).toEqual(["true", "true"]);
   expect(await as(owner, () => findTwilioNumbers({ client_id: clientId }))).toMatchObject({ ok: false, fieldErrors: { area_code: "Enter an area code, or a city and its state." } });
   expect(await as(owner, () => findTwilioNumbers({ client_id: clientId, city: "Allentown" }))).toMatchObject({ ok: false, fieldErrors: { state: "Enter the state's two letters, like PA." } });
   const staff = await fx.member("staff", [clientId]);
@@ -200,7 +214,8 @@ test("two presses of Buy buy one number; it is recorded once, local, the default
   // as a number connected today: on the client's Messaging Service for texts; its calls are left as they were until Take calls here
   expect(account.services[0]!.numbers).toEqual([bought.sid]);
   expect(bought.voice_url ?? "").toBe("");
-  expect(ok(await admin.from("messaging_settings").select("number_buy_claimed_at").eq("client_id", clientId).single(), "read the claim").number_buy_claimed_at).toBeNull();
+  // the claim is released, and it wrote no audit row (fix round 1, m3)
+  expect(ok(await admin.from("audit_log").select("action").eq("client_id", clientId).eq("action", "settings.messaging_settings.update"), "read the settings audit")).toEqual([]);
   const audit = ok(await admin.from("audit_log").select("action").eq("client_id", clientId).eq("action", "messaging.number_bought"), "read the audit");
   expect(audit).toHaveLength(1);
 });
@@ -210,23 +225,49 @@ test("a retry after a lost answer finds the number in the account and records it
   twilio.available = [{ phone_number: "+14845550168", friendly_name: "(484) 555-0168", address_requirements: "none" }];
   twilio.failBuy = [{ status: 500 }]; // Twilio bought it, the answer was lost
   const buy = () => as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550168", monthly_price: "1.15" }));
-  expect(await buy()).toEqual({ ok: false, error: "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice." });
+  expect(await buy()).toEqual({
+    ok: false,
+    error: "Not sure it was bought. Choose the number and press Yes, buy it again: it looks in your Twilio account first and never buys a number twice.",
+  });
   expect(await numberRows(clientId)).toEqual([]);
   expect(await buy()).toEqual({ ok: true, data: { e164: "+14845550168" } });
   expect(buys(account)).toBe(1);
   expect((await numberRows(clientId)).map((n) => n.e164)).toEqual(["+14845550168"]);
   // a stale claim (a server that stopped mid-buy) does not block the next buy for long
-  await admin.from("messaging_settings").update({ number_buy_claimed_at: new Date(Date.now() - 5 * 60_000).toISOString() }).eq("client_id", clientId);
+  superuserExec(`insert into private.number_buy_claims (client_id, claimed_at) values (${clientId}, now() - interval '5 minutes') on conflict (client_id) do update set claimed_at = excluded.claimed_at`);
   twilio.available = [{ phone_number: "+14845550169", friendly_name: "(484) 555-0169", address_requirements: "none" }];
   expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550169", monthly_price: "1.15" }))).toEqual({ ok: true, data: { e164: "+14845550169" } });
   // a claim held now: the second buyer is told to wait, and nothing is bought
-  await admin.from("messaging_settings").update({ number_buy_claimed_at: new Date().toISOString() }).eq("client_id", clientId);
+  superuserExec(`insert into private.number_buy_claims (client_id, claimed_at) values (${clientId}, now()) on conflict (client_id) do update set claimed_at = excluded.claimed_at`);
   twilio.available = [{ phone_number: "+14845550170", friendly_name: "(484) 555-0170", address_requirements: "none" }];
   expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550170", monthly_price: "1.15" }))).toEqual({
     ok: false,
     error: "A number is being bought for this business now. Wait a minute, then refresh the page.",
   });
   expect(buys(account)).toBe(2);
+});
+
+test("a buy Twilio refuses for a number it sold a moment before is found in the account and recorded (fix round 1, m1)", async () => {
+  const { clientId, account } = await twilioClient("Number buy refused but sold", 0);
+  twilio.available = [{ phone_number: "+14845550171", friendly_name: "(484) 555-0171", address_requirements: "none" }];
+  twilio.failBuy = [{ status: 400, body: { code: 21422, message: "PhoneNumber is not available" }, sold: true }];
+  expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550171", monthly_price: "1.15" }))).toEqual({ ok: true, data: { e164: "+14845550171" } });
+  expect(buys(account)).toBe(1);
+  expect((await numberRows(clientId)).map((n) => n.e164)).toEqual(["+14845550171"]);
+});
+
+test("a number the account already holds for something else is never taken as bought (fix round 1, m2)", async () => {
+  const { clientId, account } = await twilioClient("Number buy owned", 0);
+  const words = "This number is already in the Twilio account and set up for something else. Use it from Settings, Connections, which says what that changes.";
+  // an SMS address of its own (another app)
+  twilio.addNumber(account, "+14845550181", { sms_url: "https://example.test/sms" });
+  expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550181", monthly_price: "1.15" }))).toEqual({ ok: false, error: words });
+  // on another Messaging Service of the account
+  const held = twilio.addNumber(account, "+14845550182");
+  account.services.push({ sid: `MG${"c".repeat(32)}`, friendly_name: "Another app", inbound_request_url: null, use_inbound_webhook_on_number: false, numbers: [held.sid] });
+  expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550182", monthly_price: "1.15" }))).toEqual({ ok: false, error: words });
+  expect(buys(account)).toBe(0);
+  expect(await numberRows(clientId)).toEqual([]);
 });
 
 test("staff cannot buy", async () => {

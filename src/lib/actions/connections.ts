@@ -752,17 +752,22 @@ const buySchema = z.object({
   monthly_price: z.string().regex(/^[0-9]{1,4}(\.[0-9]{1,4})?$/, "Find a number first"),
 });
 
-// [A] a buy's claim stops counting after this long, so a server that stopped mid-buy never blocks the next one for long
-const BUY_CLAIM_MS = 2 * 60_000;
 const BUY_BUSY = "A number is being bought for this business now. Wait a minute, then refresh the page.";
-const BUY_UNSURE = "Not sure it was bought. Press Buy again: it looks in your Twilio account first and never buys a number twice.";
+// fix round 1, m5: the words name the buttons there are (Choose, then Yes, buy it)
+const BUY_UNSURE = "Not sure it was bought. Choose the number and press Yes, buy it again: it looks in your Twilio account first and never buys a number twice.";
+// fix round 1, m2: a number of the account that is set up for something else is never taken as bought; Connections connects it, with its warning
+const OWNED_ELSEWHERE = "This number is already in the Twilio account and set up for something else. Use it from Settings, Connections, which says what that changes.";
+// a number of the account this buy may take as its own: one set up for nothing else (no SMS address or app of its own; its Messaging
+// Service is checked when it is added)
+const setUpForNothing = (n: { sms_url?: string | null; sms_application_sid?: string | null }) => !n.sms_url && !n.sms_application_sid;
 
 /**
  * The owner's yes to "Buy <number> for $<price> a month on your Twilio account?": the price is read again and nothing is bought when it is
- * not the one shown. At most once (Task R4b-4): the client's buy claim (messaging_settings.number_buy_claimed_at) lets one buy run at a
- * time, and the account is asked for the number first, so a second press or a retry after a lost answer records the number Twilio already
- * sold instead of buying another. Bought in the client's own account, recorded (audited, ids only; local; the default when it is the
- * first) and added to its service, as a number connected today is: its calls stay as they were until Take calls here is switched on.
+ * not the one shown. At most once (Task R4b-4): the client's buy claim (number_buy_claim, its own private table: fix round 1, m3, EN352)
+ * lets one buy run at a time, and the account is asked for the number first, so a second press or a retry after a lost answer records the
+ * number Twilio already sold instead of buying another; a refused buy looks again (m1). A number the account holds for something else is
+ * refused (m2). Bought in the client's own account, added to its service (as a number connected today is: its calls stay as they were
+ * until Take calls here is switched on), then recorded (audited, ids only; local; the default when it is the first).
  */
 export async function buyTwilioNumber(input: { client_id: number; e164: string; monthly_price: string }): Promise<ActionResult<{ e164: string }>> {
   return attempt(async () => {
@@ -778,32 +783,42 @@ export async function buyTwilioNumber(input: { client_id: number; e164: string; 
     if (!price) throw fail(TWILIO_PRICE_UNREAD);
     if (price !== data.monthly_price) throw fail("The price changed: check it again");
 
-    const claimedAt = new Date().toISOString();
-    const claim = await db
-      .update("messaging_settings", { number_buy_claimed_at: claimedAt })
-      .or(`number_buy_claimed_at.is.null,number_buy_claimed_at.lt.${new Date(Date.now() - BUY_CLAIM_MS).toISOString()}`)
-      .select("client_id");
+    const claim = await db.rpc("number_buy_claim", {});
     if (claim.error) throw dbFailure(claim.error, "buy the number");
-    if (!claim.data?.length) throw fail(BUY_BUSY);
+    const claimedAt = claim.data as string | null;
+    if (!claimedAt) throw fail(BUY_BUSY);
     try {
-      let bought: { sid: string; phone_number: string } | null;
+      let bought: Awaited<ReturnType<typeof ownedNumber>>;
       try {
         bought = await ownedNumber(auth, data.e164);
       } catch (failure) {
         return twilioFailed(failure, client, "look for the number");
       }
+      if (bought && !setUpForNothing(bought)) throw fail(OWNED_ELSEWHERE);
       if (!bought) {
         try {
           bought = await buyNumber(auth, data.e164);
         } catch (failure) {
           console.error("twilio: buy a number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
           if (failure instanceof ProviderError && failure.status !== null && failure.status >= 400 && failure.status < 500) {
-            throw fail(failure.status === 401 ? INACTIVE_WORDS : "Twilio did not sell this number. Find another one.");
-          }
-          if (failure instanceof ProviderError && !failure.reached) throw fail("Twilio did not answer, so nothing was bought. Try again.");
-          throw fail(BUY_UNSURE);
+            if (failure.status === 401) throw fail(INACTIVE_WORDS);
+            // m1: Twilio refuses a number it sold a moment before (an earlier buy whose answer was lost): look again before saying no
+            const again = await ownedNumber(auth, data.e164).catch(() => null);
+            if (!again || !setUpForNothing(again)) throw fail("Twilio did not sell this number. Find another one.");
+            bought = again;
+          } else if (failure instanceof ProviderError && !failure.reached) throw fail("Twilio did not answer, so nothing was bought. Try again.");
+          else throw fail(BUY_UNSURE);
         }
       }
+      // added for texting first: a number on another Messaging Service is refused before anything is recorded (m2)
+      let added: Awaited<ReturnType<typeof attachNumber>>;
+      try {
+        added = await attachNumber(auth, serviceSid, bought.sid);
+      } catch (failure) {
+        console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+        throw fail("The number was bought, but it could not be added for texting. Choose it and press Yes, buy it again: nothing more is bought.");
+      }
+      if (added === "elsewhere") throw fail(OWNED_ELSEWHERE);
       const known = await db.select("phone_numbers", "id").eq("provider", "twilio").eq("provider_ref", bought.sid).maybeSingle();
       if (known.error) throw dbFailure(known.error, "save the number");
       if (!known.data) {
@@ -813,15 +828,9 @@ export async function buyTwilioNumber(input: { client_id: number; e164: string; 
         const typed = await db.update("phone_numbers", { number_type: "local" }).eq("id", recorded.data as number);
         if (typed.error) console.error("twilio: the number's type not recorded", { code: typed.error.code, clientId: client });
       }
-      try {
-        await attachNumber(auth, serviceSid, bought.sid);
-      } catch (failure) {
-        console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
-        throw fail("The number was bought, but it could not be added for texting. Refresh the list and tick it.");
-      }
       return { ok: true, data: { e164: bought.phone_number } };
     } finally {
-      const released = await db.update("messaging_settings", { number_buy_claimed_at: null }).eq("number_buy_claimed_at", claimedAt);
+      const released = await db.rpc("number_buy_release", { p_claimed_at: claimedAt });
       if (released.error) console.error("twilio: the buy claim not released", { code: released.error.code, clientId: client }); // it lapses
     }
   });
