@@ -152,6 +152,9 @@ describe("laterDefault", () => {
   ])("%s", (now, want) => {
     expect(laterDefault(Date.parse(now), "America/Chicago")).toBe(want);
   });
+  it("the hour before clocks fall back opens past the repeated hour, never minutes away", () => {
+    expect(laterDefault(Date.parse("2026-11-01T05:59:30Z"), "America/Chicago")).toBe("2026-11-01T02:00"); // 00:59:30 CDT
+  });
   it("a zone half an hour off still opens on its own whole hour", () => {
     expect(laterDefault(Date.parse("2026-10-19T00:53:00Z"), "Asia/Kolkata")).toBe("2026-10-19T08:00"); // 06:23 there
   });

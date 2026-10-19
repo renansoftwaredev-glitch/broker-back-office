@@ -600,7 +600,7 @@ test("a Stripe draft cut off more than a day ago is not made at Stripe again, an
   expect(await send(id)).toEqual({ ok: false, error: KEPT });
   superuserQuery(`update public.invoices set provider_tried_at = provider_tried_at - interval '23 hours 1 minute' where id = ${id} returning id`);
   const posts = stripe.requests.filter((r) => r.account === shop.account && r.method === "POST").length;
-  expect(await send(id)).toEqual({ ok: false, error: "Stripe may have made this invoice more than a day ago, so it is not made again. An owner or admin can remove the draft and make a new one." });
+  expect(await send(id)).toEqual({ ok: false, error: "Stripe may have made this invoice about a day ago, so it is not made again. An owner or admin can remove the draft and make a new one." });
   expect(stripe.requests.filter((r) => r.account === shop.account && r.method === "POST")).toHaveLength(posts);
   expect(await row(id)).toMatchObject({ status: "draft", provider_invoice_id: null, sent_at: null });
   session.client = owner.client;

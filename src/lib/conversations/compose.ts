@@ -1,7 +1,7 @@
 // The Conversations composer's rules and words (Task R4a-2). Pure, with no server imports: the composer (a client component), the actions,
 // the template lint (tests/unit/packs/template-quality.test.ts) and the tests read the same lists.
 import { firstSmsText } from "@/lib/automation/first-sms";
-import { cityOf, isoToWallClock } from "@/lib/time";
+import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 import { localDay } from "./words";
 
 // ---- texts: GSM-7 or UCS-2 segments
@@ -85,7 +85,13 @@ const fmt = (at: Date, timeZone: string, options: Intl.DateTimeFormatOptions) =>
 
 /** Send later's first time (C161), as the date-and-time field holds it: the next whole hour after an hour from now in the client's zone,
  *  so 1 to 2 hours ahead, never minutes away inside the edit cut-off. */
-export const laterDefault = (now: number, timeZone: string) => `${isoToWallClock(new Date(now + 7_200_000).toISOString(), timeZone).slice(0, 14)}00`;
+export function laterDefault(now: number, timeZone: string): string {
+  const hourAfter = (ms: number) => `${isoToWallClock(new Date(now + ms).toISOString(), timeZone).slice(0, 14)}00`;
+  const first = hourAfter(7_200_000);
+  // the hour before clocks fall back: the repeated hour reads as its first time, minutes away, so the next one is taken (C164 review m1)
+  const at = wallClockToIso(first, timeZone);
+  return at && Date.parse(at) - now >= 3_600_000 ? first : hourAfter(10_800_000);
+}
 
 /** A future time in words: "Today 6:00 PM, Chicago time", "Tomorrow 9:00 AM, Chicago time", "Wed, Oct 21, 9:30 AM, Chicago time". */
 export function laterWords(iso: string, now: Date, timeZone: string): string {

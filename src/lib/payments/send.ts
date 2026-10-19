@@ -121,7 +121,7 @@ export async function hostInvoice(db: ScopedDb, read: SendableInvoice, provider:
   // Task C164 (C144, C134 review N-3): Stripe keeps an idempotency key for 24 hours, so a call cut off before that may have made an invoice
   // the same keys would no longer find: none is made again (an owner removes the draft; Stripe never emails the one it may hold)
   if (provider.key === "stripe" && Date.now() - Date.parse(triedAt) > IDEMPOTENCY_SAFE_MS)
-    throw fail(`${name} may have made this invoice more than a day ago, so it is not made again. An owner or admin can remove the draft and make a new one.`);
+    throw fail(`${name} may have made this invoice about a day ago, so it is not made again. An owner or admin can remove the draft and make a new one.`);
   try {
     const contact = { email: person.email?.trim() || null, name: [person.first_name, person.last_name].filter(Boolean).join(" ").trim() || null };
     const made = await provider.createInvoice!(
