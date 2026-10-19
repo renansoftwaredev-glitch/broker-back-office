@@ -11,7 +11,7 @@ import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
-import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
+import { bulkState, describeEvent, FORMER_MEMBER, finalText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
 import { agencyOnly, agencyOnlyKeys, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
 import type { FolderRecord } from "./folders";
 import { GOALS, type Goal, templateGoal } from "./goals";
@@ -773,7 +773,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     ) as Record<string, string>,
     setAside: rows(setAsideRows, "load the events set aside").map((e) => ({
       id: e.id,
-      text: `${triggerSpec(e.kind)?.label ?? "An event"}, ${when(e.created_at)}: it could not be checked against this workflow (${reasonText(e.error_code)}).`,
+      text: `${triggerSpec(e.kind)?.label ?? "An event"}, ${when(e.created_at)}: it could not be checked against this workflow (${finalText(e.error_code)}).`,
     })),
   };
 }

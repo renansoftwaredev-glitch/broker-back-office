@@ -11,7 +11,7 @@ import { actionSpec } from "./catalog";
 import { type ConditionFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, firstNodeId, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
-import { duration, failureTitle, reasonText, recurringWords, windowWords } from "./describe";
+import { duration, failureTitle, finalText, reasonText, recurringWords, windowWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec, DescribeNames } from "./registry";
 import { splitNoun, splitPath, splitSeed } from "./split";
@@ -184,7 +184,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
   function fail(node: ActionNode, spec: ActionSpec, code: string, detail: Record<string, string>, opts: { task?: boolean; channel?: "sms" | "email"; rendered?: Texts } = {}): Next {
     const onFail = node.on_fail ?? { mode: spec.defaultOnFail };
     const mode = opts.task ? "task" : onFail.mode;
-    const words = `${reasonText(code)}${detail.key ? ` (${detail.key})` : ""}`;
+    const words = `${finalText(code)}${detail.key ? ` (${detail.key})` : ""}`;
     const base = { nodeId: node.id, reason: code, ...(opts.rendered ? { rendered: opts.rendered } : {}) };
     if (mode === "stop") {
       steps.push({ ...base, kind: "failed", detail, text: `Would fail: ${words}. The run would stop here.` });
@@ -282,7 +282,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
         continue;
       }
       // a block: the email fallback, on for someone who opted out, else the step's on_fail (a task by default)
-      const words = reason === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : reasonText(reason);
+      const words = reason === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : finalText(reason);
       const toEmail = decision.fallback === "email" && channel === "sms" && fallback !== null;
       const goesOn = reason === "OPTED_OUT" || reason === "DND" || decision.fallback === "none";
       const onFail = node.on_fail ?? { mode: spec.defaultOnFail };

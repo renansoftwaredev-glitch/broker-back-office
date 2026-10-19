@@ -838,7 +838,7 @@ const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING"]);
 const linkFailure = (error: unknown): string | null => (error instanceof Error && LINK_CODES.has(error.message) ? error.message : null);
 
 // `keys`: the placeholders the texts use; a link is made only when asked for (and the review link only when the client has one). Task 85b:
-// the "Send a document for signature" step fills its fields' values from the same context.
+// the "Send a document to sign" step fills its fields' values from the same context.
 export async function placeholderContext(ctx: StepContext, keys: string[] = []): Promise<PlaceholderContext> {
   const { run, client } = ctx;
   let contact: PlaceholderContext["contact"] = null;

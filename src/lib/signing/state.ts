@@ -1,4 +1,4 @@
-import { reasonText } from "@/lib/automation/describe";
+import { finalText, reasonText } from "@/lib/automation/describe";
 
 // A signing request's status in words for staff (engine Task 84b). Pure: the lists and the request page read the email outcome in SQL
 // (signing_email_states, fix round 1 I2), so a request with many events still reads right.
@@ -55,8 +55,9 @@ export function signingState(status: string, email: EmailState | null, signers?:
   if (email?.emailed) return { words: open!, waiting: false };
   if (email?.last_kind === "email_unknown") return { words: `${lead}Not known whether the email went`, waiting: true };
   if (email?.last_kind !== "email_blocked" || !email.last_code) return { words: `${lead}Not sent yet`, waiting: true };
-  const why = `${lead}Not sent yet: ${reasonText(email.last_code)}`;
-  return { words: email.last_decision === "block" ? `${why}. It is not tried again until you send it again.` : why, waiting: true };
+  const block = email.last_decision === "block";
+  const why = `${lead}Not sent yet: ${(block ? finalText : reasonText)(email.last_code)}`;
+  return { words: block ? `${why}. It is not tried again until you send it again.` : why, waiting: true };
 }
 
 /** "Every 3 days, 1 of 3 sent": the reminders that went (the `reminded` events), never the slots the sweep claimed (fix round 1, I1). */

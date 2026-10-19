@@ -550,3 +550,8 @@ test("an AI draft is never written in a test, and the steps after it read a samp
     ["", "completed", "The run would end here."],
   ]);
 });
+
+test("a block in the test run never says it tries again (C142 a)", async () => {
+  const steps = await simulateRun(def([text("n_text0001", "Hi")]), lookups({ gate: vi.fn(async (): Promise<GateDecision> => ({ decision: "block", reason: "DB_40001", fallback: "none", first_sms: false })) }));
+  expect(steps[0]).toMatchObject({ kind: "blocked", text: "Would not send: the database was busy. The run goes on." });
+});

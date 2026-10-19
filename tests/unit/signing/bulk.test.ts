@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { type BulkItem, bulkCounts, bulkItemState } from "@/lib/signing/bulk";
-import { handoffWords } from "@/lib/signing/state";
+import { handoffWords, signingState } from "@/lib/signing/state";
 
 // Task 87: a bulk send's progress in words (each contact's status, the groups the progress bar counts) and a hand-off in the history.
 const NOW = Date.parse("2026-10-14T15:00:00Z");
@@ -55,4 +55,16 @@ test("a hand-off reads who handed it to whom and why", () => {
     "Mia Owner replaced Bo Boss with Cy Dale (cy@example.com): Bo left",
   );
   expect(handoffWords("not a detail")).toBe("Handed to someone else");
+});
+
+test("a contact that will not be tried again never reads 'so it tries again'; one on hold still does (C142 a)", () => {
+  expect(bulkItemState(item({ status: "failed", reason: "DB_40001" }), NOW).why).toBe("The database was busy");
+  expect(bulkItemState(item({ status: "skipped", reason: "GHL_UNREACHABLE" }), NOW).why).toBe("GoHighLevel could not be reached");
+  expect(bulkItemState(made({ emailed: false, last_kind: "email_blocked", last_code: "DB_40001", last_decision: "block" }), NOW).why).toBe("The database was busy");
+  expect(bulkItemState(made({ emailed: false, last_kind: "email_blocked", last_code: "DB_40001", last_decision: "hold" }), NOW).why).toBe(
+    "The database was busy, so it tries again. It is tried again within the hour.",
+  );
+  const blocked = { emailed: false, last_kind: "email_blocked", last_code: "DB_40001" };
+  expect(signingState("sent", { ...blocked, last_decision: "block" }).words).toBe("Not sent yet: the database was busy. It is not tried again until you send it again.");
+  expect(signingState("sent", { ...blocked, last_decision: "hold" }).words).toBe("Not sent yet: the database was busy, so it tries again");
 });
