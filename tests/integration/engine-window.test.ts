@@ -11,10 +11,31 @@ import { publishWorkflow, tick } from "./engine-fixture";
 const admin = localAdmin();
 let fx: Fixture;
 
-// Saturday 2026-10-17 15:00 UTC: 10:00 AM in Chicago (the client), 8:00 AM in Los Angeles
-const SATURDAY = Date.parse("2026-10-17T15:00:00Z");
-// Monday 2026-10-19 9:01 AM in Chicago
-const MONDAY = Date.parse("2026-10-19T14:01:00Z");
+// Task C167: the days come from the real clock (the claim compares a held run's time with the database's clock, so a fixed Monday that
+// has passed wakes it at once). The Monday at least 2 days ahead, and the Saturday before it, as calendar days (YYYY-MM-DD).
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const MONDAY_DAY = (() => {
+  let ms = Date.parse(`${day(Date.now())}T00:00:00Z`) + 2 * 86_400_000;
+  while (new Date(ms).getUTCDay() !== 1) ms += 86_400_000;
+  return day(ms);
+})();
+const SATURDAY_DAY = day(Date.parse(`${MONDAY_DAY}T00:00:00Z`) - 2 * 86_400_000);
+// The instant a zone's wall clock reads `date` at `time`, found with Intl alone (not the app's own time helpers, so a bug there still fails
+// these tests): the whole-hour or half-hour offset whose instant reads back as that date and time.
+function wall(date: string, time: string, timeZone: string): number {
+  const read = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  for (let half = -28; half <= 28; half++) {
+    const ms = Date.parse(`${date}T${time}:00Z`) - half * 1_800_000;
+    if (read.format(ms).replace(", ", "T") === `${date}T${time}`) return ms;
+  }
+  throw new Error(`no instant reads ${date} ${time} in ${timeZone}`);
+}
+const iso = (ms: number) => new Date(ms).toISOString();
+// Saturday 10:00 AM in Chicago (the client): outside the window
+const SATURDAY = wall(SATURDAY_DAY, "10:00", "America/Chicago");
+// Monday 9:00 AM in Chicago, when the window opens; the tick runs a minute after
+const OPENS = iso(wall(MONDAY_DAY, "09:00", "America/Chicago"));
+const MONDAY = Date.parse(OPENS) + 60_000;
 const WEEKDAYS = { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" };
 
 const flow = (nodes: WorkflowNode[], settings: Partial<WorkflowDefinition["settings"]> = {}): WorkflowDefinition => ({
@@ -86,8 +107,8 @@ test("an email outside the send window waits for it, then sends once", async () 
   await tick({ now: () => SATURDAY, providers: { email: email.sender } });
 
   const held = await runOf(workflowId);
-  expect([held.status, held.node_id, held.error_code, at(held.next_run_at)]).toEqual(["active", "n_mail0001", "SEND_WINDOW", "2026-10-19T14:00:00.000Z"]);
-  expect((await history(held.id)).filter((e) => e.kind === "held")).toEqual([{ kind: "held", reason_code: "SEND_WINDOW", node_id: "n_mail0001", detail: { until: "2026-10-19T14:00:00.000Z" } }]);
+  expect([held.status, held.node_id, held.error_code, at(held.next_run_at)]).toEqual(["active", "n_mail0001", "SEND_WINDOW", OPENS]);
+  expect((await history(held.id)).filter((e) => e.kind === "held")).toEqual([{ kind: "held", reason_code: "SEND_WINDOW", node_id: "n_mail0001", detail: { until: OPENS } }]);
   expect(email.sent).toEqual([]);
   expect(ok(await admin.from("messages").select("id").eq("client_id", c.id), "read the messages")).toEqual([]);
 
@@ -136,9 +157,9 @@ test("the window uses the contact's zone and falls back to the client's", async 
     await tick({ now: () => SATURDAY, providers: { email: fakeEmail().sender } });
     return at((await runOf(workflowId)).next_run_at);
   };
-  expect(await opening("Los Angeles", "America/Los_Angeles")).toBe("2026-10-19T16:00:00.000Z"); // Monday 9:00 AM in Los Angeles
-  expect(await opening("No zone", null)).toBe("2026-10-19T14:00:00.000Z"); // the client's: Monday 9:00 AM in Chicago
-  expect(await opening("Business", "America/Los_Angeles", { timezone: "business" })).toBe("2026-10-19T14:00:00.000Z");
+  expect(await opening("Los Angeles", "America/Los_Angeles")).toBe(iso(wall(MONDAY_DAY, "09:00", "America/Los_Angeles"))); // Monday 9:00 AM in Los Angeles
+  expect(await opening("No zone", null)).toBe(OPENS); // the client's: Monday 9:00 AM in Chicago
+  expect(await opening("Business", "America/Los_Angeles", { timezone: "business" })).toBe(OPENS);
 });
 
 // a window always only narrows sending: inside it, the message goes at once
