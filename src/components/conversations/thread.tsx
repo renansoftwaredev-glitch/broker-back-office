@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
 import { CallNotes } from "@/components/call-notes";
-import { CallButton, CallOutcome } from "@/components/calls";
+import { CallButton, CallOutcome, NoPhoneCall } from "@/components/calls";
 import { Composer, type ComposerProps } from "@/components/conversations/composer";
 import { DeletedNote, NoteActions } from "@/components/conversations/note";
 import { ScheduledActions } from "@/components/conversations/scheduled";
@@ -30,7 +30,8 @@ import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/wo
 // Task R4a-3: an internal note sits in time order too, marked "Internal note" with its author, so it is never taken for a message; its author
 // may edit or delete it for 15 minutes; a deleted one says "Note deleted"
 // Task R4b-1: the header's Call rings the person's cell, then the contact (ring-my-phone); each call says who made it, where it stands, its
-// outcome buttons (a call made or answered; changeable for 15 minutes) and Call back
+// outcome buttons (a call made or answered; changeable for 15 minutes) and Call back. Task R4b-4: the header's "Call <first name>" sits
+// beside Star and Archive, shown even when calling is not set up (pressing it says what is missing) and, disabled, for a contact with no phone
 type Entry = { at: string } & (
   | { kind: "message"; m: Thread["messages"][number] }
   | { kind: "call"; c: Thread["calls"][number] }
@@ -76,12 +77,13 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
           <p className="meta">
             {[formatPhone(contact.phone) || "No phone", owner ? `Owner: ${owner}` : "No owner", conversation.archived_at ? "Archived" : null].filter(Boolean).join(" · ")}
           </p>
-          {contact.phone && (
-            <div className="mt-1.5">
-              <CallButton clientId={clientId} contactId={contact.id} phone={formatPhone(contact.phone)} ready={calling.ready} admin={calling.admin} />
-            </div>
-          )}
         </div>
+        {/* Task R4b-4 (EN344): Call <first name> beside the thread's own buttons, always; what is missing opens under it when pressed */}
+        {contact.phone ? (
+          <CallButton clientId={clientId} contactId={contact.id} phone={formatPhone(contact.phone)} ready={calling.ready} admin={calling.admin} label={`Call ${first}`} compact />
+        ) : (
+          <NoPhoneCall label={`Call ${first}`} />
+        )}
         <ThreadActions
           id={conversation.id}
           unread={conversation.unread}

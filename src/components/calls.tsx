@@ -6,27 +6,32 @@ import { AppLink } from "@/components/app-link";
 import { usePhone } from "@/components/phone";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSubmit } from "@/components/use-submit";
 import { saveMyCalls, setCallOutcome, startCall } from "@/lib/actions/calls";
 import type { CallReady } from "@/lib/calls/ready";
 import { micProblem } from "@/lib/calls/mic";
-import { CALL_MODES, type CallMode, MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
+import { CALL_MODES, type CallMode, missingWords, MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
 
 // Calls out by ring-my-phone (Task R4b-1) and in this browser (Task R4b-2, through the client's PhoneProvider): the Call button on a phone
 // number (the thread's header, a call's Call back, the contact page, the deal page), a call's outcome buttons in the thread, and Settings > My calls. Each press is one action; what happened is said in a
 // polite status line, a refusal in an alert; the actions refresh the page so the thread shows the call.
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
-/** Call (or Call back): names the number it calls. When the person cannot call yet, a plain line says what is missing and where to add it.
- *  Task R4b-2: in this browser or by their phone; Both asks which, the last choice on this device first. A browser call checks the
- *  microphone first; a blocked or missing one says what to do and offers the phone instead (when they have a cell). */
-export function CallButton({ clientId, contactId, phone, ready, admin, label = "Call" }: {
+/** Call (or Call back): names the number it calls. Task R4b-2: in this browser or by their phone; Both asks which, the last choice on this
+ *  device first. A browser call checks the microphone first; a blocked or missing one says what to do and offers the phone instead (when
+ *  they have a cell). Task R4b-4 (EN344): the button always shows; when the person cannot call yet, pressing it says what is missing and
+ *  where to add it (missingWords, the dialer's words). `compact`: the words are for screen readers below 768 px (the thread's header);
+ *  `start`: pressed once as it appears (the dialer, after it found or made the contact). */
+export function CallButton({ clientId, contactId, phone, ready, admin, label = "Call", compact = false, start = false }: {
   clientId: number;
   contactId: number;
   phone: string; // as people write it: (312) 555-0111
   ready: CallReady;
   admin: boolean;
-  label?: "Call" | "Call back";
+  label?: string;
+  compact?: boolean;
+  start?: boolean;
 }) {
   const browser = usePhone();
   const [busy, setBusy] = useState(false);
@@ -45,25 +50,14 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
   useEffect(() => {
     if (choosing) firstChoice.current?.focus();
   }, [choosing]);
-  if (ready.missing === "cell") {
-    return (
-      <span className="text-xs text-muted-foreground">
-        {MY_CALLS_WORDS.needCell} <AppLink href={`/clients/${clientId}/settings/my-calls`}>Open My calls</AppLink>
-      </span>
-    );
-  }
-  if (ready.missing === "number") {
-    return (
-      <span className="text-xs text-muted-foreground">
-        {admin ? MY_CALLS_WORDS.needNumber : MY_CALLS_WORDS.needNumberStaff} <AppLink href={`/clients/${clientId}/settings/connections`}>Open Connections</AppLink>
-      </span>
-    );
-  }
+  const missing = missingWords(ready, admin);
+  const [shown, setShown] = useState(false); // the missing words, once Call is pressed
   // a demo agency's call is recorded, never made (EN283); the browser only where this client's pages hold the dialer
   const ways: Way[] = ready.demo ? ["phone"] : ready.ways.filter((w) => w === "phone" || browser.available);
 
   function press() {
     if (busy) return;
+    if (missing) return setShown(true);
     if (ways.length < 2) return void call(ways[0] ?? "phone");
     setStatus("");
     setProblem("");
@@ -119,12 +113,21 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
     }
   }
 
+  // the dialer's Call: pressed once as it appears
+  const started = useRef(false);
+  useEffect(() => {
+    if (!start || started.current) return;
+    started.current = true;
+    press();
+  });
+
   return (
     <span className="inline-flex max-w-full flex-col items-start gap-1">
       <Button ref={callButton} type="button" variant="outline" size="sm" onClick={press} aria-disabled={busy} aria-label={`${label} ${phone}`}>
         <Phone aria-hidden="true" />
-        {label}
+        <span className={compact ? "max-md:sr-only" : undefined}>{label}</span>
       </Button>
+
       {choosing && (
         <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5" onKeyDown={(event) => event.key === "Escape" && notNow()}>
           {choosing.map((w, i) => (
@@ -149,7 +152,13 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
       )}
       {/* always in the page, so the first words are announced (review N-5) */}
       <span role="status" className="text-xs text-muted-foreground">
-        {status}
+        {shown && missing ? (
+          <>
+            {missing.words} {missing.link && <AppLink href={`/clients/${clientId}/settings/${missing.link.slug}`}>{missing.link.text}</AppLink>}
+          </>
+        ) : (
+          status
+        )}
       </span>
       {asking && (
         <span className="flex flex-wrap gap-1.5">
@@ -180,6 +189,32 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
         </Button>
       )}
     </span>
+  );
+}
+
+const NO_PHONE = "No phone number on this contact";
+
+/** The thread header's Call for a contact with no phone (Task R4b-4, EN344): shown but disabled, the reason as its tooltip and its
+ *  description; the words are for screen readers below 768 px, as the Call beside it. */
+export function NoPhoneCall({ label }: { label: string }) {
+  const id = useId();
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button type="button" variant="outline" size="sm" aria-disabled="true" aria-describedby={id}>
+              <Phone aria-hidden="true" />
+              <span className="max-md:sr-only">{label}</span>
+            </Button>
+          }
+        />
+        <TooltipContent>{NO_PHONE}</TooltipContent>
+      </Tooltip>
+      <span id={id} hidden>
+        {NO_PHONE}
+      </span>
+    </>
   );
 }
 

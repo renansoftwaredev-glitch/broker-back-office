@@ -1,0 +1,258 @@
+"use client";
+
+import { Check, ChevronDown, Phone, Search } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { NumberCallSettings } from "@/components/phone-number-settings";
+import { FormError, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { RowMenu } from "@/components/ui/row-menu";
+import { useSubmit } from "@/components/use-submit";
+import { buyTwilioNumber, type FoundNumbers, findTwilioNumbers } from "@/lib/actions/connections";
+import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
+import { spokenNumber } from "@/lib/calls/words";
+import type { NumberCalls } from "@/lib/connectors/twilio/spec";
+
+// Settings > Phone numbers (Task R4b-4, Ruling EN345): one row per number of the client: its name, the number, Local or Toll-free when
+// known, and Default; owners and admins rename it and make it the default from the row's menu. "Call settings" opens the number's own
+// settings under its row (moved here from the Connections page's Twilio row; staff read them in one sentence). Add a number (owners and
+// admins, Twilio connected): search Twilio's numbers by area code or by city and state, choose one, and buy it only after the yes to
+// "Buy <number> for $<price> a month on your Twilio account?", the price being Twilio's.
+export type PhoneNumberRow = NumberCalls & { label: string | null; number_type: string | null; is_default: boolean };
+const TYPE_WORDS: Record<string, string> = { local: "Local", toll_free: "Toll-free", mobile: "Mobile" };
+
+export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa }: {
+  clientId: number;
+  number: PhoneNumberRow;
+  admin: boolean;
+  editable: boolean; // owners and admins while Twilio is connected: the call settings are a form
+  business: string;
+  hipaa: boolean;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [status, setStatus] = useState("");
+  const [problem, setProblem] = useState("");
+  const menu = useRef<HTMLButtonElement>(null);
+  const settingsId = useId();
+  const spoken = spokenNumber(number.e164);
+  const name = number.label ?? spoken;
+
+  async function makeDefault() {
+    setStatus("");
+    setProblem("");
+    try {
+      const done = await makeNumberDefault({ phoneNumberId: number.id });
+      if (!done.ok) return setProblem(done.error);
+      setStatus(`${name} is the default number now.`);
+      router.refresh();
+    } catch {
+      setProblem("Could not reach the server. Check your connection and try again.");
+    }
+  }
+
+  return (
+    <li className="flex flex-col border-t">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5 max-md:px-4">
+        <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-surface-2 max-md:hidden">
+          <Phone className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold [overflow-wrap:anywhere]">{name}</p>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-muted-foreground">
+            {number.label && <span className="tabular-nums">{spoken}</span>}
+            {number.number_type && TYPE_WORDS[number.number_type] && <span>{TYPE_WORDS[number.number_type]}</span>}
+            {number.is_default && (
+              <Chip tone="brand">
+                <Check aria-hidden="true" />
+                Default
+              </Chip>
+            )}
+            <span>{number.voice_on ? "Takes calls here" : "Calls not taken here"}</span>
+          </p>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="ghost" size="sm" aria-expanded={open} aria-controls={settingsId} onClick={() => setOpen(!open)}>
+            Call settings
+            <ChevronDown aria-hidden="true" className={open ? "rotate-180 motion-reduce:transition-none" : undefined} />
+            <span className="sr-only">: {name}</span>
+          </Button>
+          {admin && (
+            <RowMenu
+              label={`More for ${name}`}
+              triggerRef={menu}
+              items={[
+                { label: "Rename", run: () => setRenaming(true), opens: true },
+                ...(number.is_default ? [] : [{ label: "Make default", run: () => void makeDefault() }]),
+              ]}
+            />
+          )}
+        </div>
+      </div>
+      <p role="status" className="px-5 text-sm empty:hidden max-md:px-4">
+        {status}
+      </p>
+      {problem && (
+        <p role="alert" className="px-5 pb-2 text-sm text-destructive max-md:px-4">
+          {problem}
+        </p>
+      )}
+      {renaming && (
+        <RenameForm
+          number={number}
+          onDone={(saved) => {
+            setRenaming(false);
+            if (saved !== undefined) setStatus(saved ? `Renamed to ${saved}.` : "Name cleared.");
+            menu.current?.focus();
+          }}
+        />
+      )}
+      {open && (
+        <div id={settingsId} className="px-5 pb-5 pl-[4.5rem] max-md:px-4">
+          <NumberCallSettings clientId={clientId} number={number} business={business} hipaa={hipaa} admin={editable} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+// The name, at most 60 characters [A]; blank clears it. Escape or Cancel closes it; focus goes back to the row's menu.
+function RenameForm({ number, onDone }: { number: PhoneNumberRow; onDone: (saved?: string) => void }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const id = `label_${number.id}`;
+  const errorId = useId();
+  useEffect(() => document.getElementById(id)?.focus(), [id]);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const label = String(new FormData(event.currentTarget).get(id) ?? "").trim();
+    if (!(await submit(() => setNumberLabel({ phoneNumberId: number.id, label })))) return;
+    router.refresh();
+    onDone(label);
+  }
+
+  return (
+    <form
+      ref={formRef}
+      method="post"
+      onSubmit={onSubmit}
+      onKeyDown={(event) => event.key === "Escape" && onDone()}
+      noValidate
+      aria-label={`Rename ${spokenNumber(number.e164)}`}
+      className="flex flex-wrap items-end gap-2 px-5 pb-4 pl-[4.5rem] max-md:px-4"
+    >
+      <div className="w-full max-w-80">
+        <TextField label="Name" id={id} maxLength={60} autoComplete="off" defaultValue={number.label ?? ""} hint="Up to 60 characters, like Front desk." error={fieldErrors.label} />
+      </div>
+      <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>
+        Save name
+      </Button>
+      <Button type="button" variant="ghost" onClick={() => onDone()}>
+        Cancel
+      </Button>
+      <FormError id={errorId} message={error && !fieldErrors.label ? error : null} />
+    </form>
+  );
+}
+
+/** Add a number: search Twilio's available local numbers in the client's own account, choose one, and buy it after the price question. */
+export function AddNumber({ clientId }: { clientId: number }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [found, setFound] = useState<FoundNumbers | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const errorId = useId();
+  const questionId = useId();
+  const yes = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (chosen) yes.current?.focus();
+  }, [chosen]);
+
+  async function onSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    setChosen(null);
+    setFound(null);
+    const form = new FormData(event.currentTarget);
+    const field = (name: string) => String(form.get(name) ?? "").trim() || undefined;
+    const result = await submit(() => findTwilioNumbers({ client_id: clientId, area_code: field("area_code"), city: field("city"), state: field("state") }));
+    setFound(result);
+    if (result) setStatus(`Twilio has ${result.numbers.length} ${result.numbers.length === 1 ? "number" : "numbers"}. Twilio's price for a local number: $${result.monthly_price} a month.`);
+  }
+
+  async function buy() {
+    if (!found || !chosen || busy) return;
+    const done = await submit(() => buyTwilioNumber({ client_id: clientId, e164: chosen, monthly_price: found.monthly_price }));
+    setChosen(null);
+    if (!done) return;
+    setFound(null); // a second buy needs a new search and price
+    setStatus(`Bought ${spokenNumber(done.e164)}. It texts for this business now; turn on Take calls here in its call settings to take calls.`);
+    router.refresh();
+  }
+
+  return (
+    <section aria-labelledby="add-number-title" className="card flex min-w-0 flex-col gap-4 p-5 max-md:p-4">
+      <div>
+        <h2 id="add-number-title" className="section-title">
+          Add a number
+        </h2>
+        <p className="meta">A new local number from Twilio, bought in this business&apos;s own Twilio account. Twilio bills it there each month.</p>
+      </div>
+      <form ref={formRef} method="post" onSubmit={onSearch} noValidate aria-label="Search Twilio's numbers" className="flex flex-wrap items-end gap-3">
+        <div className="w-36 max-md:w-full">
+          <TextField label="Area code" id="area_code" inputMode="numeric" maxLength={3} autoComplete="off" error={fieldErrors.area_code} />
+        </div>
+        <p className="pb-2 text-[0.8125rem] text-muted-foreground">or</p>
+        <div className="w-56 max-md:w-full">
+          <TextField label="City" id="city" maxLength={60} autoComplete="off" error={fieldErrors.city} />
+        </div>
+        <div className="w-24 max-md:w-full">
+          <TextField label="State" id="state" maxLength={2} autoComplete="off" hint="Like PA" error={fieldErrors.state} />
+        </div>
+        <Button type="submit" variant="outline" disabled={busy} className="mb-px">
+          <Search aria-hidden="true" />
+          Search
+        </Button>
+      </form>
+      <FormError id={errorId} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      <p role="status" className="text-sm empty:hidden">
+        {status}
+      </p>
+      {found && (
+        <ul aria-label="Numbers Twilio has" className="flex max-w-2xl flex-col rounded-md border">
+          {found.numbers.map((n) => (
+            <li key={n.e164} className="flex flex-wrap items-center justify-between gap-3 border-t px-3.5 py-2.5 first:border-t-0">
+              <span>
+                <span className="block font-semibold tabular-nums">{spokenNumber(n.e164)}</span>
+                {n.place && <span className="block text-xs text-muted-foreground">{n.place}</span>}
+              </span>
+              <Button type="button" variant={chosen === n.e164 ? "default" : "outline"} size="sm" aria-pressed={chosen === n.e164} onClick={() => setChosen(n.e164)}>
+                Choose<span className="sr-only"> {spokenNumber(n.e164)}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {found && chosen && (
+        <div role="group" aria-labelledby={questionId} className="flex max-w-2xl flex-col gap-2.5 rounded-md border bg-surface-2 p-4">
+          <p id={questionId} className="text-[0.9375rem] font-semibold">
+            Buy {spokenNumber(chosen)} for ${found.monthly_price} a month on your Twilio account?
+          </p>
+          <p className="meta">The price is Twilio&apos;s. The number texts for this business at once; turn on Take calls here in its call settings to take calls.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button ref={yes} type="button" disabled={busy} onClick={() => void buy()}>
+              Yes, buy it
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setChosen(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

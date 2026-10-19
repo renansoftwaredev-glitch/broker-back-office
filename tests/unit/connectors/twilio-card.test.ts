@@ -8,6 +8,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({})
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }), unstable_rethrow() {}, redirect() {} }));
 
 import { ConnectionsPanel } from "@/components/connections-panel";
+import { NumberCallSettings } from "@/components/phone-number-settings";
 import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
 import type { A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 
@@ -73,25 +74,33 @@ describe("the Twilio card", () => {
   });
 });
 
-// Task 83: each number's call settings on the card (a form for owners and admins, one sentence for everyone else), who bills the minutes,
-// and the call lines of the contact's timeline with the voicemail's own address.
+// Task 83: each number's call settings (a form for owners and admins, one sentence for everyone else), who bills the minutes, and the call
+// lines of the contact's timeline with the voicemail's own address. Task R4b-4 (EN345): the settings moved to Settings, Phone numbers (one
+// NumberCallSettings per number there); the Twilio card keeps who bills calls, the missed-call text and a link to the numbers.
 describe("calls", () => {
   const calls = [
     { id: 4, e164: "+13125550188", voice_on: false, forward_to: [], ring_seconds: 20, voicemail_greeting: null, record_calls: false, record_notice: "This call may be recorded.", transcribe_calls: false },
     { id: 5, e164: "+13125550189", voice_on: true, forward_to: ["+13125550100", "+13125550101"], ring_seconds: 25, voicemail_greeting: "Hi", record_calls: true, record_notice: "This call may be recorded.", transcribe_calls: true },
   ];
-  const withCalls = (admin: boolean) =>
-    card(
-      renderToStaticMarkup(
-        ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "hvac", calls, business: "Northside" }, clientId: 7, admin }),
-      ),
-    );
+  const settings = (admin: boolean, hipaa = false) => calls.map((n) => renderToStaticMarkup(NumberCallSettings({ clientId: 7, number: n, business: "Northside", hipaa, admin }))).join("");
+  const twilioRow = (admin: boolean) =>
+    card(renderToStaticMarkup(ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "hvac", business: "Northside" }, clientId: 7, admin })));
 
-  test("owners and admins get one form per number, with the warning before the first switch-on, and the card says who bills calls", () => {
-    const html = withCalls(true);
-    expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
-    // Task 93: what the missed-call workflow texts, and recording per number (off by default) with what callers hear first
-    expect(html).toContain("We text callers you miss: &quot;Sorry we missed your call at Northside. How can we help?&quot;");
+  test("the Twilio card says who bills calls and what missed callers are texted, and links to the numbers; it holds no call settings", () => {
+    for (const admin of [true, false]) {
+      const html = twilioRow(admin);
+      expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
+      // Task 93: what the missed-call workflow texts
+      expect(html).toContain("We text callers you miss: &quot;Sorry we missed your call at Northside. How can we help?&quot;");
+      expect(html).toMatch(/<a[^>]*href="\/clients\/7\/settings\/phone-numbers"[^>]*>Manage phone numbers<\/a>/);
+      expect(html).not.toContain("Save call settings");
+      expect(html).not.toContain("Calls to +1312555018");
+    }
+  });
+
+  test("owners and admins get one form per number, with the warning before the first switch-on", () => {
+    const html = settings(true);
+    // Task 93: recording per number (off by default) with what callers hear first
     expect(html.match(/name="calls_\d_record"/g)).toHaveLength(2);
     expect(html).toMatch(/name="calls_5_record"[^>]*checked=""/);
     expect(html).toContain("Callers hear &quot;This call may be recorded.&quot; first");
@@ -112,24 +121,18 @@ describe("calls", () => {
 
   // re-review R-5: a healthcare client sees why the switch starts off
   test("a healthcare (hipaa) client's switch says when to turn it on; others do not see that line", () => {
-    const hipaa = card(
-      renderToStaticMarkup(
-        ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "med", hipaa: true, calls, business: "Northside" }, clientId: 7, admin: true }),
-      ),
-    );
-    expect(hipaa.match(/Healthcare: turn this on only once your agreement with Twilio \(a BAA\) covers call transcripts\./g)).toHaveLength(2);
-    expect(withCalls(true)).not.toContain("Healthcare: turn this on");
+    expect(settings(true, true).match(/Healthcare: turn this on only once your agreement with Twilio \(a BAA\) covers call transcripts\./g)).toHaveLength(2);
+    expect(settings(true)).not.toContain("Healthcare: turn this on");
   });
 
   test("staff read the call settings in words, with no field and no button", () => {
-    const html = withCalls(false);
+    const html = settings(false);
     expect(html).toContain("Calls to +13125550188: not taken here.");
     expect(html).toContain(
       "Calls to +13125550189: taken here, ringing +13125550100, +13125550101 for 25 seconds, then voicemail with your own greeting. Calls are recorded; callers hear &quot;This call may be recorded.&quot; first. Recorded calls and voicemails are written out.",
     );
-    expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
     expect(html).not.toContain("<input");
-    expect(html).not.toMatch(/<button[^>]*>(?!Details<)/);
+    expect(html).not.toContain("<button");
   });
 
   test("the timeline reads a call in words and plays a voicemail from the app's own address", async () => {

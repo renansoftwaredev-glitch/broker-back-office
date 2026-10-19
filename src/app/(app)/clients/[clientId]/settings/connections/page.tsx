@@ -83,8 +83,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .maybeSingle(),
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
-    // the client's Twilio numbers (Task 27) and their call settings (Task 83)
-    supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls").eq("client_id", clientId).order("e164"),
+    // the client's Twilio numbers (Task 27); their names and call settings are on Settings, Phone numbers (Task R4b-4)
+    supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
     // the core GHL connection, which GoHighLevel texting rides on (Task 70)
     supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
     // the Business Profile locations whose reviews come in (Task 31)
@@ -96,11 +96,6 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   ]);
   const admin = powers.admin;
   const numberRows = rows(numbers, "load the numbers");
-  // Task R4b-3 re-review R-5: a healthcare (hipaa) pack, the test ai_step_facts and pack_hipaa use, so the transcript switch says why it is off
-  const flags = client.pack_key
-    ? (await supabase.from("packs").select("flags:definition->compliance_flags").eq("key", client.pack_key).eq("version", client.pack_version ?? 0).maybeSingle()).data
-    : null;
-  const hipaa = Array.isArray(flags?.flags) && flags.flags.includes("hipaa");
   // a Resend endpoint (Task 58) is the Resend card's own: made and kept by Connect, never listed or changed as a webhook
   const endpointRows = rows(endpoints, "load the webhooks").filter((e) => e.preset !== "resend");
   const connectionRows = rows(connections, "load the connections");
@@ -201,12 +196,10 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           connections: connectionRows,
           endpoints: endpointRows,
           numbers: numberRows.map((n) => n.e164),
-          calls: numberRows,
           business: client.name,
           lastBooking: lastBooking ? formatDateTime(lastBooking, client.timezone) : null,
           invites: { google: latestInvite("google"), stripe: latestInvite("stripe") },
           packKey: client.pack_key,
-          hipaa,
           // the A2P status through Twilio (Task 29), in words for every member
           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",
           // GoHighLevel texting (Task 70): the core connection and the owner's confirmation of this client's own campaign

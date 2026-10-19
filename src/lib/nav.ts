@@ -140,7 +140,7 @@ export function menuHome(pathname: string, items: NavItem[]): NavItem | undefine
 // ---- Settings (Task 96f, direction §3.5): a home grouped by job instead of a row of 15 tabs. One list feeds the home, its sub-menu, the
 // palette and the route test. `admin`: owners and admins only (today's Access, Billing and Plan tabs); `packs`: only on those packs.
 
-export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; money?: boolean };
+export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean };
 export type SettingsGroup = { label: string; pages: SettingsPage[] };
 
 const FUNDING_AND_CREDIT = ["funding", "credit-repair"] as const;
@@ -167,6 +167,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     label: "Messages and connections",
     pages: [
       { slug: "connections", label: "Connections", does: "Texting, email, calendar, payments and webhooks, with phone numbers and texting registration." },
+      // Task R4b-4 (EN345): not for funding and credit repair, whose texts go through GoHighLevel only (no Twilio numbers)
+      { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: FUNDING_AND_CREDIT },
       { slug: "saved-replies", label: "Saved replies", does: "Short replies to insert by typing / when you write to a customer." },
       { slug: "my-calls", label: "My calls", does: "The cell we ring when you press Call. Yours alone, on every client." },
     ],
@@ -206,7 +208,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 export function settingsFor({ admin, packKey }: { admin: boolean; packKey: string | null }): SettingsGroup[] {
   return SETTINGS_GROUPS.map((group) => ({
     label: group.label,
-    pages: group.pages.filter((page) => (!page.admin || admin) && (!page.packs || (packKey !== null && page.packs.includes(packKey)))),
+    pages: group.pages.filter(
+      (page) => (!page.admin || admin) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)),
+    ),
   })).filter((group) => group.pages.length > 0);
 }
 

@@ -32,6 +32,8 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
       <CommandPalette clients={clients} offer={offer} owner={owner} />
       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
         {demo && <StatusBadge status="Demo data" />}
+        {/* Task R4b-4: on a client's pages its layout puts the phone button here (TopBarDialer), at every width */}
+        <div data-slot="top-bar-phone" className="contents" />
         {/* max-md:hidden: the server draws this group before it knows the width, and a phone must not show it until hydration hides it */}
         {wide && (
           <div className="flex items-center gap-1 max-md:hidden md:gap-2">

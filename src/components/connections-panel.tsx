@@ -7,7 +7,7 @@ import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
 import { ResendControls } from "@/components/resend-card";
-import { NumberCallSettings } from "@/components/phone-number-settings";
+import { AppLink } from "@/components/app-link";
 import { TwilioControls } from "@/components/twilio-card";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
@@ -18,7 +18,7 @@ import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } fr
 import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
 import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
 import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
-import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
+import { CALLS_BILLED, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first (one row each since Task 98-4e). Every member sees them; owners and admins also get a card's own connect button (Google,
@@ -29,8 +29,8 @@ import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } fr
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
 // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
 // Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
-// GoHighLevel campaign is confirmed (Task 70); calls: each Twilio number's call settings (Task 83), for every member in words and for
-// owners and admins as a form while Twilio is connected; business: the client's name, which the usual voicemail greeting says;
+// GoHighLevel campaign is confirmed (Task 70); business: the client's name, which the missed-call text says (each number's call
+// settings moved to Settings, Phone numbers in Task R4b-4);
 // lastBooking: when the newest Calendly booking came in, in words in the client's zone, or null for none yet (Task 48); invites: the
 // newest invite link per provider, in words, for owners and admins (Task 69)
 type Facts = {
@@ -40,9 +40,7 @@ type Facts = {
   packKey?: string | null;
   a2p?: A2pStatus;
   ghl?: { sync: string; a2p: boolean };
-  calls?: NumberCalls[];
   business?: string;
-  hipaa?: boolean; // Task R4b-3 re-review R-5: the client's pack is hipaa (the transcript switch says when to turn it on)
   lastBooking?: string | null;
   invites?: Partial<Record<"google" | "stripe", InviteView>>;
 };
@@ -222,11 +220,12 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
           {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
           {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
           {card.key === "twilio" && <p className="meta">{textBackLine(facts.business ?? "")}</p>}
-          {card.key === "twilio" &&
-            connection &&
-            facts.calls?.map((n) => (
-              <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} hipaa={facts.hipaa === true} admin={admin && connection.status === "connected"} />
-            ))}
+          {/* Task R4b-4 (EN345): each number's name, default and call settings live on Settings, Phone numbers */}
+          {card.key === "twilio" && connection && (
+            <p className="text-sm">
+              <AppLink href={`/clients/${clientId}/settings/phone-numbers`}>Manage phone numbers</AppLink>
+            </p>
+          )}
           {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
           {admin && redirect && connection && (card.key === "google" ? <GoogleConnect clientId={clientId} again /> : <StripeConnect clientId={clientId} again />)}
           {admin && redirect && <ConnectInvite clientId={clientId} provider={card.key as "google" | "stripe"} label={card.label} invite={facts.invites?.[card.key as "google" | "stripe"] ?? null} />}

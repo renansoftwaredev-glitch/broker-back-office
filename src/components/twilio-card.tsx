@@ -6,12 +6,12 @@ import { A2pSection } from "@/components/a2p-form";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { attachTwilioNumbers, buyTwilioNumber, checkTwilio, connectTwilio, disconnectProvider, findTwilioNumber, listTwilioNumbers } from "@/lib/actions/connections";
-import { buyLabel, NUMBER_STATE_WORDS, NUMBER_WARNING, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+import { attachTwilioNumbers, checkTwilio, connectTwilio, disconnectProvider, listTwilioNumbers } from "@/lib/actions/connections";
+import { NUMBER_STATE_WORDS, NUMBER_WARNING, type TwilioNumber } from "@/lib/connectors/twilio/spec";
 
 // The Twilio card's controls (engine Task 27), for owners and admins: paste the Account SID and the Auth Token and press Connect (two
-// steps); Check again; Disconnect with a confirm; the account's numbers with a tick each and "Use these numbers"; and Find a number, which
-// shows Twilio's monthly price before the explicit "Buy this number" click. Staff see the card in words only (connections-panel.tsx).
+// steps); Check again; Disconnect with a confirm; and the account's numbers with a tick each and "Use these numbers". Buying a new number
+// moved to Settings, Phone numbers (Task R4b-4). Staff see the card in words only (connections-panel.tsx).
 // The Auth Token field is a password field that is cleared after each try and never filled back in.
 
 export function TwilioControls({ clientId, connection }: { clientId: number; connection: "connected" | "invalid" | "pending" | null }) {
@@ -28,7 +28,6 @@ export function TwilioControls({ clientId, connection }: { clientId: number; con
       <ConnectForm clientId={clientId} again={connection !== null} />
       {connection !== null && <CheckAndDisconnect clientId={clientId} onDisconnected={disconnected} />}
       {connection === "connected" && <Numbers clientId={clientId} />}
-      {connection === "connected" && <FindNumber clientId={clientId} />}
       {connection === "connected" && <A2pSection clientId={clientId} />}
     </div>
   );
@@ -185,7 +184,7 @@ function Numbers({ clientId }: { clientId: number }) {
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
       <fieldset className="flex flex-col gap-2">
         <legend className="text-sm font-medium">Numbers in this Twilio account</legend>
-        {numbers.length === 0 && <p className="meta">This Twilio account has no numbers yet. Find one below.</p>}
+        {numbers.length === 0 && <p className="meta">This Twilio account has no numbers yet. Add one in Settings, Phone numbers.</p>}
         {numbers.map((n) => (
           <label key={n.provider_ref} className="flex min-h-6 items-center gap-2 text-sm">
             <input type="checkbox" name="twilio_number" value={n.provider_ref} disabled={n.state === "ours"} defaultChecked={n.state === "ours"} className="size-4" />
@@ -202,52 +201,6 @@ function Numbers({ clientId }: { clientId: number }) {
             <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>Use these numbers</Button>
           </div>
         </>
-      )}
-      <FormError id={errorId} message={error} />
-      <p role="status" className="min-h-5 text-sm">{status}</p>
-    </form>
-  );
-}
-
-function FindNumber({ clientId }: { clientId: number }) {
-  const router = useRouter();
-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const [found, setFound] = useState<{ e164: string; name: string; monthly_price: string } | null>(null);
-  const [status, setStatus] = useState("");
-  const errorId = useId();
-
-  async function onFind(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setStatus("");
-    setFound(null);
-    const area = String(new FormData(event.currentTarget).get("twilio_area_code") ?? "");
-    setFound(await submit(() => findTwilioNumber({ client_id: clientId, area_code: area })));
-  }
-  async function buy() {
-    if (!found) return;
-    setStatus("");
-    const done = await submit(() => buyTwilioNumber({ client_id: clientId, e164: found.e164, monthly_price: found.monthly_price }));
-    setFound(null); // a second buy needs a new search and price
-    if (!done) return;
-    setStatus(`Bought ${done.e164}. It texts through Trifecta now.`);
-    router.refresh();
-  }
-
-  return (
-    <form ref={formRef} method="post" onSubmit={onFind} noValidate className="flex flex-col gap-2" aria-label="Find a number">
-      <TextField label="Area code" id="twilio_area_code" inputMode="numeric" maxLength={3} hint="A new local number from Twilio, in your client's Twilio account." error={fieldErrors.area_code} />
-      <div>
-        <Button type="submit" variant="outline" disabled={busy}>Find a number</Button>
-      </div>
-      {found && (
-        <div className="flex flex-col gap-2">
-          <p className="text-sm">
-            {found.name}: ${found.monthly_price} a month, the price Twilio gives for a local number.
-          </p>
-          <div>
-            <Button type="button" disabled={busy} onClick={buy} className="h-auto py-2 text-left whitespace-normal">{buyLabel(found.monthly_price)}</Button>
-          </div>
-        </div>
       )}
       <FormError id={errorId} message={error} />
       <p role="status" className="min-h-5 text-sm">{status}</p>
