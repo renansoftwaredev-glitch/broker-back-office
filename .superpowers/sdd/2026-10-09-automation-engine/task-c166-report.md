@@ -124,3 +124,21 @@ Focused runs while building: invoices-run, payments-schedules, payments-estimate
 - Accept the e2e signing-fields axe failure as a load failure: it passed alone 3/3, and it is outside this task's area.
 - The engine-window test's fixed dates are a pre-existing date bomb. Accept today's 2 failures for this task on the evidence above, and
   queue a one-line test fix (dates computed from the real clock) as its own carry, first in whichever lane takes the lock next.
+
+## C167: the engine-window test's dates (EN348)
+- Commit f17cea14 (its own commit), `tests/integration/engine-window.test.ts` only.
+- **The new dates:** MONDAY_DAY is the Monday at least 2 days after today's UTC date, and SATURDAY_DAY is the Saturday before it.
+  - The instants come from a small Intl-only `wall(date, time, zone)` helper, not the app's `wallClockToIso`, so a bug in the app's time
+    helpers still fails these tests:
+    - SATURDAY is Saturday 10:00 AM in Chicago;
+    - OPENS is Monday 9:00 AM in Chicago;
+    - MONDAY is OPENS plus one minute;
+    - the Los Angeles opening is Monday 9:00 AM in Los Angeles.
+  - Wall-clock times hold across daylight-saving changes (CST from November), where a fixed "14:00 UTC" would not.
+- **Same intent:** the same weekdays, the same Mon–Fri 9 to 5 window and the same five tests and assertions. Only the literal times
+  became computed ones.
+- **Still fails if the window logic breaks:** with `if (false && ctx.def.settings.send_window)` patched in step.ts, 3 of the 5 tests
+  failed (the patch was then reverted with `git checkout`).
+- **Runs under the lock** (exclusive create 22:06:23Z, after lane 1's R4b-4 released it): engine-window **5/5, 5/5, 5/5**. Typecheck is
+  clean. Lint shows 0 errors and the 2 known `.superpowers` warnings.
+- Pushed with the fix round at 4d4460aa. The signing-fields axe item is untouched (C168).
