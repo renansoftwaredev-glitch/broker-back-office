@@ -2,7 +2,7 @@
 
 import { Check, CircleAlert, EllipsisVertical, Info, Pencil, Play } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { BulkAdd } from "@/components/bulk-add";
 import { BackLink } from "@/components/page-header";
@@ -148,11 +148,14 @@ function Editor({
   }, [summary]);
   // the panel sticks below the header, whatever its height (it wraps on narrow screens), and focus scrolls clear of it: the page's
   // scroll-padding-top and the panel read the same height from <html> (globals.css, review m1, re-review O2)
-  useEffect(() => {
+  // C162: set once before the first paint, then on every change (the observer's first answer can come a frame or more later on a busy device)
+  useLayoutEffect(() => {
     const el = head.current;
     if (!el) return;
     const root = document.documentElement;
-    const observer = new ResizeObserver(() => root.style.setProperty("--builder-head", `${el.offsetHeight}px`));
+    const measure = () => root.style.setProperty("--builder-head", `${el.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => {
       observer.disconnect();

@@ -1292,6 +1292,10 @@ test.describe.serial("workflows", () => {
       // scrolled to the bottom, then focus goes back up to the first "+" and then to the trigger
       for (const button of [page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).first(), page.getByRole("button", { name: /^Trigger 1/ })]) {
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        // C162: the focus scroll reads --builder-head; wait until it is the header's height now (a header still settling is not the test)
+        await expect
+          .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--builder-head") === `${(document.querySelector("[data-builder-head]") as HTMLElement).offsetHeight}px`))
+          .toBe(true);
         await button.focus();
         const [head, top] = await Promise.all([
           page.locator("h1").evaluate((h1) => (h1.closest(".sticky") as HTMLElement).getBoundingClientRect().bottom),
