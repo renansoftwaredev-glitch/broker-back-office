@@ -229,10 +229,11 @@
   html:has([data-builder-head]) {
     scroll-padding-top: calc(var(--builder-head, 0px) + 1rem);
   }
-  /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10). */
+  /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10),
+     with a 12 px margin even when the builder's bar shows its "Nothing to publish" line (about 97 px; C142 c). */
   @media (width < 48rem) {
     html:has([data-pinned-bar]) {
-      scroll-padding-bottom: 6rem;
+      scroll-padding-bottom: 7rem;
     }
   }
   /* The browser call's dialer (its height measured into --dialer-h; R4b-2 fix round 1, M-7): the page makes room below its end and focus
@@ -424,13 +425,14 @@
     }
   }
   /* Task 98-4 fix round 1 (I1): a bar that stays at the bottom at every width (Plans and prices' save bar, about 60 px on a wide screen; on a
-     phone up to an error line, the status and a 44 px button): focus scrolls clear of it, and the page's last line too. */
-  html:has([data-sticky-bar]) {
-    scroll-padding-bottom: 5.5rem;
+     phone up to an error line, the status and a 44 px button): focus scrolls clear of it, and the page's last line too. A margin on each
+     control of its form, not padding on the page, so it holds in whatever area scrolls (C142 r). */
+  form:has([data-sticky-bar]) :is(input, select, textarea, button, a, [tabindex]):not([data-sticky-bar] *) {
+    scroll-margin-bottom: 5.5rem;
   }
   @media (width < 48rem) {
-    html:has([data-sticky-bar]) {
-      scroll-padding-bottom: 9rem;
+    form:has([data-sticky-bar]) :is(input, select, textarea, button, a, [tabindex]):not([data-sticky-bar] *) {
+      scroll-margin-bottom: 9rem;
     }
     main:has([data-sticky-bar]) {
       padding-bottom: 9rem;

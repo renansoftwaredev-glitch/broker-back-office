@@ -307,13 +307,13 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
       onSubmit={onSubmit}
       noValidate
       className="flex flex-col gap-6"
-      // Fix round 1 (I1, WCAG 2.4.11): a field that takes focus under the save bar is scrolled clear of it. The scroll padding
+      // Fix round 1 (I1, WCAG 2.4.11): a field that takes focus under the save bar is scrolled clear of it. Its scroll margin
       // (globals.css) covers a field the browser must scroll to; this covers one already in the window, which the browser leaves where it is.
+      // scrollIntoView keeps that margin in whatever area scrolls (C142 r).
       onFocus={(event) => {
         const target = event.target as HTMLElement;
         if (!bar.current || bar.current.contains(target)) return;
-        const covered = target.getBoundingClientRect().bottom - bar.current.getBoundingClientRect().top;
-        if (covered > 0) window.scrollBy({ top: covered + 16 });
+        if (target.getBoundingClientRect().bottom > bar.current.getBoundingClientRect().top) target.scrollIntoView({ block: "nearest" });
       }}
     >
       {readOnly && (
