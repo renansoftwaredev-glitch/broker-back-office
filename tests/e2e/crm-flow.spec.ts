@@ -96,7 +96,7 @@ test.describe.serial("full CRM flow with a mocked GoHighLevel export", () => {
     await menuAction(page, `Move ${dealName}`, "Sold"); // the card's ⋮ "Move to…" (Task 98-2d)
     const won = stage("Sold").getByRole("listitem").filter({ hasText: dealName });
     await expect(won).toContainText("Status: Won");
-    await expect(page.getByRole("status")).toHaveText(`Moved ${dealName} to Sold.`);
+    await expect(page.getByRole("status").filter({ hasText: "Moved" })).toHaveText(`Moved ${dealName} to Sold.`); // the New deal line is a status too (C142 p)
 
     await page.reload(); // saved, not only drawn
     await hydrated(page);

@@ -126,7 +126,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     // mouse: take the card by its edge and drop it on the Sold column next to it
     await dragTo(page, card(page, "Financing Pending", wonDeal), column(page, "Sold"));
     await expect(card(page, "Sold", wonDeal)).toContainText("Status: Won");
-    await expect(page.getByRole("status")).toHaveText(`Moved ${wonDeal} to Sold.`);
+    await expect(page.getByRole("status").last()).toHaveText(`Moved ${wonDeal} to Sold.`); // the board's line, after the header's New deal status (C142 p)
     await expect(card(page, "Financing Pending", wonDeal)).toHaveCount(0);
     await page.reload(); // the move was saved, not only drawn
     await hydrated(page);
@@ -149,7 +149,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(trigger).toBeFocused();
     await page.waitForTimeout(500); // a move, if one were sent, would have arrived by now
     await expect(card(page, "New Lead", keyboardDeal)).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("");
+    await expect(page.getByRole("status").last()).toHaveText("");
 
     // choosing a stage sends one move; while it is pending the card's menu is off, then focus comes back to it in its new column
     await page.route("**/pipelines", async (route) => {
@@ -160,7 +160,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await page.getByRole("menuitem", { name: "Dispatched / Diagnostic Booked", exact: true }).click();
     await expect(card(page, "Dispatched / Diagnostic Booked", keyboardDeal)).toBeVisible();
     await expect(page.getByRole("button", { name: `Moving ${keyboardDeal}`, exact: true })).toBeDisabled();
-    await expect(page.getByRole("status")).toHaveText(`Moved ${keyboardDeal} to Dispatched / Diagnostic Booked.`);
+    await expect(page.getByRole("status").last()).toHaveText(`Moved ${keyboardDeal} to Dispatched / Diagnostic Booked.`);
     await expect(trigger).toBeEnabled();
     await expect(trigger).toBeFocused(); // the card was redrawn in another column; focus is back on its menu
     await page.unroute("**/pipelines");
