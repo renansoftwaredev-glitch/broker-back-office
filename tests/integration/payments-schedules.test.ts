@@ -510,3 +510,36 @@ test("the engine's Stripe send that finds no connection lets the draft go with a
   ).toHaveLength(1);
   expect(ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", once), "read the coupon's uses")).toEqual([{ invoice_id: issued }]);
 });
+
+// Task C164 (C147): the engine's Manual send that stops before its message (the link cannot be made) lets its claim go, so after its last
+// try the owners can still change the draft; nothing went.
+test("the engine's Manual send that stops before its message lets the draft go", async () => {
+  const c = await client("Repeat with no link");
+  const ana = await contact(c);
+  const issued = await nextRepeat(c, ana);
+  const secret = process.env.LINK_TOKEN_SECRET!;
+  vi.stubEnv("LINK_TOKEN_SECRET", "");
+  const email = fakeEmail();
+  try {
+    await tick({ providers: { email: email.sender }, log: quiet });
+  } finally {
+    vi.stubEnv("LINK_TOKEN_SECRET", secret);
+  }
+  expect(email.sent).toEqual([]);
+  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
+});
+
+// Task C164 (C144, C134 review N-3): a draft the engine started on Stripe is never finished on another provider after the default changed
+// (Send refuses it the same way): nothing is sent, and the owners are told.
+test("the engine never finishes a draft started on another provider than the default", async () => {
+  const shop = await stripeShop("Repeat after a switch");
+  const ana = await contact(shop.c);
+  const issued = await nextRepeat(shop.c, ana);
+  superuserQuery(`update public.invoices set provider = 'stripe', provider_tried_at = now() where id = ${issued} returning id`); // cut off at Stripe
+  ok(await admin.from("payment_settings").update({ default_provider: "manual" }).eq("client_id", shop.c).select("client_id"), "make Manual the default");
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toEqual([]);
+  expect(ok(await admin.from("invoices").select("status, provider, sent_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider: "stripe", sent_at: null });
+  expect(superuserQuery(`select count(*)::int as n from private.invoice_send_queue where invoice_id = ${issued}`)).toEqual([{ n: 0 }]);
+});

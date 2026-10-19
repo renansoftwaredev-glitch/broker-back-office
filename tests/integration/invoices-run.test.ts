@@ -568,3 +568,41 @@ test("a send that read the draft under another send's claim stops when that clai
   expect(shop.onStripe()).toEqual([]);
   expect(await row(id)).toMatchObject({ status: "draft", total_cents: 99_900, provider_tried_at: null, provider_invoice_id: null });
 });
+
+// Task C164 (C147, C134 review M-5): the email went but recording it failed. The send says it is not known whether it went, as for a lost
+// answer, and keeps the claim (the invoice opens), so the draft is never changed and sent again with another amount.
+test("a Manual send whose email went but could not be recorded opens the invoice and never lets the draft be changed", async () => {
+  const c = await client("Sent, not recorded");
+  const id = await draft(c, await contact(c));
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  const refuse = `refuse_record_${c}`;
+  superuserExec(`create function public.${refuse}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
+  superuserExec(`create trigger ${refuse} before update on public.messages for each row when (new.client_id = ${c} and new.status = 'sent') execute function public.${refuse}()`);
+  try {
+    expect(await send(id)).toEqual({ ok: false, error: "It is not known whether the email was sent. Ask the contact before you send it again." });
+  } finally {
+    superuserExec(`drop trigger ${refuse} on public.messages`);
+    superuserExec(`drop function public.${refuse}()`);
+  }
+  expect(email.sent).toHaveLength(1);
+  expect(await row(id)).toMatchObject({ status: "open", sent_at: expect.any(String) });
+  expect(await editInvoice({ invoice_id: id, description: "Furnace repair", amount: "2", due_on: "", title: "Invoice", terms: "" })).toMatchObject({ ok: false });
+});
+
+// Task C164 (C144, C134 review N-3): Stripe keeps an idempotency key for 24 hours. A draft whose Stripe call was cut off more than 23 hours
+// ago [A] is not made at Stripe again (the same keys could make a second invoice); the owner removes it and makes a new one.
+test("a Stripe draft cut off more than a day ago is not made at Stripe again, and the owner can remove it", async () => {
+  const shop = await stripeShop("Old cut-off");
+  const id = await draft(shop.c, await contact(shop.c));
+  fakes.email = fakeEmail().sender;
+  stripe.failOn.push({ path: /\/finalize$/, times: 2, lose: true });
+  expect(await send(id)).toEqual({ ok: false, error: KEPT });
+  superuserQuery(`update public.invoices set provider_tried_at = provider_tried_at - interval '23 hours 1 minute' where id = ${id} returning id`);
+  const posts = stripe.requests.filter((r) => r.account === shop.account && r.method === "POST").length;
+  expect(await send(id)).toEqual({ ok: false, error: "Stripe may have made this invoice more than a day ago, so it is not made again. An owner or admin can remove the draft and make a new one." });
+  expect(stripe.requests.filter((r) => r.account === shop.account && r.method === "POST")).toHaveLength(posts);
+  expect(await row(id)).toMatchObject({ status: "draft", provider_invoice_id: null, sent_at: null });
+  session.client = owner.client;
+  expect(await removeDraftInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
+});

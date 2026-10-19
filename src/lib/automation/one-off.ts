@@ -263,9 +263,13 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   return finish(db, messageId, "sent", providerId, null);
 }
 
+// Task C164 (C147, C134 review M-5): the provider took the message (or may have), and recording that failed. Still a DbError for the engine,
+// which keeps its claim and tries again; a member's action answers it as a lost send, so no caller lets go of what was sent.
+class OutcomeNotRecorded extends DbError {}
+
 async function finish(db: ScopedDb, messageId: number, status: "sent" | "failed" | "unknown", providerRef: string | null, code: string | null): Promise<OneOffResult> {
   const { error } = await db.rpc("message_finish", { p_message_id: messageId, p_status: status, p_provider_ref: providerRef as string, p_error_code: code as string });
-  if (error) throw new DbError("record the message", error.code);
+  if (error) throw new (status === "failed" ? DbError : OutcomeNotRecorded)("record the message", error.code);
   if (status === "sent") return { ok: true, status: providerRef === "demo" ? "demo" : "sent", messageId };
   if (status === "unknown") return refused("SEND_UNKNOWN", { key: code ?? undefined, messageId });
   return code === "CONNECTION_INVALID" || code === "TEXT_TOO_LONG" ? refused(code) : refused("SEND_FAILED", { key: code ?? undefined });
@@ -299,6 +303,7 @@ export async function oneOffAction(db: ScopedDb, to: Recipient, message: OneOff)
   try {
     result = await sendOneOff(db, to, message);
   } catch (error) {
+    if (error instanceof OutcomeNotRecorded) return answer(refused("SEND_UNKNOWN"), message.channel, to.client.timezone);
     if (error instanceof DbError) return dbFailure({ code: error.code }, "send the message").result;
     throw error;
   }

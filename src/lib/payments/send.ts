@@ -3,7 +3,7 @@
 // both use it, and none of it is callable from the browser.
 import "server-only";
 import { createHash } from "node:crypto";
-import { classify, DbError, ProviderError } from "@/lib/automation/errors";
+import { classify, DbError, IDEMPOTENCY_SAFE_MS, ProviderError } from "@/lib/automation/errors";
 import { type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
 import type { EmailSender } from "@/lib/connectors/email";
 import { dbFailure, fail } from "@/lib/actions/common";
@@ -118,6 +118,10 @@ export async function hostInvoice(db: ScopedDb, read: SendableInvoice, provider:
   // read (a save may have landed between them; none lands after the claim). A caller that claimed already passes the claimed row.
   const invoice = { ...(await claimDraft(db, read, read.provider, SEND_COLUMNS)).invoice, provider: read.provider };
   const triedAt = invoice.provider_tried_at!;
+  // Task C164 (C144, C134 review N-3): Stripe keeps an idempotency key for 24 hours, so a call cut off before that may have made an invoice
+  // the same keys would no longer find: none is made again (an owner removes the draft; Stripe never emails the one it may hold)
+  if (provider.key === "stripe" && Date.now() - Date.parse(triedAt) > IDEMPOTENCY_SAFE_MS)
+    throw fail(`${name} may have made this invoice more than a day ago, so it is not made again. An owner or admin can remove the draft and make a new one.`);
   try {
     const contact = { email: person.email?.trim() || null, name: [person.first_name, person.last_name].filter(Boolean).join(" ").trim() || null };
     const made = await provider.createInvoice!(
@@ -227,6 +231,8 @@ export async function sendIssuedInvoice(
   if (read.status === "draft" && !read.provider_invoice_id) {
     const provider = await (deps.payments ?? paymentRegistry).forClient(db, client.pack_key);
     if (!provider || (provider.key !== "manual" && !provider.createInvoice)) return { outcome: "failed", code: "CONNECTION_MISSING" };
+    // Task C164 (C144, C134 review N-3): a draft started on another provider is never finished on this one (Send refuses it too)
+    if (read.provider_tried_at && provider.key !== read.provider) return { outcome: "failed", code: "PROVIDER_CHANGED" };
     // claimed on the default provider (a draft not yet tried moves onto it); changed meanwhile goes up and the next try reads it again
     claim = await claimDraft(db, read, provider.key, SEND_COLUMNS);
     invoice = claim.invoice;
@@ -240,7 +246,13 @@ export async function sendIssuedInvoice(
       payable = true;
     }
   }
-  const link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
+  let link: string;
+  try {
+    link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
+  } catch (error) {
+    await claim?.release(); // Task C164 (C147): a Manual send stopped before its message lets go, so the owners can still change the draft
+    throw error;
+  }
   const message = invoiceMessage(invoice, "email", payable);
   const sent: OneOffResult = await sendOneOff(
     db,
