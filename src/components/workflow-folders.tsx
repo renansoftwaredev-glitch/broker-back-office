@@ -622,13 +622,24 @@ export function MoveDialog({
 export function SaveIn({ base, folders, folder }: { base: string; folders: FolderRecord[]; folder: number | null }) {
   const router = useRouter();
   const tree = buildFolderTree(folders);
+  const value = folder === null ? "none" : String(folder);
+  // as FolderSelect: a key's choice shows at once and goes on Enter or on leaving (C66; C142 f)
+  const [shown, setShown] = useState({ place: value, choice: value });
+  if (shown.place !== value) setShown({ place: value, choice: value });
+  const commit = useSelectCommit((select) => {
+    if (select.value !== value) router.replace(select.value === "none" ? base : `${base}?folder=${select.value}`, { scroll: false });
+  });
   return (
     <div className="w-full sm:w-72">
       <SelectField
         id="save-in"
         label="Save it in"
-        value={folder === null ? "none" : String(folder)}
-        onChange={(event) => router.replace(event.target.value === "none" ? base : `${base}?folder=${event.target.value}`, { scroll: false })}
+        value={shown.choice}
+        {...commit}
+        onChange={(event) => {
+          setShown({ place: value, choice: event.target.value });
+          commit.onChange(event);
+        }}
       >
         <option value="none">Not in a folder</option>
         {flattenTree(tree.roots).map((node) => (

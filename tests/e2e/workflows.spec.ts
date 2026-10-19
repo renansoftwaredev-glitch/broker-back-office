@@ -1673,6 +1673,19 @@ test.describe.serial("workflows", () => {
     await hydrated(page);
     await expect(page.getByLabel("Save it in")).toHaveValue(/^\d+$/);
     await expect(page.getByLabel("Save it in").locator("option:checked")).toHaveText("Website form");
+    // C142 (f), as C66: an arrow key only chooses; Enter changes the address, once
+    const saveIn = page.getByLabel("Save it in");
+    const websiteUrl = page.url();
+    await saveIn.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(saveIn.locator("option:checked")).toHaveText("Facebook");
+    await page.waitForTimeout(600); // what a navigation would take to show in the address
+    await expect(page).toHaveURL(websiteUrl);
+    await page.keyboard.press("Enter");
+    await expect(page).not.toHaveURL(websiteUrl);
+    await expect(saveIn.locator("option:checked")).toHaveText("Facebook");
+    await saveIn.selectOption({ label: "Website form" }); // a pick goes at once
+    await expect(page).toHaveURL(websiteUrl);
     await page.getByRole("button", { name: "You start it" }).click();
     await expect(page).toHaveURL(/\/workflows\/\d+\?start=1$/);
     await hydrated(page);
