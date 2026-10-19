@@ -66,6 +66,12 @@ const ALLOWED = [
   // Task 38 (EF13): "Send a message" on the contact page. The member's own session reads the contact and its client (row-level security,
   // aal2) first; only then do message_begin, the send and message_finish run with the service role, through scopedDb
   "src/lib/actions/messages.ts",
+  // Task R4c-1: Suggest reply. suggestReply reads the conversation, the client and the inputs with the member's own session (row-level
+  // security, aal2) and takes the member's count (reply_suggest_take) first; only then are ai_step_facts, usage_take and ai_usage_add (service
+  // role only, as R4b-3's summary uses them) called through scopedDb for that client. The inbox page reads ai_step_facts the same way, for
+  // the client its own getClient already reached, to show the button
+  "src/lib/actions/conversations.ts",
+  "src/app/(app)/clients/*/conversations/page.tsx", // [clientId] reads as a glob class, so *
   // Task 34a: the customer's invoice link has no user, like /s/; its page and view action call invoice_view (service role) with the token,
   // which decides everything (never a draft, never a client in Deleted)
   "src/app/(public)/i/**",
