@@ -131,7 +131,10 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     fetching.current = true;
     setBusy(true);
     setProblem("");
-    const result = await loadConversations({ clientId, filters, q, before: after ? { at: after.lastAt, id: after.id } : null });
+    // a request that never answers (network, a server error) reads as a failed one, so the list is never left busy (C142 review M-3)
+    const result = await loadConversations({ clientId, filters, q, before: after ? { at: after.lastAt, id: after.id } : null }).catch(
+      () => ({ ok: false as const, error: "The conversations could not be loaded. Try again." }),
+    );
     if (ticket !== latest.current) return null; // a newer search or page was asked for
     fetching.current = false;
     setBusy(false);

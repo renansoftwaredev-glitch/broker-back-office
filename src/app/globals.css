@@ -232,8 +232,8 @@
   /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10),
      with a 12 px margin even when the builder's bar shows its "Nothing to publish" line (about 97 px; C142 c). */
   @media (width < 48rem) {
-    html:has([data-pinned-bar]) {
-      scroll-padding-bottom: 7rem;
+    html:has([data-pinned-bar]:not([data-sticky-bar])) {
+      scroll-padding-bottom: 7rem; /* a sticky save bar keeps its own field margin instead (C142 review M-1) */
     }
   }
   /* The browser call's dialer (its height measured into --dialer-h; R4b-2 fix round 1, M-7): the page makes room below its end and focus

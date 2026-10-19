@@ -60,6 +60,8 @@ const isKey = (key: string | undefined): key is PrefillKey => !!key && (PREFILL_
 const HIDDEN = " (filled in from the record)";
 // as a selection gives a chip: its label, then the hidden words (the browser may drop the space before them); the same words typed
 // anywhere else are kept (C142 m)
+// ponytail: text matching; typing exactly "<chip label> (filled in from the record)" still loses the words, and a selection starting
+// partway into a chip keeps them. Exact upgrade: read the cleaned copy's text from an off-screen element.
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const HIDDEN_COPIED = new RegExp(`(${PREFILL_KEYS.map((key) => escaped(PLACEHOLDERS[key]?.label ?? key)).join("|")})\\s?${escaped(HIDDEN.trim())}`, "g");
 
