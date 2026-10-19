@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(34);
+select plan(35);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -53,6 +53,9 @@ select ok(not has_function_privilege('anon', 'public.invoice_claim(bigint, bigin
 select ok(not has_function_privilege('authenticated', 'public.invoice_claim(bigint, bigint, text, timestamptz, uuid)', 'execute'), 'members cannot claim directly');
 select ok(has_function_privilege('service_role', 'public.invoice_claim(bigint, bigint, text, timestamptz, uuid)', 'execute'), 'the server claims');
 select is((select count(*) from pg_proc where proname = 'invoice_claim'), 1::bigint, 'one invoice_claim (no overloads)');
+
+select throws_ok(format('update public.invoices set claim_until = now() where id = %s', (select open from fx)), '23514', null,
+  'a lease only sits on a claim (review m5)');
 
 -- ---------------------------------------------------------------- a fresh claim: the claim and the lease in one update, database clock
 

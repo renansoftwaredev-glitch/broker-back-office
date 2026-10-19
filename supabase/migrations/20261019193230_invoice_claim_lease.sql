@@ -23,10 +23,13 @@
 --  * Review m4: public.invoice_remove_draft, re-created from its newest body (20261015112611_invoice_money_fixes.sql) with its grants
 --    restated, refuses a draft under a live lease with the same words, so an owner's Remove never deletes a draft a send is at Stripe
 --    with (the void action checks the lease too).
+--  * Review m5: a lease only ever sits on a claim (invoices_claim_lease_check), so a writer that clears the tried time must clear the
+--    lease too, or the draft would read "being sent" for 15 minutes.
 
 alter table public.invoices
   add column claim_until timestamptz,
-  add column claim_request_id uuid;
+  add column claim_request_id uuid,
+  add constraint invoices_claim_lease_check check (claim_until is null or provider_tried_at is not null);
 comment on column public.invoices.claim_until is
   'Task C166: the lease end of the send that claimed this draft (provider_tried_at). While it lives no other send takes the draft.';
 comment on column public.invoices.claim_request_id is
