@@ -94,7 +94,7 @@ select is(pg_temp.assists((select m2 from fx)), 'suggested,edited,none', 'the ot
 
 -- ---------------------------------------------------------------- reply_suggest_take
 
-select is((select bool_and(pg_temp.take((select m from fx), (select a from fx)))) from generate_series(1, 10)), true, 'ten suggestions in a minute are allowed');
+select is((select bool_and(pg_temp.take((select m from fx), (select a from fx))) from generate_series(1, 10)), true, 'ten suggestions in a minute are allowed');
 select is(pg_temp.take((select m from fx), (select a from fx)), false, 'the eleventh in the same minute is refused');
 select is(pg_temp.take((select s from fx), (select a from fx)), true, 'each member is counted on their own');
 update private.reply_suggest_hits set window_start = now() - interval '61 seconds' where user_id = (select m from fx);

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
@@ -48,9 +49,12 @@ test.describe.serial("suggest reply", () => {
   test("a suggestion fills the box with its label, an edit clears it, a second press asks first, and the sent text is marked for staff", async ({ page }) => {
     const clientId = await createPackClient(owner, CLIENT, "hvac");
     const account = twilio.addAccount();
-    twilio.addNumber(account, "+13125550178");
+    const number = twilio.addNumber(account, "+13125550178");
+    // the Messaging Service a text goes through, holding the number (as "Use these numbers" leaves it)
+    const service = { sid: `MG${randomUUID().replaceAll("-", "")}`, friendly_name: "Texts", inbound_request_url: null, use_inbound_webhook_on_number: false, numbers: [number.sid] };
+    account.services.push(service);
     const ann = await seedCallingClient(clientId, account, "+13125550178");
-    const conversation = await seedReplyThread(clientId, ann, true);
+    const conversation = await seedReplyThread(clientId, ann, true, service.sid);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);

@@ -1972,10 +1972,14 @@ export async function seedRecordingNumber(clientId: number, ai: boolean): Promis
 }
 
 // Task R4c-1: Ann (seedCallingClient) agreed to texts and asked something; the client's texting is A2P approved and `ai` gives it Stripe's
-// AI add-on, so Suggest reply shows. Returns the conversation's id.
-export async function seedReplyThread(clientId: number, contactId: number, ai: boolean): Promise<number> {
+// AI add-on, so Suggest reply shows; `service`: the Messaging Service (in the Twilio mock's account) a text goes through. Returns the
+// conversation's id.
+export async function seedReplyThread(clientId: number, contactId: number, ai: boolean, service: string | null = null): Promise<number> {
   const admin = adminClient();
-  must(await admin.from("messaging_settings").update({ a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", clientId).select("client_id"), "approve texting");
+  must(
+    await admin.from("messaging_settings").update({ a2p_status: "approved", a2p_provider: "twilio", messaging_service_sid: service }).eq("client_id", clientId).select("client_id"),
+    "approve texting",
+  );
   must(
     await admin.from("consents").insert({ client_id: clientId, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
     "Ann agrees to texts",
