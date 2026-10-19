@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 
@@ -22,18 +23,22 @@ test("pdf-pages passes isEvalSupported false and enableXfa false", async () => {
   expect(calls.args[0]).not.toHaveProperty("enableScripting", true);
 });
 
-function files(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    return statSync(path).isDirectory() ? files(path) : /\.(ts|tsx)$/.test(name) ? [path] : [];
-  });
-}
+// C159: one directory listing (no stat per entry) and each file read once, all at once, so the walk stays far inside the test's time on a
+// busy machine (it read every file twice, one after another)
+const sources = async (dir: string) =>
+  Promise.all(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.(ts|tsx)$/.test(entry.name))
+      .map(async (entry) => {
+        const path = join(entry.parentPath, entry.name);
+        return { path, source: await readFile(path, "utf8") };
+      }),
+  );
 
-test("no server file imports pdfjs-dist", () => {
-  const importers = files("src").filter((path) => /["']pdfjs-dist(\/[^"']*)?["']/.test(readFileSync(path, "utf8")));
+test("no server file imports pdfjs-dist", async () => {
+  const importers = (await sources("src")).filter(({ source }) => source.includes("pdfjs-dist") && /["']pdfjs-dist(\/[^"']*)?["']/.test(source));
   expect(importers.length).toBeGreaterThan(0); // the page drawer itself
-  for (const path of importers) {
-    const source = readFileSync(path, "utf8");
+  for (const { path, source } of importers) {
     expect(source.trimStart().startsWith('"use client";'), path).toBe(true);
     expect(source, path).not.toMatch(/from ["']pdfjs-dist\/web/); // no pdf_viewer, no text, annotation or scripting layer
     expect(source, path).not.toMatch(/import\s(?!type\s)[^;]*from ["']pdfjs-dist["']/); // loaded on demand in the browser, never at import

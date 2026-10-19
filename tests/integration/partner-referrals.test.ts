@@ -163,7 +163,8 @@ test("the form: stored, the partner is told, the owner confirms by the emailed b
   const asked = emailsTo(ownerEmail).at(-1)!;
   expect(asked.subject).toBe("Please confirm: Lakeshore referred you to Trifecta Funding");
   expect(asked.text).toContain("by email and phone");
-  expect(asked.text).not.toMatch(/\btext|sms|rate|approv|AI\b/i);
+  // C160: the words without the link, whose code and token are random letters ("...sMs...", "...ai-...")
+  expect(asked.text.replace(/https?:\/\/\S+/g, "")).not.toMatch(/\btext|sms|rate|approv|AI\b/i);
   const token = confirmToken(asked.text)!;
   expect(token).not.toBeNull();
 
