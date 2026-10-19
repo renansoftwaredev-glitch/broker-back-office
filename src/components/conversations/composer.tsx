@@ -12,7 +12,7 @@ import { useSubmit } from "@/components/use-submit";
 import { addConversationNote, suggestReply } from "@/lib/actions/conversations";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import type { Snippet } from "@/lib/conversations/inbox";
-import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, SUGGEST_WORDS, textsWords } from "@/lib/conversations/compose";
+import { COMPOSE_WORDS, counterWords, laterDefault, laterWords, quietWords, shortenerIn, SUGGEST_WORDS, textsWords } from "@/lib/conversations/compose";
 import { mentionAt, NOTE_WORDS } from "@/lib/conversations/notes";
 import { formatPhone } from "@/lib/contacts/phone";
 import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
@@ -606,7 +606,7 @@ export function Composer(props: ComposerProps) {
               <Send aria-hidden="true" />
               Send
             </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setLater({ at: isoToWallClock(new Date(Date.now() + 3_600_000).toISOString(), timeZone).slice(0, 14) + "00", quiet: null })}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setLater({ at: laterDefault(Date.now(), timeZone), quiet: null })}>
               <CalendarClock aria-hidden="true" />
               Send later
             </Button>

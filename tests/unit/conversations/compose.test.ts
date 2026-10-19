@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { addressList, COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, smsSegments, textsWords } from "@/lib/conversations/compose";
+import { addressList, COMPOSE_WORDS, counterWords, laterDefault, laterWords, quietWords, shortenerIn, smsSegments, textsWords } from "@/lib/conversations/compose";
 import { scheduledWords } from "@/lib/conversations/status";
 
 const repeat = (ch: string, n: number) => ch.repeat(n);
@@ -140,4 +140,19 @@ describe("scheduledWords", () => {
 it("the composer's words pass claimProblems", () => {
   const all = [...Object.values(COMPOSE_WORDS), counterWords("hi"), laterWords("2026-10-17T14:00:00Z", new Date("2026-10-16T22:29:00Z"), "America/Chicago")];
   for (const words of all) expect(claimProblems(words), words).toEqual([]);
+});
+
+// C161: Send later opens on a whole hour 1 to 2 hours ahead, never one in the hour's last minute (inside the one-minute edit cut-off, CV004)
+describe("laterDefault", () => {
+  it.each([
+    ["2026-10-19T00:53:00Z", "2026-10-18T21:00"], // 19:53 in Chicago: 21:00, not 20:00 seven minutes away
+    ["2026-10-19T00:59:30Z", "2026-10-18T21:00"],
+    ["2026-10-19T00:00:00Z", "2026-10-18T21:00"], // on the hour: two hours ahead
+    ["2026-10-19T03:30:00Z", "2026-10-19T00:00"], // across midnight
+  ])("%s", (now, want) => {
+    expect(laterDefault(Date.parse(now), "America/Chicago")).toBe(want);
+  });
+  it("a zone half an hour off still opens on its own whole hour", () => {
+    expect(laterDefault(Date.parse("2026-10-19T00:53:00Z"), "Asia/Kolkata")).toBe("2026-10-19T08:00"); // 06:23 there
+  });
 });
