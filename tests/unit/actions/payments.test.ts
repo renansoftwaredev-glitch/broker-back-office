@@ -154,6 +154,16 @@ test("a draft is changed while no provider has it; anything else is refused in w
   expect(fake.all("invoices.update")).toHaveLength(1);
 });
 
+// C146: one payment of a split invoice is changed through that invoice, whatever its lines (the lines check alone named the editor)
+test("one payment of an invoice paid in parts is never changed on its own", async () => {
+  fake.ok("invoices.select", { ...draft, installment_of: 30, lines: [{ description: "Payment 1 of 3 on INV-0003", quantity: 1, unit_cents: 125050, taxable: false }] });
+  const change = { invoice_id: 31, description: "Payment 1", amount: "1", due_on: "", title: "Invoice", terms: "" };
+  expect(await editInvoice(change)).toEqual({ ok: false, error: "This is one payment of an invoice paid in parts. Change, send or void that invoice instead." });
+  fake.ok("invoices.select", { ...draft, installment_of: 30 });
+  expect(await editInvoice(change)).toEqual({ ok: false, error: "This is one payment of an invoice paid in parts. Change, send or void that invoice instead." });
+  expect(fake.all("invoices.update")).toHaveLength(0);
+});
+
 test("a copy is a new draft with the same line, due the default days from today", async () => {
   fake.ok("invoices.select", { ...draft, status: "paid", amount_paid_cents: 125050 });
   fake.ok("invoices.insert", { id: 32, number: "INV-0005" });

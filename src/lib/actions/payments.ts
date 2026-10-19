@@ -219,6 +219,7 @@ export async function editInvoice(input: { invoice_id: number; description: stri
     const invoice = await readInvoice(supabase, data.invoice_id);
     await requireMoney(supabase, invoice.client_id, await clientPack(supabase, invoice.client_id));
     if (invoice.status !== "draft") throw fail("Only a draft can be changed. Copy this invoice to make a new draft.");
+    if (invoice.installment_of) throw fail(PART_OF_PLAN); // C146
     if (invoice.provider_invoice_id || invoice.provider_tried_at)
       throw fail(triedWords(invoice));
     if (invoice.lines.length > 0) throw fail("Change it in the invoice editor."); // Task 34b review M-7: its lines are kept there
