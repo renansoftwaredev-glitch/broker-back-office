@@ -834,8 +834,9 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
     // Task 92-5 fix round 1 (review M-5, Ruling EN250): the draft is claimed first, and everything sent is worked out from the row the claim
     // returned, never from the first read. Until something reached a provider (Manual: until its message went, or its installments were
     // made), a refusal lets the claim go, so the draft can be changed again; from then on (noReturn), only the coupon that goes out keeps
-    // a use (re-review R-3).
-    const claim = toHost ? await claimDraft(db, read, provider!.key, INVOICE_COLUMNS) : null;
+    // a use (re-review R-3). Task C166: every draft is claimed with a lease (one made at the provider and not yet opened too), so a second
+    // Send while this one runs sends nothing; the message goes under the claim's request id (a lapsed claim's message is never sent twice).
+    const claim = read.status === "draft" ? await claimDraft(db, read, provider?.key ?? read.provider, INVOICE_COLUMNS, data.request_id) : null;
     const invoice = claim?.invoice ?? read;
     let letGo = !!claim;
     const release = async () => {
@@ -853,7 +854,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       const parts = invoice.split_plan && toHost ? splitInstallments(invoice.total_cents, splitOf(invoice.split_plan)) : null;
       const plan = parts ? planWords(parts.length, parts[0]!) : undefined;
       const payable = toHost ? provider!.key !== "manual" : invoice.split_plan ? (await installmentsOf(supabase, invoice.id)).some((part) => part.hosted_url) : !!invoice.hosted_url;
-      const message = { ...invoiceMessage(invoice, data.channel, payable, plan), requestId: data.request_id, userId };
+      const message = { ...invoiceMessage(invoice, data.channel, payable, plan), requestId: claim?.requestId ?? data.request_id, userId };
       const problem = oneOffProblem(db, to, { ...message, values: messageValues(invoice, STAND_IN_INVOICE_LINK, plan) });
       if (problem) {
         await release();
@@ -867,7 +868,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
           // fix round 1 (M-2): no let-go from here but hostInvoice's own (when nothing reached the provider), so the stray uses are freed
           // only once it returned
           letGo = false;
-          await hostInvoice(db, invoice, provider!, to.contact);
+          await hostInvoice(db, invoice, provider!, to.contact, true);
           await claim!.keep();
         }
         if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
@@ -895,6 +896,8 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
     } catch (error) {
       await release();
       throw error;
+    } finally {
+      await claim?.end();
     }
   });
 }
@@ -1037,7 +1040,7 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
     // a split draft tried before was split by a Mark as sent cut off, which this one finishes
     if (read.provider_tried_at && !read.split_plan) throw fail(triedWords(read));
     const db = scopedDb(createAdminSupabase(), read.client_id);
-    const claim = await claimDraft(db, read, "manual", INVOICE_COLUMNS);
+    const claim = await claimDraft(db, read, "manual", INVOICE_COLUMNS, null); // it sends no message
     const invoice = claim.invoice;
     let letGo = true;
     const noReturn = async () => {
@@ -1072,6 +1075,8 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
     } catch (error) {
       if (letGo) await claim.release();
       throw error;
+    } finally {
+      await claim.end();
     }
   });
 }
@@ -1120,14 +1125,14 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
     if (read.expires_on && read.expires_on < localDate(new Date(), client.timezone)) throw fail("Its valid-until day has passed. Change it on the draft, or make a new estimate.");
     const to = await recipientOf(supabase, read.contact_id);
     const db = scopedDb(createAdminSupabase(), read.client_id);
-    const claim = read.status === "draft" ? await claimDraft(db, read, read.provider, INVOICE_COLUMNS) : null;
+    const claim = read.status === "draft" ? await claimDraft(db, read, read.provider, INVOICE_COLUMNS, data.request_id) : null;
     const estimate = claim?.invoice ?? read;
     let letGo = !!claim;
     const release = async () => {
       if (letGo) await claim!.release();
     };
     try {
-      const message = { ...estimateMessage(estimate, data.channel), requestId: data.request_id, userId };
+      const message = { ...estimateMessage(estimate, data.channel), requestId: claim?.requestId ?? data.request_id, userId };
       const problem = oneOffProblem(db, to, { ...message, values: estimateValues(estimate, STAND_IN_ESTIMATE_LINK) });
       if (problem) {
         await release();
@@ -1153,6 +1158,8 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
     } catch (error) {
       await release();
       throw error;
+    } finally {
+      await claim?.end();
     }
   });
 }

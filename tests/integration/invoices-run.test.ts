@@ -606,3 +606,96 @@ test("a Stripe draft cut off more than a day ago is not made at Stripe again, an
   session.client = owner.client;
   expect(await removeDraftInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
 });
+
+// ---------------------------------------------------------------- Task C166 (Ruling EN343, option A): a lease on the send's claim
+
+const BEING_SENT = { ok: false, error: "This is being sent right now. Try again in a minute." };
+const lease = (id: number, until: string) => superuserQuery(`update public.invoices set claim_until = ${until} where id = ${id} returning id`);
+// The invoice's open refused once, as a process stopped after its email went would leave it (the claim kept, the draft not opened).
+async function openRefused<T>(clientId: number, run: () => Promise<T>): Promise<T> {
+  const refuse = `refuse_open_${clientId}`;
+  superuserExec(`create function public.${refuse}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
+  superuserExec(`create trigger ${refuse} before update on public.invoices for each row when (new.client_id = ${clientId} and new.status = 'open') execute function public.${refuse}()`);
+  try {
+    return await run();
+  } finally {
+    superuserExec(`drop trigger ${refuse} on public.invoices`);
+    superuserExec(`drop function public.${refuse}()`);
+  }
+}
+
+test("two Sends of one Stripe draft at once: the second, while the first is at Stripe, sends nothing; one email, one Stripe invoice", async () => {
+  const shop = await stripeShop("Two Sends at Stripe");
+  const id = await draft(shop.c, await contact(shop.c));
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  let second: unknown = null;
+  stripe.during.push({ path: /\/finalize$/, run: async () => (second = await send(id)) });
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect(second).toEqual(BEING_SENT);
+  expect(email.sent).toHaveLength(1);
+  expect(shop.onStripe()).toHaveLength(1);
+  expect(await row(id)).toMatchObject({ status: "open", provider_invoice_id: shop.onStripe()[0]!.id });
+});
+
+test("two Sends of one Stripe draft at once: the second, while the first is emailing its made invoice, sends nothing", async () => {
+  const shop = await stripeShop("Two Sends emailing");
+  const id = await draft(shop.c, await contact(shop.c));
+  const sent: string[] = [];
+  let second: unknown = null;
+  fakes.email = {
+    async send({ body }: { body: string }) {
+      sent.push(body);
+      if (sent.length === 1) second = await send(id); // the draft is made at Stripe and not yet opened
+      return { providerId: `fake-${randomUUID()}` };
+    },
+  };
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect(second).toEqual(BEING_SENT);
+  expect(sent).toHaveLength(1);
+  expect(shop.onStripe()).toHaveLength(1);
+});
+
+test("a send stopped after its email: its lease keeps the next Send out, and once it lapses the next Send finishes it with no second email", async () => {
+  const shop = await stripeShop("Stopped send");
+  const id = await draft(shop.c, await contact(shop.c));
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await openRefused(shop.c, () => send(id))).toMatchObject({ ok: false });
+  expect(email.sent).toHaveLength(1);
+  expect(await row(id)).toMatchObject({ status: "draft", provider_invoice_id: expect.any(String) });
+  lease(id, "now() + interval '15 minutes'"); // the process stopped before it could end its lease
+  expect(await send(id)).toEqual(BEING_SENT);
+  expect(email.sent).toHaveLength(1);
+  lease(id, "now() - interval '1 second'"); // it lapsed
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect(email.sent).toHaveLength(1); // the first send's message, answered again under its request id
+  expect(shop.onStripe()).toHaveLength(1);
+  expect(await row(id)).toMatchObject({ status: "open", sent_at: expect.any(String) });
+});
+
+test("a lapsed Manual claim with no message is let go: a refused Send leaves the draft changeable", async () => {
+  const c = await client("Lapsed Manual, no message");
+  const nobody = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo" }).select("id").single(), "a contact with no email").id;
+  const id = await draft(c, nobody);
+  // a send stopped after its claim and before its message
+  superuserQuery(`update public.invoices set provider_tried_at = now() - interval '1 hour', claim_until = now() - interval '1 second', claim_request_id = '${randomUUID()}' where id = ${id} returning id`);
+  fakes.email = fakeEmail().sender;
+  expect(await send(id)).toMatchObject({ ok: false });
+  expect(await row(id)).toMatchObject({ status: "draft", provider_tried_at: null });
+  expect(await editInvoice({ invoice_id: id, description: "Furnace repair", amount: "1,300", due_on: "", title: "Invoice", terms: "" })).toMatchObject({ ok: true });
+});
+
+test("a lapsed Manual claim whose message went is kept: the next Send finishes it with no second email", async () => {
+  const c = await client("Lapsed Manual, message");
+  const id = await draft(c, await contact(c));
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await openRefused(c, () => send(id))).toMatchObject({ ok: false });
+  expect(email.sent).toHaveLength(1);
+  lease(id, "now() - interval '1 second'");
+  expect(await row(id)).toMatchObject({ status: "draft", provider_tried_at: expect.any(String) });
+  expect(await send(id)).toMatchObject({ ok: true }); // a new form (a new request id)
+  expect(email.sent).toHaveLength(1);
+  expect(await row(id)).toMatchObject({ status: "open", sent_at: expect.any(String) });
+});

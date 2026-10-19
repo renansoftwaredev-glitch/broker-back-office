@@ -17,7 +17,7 @@ import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { issueEstimateLink } from "@/lib/payments/estimates";
-import { claimDraft } from "@/lib/payments/send";
+import { BeingSent, claimDraft } from "@/lib/payments/send";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -789,14 +789,19 @@ async function sendEstimate(ctx: StepContext, node: ActionNode, spec: ActionSpec
   return sendMessage(ctx, node, spec, channel, { ...ESTIMATE_TEXTS[channel] }, null, async () => {
     const estimate = await runEstimate(ctx);
     if (!estimate || estimate.status !== "draft") return;
-    // Task C164 (C145, Ruling EN287): the one claim every send uses; "changed meanwhile" goes up and the step is taken again
-    const claim = await claimDraft(ctx.db, estimate, estimate.provider, ESTIMATE_COLUMNS);
-    const opened = await ctx.db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
-    if (opened.error) {
-      await claim.release(); // nothing went yet
-      throw new DbError("open the estimate", opened.error.code);
+    // Task C164 (C145, Ruling EN287): the one claim every send uses. Task C166: its lease is ended once the estimate is open (or let go);
+    // "changed meanwhile" or another send's lease (BeingSent) fails the step: nothing went (C164 review m4, sendMessage)
+    const claim = await claimDraft(ctx.db, estimate, estimate.provider, ESTIMATE_COLUMNS, null);
+    try {
+      const opened = await ctx.db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
+      if (opened.error) {
+        await claim.release(); // nothing went yet
+        throw new DbError("open the estimate", opened.error.code);
+      }
+      await claim.keep(); // the point of no return: only the coupon the estimate carries keeps a use
+    } finally {
+      await claim.end();
     }
-    await claim.keep(); // the point of no return: only the coupon the estimate carries keeps a use
     const first = await ctx.db.update("invoices", { sent_at: iso(ctx.now) }).eq("id", estimate.id).is("sent_at", null);
     if (first.error) throw new DbError("record the estimate's send", first.error.code);
   });
@@ -1308,7 +1313,16 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
       if (error) throw new DbError("record the text as sent", error.code);
     }
   }
-  await beforeSend?.();
+  try {
+    await beforeSend?.();
+  } catch (error) {
+    // C164 review m4 (Task C166): the estimate (beforeSend's only user) could not be made ready, before any provider call: nothing went, so
+    // the step failed with a code and its on_fail acts (never "cut off before its outcome was known"). A failure to record it goes up.
+    const code = error instanceof BeingSent ? "ESTIMATE_BEING_SENT" : "ESTIMATE_NOT_OPENED";
+    ctx.log.error("engine: the estimate was not made ready to send", { code: failureCode(error), runId: ctx.run.id, clientId: ctx.run.client_id });
+    if (await finish(ctx, begun.step_run_id, "failed", null, code, null)) await fail(ctx, node, spec, code, {}, { noted: true, channel });
+    return;
+  }
   const to = String(begun.to); // the address the gate checked (carry 11), never the contact read again
   // Resend takes the step's idempotency key (Task 58, carry 8): an unclear outcome is tried again under it, never past the key's life
   // (review C1: a send window, closed day, reconnect or quota hold can come between), so an older key is unknown and is never sent

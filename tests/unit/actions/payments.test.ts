@@ -133,6 +133,8 @@ test("the first save makes the row; staff are refused before anything is written
 
 // ---------------------------------------------------------------- Task 34a: edit, copy, void, remove, the fee, the settings
 
+// Task C166: what invoice_claim answers for a fresh claim (its lease end on the database's clock)
+const CLAIMED = { taken: true, fresh: true, tried_at: "2026-10-17T12:00:00.000+00:00", until: "2026-10-17T12:15:00.000+00:00", request_id: null };
 const draft = {
   id: 31, client_id: 7, contact_id: 5, opportunity_id: 21, number: "INV-0004", kind: "invoice", status: "draft", provider: "manual", provider_invoice_id: null,
   provider_tried_at: null, total_cents: 125050, amount_paid_cents: 0, description: "Furnace repair", due_on: "2026-11-01", title: "Invoice", terms: null, hosted_url: null, sent_at: null,
@@ -269,10 +271,14 @@ test("Mark as sent opens a Manual draft with no message, for owners and admins (
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: ADMIN_ONLY });
   fake.ok("agency_members.select", { role: "admin" });
   fake.ok("rpc.invoice_issue_token", null);
+  fake.ok("rpc.invoice_claim", CLAIMED);
+  fake.okOnce("invoices.select", draft); // the read
+  fake.okOnce("invoices.select", [draft]); // the row the claim took
   fake.ok("invoices.update", [{ id: 31 }]);
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
-  // Task C134: claimed first (as Send claims), then opened
-  expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ provider: "manual", provider_tried_at: expect.any(String) }, { status: "open", sent_at: expect.any(String) }]);
+  // Task C134: claimed first (as Send claims), then opened; Task C166: under a lease, ended when it returns (Mark as sent sends no message)
+  expect(fake.one("rpc.invoice_claim").payload).toEqual({ p_invoice_id: 31, p_provider: "manual", p_tried_at: null, p_request_id: null, p_client_id: 7 });
+  expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ status: "open", sent_at: expect.any(String) }, { claim_until: null }]);
   fake.ok("invoices.select", { ...draft, provider: "stripe" });
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a Manual invoice can be marked as sent. Send this one instead." });
   vi.unstubAllEnvs();
@@ -283,21 +289,23 @@ test("Mark as sent opens a Manual draft with no message, for owners and admins (
 test("Mark as sent lets its claim go when the open fails, and frees stray coupon uses only once it is open", async () => {
   vi.stubEnv("LINK_TOKEN_SECRET", "x".repeat(40));
   vi.stubEnv("APP_URL", "https://app.example.test");
-  const claimed = { ...draft, provider_tried_at: "2026-10-17T12:00:00.000+00:00" };
-  fake.ok("invoices.select", draft);
+  const claimed = { ...draft, provider_tried_at: CLAIMED.tried_at };
   fake.ok("agency_members.select", { role: "admin" });
   fake.ok("rpc.invoice_issue_token", null);
-  fake.okOnce("invoices.update", [claimed]); // the claim
+  fake.ok("rpc.invoice_claim", CLAIMED);
+  fake.okOnce("invoices.select", draft);
+  fake.okOnce("invoices.select", [claimed]); // the row the claim took
   fake.failOnce("invoices.update", { code: "XX000" }); // the open
   expect(await markInvoiceSent({ invoice_id: 31 })).toMatchObject({ ok: false });
-  expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ provider: "manual" }, { status: "open" }, { provider_tried_at: null }]);
+  expect(fake.all("invoices.update").map((c) => c.payload)).toMatchObject([{ status: "open" }, { provider_tried_at: null, claim_until: null }, { claim_until: null }]);
   expect(fake.all("coupon_redemptions.delete")).toHaveLength(0);
 
   fake.calls = [];
-  fake.okOnce("invoices.update", [claimed]);
+  fake.okOnce("invoices.select", draft);
+  fake.okOnce("invoices.select", [claimed]);
   fake.ok("invoices.update", [{ id: 31 }]);
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
-  const order = fake.calls.map((c) => c.key).filter((key) => key === "invoices.update" || key === "coupon_redemptions.delete");
-  expect(order).toEqual(["invoices.update", "invoices.update", "coupon_redemptions.delete"]); // claimed, opened, then the strays freed
+  const order = fake.calls.map((c) => c.key).filter((key) => ["rpc.invoice_claim", "invoices.update", "coupon_redemptions.delete"].includes(key));
+  expect(order).toEqual(["rpc.invoice_claim", "invoices.update", "coupon_redemptions.delete", "invoices.update"]); // claimed, opened, the strays freed, the lease ended
   vi.unstubAllEnvs();
 });

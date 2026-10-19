@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { classify, DbError, IDEMPOTENCY_SAFE_MS, ProviderError } from "@/lib/automation/errors";
 import { type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
 import type { EmailSender } from "@/lib/connectors/email";
-import { dbFailure, fail } from "@/lib/actions/common";
+import { ActionError, dbFailure, fail } from "@/lib/actions/common";
 import { formatMoney } from "@/lib/money";
 import { PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
@@ -59,42 +59,73 @@ export function invoiceItems(invoice: SendableInvoice): InvoiceItem[] | undefine
 export const changedWords = (kind: string) => `This ${kind === "estimate" ? "estimate" : "invoice"} changed meanwhile. Reload the page and try again.`;
 export const CHANGED_MEANWHILE = changedWords("invoice");
 
+/** Task C166: the words when another send holds the draft's lease (it is in the middle of sending it, or stopped less than 15 minutes ago). */
+export const BEING_SENT = "This is being sent right now. Try again in a minute.";
+/** Another send holds the draft's lease until `until` (the database's clock): nothing was claimed, nothing goes. */
+export class BeingSent extends ActionError {
+  constructor(readonly until: string) {
+    super({ ok: false, error: BEING_SENT });
+  }
+}
+export type Claim<T> = { invoice: T; requestId: string | null; release: () => Promise<void>; keep: () => Promise<void>; end: () => Promise<void> };
+
 /**
  * Ruling EN250 (Task 92-5), for every send (Task C134: Send, Mark as sent, an estimate's Send, the engine's repeating send and the provider's
  * hosted invoice): a draft about to be sent is claimed (still a draft, not yet tried at a provider) on the provider it goes out on, in one
  * guarded update that returns the row it took. A save that landed after the send's first read is what goes out, and none lands after the
- * claim (a draft tried at a provider is not saved). A draft tried before (a send cut off, or another send in flight) is used only while that
- * same claim holds: it is read again under that claim's time (C134 fix round 1, M-4, Ruling EN290), so a claim let go and a save made in
- * between are "changed meanwhile", never an old amount sent. Another send's claim made after the first read is "changed meanwhile" too.
- * - release() lets the claim go while nothing reached a provider or the customer, so the draft can be changed again.
+ * claim (a draft tried at a provider is not saved). A draft tried before (a send cut off) is used only while that same claim holds: it is
+ * read again under that claim's time (C134 fix round 1, M-4, Ruling EN290), so a claim let go and a save made in between are "changed
+ * meanwhile", never an old amount sent. Another send's claim made after the first read is "changed meanwhile" too.
+ * Task C166 (Ruling EN343, option A): the claim carries a lease (invoice_claim: 15 minutes on the database's clock, taken in the same guarded
+ * update). A draft another send holds a live lease on is BEING_SENT, and nothing goes. A lapsed one is taken again under the same claim:
+ * the provider's keys (the tried time) and the request id of the message it sends (`requestId`, the caller's own when the claim had none)
+ * stay, so a message that went is never sent again. A Manual invoice or an estimate whose lapsed claim sent no message is let go to this
+ * send as its own fresh claim (one release() can let go).
+ * - release() lets a fresh claim go while nothing reached a provider or the customer, so the draft can be changed again.
  * - keep() is the point of no return: every use of a coupon the claimed row does not carry is freed (two saves at once can each record one),
  *   so the coupon that goes out is the only one counted. Not earlier (re-review R-3): a send refused before then leaves alone the use
  *   another tab's save has just recorded. A failure here stops nothing: a use left counts its coupon once more (it can be used once
  *   fewer), never a discount the invoice does not carry.
+ * - end() ends the lease when the send returns, whatever its outcome (callers run it in `finally`). A failure here only leaves the lease
+ *   to run out.
  */
 export async function claimDraft<T extends { id: number; client_id: number; kind: string; provider_tried_at: string | null; coupon_id: number | null }>(
   db: ScopedDb,
   read: T,
   providerKey: string,
   columns: string,
-): Promise<{ invoice: T; release: () => Promise<void>; keep: () => Promise<void> }> {
-  let claimedAt: string | null = null;
-  const { data: rows, error } = read.provider_tried_at
-    ? await db.select("invoices", columns).eq("id", read.id).eq("status", "draft").eq("provider_tried_at", read.provider_tried_at)
-    : await db
-        .update("invoices", { provider: providerKey, provider_tried_at: new Date().toISOString() })
-        .eq("id", read.id)
-        .eq("status", "draft")
-        .is("provider_tried_at", null)
-        .select(columns);
+  requestId: string | null,
+): Promise<Claim<T>> {
+  const ids = { clientId: read.client_id, invoiceId: read.id };
+  const { data, error } = await db.rpc("invoice_claim", {
+    p_invoice_id: read.id,
+    p_provider: providerKey,
+    p_tried_at: read.provider_tried_at as string,
+    p_request_id: requestId as string,
+  });
   if (error) throw dbFailure(error, "save the invoice");
-  if (!rows?.length) throw fail(changedWords(read.kind));
+  const taken = data as { taken: boolean; fresh?: boolean; tried_at?: string; until?: string; request_id?: string | null };
+  if (!taken.taken) throw taken.until ? new BeingSent(taken.until) : fail(changedWords(read.kind));
+  const until = taken.until!;
+  const end = async () => {
+    const { error } = await db.update("invoices", { claim_until: null }).eq("id", read.id).eq("claim_until", until);
+    if (error) console.error("invoice: lease not ended", { code: error.code, ...ids });
+  };
+  // the row the claim took (no other send takes it while the lease lives, and a tried draft is not saved)
+  const { data: rows, error: readError } = await db.select("invoices", columns).eq("id", read.id).eq("claim_until", until);
+  if (readError || !rows?.length) {
+    await end();
+    throw readError ? dbFailure(readError, "read the invoice") : fail(changedWords(read.kind));
+  }
   const invoice: T = { ...read, ...(rows[0] as unknown as T) };
-  if (!read.provider_tried_at) claimedAt = invoice.provider_tried_at;
-  const ids = { clientId: invoice.client_id, invoiceId: invoice.id };
+  const claimedAt = taken.fresh ? taken.tried_at! : null;
   const release = async () => {
     if (!claimedAt) return;
-    const { error } = await db.update("invoices", { provider_tried_at: null }).eq("id", invoice.id).eq("provider_tried_at", claimedAt).is("provider_invoice_id", null);
+    const { error } = await db
+      .update("invoices", { provider_tried_at: null, claim_until: null, claim_request_id: null })
+      .eq("id", invoice.id)
+      .eq("provider_tried_at", claimedAt)
+      .is("provider_invoice_id", null);
     if (error) console.error("invoice: claim not let go", { code: error.code, ...ids });
   };
   const keep = async () => {
@@ -102,7 +133,7 @@ export async function claimDraft<T extends { id: number; client_id: number; kind
     const { error } = await (invoice.coupon_id === null ? stray : stray.neq("coupon_id", invoice.coupon_id));
     if (error) console.error("invoice: a stray coupon use not freed", { code: error.code, ...ids });
   };
-  return { invoice, release, keep };
+  return { invoice, requestId: taken.request_id ?? null, release, keep, end };
 }
 
 /**
@@ -112,11 +143,27 @@ export async function claimDraft<T extends { id: number; client_id: number; kind
  * Stripe will repeat (N1) says so, and the owner removes the draft; anything else (a timeout, our own write after the provider finished)
  * keeps the draft, and sending again finishes it. Task 35: the lines, discount, coupon and taxes go as the hosted invoice's items.
  */
-export async function hostInvoice(db: ScopedDb, read: SendableInvoice, provider: PaymentProvider, person: { first_name: string | null; last_name: string | null; email: string | null }): Promise<string> {
-  const name = PROVIDER_NAMES[provider.key];
+export async function hostInvoice(
+  db: ScopedDb,
+  read: SendableInvoice,
+  provider: PaymentProvider,
+  person: { first_name: string | null; last_name: string | null; email: string | null },
+  claimed = false,
+): Promise<string> {
   // Task 92-5 fix round 1 (review M-5, Ruling EN250; re-review R-2): the provider gets the row the claim took, never the caller's earlier
-  // read (a save may have landed between them; none lands after the claim). A caller that claimed already passes the claimed row.
-  const invoice = { ...(await claimDraft(db, read, read.provider, SEND_COLUMNS)).invoice, provider: read.provider };
+  // read (a save may have landed between them; none lands after the claim). Task C166: a caller that claimed already passes the claimed row
+  // (`claimed`: its own lease covers this call); any other (an installment, an accepted estimate's invoice) is claimed here and its lease
+  // ended when this returns.
+  const own = claimed ? null : await claimDraft(db, read, read.provider, SEND_COLUMNS, null);
+  try {
+    return await hostClaimed(db, { ...(own?.invoice ?? read), provider: read.provider }, provider, person);
+  } finally {
+    await own?.end();
+  }
+}
+
+async function hostClaimed(db: ScopedDb, invoice: SendableInvoice, provider: PaymentProvider, person: { first_name: string | null; last_name: string | null; email: string | null }): Promise<string> {
+  const name = PROVIDER_NAMES[provider.key];
   const triedAt = invoice.provider_tried_at!;
   // Task C164 (C144, C134 review N-3): Stripe keeps an idempotency key for 24 hours, so a call cut off before that may have made an invoice
   // the same keys would no longer find: none is made again (an owner removes the draft; Stripe never emails the one it may hold)
@@ -137,7 +184,11 @@ export async function hostInvoice(db: ScopedDb, read: SendableInvoice, provider:
     console.error("invoice: not hosted", { code, clientId: invoice.client_id, invoiceId: invoice.id });
     if (code === "CONNECTION_MISSING") {
       // nothing reached the provider: the draft can still be changed
-      await db.update("invoices", { provider_tried_at: null }).eq("id", invoice.id).eq("provider_tried_at", triedAt).is("provider_invoice_id", null);
+      await db
+        .update("invoices", { provider_tried_at: null, claim_until: null, claim_request_id: null })
+        .eq("id", invoice.id)
+        .eq("provider_tried_at", triedAt)
+        .is("provider_invoice_id", null);
       throw fail("The default payment provider is not connected. An owner or admin can choose one in Settings → Payments.");
     }
     if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING") throw fail(`${name} access was removed. Connect it again on the Connections page, then send the invoice again.`);
@@ -225,58 +276,75 @@ export async function sendIssuedInvoice(
     settings: client.settings,
   };
 
-  let invoice = read;
-  let claim: Awaited<ReturnType<typeof claimDraft<SendableInvoice>>> | null = null;
-  let payable = !!read.hosted_url;
-  if (read.status === "draft" && !read.provider_invoice_id) {
-    const provider = await (deps.payments ?? paymentRegistry).forClient(db, client.pack_key);
-    if (!provider || (provider.key !== "manual" && !provider.createInvoice)) return { outcome: "failed", code: "CONNECTION_MISSING" };
-    // Task C164 (C144, C134 review N-3): a draft started on another provider is never finished on this one (Send refuses it too)
-    if (read.provider_tried_at && provider.key !== read.provider) return { outcome: "failed", code: "PROVIDER_CHANGED" };
-    // claimed on the default provider (a draft not yet tried moves onto it); changed meanwhile goes up and the next try reads it again
-    claim = await claimDraft(db, read, provider.key, SEND_COLUMNS);
-    invoice = claim.invoice;
-    if (provider.key !== "manual") {
-      const hosted = claim;
-      claim = null; // the point of no return: from here only hostInvoice lets the draft go (when nothing reached the provider)
-      // a failure here goes up: the claim is tried again (its keys are the invoice's, so nothing is made twice), and after its last try
-      // the owners and admins are told
-      await hostInvoice(db, { ...invoice, provider: provider.key }, provider, contact);
-      await hosted.keep(); // fix round 1 (M-2): only once hostInvoice can no longer let the draft go
-      payable = true;
-    }
-  }
-  let link: string;
+  // Task C166: every draft is claimed with a lease, a hosted one not yet opened too (a member's Send of it may be in flight); one another
+  // send holds waits until that lease ends (held, not a try), and the message goes under the claim's request id (a member's send that
+  // stopped after its email is answered again, not sent twice)
+  let lease: Claim<SendableInvoice> | null = null;
   try {
-    link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
-  } catch (error) {
-    await claim?.release(); // Task C164 (C147): a Manual send stopped before its message lets go, so the owners can still change the draft
-    throw error;
+    let invoice = read;
+    let claim: Claim<SendableInvoice> | null = null;
+    let payable = !!read.hosted_url;
+    if (read.status === "draft") {
+      let provider: PaymentProvider | null = null;
+      if (!read.provider_invoice_id) {
+        provider = await (deps.payments ?? paymentRegistry).forClient(db, client.pack_key);
+        if (!provider || (provider.key !== "manual" && !provider.createInvoice)) return { outcome: "failed", code: "CONNECTION_MISSING" };
+        // Task C164 (C144, C134 review N-3): a draft started on another provider is never finished on this one (Send refuses it too)
+        if (read.provider_tried_at && provider.key !== read.provider) return { outcome: "failed", code: "PROVIDER_CHANGED" };
+      }
+      // claimed on the default provider (a draft not yet tried moves onto it); changed meanwhile goes up and the next try reads it again
+      try {
+        lease = await claimDraft(db, read, provider?.key ?? read.provider, SEND_COLUMNS, requestId(read.id));
+      } catch (error) {
+        if (error instanceof BeingSent) return { outcome: "held", code: "BEING_SENT", until: error.until };
+        throw error;
+      }
+      claim = lease;
+      invoice = lease.invoice;
+      if (provider && provider.key !== "manual") {
+        const hosted = claim;
+        claim = null; // the point of no return: from here only hostInvoice lets the draft go (when nothing reached the provider)
+        // a failure here goes up: the claim is tried again (its keys are the invoice's, so nothing is made twice), and after its last try
+        // the owners and admins are told
+        await hostInvoice(db, { ...invoice, provider: provider.key }, provider, contact, true);
+        await hosted.keep(); // fix round 1 (M-2): only once hostInvoice can no longer let the draft go
+        payable = true;
+      }
+    }
+    let link: string;
+    try {
+      link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
+    } catch (error) {
+      await claim?.release(); // Task C164 (C147): a Manual send stopped before its message lets go, so the owners can still change the draft
+      throw error;
+    }
+    const message = invoiceMessage(invoice, "email", payable);
+    const sent: OneOffResult = await sendOneOff(
+      db,
+      to,
+      {
+        ...message,
+        requestId: lease?.requestId ?? requestId(invoice.id),
+        userId: null,
+        sendAnyway: false, // the engine's send waits for a closed day to end
+        values: messageValues(invoice, link),
+        masked: { link: "[invoice link]", ...(client.statusOnly && { amount: "[amount]" }) },
+      },
+      { email: deps.email },
+    );
+    const mayHaveGone = sent.ok || sent.code === "SEND_UNKNOWN";
+    if (mayHaveGone) {
+      await claim?.keep(); // Manual: the point of no return
+      const opened = await db.update("invoices", { status: "open" }).eq("id", invoice.id).eq("status", "draft");
+      if (opened.error) throw new DbError("open the invoice", opened.error.code);
+      const first = await db.update("invoices", { sent_at: new Date().toISOString() }).eq("id", invoice.id).is("sent_at", null);
+      if (first.error) throw new DbError("record the send", first.error.code);
+      return { outcome: "sent", ...(!sent.ok && { code: sent.code }) };
+    }
+    await claim?.release();
+    if (sent.until) return { outcome: "held", code: sent.code, until: sent.until };
+    return { outcome: "failed", code: sent.code };
+  } finally {
+    await lease?.end();
   }
-  const message = invoiceMessage(invoice, "email", payable);
-  const sent: OneOffResult = await sendOneOff(
-    db,
-    to,
-    {
-      ...message,
-      requestId: requestId(invoice.id),
-      userId: null,
-      sendAnyway: false, // the engine's send waits for a closed day to end
-      values: messageValues(invoice, link),
-      masked: { link: "[invoice link]", ...(client.statusOnly && { amount: "[amount]" }) },
-    },
-    { email: deps.email },
-  );
-  const mayHaveGone = sent.ok || sent.code === "SEND_UNKNOWN";
-  if (mayHaveGone) {
-    await claim?.keep(); // Manual: the point of no return
-    const opened = await db.update("invoices", { status: "open" }).eq("id", invoice.id).eq("status", "draft");
-    if (opened.error) throw new DbError("open the invoice", opened.error.code);
-    const first = await db.update("invoices", { sent_at: new Date().toISOString() }).eq("id", invoice.id).is("sent_at", null);
-    if (first.error) throw new DbError("record the send", first.error.code);
-    return { outcome: "sent", ...(!sent.ok && { code: sent.code }) };
-  }
-  await claim?.release();
-  if (sent.until) return { outcome: "held", code: sent.code, until: sent.until };
-  return { outcome: "failed", code: sent.code };
 }

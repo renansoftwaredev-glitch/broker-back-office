@@ -20,7 +20,7 @@ import { openAcceptedInvoice } from "@/lib/payments/estimates";
 import { type PaymentProvider, type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
 
@@ -729,4 +729,59 @@ test("the Send an estimate step claims the draft and keeps only the use of the c
   expect(email.sent).toHaveLength(1);
   expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", draft.data.id).single(), "read it")).toEqual({ status: "open", provider_tried_at: expect.any(String) });
   expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", draft.data.id), "read the uses")).toEqual([]);
+});
+
+// Task C166 (C164 review m4): the Send an estimate step whose draft cannot be made ready (its open refused, or another send holds its
+// lease) sent nothing: the step fails with a code and its on_fail acts (a task), never "cut off before its outcome was known".
+test("the Send an estimate step that cannot open its draft, or finds it being sent, fails with a code and sends nothing", async () => {
+  const definition = {
+    schema: 1,
+    triggers: [{ id: "t_quote001", kind: "contact.tag_added", params: { tag: "quote" } }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_est00001", type: "action", kind: "estimate.send", purpose: "transactional", params: { channel: "email" }, on_fail: { mode: "task" } }],
+  } as unknown as WorkflowDefinition;
+  const email = fakeEmail();
+  const tasks = async (clientId: number) => ok(await admin.from("tasks").select("id").eq("client_id", clientId), "read the tasks");
+
+  // the open refused
+  const c = await client("Estimate step open refused");
+  const { ana } = await customer(c);
+  session.client = owner.client;
+  const draft = await saveInvoiceDraft(estimateOf(c, ana, null));
+  if (!draft.ok) throw new Error(draft.error);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, definition);
+  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", ana).select("id"), "tag Ana");
+  const refuse = `refuse_estimate_open_${c}`;
+  superuserExec(`create function public.${refuse}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
+  superuserExec(`create trigger ${refuse} before update on public.invoices for each row when (new.client_id = ${c} and new.status = 'open') execute function public.${refuse}()`);
+  try {
+    await drain();
+    await tick({ providers: { email: email.sender }, log: quiet });
+  } finally {
+    superuserExec(`drop trigger ${refuse} on public.invoices`);
+    superuserExec(`drop function public.${refuse}()`);
+  }
+  expect(email.sent).toEqual([]);
+  expect(stepReasons(workflowId)).toContain("ESTIMATE_NOT_OPENED");
+  expect(stepReasons(workflowId)).not.toContain("INTERRUPTED");
+  expect(await tasks(c)).toHaveLength(1);
+  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", draft.data.id).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
+  expect(superuserQuery(`select status from public.messages where client_id = ${c}`)).toEqual([{ status: "failed" }]);
+
+  // another send holds the draft's lease
+  const busy = await client("Estimate step busy");
+  const bo = await customer(busy);
+  session.client = owner.client;
+  const held = await saveInvoiceDraft(estimateOf(busy, bo.ana, null));
+  if (!held.ok) throw new Error(held.error);
+  superuserQuery(`update public.invoices set provider_tried_at = now(), claim_until = now() + interval '15 minutes' where id = ${held.data.id} returning id`);
+  const second = await publishWorkflow(fx, { id: busy }, definition);
+  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", bo.ana).select("id"), "tag the contact");
+  await drain();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toEqual([]);
+  expect(stepReasons(second.workflowId)).toContain("ESTIMATE_BEING_SENT");
+  expect(await tasks(busy)).toHaveLength(1);
+  expect(ok(await admin.from("invoices").select("status").eq("id", held.data.id).single(), "read it").status).toBe("draft");
 });

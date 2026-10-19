@@ -106,6 +106,8 @@ export type StripeMock = {
   /** Requests to one path (`times` of them): `answer` instead of doing it, or `lose`: done as usual (kept under its idempotency key),
    *  then answered 500, as when Stripe finished but the answer never arrived (fix round 1, M1). */
   failOn: { path: RegExp; times: number; answer?: MockAnswer; lose?: boolean }[];
+  /** Work run once while the first request to a path waits for its answer (Task C166: a second send while the first is at Stripe). */
+  during: { path: RegExp; run: () => Promise<unknown> }[];
   /** A subscription item for a price, with its metadata (the AI add-on prices carry trifecta_addon). */
   item(metadata?: Record<string, string>, unitAmount?: number): MockItem;
   close(): Promise<void>;
@@ -152,6 +154,7 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
     requests: [],
     failNext: [],
     failOn: [],
+    during: [],
     item: (metadata = {}, unitAmount = 9_700) => ({ id: id("si"), price: { id: id("price"), object: "price", metadata, unit_amount: unitAmount, recurring: { interval: "month" } } }),
     close: async () => {},
   };
@@ -323,6 +326,8 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
       const idempotencyKey = (request.headers["idempotency-key"] as string | undefined) ?? null;
       const account = (request.headers["stripe-account"] as string | undefined) ?? null;
       mock.requests.push({ method, path, idempotencyKey, account, form });
+      const hook = mock.during.findIndex((d) => d.path.test(path));
+      if (hook >= 0) await mock.during.splice(hook, 1)[0]!.run();
       let result: MockAnswer;
       const rule = mock.failOn.find((f) => f.times > 0 && f.path.test(path));
       if (rule) rule.times--;
