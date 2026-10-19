@@ -149,7 +149,7 @@ test.describe.serial("agency os", () => {
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     await expect(tabs.getByRole("link", { name: "Locations", exact: true })).toBeVisible(); // the page loaded
     await expect(tabs.getByRole("link", { name: "Billing" })).toHaveCount(0);
-    await expect(tabs.getByRole("link")).toHaveCount(11); // Locations to Sync with Scoring (Task 71), then Connections and Closed days, which staff read too (EF21), Saved replies (R4a-2) and My calls (R4b-1)
+    await expect(tabs.getByRole("link")).toHaveCount(12); // Locations to Sync with Scoring (Task 71), then Connections and Closed days, which staff read too (EF21), Saved replies (R4a-2), My calls (R4b-1) and Phone numbers (R4b-4)
     const response = await page.goto(`/clients/${clientId}/settings/billing`);
     expect(response?.status()).toBe(404);
     await expect(page.getByText("This page could not be found.")).toBeVisible();

@@ -249,7 +249,7 @@ test.describe.serial("find your way", () => {
       "Import and sync",
     ]);
     await axe(page);
-    const hvac = ["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
+    const hvac = ["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
     const funding = ["registrations", "fees", "authorizations", "vault-log"];
     for (const [id, slugs] of [[clientId, hvac], [fundingId, funding]] as const) {
       for (const slug of slugs) {
@@ -336,7 +336,9 @@ test.describe.serial("find your way", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(pages[1]![0]);
     await hydrated(page);
-    await expect(page.locator('[data-slot="page-header"]').getByRole("button").first()).toHaveText("Send a message");
+    // Task R4b-4: Call shows beside the phone even before calling is set up (pressing it says what is missing); then Send a message
+    await expect(page.locator('[data-slot="page-header"]').getByRole("button").first()).toHaveText("Call");
+    await expect(page.locator('[data-slot="page-header"]').getByRole("button").nth(1)).toHaveText("Send a message");
     await expect(page.getByRole("button", { name: "Delete contact" })).toHaveCount(0);
     await page.goto(pages[2]![0]);
     await expect(page.getByRole("region", { name: "Where this deal is" })).toContainText(/^Now: /);

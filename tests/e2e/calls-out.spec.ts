@@ -52,11 +52,12 @@ test.describe.serial("calls out", () => {
 
   test("My calls saves a cell; Call on the contact rings it; the thread shows the call and its outcome starts a workflow", async ({ page }) => {
     await loginWithMfa(page, owner);
-    // no cell yet: the contact page says what is missing and where to add it
+    // no cell yet: Call on the contact page says what is missing and where to add it (Task R4b-4: the button shows; pressing it says so)
     await page.goto(`/clients/${clientId}/contacts/${ann}`);
     await hydrated(page);
-    await expect(page.getByText("To call, add your cell in My calls.")).toBeVisible();
-    await page.getByRole("link", { name: "Open My calls" }).click();
+    await page.getByRole("button", { name: "Call (312) 555-0111" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "To call by your phone, we ring your cell first." })).toBeVisible();
+    await page.getByRole("link", { name: "Add your cell in Settings, My calls" }).click();
 
     // Settings, My calls: My phone, why, and the cell
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/my-calls$`));
@@ -107,7 +108,7 @@ test.describe.serial("calls out", () => {
     await outcome.getByRole("button", { name: "Booked" }).click();
     await expect(thread.getByRole("status").filter({ hasText: "Outcome saved: Booked." })).toBeVisible();
     await expect(outcome.getByRole("button", { name: "Booked" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("button", { name: "Call (312) 555-0111" })).toBeVisible(); // the header's Call
+    await expect(page.getByRole("button", { name: "Call Ann (312) 555-0111" })).toBeVisible(); // the header's Call (Task R4b-4: Call <first name>)
     await expect(thread.getByRole("button", { name: "Call back (312) 555-0111" })).toBeVisible();
     await page.mouse.move(0, 0); // review N-3: axe reads the pressed button's settled colours
     await page.waitForTimeout(500);

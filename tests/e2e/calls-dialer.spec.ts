@@ -1,0 +1,262 @@
+import AxeBuilder from "@axe-core/playwright";
+import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
+import { type MockAccount, startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
+import { TWILIO_MOCK_PORT } from "./app-url";
+import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import {
+  callContact, contactsWithPhone, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, phoneNumbersOf, seedCallingClient,
+  seedThreadWith, setCallMode, setMessagingService,
+} from "./users";
+import { installVoiceShim, type VoiceLog } from "./voice-shim";
+
+// Calling where people expect it (Task R4b-4, Rulings EN344 and EN345), with the dialer's SDK replaced by the test stand-in (voice-shim.ts)
+// and Twilio by its mock: the top bar's phone button opens "Make a call" from the keyboard and gives focus back on Escape; a search and
+// Call starts a call in this browser; a typed number (keypad and keyboard) that is a contact's calls that contact, and a new one asks
+// first, then makes the contact (source Dialer) and calls it; the thread header's "Call <first name>" calls on a ready client, says what is
+// missing on one that is not set up, and is disabled for a contact with no phone; Settings, Phone numbers renames a number, buys one after
+// the price question, and makes it the default. axe at each step, and nothing scrolls sideways at 390 px.
+const ownerEmail = "e2e-calls-dialer-owner@example.com";
+const READY = "E2E Dialer Ready";
+const NOT_READY = "E2E Dialer Not Ready";
+const NUMBER = "+13125550176";
+const ANN_PHONE = "(312) 555-0111";
+let owner: Credentials;
+let clientId = 0;
+let bareId = 0;
+let ann = 0;
+let twilio: TwilioMock;
+let account: MockAccount;
+
+const axe = async (page: Page) => {
+  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+};
+// polled: an open panel is placed again a frame after the window changes size
+const noSidewaysScroll = async (page: Page, what: string) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: `${what} does not scroll sideways at 390 px` }).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+};
+const voiceLog = (page: Page) => page.evaluate(() => JSON.parse(JSON.stringify((window as unknown as { __voice: { log: VoiceLog } }).__voice.log)) as VoiceLog);
+
+async function signedIn(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await installVoiceShim(context, "ok");
+  const page = await context.newPage();
+  await loginWithMfa(page, owner);
+  return { context, page };
+}
+// a page of the client, with the browser registered for calls in
+async function onContacts(page: Page) {
+  await page.goto(`/clients/${clientId}/contacts`);
+  await hydrated(page);
+  await expect.poll(async () => (await voiceLog(page)).registered).toBeGreaterThan(0);
+}
+// the top bar's phone button, pressed: its panel and its field
+async function openDialer(page: Page) {
+  await onContacts(page);
+  await page.getByRole("button", { name: "Make a call" }).click();
+  const panel = page.getByRole("dialog", { name: "Make a call" });
+  return { panel, field: panel.getByLabel("Search contacts or type a number") };
+}
+// the contact's quiet hours may ask first, depending on the hour where the contact's number is ("Call anyway?", EN313)
+async function calling(panel: Locator) {
+  await expect(panel.getByRole("status").filter({ hasText: /Calling your phone ending 0190|Call anyway\?/ })).toBeVisible();
+  const asked = panel.getByRole("button", { name: "Call anyway" });
+  if (await asked.isVisible()) await asked.click();
+  await expect(panel.getByRole("status").filter({ hasText: "Calling your phone ending 0190. Answer it and press 1, and we connect you." })).toBeVisible();
+}
+
+test.describe.serial("calling where people expect it", () => {
+  test.beforeAll(async () => {
+    await deleteClientsNamed(READY); // left by an interrupted run
+    await deleteClientsNamed(NOT_READY);
+    twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
+    const made = await createMember(ownerEmail, { role: "owner" });
+    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    clientId = await createPackClient(owner, READY, "hvac");
+    bareId = await createPackClient(owner, NOT_READY, "hvac");
+    account = twilio.addAccount();
+    twilio.addNumber(account, NUMBER);
+    ann = await seedCallingClient(clientId, account, NUMBER);
+    await setCallMode(ownerEmail, "both", "+13125550190");
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(READY);
+    await deleteClientsNamed(NOT_READY);
+    await deleteUserByEmail(ownerEmail);
+    await twilio.close();
+  });
+
+  test("the top bar's phone button: the keyboard opens it and Escape gives focus back; a search and Call calls in this browser", async ({ browser }) => {
+    const { context, page } = await signedIn(browser);
+    await onContacts(page);
+    const button = page.getByRole("button", { name: "Make a call" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    const panel = page.getByRole("dialog", { name: "Make a call" });
+    const field = panel.getByLabel("Search contacts or type a number");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(button).toBeFocused();
+
+    await button.click();
+    await field.fill("Ann");
+    const found = panel.getByRole("list", { name: "Contacts found" });
+    await expect(found).toContainText("Ann Caller");
+    await expect(found).toContainText(ANN_PHONE);
+    await axe(page);
+    await noSidewaysScroll(page, "the dialer");
+    await found.getByRole("button", { name: `Call ${ANN_PHONE}` }).click();
+    await panel.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "This browser" }).click();
+    const dialer = page.getByRole("region", { name: "Call in this browser" });
+    await expect(dialer).toBeVisible();
+    await expect.poll(async () => (await voiceLog(page)).connects.length).toBe(1);
+    expect(await callContact(Number((await voiceLog(page)).connects[0]!.call))).toBe(ann); // the call is Ann's, by her contact id
+    await dialer.getByRole("button", { name: "Hang up" }).click();
+    await expect(dialer).toHaveCount(0);
+    await context.close();
+  });
+
+  test("a typed number: a contact's calls that contact; a new one asks, then Add and call makes the contact and calls it", async ({ browser }) => {
+    await endCallsOf(ownerEmail);
+    const { context, page } = await signedIn(browser);
+    // Ann's number, typed: the panel lists Ann, and the big Call finds her (no new contact) and calls her by my phone
+    let { panel, field } = await openDialer(page);
+    await field.fill(ANN_PHONE);
+    await expect(panel.getByRole("list", { name: "Contacts found" })).toContainText("Ann Caller");
+    await panel.getByRole("button", { name: `Call ${ANN_PHONE}`, exact: true }).last().click();
+    await panel.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "My phone" }).click();
+    await calling(panel);
+    expect(await contactsWithPhone(clientId, "+13125550111")).toEqual([{ id: ann, source: null }]);
+    const placed = account.calls.length;
+    expect(account.calls.at(-1)!.to).toBe("+13125550190");
+
+    // a new number, part on the keypad (real buttons with names) and part on the keyboard
+    await endCallsOf(ownerEmail);
+    ({ panel, field } = await openDialer(page));
+    await panel.getByRole("button", { name: "Keypad" }).click();
+    const pad = panel.getByRole("group", { name: "Keypad" });
+    for (const digit of "484") await pad.getByRole("button", { name: digit, exact: true }).click();
+    await field.focus();
+    await page.keyboard.press("End"); // typing goes on after the keypad's digits
+    await field.pressSequentially("5550123");
+    await expect(field).toHaveValue("4845550123");
+    await pad.getByRole("button", { name: "Delete the last digit" }).click();
+    await pad.getByRole("button", { name: "3", exact: true }).click();
+    await panel.getByRole("button", { name: "Call (484) 555-0123" }).click();
+    const ask = panel.getByRole("group", { name: "Add (484) 555-0123 as a new contact and call?" });
+    await expect(ask.getByRole("button", { name: "Add and call" })).toBeFocused();
+    expect(await contactsWithPhone(clientId, "+14845550123")).toEqual([]); // asking makes nothing
+    await axe(page);
+    await ask.getByRole("button", { name: "Add and call" }).click();
+    await panel.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "My phone" }).click();
+    await calling(panel);
+    expect(await contactsWithPhone(clientId, "+14845550123")).toEqual([{ id: expect.any(Number), source: "Dialer" }]);
+    expect(account.calls).toHaveLength(placed + 1);
+    await noSidewaysScroll(page, "the dialer after a call");
+    await context.close();
+  });
+
+  test("the thread header's Call <first name>: it calls on a ready client, says what is missing on one not set up, and is disabled with no phone", async ({ browser }) => {
+    await endCallsOf(ownerEmail);
+    const { context, page } = await signedIn(browser);
+    const bea = await seedThreadWith(clientId, "Bea", "+13125550131");
+    await page.goto(`/clients/${clientId}/conversations?c=${bea.conversationId}`);
+    await hydrated(page);
+    const call = page.getByRole("button", { name: "Call Bea (312) 555-0131" });
+    await expect(call).toBeVisible();
+    await call.click();
+    await expect(page.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "This browser" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(call).toBeFocused();
+    await axe(page);
+
+    // not set up: the button shows; pressing it says what is missing, with the link for an owner; the top bar's panel says the same
+    const cy = await seedThreadWith(bareId, "Cy", "+13125550132");
+    await page.goto(`/clients/${bareId}/conversations?c=${cy.conversationId}`);
+    await hydrated(page);
+    await page.getByRole("button", { name: "Call Cy (312) 555-0132" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Calls need a phone number on this business." })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Connect a phone number in Settings, Phone numbers" })).toHaveAttribute("href", `/clients/${bareId}/settings/phone-numbers`);
+    await page.getByRole("button", { name: "Make a call" }).click();
+    const panel = page.getByRole("dialog", { name: "Make a call" });
+    await expect(panel).toContainText("Calls need a phone number on this business. Connect a phone number in Settings, Phone numbers.");
+    await axe(page);
+    await page.keyboard.press("Escape");
+
+    // no phone on the contact: shown, disabled, and why
+    const dee = await seedThreadWith(bareId, "Dee", null);
+    await page.goto(`/clients/${bareId}/conversations?c=${dee.conversationId}`);
+    await hydrated(page);
+    const none = page.getByRole("button", { name: "Call Dee" });
+    await expect(none).toHaveAttribute("aria-disabled", "true");
+    await expect(none).toHaveAccessibleDescription("No phone number on this contact");
+    await none.hover();
+    await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText("No phone number on this contact"); // the tooltip
+    await axe(page);
+    await noSidewaysScroll(page, "the thread header");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("button", { name: "Call Dee" })).toBeVisible(); // its name stays for screen readers below 768 px
+    await context.close();
+  });
+
+  test("Settings, Phone numbers: rename a number, buy one after the price question, and make it the default", async ({ browser }) => {
+    const { context, page } = await signedIn(browser);
+    const service = { sid: `MG${"a".repeat(32)}`, friendly_name: `Trifecta ${clientId}`, inbound_request_url: null, use_inbound_webhook_on_number: false, numbers: [] as string[] };
+    account.services.push(service);
+    await setMessagingService(clientId, service.sid);
+    twilio.available = [
+      { phone_number: "+14845550123", friendly_name: "(484) 555-0123", address_requirements: "none", locality: "Allentown", region: "PA" },
+      { phone_number: "+14845550168", friendly_name: "(484) 555-0168", address_requirements: "none", locality: "Bethlehem", region: "PA" },
+    ];
+    await page.goto(`/clients/${clientId}/settings/phone-numbers`);
+    await hydrated(page);
+    const list = page.getByRole("list", { name: "Phone numbers" });
+    await expect(list).toContainText("(312) 555-0176");
+    await expect(list).toContainText("Default");
+
+    // rename from the row's menu: the field takes focus; Save; the menu button gets focus back
+    const more = page.getByRole("button", { name: "More for (312) 555-0176" });
+    await more.click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const name = page.getByLabel("Name", { exact: true });
+    await expect(name).toBeFocused();
+    await name.fill("Front desk");
+    await page.getByRole("button", { name: "Save name" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Renamed to Front desk." })).toBeVisible();
+    await expect(list).toContainText("Front desk");
+    await expect(page.getByRole("button", { name: "More for Front desk" })).toBeFocused();
+
+    // Add a number: search, Twilio's price, choose, the question in words, the yes
+    const add = page.getByRole("region", { name: "Add a number" });
+    await add.getByLabel("Area code").fill("484");
+    await add.getByRole("button", { name: "Search" }).click();
+    await expect(add.getByRole("status").filter({ hasText: "Twilio's price for a local number: $1.15 a month." })).toBeVisible();
+    const found = add.getByRole("list", { name: "Numbers Twilio has" });
+    await expect(found).toContainText("Allentown, PA");
+    expect(account.numbers).toHaveLength(1); // searching buys nothing
+    await found.getByRole("button", { name: "Choose (484) 555-0123" }).click();
+    const question = add.getByRole("group", { name: "Buy (484) 555-0123 for $1.15 a month on your Twilio account?" });
+    await expect(question.getByRole("button", { name: "Yes, buy it" })).toBeFocused();
+    await axe(page);
+    await noSidewaysScroll(page, "Phone numbers with the price question");
+    await question.getByRole("button", { name: "Yes, buy it" }).click();
+    await expect(add.getByRole("status").filter({ hasText: "Bought (484) 555-0123." })).toBeVisible();
+    await expect(list).toContainText("(484) 555-0123");
+    expect(account.numbers.map((n) => n.phone_number)).toEqual([NUMBER, "+14845550123"]);
+    expect(service.numbers).toHaveLength(1); // it texts through the client's service
+
+    // make the bought number the default
+    await page.getByRole("button", { name: "More for (484) 555-0123" }).click();
+    await page.getByRole("menuitem", { name: "Make default" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "(484) 555-0123 is the default number now." })).toBeVisible();
+    expect(await phoneNumbersOf(clientId)).toEqual([
+      { e164: NUMBER, label: "Front desk", is_default: false },
+      { e164: "+14845550123", label: null, is_default: true },
+    ]);
+    await axe(page);
+    await context.close();
+  });
+});

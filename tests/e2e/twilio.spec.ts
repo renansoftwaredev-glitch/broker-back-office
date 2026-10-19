@@ -71,16 +71,9 @@ test.describe.serial("twilio", () => {
     await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550188");
     expect(account.services[0]!.numbers).toEqual([existing.sid]);
 
-    // Find a number, read the price, Buy this number
-    await twilioCard.getByLabel("Area code").fill("312");
-    await twilioCard.getByRole("button", { name: "Find a number" }).click();
-    const buy = twilioCard.getByRole("button", { name: "Buy this number for $1.15 a month, billed by Twilio to your Twilio account" });
-    await expect(buy).toBeVisible();
-    expect(account.numbers).toHaveLength(1); // finding buys nothing
-    await buy.click();
-    await expect(twilioCard.getByRole("status").filter({ hasText: "Bought +13125550142. It texts through Trifecta now." })).toBeVisible();
-    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550142, +13125550188");
-    expect(account.numbers.map((n) => n.phone_number)).toEqual(["+13125550188", "+13125550142"]);
+    // a new number is bought on Settings, Phone numbers (Task R4b-4; phone-numbers.spec.ts): the card links there
+    await expect(twilioCard.getByRole("link", { name: "Manage phone numbers" })).toHaveAttribute("href", `/clients/${clientId}/settings/phone-numbers`);
+    await expect(twilioCard.getByRole("button", { name: "Find a number" })).toHaveCount(0);
 
     expect(await page.content()).not.toContain(account.token);
     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -96,7 +89,7 @@ test.describe.serial("twilio", () => {
     const twilioCard = card(page);
     await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
     await expect(twilioCard).toContainText(BILLED);
-    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550142, +13125550188");
+    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550188");
     await expect(changeButtons(twilioCard)).toHaveCount(0);
     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
     await expect(page.getByLabel("Auth Token")).toHaveCount(0);

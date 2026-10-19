@@ -77,7 +77,7 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
           <Button type="button" variant="ghost" size="sm" aria-expanded={open} aria-controls={settingsId} onClick={() => setOpen(!open)}>
             Call settings
             <ChevronDown aria-hidden="true" className={open ? "rotate-180 motion-reduce:transition-none" : undefined} />
-            <span className="sr-only">: {name}</span>
+            <span className="sr-only"> for {name}</span>
           </Button>
           {admin && (
             <RowMenu
@@ -91,11 +91,11 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
           )}
         </div>
       </div>
-      <p role="status" className="px-5 text-sm empty:hidden max-md:px-4">
+      <p role="status" className="px-5 pl-[4.5rem] text-sm empty:hidden max-md:px-4">
         {status}
       </p>
       {problem && (
-        <p role="alert" className="px-5 pb-2 text-sm text-destructive max-md:px-4">
+        <p role="alert" className="px-5 pb-2 pl-[4.5rem] text-sm text-destructive max-md:px-4">
           {problem}
         </p>
       )}
@@ -230,7 +230,8 @@ export function AddNumber({ clientId }: { clientId: number }) {
                 <span className="block font-semibold tabular-nums">{spokenNumber(n.e164)}</span>
                 {n.place && <span className="block text-xs text-muted-foreground">{n.place}</span>}
               </span>
-              <Button type="button" variant={chosen === n.e164 ? "default" : "outline"} size="sm" aria-pressed={chosen === n.e164} onClick={() => setChosen(n.e164)}>
+              <Button type="button" variant="outline" size="sm" aria-pressed={chosen === n.e164} className="aria-pressed:bg-accent" onClick={() => setChosen(n.e164)}>
+                {chosen === n.e164 && <Check aria-hidden="true" />}
                 Choose<span className="sr-only"> {spokenNumber(n.e164)}</span>
               </Button>
             </li>

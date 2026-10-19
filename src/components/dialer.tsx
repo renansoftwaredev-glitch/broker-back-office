@@ -169,7 +169,7 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
         <ul aria-label="Contacts found" className="flex flex-col rounded-md border">
           {contacts.length === 0 && <li className="p-3 text-sm text-muted-foreground">No contact matches.</li>}
           {contacts.map((c) => (
-            <li key={c.id} className="flex items-start justify-between gap-3 border-t px-3 py-2 first:border-t-0">
+            <li key={c.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-t px-3 py-2 first:border-t-0">
               <span className="min-w-0">
                 <span className="block truncate font-medium">{c.name}</span>
                 <span className="block truncate text-xs text-muted-foreground tabular-nums">{[c.phone || "No phone", c.email].filter(Boolean).join(" · ")}</span>
@@ -180,7 +180,8 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
         </ul>
       )}
 
-      {number && !dialed && (
+      {/* kept while the question shows: removing the focused button would send focus to the panel instead of the question's yes */}
+      {number && !(dialed && "contactId" in dialed) && (
         <Button type="button" className="h-10 w-full" onClick={() => void dial()} aria-disabled={busy}>
           <Phone aria-hidden="true" />
           Call {spokenNumber(number)}
@@ -214,7 +215,7 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
       )}
 
       {dialed && "contactId" in dialed && (
-        <div className="flex items-start justify-between gap-3 rounded-md border px-3 py-2">
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-md border px-3 py-2">
           <span className="min-w-0">
             <span className="block truncate font-medium">{dialed.name}</span>
             <span className="block text-xs text-muted-foreground tabular-nums">{dialed.phone}</span>

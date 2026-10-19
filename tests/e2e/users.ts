@@ -1998,3 +1998,48 @@ export async function seedReplyThread(clientId: number, contactId: number, ai: b
 export async function aiAssists(contactId: number): Promise<(string | null)[]> {
   return must(await adminClient().from("messages").select("ai_assist").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages").map((m) => m.ai_assist);
 }
+
+// Task R4b-4: a contact (no phone when `phone` is null) with one message in, so it has a conversation; the contact's and the
+// conversation's ids
+export async function seedThreadWith(clientId: number, first: string, phone: string | null): Promise<{ contactId: number; conversationId: number }> {
+  const admin = adminClient();
+  const contactId = must(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: "Thread", phone, email: phone ? null : `${first.toLowerCase()}.r4b4@example.test` }).select("id").single(),
+    `add ${first}`,
+  ).id;
+  must(
+    await admin
+      .from("messages")
+      .insert(
+        phone
+          ? { client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SMe2er4b4${contactId}`, body: "Hello there" }
+          : { client_id: clientId, contact_id: contactId, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: "Hello", body: "Hello there", sent_at: new Date().toISOString() },
+      )
+      .select("id"),
+    `${first}'s message`,
+  );
+  return { contactId, conversationId: must(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id };
+}
+// Task R4b-4: the client's contacts with this phone, oldest first
+export async function contactsWithPhone(clientId: number, e164: string): Promise<{ id: number; source: string | null }[]> {
+  return must(await adminClient().from("contacts").select("id, source").eq("client_id", clientId).eq("phone", e164).order("id"), "read the contacts");
+}
+// Task R4b-4: the person's calls out are over (call_start holds a second call while one rang in the last 45 seconds)
+export async function endCallsOf(email: string): Promise<void> {
+  const admin = adminClient();
+  const user = await findUserByEmail(admin, email);
+  if (!user) throw new Error(`No user ${email}`);
+  must(await admin.from("calls").update({ status: "ended", created_at: new Date(Date.now() - 120_000).toISOString() }).eq("placed_by", user.id).select("id"), "end the calls");
+}
+// Task R4b-4: the client's Messaging Service in the Twilio mock's account (a bought number joins it)
+export async function setMessagingService(clientId: number, service: string): Promise<void> {
+  must(await adminClient().from("messaging_settings").update({ messaging_service_sid: service }).eq("client_id", clientId).select("client_id"), "set the Messaging Service");
+}
+// Task R4b-4: the client's numbers, oldest first: number, name, default
+export async function phoneNumbersOf(clientId: number): Promise<{ e164: string; label: string | null; is_default: boolean }[]> {
+  return must(await adminClient().from("phone_numbers").select("e164, label, is_default").eq("client_id", clientId).order("created_at").order("id"), "read the numbers");
+}
+// Task R4b-4: the contact a call was made to
+export async function callContact(callId: number): Promise<number> {
+  return must(await adminClient().from("calls").select("contact_id").eq("id", callId).single(), "read the call").contact_id;
+}
