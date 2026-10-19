@@ -195,19 +195,20 @@ export async function bulkConversations(input: z.input<typeof bulkSchema>): Prom
 const suggestSchema = z.object({ conversationId: recordId(), channel: z.enum(["sms", "email"]) });
 
 /** A suggested reply for the composer's channel. The conversation is read under the member's own session first: one they cannot read
- *  answers as one that does not exist (CV001). Then, as R4b-3's summary: never for a funding or credit client (before anything else is
- *  read), the member's 10 a minute [A], having AI, healthcare and the dollar cap (ai_step_facts), a key, the inputs (the member's own reads),
+ *  answers as one that does not exist (CV001). Then, as R4b-3's summary: never for a funding or credit client or a demo agency (before
+ *  anything else is read), the member's 10 a minute [A], having AI, healthcare and the dollar cap (ai_step_facts), a key, the inputs (the member's own reads),
  *  the plan's written replies (usage_take, before the call), the call on Claude Haiku 5.5 and its cost added to the month (a refused or
  *  unusable answer too). Nothing is sent and nothing is stored; the proof lets Send record that the message came from it. */
 export async function suggestReply(input: { conversationId: number; channel: "sms" | "email" }): Promise<ActionResult<{ text: string; proof: string | null }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(suggestSchema, input);
-    const { data: conversation, error } = await supabase.from("conversations").select("client_id, contact_id, clients!inner(pack_key, name)").eq("id", data.conversationId).maybeSingle();
+    const { data: conversation, error } = await supabase.from("conversations").select("client_id, contact_id, clients!inner(pack_key, name, agencies!clients_agency_id_fkey(is_demo))").eq("id", data.conversationId).maybeSingle();
     if (error) throw dbFailure(error, "read the conversation");
     if (!conversation) throw dbFailure({ code: "CV001" }, "read the conversation");
     const { client_id: clientId, contact_id: contactId } = conversation;
-    const client = conversation.clients as { pack_key: string | null; name: string };
-    if (isStatusOnly(client.pack_key)) throw fail(SUGGEST_WORDS.off);
+    const client = conversation.clients as { pack_key: string | null; name: string; agencies: { is_demo: boolean } | null };
+    // fix round 1 (review m2): a demo agency never spends on Trifecta's key, as a demo client's workflow AI steps never do
+    if (isStatusOnly(client.pack_key) || client.agencies?.is_demo === true) throw fail(SUGGEST_WORDS.off);
     const { data: allowed, error: takeError } = await supabase.rpc("reply_suggest_take", { p_client_id: clientId });
     if (takeError) throw dbFailure(takeError, "count the suggestions");
     if (!allowed) throw fail(SUGGEST_WORDS.busy);

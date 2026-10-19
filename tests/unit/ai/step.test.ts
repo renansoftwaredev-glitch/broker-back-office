@@ -283,6 +283,16 @@ describe("reply", () => {
     expect(sentTo(email.ai.create).system).toMatch(/the body of one email, at most 1,600 characters/);
   });
 
+  // fix round 1, m4: a curly quote turns a text into UCS-2 (70 characters a segment); a text's quotes come back plain, an email's as written
+  it("a text asks for plain characters and its curly quotes come back plain", async () => {
+    const sms = reply("We’ll be there “between 8 and 10” ‘Thursday’.");
+    expect((await sms.run).output).toBe(`We'll be there "between 8 and 10" 'Thursday'.`);
+    expect(sentTo(sms.ai.create).system).toMatch(/Plain characters only/);
+    const email = reply("We’ll be there.", "email");
+    expect((await email.run).output).toBe("We’ll be there.");
+    expect(sentTo(email.ai.create).system).not.toMatch(/Plain characters only/);
+  });
+
   it("an empty answer, a link, control characters or an amount is refused, its cost counted", async () => {
     for (const text of ["  ", "Book at https://example.com", "Book at www.example.com", "Yes\u0007"]) expect(await code(reply(text).run)).toBe("AI_BAD_OUTPUT");
     const priced = reply("The visit is $89.");

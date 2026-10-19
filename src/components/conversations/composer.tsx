@@ -261,12 +261,17 @@ export function Composer(props: ComposerProps) {
     setNotice(SUGGEST_WORDS.writing);
     const by = channel;
     const result = await suggestReply({ conversationId, channel: by }).catch(() => ({ ok: false as const, error: SUGGEST_WORDS.failed }));
-    setSuggesting(false);
     if (!result.ok) {
-      setNotice("");
-      setSuggestError(result.error);
+      // fix round 1 (review m3): the button was disabled while writing, so focus fell to the page; it goes back once the button is on
+      flushSync(() => {
+        setSuggesting(false);
+        setNotice("");
+        setSuggestError(result.error);
+      });
+      suggestButton.current?.focus();
       return;
     }
+    setSuggesting(false);
     // the message box was read only meanwhile; a subject or copies typed meanwhile stay (the latest draft, not the one this call began with)
     flushSync(() => {
       setDraft((latest) => {

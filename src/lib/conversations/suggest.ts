@@ -15,6 +15,12 @@ export const THREAD_MESSAGES = 20; // [A] the newest messages the AI reads
 const LINE_MAX = 1_000; // [A] each message's words, so one long email never crowds out the rest
 const THREAD_MAX = 4_000; // the AI step's per-value limit (step.ts INPUT_MAX): the newest lines that fit
 const NAME_MAX = 100;
+// Fix round 1 (review I1): an email address, and a phone-like number (7 or more digits with + ( ) . - or single spaces between them), written
+// in a message never reach the AI. Applied after the transcript mask (cards, SSNs, long digit runs); times, dates and short numbers stay.
+const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi;
+const PHONE = /\+?\(?\d(?:[().+-]*\s?[().+-]*\d){6,}\)?/g;
+// the mask leaves the "+" of a long international number before its "[removed]"
+const hide = (text: string) => mask(text).replace(EMAIL, "[removed]").replace(PHONE, "[removed]").replace(/\+\s?\[removed\]/g, "[removed]");
 
 type ReplyInput = Partial<Record<(typeof REPLY_INPUT_KEYS)[number], string>>;
 
@@ -24,7 +30,7 @@ export function replyInput(p: { messages: { direction: "in" | "out"; body: strin
   let size = 0;
   for (const m of p.messages) {
     if (lines.length === THREAD_MESSAGES) break;
-    const words = mask(m.body?.replace(/\s+/g, " ").trim() ?? "").slice(0, LINE_MAX).trim();
+    const words = hide(m.body?.replace(/\s+/g, " ").trim() ?? "").slice(0, LINE_MAX).trim();
     if (!words) continue;
     const line = `${m.direction === "in" ? "Contact" : "Team"}: ${words}`;
     if (size + line.length + (lines.length ? 1 : 0) > THREAD_MAX) break;

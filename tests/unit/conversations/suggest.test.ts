@@ -30,6 +30,18 @@ describe("replyInput", () => {
     expect(input["thread.messages"]).toMatch(/^Contact: My card is /);
   });
 
+  // fix round 1, I1: phone numbers and email addresses in a body never reach the AI
+  it("removes phone numbers and email addresses written in a message", () => {
+    const thread = (body: string) => replyInput({ ...base, messages: [msg("in", body)] })["thread.messages"];
+    expect(thread("My new cell is (312) 555-0199, call me")).toBe("Contact: My new cell is [removed], call me");
+    expect(thread("Call +1 (312) 555-0199 today")).toBe("Contact: Call [removed] today");
+    expect(thread("Ring 555-0199 after 5")).toBe("Contact: Ring [removed] after 5");
+    expect(thread("Or 312.555.0199 or +13125550199")).toBe("Contact: Or [removed] or [removed]");
+    expect(thread("Email ana.silva+jobs@example.co.uk please")).toBe("Contact: Email [removed] please");
+    // what is not a phone number stays: times, dates, short numbers, an amount's digits
+    expect(thread("Thursday between 8 and 10 am, on 10/18/2026, unit 4B, 2 units")).toBe("Contact: Thursday between 8 and 10 am, on 10/18/2026, unit 4B, 2 units");
+  });
+
   it("reads at most the newest 20 messages and skips ones with no words", () => {
     expect(THREAD_MESSAGES).toBe(20);
     const messages = Array.from({ length: 30 }, (_, n) => msg(n % 2 ? "out" : "in", `m${30 - n}`)); // newest first: m30 … m1

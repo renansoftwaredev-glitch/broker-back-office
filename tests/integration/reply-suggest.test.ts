@@ -29,6 +29,9 @@ const admin = localAdmin();
 const PHONE = "+12125550199";
 const CARD = "4111 1111 1111 1111";
 const NOTE = "internal: she is a slow payer";
+// fix round 1, I1: a phone number and an email address written in a message
+const BODY_PHONE = "(212) 555-0199";
+const BODY_EMAIL = "ana.silva@example.com";
 const REPLY = "Yes, Friday works. We will text you the time.";
 let fx: Fixture;
 let other: Fixture;
@@ -71,7 +74,7 @@ async function thread(name: string, { ai = true, pack = null as { key: string; v
     await admin
       .from("messages")
       .insert([
-        { client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", body: `Hi, my card is ${CARD}. Can you come Friday?`, created_at: new Date(Date.now() - 120_000).toISOString() },
+        { client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", body: `Hi, my card is ${CARD}. Can you come Friday? Call ${BODY_PHONE} or email ${BODY_EMAIL}`, created_at: new Date(Date.now() - 120_000).toISOString() },
         { client_id: clientId, contact_id: contactId, channel: "sms", direction: "out", purpose: "transactional", status: "failed", provider: "twilio", body: "A text that never went", created_at: new Date(Date.now() - 60_000).toISOString() },
       ])
       .select("id"),
@@ -87,7 +90,7 @@ const assists = async (clientId: number) =>
   ok(await admin.from("messages").select("body, ai_assist").eq("client_id", clientId).eq("direction", "out").neq("status", "failed").order("id"), "read the sent messages");
 
 beforeAll(async () => {
-  claude = await startAnthropicMock();
+  claude = await startAnthropicMock({ keepBodies: true });
   claude.answer = { text: REPLY };
   vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
   vi.stubEnv("ANTHROPIC_API_KEY", "int-anthropic-mock-only");
@@ -106,7 +109,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.mocked(console.error).mockRestore();
   const text = JSON.stringify(logged);
-  for (const words of [REPLY, CARD, NOTE, "Friday", PHONE]) expect(text).not.toContain(words);
+  for (const words of [REPLY, CARD, NOTE, "Friday", PHONE, BODY_PHONE, BODY_EMAIL]) expect(text).not.toContain(words);
   await fx.resetClients();
   await other.resetClients();
 });
@@ -130,8 +133,16 @@ test("a client with AI gets a reply on Haiku from the masked thread only; sent a
   // what the AI read: the thread masked, oldest first; the failed text, the note, the phone and the last name never
   const step = vi.mocked(runAiStep).mock.calls[0]![0];
   expect(step).toMatchObject({ kind: "reply", channel: "sms" });
-  expect(step.input).toEqual({ "thread.messages": "Contact: Hi, my card is [number removed]. Can you come Friday?", "contact.first_name": "Ana", "business.name": expect.stringMatching(/^Suggest /) });
+  expect(step.input).toEqual({
+    "thread.messages": "Contact: Hi, my card is [number removed]. Can you come Friday? Call [removed] or email [removed]",
+    "contact.first_name": "Ana",
+    "business.name": expect.stringMatching(/^Suggest /),
+  });
   expect(JSON.stringify(step)).not.toMatch(/4111|never went|slow payer|Silva|2125550199/);
+  // what reached the model: no card, phone number or email address from the thread
+  const sent = claude.bodies.at(-1)!;
+  for (const words of ["4111", "555-0199", "5550199", BODY_EMAIL, "example.com", NOTE]) expect(sent).not.toContain(words);
+  expect(sent).toContain("Can you come Friday?");
   // its cost is counted with the client's AI use
   expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", t.clientId), "read the AI use")[0]?.calls).toBe(1);
 
@@ -172,6 +183,15 @@ test("no suggestion and no AI call for a funding client, a healthcare pack, a cl
   ok(await admin.from("usage_counters").upsert({ client_id: limited.clientId, metric: "ai_messages", month, used: 1_500 }, { onConflict: "client_id,metric,month" }).select("client_id"), "use up the written replies");
   session.client = member.client;
   expect(await suggestReply({ conversationId: limited.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.usedUp });
+
+  // fix round 1, m2: a demo agency never spends on Trifecta's key
+  const demo = await thread("Demo");
+  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
+  try {
+    expect(await suggestReply({ conversationId: demo.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.off });
+  } finally {
+    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is no demo again");
+  }
 
   expect(aiCalls()).toBe(before);
   expect(runAiStep).not.toHaveBeenCalled();

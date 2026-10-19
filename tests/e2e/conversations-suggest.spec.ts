@@ -72,6 +72,7 @@ test.describe.serial("suggest reply", () => {
     await suggest.click();
     await expect(reply.getByRole("alert")).toHaveText("A reply could not be written. Try again or write your own.");
     await expect(box).toHaveValue("");
+    await expect(suggest).toBeFocused(); // fix round 1, m3: focus comes back to the button
     await axe(page);
 
     // a suggestion: in the box, labelled, said in the status; the keyboard reaches the button

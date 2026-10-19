@@ -69,8 +69,12 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const teamOptions = team.map((m) => ({ userId: m.userId, email: m.email }));
   const listHref = inboxHref(base, filters, {});
   // the composer's own reads (Task R4a-2), for the open conversation only; texting is on when the notice above is not shown
+  // fix round 1 (review m1): the button's check beside the composer's reads, not after them
+  const [composerData, suggest] = thread
+    ? await Promise.all([readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null), suggestOn(client.id, isStatusOnly(client.pack_key) || demo)])
+    : [null, false];
   const composer = thread
-    ? composerProps(thread, await readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null), {
+    ? composerProps(thread, composerData!, {
         userId,
         timeZone: client.timezone,
         // Ruling EN283 (fix round 2): a demo agency's sends are recorded "Demo: not sent" and never sent, so it texts and emails as if
@@ -81,7 +85,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
         statusOnly: isStatusOnly(client.pack_key),
         business: client.name,
         team: teamOptions.filter((m) => m.userId !== userId), // a note mentions others (Task R4a-3)
-        suggest: await suggestOn(client.id, isStatusOnly(client.pack_key)),
+        suggest,
       })
     : null;
 
@@ -211,11 +215,15 @@ function composerProps(
 }
 
 // Suggest reply (Task R4c-1) shows when the AI guards pass for this client (the one the member's own read above reached): never for a
-// funding or credit client, a healthcare pack or a client without AI, nor with no key; past the month's AI it shows and says so.
-async function suggestOn(clientId: number, statusOnly: boolean): Promise<boolean> {
-  if (statusOnly || !aiConfigured()) return false;
+// funding or credit client, a demo agency (`excluded`), a healthcare pack or a client without AI, nor with no key; past the month's AI it
+// shows and says so. Fix round 1 (review m1): a failed read hides the button (its code logged) and never fails the page.
+async function suggestOn(clientId: number, excluded: boolean): Promise<boolean> {
+  if (excluded || !aiConfigured()) return false;
   const facts = await scopedDb(createAdminSupabase(), clientId).rpc("ai_step_facts", {});
-  if (facts.error) throw new Error(`could not read the AI add-on (${facts.error.code})`);
+  if (facts.error) {
+    console.error("suggest reply: the AI add-on was not read", { code: facts.error.code, clientId });
+    return false;
+  }
   return replyBlocked(false, facts.data as AiFacts | null) !== "off";
 }
 
