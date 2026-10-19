@@ -20,6 +20,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { type PaymentProvider, type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { issueDate, splitInstallments } from "@/lib/payments/schedule";
+import { requestId } from "@/lib/payments/send";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
@@ -566,4 +567,17 @@ test("the engine waits for a member's send in flight, then finishes it under tha
   expect(email.sent).toEqual([]);
   expect(ok(await admin.from("invoices").select("status, sent_at").eq("id", issued).single(), "read it")).toEqual({ status: "open", sent_at: expect.any(String) });
   expect(superuserQuery(`select count(*)::int as n from private.invoice_send_queue where invoice_id = ${issued}`)).toEqual([{ n: 0 }]);
+});
+
+// Task C166 review m3: the engine's own lease (a try of its own stopped by the route's time limit) is a try, not a wait: tries are
+// counted, so after the last one the owners are told, as for any try that ends with no outcome.
+test("the engine's own lease left by a stopped try counts as a try, not a wait", async () => {
+  const c = await client("Repeat stopped by the route");
+  const ana = await contact(c);
+  const issued = await nextRepeat(c, ana);
+  superuserQuery(`update public.invoices set provider_tried_at = now(), claim_until = now() + interval '15 minutes', claim_request_id = '${requestId(issued)}' where id = ${issued} returning id`);
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toEqual([]);
+  expect(superuserQuery(`select q.tries, q.lease_until < i.claim_until as tried from private.invoice_send_queue q join public.invoices i on i.id = q.invoice_id where q.invoice_id = ${issued}`)).toEqual([{ tries: 1, tried: true }]);
 });

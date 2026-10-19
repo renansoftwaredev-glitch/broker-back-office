@@ -61,9 +61,12 @@ export const CHANGED_MEANWHILE = changedWords("invoice");
 
 /** Task C166: the words when another send holds the draft's lease (it is in the middle of sending it, or stopped less than 15 minutes ago). */
 export const BEING_SENT = "This is being sent right now. Try again in a minute.";
-/** Another send holds the draft's lease until `until` (the database's clock): nothing was claimed, nothing goes. */
+/** Another send holds the draft's lease until `until` (the database's clock): nothing was claimed, nothing goes. `requestId`: the holder's. */
 export class BeingSent extends ActionError {
-  constructor(readonly until: string) {
+  constructor(
+    readonly until: string,
+    readonly requestId: string | null,
+  ) {
     super({ ok: false, error: BEING_SENT });
   }
 }
@@ -105,7 +108,7 @@ export async function claimDraft<T extends { id: number; client_id: number; kind
   });
   if (error) throw dbFailure(error, "save the invoice");
   const taken = data as { taken: boolean; fresh?: boolean; tried_at?: string; until?: string; request_id?: string | null };
-  if (!taken.taken) throw taken.until ? new BeingSent(taken.until) : fail(changedWords(read.kind));
+  if (!taken.taken) throw taken.until ? new BeingSent(taken.until, taken.request_id ?? null) : fail(changedWords(read.kind));
   const until = taken.until!;
   const end = async () => {
     const { error } = await db.update("invoices", { claim_until: null }).eq("id", read.id).eq("claim_until", until);
@@ -236,7 +239,7 @@ export function messageValues(invoice: SendableInvoice, link: string, plan?: str
 }
 
 // The engine's own requests are named by the invoice, so a send cut off and tried again is the same message (message_begin answers it).
-function requestId(invoiceId: number): string {
+export function requestId(invoiceId: number): string {
   const h = createHash("sha256").update(`invoice-auto:${invoiceId}`).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 | (parseInt(h[16]!, 16) & 3)).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
@@ -296,7 +299,9 @@ export async function sendIssuedInvoice(
       try {
         lease = await claimDraft(db, read, provider?.key ?? read.provider, SEND_COLUMNS, requestId(read.id));
       } catch (error) {
-        if (error instanceof BeingSent) return { outcome: "held", code: "BEING_SENT", until: error.until };
+        // review m3: the engine's own lease (a try of its own the route stopped) goes up as a try, so the owners are still told after the
+        // last one; a member's send in flight is waited for, not counted
+        if (error instanceof BeingSent && error.requestId !== requestId(read.id)) return { outcome: "held", code: "BEING_SENT", until: error.until };
         throw error;
       }
       claim = lease;

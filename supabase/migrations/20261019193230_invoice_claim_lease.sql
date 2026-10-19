@@ -14,7 +14,8 @@
 --  * invoices.claim_request_id: the request id of the message the claim sends (a member's form, the engine's own id for the invoice; none
 --    for Mark as sent and the engine's Send an estimate step). A send that takes a lapsed claim again sends under it, so a message that
 --    went is answered again (message_begin) and never sent twice.
---  * public.invoice_claim: the claim. A live lease answers {taken: false, until}; changed meanwhile answers {taken: false}. A lapsed claim
+--  * public.invoice_claim: the claim. A live lease answers {taken: false, until, request_id} (the holder's request id: the engine tells its
+--    own lease from a member's, review m3); changed meanwhile answers {taken: false}. A lapsed claim
 --    is taken again under the same tried time (the provider's idempotency keys), except a Manual invoice or an estimate (nothing reaches
 --    a provider) with no message that may have gone for its request id (none, or only a failed one; review m2) and no payments made
 --    from it: nothing went, so it is let go to the new send as its own fresh claim (design point 3), which a refusal can let go so the
@@ -37,6 +38,7 @@ declare
   v public.invoices;
   v_fresh boolean := true;
   v_until timestamptz;
+  v_request uuid;
   v_lease constant interval := interval '15 minutes';
 begin
   if p_tried_at is null then
@@ -75,10 +77,10 @@ begin
                               'request_id', v.claim_request_id);
   end if;
   -- not taken: another send's lease lives (being sent), else the draft changed meanwhile
-  select i.claim_until into v_until from public.invoices i
+  select i.claim_until, i.claim_request_id into v_until, v_request from public.invoices i
    where i.client_id = p_client_id and i.id = p_invoice_id and i.status = 'draft' and i.claim_until >= now();
   if found then
-    return jsonb_build_object('taken', false, 'until', v_until);
+    return jsonb_build_object('taken', false, 'until', v_until, 'request_id', v_request);
   end if;
   return jsonb_build_object('taken', false);
 end;

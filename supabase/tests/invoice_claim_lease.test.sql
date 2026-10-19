@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(32);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -69,6 +69,7 @@ select is(((select r ->> 'until' from took where what = 'fresh'))::timestamptz, 
 insert into took select 'busy', public.invoice_claim((select a from fx), (select stripe from fx), 'stripe', now(), (select r2 from fx));
 select is((select r ->> 'taken' from took where what = 'busy'), 'false', 'a second send under the same claim is refused while the lease lives');
 select is(((select r ->> 'until' from took where what = 'busy'))::timestamptz, now() + interval '15 minutes', 'and is told when the lease ends');
+select is((select r ->> 'request_id' from took where what = 'busy'), (select r1 from fx)::text, 'and whose send holds it (review m3)');
 insert into took select 'busy fresh', public.invoice_claim((select a from fx), (select stripe from fx), 'stripe', null, (select r2 from fx));
 select is((select r ->> 'until' from took where what = 'busy fresh'), (select r ->> 'until' from took where what = 'busy'),
   'a send that read the draft before the claim is told it is being sent too');
