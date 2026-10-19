@@ -1,0 +1,731 @@
+diff --git a/src/app/globals.css b/src/app/globals.css
+index a3a898ca..51a1597d 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -229,10 +229,11 @@
+   html:has([data-builder-head]) {
+     scroll-padding-top: calc(var(--builder-head, 0px) + 1rem);
+   }
+-  /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10). */
++  /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10),
++     with a 12 px margin even when the builder's bar shows its "Nothing to publish" line (about 97 px; C142 c). */
+   @media (width < 48rem) {
+     html:has([data-pinned-bar]) {
+-      scroll-padding-bottom: 6rem;
++      scroll-padding-bottom: 7rem;
+     }
+   }
+   /* The browser call's dialer (its height measured into --dialer-h; R4b-2 fix round 1, M-7): the page makes room below its end and focus
+@@ -424,13 +425,14 @@
+     }
+   }
+   /* Task 98-4 fix round 1 (I1): a bar that stays at the bottom at every width (Plans and prices' save bar, about 60 px on a wide screen; on a
+-     phone up to an error line, the status and a 44 px button): focus scrolls clear of it, and the page's last line too. */
+-  html:has([data-sticky-bar]) {
+-    scroll-padding-bottom: 5.5rem;
++     phone up to an error line, the status and a 44 px button): focus scrolls clear of it, and the page's last line too. A margin on each
++     control of its form, not padding on the page, so it holds in whatever area scrolls (C142 r). */
++  form:has([data-sticky-bar]) :is(input, select, textarea, button, a, [tabindex]):not([data-sticky-bar] *) {
++    scroll-margin-bottom: 5.5rem;
+   }
+   @media (width < 48rem) {
+-    html:has([data-sticky-bar]) {
+-      scroll-padding-bottom: 9rem;
++    form:has([data-sticky-bar]) :is(input, select, textarea, button, a, [tabindex]):not([data-sticky-bar] *) {
++      scroll-margin-bottom: 9rem;
+     }
+     main:has([data-sticky-bar]) {
+       padding-bottom: 9rem;
+diff --git a/src/components/connections-panel.tsx b/src/components/connections-panel.tsx
+index 73698832..188ddc73 100644
+--- a/src/components/connections-panel.tsx
++++ b/src/components/connections-panel.tsx
+@@ -58,7 +58,7 @@ const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
+ 
+ // The question before Disconnect on a row the client's pack hides (C01), for a provider whose card asks in its own controls elsewhere.
+ const REMOVE_ONLY_QUESTIONS: Readonly<Record<string, string>> = {
+-  twilio: "Disconnect Twilio? Texts stop until it is connected again. Your numbers stay in your Twilio account.",
++  twilio: "Disconnect Twilio texting? Texts through Twilio stop. Your numbers stay in your Twilio account.", // it cannot be connected again here (C142 s)
+ };
+ 
+ // The status chip's colour: a working connection, one that needs a person (stopped, or waiting for DNS), or none yet. Always with words.
+diff --git a/src/components/contact-appointments.tsx b/src/components/contact-appointments.tsx
+index cf995d8d..bd9e1990 100644
+--- a/src/components/contact-appointments.tsx
++++ b/src/components/contact-appointments.tsx
+@@ -79,7 +79,7 @@ export function ContactAppointments(props: {
+         </>
+       )}
+       <FormError id="appointment-mark-error" message={error} />
+-      <p aria-live="polite" className="text-sm empty:hidden">
++      <p aria-live="polite" className="text-sm empty:sr-only">
+         {notice}
+       </p>
+       {props.contactId === null ? (
+diff --git a/src/components/conversations/inbox-list.tsx b/src/components/conversations/inbox-list.tsx
+index b43daca0..8d5bca82 100644
+--- a/src/components/conversations/inbox-list.tsx
++++ b/src/components/conversations/inbox-list.tsx
+@@ -62,8 +62,13 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+   const [picked, setPicked] = useState<Set<number>>(new Set()); // the rows chosen for a bulk action (Task R4a-3)
+   const [acting, setActing] = useState(false);
+   const allBox = useRef<HTMLInputElement>(null);
++  // the toolbar is one tab stop (the ARIA toolbar pattern, C142 k): the control last focused in it, else its first; arrow keys move it
++  const bar = useRef<HTMLDivElement>(null);
++  const stop = useRef<Element | null>(null);
++  useEffect(() => rove(bar.current, stop.current));
+   const [status, setStatus] = useState("");
+   const latest = useRef(0);
++  const fetching = useRef(false); // a search or page on its way, read after an await (C142 n: `busy` there is the render's old value)
+   const query = useRef(""); // the search as typed, so a change of filters runs it again
+   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+   useEffect(() => () => clearTimeout(timer.current), []);
+@@ -109,6 +114,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+     drawn.current = drawnAt;
+   });
+   const live = useLiveConversations(clientId, async (heard) => {
++    const asked = latest.current;
+     if (heard === "all") {
+       const supabase = await liveClient();
+       if (supabase && !(await changedSince(supabase, clientId, drawn.current).catch(() => true))) return;
+@@ -117,15 +123,17 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+     window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED));
+     // an open search runs again, unless the person's own search is on its way (its answer is newer and says how many matched)
+     const q = query.current;
+-    if (q && !busy) void fetchPage(q, undefined).then((page) => page && query.current === q && setFound({ q, ...page }));
++    if (q && !fetching.current && latest.current === asked) void fetchPage(q, undefined).then((page) => page && query.current === q && setFound({ q, ...page }));
+   });
+ 
+   async function fetchPage(q: string, after: InboxRow | undefined) {
+     const ticket = ++latest.current;
++    fetching.current = true;
+     setBusy(true);
+     setProblem("");
+     const result = await loadConversations({ clientId, filters, q, before: after ? { at: after.lastAt, id: after.id } : null });
+     if (ticket !== latest.current) return null; // a newer search or page was asked for
++    fetching.current = false;
+     setBusy(false);
+     if (!result.ok) {
+       setProblem(result.error);
+@@ -149,6 +157,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+     query.current = q;
+     if (!q) {
+       latest.current++; // an answer still on its way is dropped
++      fetching.current = false;
+       setBusy(false);
+       setFound(null);
+       setStatus("");
+@@ -236,6 +245,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+     if (chosen.length > BULK_MAX) return setProblem(`Choose ${BULK_MAX} conversations or fewer at a time.`);
+     setActing(true);
+     setProblem("");
++    setStatus(""); // so the same result a second time is announced again (C142 l)
+     const result = await bulkConversations({ clientId, action, rows: chosen.map((r) => ({ id: r.id, seen: r.inboundSeq })), owner });
+     setActing(false);
+     if (!result.ok) return setProblem(result.error);
+@@ -373,10 +383,15 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+ 
+       {shown.length > 0 && (
+         <div
++          ref={bar}
+           role="toolbar"
+           aria-label="Act on the chosen conversations"
+           aria-controls="inbox-rows"
+           onKeyDown={toolbarKeys}
++          onFocus={(event) => {
++            stop.current = event.target;
++            rove(bar.current, stop.current);
++          }}
+           className="flex min-h-11 flex-wrap items-center gap-x-1 gap-y-1 border-b px-4 py-1.5"
+         >
+           <label className="inline-flex min-h-8 items-center gap-2 text-sm">
+@@ -489,7 +504,14 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
+   );
+ }
+ 
+-// The toolbar follows the arrow keys too (the ARIA toolbar pattern), with every control also in the Tab order.
++// The toolbar's controls; `to` (or, when it is gone, the first) is the one in the Tab order.
++function rove(bar: HTMLElement | null, to: Element | null) {
++  const items = [...(bar?.querySelectorAll<HTMLElement>("input, button") ?? [])];
++  const at = items.find((item) => item === to) ?? items[0];
++  for (const item of items) item.tabIndex = item === at ? 0 : -1;
++}
++
++// The toolbar follows the arrow keys (the ARIA toolbar pattern); focus moving there moves its tab stop.
+ function toolbarKeys(event: KeyboardEvent<HTMLDivElement>) {
+   const items = [...event.currentTarget.querySelectorAll<HTMLElement>("input, button")];
+   const at = items.indexOf(document.activeElement as HTMLElement);
+diff --git a/src/components/document-writer.tsx b/src/components/document-writer.tsx
+index 5e1914ea..38106051 100644
+--- a/src/components/document-writer.tsx
++++ b/src/components/document-writer.tsx
+@@ -58,7 +58,10 @@ const isKey = (key: string | undefined): key is PrefillKey => !!key && (PREFILL_
+ 
+ // a chip's words for screen readers only; never copied (copyWords) and never stored (readLines takes data-merge before any text)
+ const HIDDEN = " (filled in from the record)";
+-const HIDDEN_COPIED = /\s?\(filled in from the record\)/g; // as a selection gives it: the browser may drop the space before it
++// as a selection gives a chip: its label, then the hidden words (the browser may drop the space before them); the same words typed
++// anywhere else are kept (C142 m)
++const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++const HIDDEN_COPIED = new RegExp(`(${PREFILL_KEYS.map((key) => escaped(PLACEHOLDERS[key]?.label ?? key)).join("|")})\\s?${escaped(HIDDEN.trim())}`, "g");
+ 
+ function chip(key: PrefillKey): HTMLElement {
+   const span = document.createElement("span");
+@@ -239,7 +242,7 @@ function copyWords(event: ClipboardEvent<HTMLDivElement>) {
+   html.append(selection.getRangeAt(0).cloneContents());
+   html.querySelectorAll("[data-merge] .sr-only").forEach((hidden) => hidden.remove());
+   event.preventDefault();
+-  event.clipboardData.setData("text/plain", selection.toString().replace(HIDDEN_COPIED, ""));
++  event.clipboardData.setData("text/plain", selection.toString().replace(HIDDEN_COPIED, "$1"));
+   event.clipboardData.setData("text/html", html.innerHTML);
+   if (event.type === "cut") document.execCommand("delete");
+ }
+@@ -623,7 +626,7 @@ export function DocumentWriter({
+       </p>
+       {/* Task 92-11 (C75): always there, so a screen reader hears the note when it appears or changes (hidden while empty) */}
+       <p role="status" aria-live="polite" className={odd.length > 0 ? "rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning" : "sr-only"}>
+-        {odd.length > 0 ? `These characters cannot be printed in the PDF and will show as ?: ${odd.slice(0, 12).join(" ")}${odd.length > 12 ? " …" : ""}. Use other letters or symbols.` : ""}
++        {odd.length > 0 ? `These print as ? in the PDF: ${odd.slice(0, 12).join(" ")}${odd.length > 12 ? " …" : ""}` : ""}
+       </p>
+ 
+       <div id="writer-panel-write" role="tabpanel" aria-labelledby="writer-tab-write" hidden={tab !== "write"} className="flex min-w-0 flex-col gap-3">
+diff --git a/src/components/invoice-list.tsx b/src/components/invoice-list.tsx
+index ae5c6c88..2d4f47bc 100644
+--- a/src/components/invoice-list.tsx
++++ b/src/components/invoice-list.tsx
+@@ -383,7 +383,7 @@ export function InvoiceList(props: {
+         </ul>
+       )}
+       <FormError id="invoice-list-error" message={error ?? actionError} />
+-      <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="text-sm empty:hidden">
++      <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="text-sm empty:sr-only">
+         {notice}
+       </p>
+       {props.billingHold ? (
+diff --git a/src/components/move-next-button.tsx b/src/components/move-next-button.tsx
+index ea695534..8ddd694d 100644
+--- a/src/components/move-next-button.tsx
++++ b/src/components/move-next-button.tsx
+@@ -37,7 +37,7 @@ export function MoveNextButton({ id, next, primary = true }: { id: number; next:
+         <ArrowRight aria-hidden="true" />
+         <span className="truncate">Move to {next.name}</span>
+       </Button>
+-      <p ref={status} tabIndex={-1} role="status" className="text-sm empty:hidden">{moved}</p>
++      <p ref={status} tabIndex={-1} role="status" className="text-sm empty:sr-only">{moved}</p>
+       <FormError id="move-next-error" message={error} />
+     </div>
+   );
+diff --git a/src/components/new-deal-dialog.tsx b/src/components/new-deal-dialog.tsx
+index 1742debc..c9328cc8 100644
+--- a/src/components/new-deal-dialog.tsx
++++ b/src/components/new-deal-dialog.tsx
+@@ -78,7 +78,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
+           <Plus aria-hidden="true" />
+           New deal
+         </Button>
+-        <p role="status" className="text-sm empty:hidden">{done}</p>
++        <p role="status" className="text-sm empty:sr-only">{done}</p>
+       </div>
+       <dialog
+         ref={dialog}
+diff --git a/src/components/new-invoice-button.tsx b/src/components/new-invoice-button.tsx
+index a6f7b648..309739bb 100644
+--- a/src/components/new-invoice-button.tsx
++++ b/src/components/new-invoice-button.tsx
+@@ -50,7 +50,7 @@ export function NewInvoiceButton({ clientId, statusOnly }: { clientId: number; s
+           <Plus aria-hidden="true" />
+           New invoice
+         </Button>
+-        <p role="status" className="text-sm empty:hidden">{done}</p>
++        <p role="status" className="text-sm empty:sr-only">{done}</p>
+       </div>
+       <dialog
+         ref={dialog}
+diff --git a/src/components/offer-form.tsx b/src/components/offer-form.tsx
+index e376793d..b7b30e20 100644
+--- a/src/components/offer-form.tsx
++++ b/src/components/offer-form.tsx
+@@ -307,13 +307,13 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
+       onSubmit={onSubmit}
+       noValidate
+       className="flex flex-col gap-6"
+-      // Fix round 1 (I1, WCAG 2.4.11): a field that takes focus under the save bar is scrolled clear of it. The scroll padding
++      // Fix round 1 (I1, WCAG 2.4.11): a field that takes focus under the save bar is scrolled clear of it. Its scroll margin
+       // (globals.css) covers a field the browser must scroll to; this covers one already in the window, which the browser leaves where it is.
++      // scrollIntoView keeps that margin in whatever area scrolls (C142 r).
+       onFocus={(event) => {
+         const target = event.target as HTMLElement;
+         if (!bar.current || bar.current.contains(target)) return;
+-        const covered = target.getBoundingClientRect().bottom - bar.current.getBoundingClientRect().top;
+-        if (covered > 0) window.scrollBy({ top: covered + 16 });
++        if (target.getBoundingClientRect().bottom > bar.current.getBoundingClientRect().top) target.scrollIntoView({ block: "nearest" });
+       }}
+     >
+       {readOnly && (
+diff --git a/src/components/results-email-toggle.tsx b/src/components/results-email-toggle.tsx
+index e5d17956..369830b4 100644
+--- a/src/components/results-email-toggle.tsx
++++ b/src/components/results-email-toggle.tsx
+@@ -38,7 +38,7 @@ export function ResultsEmailToggle({ clientId, on, when, lastSent }: { clientId:
+         </form>
+       </div>
+       <FormError id="results-email-error" message={error} />
+-      <p role="status" className="meta empty:hidden">{done}</p>
++      <p role="status" className="meta empty:sr-only">{done}</p>
+     </div>
+   );
+ }
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index 239a4c04..5306cb4a 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -954,7 +954,7 @@ export function ConditionSets({ id, legend, lead, when, onChange }: { id: string
+     const field = fields.find((f) => f.key === key);
+     if (field?.type === "choice") {
+       const found = choicesOf(field, options, def, names).find(([v]) => v === value)?.[1];
+-      if (found === undefined) return "a choice that is not available";
++      if (found === undefined) return key === "run.trigger" ? "a trigger it no longer has" : "a choice that is not available"; // the gallery's words (C142 d)
+       return key === "run.trigger" ? triggerValue(found) : found; // the trigger's sentence is quoted here, as in the gallery (M3)
+     }
+     return field?.type === "money" && key !== "deal.value_cents" && !Number.isNaN(Number(value)) ? dollars(Number(value)) : undefined;
+diff --git a/src/components/subscription-list.tsx b/src/components/subscription-list.tsx
+index 6fc8b618..1b63b7a0 100644
+--- a/src/components/subscription-list.tsx
++++ b/src/components/subscription-list.tsx
+@@ -63,7 +63,7 @@ export function SubscriptionList(props: { subscriptions: SubscriptionView[]; fir
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-3">
+-      <p ref={noticeRef} tabIndex={-1} role="status" className="text-sm empty:hidden focus:outline-none">
++      <p ref={noticeRef} tabIndex={-1} role="status" className="text-sm empty:sr-only focus:outline-none">
+         {notice}
+       </p>
+       {props.subscriptions.length === 0 ? (
+diff --git a/src/components/workflow-folders.tsx b/src/components/workflow-folders.tsx
+index e8a532e7..e2552ba6 100644
+--- a/src/components/workflow-folders.tsx
++++ b/src/components/workflow-folders.tsx
+@@ -622,13 +622,24 @@ export function MoveDialog({
+ export function SaveIn({ base, folders, folder }: { base: string; folders: FolderRecord[]; folder: number | null }) {
+   const router = useRouter();
+   const tree = buildFolderTree(folders);
++  const value = folder === null ? "none" : String(folder);
++  // as FolderSelect: a key's choice shows at once and goes on Enter or on leaving (C66; C142 f)
++  const [shown, setShown] = useState({ place: value, choice: value });
++  if (shown.place !== value) setShown({ place: value, choice: value });
++  const commit = useSelectCommit((select) => {
++    if (select.value !== value) router.replace(select.value === "none" ? base : `${base}?folder=${select.value}`, { scroll: false });
++  });
+   return (
+     <div className="w-full sm:w-72">
+       <SelectField
+         id="save-in"
+         label="Save it in"
+-        value={folder === null ? "none" : String(folder)}
+-        onChange={(event) => router.replace(event.target.value === "none" ? base : `${base}?folder=${event.target.value}`, { scroll: false })}
++        value={shown.choice}
++        {...commit}
++        onChange={(event) => {
++          setShown({ place: value, choice: event.target.value });
++          commit.onChange(event);
++        }}
+       >
+         <option value="none">Not in a folder</option>
+         {flattenTree(tree.roots).map((node) => (
+diff --git a/src/lib/actions/conversations.ts b/src/lib/actions/conversations.ts
+index f7b8607e..e4c19424 100644
+--- a/src/lib/actions/conversations.ts
++++ b/src/lib/actions/conversations.ts
+@@ -108,7 +108,10 @@ async function mentioned(supabase: Supabase, table: "conversations" | "conversat
+   const { data, error } = await supabase.from(table).select("client_id").eq("id", id).maybeSingle();
+   if (error) throw dbFailure(error, "read the conversation");
+   if (!data) throw dbFailure({ code: missing }, "read the conversation"); // not reached, or none: the database's own refusal words
+-  return mentionsIn(body, await getClientTeam(data.client_id));
++  const ids = mentionsIn(body, await getClientTeam(data.client_id));
++  // the database's cap (22023 there, which would read as the 5,000-character words; C142 j)
++  if (ids.length > 50) throw invalid({ body: "Mention 50 people or fewer in one note" });
++  return ids;
+ }
+ 
+ // A refusal of the note's words goes under its box: 22023 (empty or over 5,000), CV009 (over 5,000 once private numbers are masked, fix
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index e04c5856..2339aaeb 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -532,7 +532,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
+         .is("provider_tried_at", null)
+         .select("id, number");
+       if (error) throw dbFailure(error, "save the invoice");
+-      if (!rows?.length) throw fail(CHANGED_MEANWHILE);
++      if (!rows?.length) throw fail(changedWords(data.kind)); // an estimate says so (C142 i)
+       ({ id, number } = rows[0] as { id: number; number: string });
+       // a coupon taken off or changed frees its use on this invoice
+       const freed = held.filter((couponId) => couponId !== kept?.id);
+@@ -599,7 +599,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
+             const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).eq("coupon_id", coupon.id);
+             if (freeError) throw dbFailure(freeError, "take off the coupon");
+           }
+-          throw fail(CHANGED_MEANWHILE);
++          throw fail(changedWords(data.kind));
+         }
+       } else couponDropped = true;
+     }
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 6a91161b..130fb5fb 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -11,7 +11,7 @@ import { addDays, wallClockToIso } from "@/lib/time";
+ import { triggerSpec } from "./catalog";
+ import { isStatusOnly } from "./content";
+ import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
+-import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
++import { bulkState, describeEvent, FORMER_MEMBER, finalText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
+ import { agencyOnly, agencyOnlyKeys, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
+ import type { FolderRecord } from "./folders";
+ import { GOALS, type Goal, templateGoal } from "./goals";
+@@ -773,7 +773,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters:
+     ) as Record<string, string>,
+     setAside: rows(setAsideRows, "load the events set aside").map((e) => ({
+       id: e.id,
+-      text: `${triggerSpec(e.kind)?.label ?? "An event"}, ${when(e.created_at)}: it could not be checked against this workflow (${reasonText(e.error_code)}).`,
++      text: `${triggerSpec(e.kind)?.label ?? "An event"}, ${when(e.created_at)}: it could not be checked against this workflow (${finalText(e.error_code)}).`,
+     })),
+   };
+ }
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index 1807bee6..f7870c34 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -838,7 +838,7 @@ const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING"]);
+ const linkFailure = (error: unknown): string | null => (error instanceof Error && LINK_CODES.has(error.message) ? error.message : null);
+ 
+ // `keys`: the placeholders the texts use; a link is made only when asked for (and the review link only when the client has one). Task 85b:
+-// the "Send a document for signature" step fills its fields' values from the same context.
++// the "Send a document to sign" step fills its fields' values from the same context.
+ export async function placeholderContext(ctx: StepContext, keys: string[] = []): Promise<PlaceholderContext> {
+   const { run, client } = ctx;
+   let contact: PlaceholderContext["contact"] = null;
+diff --git a/src/lib/automation/test-run.ts b/src/lib/automation/test-run.ts
+index 4db38e54..e475885e 100644
+--- a/src/lib/automation/test-run.ts
++++ b/src/lib/automation/test-run.ts
+@@ -11,7 +11,7 @@ import { actionSpec } from "./catalog";
+ import { type ConditionFacts, matchesWhen } from "./conditions";
+ import { clientCopyProblem, contentCheck } from "./content";
+ import { findNode, firstNodeId, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+-import { duration, failureTitle, reasonText, recurringWords, windowWords } from "./describe";
++import { duration, failureTitle, finalText, reasonText, recurringWords, windowWords } from "./describe";
+ import { type PlaceholderContext, renderText } from "./placeholders";
+ import type { ActionSpec, DescribeNames } from "./registry";
+ import { splitNoun, splitPath, splitSeed } from "./split";
+@@ -184,7 +184,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
+   function fail(node: ActionNode, spec: ActionSpec, code: string, detail: Record<string, string>, opts: { task?: boolean; channel?: "sms" | "email"; rendered?: Texts } = {}): Next {
+     const onFail = node.on_fail ?? { mode: spec.defaultOnFail };
+     const mode = opts.task ? "task" : onFail.mode;
+-    const words = `${reasonText(code)}${detail.key ? ` (${detail.key})` : ""}`;
++    const words = `${finalText(code)}${detail.key ? ` (${detail.key})` : ""}`;
+     const base = { nodeId: node.id, reason: code, ...(opts.rendered ? { rendered: opts.rendered } : {}) };
+     if (mode === "stop") {
+       steps.push({ ...base, kind: "failed", detail, text: `Would fail: ${words}. The run would stop here.` });
+@@ -282,7 +282,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
+         continue;
+       }
+       // a block: the email fallback, on for someone who opted out, else the step's on_fail (a task by default)
+-      const words = reason === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : reasonText(reason);
++      const words = reason === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : finalText(reason);
+       const toEmail = decision.fallback === "email" && channel === "sms" && fallback !== null;
+       const goesOn = reason === "OPTED_OUT" || reason === "DND" || decision.fallback === "none";
+       const onFail = node.on_fail ?? { mode: spec.defaultOnFail };
+diff --git a/src/lib/signing/bulk.ts b/src/lib/signing/bulk.ts
+index 8783c7f1..8dfb16e1 100644
+--- a/src/lib/signing/bulk.ts
++++ b/src/lib/signing/bulk.ts
+@@ -1,4 +1,4 @@
+-import { reasonText } from "@/lib/automation/describe";
++import { finalText, reasonText } from "@/lib/automation/describe";
+ import { type EmailState, signingState } from "./state";
+ 
+ // A bulk send's progress in words (Task 87, EN175). Pure: the progress page reads the items with the member's session and each made item's
+@@ -27,13 +27,14 @@ export const BULK_GROUPS: { group: BulkGroup; words: string }[] = [
+ // the gate's holds that wait for a time of day or a day (the rest are tried again within the hour)
+ const WINDOW = new Set(["SEND_WINDOW", "CLOSED_DAY", "QUIET_HOURS"]);
+ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+-const why = (code: string | null) => (code === "SEND_WINDOW" ? "Outside this send's hours" : code ? sentence(reasonText(code)) : null);
++// `words`: finalText once the contact is not tried again (failed, skipped, blocked), so it never reads "so it tries again" (C142 a)
++const why = (code: string | null, words = reasonText) => (code === "SEND_WINDOW" ? "Outside this send's hours" : code ? sentence(words(code)) : null);
+ const WINDOW_WORDS = "Waiting for the send window";
+ 
+ /** One contact's status: its group, the words, why (a reason's words) and, while it waits for its time, when it may go. */
+ export function bulkItemState(item: BulkItem, now: number): { group: BulkGroup; words: string; why: string | null; at: string | null } {
+-  if (item.status === "skipped") return { group: "skipped", words: "Skipped", why: why(item.reason), at: null };
+-  if (item.status === "failed") return { group: "failed", words: "Not sent", why: why(item.reason), at: null };
++  if (item.status === "skipped") return { group: "skipped", words: "Skipped", why: why(item.reason, finalText), at: null };
++  if (item.status === "failed") return { group: "failed", words: "Not sent", why: why(item.reason, finalText), at: null };
+   if (item.status === "queued") {
+     return Date.parse(item.not_before) > now
+       ? { group: "window", words: WINDOW_WORDS, why: why(item.reason), at: item.not_before }
+@@ -43,7 +44,7 @@ export function bulkItemState(item: BulkItem, now: number): { group: BulkGroup;
+   if (email?.emailed) return { group: "sent", words: signingState(item.request_status ?? "sent", email).words, why: null, at: null };
+   if (email?.last_kind === "email_unknown") return { group: "failed", words: "Not known whether it went", why: "Open it and use Send again if they did not get it", at: null };
+   if (email?.last_kind === "email_blocked") {
+-    if (email.last_decision === "block") return { group: "failed", words: "Not sent", why: why(email.last_code), at: null };
++    if (email.last_decision === "block") return { group: "failed", words: "Not sent", why: why(email.last_code, finalText), at: null };
+     if (email.last_code && WINDOW.has(email.last_code)) return { group: "window", words: WINDOW_WORDS, why: why(email.last_code), at: null };
+     return { group: "queued", words: "Waiting to go", why: email.last_code ? `${why(email.last_code)}. It is tried again within the hour.` : null, at: null };
+   }
+diff --git a/src/lib/signing/state.ts b/src/lib/signing/state.ts
+index b14635fb..e369ad5c 100644
+--- a/src/lib/signing/state.ts
++++ b/src/lib/signing/state.ts
+@@ -1,4 +1,4 @@
+-import { reasonText } from "@/lib/automation/describe";
++import { finalText, reasonText } from "@/lib/automation/describe";
+ 
+ // A signing request's status in words for staff (engine Task 84b). Pure: the lists and the request page read the email outcome in SQL
+ // (signing_email_states, fix round 1 I2), so a request with many events still reads right.
+@@ -55,8 +55,9 @@ export function signingState(status: string, email: EmailState | null, signers?:
+   if (email?.emailed) return { words: open!, waiting: false };
+   if (email?.last_kind === "email_unknown") return { words: `${lead}Not known whether the email went`, waiting: true };
+   if (email?.last_kind !== "email_blocked" || !email.last_code) return { words: `${lead}Not sent yet`, waiting: true };
+-  const why = `${lead}Not sent yet: ${reasonText(email.last_code)}`;
+-  return { words: email.last_decision === "block" ? `${why}. It is not tried again until you send it again.` : why, waiting: true };
++  const block = email.last_decision === "block";
++  const why = `${lead}Not sent yet: ${(block ? finalText : reasonText)(email.last_code)}`;
++  return { words: block ? `${why}. It is not tried again until you send it again.` : why, waiting: true };
+ }
+ 
+ /** "Every 3 days, 1 of 3 sent": the reminders that went (the `reminded` events), never the slots the sweep claimed (fix round 1, I1). */
+diff --git a/tests/e2e/conversations.spec.ts b/tests/e2e/conversations.spec.ts
+index aac0aad0..04251b0e 100644
+--- a/tests/e2e/conversations.spec.ts
++++ b/tests/e2e/conversations.spec.ts
+@@ -855,6 +855,13 @@ test.describe.serial("conversations: notes, search, bulk actions, export, live u
+     await bar.getByRole("button", { name: "Archive" }).focus();
+     await page.keyboard.press("ArrowLeft"); // the toolbar's arrow keys
+     await expect(bar.getByRole("button", { name: "Unstar" })).toBeFocused();
++    // one tab stop, the control last focused (C142 k): Tab leaves the toolbar, Shift+Tab comes back to Unstar
++    await expect(bar.locator('[tabindex="0"]')).toHaveCount(1);
++    await expect(bar.getByRole("button", { name: "Unstar" })).toHaveAttribute("tabindex", "0");
++    await page.keyboard.press("Tab");
++    await expect(bar.locator(":focus")).toHaveCount(0);
++    await page.keyboard.press("Shift+Tab");
++    await expect(bar.getByRole("button", { name: "Unstar" })).toBeFocused();
+     await axe(page);
+     await page.getByLabel("Search conversations by name, phone, email or message").fill("rattling noise");
+     await expect(row(page, "Ann Rattle").locator("mark")).toHaveText(["rattling", "noise"]);
+diff --git a/tests/e2e/crm-flow.spec.ts b/tests/e2e/crm-flow.spec.ts
+index 6970275d..67f9aa42 100644
+--- a/tests/e2e/crm-flow.spec.ts
++++ b/tests/e2e/crm-flow.spec.ts
+@@ -96,7 +96,7 @@ test.describe.serial("full CRM flow with a mocked GoHighLevel export", () => {
+     await menuAction(page, `Move ${dealName}`, "Sold"); // the card's ⋮ "Move to…" (Task 98-2d)
+     const won = stage("Sold").getByRole("listitem").filter({ hasText: dealName });
+     await expect(won).toContainText("Status: Won");
+-    await expect(page.getByRole("status")).toHaveText(`Moved ${dealName} to Sold.`);
++    await expect(page.getByRole("status").filter({ hasText: "Moved" })).toHaveText(`Moved ${dealName} to Sold.`); // the New deal line is a status too (C142 p)
+ 
+     await page.reload(); // saved, not only drawn
+     await hydrated(page);
+diff --git a/tests/e2e/pipelines-tasks.spec.ts b/tests/e2e/pipelines-tasks.spec.ts
+index 274a8d24..2dee5a44 100644
+--- a/tests/e2e/pipelines-tasks.spec.ts
++++ b/tests/e2e/pipelines-tasks.spec.ts
+@@ -126,7 +126,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
+     // mouse: take the card by its edge and drop it on the Sold column next to it
+     await dragTo(page, card(page, "Financing Pending", wonDeal), column(page, "Sold"));
+     await expect(card(page, "Sold", wonDeal)).toContainText("Status: Won");
+-    await expect(page.getByRole("status")).toHaveText(`Moved ${wonDeal} to Sold.`);
++    await expect(page.getByRole("status").last()).toHaveText(`Moved ${wonDeal} to Sold.`); // the board's line, after the header's New deal status (C142 p)
+     await expect(card(page, "Financing Pending", wonDeal)).toHaveCount(0);
+     await page.reload(); // the move was saved, not only drawn
+     await hydrated(page);
+@@ -149,7 +149,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
+     await expect(trigger).toBeFocused();
+     await page.waitForTimeout(500); // a move, if one were sent, would have arrived by now
+     await expect(card(page, "New Lead", keyboardDeal)).toBeVisible();
+-    await expect(page.getByRole("status")).toHaveText("");
++    await expect(page.getByRole("status").last()).toHaveText("");
+ 
+     // choosing a stage sends one move; while it is pending the card's menu is off, then focus comes back to it in its new column
+     await page.route("**/pipelines", async (route) => {
+@@ -160,7 +160,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
+     await page.getByRole("menuitem", { name: "Dispatched / Diagnostic Booked", exact: true }).click();
+     await expect(card(page, "Dispatched / Diagnostic Booked", keyboardDeal)).toBeVisible();
+     await expect(page.getByRole("button", { name: `Moving ${keyboardDeal}`, exact: true })).toBeDisabled();
+-    await expect(page.getByRole("status")).toHaveText(`Moved ${keyboardDeal} to Dispatched / Diagnostic Booked.`);
++    await expect(page.getByRole("status").last()).toHaveText(`Moved ${keyboardDeal} to Dispatched / Diagnostic Booked.`);
+     await expect(trigger).toBeEnabled();
+     await expect(trigger).toBeFocused(); // the card was redrawn in another column; focus is back on its menu
+     await page.unroute("**/pipelines");
+diff --git a/tests/e2e/signing-write.spec.ts b/tests/e2e/signing-write.spec.ts
+index ffaabc59..89148dfc 100644
+--- a/tests/e2e/signing-write.spec.ts
++++ b/tests/e2e/signing-write.spec.ts
+@@ -191,7 +191,19 @@ test.describe.serial("write your own document", () => {
+     await text.click();
+     await page.keyboard.type("Two pages of careful terms for Łódź.");
+     // Task 92-11 (C75): the note is a polite live region
+-    await expect(page.getByRole("status").filter({ hasText: "These characters cannot be printed in the PDF and will show as ?: Ł ź. Use other letters or symbols." })).toBeVisible();
++    await expect(page.getByRole("status").filter({ hasText: "These print as ? in the PDF: Ł ź" })).toBeVisible(); // short: it is read whole (C142 m)
++    // C142 (m): the chip's hidden words typed by hand are copied as typed
++    await page.keyboard.type(" Rate (filled in from the record).");
++    const copied = await page.evaluate(() => {
++      const box = document.activeElement!;
++      const selection = document.getSelection()!;
++      selection.selectAllChildren(box);
++      const data = new DataTransfer();
++      box.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
++      selection.collapseToEnd();
++      return data.getData("text/plain");
++    });
++    expect(copied).toContain("Rate (filled in from the record).");
+     await page.getByLabel("Upload a PDF or photos").check();
+     await expect(text).toBeHidden();
+     await expect(page.getByLabel("Or photos or scans of the pages")).toBeVisible();
+diff --git a/tests/e2e/workflows.spec.ts b/tests/e2e/workflows.spec.ts
+index af6e3919..69415ce8 100644
+--- a/tests/e2e/workflows.spec.ts
++++ b/tests/e2e/workflows.spec.ts
+@@ -1673,6 +1673,19 @@ test.describe.serial("workflows", () => {
+     await hydrated(page);
+     await expect(page.getByLabel("Save it in")).toHaveValue(/^\d+$/);
+     await expect(page.getByLabel("Save it in").locator("option:checked")).toHaveText("Website form");
++    // C142 (f), as C66: an arrow key only chooses; Enter changes the address, once
++    const saveIn = page.getByLabel("Save it in");
++    const websiteUrl = page.url();
++    await saveIn.focus();
++    await page.keyboard.press("ArrowUp");
++    await expect(saveIn.locator("option:checked")).toHaveText("Facebook");
++    await page.waitForTimeout(600); // what a navigation would take to show in the address
++    await expect(page).toHaveURL(websiteUrl);
++    await page.keyboard.press("Enter");
++    await expect(page).not.toHaveURL(websiteUrl);
++    await expect(saveIn.locator("option:checked")).toHaveText("Facebook");
++    await saveIn.selectOption({ label: "Website form" }); // a pick goes at once
++    await expect(page).toHaveURL(websiteUrl);
+     await page.getByRole("button", { name: "You start it" }).click();
+     await expect(page).toHaveURL(/\/workflows\/\d+\?start=1$/);
+     await hydrated(page);
+diff --git a/tests/integration/conversation-notes.test.ts b/tests/integration/conversation-notes.test.ts
+index f5c4c4ee..04214953 100644
+--- a/tests/integration/conversation-notes.test.ts
++++ b/tests/integration/conversation-notes.test.ts
+@@ -6,6 +6,12 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh; no page here
++// the real team, unless a test hands one of its own (C142 j: more people than a note may mention)
++const team = vi.hoisted(() => ({ fake: null as { userId: string; email: string }[] | null }));
++vi.mock("@/lib/data/team", async (real) => {
++  const actual = await real<typeof import("@/lib/data/team")>();
++  return { ...actual, getClientTeam: async (clientId: number) => team.fake ?? actual.getClientTeam(clientId) };
++});
+ 
+ import { CODE_MESSAGES } from "@/lib/actions/common";
+ import { addConversationNote, editConversationNote } from "@/lib/actions/conversations";
+@@ -47,3 +53,14 @@ test("a note that fits is saved masked, and an edit that masking makes too long
+   expect(ok(await admin.from("conversation_notes").select("body").eq("id", id).single(), "read the note").body).toBe("Her SSN is [number removed], call after 3");
+   expect(await editConversationNote({ id, body: tooLongOnceMasked })).toEqual({ ok: false, error: expect.any(String), fieldErrors: { body: CODE_MESSAGES.CV009 } });
+ });
++
++// C142 (j), Task R4a-3 review N-2: more than 50 mentions is said as such, never as "in 5,000 characters or fewer"
++test("a note that mentions more than 50 people is refused under its box with words that say so", async () => {
++  team.fake = Array.from({ length: 51 }, (_, i) => ({ userId: crypto.randomUUID(), email: `p${i}@example.test` }));
++  try {
++    const body = team.fake.map((m) => `@${m.email}`).join(" ");
++    expect(await addConversationNote({ conversationId, body })).toEqual({ ok: false, error: expect.any(String), fieldErrors: { body: "Mention 50 people or fewer in one note" } });
++  } finally {
++    team.fake = null;
++  }
++});
+diff --git a/tests/integration/payments-estimates.test.ts b/tests/integration/payments-estimates.test.ts
+index adc9eb3e..aa18154d 100644
+--- a/tests/integration/payments-estimates.test.ts
++++ b/tests/integration/payments-estimates.test.ts
+@@ -676,3 +676,29 @@ test("the accepted estimate's invoice: a save between its read and the claim is
+   expect(shop.onStripe().map((i) => [i.amount_due, i.items?.[0]?.description])).toEqual([[310_000, "Kitchen remodel and permit"]]);
+   expect(ok(await admin.from("invoices").select("status, total_cents").eq("id", id).single(), "read the invoice")).toEqual({ status: "open", total_cents: 310_000 });
+ });
++
++// C142 (i), Task C134 review N-4: a save of a draft estimate that another tab sends between its read and its write says "estimate"
++test("a draft estimate sent from another tab while it is being saved says the estimate changed", async () => {
++  const c = (await stripeShop("Estimate draft raced")).c;
++  const { ana, deal } = await customer(c);
++  session.client = owner.client;
++  const saved = await saveInvoiceDraft(estimateOf(c, ana, deal));
++  if (!saved.ok) throw new Error(saved.error);
++  const real = owner.client as unknown as { from: (table: string) => unknown };
++  let raced = false;
++  session.client = new Proxy(real, {
++    get(target, key, receiver) {
++      if (key !== "from") return Reflect.get(target, key, receiver);
++      return (table: string) => {
++        // the save reads the client's settings after the estimate: the other tab's send claims it in between
++        if (table === "payment_settings" && !raced) {
++          raced = true;
++          superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${saved.data.id} returning id`);
++        }
++        return real.from(table);
++      };
++    },
++  });
++  expect(await saveInvoiceDraft({ ...estimateOf(c, ana, deal), invoice_id: saved.data.id })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
++  expect(raced).toBe(true);
++});
+diff --git a/tests/unit/automation/step-card-words.test.ts b/tests/unit/automation/step-card-words.test.ts
+index 7a5d9085..5019d648 100644
+--- a/tests/unit/automation/step-card-words.test.ts
++++ b/tests/unit/automation/step-card-words.test.ts
+@@ -98,9 +98,9 @@ test("a 'Workflow trigger' condition reads naturally, never 'is A deal enters'",
+   expect(html).toContain("Takes this path when: Workflow trigger is “a deal enters the stage Quote sent in the Sales pipeline”");
+   expect(html).not.toMatch(/Workflow trigger is (?:not )?A deal/);
+ 
+-  // a trigger the workflow no longer has is not quoted as if it were a sentence
++  // a trigger the workflow no longer has is not quoted as if it were a sentence, and reads as the gallery reads it (C142 d)
+   const gone = render(createElement(ConditionSets, { id: "w", legend: "Conditions", lead: "Takes this path when", when: { any: [{ all: [{ field: "run.trigger", op: "neq", value: "t_gone0001" }] }] }, onChange: noop }));
+-  expect(gone).toContain("Workflow trigger is not a choice that is not available");
++  expect(gone).toContain("Workflow trigger is not a trigger it no longer has");
+ });
+ 
+ // C117: "now" is a choice of its own on the appointment's start
+diff --git a/tests/unit/automation/test-run.test.ts b/tests/unit/automation/test-run.test.ts
+index 99c28a6b..31dfd67e 100644
+--- a/tests/unit/automation/test-run.test.ts
++++ b/tests/unit/automation/test-run.test.ts
+@@ -550,3 +550,8 @@ test("an AI draft is never written in a test, and the steps after it read a samp
+     ["", "completed", "The run would end here."],
+   ]);
+ });
++
++test("a block in the test run never says it tries again (C142 a)", async () => {
++  const steps = await simulateRun(def([text("n_text0001", "Hi")]), lookups({ gate: vi.fn(async (): Promise<GateDecision> => ({ decision: "block", reason: "DB_40001", fallback: "none", first_sms: false })) }));
++  expect(steps[0]).toMatchObject({ kind: "blocked", text: "Would not send: the database was busy. The run goes on." });
++});
+diff --git a/tests/unit/signing/bulk.test.ts b/tests/unit/signing/bulk.test.ts
+index a3bc76d6..a2be6291 100644
+--- a/tests/unit/signing/bulk.test.ts
++++ b/tests/unit/signing/bulk.test.ts
+@@ -1,6 +1,6 @@
+ import { expect, test } from "vitest";
+ import { type BulkItem, bulkCounts, bulkItemState } from "@/lib/signing/bulk";
+-import { handoffWords } from "@/lib/signing/state";
++import { handoffWords, signingState } from "@/lib/signing/state";
+ 
+ // Task 87: a bulk send's progress in words (each contact's status, the groups the progress bar counts) and a hand-off in the history.
+ const NOW = Date.parse("2026-10-14T15:00:00Z");
+@@ -56,3 +56,15 @@ test("a hand-off reads who handed it to whom and why", () => {
+   );
+   expect(handoffWords("not a detail")).toBe("Handed to someone else");
+ });
++
++test("a contact that will not be tried again never reads 'so it tries again'; one on hold still does (C142 a)", () => {
++  expect(bulkItemState(item({ status: "failed", reason: "DB_40001" }), NOW).why).toBe("The database was busy");
++  expect(bulkItemState(item({ status: "skipped", reason: "GHL_UNREACHABLE" }), NOW).why).toBe("GoHighLevel could not be reached");
++  expect(bulkItemState(made({ emailed: false, last_kind: "email_blocked", last_code: "DB_40001", last_decision: "block" }), NOW).why).toBe("The database was busy");
++  expect(bulkItemState(made({ emailed: false, last_kind: "email_blocked", last_code: "DB_40001", last_decision: "hold" }), NOW).why).toBe(
++    "The database was busy, so it tries again. It is tried again within the hour.",
++  );
++  const blocked = { emailed: false, last_kind: "email_blocked", last_code: "DB_40001" };
++  expect(signingState("sent", { ...blocked, last_decision: "block" }).words).toBe("Not sent yet: the database was busy. It is not tried again until you send it again.");
++  expect(signingState("sent", { ...blocked, last_decision: "hold" }).words).toBe("Not sent yet: the database was busy, so it tries again");
++});
