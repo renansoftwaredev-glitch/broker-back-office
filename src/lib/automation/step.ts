@@ -17,6 +17,7 @@ import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { issueEstimateLink } from "@/lib/payments/estimates";
+import { claimDraft } from "@/lib/payments/send";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -755,10 +756,11 @@ function contactLink(ctx: StepContext, kind: "u" | "r"): string {
   return appUrl(`/${kind}/${linkToken(kind, { c: ctx.run.client_id, k: ctx.run.contact_id! })}`);
 }
 // The run's estimate (Task 36): the run's own when it runs for one, else the newest draft or open estimate of its deal, else of its contact.
-type RunEstimate = { id: number; number: string | null; status: string; expires_on: string | null };
+type RunEstimate = { id: number; client_id: number; kind: string; number: string | null; status: string; expires_on: string | null; provider: string; provider_tried_at: string | null; coupon_id: number | null };
+const ESTIMATE_COLUMNS = "id, client_id, kind, number, status, expires_on, provider, provider_tried_at, coupon_id";
 async function runEstimate(ctx: StepContext): Promise<RunEstimate | null> {
   const { run } = ctx;
-  const columns = "id, number, status, expires_on";
+  const columns = ESTIMATE_COLUMNS;
   const query =
     run.subject_type === "invoice"
       ? ctx.db.select("invoices", columns).eq("id", run.subject_id).eq("kind", "estimate")
@@ -787,8 +789,14 @@ async function sendEstimate(ctx: StepContext, node: ActionNode, spec: ActionSpec
   return sendMessage(ctx, node, spec, channel, { ...ESTIMATE_TEXTS[channel] }, null, async () => {
     const estimate = await runEstimate(ctx);
     if (!estimate || estimate.status !== "draft") return;
+    // Task C164 (C145, Ruling EN287): the one claim every send uses; "changed meanwhile" goes up and the step is taken again
+    const claim = await claimDraft(ctx.db, estimate, estimate.provider, ESTIMATE_COLUMNS);
     const opened = await ctx.db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
-    if (opened.error) throw new DbError("open the estimate", opened.error.code);
+    if (opened.error) {
+      await claim.release(); // nothing went yet
+      throw new DbError("open the estimate", opened.error.code);
+    }
+    await claim.keep(); // the point of no return: only the coupon the estimate carries keeps a use
     const first = await ctx.db.update("invoices", { sent_at: iso(ctx.now) }).eq("id", estimate.id).is("sent_at", null);
     if (first.error) throw new DbError("record the estimate's send", first.error.code);
   });

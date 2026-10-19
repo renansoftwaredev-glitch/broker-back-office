@@ -702,3 +702,31 @@ test("a draft estimate sent from another tab while it is being saved says the es
   expect(await saveInvoiceDraft({ ...estimateOf(c, ana, deal), invoice_id: saved.data.id })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
   expect(raced).toBe(true);
 });
+
+// Task C164 (C145, Ruling EN287): the Send an estimate step claims the draft through the one claim every send uses, so once it may have gone
+// only the coupon the estimate carries keeps a use (another tab's save that lost the race for the row recorded a second one).
+test("the Send an estimate step claims the draft and keeps only the use of the coupon it carries", async () => {
+  const c = await client("Estimate step coupon");
+  const { ana } = await customer(c);
+  session.client = owner.client;
+  const stray = await saveCoupon({ client_id: c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+  if (!stray.ok) throw new Error(stray.error);
+  const draft = await saveInvoiceDraft(estimateOf(c, ana, null));
+  if (!draft.ok) throw new Error(draft.error);
+  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${stray.data.id}, ${ana}, ${draft.data.id}) returning id`);
+  const definition = {
+    schema: 1,
+    triggers: [{ id: "t_quote001", kind: "contact.tag_added", params: { tag: "quote" } }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_est00001", type: "action", kind: "estimate.send", purpose: "transactional", params: { channel: "email" }, on_fail: { mode: "task" } }],
+  } as unknown as WorkflowDefinition;
+  await publishWorkflow(fx, { id: c }, definition);
+  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", ana).select("id"), "tag Ana");
+  const email = fakeEmail();
+  await drain();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toHaveLength(1);
+  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", draft.data.id).single(), "read it")).toEqual({ status: "open", provider_tried_at: expect.any(String) });
+  expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", draft.data.id), "read the uses")).toEqual([]);
+});
