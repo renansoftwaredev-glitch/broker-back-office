@@ -98,9 +98,9 @@ test("a 'Workflow trigger' condition reads naturally, never 'is A deal enters'",
   expect(html).toContain("Takes this path when: Workflow trigger is “a deal enters the stage Quote sent in the Sales pipeline”");
   expect(html).not.toMatch(/Workflow trigger is (?:not )?A deal/);
 
-  // a trigger the workflow no longer has is not quoted as if it were a sentence
+  // a trigger the workflow no longer has is not quoted as if it were a sentence, and reads as the gallery reads it (C142 d)
   const gone = render(createElement(ConditionSets, { id: "w", legend: "Conditions", lead: "Takes this path when", when: { any: [{ all: [{ field: "run.trigger", op: "neq", value: "t_gone0001" }] }] }, onChange: noop }));
-  expect(gone).toContain("Workflow trigger is not a choice that is not available");
+  expect(gone).toContain("Workflow trigger is not a trigger it no longer has");
 });
 
 // C117: "now" is a choice of its own on the appointment's start

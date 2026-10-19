@@ -954,7 +954,7 @@ export function ConditionSets({ id, legend, lead, when, onChange }: { id: string
     const field = fields.find((f) => f.key === key);
     if (field?.type === "choice") {
       const found = choicesOf(field, options, def, names).find(([v]) => v === value)?.[1];
-      if (found === undefined) return "a choice that is not available";
+      if (found === undefined) return key === "run.trigger" ? "a trigger it no longer has" : "a choice that is not available"; // the gallery's words (C142 d)
       return key === "run.trigger" ? triggerValue(found) : found; // the trigger's sentence is quoted here, as in the gallery (M3)
     }
     return field?.type === "money" && key !== "deal.value_cents" && !Number.isNaN(Number(value)) ? dollars(Number(value)) : undefined;
