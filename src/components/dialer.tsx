@@ -3,6 +3,7 @@
 import { Delete, Grid3x3, Phone, Search, UserPlus } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "cn";
 import { AppLink } from "@/components/app-link";
 import { CallButton } from "@/components/calls";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -39,7 +40,14 @@ function DialerButton({ clientId, ready, admin }: { clientId: number; ready: Cal
   const missing = missingWords(ready, admin);
   return (
     <Popover>
-      <PopoverTrigger aria-label="Make a call" className={buttonVariants({ variant: "ghost", size: "sm", className: "aria-expanded:bg-accent max-md:size-9 max-md:px-0" })}>
+      {/* Ruling EN351: green, the success colour, with the page's light text on it (contrast.test.ts checks both themes) */}
+      <PopoverTrigger
+        aria-label="Make a call"
+        className={cn(
+          buttonVariants({ size: "sm" }),
+          "bg-success text-primary-foreground not-disabled:hover:bg-success/90 dark:not-disabled:hover:bg-success/90 aria-expanded:bg-success/90 max-md:size-9 max-md:px-0",
+        )}
+      >
         <Phone aria-hidden="true" className="size-4" />
         <span className="max-lg:sr-only">Call</span>
       </PopoverTrigger>
@@ -118,6 +126,13 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
   }
 
   const contacts = searching && found?.q === term ? found.contacts : null;
+  // fix round 1, m6: what changed, said once to screen readers (results arrive later; a keypad press keeps focus on the key)
+  const heard = [
+    number ? `${spokenNumber(number)}, ready to call.` : "",
+    contacts ? (contacts.length === 0 ? "No contact matches." : `${contacts.length} ${contacts.length === 1 ? "contact" : "contacts"} found.`) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
@@ -224,6 +239,9 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
         </div>
       )}
 
+      <p role="status" className="sr-only">
+        {heard}
+      </p>
       {problem && (
         <p role="alert" className="text-sm text-destructive">
           {problem}

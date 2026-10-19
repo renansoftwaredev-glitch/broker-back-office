@@ -18,11 +18,13 @@ import { installVoiceShim, type VoiceLog } from "./voice-shim";
 const ownerEmail = "e2e-calls-dialer-owner@example.com";
 const READY = "E2E Dialer Ready";
 const NOT_READY = "E2E Dialer Not Ready";
+const FUNDING = "E2E Dialer Funding";
 const NUMBER = "+13125550176";
 const ANN_PHONE = "(312) 555-0111";
 let owner: Credentials;
 let clientId = 0;
 let bareId = 0;
+let fundingId = 0;
 let ann = 0;
 let twilio: TwilioMock;
 let account: MockAccount;
@@ -71,11 +73,13 @@ test.describe.serial("calling where people expect it", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(READY); // left by an interrupted run
     await deleteClientsNamed(NOT_READY);
+    await deleteClientsNamed(FUNDING);
     twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
     const made = await createMember(ownerEmail, { role: "owner" });
     owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
     clientId = await createPackClient(owner, READY, "hvac");
     bareId = await createPackClient(owner, NOT_READY, "hvac");
+    fundingId = await createPackClient(owner, FUNDING, "funding");
     account = twilio.addAccount();
     twilio.addNumber(account, NUMBER);
     ann = await seedCallingClient(clientId, account, NUMBER);
@@ -84,6 +88,7 @@ test.describe.serial("calling where people expect it", () => {
   test.afterAll(async () => {
     await deleteClientsNamed(READY);
     await deleteClientsNamed(NOT_READY);
+    await deleteClientsNamed(FUNDING);
     await deleteUserByEmail(ownerEmail);
     await twilio.close();
   });
@@ -106,6 +111,7 @@ test.describe.serial("calling where people expect it", () => {
     const found = panel.getByRole("list", { name: "Contacts found" });
     await expect(found).toContainText("Ann Caller");
     await expect(found).toContainText(ANN_PHONE);
+    await expect(panel.getByRole("status").filter({ hasText: "1 contact found." })).toBeAttached(); // said to screen readers (fix round 1, m6)
     await axe(page);
     await noSidewaysScroll(page, "the dialer");
     await found.getByRole("button", { name: `Call ${ANN_PHONE}` }).click();
@@ -145,6 +151,7 @@ test.describe.serial("calling where people expect it", () => {
     await expect(field).toHaveValue("4845550123");
     await pad.getByRole("button", { name: "Delete the last digit" }).click();
     await pad.getByRole("button", { name: "3", exact: true }).click();
+    await expect(panel.getByRole("status").filter({ hasText: "(484) 555-0123, ready to call." })).toBeAttached(); // fix round 1, m6
     await panel.getByRole("button", { name: "Call (484) 555-0123" }).click();
     const ask = panel.getByRole("group", { name: "Add (484) 555-0123 as a new contact and call?" });
     await expect(ask.getByRole("button", { name: "Add and call" })).toBeFocused();
@@ -185,6 +192,12 @@ test.describe.serial("calling where people expect it", () => {
     await expect(panel).toContainText("Calls need a phone number on this business. Connect a phone number in Settings, Phone numbers.");
     await axe(page);
     await page.keyboard.press("Escape");
+
+    // a funding client (texts through GoHighLevel only): no phone button in the top bar (fix round 1, m4)
+    await page.goto(`/clients/${fundingId}/contacts`);
+    await hydrated(page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Make a call" })).toHaveCount(0);
 
     // no phone on the contact: shown, disabled, and why
     const dee = await seedThreadWith(bareId, "Dee", null);
@@ -240,10 +253,15 @@ test.describe.serial("calling where people expect it", () => {
     await found.getByRole("button", { name: "Choose (484) 555-0123" }).click();
     const question = add.getByRole("group", { name: "Buy (484) 555-0123 for $1.15 a month on your Twilio account?" });
     await expect(question.getByRole("button", { name: "Yes, buy it" })).toBeFocused();
+    // Cancel gives focus back to the number's Choose (fix round 1, m5)
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(found.getByRole("button", { name: "Choose (484) 555-0123" })).toBeFocused();
+    await found.getByRole("button", { name: "Choose (484) 555-0123" }).click();
     await axe(page);
     await noSidewaysScroll(page, "Phone numbers with the price question");
     await question.getByRole("button", { name: "Yes, buy it" }).click();
     await expect(add.getByRole("status").filter({ hasText: "Bought (484) 555-0123." })).toBeVisible();
+    await expect(add.getByRole("status").filter({ hasText: "Bought (484) 555-0123." })).toBeFocused(); // focus is not lost (m5)
     await expect(list).toContainText("(484) 555-0123");
     expect(account.numbers.map((n) => n.phone_number)).toEqual([NUMBER, "+14845550123"]);
     expect(service.numbers).toHaveLength(1); // it texts through the client's service

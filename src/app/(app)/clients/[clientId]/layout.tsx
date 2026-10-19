@@ -1,4 +1,5 @@
 import { TopBarDialer } from "@/components/dialer";
+import { isStatusOnly } from "@/lib/automation/content";
 import { PhoneProvider } from "@/components/phone";
 import { UsageNotice } from "@/components/usage-notice";
 import { callReadiness } from "@/lib/calls/ready";
@@ -23,7 +24,8 @@ export default async function ClientLayout({ children, params }: LayoutProps<"/c
   ]);
   return (
     <PhoneProvider clientId={clientId} register={!!calling && !calling.demo && calling.missing === null && calling.ways.includes("browser")}>
-      {calling && <TopBarDialer clientId={clientId} ready={calling} admin={canManageBilling(roles, client.agency_id)} />}
+      {/* no phone button for funding and credit repair, whose texts go through GoHighLevel only (fix round 1, m4) */}
+      {calling && !isStatusOnly(client.pack_key) && <TopBarDialer clientId={clientId} ready={calling} admin={canManageBilling(roles, client.agency_id)} />}
       <div className="flex flex-col gap-6">
         <UsageNotice usage={usage} band="high" />
         {children}

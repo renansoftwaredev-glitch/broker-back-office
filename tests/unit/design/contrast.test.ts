@@ -78,6 +78,8 @@ const PAIRS: [string, string, number][] = [
   ["foreground", "secondary", TEXT],
   // Task 98-2: the chosen contact in New deal / New invoice (a brass-soft row with its name and phone), and the deal rail's destructive icon
   ["foreground", "brand-soft", TEXT], ["muted-foreground", "brand-soft", TEXT], ["destructive", "card", UI],
+  // Task R4b-4 fix round 1 (Ruling EN351): the top bar's green phone button, its words on the success colour, and its edge on the bar
+  ["primary-foreground", "success", TEXT], ["success", "card", UI],
 ];
 
 // PG18 names the two brass values; the tokens are those colours exactly.

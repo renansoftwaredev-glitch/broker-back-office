@@ -168,9 +168,19 @@ export function AddNumber({ clientId }: { clientId: number }) {
   const errorId = useId();
   const questionId = useId();
   const yes = useRef<HTMLButtonElement>(null);
+  const said = useRef<HTMLParagraphElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (chosen) yes.current?.focus();
   }, [chosen]);
+  // fix round 1, m5: when the question goes, focus goes back to the number's Choose (Cancel, a refused buy), or to the line that says it
+  // was bought (the list goes with the search); never to the page's start
+  const [back, setBack] = useState<{ to: string } | null>(null);
+  useEffect(() => {
+    if (!back) return;
+    if (back.to === "said") said.current?.focus();
+    else list.current?.querySelector<HTMLButtonElement>(`[data-number="${back.to}"]`)?.focus();
+  }, [back]);
 
   async function onSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -188,9 +198,10 @@ export function AddNumber({ clientId }: { clientId: number }) {
     if (!found || !chosen || busy) return;
     const done = await submit(() => buyTwilioNumber({ client_id: clientId, e164: chosen, monthly_price: found.monthly_price }));
     setChosen(null);
-    if (!done) return;
+    if (!done) return setBack({ to: chosen });
     setFound(null); // a second buy needs a new search and price
     setStatus(`Bought ${spokenNumber(done.e164)}. It texts for this business now; turn on Take calls here in its call settings to take calls.`);
+    setBack({ to: "said" });
     router.refresh();
   }
 
@@ -219,18 +230,18 @@ export function AddNumber({ clientId }: { clientId: number }) {
         </Button>
       </form>
       <FormError id={errorId} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
-      <p role="status" className="text-sm empty:hidden">
+      <p ref={said} role="status" tabIndex={-1} className="text-sm outline-none empty:hidden">
         {status}
       </p>
       {found && (
-        <ul aria-label="Numbers Twilio has" className="flex max-w-2xl flex-col rounded-md border">
+        <ul ref={list} aria-label="Numbers Twilio has" className="flex max-w-2xl flex-col rounded-md border">
           {found.numbers.map((n) => (
             <li key={n.e164} className="flex flex-wrap items-center justify-between gap-3 border-t px-3.5 py-2.5 first:border-t-0">
               <span>
                 <span className="block font-semibold tabular-nums">{spokenNumber(n.e164)}</span>
                 {n.place && <span className="block text-xs text-muted-foreground">{n.place}</span>}
               </span>
-              <Button type="button" variant="outline" size="sm" aria-pressed={chosen === n.e164} className="aria-pressed:bg-accent" onClick={() => setChosen(n.e164)}>
+              <Button type="button" variant="outline" size="sm" data-number={n.e164} aria-pressed={chosen === n.e164} className="aria-pressed:bg-accent" onClick={() => setChosen(n.e164)}>
                 {chosen === n.e164 && <Check aria-hidden="true" />}
                 Choose<span className="sr-only"> {spokenNumber(n.e164)}</span>
               </Button>
@@ -248,7 +259,14 @@ export function AddNumber({ clientId }: { clientId: number }) {
             <Button ref={yes} type="button" disabled={busy} onClick={() => void buy()}>
               Yes, buy it
             </Button>
-            <Button type="button" variant="ghost" onClick={() => setChosen(null)}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setBack({ to: chosen });
+                setChosen(null);
+              }}
+            >
               Cancel
             </Button>
           </div>
