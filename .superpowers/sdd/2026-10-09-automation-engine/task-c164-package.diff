@@ -1,0 +1,684 @@
+diff --git a/src/components/conversations/composer.tsx b/src/components/conversations/composer.tsx
+index b1e87081..476fbd9b 100644
+--- a/src/components/conversations/composer.tsx
++++ b/src/components/conversations/composer.tsx
+@@ -12,7 +12,7 @@ import { useSubmit } from "@/components/use-submit";
+ import { addConversationNote, suggestReply } from "@/lib/actions/conversations";
+ import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
+ import type { Snippet } from "@/lib/conversations/inbox";
+-import { COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, SUGGEST_WORDS, textsWords } from "@/lib/conversations/compose";
++import { COMPOSE_WORDS, counterWords, laterDefault, laterWords, quietWords, shortenerIn, SUGGEST_WORDS, textsWords } from "@/lib/conversations/compose";
+ import { mentionAt, NOTE_WORDS } from "@/lib/conversations/notes";
+ import { formatPhone } from "@/lib/contacts/phone";
+ import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
+@@ -606,7 +606,7 @@ export function Composer(props: ComposerProps) {
+               <Send aria-hidden="true" />
+               Send
+             </Button>
+-            <Button type="button" variant="outline" disabled={busy} onClick={() => setLater({ at: isoToWallClock(new Date(Date.now() + 3_600_000).toISOString(), timeZone).slice(0, 14) + "00", quiet: null })}>
++            <Button type="button" variant="outline" disabled={busy} onClick={() => setLater({ at: laterDefault(Date.now(), timeZone), quiet: null })}>
+               <CalendarClock aria-hidden="true" />
+               Send later
+             </Button>
+diff --git a/src/components/workflow-builder.tsx b/src/components/workflow-builder.tsx
+index 8f6a41e8..cc3104e2 100644
+--- a/src/components/workflow-builder.tsx
++++ b/src/components/workflow-builder.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { Check, CircleAlert, EllipsisVertical, Info, Pencil, Play } from "lucide-react";
+ import { usePathname, useRouter, useSearchParams } from "next/navigation";
+-import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
++import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+ import { AppLink } from "@/components/app-link";
+ import { BulkAdd } from "@/components/bulk-add";
+ import { BackLink } from "@/components/page-header";
+@@ -148,11 +148,14 @@ function Editor({
+   }, [summary]);
+   // the panel sticks below the header, whatever its height (it wraps on narrow screens), and focus scrolls clear of it: the page's
+   // scroll-padding-top and the panel read the same height from <html> (globals.css, review m1, re-review O2)
+-  useEffect(() => {
++  // C162: set once before the first paint, then on every change (the observer's first answer can come a frame or more later on a busy device)
++  useLayoutEffect(() => {
+     const el = head.current;
+     if (!el) return;
+     const root = document.documentElement;
+-    const observer = new ResizeObserver(() => root.style.setProperty("--builder-head", `${el.offsetHeight}px`));
++    const measure = () => root.style.setProperty("--builder-head", `${el.offsetHeight}px`);
++    measure();
++    const observer = new ResizeObserver(measure);
+     observer.observe(el);
+     return () => {
+       observer.disconnect();
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index 2339aaeb..9aa1f947 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -219,6 +219,7 @@ export async function editInvoice(input: { invoice_id: number; description: stri
+     const invoice = await readInvoice(supabase, data.invoice_id);
+     await requireMoney(supabase, invoice.client_id, await clientPack(supabase, invoice.client_id));
+     if (invoice.status !== "draft") throw fail("Only a draft can be changed. Copy this invoice to make a new draft.");
++    if (invoice.installment_of) throw fail(PART_OF_PLAN); // C146
+     if (invoice.provider_invoice_id || invoice.provider_tried_at)
+       throw fail(triedWords(invoice));
+     if (invoice.lines.length > 0) throw fail("Change it in the invoice editor."); // Task 34b review M-7: its lines are kept there
+diff --git a/src/lib/automation/one-off.ts b/src/lib/automation/one-off.ts
+index 545affb4..6fb9ab6e 100644
+--- a/src/lib/automation/one-off.ts
++++ b/src/lib/automation/one-off.ts
+@@ -263,9 +263,13 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
+   return finish(db, messageId, "sent", providerId, null);
+ }
+ 
++// Task C164 (C147, C134 review M-5): the provider took the message (or may have), and recording that failed. Still a DbError for the engine,
++// which keeps its claim and tries again; a member's action answers it as a lost send, so no caller lets go of what was sent.
++class OutcomeNotRecorded extends DbError {}
++
+ async function finish(db: ScopedDb, messageId: number, status: "sent" | "failed" | "unknown", providerRef: string | null, code: string | null): Promise<OneOffResult> {
+   const { error } = await db.rpc("message_finish", { p_message_id: messageId, p_status: status, p_provider_ref: providerRef as string, p_error_code: code as string });
+-  if (error) throw new DbError("record the message", error.code);
++  if (error) throw new (status === "failed" ? DbError : OutcomeNotRecorded)("record the message", error.code);
+   if (status === "sent") return { ok: true, status: providerRef === "demo" ? "demo" : "sent", messageId };
+   if (status === "unknown") return refused("SEND_UNKNOWN", { key: code ?? undefined, messageId });
+   return code === "CONNECTION_INVALID" || code === "TEXT_TOO_LONG" ? refused(code) : refused("SEND_FAILED", { key: code ?? undefined });
+@@ -299,6 +303,7 @@ export async function oneOffAction(db: ScopedDb, to: Recipient, message: OneOff)
+   try {
+     result = await sendOneOff(db, to, message);
+   } catch (error) {
++    if (error instanceof OutcomeNotRecorded) return answer(refused("SEND_UNKNOWN"), message.channel, to.client.timezone);
+     if (error instanceof DbError) return dbFailure({ code: error.code }, "send the message").result;
+     throw error;
+   }
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index e36abb93..891bbbd9 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -17,6 +17,7 @@ import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
+ import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
+ import { stripSensitive } from "@/lib/funding/sensitive";
+ import { issueEstimateLink } from "@/lib/payments/estimates";
++import { claimDraft } from "@/lib/payments/send";
+ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
+ import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+@@ -755,10 +756,11 @@ function contactLink(ctx: StepContext, kind: "u" | "r"): string {
+   return appUrl(`/${kind}/${linkToken(kind, { c: ctx.run.client_id, k: ctx.run.contact_id! })}`);
+ }
+ // The run's estimate (Task 36): the run's own when it runs for one, else the newest draft or open estimate of its deal, else of its contact.
+-type RunEstimate = { id: number; number: string | null; status: string; expires_on: string | null };
++type RunEstimate = { id: number; client_id: number; kind: string; number: string | null; status: string; expires_on: string | null; provider: string; provider_tried_at: string | null; coupon_id: number | null };
++const ESTIMATE_COLUMNS = "id, client_id, kind, number, status, expires_on, provider, provider_tried_at, coupon_id";
+ async function runEstimate(ctx: StepContext): Promise<RunEstimate | null> {
+   const { run } = ctx;
+-  const columns = "id, number, status, expires_on";
++  const columns = ESTIMATE_COLUMNS;
+   const query =
+     run.subject_type === "invoice"
+       ? ctx.db.select("invoices", columns).eq("id", run.subject_id).eq("kind", "estimate")
+@@ -787,8 +789,14 @@ async function sendEstimate(ctx: StepContext, node: ActionNode, spec: ActionSpec
+   return sendMessage(ctx, node, spec, channel, { ...ESTIMATE_TEXTS[channel] }, null, async () => {
+     const estimate = await runEstimate(ctx);
+     if (!estimate || estimate.status !== "draft") return;
++    // Task C164 (C145, Ruling EN287): the one claim every send uses; "changed meanwhile" goes up and the step is taken again
++    const claim = await claimDraft(ctx.db, estimate, estimate.provider, ESTIMATE_COLUMNS);
+     const opened = await ctx.db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
+-    if (opened.error) throw new DbError("open the estimate", opened.error.code);
++    if (opened.error) {
++      await claim.release(); // nothing went yet
++      throw new DbError("open the estimate", opened.error.code);
++    }
++    await claim.keep(); // the point of no return: only the coupon the estimate carries keeps a use
+     const first = await ctx.db.update("invoices", { sent_at: iso(ctx.now) }).eq("id", estimate.id).is("sent_at", null);
+     if (first.error) throw new DbError("record the estimate's send", first.error.code);
+   });
+diff --git a/src/lib/conversations/compose.ts b/src/lib/conversations/compose.ts
+index 4508dd19..a9697fe8 100644
+--- a/src/lib/conversations/compose.ts
++++ b/src/lib/conversations/compose.ts
+@@ -1,7 +1,7 @@
+ // The Conversations composer's rules and words (Task R4a-2). Pure, with no server imports: the composer (a client component), the actions,
+ // the template lint (tests/unit/packs/template-quality.test.ts) and the tests read the same lists.
+ import { firstSmsText } from "@/lib/automation/first-sms";
+-import { cityOf } from "@/lib/time";
++import { cityOf, isoToWallClock } from "@/lib/time";
+ import { localDay } from "./words";
+ 
+ // ---- texts: GSM-7 or UCS-2 segments
+@@ -83,6 +83,10 @@ export function addressList(input: string): { ok: true; list: string[] } | { ok:
+ 
+ const fmt = (at: Date, timeZone: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(at);
+ 
++/** Send later's first time (C161), as the date-and-time field holds it: the next whole hour after an hour from now in the client's zone,
++ *  so 1 to 2 hours ahead, never minutes away inside the edit cut-off. */
++export const laterDefault = (now: number, timeZone: string) => `${isoToWallClock(new Date(now + 7_200_000).toISOString(), timeZone).slice(0, 14)}00`;
++
+ /** A future time in words: "Today 6:00 PM, Chicago time", "Tomorrow 9:00 AM, Chicago time", "Wed, Oct 21, 9:30 AM, Chicago time". */
+ export function laterWords(iso: string, now: Date, timeZone: string): string {
+   const at = new Date(iso);
+diff --git a/src/lib/payments/send.ts b/src/lib/payments/send.ts
+index 7599e8b9..c41aebf3 100644
+--- a/src/lib/payments/send.ts
++++ b/src/lib/payments/send.ts
+@@ -3,7 +3,7 @@
+ // both use it, and none of it is callable from the browser.
+ import "server-only";
+ import { createHash } from "node:crypto";
+-import { classify, DbError, ProviderError } from "@/lib/automation/errors";
++import { classify, DbError, IDEMPOTENCY_SAFE_MS, ProviderError } from "@/lib/automation/errors";
+ import { type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
+ import type { EmailSender } from "@/lib/connectors/email";
+ import { dbFailure, fail } from "@/lib/actions/common";
+@@ -118,6 +118,10 @@ export async function hostInvoice(db: ScopedDb, read: SendableInvoice, provider:
+   // read (a save may have landed between them; none lands after the claim). A caller that claimed already passes the claimed row.
+   const invoice = { ...(await claimDraft(db, read, read.provider, SEND_COLUMNS)).invoice, provider: read.provider };
+   const triedAt = invoice.provider_tried_at!;
++  // Task C164 (C144, C134 review N-3): Stripe keeps an idempotency key for 24 hours, so a call cut off before that may have made an invoice
++  // the same keys would no longer find: none is made again (an owner removes the draft; Stripe never emails the one it may hold)
++  if (provider.key === "stripe" && Date.now() - Date.parse(triedAt) > IDEMPOTENCY_SAFE_MS)
++    throw fail(`${name} may have made this invoice more than a day ago, so it is not made again. An owner or admin can remove the draft and make a new one.`);
+   try {
+     const contact = { email: person.email?.trim() || null, name: [person.first_name, person.last_name].filter(Boolean).join(" ").trim() || null };
+     const made = await provider.createInvoice!(
+@@ -227,6 +231,8 @@ export async function sendIssuedInvoice(
+   if (read.status === "draft" && !read.provider_invoice_id) {
+     const provider = await (deps.payments ?? paymentRegistry).forClient(db, client.pack_key);
+     if (!provider || (provider.key !== "manual" && !provider.createInvoice)) return { outcome: "failed", code: "CONNECTION_MISSING" };
++    // Task C164 (C144, C134 review N-3): a draft started on another provider is never finished on this one (Send refuses it too)
++    if (read.provider_tried_at && provider.key !== read.provider) return { outcome: "failed", code: "PROVIDER_CHANGED" };
+     // claimed on the default provider (a draft not yet tried moves onto it); changed meanwhile goes up and the next try reads it again
+     claim = await claimDraft(db, read, provider.key, SEND_COLUMNS);
+     invoice = claim.invoice;
+@@ -240,7 +246,13 @@ export async function sendIssuedInvoice(
+       payable = true;
+     }
+   }
+-  const link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
++  let link: string;
++  try {
++    link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
++  } catch (error) {
++    await claim?.release(); // Task C164 (C147): a Manual send stopped before its message lets go, so the owners can still change the draft
++    throw error;
++  }
+   const message = invoiceMessage(invoice, "email", payable);
+   const sent: OneOffResult = await sendOneOff(
+     db,
+diff --git a/supabase/migrations/20261019032208_vault_removals_watch.sql b/supabase/migrations/20261019032208_vault_removals_watch.sql
+new file mode 100644
+index 00000000..86a80a2c
+--- /dev/null
++++ b/supabase/migrations/20261019032208_vault_removals_watch.sql
+@@ -0,0 +1,146 @@
++-- Engine Task C164 (carries C150, C151): the vault's removal list catches every deleted document, and Health watches it.
++--  * C150: a vault document's row deleted by any path (removeSigned and removeStored in src/lib/signing/store.ts, the written-files sweep,
++--    a client's purge by cascade) lists its object in private.vault_removals, in the delete's own statement. A Storage call that fails
++--    right after the delete then leaves the object listed, and the daily vault run (removeListed) removes it; one that succeeds leaves a
++--    listed path whose object is gone, which that run drops (a missing object counts as removed). Only an object that exists and has the
++--    vault's path shape is listed, so a begun upload whose file never arrived lists nothing, and a purged client's count stays its files.
++--  * C151: private.health_check re-created from its newest body (20261014131503_health_check_held_alerts.sql) with one more problem,
++--    vault_removals_behind: a file due for removal (no vault document has its path) listed more than 3 days ago [A], so Storage refusing
++--    night after night is seen. Nothing else in it changes; revoke restated.
++
++create function private.vault_documents_list_files() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  insert into private.vault_removals (storage_path, client_id)
++  select g.storage_path, g.client_id
++  from gone g
++  join storage.objects o on o.bucket_id = 'vault' and o.name = g.storage_path
++  where g.storage_path ~ '^[1-9][0-9]*/[0-9a-f-]{36}$'
++  on conflict (storage_path) do nothing;
++  return null;
++end;
++$$;
++revoke execute on function private.vault_documents_list_files() from public, anon, authenticated, service_role;
++create trigger vault_documents_list_files after delete on public.vault_documents referencing old table as gone
++  for each statement execute function private.vault_documents_list_files();
++
++create or replace function private.health_check() returns integer
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_found record;
++  v_id bigint;
++  v_alerted timestamptz;
++  v_keys text[] := '{}';
++  v_to record;
++begin
++  perform pg_advisory_xact_lock(hashtextextended('health_check', 0));
++  -- review N3: a client's streak outlives nothing: once the client is gone or its Twilio, Resend or Authorize.net connection was removed,
++  -- the row goes (and with it any problem it held, resolved below)
++  delete from private.webhook_health w
++  where w.provider in ('twilio', 'resend', 'authorize_net') and w.account <> 'app'
++    and not exists (select 1 from public.connections c where c.client_id::text = w.account and c.provider = w.provider);
++  for v_found in
++    with jobs as (
++      select j.jobname, j.schedule, private.cron_interval(j.schedule) as every,
++             (select d.status from cron.job_run_details d where d.jobid = j.jobid and d.status in ('succeeded', 'failed')
++              order by d.start_time desc limit 1) as last_status,
++             (select max(d.start_time) from cron.job_run_details d where d.jobid = j.jobid) as last_start
++      from cron.job j
++      where j.active and j.jobname <> 'health-check'
++    ),
++    -- a job with no run in pg_cron's history (kept 7 days) is late only once the health check itself has been running that long
++    watching as (
++      select min(d.start_time) as since from cron.job_run_details d join cron.job j on j.jobid = d.jobid where j.jobname = 'health-check'
++    )
++    select 'cron_failed:' || jobs.jobname as key,
++           format('The scheduled job %s failed the last time it ran.', jobs.jobname) as words,
++           'Read its error in Supabase (SQL editor, the query in docs/go-live.md section 11, step (b)) and fix what it names. ' ||
++           'This clears by itself after the job next succeeds.' as todo
++    from jobs where jobs.last_status = 'failed'
++    union all
++    select 'cron_late:' || jobs.jobname,
++           format('The scheduled job %s has not run for more than twice its schedule (%s).', jobs.jobname, jobs.schedule),
++           'In Supabase, SQL editor, check the job is listed and active (docs/go-live.md section 11, step (b)). If every job is late, ' ||
++           'pg_cron has stopped: restart the project (Settings, General, Restart project) and ask for help if it stays late.'
++    from jobs, watching
++    where jobs.every is not null and coalesce(jobs.last_start, watching.since) < now() - 2 * jobs.every
++    union all
++    select 'webhook_failing:' || w.provider || '.' || w.account,
++           case
++             when w.account = 'app' then format('%s webhooks failed inside the app %s times in a row.',
++                                                case w.provider when 'authorize_net' then 'Authorize.net' else initcap(w.provider) end, w.failures_in_row)
++             when w.provider = 'stripe' then format('Stripe webhooks for %s failed their signature check %s times in a row.',
++                                                    case w.account when 'connect' then 'connected accounts' else 'Trifecta''s own account' end, w.failures_in_row)
++             else format('%s webhooks for %s failed their signature check %s times in a row.',
++                         case w.provider when 'authorize_net' then 'Authorize.net' else initcap(w.provider) end,
++                         coalesce((select left(c.name, 80) from public.clients c where c.id::text = w.account), 'a client'), w.failures_in_row)
++           end,
++           case
++             when w.account = 'app' then 'Read Errors below for this provider''s webhook address and fix what fails. This clears after one delivery goes through.'
++             when w.provider = 'stripe' then
++               'In Stripe, Developers, Webhooks, open this destination. If its recent deliveries failed, its signing secret does not match ' ||
++               'STRIPE_WEBHOOK_SECRET (Trifecta''s account) or STRIPE_CONNECT_WEBHOOK_SECRET (connected accounts) in Vercel: copy it again ' ||
++               '(docs/go-live.md section 11, step (d)) and redeploy. If Stripe shows them delivered, these posts did not come from Stripe: nothing to do.'
++             when w.provider = 'twilio' then
++               'The Auth Token the app holds for this client no longer matches its Twilio account (it was probably changed in Twilio). ' ||
++               'Open the client, Settings, Connections, the Twilio card, and connect again with the current Auth Token. This clears after one delivery goes through.'
++             when w.provider = 'authorize_net' then
++               'In the client''s Authorize.net account, Account, Webhooks, look at the recent deliveries. If they failed, the Signature Key the app ' ||
++               'holds no longer matches (a new one was probably made in Authorize.net): open the client, Settings, Connections, the Authorize.net card, ' ||
++               'and connect again with the current keys. If Authorize.net shows them delivered, these posts did not come from Authorize.net: nothing to do. ' ||
++               'This clears after one delivery goes through.'
++             else
++               'Open the client, Settings, Connections, the Resend card, and connect again: the app sets up the webhook and its secret itself. ' ||
++               'This clears after one delivery goes through.'
++           end
++    from private.webhook_health w where w.failures_in_row >= 5
++    union all
++    select 'engine_behind',
++           'The automation engine is behind: workflow steps due more than 10 minutes ago have not run.',
++           'Check the engine-tick job and that POST /api/engine answers 200 in Vercel''s logs (docs/go-live.md section 9, step 10). ' ||
++           'A 401 means WORKER_SECRET and the Vault secret worker_secret differ.'
++    where exists (select 1 from vault.secrets s where s.name = 'engine_url')
++      and exists (
++        select 1 from public.enrollments e join public.workflows w on w.id = e.workflow_id
++        where e.status = 'active' and e.next_run_at < now() - interval '10 minutes'
++          and (e.locked_until is null or e.locked_until < now()) and e.pause_pending is null and (w.enabled or e.test)
++          and not exists (select 1 from public.clients c where c.id = e.client_id and c.deleted_at is not null)
++          and not exists (select 1 from public.messaging_settings s where s.client_id = e.client_id and s.paused_reason is not null))
++    union all
++    -- Task C164 (C151): a file due for removal (no vault document has its path) that has waited more than 3 days [A]
++    select 'vault_removals_behind',
++           'Vault files waiting to leave Storage have waited more than 3 days.',
++           'Check that the vault-dispose job succeeds and POST /api/vault/dispose answers 200 in Vercel''s logs (docs/go-live.md section 3). ' ||
++           'If it does and says "Removal failed", Storage refuses the removals: ask for help. This clears by itself once they are removed.'
++    where exists (
++      select 1 from private.vault_removals r
++      where r.created_at < now() - interval '3 days'
++        and not exists (select 1 from public.vault_documents d where d.storage_path = r.storage_path))
++  loop
++    v_keys := v_keys || v_found.key;
++    insert into public.health_problems as h (key, words, todo) values (v_found.key, left(v_found.words, 220), v_found.todo)
++    on conflict (key) where resolved_at is null do update set seen_at = now(), words = excluded.words, todo = excluded.todo
++    returning h.id, h.alerted_at into v_id, v_alerted;
++    -- re-review 2 R2-2: a problem alerts once: when it opens, or, held back by the cooldown below, on a later check once the cooldown
++    -- has passed while it is still open
++    continue when v_alerted is not null;
++    -- review N2: the same problem alerted less than 6 hours ago [A]: open again on Agency HQ, but no new alert (a flapping problem alerts at
++    -- most every 6 hours, and a problem that alerted long ago alerts again however recently it cleared)
++    continue when exists (select 1 from public.health_problems p where p.key = v_found.key and p.id <> v_id and p.alerted_at > now() - interval '6 hours');
++    update public.health_problems h set alerted_at = now() where h.id = v_id;
++    -- one alert per newly opened problem, for each owner of every agency that chose its alert client (Task 82's channel)
++    for v_to in
++      select a.alert_client_id, m.user_id from public.agencies a join public.agency_members m on m.agency_id = a.id and m.role = 'owner'
++      where a.alert_client_id is not null
++    loop
++      perform public.notification_add(v_to.alert_client_id, v_to.user_id, 'Health problem: ' || left(v_found.words, 220) || ' Open Agency HQ for what to do.',
++                                      null, 'health:' || v_id || ':' || v_to.user_id); -- per owner (review I1): the step key is per client
++    end loop;
++  end loop;
++  update public.health_problems h set resolved_at = now() where h.resolved_at is null and h.key <> all (v_keys);
++  return cardinality(v_keys);
++end;
++$$;
++revoke execute on function private.health_check() from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/vault_removals_watch.test.sql b/supabase/tests/vault_removals_watch.test.sql
+new file mode 100644
+index 00000000..f2981b3f
+--- /dev/null
++++ b/supabase/tests/vault_removals_watch.test.sql
+@@ -0,0 +1,73 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(9);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++delete from private.vault_removals;
++delete from private.purged_clients;
++delete from cron.job_run_details;
++delete from public.health_problems;
++
++-- Task C164. C150: a vault document's row deleted by any path (a signing that did not happen, a refused template save, the sweep) lists
++-- its object for the daily vault run, so a Storage call that fails right after leaves no object behind with no row. C151: the Health check
++-- opens a problem once a file due for removal has waited more than 3 days [A] (Storage refusing night after night).
++-- Fixtures (superuser; rolled back at the end): client K with three contract documents: d1 and d2 with their objects, d3 a begun upload
++-- whose file never arrived (no object).
++insert into agencies (name) values ('agency-1');
++insert into clients (agency_id, name) select id, 'K' from agencies;
++insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
++  select c.id, 'contract', v.f, 'application/pdf', 100, v.s, 'staff', c.id || '/' || gen_random_uuid()
++  from clients c, (values ('contract-1.pdf', 'stored'), ('contract-2.pdf', 'stored'), ('contract-3.pdf', 'pending')) v (f, s);
++insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
++insert into storage.objects (bucket_id, name) select 'vault', storage_path from vault_documents where file_name <> 'contract-3.pdf';
++create temp table fx as
++  select (select id from clients where name = 'K') as k,
++         (select storage_path from vault_documents where file_name = 'contract-1.pdf') as d1,
++         (select storage_path from vault_documents where file_name = 'contract-2.pdf') as d2,
++         (select storage_path from vault_documents where file_name = 'contract-3.pdf') as d3;
++
++-- ---------------------------------------------------------------- C150
++
++delete from vault_documents where file_name in ('contract-1.pdf', 'contract-3.pdf');
++select is((select string_agg(storage_path || ':' || client_id, ',') from private.vault_removals), (select d1 || ':' || k from fx),
++  'a deleted document''s object is listed with its client');
++select ok(not exists (select 1 from private.vault_removals where storage_path = (select d3 from fx)), 'a row whose file never arrived lists nothing');
++select ok(not exists (select 1 from private.vault_removals where storage_path = (select d2 from fx)), 'a document still there is never listed');
++-- a row whose path is not the vault's shape (made by hand) is still deleted; its object is not listed (the list takes vault paths only)
++insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
++  select k, 'contract', 'contract-4.pdf', 'application/pdf', 1, 'stored', 'staff', k || '/notes.txt' from fx;
++insert into storage.objects (bucket_id, name) select 'vault', k || '/notes.txt' from fx;
++select lives_ok($$delete from vault_documents where file_name = 'contract-4.pdf'$$, 'a row whose path is not a vault path is still deleted');
++select ok(not exists (select 1 from private.vault_removals where storage_path like '%notes%'), 'and nothing is listed for it');
++
++-- ---------------------------------------------------------------- C151
++
++select private.health_check();
++select ok(not exists (select 1 from health_problems where key = 'vault_removals_behind' and resolved_at is null), 'a file listed today raises nothing');
++update private.vault_removals set created_at = now() - interval '3 days 1 minute';
++select private.health_check();
++select is((select words || ' | ' || todo from health_problems where key = 'vault_removals_behind' and resolved_at is null),
++  'Vault files waiting to leave Storage have waited more than 3 days. | ' ||
++  'Check that the vault-dispose job succeeds and POST /api/vault/dispose answers 200 in Vercel''s logs (docs/go-live.md section 3). ' ||
++  'If it does and says "Removal failed", Storage refuses the removals: ask for help. This clears by itself once they are removed.',
++  'one waiting more than 3 days opens a problem that says what to check');
++-- a path a document still has is never due, so it never raises one (it can only get listed by hand)
++delete from private.vault_removals;
++insert into private.vault_removals (storage_path, client_id, created_at) select d2, k, now() - interval '4 days' from fx;
++select private.health_check();
++select ok(not exists (select 1 from health_problems where key = 'vault_removals_behind' and resolved_at is null), 'a listed path a document still has raises nothing');
++delete from private.vault_removals;
++select private.health_check();
++select ok(not exists (select 1 from health_problems where key = 'vault_removals_behind' and resolved_at is null), 'and nothing listed clears it');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/workflows.spec.ts b/tests/e2e/workflows.spec.ts
+index 69415ce8..6232ee72 100644
+--- a/tests/e2e/workflows.spec.ts
++++ b/tests/e2e/workflows.spec.ts
+@@ -1292,6 +1292,10 @@ test.describe.serial("workflows", () => {
+       // scrolled to the bottom, then focus goes back up to the first "+" and then to the trigger
+       for (const button of [page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).first(), page.getByRole("button", { name: /^Trigger 1/ })]) {
+         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
++        // C162: the focus scroll reads --builder-head; wait until it is the header's height now (a header still settling is not the test)
++        await expect
++          .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--builder-head") === `${(document.querySelector("[data-builder-head]") as HTMLElement).offsetHeight}px`))
++          .toBe(true);
+         await button.focus();
+         const [head, top] = await Promise.all([
+           page.locator("h1").evaluate((h1) => (h1.closest(".sticky") as HTMLElement).getBoundingClientRect().bottom),
+diff --git a/tests/integration/invoices-run.test.ts b/tests/integration/invoices-run.test.ts
+index 3feec5f0..d16e9c0d 100644
+--- a/tests/integration/invoices-run.test.ts
++++ b/tests/integration/invoices-run.test.ts
+@@ -568,3 +568,41 @@ test("a send that read the draft under another send's claim stops when that clai
+   expect(shop.onStripe()).toEqual([]);
+   expect(await row(id)).toMatchObject({ status: "draft", total_cents: 99_900, provider_tried_at: null, provider_invoice_id: null });
+ });
++
++// Task C164 (C147, C134 review M-5): the email went but recording it failed. The send says it is not known whether it went, as for a lost
++// answer, and keeps the claim (the invoice opens), so the draft is never changed and sent again with another amount.
++test("a Manual send whose email went but could not be recorded opens the invoice and never lets the draft be changed", async () => {
++  const c = await client("Sent, not recorded");
++  const id = await draft(c, await contact(c));
++  const email = fakeEmail();
++  fakes.email = email.sender;
++  const refuse = `refuse_record_${c}`;
++  superuserExec(`create function public.${refuse}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
++  superuserExec(`create trigger ${refuse} before update on public.messages for each row when (new.client_id = ${c} and new.status = 'sent') execute function public.${refuse}()`);
++  try {
++    expect(await send(id)).toEqual({ ok: false, error: "It is not known whether the email was sent. Ask the contact before you send it again." });
++  } finally {
++    superuserExec(`drop trigger ${refuse} on public.messages`);
++    superuserExec(`drop function public.${refuse}()`);
++  }
++  expect(email.sent).toHaveLength(1);
++  expect(await row(id)).toMatchObject({ status: "open", sent_at: expect.any(String) });
++  expect(await editInvoice({ invoice_id: id, description: "Furnace repair", amount: "2", due_on: "", title: "Invoice", terms: "" })).toMatchObject({ ok: false });
++});
++
++// Task C164 (C144, C134 review N-3): Stripe keeps an idempotency key for 24 hours. A draft whose Stripe call was cut off more than 23 hours
++// ago [A] is not made at Stripe again (the same keys could make a second invoice); the owner removes it and makes a new one.
++test("a Stripe draft cut off more than a day ago is not made at Stripe again, and the owner can remove it", async () => {
++  const shop = await stripeShop("Old cut-off");
++  const id = await draft(shop.c, await contact(shop.c));
++  fakes.email = fakeEmail().sender;
++  stripe.failOn.push({ path: /\/finalize$/, times: 2, lose: true });
++  expect(await send(id)).toEqual({ ok: false, error: KEPT });
++  superuserQuery(`update public.invoices set provider_tried_at = provider_tried_at - interval '23 hours 1 minute' where id = ${id} returning id`);
++  const posts = stripe.requests.filter((r) => r.account === shop.account && r.method === "POST").length;
++  expect(await send(id)).toEqual({ ok: false, error: "Stripe may have made this invoice more than a day ago, so it is not made again. An owner or admin can remove the draft and make a new one." });
++  expect(stripe.requests.filter((r) => r.account === shop.account && r.method === "POST")).toHaveLength(posts);
++  expect(await row(id)).toMatchObject({ status: "draft", provider_invoice_id: null, sent_at: null });
++  session.client = owner.client;
++  expect(await removeDraftInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
++});
+diff --git a/tests/integration/partner-referrals.test.ts b/tests/integration/partner-referrals.test.ts
+index b9974e9e..753e115a 100644
+--- a/tests/integration/partner-referrals.test.ts
++++ b/tests/integration/partner-referrals.test.ts
+@@ -163,7 +163,8 @@ test("the form: stored, the partner is told, the owner confirms by the emailed b
+   const asked = emailsTo(ownerEmail).at(-1)!;
+   expect(asked.subject).toBe("Please confirm: Lakeshore referred you to Trifecta Funding");
+   expect(asked.text).toContain("by email and phone");
+-  expect(asked.text).not.toMatch(/\btext|sms|rate|approv|AI\b/i);
++  // C160: the words without the link, whose code and token are random letters ("...sMs...", "...ai-...")
++  expect(asked.text.replace(/https?:\/\/\S+/g, "")).not.toMatch(/\btext|sms|rate|approv|AI\b/i);
+   const token = confirmToken(asked.text)!;
+   expect(token).not.toBeNull();
+ 
+diff --git a/tests/integration/payments-estimates.test.ts b/tests/integration/payments-estimates.test.ts
+index aa18154d..af3875ae 100644
+--- a/tests/integration/payments-estimates.test.ts
++++ b/tests/integration/payments-estimates.test.ts
+@@ -702,3 +702,31 @@ test("a draft estimate sent from another tab while it is being saved says the es
+   expect(await saveInvoiceDraft({ ...estimateOf(c, ana, deal), invoice_id: saved.data.id })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
+   expect(raced).toBe(true);
+ });
++
++// Task C164 (C145, Ruling EN287): the Send an estimate step claims the draft through the one claim every send uses, so once it may have gone
++// only the coupon the estimate carries keeps a use (another tab's save that lost the race for the row recorded a second one).
++test("the Send an estimate step claims the draft and keeps only the use of the coupon it carries", async () => {
++  const c = await client("Estimate step coupon");
++  const { ana } = await customer(c);
++  session.client = owner.client;
++  const stray = await saveCoupon({ client_id: c, code: "STRAY5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
++  if (!stray.ok) throw new Error(stray.error);
++  const draft = await saveInvoiceDraft(estimateOf(c, ana, null));
++  if (!draft.ok) throw new Error(draft.error);
++  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${stray.data.id}, ${ana}, ${draft.data.id}) returning id`);
++  const definition = {
++    schema: 1,
++    triggers: [{ id: "t_quote001", kind: "contact.tag_added", params: { tag: "quote" } }],
++    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
++    goals: [],
++    nodes: [{ id: "n_est00001", type: "action", kind: "estimate.send", purpose: "transactional", params: { channel: "email" }, on_fail: { mode: "task" } }],
++  } as unknown as WorkflowDefinition;
++  await publishWorkflow(fx, { id: c }, definition);
++  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", ana).select("id"), "tag Ana");
++  const email = fakeEmail();
++  await drain();
++  await tick({ providers: { email: email.sender }, log: quiet });
++  expect(email.sent).toHaveLength(1);
++  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", draft.data.id).single(), "read it")).toEqual({ status: "open", provider_tried_at: expect.any(String) });
++  expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", draft.data.id), "read the uses")).toEqual([]);
++});
+diff --git a/tests/integration/payments-schedules.test.ts b/tests/integration/payments-schedules.test.ts
+index f0ae13f7..2e2408fa 100644
+--- a/tests/integration/payments-schedules.test.ts
++++ b/tests/integration/payments-schedules.test.ts
+@@ -510,3 +510,36 @@ test("the engine's Stripe send that finds no connection lets the draft go with a
+   ).toHaveLength(1);
+   expect(ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", once), "read the coupon's uses")).toEqual([{ invoice_id: issued }]);
+ });
++
++// Task C164 (C147): the engine's Manual send that stops before its message (the link cannot be made) lets its claim go, so after its last
++// try the owners can still change the draft; nothing went.
++test("the engine's Manual send that stops before its message lets the draft go", async () => {
++  const c = await client("Repeat with no link");
++  const ana = await contact(c);
++  const issued = await nextRepeat(c, ana);
++  const secret = process.env.LINK_TOKEN_SECRET!;
++  vi.stubEnv("LINK_TOKEN_SECRET", "");
++  const email = fakeEmail();
++  try {
++    await tick({ providers: { email: email.sender }, log: quiet });
++  } finally {
++    vi.stubEnv("LINK_TOKEN_SECRET", secret);
++  }
++  expect(email.sent).toEqual([]);
++  expect(ok(await admin.from("invoices").select("status, provider_tried_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider_tried_at: null });
++});
++
++// Task C164 (C144, C134 review N-3): a draft the engine started on Stripe is never finished on another provider after the default changed
++// (Send refuses it the same way): nothing is sent, and the owners are told.
++test("the engine never finishes a draft started on another provider than the default", async () => {
++  const shop = await stripeShop("Repeat after a switch");
++  const ana = await contact(shop.c);
++  const issued = await nextRepeat(shop.c, ana);
++  superuserQuery(`update public.invoices set provider = 'stripe', provider_tried_at = now() where id = ${issued} returning id`); // cut off at Stripe
++  ok(await admin.from("payment_settings").update({ default_provider: "manual" }).eq("client_id", shop.c).select("client_id"), "make Manual the default");
++  const email = fakeEmail();
++  await tick({ providers: { email: email.sender }, log: quiet });
++  expect(email.sent).toEqual([]);
++  expect(ok(await admin.from("invoices").select("status, provider, sent_at").eq("id", issued).single(), "read it")).toEqual({ status: "draft", provider: "stripe", sent_at: null });
++  expect(superuserQuery(`select count(*)::int as n from private.invoice_send_queue where invoice_id = ${issued}`)).toEqual([{ n: 0 }]);
++});
+diff --git a/tests/unit/actions/payments.test.ts b/tests/unit/actions/payments.test.ts
+index ab205424..05cb05da 100644
+--- a/tests/unit/actions/payments.test.ts
++++ b/tests/unit/actions/payments.test.ts
+@@ -154,6 +154,16 @@ test("a draft is changed while no provider has it; anything else is refused in w
+   expect(fake.all("invoices.update")).toHaveLength(1);
+ });
+ 
++// C146: one payment of a split invoice is changed through that invoice, whatever its lines (the lines check alone named the editor)
++test("one payment of an invoice paid in parts is never changed on its own", async () => {
++  fake.ok("invoices.select", { ...draft, installment_of: 30, lines: [{ description: "Payment 1 of 3 on INV-0003", quantity: 1, unit_cents: 125050, taxable: false }] });
++  const change = { invoice_id: 31, description: "Payment 1", amount: "1", due_on: "", title: "Invoice", terms: "" };
++  expect(await editInvoice(change)).toEqual({ ok: false, error: "This is one payment of an invoice paid in parts. Change, send or void that invoice instead." });
++  fake.ok("invoices.select", { ...draft, installment_of: 30 });
++  expect(await editInvoice(change)).toEqual({ ok: false, error: "This is one payment of an invoice paid in parts. Change, send or void that invoice instead." });
++  expect(fake.all("invoices.update")).toHaveLength(0);
++});
++
+ test("a copy is a new draft with the same line, due the default days from today", async () => {
+   fake.ok("invoices.select", { ...draft, status: "paid", amount_paid_cents: 125050 });
+   fake.ok("invoices.insert", { id: 32, number: "INV-0005" });
+diff --git a/tests/unit/conversations/compose.test.ts b/tests/unit/conversations/compose.test.ts
+index 96febfab..0b6f0f01 100644
+--- a/tests/unit/conversations/compose.test.ts
++++ b/tests/unit/conversations/compose.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vitest";
+ import { claimProblems } from "@/lib/funding/claims";
+-import { addressList, COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, smsSegments, textsWords } from "@/lib/conversations/compose";
++import { addressList, COMPOSE_WORDS, counterWords, laterDefault, laterWords, quietWords, shortenerIn, smsSegments, textsWords } from "@/lib/conversations/compose";
+ import { scheduledWords } from "@/lib/conversations/status";
+ 
+ const repeat = (ch: string, n: number) => ch.repeat(n);
+@@ -141,3 +141,18 @@ it("the composer's words pass claimProblems", () => {
+   const all = [...Object.values(COMPOSE_WORDS), counterWords("hi"), laterWords("2026-10-17T14:00:00Z", new Date("2026-10-16T22:29:00Z"), "America/Chicago")];
+   for (const words of all) expect(claimProblems(words), words).toEqual([]);
+ });
++
++// C161: Send later opens on a whole hour 1 to 2 hours ahead, never one in the hour's last minute (inside the one-minute edit cut-off, CV004)
++describe("laterDefault", () => {
++  it.each([
++    ["2026-10-19T00:53:00Z", "2026-10-18T21:00"], // 19:53 in Chicago: 21:00, not 20:00 seven minutes away
++    ["2026-10-19T00:59:30Z", "2026-10-18T21:00"],
++    ["2026-10-19T00:00:00Z", "2026-10-18T21:00"], // on the hour: two hours ahead
++    ["2026-10-19T03:30:00Z", "2026-10-19T00:00"], // across midnight
++  ])("%s", (now, want) => {
++    expect(laterDefault(Date.parse(now), "America/Chicago")).toBe(want);
++  });
++  it("a zone half an hour off still opens on its own whole hour", () => {
++    expect(laterDefault(Date.parse("2026-10-19T00:53:00Z"), "Asia/Kolkata")).toBe("2026-10-19T08:00"); // 06:23 there
++  });
++});
+diff --git a/tests/unit/signing/pdf-pages.test.ts b/tests/unit/signing/pdf-pages.test.ts
+index 99fb4a71..f70bb169 100644
+--- a/tests/unit/signing/pdf-pages.test.ts
++++ b/tests/unit/signing/pdf-pages.test.ts
+@@ -1,4 +1,5 @@
+-import { readdirSync, readFileSync, statSync } from "node:fs";
++import { readdirSync } from "node:fs";
++import { readFile } from "node:fs/promises";
+ import { join } from "node:path";
+ import { expect, test, vi } from "vitest";
+ 
+@@ -22,18 +23,22 @@ test("pdf-pages passes isEvalSupported false and enableXfa false", async () => {
+   expect(calls.args[0]).not.toHaveProperty("enableScripting", true);
+ });
+ 
+-function files(dir: string): string[] {
+-  return readdirSync(dir).flatMap((name) => {
+-    const path = join(dir, name);
+-    return statSync(path).isDirectory() ? files(path) : /\.(ts|tsx)$/.test(name) ? [path] : [];
+-  });
+-}
++// C159: one directory listing (no stat per entry) and each file read once, all at once, so the walk stays far inside the test's time on a
++// busy machine (it read every file twice, one after another)
++const sources = async (dir: string) =>
++  Promise.all(
++    readdirSync(dir, { recursive: true, withFileTypes: true })
++      .filter((entry) => entry.isFile() && /\.(ts|tsx)$/.test(entry.name))
++      .map(async (entry) => {
++        const path = join(entry.parentPath, entry.name);
++        return { path, source: await readFile(path, "utf8") };
++      }),
++  );
+ 
+-test("no server file imports pdfjs-dist", () => {
+-  const importers = files("src").filter((path) => /["']pdfjs-dist(\/[^"']*)?["']/.test(readFileSync(path, "utf8")));
++test("no server file imports pdfjs-dist", async () => {
++  const importers = (await sources("src")).filter(({ source }) => source.includes("pdfjs-dist") && /["']pdfjs-dist(\/[^"']*)?["']/.test(source));
+   expect(importers.length).toBeGreaterThan(0); // the page drawer itself
+-  for (const path of importers) {
+-    const source = readFileSync(path, "utf8");
++  for (const { path, source } of importers) {
+     expect(source.trimStart().startsWith('"use client";'), path).toBe(true);
+     expect(source, path).not.toMatch(/from ["']pdfjs-dist\/web/); // no pdf_viewer, no text, annotation or scripting layer
+     expect(source, path).not.toMatch(/import\s(?!type\s)[^;]*from ["']pdfjs-dist["']/); // loaded on demand in the browser, never at import
