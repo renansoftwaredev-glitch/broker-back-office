@@ -19,8 +19,18 @@ import { aiCostMicrocents } from "./prices";
 // Task R4c-1: "reply" is the composer's suggested reply (the business's next message in the thread) on Claude Haiku 5.5, the cheapest that
 // writes well (the brief; verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the
 // reply's own whitelisted inputs (REPLY_INPUT_KEYS): a text is at most REPLY_SMS_MAX, an email at most DRAFT_MAX.
-export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply";
-export const AI_MODELS = { classify: "claude-haiku-5-5", draft: "claude-sonnet-5-5", summarize: "claude-sonnet-5-5", call: "claude-haiku-5-5", reply: "claude-haiku-5-5", opus: "claude-opus-5-5" } as const;
+// Task R4c-2: "autopilot" is Auto-pilot's answer to an inbound text, { action: reply | handover, text, reason }, on Claude Haiku 5.5 from the
+// reply's keys; a reply passes a text's checks (as "reply" on sms), a handover sends nothing and says why (`handover`).
+export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply" | "autopilot";
+export const AI_MODELS = {
+  classify: "claude-haiku-5-5",
+  draft: "claude-sonnet-5-5",
+  summarize: "claude-sonnet-5-5",
+  call: "claude-haiku-5-5",
+  reply: "claude-haiku-5-5",
+  autopilot: "claude-haiku-5-5",
+  opus: "claude-opus-5-5",
+} as const;
 export const DRAFT_MAX = 1_600; // the approval's edit limit (Task 32, AP004)
 export const NOTE_MAX = 2_000;
 export const REPLY_SMS_MAX = 320; // [A] two text segments
@@ -98,7 +108,9 @@ const SCHEMAS = {
   reply: z.object({ text: z.string() }),
   summarize: z.object({ note: z.string() }),
   call: z.object({ wanted: z.string(), agreed: z.string(), next_step: z.string() }),
+  autopilot: z.object({ action: z.enum(["reply", "handover"]), text: z.string(), reason: z.enum(["person", "unsure", "topic", "none"]) }),
 };
+export type AutoHandover = "person" | "unsure" | "topic";
 
 const TASKS = {
   classify: (labels: string[]) => `Sort the input into exactly one of these labels: ${labels.join(", ")}. Answer with that label, or with "none" when no label fits.`,
@@ -108,7 +120,9 @@ const TASKS = {
   call: () =>
     `The input is the transcript of one phone call or voicemail. Lines starting "Contact:" are the customer, lines starting "Team:" are the business. Summarize it for the business's team as what the caller wanted, what was agreed and the next step: one short plain sentence each, at most ${CALL_LINE_MAX} characters, no line breaks. Write "Nothing agreed." or "No next step." when the call has none. Use only what the transcript says.`,
   reply: (channel: "sms" | "email") =>
-    `The input holds the newest messages of one conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. Write the business's next reply to the customer as ${channel === "sms" ? `one text message, at most ${REPLY_SMS_MAX} characters. Plain characters only: straight quotes and apostrophes, no emoji` : `the body of one email, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, with no subject line`}. Short, plain and friendly. Answer only from what the conversation and the facts given say. Never promise a price, a date or a time that the thread does not already hold. No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it.`,
+    `The input holds the newest messages of one conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. Write the business's next reply to the customer as ${channel === "sms" ? `one text message, at most ${REPLY_SMS_MAX} characters. Plain characters only: straight quotes and apostrophes, no emoji` : `the body of one email, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, with no subject line`}. Short, plain and friendly. Answer only from what the conversation and the facts given say. Never promise a price, a date or a time that the thread does not already hold. No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it. "business.hours", when given, says whether the business is open now and its hours: never promise a time outside them.`,
+  autopilot: () =>
+    `The input holds the newest messages of one text conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. You answer for the business while no one is free. Answer with action "reply" and the business's next reply as one text message, at most ${REPLY_SMS_MAX} characters, plain characters only: straight quotes and apostrophes, no emoji. Short, plain and friendly; answer only from what the conversation and the facts given say. Answer with action "handover", an empty text and a reason instead when the customer asks for a person (reason "person"); when the conversation is about money, prices, fees, payments, funding, credit or loans, or a date or time the thread does not already hold (reason "topic"); or when you are not sure the conversation and the facts given answer it (reason "unsure"). Otherwise the reason is "none". No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it. "business.hours", when given, says whether the business is open now and its hours: never promise a time outside them.`,
 };
 
 export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply">; channel?: never } | { kind: "reply"; channel: "sms" | "email" }) & {
@@ -147,7 +161,9 @@ function usageOf(model: string, usage: Usage): AiUsage {
 /** Whether a call can be made at all: a client handed in (tests), else Trifecta's key (Task 92 C84: checked before a written reply is taken). */
 export const aiConfigured = (client?: Anthropic) => !!client || !!process.env.ANTHROPIC_API_KEY?.trim();
 
-export async function runAiStep(step: RunAiStepInput): Promise<{ output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number }> {
+export async function runAiStep(
+  step: RunAiStepInput,
+): Promise<{ output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null }> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!aiConfigured(step.client)) throw new AiError("AI_NOT_CONFIGURED");
   // the engine's own retry ladder decides when to try again, so the SDK does not retry; a minute is the most a step waits for an answer
@@ -162,7 +178,7 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
   const task =
-    step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(step.instructions ?? "") : step.kind === "call" ? TASKS.call() : step.kind === "reply" ? TASKS.reply(step.channel) : TASKS.summarize();
+    step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(step.instructions ?? "") : step.kind === "call" ? TASKS.call() : step.kind === "reply" ? TASKS.reply(step.channel) : step.kind === "autopilot" ? TASKS.autopilot() : TASKS.summarize();
   const system = [
     "You write for a small business, inside its customer system.",
     "Rules you always follow:",
@@ -172,7 +188,7 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
     task,
   ].join("\n");
   // a call summary reads its transcript only; a reply its own keys; every other kind the whitelisted values only (never a transcript)
-  const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "reply" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
+  const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "reply" || step.kind === "autopilot" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
   const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, step.input[name].slice(0, step.kind === "call" ? TRANSCRIPT_MAX : INPUT_MAX)]] : [])));
   // Review M1: "<" escaped (JSON keeps its meaning), so a review that types </input> never closes the data tag
   const data = JSON.stringify(input).replace(/</g, "\\u003c");
@@ -221,16 +237,21 @@ export async function runAiStep(step: RunAiStepInput): Promise<{ output: string;
     if (lines.some((line) => AMOUNT.test(line))) throw new AiError("AI_AMOUNT", null, null, usage);
     return { ...out, output: lines.join("\n") };
   }
-  const parsed = step.kind === "draft" || step.kind === "reply" ? SCHEMAS.draft.safeParse(raw) : SCHEMAS.summarize.safeParse(raw);
+  if (step.kind === "autopilot") {
+    const decided = SCHEMAS.autopilot.safeParse(raw);
+    if (!decided.success) throw bad();
+    if (decided.data.action === "handover") return { ...out, output: "", handover: decided.data.reason === "none" ? "unsure" : decided.data.reason };
+  }
+  const parsed = step.kind === "draft" || step.kind === "reply" || step.kind === "autopilot" ? SCHEMAS.draft.safeParse(raw) : SCHEMAS.summarize.safeParse(raw);
   if (!parsed.success) throw bad();
   let written = ("text" in parsed.data ? parsed.data.text : parsed.data.note).replace(/\r\n?/g, "\n").replace(/\t/g, " ").trim();
+  const texted = step.kind === "autopilot" || (step.kind === "reply" && step.channel === "sms");
   // fix round 1 (review m4): a curly quote makes a text UCS-2 (70 characters a segment), so a text's quotes come back straight
   // re-review f2: dashes and the ellipsis do the same, so they come back as ASCII too
-  if (step.kind === "reply" && step.channel === "sms")
-    written = written.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/…/g, "...");
-  const max = step.kind === "reply" ? (step.channel === "sms" ? REPLY_SMS_MAX : DRAFT_MAX) : step.kind === "draft" ? DRAFT_MAX : NOTE_MAX;
+  if (texted) written = written.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/…/g, "...");
+  const max = texted ? REPLY_SMS_MAX : step.kind === "reply" || step.kind === "draft" ? DRAFT_MAX : NOTE_MAX;
   if (written === "" || written.length > max || CONTROL.test(written) || LINK.test(written)) throw bad();
-  if (step.kind === "reply" && written.includes("[removed]")) throw bad(); // re-review f3: a hidden number or address is never written back
+  if ((step.kind === "reply" || step.kind === "autopilot") && written.includes("[removed]")) throw bad(); // re-review f3: a hidden number or address is never written back
   if (AMOUNT.test(written)) throw new AiError("AI_AMOUNT", null, null, usage);
-  return { ...out, output: written };
+  return { ...out, output: written, ...(step.kind === "autopilot" && { handover: null }) };
 }

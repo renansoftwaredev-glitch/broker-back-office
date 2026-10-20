@@ -1,0 +1,217 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(55);
+
+-- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Task R4c-2: business hours, the suggestion nonce and the unlock count, Auto-pilot and auto-suggest switches, the per-conversation pause,
+-- the queue (claim, lease, done), the handover and the stored suggestion.
+-- Fixtures (superuser; rolled back): agency 1: owner m (clients A, F funding, N no AI), staff s assigned to A; agency 2: owner m2 (client C).
+insert into auth.users (id, email) values
+  ('11111111-1111-1111-1111-111111111111', 'owner@a.example'), ('22222222-2222-2222-2222-222222222222', 'owner@c.example'),
+  ('44444444-4444-4444-4444-444444444444', 'staff@a.example');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r from agencies a
+  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
+    on v.n = a.name;
+insert into clients (agency_id, name, pack_key, timezone, created_at)
+  select a.id, v.c, v.p, 'America/Chicago', now() - interval '1 day' from agencies a
+  join (values ('agency-1', 'A', null), ('agency-1', 'F', 'funding'), ('agency-1', 'N', null), ('agency-2', 'C', null)) v (n, c, p) on v.n = a.name;
+insert into client_billing (client_id, ai_addon) select id, 'growth' from clients where name in ('A', 'F', 'C');
+insert into client_assignments (agency_id, client_id, user_id)
+  select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
+insert into contacts (client_id, first_name, phone, owner_user_id)
+  select id, 'Ann', '+13125550111', case when name = 'A' then '44444444-4444-4444-4444-444444444444'::uuid end from clients;
+insert into contacts (client_id, first_name, phone) select id, 'Bo', '+13125550112' from clients where name = 'A';
+-- one text in from each contact, so each has a conversation
+insert into messages (client_id, contact_id, channel, direction, status, body) select client_id, id, 'sms', 'in', 'received', 'Hi' from contacts;
+
+create temp table fx as
+select (select id from clients where name = 'A') as a, (select id from clients where name = 'F') as f, (select id from clients where name = 'N') as n,
+       (select id from clients where name = 'C') as c,
+       (select k.id from contacts k join clients c on c.id = k.client_id where c.name = 'A' and k.first_name = 'Ann') as ann,
+       (select k.id from contacts k join clients c on c.id = k.client_id where c.name = 'A' and k.first_name = 'Bo') as bo,
+       (select v.id from conversations v join contacts k on k.id = v.contact_id join clients c on c.id = v.client_id where c.name = 'A' and k.first_name = 'Ann') as conv,
+       (select v.id from conversations v join contacts k on k.id = v.contact_id join clients c on c.id = v.client_id where c.name = 'A' and k.first_name = 'Bo') as conv_bo,
+       '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2,
+       '44444444-4444-4444-4444-444444444444'::uuid as s;
+grant select on fx to authenticated, service_role, anon;
+
+create function pg_temp.as_user(p_user uuid) returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
+$$;
+grant execute on function pg_temp.as_user(uuid) to authenticated;
+
+-- ---------------------------------------------------------------- business hours
+
+select has_table('public', 'client_business_hours', 'client_business_hours exists');
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select lives_ok(
+  $$select public.business_hours_set((select a from fx), '[{"weekday":1,"opens":"08:00","closes":"12:00"},{"weekday":1,"opens":"13:00","closes":"17:00"},{"weekday":6,"opens":"09:00","closes":"12:00"}]')$$,
+  'an owner saves the week');
+select is((select count(*) from client_business_hours where client_id = (select a from fx)), 3::bigint, 'the owner reads the three ranges');
+select throws_ok($$select public.business_hours_set((select a from fx), '[{"weekday":1,"opens":"08:00","closes":"12:00"},{"weekday":1,"opens":"11:00","closes":"17:00"}]')$$,
+  'AR003', null, 'ranges that overlap on a day are refused');
+select throws_ok($$select public.business_hours_set((select a from fx), '[{"weekday":2,"opens":"17:00","closes":"08:00"}]')$$, 'AR003', null, 'closing before opening is refused');
+select throws_ok($$select public.business_hours_set((select a from fx), '[{"weekday":7,"opens":"08:00","closes":"12:00"}]')$$, 'AR003', null, 'a day that is not 0 to 6 is refused');
+select throws_ok($$select public.business_hours_set((select a from fx), '[{"weekday":1,"opens":"8am","closes":"12:00"}]')$$, 'AR003', null, 'a time that is not HH:MM is refused');
+select throws_ok($$insert into client_business_hours (client_id, weekday, opens, closes) values ((select a from fx), 3, '08:00', '09:00')$$, '42501', null, 'members never write the rows directly');
+reset role;
+select pg_temp.as_user((select s from fx));
+set local role authenticated;
+select is((select count(*) from client_business_hours), 3::bigint, 'assigned staff read the hours');
+select throws_ok($$select public.business_hours_set((select a from fx), '[]')$$, 'CR007', null, 'staff cannot change them');
+reset role;
+select pg_temp.as_user((select m2 from fx));
+set local role authenticated;
+select is((select count(*) from client_business_hours), 0::bigint, 'another agency reads none');
+select throws_ok($$select public.business_hours_set((select a from fx), '[]')$$, '42501', null, 'another agency cannot change them');
+reset role;
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select lives_ok($$select public.business_hours_set((select a from fx), '[{"weekday":1,"opens":"08:00","closes":"17:00"}]')$$, 'saving again replaces the week');
+select is((select count(*) from client_business_hours where client_id = (select a from fx)), 1::bigint, 'only the new range is kept');
+reset role;
+
+-- ---------------------------------------------------------------- messages: auto, the nonce, the sources
+
+set local role service_role;
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body, ai_assist, ai_sources)
+  select (select a from fx), (select ann from fx), 'sms', 'out', 'transactional', 'sent', 'Auto', 'auto', '{"keys":["thread.messages"],"messages":[1]}';
+reset role;
+select is((select count(*) from messages where ai_assist = 'auto'), 1::bigint, 'auto is stored with its sources');
+select throws_ok($$insert into messages (client_id, contact_id, channel, direction, status, body, ai_sources) select (select a from fx), (select ann from fx), 'sms', 'out', 'sent', 'x', '[1]'$$,
+  '23514', null, 'sources are an object');
+insert into messages (client_id, contact_id, channel, direction, status, body, ai_assist, ai_nonce, sent_by)
+  values ((select a from fx), (select ann from fx), 'sms', 'out', 'sent', 'n', 'suggested', 'aaaaaaaa-0000-0000-0000-000000000001', (select m from fx));
+select throws_ok($$insert into messages (client_id, contact_id, channel, direction, status, body, ai_assist, ai_nonce) values ((select a from fx), (select ann from fx), 'sms', 'out', 'sent', 'n', 'edited', 'aaaaaaaa-0000-0000-0000-000000000001')$$,
+  '23505', null, 'one suggestion marks at most one message');
+select has_column('public', 'scheduled_messages', 'ai_assist', 'Send later keeps the suggestion''s mark');
+select has_column('public', 'scheduled_messages', 'ai_nonce', 'and its nonce');
+
+-- ---------------------------------------------------------------- the unlock count
+
+-- 1 already (the nonce above); 2 more nonces; a delivered and a demo one; before the nonce: 3 by m to Ann by text the same day (one), the
+-- same the next day (one), by email (one), by s (one); a failed one, an undelivered one, an inbound one and the auto one never count
+insert into messages (client_id, contact_id, channel, direction, status, body, ai_assist, ai_nonce, sent_by, created_at)
+select (select a from fx), (select ann from fx), v.ch, 'out', v.st, 'x', v.aa, v.nonce::uuid, v.who::uuid, now() - (v.days || ' days')::interval
+from (values
+  ('sms', 'sent', 'edited', 'aaaaaaaa-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', 0),
+  ('sms', 'delivered', 'suggested', 'aaaaaaaa-0000-0000-0000-000000000003', '11111111-1111-1111-1111-111111111111', 0),
+  ('sms', 'demo', 'suggested', 'aaaaaaaa-0000-0000-0000-000000000004', '11111111-1111-1111-1111-111111111111', 0),
+  ('sms', 'sent', 'suggested', null, '11111111-1111-1111-1111-111111111111', 3),
+  ('sms', 'delivered', 'edited', null, '11111111-1111-1111-1111-111111111111', 3),
+  ('sms', 'sent', 'suggested', null, '11111111-1111-1111-1111-111111111111', 3),
+  ('sms', 'sent', 'suggested', null, '11111111-1111-1111-1111-111111111111', 4),
+  ('email', 'sent', 'suggested', null, '11111111-1111-1111-1111-111111111111', 3),
+  ('sms', 'sent', 'suggested', null, '44444444-4444-4444-4444-444444444444', 3),
+  ('sms', 'failed', 'suggested', 'aaaaaaaa-0000-0000-0000-000000000005', '11111111-1111-1111-1111-111111111111', 0),
+  ('sms', 'undelivered', 'suggested', 'aaaaaaaa-0000-0000-0000-000000000006', '11111111-1111-1111-1111-111111111111', 0)
+) v (ch, st, aa, nonce, who, days);
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select is(public.ai_replies_unlock((select a from fx)), 8, 'one per nonce, and before the nonce one per member, contact, channel and day');
+reset role;
+select pg_temp.as_user((select m2 from fx));
+set local role authenticated;
+select throws_ok($$select public.ai_replies_unlock((select a from fx))$$, '42501', null, 'another agency cannot read the count');
+reset role;
+
+-- ---------------------------------------------------------------- the switches
+
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select throws_ok($$select public.ai_replies_set((select a from fx), true, false)$$, 'AR002', null, 'Auto-pilot stays locked under 20');
+select lives_ok($$select public.ai_replies_set((select a from fx), false, true)$$, 'auto-suggest needs no count');
+select is((select auto_suggest from client_ai_replies where client_id = (select a from fx)), true, 'members read the switch');
+select throws_ok($$select public.ai_replies_set((select f from fx), false, true)$$, 'AR001', null, 'never for a funding client');
+select throws_ok($$select public.ai_replies_set((select n from fx), false, true)$$, 'AR001', null, 'never for a client without AI');
+select lives_ok($$select public.ai_replies_set((select f from fx), false, false)$$, 'turning both off is always allowed');
+select throws_ok($$update client_ai_replies set auto_pilot = true$$, '42501', null, 'members never write the switch directly');
+reset role;
+insert into messages (client_id, contact_id, channel, direction, status, body, ai_assist, ai_nonce, sent_by)
+  select (select a from fx), (select ann from fx), 'sms', 'out', 'sent', 'x', 'suggested', gen_random_uuid(), (select m from fx) from generate_series(1, 12);
+select pg_temp.as_user((select s from fx));
+set local role authenticated;
+select throws_ok($$select public.ai_replies_set((select a from fx), true, true)$$, 'CR007', null, 'staff cannot change the switches');
+reset role;
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select is(public.ai_replies_unlock((select a from fx)), 20, 'twenty sent now');
+select lives_ok($$select public.ai_replies_set((select a from fx), true, true)$$, 'at 20 the owner turns Auto-pilot on');
+select is((select auto_pilot from client_ai_replies where client_id = (select a from fx)), true, 'Auto-pilot is on');
+reset role;
+update agencies set is_demo = true where name = 'agency-1';
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select throws_ok($$select public.ai_replies_set((select a from fx), true, true)$$, 'AR001', null, 'never for a demo agency');
+reset role;
+update agencies set is_demo = false where name = 'agency-1';
+
+-- ---------------------------------------------------------------- pause here
+
+select pg_temp.as_user((select s from fx));
+set local role authenticated;
+select lives_ok($$select public.conversation_ai_pause((select conv from fx), true)$$, 'a member pauses Auto-pilot in a conversation');
+select is((select ai_pause from conversations where id = (select conv from fx)), 'paused', 'it reads paused');
+select lives_ok($$select public.conversation_ai_pause((select conv from fx), false)$$, 'and turns it back on');
+select is((select ai_pause from conversations where id = (select conv from fx)), null, 'no pause');
+reset role;
+select pg_temp.as_user((select m2 from fx));
+set local role authenticated;
+select throws_ok($$select public.conversation_ai_pause((select conv from fx), true)$$, 'CV001', null, 'another agency''s member reads it as not found');
+reset role;
+
+-- ---------------------------------------------------------------- the queue
+
+set local role service_role;
+select is(public.ai_reply_queue_add((select a from fx), (select ann from fx), 0), true, 'a text in queues the conversation when a switch is on');
+select is(public.ai_reply_queue_add((select c from fx), (select k.id from contacts k where k.client_id = (select c from fx)), 0), false, 'nothing is queued with both switches off');
+create temp table claimed1 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'quiet')::boolean as quiet from jsonb_array_elements(public.ai_reply_claim(10)) e;
+select is((select count(*) from claimed1), 1::bigint, 'the due conversation is claimed');
+select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'a claimed one is not claimed again during its lease');
+select is(public.ai_reply_queue_add((select a from fx), (select ann from fx), 0), true, 'a text during the lease queues it again');
+select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed1), (select locked_until from claimed1)), false, 'done keeps a row queued again since the claim');
+create temp table claimed2 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'quiet')::boolean as quiet from jsonb_array_elements(public.ai_reply_claim(10)) e;
+select is((select count(*) from claimed2), 1::bigint, 'it is claimed for the new text');
+select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed2), (select locked_until from claimed2)), true, 'done removes it');
+select throws_ok($$select * from private.ai_reply_queue$$, '42501', null, 'the queue is private');
+reset role;
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select throws_ok($$select public.ai_reply_claim(1)$$, '42501', null, 'members cannot claim');
+reset role;
+
+-- ---------------------------------------------------------------- the handover
+
+set local role service_role;
+select lives_ok($$select public.ai_reply_handover((select a from fx), (select conv from fx), 'person', 'Reply to Ann: asked for a person', 'm1')$$, 'a handover');
+select lives_ok($$select public.ai_reply_handover((select a from fx), (select conv from fx), 'person', 'Reply to Ann: asked for a person', 'm1')$$, 'the same handover again');
+reset role;
+select is((select ai_pause from conversations where id = (select conv from fx)), 'person', 'the conversation is paused with its reason');
+select is((select tags from contacts where id = (select ann from fx)), array['needs_a_person'], 'the contact has the tag once');
+select is((select array_agg(assignee_user_id) from tasks where contact_id = (select ann from fx)), array[(select s from fx)], 'one task, for the contact''s owner');
+set local role service_role;
+select public.ai_reply_handover((select a from fx), (select conv_bo from fx), 'limit', 'Reply to Bo', 'm2');
+reset role;
+select is((select array_agg(assignee_user_id) from tasks where contact_id = (select bo from fx)), array[(select m from fx)], 'unassigned: a task for each agency owner');
+
+-- ---------------------------------------------------------------- the stored suggestion
+
+insert into conversation_suggestions (conversation_id, client_id, body, nonce) values ((select conv from fx), (select a from fx), 'Yes, Thursday.', gen_random_uuid());
+select pg_temp.as_user((select s from fx));
+set local role authenticated;
+select is((select count(*) from conversation_suggestions), 1::bigint, 'members read the suggestion');
+reset role;
+
+select * from finish();
+rollback;

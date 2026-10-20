@@ -23,7 +23,8 @@ export type AiInputKey = (typeof AI_INPUT_KEYS)[number];
 // Task R4c-1: what "Suggest reply" in the composer may read (src/lib/conversations/suggest.ts builds them): the thread's newest messages,
 // masked, the contact's first name, the open deal's stage name and the business's name. Kept apart from AI_INPUT_KEYS, which a workflow's AI
 // step offers as ticks: a workflow never reads a thread.
-export const REPLY_INPUT_KEYS = ["thread.messages", "contact.first_name", "stage.name", "business.name"] as const;
+// Task R4c-2: business.hours (open now or when it opens next, and the week), so a reply never promises a time outside them
+export const REPLY_INPUT_KEYS = ["thread.messages", "contact.first_name", "stage.name", "business.name", "business.hours"] as const;
 const AI_SOURCE_WORDS = { "review.comment": "the review", "message.last_inbound": "their last message" } as const;
 export function aiLabels(value: string): string[] | null {
   const labels = value.split(",").map((label) => label.trim().toLowerCase());

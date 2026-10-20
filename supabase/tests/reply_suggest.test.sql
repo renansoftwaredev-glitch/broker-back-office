@@ -76,7 +76,7 @@ insert into messages (client_id, contact_id, channel, direction, purpose, status
 reset role;
 select is((select count(*) from messages where ai_assist is not null), 4::bigint, 'suggested and edited are stored');
 select throws_ok(
-  $$insert into messages (client_id, contact_id, channel, direction, purpose, status, body, ai_assist) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi', 'auto' from contacts limit 1$$,
+  $$insert into messages (client_id, contact_id, channel, direction, purpose, status, body, ai_assist) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi', 'other' from contacts limit 1$$,
   '23514', null, 'any other value is refused by its check');
 select throws_ok(
   $$insert into messages (client_id, contact_id, channel, direction, purpose, status, body, ai_assist) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi', '' from contacts limit 1$$,

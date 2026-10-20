@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import {
+  AUTO_PER_DAY,
+  asksForPerson,
+  autoRequestId,
+  beforeCall,
+  HANDOVER_WORDS,
+  pauseOf,
+  replyProblem,
+  SETTLE_SECONDS,
+  STAFF_PAUSE_MS,
+  touchesTopic,
+  UNLOCK_AT,
+  unlockWords,
+} from "@/lib/conversations/autopilot-rules";
+
+// Task R4c-2 (EN354): when Auto-pilot hands a conversation to a person instead of answering, when it is paused there, and the unlock words.
+
+describe("the numbers [A]", () => {
+  it("are EN354's", () => {
+    expect({ AUTO_PER_DAY, SETTLE_SECONDS, STAFF_PAUSE_MS, UNLOCK_AT }).toEqual({ AUTO_PER_DAY: 3, SETTLE_SECONDS: 60, STAFF_PAUSE_MS: 24 * 3_600_000, UNLOCK_AT: 20 });
+  });
+});
+
+describe("asksForPerson", () => {
+  it("hears a person, a human, an agent, a manager, a call", () => {
+    for (const text of ["Can I talk to a real person?", "HUMAN please", "I want an agent", "let me speak to the manager", "Just call me", "can someone call me back", "Is there a representative?", "talk to someone"])
+      expect(asksForPerson(text), text).toBe(true);
+  });
+  it("not ordinary questions", () => {
+    for (const text of ["Thursday works", "Should I clear space around the unit?", "personal question: is the unit loud?", "calling it a day, thanks"]) expect(asksForPerson(text), text).toBe(false);
+  });
+});
+
+describe("touchesTopic", () => {
+  it("money, prices, payments, funding and credit hand over", () => {
+    for (const text of ["How much is it?", "what's the price", "Any fees?", "Can I pay by card", "I need a refund", "$50 ok?", "Do you offer financing", "my credit score", "a loan", "funding for my business", "the invoice", "what does it cost", "give me a quote", "an estimate please"])
+      expect(touchesTopic(text), text).toBe(true);
+  });
+  it("other words do not", () => {
+    for (const text of ["Thursday works", "Should I clear space?", "Thanks so much", "the unit is loud"]) expect(touchesTopic(text), text).toBe(false);
+  });
+});
+
+describe("beforeCall", () => {
+  it("a person first, then a topic, then the day's limit; else none", () => {
+    expect(beforeCall({ burst: ["How much?", "Can I talk to a person"], autoToday: 0 })).toBe("person");
+    expect(beforeCall({ burst: ["Hi", "How much is it?"], autoToday: 3 })).toBe("topic");
+    expect(beforeCall({ burst: ["Thanks!"], autoToday: 3 })).toBe("limit");
+    expect(beforeCall({ burst: ["Thanks!"], autoToday: 2 })).toBeNull();
+  });
+});
+
+describe("replyProblem", () => {
+  const thread = "Contact: Can you come Thursday?\nTeam: Your visit is Thursday between 8 and 10 am.";
+  it("a day or time the thread does not hold is unsure", () => {
+    expect(replyProblem("See you Thursday between 8 and 10 am.", thread)).toBeNull();
+    expect(replyProblem("See you Friday.", thread)).toBe("unsure");
+    expect(replyProblem("We can come at 3pm.", thread)).toBe("unsure");
+    expect(replyProblem("We can come at 3:30 PM.", thread)).toBe("unsure");
+    expect(replyProblem("How about December 3?", thread)).toBe("unsure");
+    expect(replyProblem("See you tomorrow.", thread)).toBe("unsure");
+  });
+  it("money or funding in the reply hands over", () => {
+    expect(replyProblem("The price depends on the unit.", thread)).toBe("topic");
+  });
+});
+
+describe("pauseOf", () => {
+  const now = new Date("2026-10-19T20:00:00Z");
+  const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+  it("a pause by a person holds until turned back on", () => {
+    expect(pauseOf({ aiPause: "paused", aiPausedAt: ago(100), lastStaffAt: ago(1), now })).toBe("paused");
+  });
+  it("a handover holds until a team member replies, then that reply's 24 hours", () => {
+    expect(pauseOf({ aiPause: "person", aiPausedAt: ago(50), lastStaffAt: null, now })).toBe("handover");
+    expect(pauseOf({ aiPause: "person", aiPausedAt: ago(50), lastStaffAt: ago(60), now })).toBe("handover");
+    expect(pauseOf({ aiPause: "person", aiPausedAt: ago(50), lastStaffAt: ago(2), now })).toBe("staff");
+    expect(pauseOf({ aiPause: "person", aiPausedAt: ago(50), lastStaffAt: ago(30), now })).toBeNull();
+  });
+  it("a team member's reply pauses it for 24 hours", () => {
+    expect(pauseOf({ aiPause: null, aiPausedAt: null, lastStaffAt: ago(23.9), now })).toBe("staff");
+    expect(pauseOf({ aiPause: null, aiPausedAt: null, lastStaffAt: ago(24.1), now })).toBeNull();
+    expect(pauseOf({ aiPause: null, aiPausedAt: null, lastStaffAt: null, now })).toBeNull();
+  });
+});
+
+describe("words and ids", () => {
+  it("says the count toward the unlock", () => {
+    expect(unlockWords(14)).toBe("14 of 20 suggested replies sent");
+    expect(unlockWords(1)).toBe("1 of 20 suggested replies sent");
+  });
+  it("has words for every handover reason, none naming a tool", () => {
+    for (const reason of ["person", "unsure", "checks", "limit", "topic", "used_up"] as const) expect(HANDOVER_WORDS[reason]).toMatch(/^[a-z]/);
+    expect(Object.values(HANDOVER_WORDS).join(" ")).not.toMatch(/claude|anthropic|haiku|model/i);
+  });
+  it("one request id per newest text, so a retry never sends twice", () => {
+    expect(autoRequestId(7, 42)).toBe(autoRequestId(7, 42));
+    expect(autoRequestId(7, 42)).not.toBe(autoRequestId(7, 43));
+    expect(autoRequestId(7, 42)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+});

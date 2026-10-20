@@ -1,0 +1,364 @@
+-- Task R4c-2 (Auto-pilot with handover, Rulings EN339 and EN354; docs/superpowers/specs/2026-10-16-conversations-design.md, "R4c"):
+--  1. client_business_hours: each weekday's open ranges in the client's time zone (no row for a day = closed; closed days count as closed,
+--     read with client_closed_days). Members read them; owners and admins replace the week through business_hours_set.
+--  2. messages: ai_assist may also be 'auto' (sent by Auto-pilot), ai_nonce (the suggestion's single-use nonce, unique: one suggestion
+--     marks at most one message) and ai_sources (what an Auto-pilot reply used: the input keys and the thread's message ids, never the
+--     prompt). scheduled_messages keeps a suggestion's ai_assist and ai_nonce for Send later; the drain copies them to the message.
+--  3. The unlock count (EN339): sent, delivered or demo messages with ai_assist suggested or edited, one per nonce; rows from before the
+--     nonce at most once per (member, contact, channel, day in the client's zone). ai_replies_unlock reads it for members.
+--  4. client_ai_replies: the per-client switches "Auto-pilot for texts" (only at 20) and "Suggest a reply when a text comes in", off by
+--     default, set by owners and admins through ai_replies_set; never for a funding or credit-repair client, a healthcare pack, a client
+--     without AI or a demo agency.
+--  5. conversations.ai_pause / ai_paused_at: Auto-pilot paused in one conversation, by a person ('paused', conversation_ai_pause) or by a
+--     handover (its reason). A handover pause lasts until a team member replies; the app reads that from the messages.
+--  6. private.ai_reply_queue: a conversation with a new text, waiting its settle time [A] (so a burst gets one answer), claimed with a
+--     2-minute lease (ai_reply_claim, cross-client, service role), let go by ai_reply_done. Given up after 3 stopped tries [A].
+--  7. ai_reply_handover: the pause, the tag "needs_a_person" and a task for the contact's owner (or each agency owner when unassigned).
+--  8. conversation_suggestions: the one waiting auto-suggestion per conversation (the words, which passed the reply checks, and its nonce).
+-- Nothing is re-created; send_gate, call_record and health_check are untouched. No overloads.
+
+-- ---------------------------------------------------------------- 1. business hours
+
+create table public.client_business_hours (
+  id bigint generated always as identity primary key,
+  client_id bigint not null references public.clients (id) on delete cascade,
+  weekday smallint not null check (weekday between 0 and 6), -- 0 Sunday, as extract(dow) and Date.getDay()
+  opens time not null,
+  closes time not null,
+  created_at timestamptz not null default now(),
+  check (closes > opens),
+  unique (client_id, weekday, opens)
+);
+create trigger audit_settings after insert or update or delete on public.client_business_hours
+  for each row execute function private.audit_settings();
+alter table public.client_business_hours enable row level security;
+revoke all on public.client_business_hours from anon, authenticated, service_role;
+grant select on public.client_business_hours to authenticated, service_role;
+create policy client_business_hours_select on public.client_business_hours for select to authenticated
+  using (client_id = any (array(select private.accessible_client_ids())));
+
+-- The week as [{weekday, opens "HH:MM", closes "HH:MM"}], at most 3 ranges a day [A]; ranges of one day never overlap. Replaces the week.
+create function public.business_hours_set(p_client_id bigint, p_hours jsonb) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v jsonb;
+begin
+  perform private.require_client_admin(p_client_id);
+  if p_hours is null or jsonb_typeof(p_hours) <> 'array' or jsonb_array_length(p_hours) > 21 then
+    raise exception 'business hours must be a list of up to 21 ranges' using errcode = 'AR003';
+  end if;
+  for v in select * from jsonb_array_elements(p_hours) loop
+    if jsonb_typeof(v) <> 'object' or jsonb_typeof(v -> 'weekday') <> 'number' or (v ->> 'weekday') !~ '^[0-6]$'
+       or coalesce(v ->> 'opens', '') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' or coalesce(v ->> 'closes', '') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+       or (v ->> 'closes')::time <= (v ->> 'opens')::time then
+      raise exception 'a range needs a day and an opening before its closing' using errcode = 'AR003';
+    end if;
+  end loop;
+  delete from public.client_business_hours h where h.client_id = p_client_id;
+  insert into public.client_business_hours (client_id, weekday, opens, closes)
+  select p_client_id, (e ->> 'weekday')::smallint, (e ->> 'opens')::time, (e ->> 'closes')::time from jsonb_array_elements(p_hours) e;
+  if exists (select 1 from public.client_business_hours a join public.client_business_hours b
+               on b.client_id = a.client_id and b.weekday = a.weekday and b.id <> a.id and b.opens < a.closes and a.opens < b.closes
+             where a.client_id = p_client_id)
+     or exists (select 1 from public.client_business_hours h where h.client_id = p_client_id group by h.weekday having count(*) > 3) then
+    raise exception 'ranges of one day overlap' using errcode = 'AR003';
+  end if;
+exception
+  when unique_violation then
+    raise exception 'ranges of one day overlap' using errcode = 'AR003';
+end;
+$$;
+revoke execute on function public.business_hours_set(bigint, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.business_hours_set(bigint, jsonb) to authenticated;
+
+-- ---------------------------------------------------------------- 2. messages and Send later
+
+alter table public.messages drop constraint messages_ai_assist_check;
+alter table public.messages add constraint messages_ai_assist_check check (ai_assist in ('suggested', 'edited', 'auto')) not valid;
+alter table public.messages validate constraint messages_ai_assist_check;
+alter table public.messages
+  add column ai_nonce uuid,
+  add column ai_sources jsonb constraint messages_ai_sources_check check (jsonb_typeof(ai_sources) = 'object' and octet_length(ai_sources::text) <= 4096);
+create unique index messages_ai_nonce_key on public.messages (ai_nonce) where ai_nonce is not null;
+create index messages_ai_assist_idx on public.messages (client_id) where ai_assist in ('suggested', 'edited');
+
+alter table public.scheduled_messages
+  add column ai_assist text constraint scheduled_messages_ai_assist_check check (ai_assist in ('suggested', 'edited')),
+  add column ai_nonce uuid,
+  add constraint scheduled_messages_ai_check check ((ai_assist is null) = (ai_nonce is null));
+
+-- ---------------------------------------------------------------- 3. the unlock count
+
+create function private.ai_unlock_count(p_client_id bigint) returns int
+language sql stable security definer set search_path = ''
+as $$
+  select count(distinct coalesce(m.ai_nonce::text,
+           concat_ws(':', m.sent_by::text, m.contact_id::text, m.channel, ((m.created_at at time zone c.timezone)::date)::text)))::int
+  from public.messages m
+  join public.clients c on c.id = m.client_id
+  where m.client_id = p_client_id and m.ai_assist in ('suggested', 'edited') and m.status in ('sent', 'delivered', 'demo');
+$$;
+revoke execute on function private.ai_unlock_count(bigint) from public, anon, authenticated, service_role;
+
+create function public.ai_replies_unlock(p_client_id bigint) returns int
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  perform private.require_client_access(p_client_id);
+  return private.ai_unlock_count(p_client_id);
+end;
+$$;
+revoke execute on function public.ai_replies_unlock(bigint) from public, anon, authenticated, service_role;
+grant execute on function public.ai_replies_unlock(bigint) to authenticated;
+
+-- ---------------------------------------------------------------- 4. the switches
+
+create table public.client_ai_replies (
+  client_id bigint primary key references public.clients (id) on delete cascade,
+  auto_pilot boolean not null default false,
+  auto_suggest boolean not null default false,
+  updated_by uuid references auth.users (id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+create trigger audit_settings after insert or update or delete on public.client_ai_replies
+  for each row execute function private.audit_settings();
+alter table public.client_ai_replies enable row level security;
+revoke all on public.client_ai_replies from anon, authenticated, service_role;
+grant select on public.client_ai_replies to authenticated, service_role;
+create policy client_ai_replies_select on public.client_ai_replies for select to authenticated
+  using (client_id = any (array(select private.accessible_client_ids())));
+
+-- AR001: not for this client (funding or credit repair, healthcare, no AI, a demo agency); AR002: Auto-pilot before 20 suggested replies.
+-- Turning a switch off is always allowed.
+create function public.ai_replies_set(p_client_id bigint, p_auto_pilot boolean, p_auto_suggest boolean) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_facts jsonb;
+  v_pack text;
+  v_demo boolean;
+begin
+  perform private.require_client_admin(p_client_id);
+  if p_auto_pilot is null or p_auto_suggest is null then
+    raise exception 'both switches are required' using errcode = '22023';
+  end if;
+  if p_auto_pilot or p_auto_suggest then
+    select c.pack_key, a.is_demo into v_pack, v_demo from public.clients c join public.agencies a on a.id = c.agency_id where c.id = p_client_id;
+    v_facts := public.ai_step_facts(p_client_id);
+    if v_pack in ('funding', 'credit-repair') or v_demo or not coalesce((v_facts ->> 'addon')::boolean, false) or coalesce((v_facts ->> 'hipaa')::boolean, false) then
+      raise exception 'AI replies are not available for this client' using errcode = 'AR001';
+    end if;
+  end if;
+  if p_auto_pilot and private.ai_unlock_count(p_client_id) < 20 then -- [A] EN339
+    raise exception 'Auto-pilot unlocks after 20 suggested replies are sent' using errcode = 'AR002';
+  end if;
+  insert into public.client_ai_replies as r (client_id, auto_pilot, auto_suggest, updated_by)
+  values (p_client_id, p_auto_pilot, p_auto_suggest, (select auth.uid()))
+  on conflict (client_id) do update
+    set auto_pilot = excluded.auto_pilot, auto_suggest = excluded.auto_suggest, updated_by = excluded.updated_by, updated_at = now();
+end;
+$$;
+revoke execute on function public.ai_replies_set(bigint, boolean, boolean) from public, anon, authenticated, service_role;
+grant execute on function public.ai_replies_set(bigint, boolean, boolean) to authenticated;
+
+-- ---------------------------------------------------------------- 5. the pause in a conversation
+
+alter table public.conversations
+  add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up')),
+  add column ai_paused_at timestamptz,
+  add constraint conversations_ai_paused_check check ((ai_pause is null) = (ai_paused_at is null));
+
+-- "Pause Auto-pilot here" (on) and "Turn Auto-pilot back on here" (off, which also ends a handover's pause). Any member who reaches the
+-- conversation; one they do not reach reads as one that does not exist (CV001).
+create function public.conversation_ai_pause(p_id bigint, p_on boolean) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_id bigint := private.conversation_mine(p_id);
+begin
+  if p_on is null then
+    raise exception 'p_on is required' using errcode = '22023';
+  end if;
+  update public.conversations c
+  set ai_pause = case when p_on then 'paused' end, ai_paused_at = case when p_on then now() end
+  where c.id = v_id;
+end;
+$$;
+revoke execute on function public.conversation_ai_pause(bigint, boolean) from public, anon, authenticated, service_role;
+grant execute on function public.conversation_ai_pause(bigint, boolean) to authenticated;
+
+-- ---------------------------------------------------------------- 6. the queue
+
+create table private.ai_reply_queue (
+  conversation_id bigint primary key references public.conversations (id) on delete cascade,
+  client_id bigint not null references public.clients (id) on delete cascade,
+  queued_at timestamptz not null,
+  due_at timestamptz not null,
+  locked_until timestamptz,
+  tries int not null default 0 check (tries >= 0)
+);
+create index ai_reply_queue_due_idx on private.ai_reply_queue (due_at);
+revoke all on private.ai_reply_queue from public, anon, authenticated, service_role;
+
+-- A text in (handleInboundSms, for a reply only): queue its conversation when either switch is on; true when queued. Each text moves the
+-- due time to settle seconds after it (60 [A] from the app), so a burst is answered once. clock_timestamp: a claim's lease in the same
+-- transaction compares with it (pgTAP).
+create function public.ai_reply_queue_add(p_client_id bigint, p_contact_id bigint, p_settle_seconds int) returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_conv bigint;
+begin
+  if p_settle_seconds is null or p_settle_seconds not between 0 and 600 then
+    raise exception 'p_settle_seconds must be 0 to 600' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.client_ai_replies r where r.client_id = p_client_id and (r.auto_pilot or r.auto_suggest)) then
+    return false;
+  end if;
+  select c.id into v_conv from public.conversations c where c.client_id = p_client_id and c.contact_id = p_contact_id;
+  if v_conv is null then
+    return false;
+  end if;
+  insert into private.ai_reply_queue as q (conversation_id, client_id, queued_at, due_at)
+  values (v_conv, p_client_id, clock_timestamp(), clock_timestamp() + make_interval(secs => p_settle_seconds))
+  on conflict (conversation_id) do update set queued_at = excluded.queued_at, due_at = excluded.due_at, tries = 0;
+  return true;
+end;
+$$;
+revoke execute on function public.ai_reply_queue_add(bigint, bigint, int) from public, anon, authenticated, service_role;
+grant execute on function public.ai_reply_queue_add(bigint, bigint, int) to service_role;
+
+-- The due conversations, across clients, each with a 2-minute lease: [{conversation_id, client_id, contact_id, locked_until, quiet}]. A
+-- row whose client is deleted or paused, or whose contact stopped texts or has Do not disturb for texts, is dropped (nothing could be sent,
+-- and no AI is spent on it); `quiet`: the contact's quiet hours now (Auto-pilot waits; a suggestion may still be written). A row tried 3
+-- times [A] without being let go is given up.
+create function public.ai_reply_claim(p_limit int) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  r record;
+  v_out jsonb := '[]';
+  v_lock timestamptz;
+begin
+  if p_limit is null or p_limit < 1 then
+    raise exception 'p_limit must be 1 or more' using errcode = '22023';
+  end if;
+  delete from private.ai_reply_queue q where q.tries >= 3 and q.locked_until < clock_timestamp();
+  for r in
+    select q.conversation_id, q.client_id, v.contact_id, k.phone
+    from private.ai_reply_queue q
+    join public.conversations v on v.id = q.conversation_id
+    join public.contacts k on k.id = v.contact_id and k.client_id = v.client_id
+    where q.due_at <= clock_timestamp() and (q.locked_until is null or q.locked_until < clock_timestamp())
+    order by q.due_at
+    limit p_limit
+    for update of q skip locked
+  loop
+    if exists (select 1 from public.clients c where c.id = r.client_id and c.deleted_at is not null)
+       or exists (select 1 from public.messaging_settings m where m.client_id = r.client_id and m.paused_reason is not null)
+       or exists (select 1 from public.contact_dnd d where d.client_id = r.client_id and d.contact_id = r.contact_id and d.channel = 'sms')
+       or (r.phone is not null and exists (select 1 from private.sms_suppressions x
+                                           where x.client_id = r.client_id and x.phone_sha256 = private.phone_hash(r.phone) and x.lifted_at is null)) then
+      delete from private.ai_reply_queue q where q.conversation_id = r.conversation_id;
+      continue;
+    end if;
+    v_lock := clock_timestamp() + interval '2 minutes';
+    update private.ai_reply_queue q set locked_until = v_lock, tries = q.tries + 1 where q.conversation_id = r.conversation_id;
+    v_out := v_out || jsonb_build_object('conversation_id', r.conversation_id, 'client_id', r.client_id, 'contact_id', r.contact_id, 'locked_until', v_lock,
+                                         'quiet', private.scheduled_quiet_until(r.client_id, r.contact_id, now()) is not null);
+  end loop;
+  return v_out;
+end;
+$$;
+revoke execute on function public.ai_reply_claim(int) from public, anon, authenticated, service_role;
+grant execute on function public.ai_reply_claim(int) to service_role;
+
+-- Let go of a claim: true when removed; false when a text came in since the claim (it stays queued for that one) or the lease was lost.
+create function public.ai_reply_done(p_client_id bigint, p_conversation_id bigint, p_lock timestamptz) returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  delete from private.ai_reply_queue q
+  where q.conversation_id = p_conversation_id and q.client_id = p_client_id and q.locked_until = p_lock and q.queued_at <= p_lock - interval '2 minutes';
+  if found then
+    return true;
+  end if;
+  update private.ai_reply_queue q set locked_until = null
+  where q.conversation_id = p_conversation_id and q.client_id = p_client_id and q.locked_until = p_lock;
+  return false;
+end;
+$$;
+revoke execute on function public.ai_reply_done(bigint, bigint, timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.ai_reply_done(bigint, bigint, timestamptz) to service_role;
+
+-- ---------------------------------------------------------------- 7. the handover
+
+-- `p_key`: the newest text's id, so a retried handover makes no second task. The tag is added once (a contact keeps at most 50 tags, as
+-- tag_add) and offered in the inbox's tag filter.
+create function public.ai_reply_handover(p_client_id bigint, p_conversation_id bigint, p_reason text, p_title text, p_key text) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_contact bigint;
+  v_owner uuid;
+begin
+  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up') then
+    raise exception 'unknown handover reason' using errcode = '22023';
+  end if;
+  if p_title is null or char_length(btrim(p_title)) not between 1 and 200 or p_key is null or p_key !~ '^[A-Za-z0-9_-]{1,40}$' then
+    raise exception 'a handover needs a title and a key' using errcode = '22023';
+  end if;
+  select v.contact_id into v_contact from public.conversations v where v.id = p_conversation_id and v.client_id = p_client_id for update;
+  if v_contact is null then
+    raise exception 'conversation not found' using errcode = 'CV001';
+  end if;
+  update public.conversations v set ai_pause = p_reason, ai_paused_at = now() where v.id = p_conversation_id;
+  update public.contacts k set tags = k.tags || 'needs_a_person'::text
+  where k.id = v_contact and k.client_id = p_client_id and not 'needs_a_person' = any (k.tags) and cardinality(k.tags) < 50;
+  select k.owner_user_id into v_owner from public.contacts k where k.id = v_contact;
+  update public.clients c set tag_options = c.tag_options || 'needs_a_person'::text where c.id = p_client_id and not 'needs_a_person' = any (c.tag_options);
+  insert into public.tasks (client_id, contact_id, title, due_at, assignee_user_id, engine_key)
+  select p_client_id, v_contact, btrim(p_title), now(), x.u, 'ai-handover:' || p_conversation_id || ':' || p_key || ':' || x.u
+  from (select v_owner as u where v_owner is not null
+        union all
+        select m.user_id from public.agency_members m join public.clients c on c.agency_id = m.agency_id
+        where c.id = p_client_id and m.role = 'owner' and v_owner is null) x
+  on conflict (client_id, engine_key) do nothing;
+end;
+$$;
+revoke execute on function public.ai_reply_handover(bigint, bigint, text, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.ai_reply_handover(bigint, bigint, text, text, text) to service_role;
+
+-- ---------------------------------------------------------------- 8. the waiting suggestion
+
+create table public.conversation_suggestions (
+  conversation_id bigint primary key references public.conversations (id) on delete cascade,
+  client_id bigint not null references public.clients (id) on delete cascade,
+  body text not null check (char_length(body) between 1 and 320),
+  nonce uuid not null unique,
+  created_at timestamptz not null default now()
+);
+alter table public.conversation_suggestions enable row level security;
+revoke all on public.conversation_suggestions from anon, authenticated, service_role;
+grant select on public.conversation_suggestions to authenticated;
+grant select, delete on public.conversation_suggestions to service_role;
+create policy conversation_suggestions_select on public.conversation_suggestions for select to authenticated
+  using (client_id = any (array(select private.accessible_client_ids())));
+
+-- Stores the suggestion (replacing the last one) and touches the conversation, so an open inbox refreshes and shows it.
+create function public.ai_suggestion_store(p_client_id bigint, p_conversation_id bigint, p_body text, p_nonce uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not exists (select 1 from public.conversations v where v.id = p_conversation_id and v.client_id = p_client_id) then
+    raise exception 'conversation not found' using errcode = 'CV001';
+  end if;
+  insert into public.conversation_suggestions as s (conversation_id, client_id, body, nonce)
+  values (p_conversation_id, p_client_id, p_body, p_nonce)
+  on conflict (conversation_id) do update set body = excluded.body, nonce = excluded.nonce, created_at = now();
+  update public.conversations v set updated_at = now() where v.id = p_conversation_id;
+end;
+$$;
+revoke execute on function public.ai_suggestion_store(bigint, bigint, text, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.ai_suggestion_store(bigint, bigint, text, uuid) to service_role;
