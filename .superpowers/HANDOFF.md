@@ -40,11 +40,12 @@ Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-1
 - `npm ci` in Staging reported "9 high severity vulnerabilities" (npm audit). Not looked at yet; a candidate for a lane-2 task (check what they are; no `--force`).
 
 ## In flight at the handoff (check these FIRST)
-Renan said "take a break" on 2026-10-19 ~02:00 after the running work. Nothing is running; the lock is free; feat = cbc3818e (pushed).
-Done since 2026-10-18: R4b-2, C152, C154, C158, R4b-3, Task 101, C142, R4c-1, C164 (all complete, on feat). Rulings EN317–EN343; next is **EN344**.
-1. **Release 6: shipped 2026-10-19** (main f257f3e9, deploy 816ce5a4; 12 migrations, cron 26, packs one up; Health clean). Pending with Renan: Step 12 next-day cron check (26 jobs). Carried to go-live: the call checks 11.4–11.7 (no phone number on staging). Release 7 will carry R4c-1, C142, C164, R4b-4, R4c-2.
-2. **Next lane 1:** first **R4b-4** (EN344, EN345: green dialer button in the top bar, an always-visible call icon in each thread header, a Settings → Phone numbers page with Add a number), then R4c-2 Auto-pilot (EN339: business hours in client settings, single-use suggestion nonce + unique index, Send later carries ai_assist, unlock count rule; also re-review f1–f3 are done). Brief not written.
-3. **Next lane 2:** the EN343 lease task (C144 M-3 + C164 review m4, with the review's three design points in progress.md), Task 98 batch 5, npm audit, C148 (Realtime DELETE), watch rows.
+Renan shut the PC down on 2026-10-19 ~22:00 EDT. Nothing is running; the lock is free; origin feat = 891d641d. Rulings up to EN356; next is **EN357**.
+Done since the last handoff: Release 6 shipped (2026-10-19, main f257f3e9, deploy 816ce5a4), R4b-4 (dialer, call icons, Phone numbers), C166 (claim lease), C167, all on feat.
+1. **Lane 1, R4c-2 (Auto-pilot, business hours, nonce, auto-suggest; brief `task-r4c-2-brief.md`, EN354):** 8 commits c9e28701…59989de8 on 891d641d, unpushed to feat, backed up as `origin/feat/lane1-r4c2`. The implementer had passed its focused e2e and was in the full gate (test:db) when stopped. No report yet. Resume: dispatch an implementer to run the full gate under the lock and write `task-r4c-2-report.md` (it should read the brief and its own commits), then review, fixes, push.
+2. **C171 merge:** reviewed and approved by the controller (task-c171-package.diff). Picked onto feat 891d641d as `feat/lane2-c171m` in lane 2 (pushed). Still to do: db reset + full test:db under the lock on lane 2, then fast-forward feat (if R4c-2 lands first, re-pick onto it; its migration 20261019225124 must sort after feat's newest).
+3. **Release 7** after R4c-2: R4c-1, C142, C164, R4b-4, C166, C167, C171, R4c-2. Same procedure as Release 6 (`release-6-brief.md`/`-report.md`). Release 6 Step 12 (next-day cron check, 26 jobs, all succeeded) is pending with Renan.
+4. **Lane 2 next:** C170 (Remove/Void take the lease), C169 (allow-international switch + forward_to), C172 watch, C173 foreign error code, Task 98 batch 5. Then parity: R5 calendars (Renan's GHL checklist in progress.md), the Email sending page (EN346).
 
 ## Next work queue (Renan, 2026-10-17: keep the current order — match GoHighLevel first)
 - **Lane 1, Conversations calls and AI:**
