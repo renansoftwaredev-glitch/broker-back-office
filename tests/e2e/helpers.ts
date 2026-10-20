@@ -25,11 +25,19 @@ export const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\nt
 // The page has no WCAG 2.2 AA violations, skipping Next's dev tools; `exclude` names more selectors to leave out.
 export async function axe(page: Page, ...exclude: string[]) {
   await expect(page).toHaveTitle(/\S/); // the title arrives with the page's content, after its loading state (Task 99)
+  // Task C171 (C168): the settled page only. A scan inside a colour transition reads the colours half-way (a button turning from outline
+  // to filled measured 1.07:1), which no person sees. Every running transition or animation that ends is waited for; endless ones
+  // (a spinner) are not.
+  await page.evaluate(async () => {
+    const ending = () => document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
+    for (let running = ending(); running.length > 0; running = ending()) await Promise.all(running.map((a) => a.finished.catch(() => undefined)));
+  });
   const { violations } = await exclude
     .reduce((builder, selector) => builder.exclude(selector), new AxeBuilder({ page }).exclude("nextjs-portal"))
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
+  // each violation with the elements it hit and axe's words (for colour-contrast: the colours and the ratio), so a failure names its cause
+  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} (${n.failureSummary ?? ""})`).join("; ")}`)).toEqual([]);
 }
 
 // Fills the New client form (the page is already on it) and sends it: the client's name, time zone and industry pack (by its label).
