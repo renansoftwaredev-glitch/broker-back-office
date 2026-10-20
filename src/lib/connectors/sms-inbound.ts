@@ -108,6 +108,8 @@ export type InboundText = {
 // [A] An opt-out confirmation goes out only while the opt-out is this fresh (Task 70 review I1): a poll that catches up on texts hours or
 // days old records them, and a "you will not get any more texts" that late would read as one more unwanted text.
 export const CONFIRM_WITHIN_MS = 4 * 60_000;
+// [A] Task R4c-2: a text is answered by Auto-pilot (or gets a suggestion) only while it is this fresh; a poll catching up never starts one
+export const AI_REPLY_WITHIN_MS = 10 * 60_000;
 
 /**
  * One inbound text for the client of `db`. In order: an opt-out is recorded first (it must never be lost, whatever fails after); the
@@ -185,8 +187,8 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
   const keyword = reminderKeyword(input.body);
   if (keyword && Date.now() - Date.parse(input.receivedAt) <= REMINDER_READ_WITHIN_MS) await answerReminder(db, input, contactId, keyword);
   // Task R4c-2: Auto-pilot or auto-suggest answers it after the settle time, from the engine's tick (never the AI inline here); a reminder's
-  // C or R is not asked for one. A failure to queue never fails the text: logged by code
-  if (!keyword) {
+  // C or R is not asked for one, nor a text a poll reads late (AI_REPLY_WITHIN_MS). A failure to queue never fails the text: logged by code
+  if (!keyword && Date.now() - Date.parse(input.receivedAt) <= AI_REPLY_WITHIN_MS) {
     const queued = await db.rpc("ai_reply_queue_add", { p_contact_id: contactId, p_settle_seconds: SETTLE_SECONDS });
     if (queued.error) console.error("inbound text: not queued for a reply", { code: `DB_${queued.error.code}`, clientId: client.id });
   }

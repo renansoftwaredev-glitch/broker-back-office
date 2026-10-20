@@ -55,17 +55,17 @@ export function BusinessHoursForm({ clientId, hours, admin }: { clientId: number
           const open = ranges.length > 0;
           return (
             <li key={day} className="grid gap-x-4 gap-y-2 border-t py-3 first:border-t-0 sm:grid-cols-[7.5rem_6rem_minmax(0,1fr)] sm:items-start">
-              <span className="font-medium sm:pt-2" id={`day-${day}`}>{name}</span>
+              <span className="font-medium sm:pt-2" aria-hidden="true">{name}</span>
               <label className="flex items-center gap-2 text-sm sm:pt-2">
                 <input
                   type="checkbox"
                   className="size-4 shrink-0 accent-primary"
                   checked={open}
                   disabled={!admin}
-                  aria-describedby={`day-${day}`}
                   onChange={(e) => change(day, e.target.checked ? [DEFAULT] : [])}
                 />
-                {open ? "Open" : "Closed"}
+                <span className="sr-only">{name}: </span>
+                Open
               </label>
               <div className="flex min-w-0 flex-col gap-2">
                 {!open && <span className="meta sm:pt-2">Closed all day</span>}

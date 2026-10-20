@@ -2043,3 +2043,30 @@ export async function phoneNumbersOf(clientId: number): Promise<{ e164: string; 
 export async function callContact(callId: number): Promise<number | null> {
   return must(await adminClient().from("calls").select("contact_id").eq("id", callId).single(), "read the call").contact_id;
 }
+
+// Task R4c-2: `count` suggested replies sent (each with its own nonce) to another contact of the client, toward Auto-pilot's unlock (20)
+export async function seedSuggestedSent(clientId: number, count: number): Promise<void> {
+  const admin = adminClient();
+  const other = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Bo", last_name: "Unlock", phone: `+1312555${String(1000 + count)}` }).select("id").single(), "add Bo").id;
+  must(
+    await admin
+      .from("messages")
+      .insert(Array.from({ length: count }, () => ({ client_id: clientId, contact_id: other, channel: "sms", direction: "out", status: "sent", body: "A suggested reply.", ai_assist: "suggested", ai_nonce: randomUUID() })))
+      .select("id"),
+    "the suggested replies",
+  );
+}
+// Task R4c-2: a text in from the contact, queued for Auto-pilot or auto-suggest at once (as handleInboundSms queues it, without the 60 s wait)
+export async function textInQueued(clientId: number, contactId: number, body: string): Promise<void> {
+  const admin = adminClient();
+  must(
+    await admin.from("messages").insert({ client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SMe2eauto${randomUUID().replaceAll("-", "")}`, body }).select("id"),
+    "the text in",
+  );
+  const { data, error } = await admin.rpc("ai_reply_queue_add", { p_client_id: clientId, p_contact_id: contactId, p_settle_seconds: 0 });
+  if (error || data !== true) throw new Error(`Could not queue the text (${error?.code ?? "not queued"})`);
+}
+// Task R4c-2: how each message out to the contact came about, oldest first
+export async function sentMarks(contactId: number): Promise<{ ai_assist: string | null; body: string | null }[]> {
+  return must(await adminClient().from("messages").select("ai_assist, body").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages");
+}

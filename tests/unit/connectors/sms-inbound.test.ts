@@ -45,3 +45,28 @@ test("a C whose appointment cannot be read still queued the reply first", async 
   expect(calls).toContain("rpc engine_event_add message.replied");
   expect(calls.indexOf("rpc engine_event_add message.replied")).toBeLessThan(calls.indexOf("select appointments"));
 });
+
+// Task R4c-2: a reply queues its conversation for Auto-pilot or auto-suggest (after the 60 s settle time [A]); never a reminder's C or R, nor
+// a text a poll reads late; a failure to queue never fails the text
+test("a fresh reply is queued for an AI reply; a C, a late text and a failed queue are not", async () => {
+  const fresh = fakeDb({ data: null, error: null });
+  await handleInboundSms(fresh.db, { ...text, body: "Should I clear space?" }, client);
+  expect(fresh.calls).toContain("rpc ai_reply_queue_add");
+
+  const reminder = fakeDb({ data: null, error: null });
+  await handleInboundSms(reminder.db, text, client);
+  expect(reminder.calls).not.toContain("rpc ai_reply_queue_add");
+
+  const late = fakeDb({ data: null, error: null });
+  await handleInboundSms(late.db, { ...text, body: "Hello?", receivedAt: new Date(Date.now() - 11 * 60_000).toISOString() }, client);
+  expect(late.calls).not.toContain("rpc ai_reply_queue_add");
+
+  const failing = fakeDb({ data: null, error: null });
+  const rpc = (failing.db as unknown as { rpc: (name: string, args: Record<string, unknown>) => Promise<unknown> }).rpc;
+  (failing.db as unknown as { rpc: unknown }).rpc = async (name: string, args: Record<string, unknown>) =>
+    name === "ai_reply_queue_add" ? { data: null, error: { code: "XX000" } } : rpc(name, args);
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await expect(handleInboundSms(failing.db, { ...text, body: "Hi" }, client)).resolves.toBe("reply");
+  expect(logged).toHaveBeenCalledWith("inbound text: not queued for a reply", { code: "DB_XX000", clientId: 3 });
+  logged.mockRestore();
+});
