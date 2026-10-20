@@ -167,6 +167,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
   // not reachable now reads the same (no oracle)
   PN001: "This number was not found. Refresh the page.",
+  // Task R4c-2: Settings, AI replies and Business hours
+  AR001: "AI replies are not available for this business.",
+  AR002: "Auto-pilot unlocks after 20 suggested replies are sent.",
+  AR003: "Check the hours: each one closes after it opens, and hours on the same day do not overlap.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

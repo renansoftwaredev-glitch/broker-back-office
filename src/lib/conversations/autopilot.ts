@@ -1,0 +1,178 @@
+// Task R4c-2 (EN339, EN354): Auto-pilot and auto-suggest, run by the engine's tick after its main loop (beside Send later's drain). An
+// inbound text never calls the AI inline: handleInboundSms queues its conversation (ai_reply_queue_add), and after the settle time
+// (SETTLE_SECONDS [A]) ai_reply_claim takes it across clients with a 2-minute lease (dropping one whose contact stopped texts or has Do not
+// disturb, so no AI is spent on it). Each conversation, once per burst (the texts since the business's last message):
+//  * never for a deleted, funding or credit-repair, healthcare, demo or no-AI client, or with no key;
+//  * Auto-pilot (the switch on; not paused there; in business hours, closed days counted; outside the contact's quiet hours): hands over
+//    before any AI call when the contact asks for a person, money or funding comes up, the day's AUTO_PER_DAY are used or the month's AI is;
+//    else runAiStep "autopilot" on the R4c-1 masked inputs plus business.hours, counted like Suggest reply (usage_take, then
+//    ai_usage_add); a reply that passes every check (and names no day or time the thread lacks) goes through the one-off send and every
+//    gate (message_begin: consent, quiet hours, DND, opt-out, caps; the request id is the burst's, so a retried claim never sends twice),
+//    marked ai_assist 'auto' with what it used (the input keys and the thread's message ids, never the prompt); anything else hands over.
+//  * Auto-suggest (the switch on, and Auto-pilot not answering): one "reply" suggestion for the composer, stored with its nonce; nothing sent.
+// Logs are codes and ids only.
+import "server-only";
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
+import { isStatusOnly } from "@/lib/automation/content";
+import { DbError } from "@/lib/automation/errors";
+import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
+import type { Providers } from "@/lib/automation/run";
+import type { Database } from "@/lib/database.types";
+import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
+import { autoRequestId, beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
+import { hoursInput, hoursState } from "./hours";
+import { replyInput, THREAD_MESSAGES } from "./suggest";
+
+export const AI_REPLY_BATCH = 5; // [A] conversations claimed per tick
+// [A] the time one is given: a tick claims no more than its time left allows. ponytail: a reply started just before the deadline may run
+// AI_TIMEOUT_MS (20 s) and its send past it, inside the route's 60 s; a per-call deadline if replies get slow
+const AI_REPLY_MS = 3_000;
+
+type Claimed = { conversation_id: number; client_id: number; contact_id: number; locked_until: string; quiet: boolean };
+type Message = { id: number; direction: string; channel: string; status: string; body: string | null; client_number: string | null };
+type Outcome = "sent" | "handover" | "suggested" | "skipped";
+
+export async function drainAiReplies(admin: SupabaseClient<Database>, { providers, deadline, log }: { providers: Providers; deadline: number; log: Pick<Console, "error"> }): Promise<number> {
+  const limit = Math.min(AI_REPLY_BATCH, Math.floor((deadline - Date.now()) / AI_REPLY_MS));
+  if (limit < 1) return 0;
+  const { data, error } = await admin.rpc("ai_reply_claim", { p_limit: limit });
+  if (error) {
+    log.error("engine: AI replies could not be claimed", { code: `DB_${error.code}` });
+    return 0;
+  }
+  let sent = 0;
+  for (const row of (data ?? []) as Claimed[]) {
+    if (Date.now() >= deadline) break; // the rest wait for their lease to run out
+    const ids = { clientId: row.client_id, conversationId: row.conversation_id };
+    const db = scopedDb(admin, row.client_id);
+    try {
+      if ((await answer(admin, db, row, providers)) === "sent") sent++;
+      const done = await db.rpc("ai_reply_done", { p_conversation_id: row.conversation_id, p_lock: row.locked_until });
+      if (done.error) log.error("engine: an AI reply could not be let go", { code: `DB_${done.error.code}`, ...ids });
+    } catch (failure) {
+      log.error("engine: an AI reply stopped", { code: failureCode(failure), ...ids }); // its lease runs out; the next claim tries again
+    }
+  }
+  return sent;
+}
+
+const must = <T>(result: { data: T; error: { code?: string } | null }, what: string): T => {
+  if (result.error) throw new DbError(what, result.error.code);
+  return result.data;
+};
+
+async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claimed, providers: Providers): Promise<Outcome> {
+  // the conversation's own client by its id (clients has no client_id for scopedDb to filter on)
+  const client = must(await admin.from("clients").select("name, timezone, pack_key, deleted_at, agencies!clients_agency_id_fkey(is_demo)").eq("id", row.client_id).single(), "read the client")!;
+  if (client.deleted_at || isStatusOnly(client.pack_key) || client.agencies?.is_demo === true) return "skipped";
+  const switches = must(await db.select("client_ai_replies", "auto_pilot, auto_suggest").maybeSingle(), "read the switches") as { auto_pilot: boolean; auto_suggest: boolean } | null;
+  if (!switches?.auto_pilot && !switches?.auto_suggest) return "skipped";
+  const facts = must(await db.rpc("ai_step_facts", {}), "read the AI add-on") as AiFacts | null;
+  const blocked = aiBlocked(false, facts);
+  if (blocked === "AI_ADDON_NEEDED" || blocked === "AI_HEALTHCARE_EXCLUDED" || !aiConfigured(providers.ai)) return "skipped";
+
+  const contactId = row.contact_id;
+  const now = new Date();
+  const [conversation, messages, contact, deal, hours, closed, staff, autos] = await Promise.all([
+    db.select("conversations", "ai_pause, ai_paused_at").eq("id", row.conversation_id).single(),
+    db
+      .select("messages", "id, direction, channel, status, body, client_number")
+      .eq("contact_id", contactId)
+      .not("status", "in", "(failed,blocked,undelivered)")
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(THREAD_MESSAGES),
+    db.select("contacts", "first_name").eq("id", contactId).maybeSingle(),
+    db.select("opportunities", "pipeline_stages(name)").eq("contact_id", contactId).eq("status", "open").order("updated_at", { ascending: false }).limit(1),
+    db.select("client_business_hours", "weekday, opens, closes"),
+    db.select("client_closed_days", "starts_on, ends_on, repeats_yearly"),
+    // a team member's newest message (a workflow's and Auto-pilot's have no sender)
+    db.select("messages", "created_at").eq("contact_id", contactId).eq("direction", "out").not("sent_by", "is", null).order("created_at", { ascending: false }).limit(1),
+    db.select("messages", "id").eq("contact_id", contactId).eq("ai_assist", "auto").gte("created_at", new Date(now.getTime() - 86_400_000).toISOString()),
+  ]);
+  for (const read of [conversation, messages, contact, deal, hours, closed, staff, autos]) if (read.error) throw new DbError("read the conversation", read.error.code);
+  const thread = (messages.data ?? []) as Message[];
+  const newest = thread[0];
+  // answered already, or the newest is not a text in: nothing to do
+  if (!newest || newest.direction !== "in" || newest.channel !== "sms") return "skipped";
+  const lastOut = thread.findIndex((m) => m.direction !== "in");
+  const burst = (lastOut === -1 ? thread : thread.slice(0, lastOut)).map((m) => m.body ?? "");
+  const firstName = (contact.data as { first_name: string | null } | null)?.first_name?.trim() || null;
+  const hoursRows = hours.data ?? [];
+  const input = replyInput({
+    messages: thread.map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
+    firstName,
+    stage: (deal.data?.[0] as { pipeline_stages: { name: string } | null } | undefined)?.pipeline_stages?.name ?? null,
+    business: client.name,
+    hours: hoursInput({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now }),
+  });
+  const spent = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
+  // the plan's written replies, taken before the call: false at the limit
+  const take = async () => !facts!.plan_counts || must(await db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false }), "count the written replies") !== "limit";
+
+  const pause = conversation.data as { ai_pause: string | null; ai_paused_at: string | null };
+  const lastStaffAt = (staff.data?.[0] as { created_at: string } | undefined)?.created_at ?? null;
+  const open = hoursState({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now }).open;
+  if (switches.auto_pilot && !row.quiet && open && pauseOf({ aiPause: pause.ai_pause, aiPausedAt: pause.ai_paused_at, lastStaffAt, now }) === null) {
+    const handover = async (reason: HandoverReason): Promise<Outcome> => {
+      must(
+        await db.rpc("ai_reply_handover", { p_conversation_id: row.conversation_id, p_reason: reason, p_title: `Reply to ${firstName ?? "this contact"}: ${HANDOVER_WORDS[reason]}`, p_key: String(newest.id) }),
+        "hand the conversation over",
+      );
+      return "handover";
+    };
+    const early = beforeCall({ burst, autoToday: (autos.data ?? []).length });
+    if (early) return handover(early);
+    const requestId = autoRequestId(row.client_id, newest.id);
+    if ((must(await db.select("messages", "id").eq("request_id", requestId).limit(1), "check the reply") as unknown[]).length > 0) return "skipped"; // a claim before this one answered
+    if (blocked === "AI_CAP_REACHED" || !(await take())) return handover("used_up");
+    let out: Awaited<ReturnType<typeof runAiStep>>;
+    try {
+      out = await runAiStep({ kind: "autopilot", input, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
+    } catch (failure) {
+      if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
+      if (failure.usage) await spent(failure.usage);
+      return handover("checks");
+    }
+    await spent(out);
+    if (out.handover) return handover(out.handover);
+    const problem = replyProblem(out.output, input["thread.messages"] ?? "");
+    if (problem) return handover(problem);
+    const to = await readRecipient(admin, contactId);
+    if (!to || to.clientId !== row.client_id) return "skipped";
+    const result = await sendOneOff(
+      db,
+      to,
+      {
+        channel: "sms",
+        subject: "",
+        body: out.output,
+        requestId,
+        userId: null, // the business's own send: no team member's reply, so it never pauses itself
+        rendered: true, // the AI's words are final text: no placeholders are read
+        sendAnyway: false, // a closed day holds it too
+        ...(newest.client_number && { from: newest.client_number }), // from the number the contact texted
+        aiAssist: "auto",
+        aiSources: { keys: Object.keys(input), messages: thread.filter((m) => m.body?.trim()).map((m) => m.id) },
+      },
+      { sms: providers.sms },
+    );
+    return result.ok ? "sent" : "skipped"; // a gate's refusal (quiet hours, consent, a cap): nothing went, and nothing is retried
+  }
+
+  if (!switches.auto_suggest || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
+  let out: Awaited<ReturnType<typeof runAiStep>>;
+  try {
+    out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
+  } catch (failure) {
+    if (!(failure instanceof AiError) || failure.retryable) throw failure;
+    if (failure.usage) await spent(failure.usage);
+    return "skipped";
+  }
+  await spent(out);
+  must(await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID() }), "store the suggestion");
+  return "suggested";
+}

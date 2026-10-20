@@ -142,6 +142,10 @@ const NOT_REASONS: Record<string, string> = {
   CL011: "a call by someone whose saved cell the list refuses (Task R4b-4 fix round 2, I-2)",
   // Task R4b-4: Settings, Phone numbers (phone_number_label_set, phone_number_default_set), said by CODE_MESSAGES; never a run's reason
   PN001: "the no-oracle refusal of a number the member does not reach",
+  // Task R4c-2: the AI replies settings (ai_replies_set, business_hours_set), said by CODE_MESSAGES; never a run's reason
+  AR001: "AI replies switched on for a client they are never for",
+  AR002: "Auto-pilot switched on before 20 suggested replies were sent (EN339)",
+  AR003: "business hours that overlap or close before they open",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

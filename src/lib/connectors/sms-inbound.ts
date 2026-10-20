@@ -3,6 +3,7 @@
 // that resumes or stops runs. How a text is read: task-28-verify.md (rows 2, 3, 11-14, 35, 43-45) and Rulings EN118 to EN121.
 import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
+import { SETTLE_SECONDS } from "@/lib/conversations/autopilot-rules";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Json } from "@/lib/database.types";
@@ -183,6 +184,12 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
   // queued, so a failure answering it never loses the reply too (fix round 1, M3)
   const keyword = reminderKeyword(input.body);
   if (keyword && Date.now() - Date.parse(input.receivedAt) <= REMINDER_READ_WITHIN_MS) await answerReminder(db, input, contactId, keyword);
+  // Task R4c-2: Auto-pilot or auto-suggest answers it after the settle time, from the engine's tick (never the AI inline here); a reminder's
+  // C or R is not asked for one. A failure to queue never fails the text: logged by code
+  if (!keyword) {
+    const queued = await db.rpc("ai_reply_queue_add", { p_contact_id: contactId, p_settle_seconds: SETTLE_SECONDS });
+    if (queued.error) console.error("inbound text: not queued for a reply", { code: `DB_${queued.error.code}`, clientId: client.id });
+  }
   return "reply";
 }
 

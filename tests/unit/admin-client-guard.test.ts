@@ -214,7 +214,7 @@ test("the check and the globs catch what they must", () => {
 // a step, an alias) is listed, and fails the test until it gets its own reviewed line.
 // Task 25: Trifecta's own Stripe account's webhook code is scanned too (the route hands it the client after the signature check).
 // Task R4a-2: Send later's drain, which the engine's tick hands its client.
-const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**", "src/lib/connectors/stripe/**", "src/lib/conversations/drain.ts"];
+const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**", "src/lib/connectors/stripe/**", "src/lib/conversations/drain.ts", "src/lib/conversations/autopilot.ts"];
 const ENGINE_DIRECT_CALLS = [
   // the owners' and admins' addresses for the daily alert, by user id, through the auth admin API in the engine route only (Task 21)
   "src/app/api/engine/route.ts: auth (not a literal name)",
@@ -249,6 +249,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
   "src/app/api/hooks/twilio/voice/out/route.ts: from calls", // the call out by our id, holding its key's hash, and its client (Task R4b-1)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
+  "src/lib/automation/run.ts: handed to drainAiReplies", // Auto-pilot and auto-suggest (Task R4c-2), whose own uses are listed below
   "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)
@@ -267,6 +268,12 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/connectors/stripe/platform.ts: handed to recordProposalPayment", // a Checkout Session event (Task 25)
   "src/lib/connectors/stripe/platform.ts: rpc billing_from_stripe", // a client's billing row, by its Stripe customer id (Task 25)
   "src/lib/connectors/stripe/platform.ts: rpc billing_payment_received", // its payment, into the agency's alert client (Task 101)
+  // Task R4c-2: Auto-pilot and auto-suggest's sweep: the conversations due across clients (a lease each); for each, its own client's row by
+  // id and its contact (readRecipient, checked against the row's client); everything else through scopedDb
+  "src/lib/conversations/autopilot.ts: from clients",
+  "src/lib/conversations/autopilot.ts: handed to answer",
+  "src/lib/conversations/autopilot.ts: handed to readRecipient",
+  "src/lib/conversations/autopilot.ts: rpc ai_reply_claim",
   "src/lib/conversations/drain.ts: handed to readRecipient", // a claimed row's contact and its client by id, checked against the row's client (Task R4a-2)
   "src/lib/conversations/drain.ts: rpc scheduled_messages_claim", // the scheduled messages due across clients (Task R4a-2; claimed once each, a lease each)
 ];

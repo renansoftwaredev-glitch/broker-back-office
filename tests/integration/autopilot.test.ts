@@ -1,0 +1,277 @@
+// Task R4c-2: Auto-pilot and auto-suggest end to end against the local Supabase, the Claude mock (ANTHROPIC_BASE_URL) and the Twilio mock.
+// A text in (handleInboundSms, as every provider's route calls it) queues its conversation; the engine's sweep (drainAiReplies) answers it
+// once per burst, in business hours, through the one-off send and every gate, marked "auto" with what it used; or hands it to a person
+// (a task and the tag) without an AI call when the contact asks for one, money comes up or the day's limit is reached, and after the call
+// when the answer fails the checks; or does nothing (outside hours, a STOP, Do not disturb, a team member's reply, a client it is never for).
+// Auto-suggest stores one suggestion and sends nothing. The settle time is 0 here (60 s [A] in the app).
+import { randomBytes, randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("next/cache", () => ({ refresh: () => undefined }));
+vi.mock("@/lib/conversations/autopilot-rules", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/conversations/autopilot-rules")>()), SETTLE_SECONDS: 0 }));
+vi.mock("@/lib/ai/step", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/ai/step")>();
+  return { ...real, runAiStep: vi.fn(real.runAiStep) };
+});
+
+import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
+import { runAiStep } from "@/lib/ai/step";
+import { handleInboundSms } from "@/lib/connectors/sms-inbound";
+import { drainAiReplies } from "@/lib/conversations/autopilot";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { Fixture, localAdmin, type Member, ok } from "./db";
+import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
+import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
+
+const admin = localAdmin();
+const PHONE = "+12125550142";
+const REPLY = "Yes, about two feet of space around the unit helps the technician.";
+const ALL_WEEK = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, opens: "00:00", closes: "23:59" }));
+let fx: Fixture;
+let owner: Member;
+let claude: AnthropicMock;
+let twilio: TwilioMock;
+let logged: unknown[][] = [];
+
+const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18) ?? "America/Chicago";
+
+type Client = { clientId: number; contactId: number; conversationId: number; number: string; account: MockAccount; name: string };
+// A client (time zone UTC) texting through its own Twilio (mock) account, with AI, 20 suggested replies sent to another contact (the unlock),
+// business hours `hours`, and the switches; Ana, who agreed to texts, in an afternoon zone (no quiet hours).
+async function client(name: string, { autoPilot = true, autoSuggest = false, hours = ALL_WEEK } = {}): Promise<Client> {
+  const full = `${name} ${randomUUID().slice(0, 6)}`;
+  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: full }).select("id").single(), "make a client").id;
+  const account = twilio.addAccount();
+  const number = twilio.addNumber(account, `+1312555${String(Math.floor(1000 + Math.random() * 9000))}`);
+  session.client = owner.client;
+  expect(await connectTwilio({ client_id: clientId, account_sid: account.sid, auth_token: account.token })).toMatchObject({ ok: true });
+  expect(await attachTwilioNumbers({ client_id: clientId, provider_refs: [number.sid] })).toMatchObject({ ok: true });
+  ok(await admin.from("messaging_settings").update({ a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", clientId).select("client_id"), "approve A2P");
+  ok(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "give the AI add-on");
+  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Silva", phone: PHONE, timezone: openZone() }).select("id").single(), "make Ana").id;
+  ok(
+    await admin.from("consents").insert({ client_id: clientId, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
+    "Ana agrees to texts",
+  );
+  const bo = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Bo", phone: "+12125550143" }).select("id").single(), "make Bo").id;
+  ok(
+    await admin
+      .from("messages")
+      .insert(Array.from({ length: 20 }, () => ({ client_id: clientId, contact_id: bo, channel: "sms", direction: "out", status: "sent", body: "Suggested.", ai_assist: "suggested", ai_nonce: randomUUID(), sent_by: owner.id })))
+      .select("id"),
+    "20 suggested replies sent",
+  );
+  expect((await owner.client.rpc("business_hours_set", { p_client_id: clientId, p_hours: hours })).error).toBeNull();
+  expect((await owner.client.rpc("ai_replies_set", { p_client_id: clientId, p_auto_pilot: autoPilot, p_auto_suggest: autoSuggest })).error).toBeNull();
+  // Ana's first text makes the conversation
+  ok(await admin.from("messages").insert({ client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", body: "Hi, is Thursday still on?", created_at: new Date(Date.now() - 600_000).toISOString() }).select("id"), "Ana's first text");
+  const conversationId = ok(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id;
+  return { clientId, contactId, conversationId, number: number.phone_number, account, name: full };
+}
+
+// A text from Ana as Twilio's route hands it over
+const textIn = (c: Client, body: string) =>
+  handleInboundSms(scopedDb(admin, c.clientId), { provider: "twilio", from: PHONE, to: c.number, body, providerId: `SM${randomBytes(16).toString("hex")}`, receivedAt: new Date().toISOString() }, { id: c.clientId, name: c.name, deleted: false });
+const sweep = () => drainAiReplies(admin, { providers: {}, deadline: Date.now() + 30_000, log: console });
+const aiCalls = () => vi.mocked(runAiStep).mock.calls.length;
+const autoMessages = async (c: Client) => ok(await admin.from("messages").select("id, body, status, ai_assist, ai_sources, sent_by").eq("contact_id", c.contactId).eq("direction", "out").order("id"), "read the replies");
+const conversation = async (c: Client) => ok(await admin.from("conversations").select("ai_pause").eq("id", c.conversationId).single(), "read the conversation");
+const handedOver = async (c: Client) => ({
+  pause: (await conversation(c)).ai_pause,
+  tags: ok(await admin.from("contacts").select("tags").eq("id", c.contactId).single(), "read Ana").tags,
+  tasks: ok(await admin.from("tasks").select("title, assignee_user_id").eq("contact_id", c.contactId), "read the tasks"),
+});
+
+beforeAll(async () => {
+  claude = await startAnthropicMock({ keepBodies: true });
+  vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
+  vi.stubEnv("ANTHROPIC_API_KEY", "int-anthropic-mock-only");
+  vi.stubEnv("LINK_TOKEN_SECRET", "r4c2-integration-secret-of-32-bytes!");
+  twilio = await startTwilioMock();
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+});
+beforeEach(() => {
+  logged = [];
+  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
+  vi.mocked(runAiStep).mockClear();
+  claude.answer = { action: "reply", text: REPLY, reason: "none" };
+});
+afterEach(async () => {
+  vi.mocked(console.error).mockRestore();
+  const text = JSON.stringify(logged);
+  for (const words of [REPLY, PHONE, "Thursday", "person"]) expect(text).not.toContain(words);
+  await fx.resetClients();
+});
+afterAll(async () => {
+  await fx.cleanup();
+  await claude.close();
+  await twilio.close();
+  vi.unstubAllEnvs();
+});
+
+test("a text in business hours gets one reply through the send path, marked auto with what it used; a second sweep sends nothing", async () => {
+  const c = await client("Auto");
+  expect(await textIn(c, "Should I clear some space around the unit?")).toBe("reply");
+  expect(await sweep()).toBe(1);
+  expect(aiCalls()).toBe(1);
+  expect(vi.mocked(runAiStep).mock.calls[0]![0]).toMatchObject({ kind: "autopilot", input: { "thread.messages": expect.stringMatching(/Contact: Should I clear some space around the unit\?$/), "business.hours": expect.stringMatching(/^Open now/) } });
+  expect(claude.requests.at(-1)).toEqual({ model: "claude-haiku-5-5" });
+  // one text to Ana through the client's own Twilio, with the first text's business name and STOP line
+  expect(c.account.messages).toHaveLength(1);
+  expect(c.account.messages[0]!.body).toContain(REPLY);
+  const [sent] = await autoMessages(c);
+  expect(sent).toMatchObject({ ai_assist: "auto", sent_by: null, status: "sent" });
+  const thread = ok(await admin.from("messages").select("id").eq("contact_id", c.contactId).eq("direction", "in").order("id"), "read the texts in").map((m) => m.id);
+  expect(sent!.ai_sources).toEqual({ keys: ["thread.messages", "contact.first_name", "business.name", "business.hours"], messages: thread.toReversed() });
+  // its cost is counted with the client's AI use
+  expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", c.clientId), "read the AI use")[0]?.calls).toBe(1);
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(1);
+});
+
+test("a burst of texts gets one reply", async () => {
+  const c = await client("Burst");
+  for (const body of ["Hi", "Quick question", "Should I clear some space around the unit?"]) await textIn(c, body);
+  expect(await sweep()).toBe(1);
+  expect(aiCalls()).toBe(1);
+  expect(c.account.messages).toHaveLength(1);
+});
+
+test("outside business hours nothing is called and nothing is sent", async () => {
+  const later = (new Date().getUTCDay() + 2) % 7;
+  const c = await client("Closed", { hours: [{ weekday: later, opens: "09:00", closes: "17:00" }] });
+  await textIn(c, "Are you open?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(c.account.messages).toHaveLength(0);
+  expect((await conversation(c)).ai_pause).toBeNull();
+});
+
+test("a STOP, Do not disturb or an earlier opt-out: nothing is called and nothing is sent", async () => {
+  const stop = await client("Stop");
+  expect(await textIn(stop, "STOP")).toBe("opt_out");
+  await textIn(stop, "Hello again"); // a text after the STOP: the number stays stopped
+  const dnd = await client("Dnd");
+  ok(await admin.from("contact_dnd").insert({ client_id: dnd.clientId, contact_id: dnd.contactId, channel: "sms", source: "manual" }).select("id"), "Do not disturb for texts");
+  await textIn(dnd, "Hello");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(stop.account.messages.filter((m) => m.body.includes(REPLY))).toHaveLength(0);
+  expect(dnd.account.messages).toHaveLength(0);
+});
+
+test("asking for a person hands over: a task for the owner, the tag, the pause; no AI call, no reply", async () => {
+  const c = await client("Person");
+  await textIn(c, "Can I talk to a real person please?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(c.account.messages).toHaveLength(0);
+  expect(await handedOver(c)).toEqual({ pause: "person", tags: ["needs_a_person"], tasks: [{ title: "Reply to Ana: the contact asked for a person", assignee_user_id: owner.id }] });
+  // paused until a team member replies
+  await textIn(c, "Hello?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+});
+
+test("money comes up, or the model is unsure: handed over; an answer with an amount or a link: handed over, nothing sent", async () => {
+  const money = await client("Money");
+  await textIn(money, "How much is the visit?");
+  const unsure = await client("Unsure");
+  await textIn(unsure, "Do you service boilers?");
+  claude.answer = { action: "handover", text: "", reason: "unsure" };
+  expect(await sweep()).toBe(0);
+  expect((await conversation(money)).ai_pause).toBe("topic");
+  expect((await conversation(unsure)).ai_pause).toBe("unsure");
+  expect(aiCalls()).toBe(1); // the money question never reached the model
+
+  for (const [name, text] of [["Amount", "The visit is $89."], ["Link", "Book at https://example.com"]] as const) {
+    const c = await client(name);
+    await textIn(c, "Should I clear some space around the unit?");
+    claude.answer = { action: "reply", text, reason: "none" };
+    expect(await sweep()).toBe(0);
+    expect((await conversation(c)).ai_pause).toBe("checks");
+    expect(c.account.messages).toHaveLength(0);
+  }
+  // a refused or unusable answer still costs: counted
+  expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", unsure.clientId), "read the AI use")[0]?.calls).toBe(1);
+});
+
+test("a team member's reply pauses it in that conversation for 24 hours", async () => {
+  const c = await client("Staff");
+  ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "On it.", sent_by: owner.id }).select("id"), "a team member replies");
+  await textIn(c, "Thanks! Should I clear space?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect((await conversation(c)).ai_pause).toBeNull();
+});
+
+test("at most 3 auto replies a day in a conversation: the 4th burst hands over", async () => {
+  const c = await client("Limit");
+  ok(
+    await admin
+      .from("messages")
+      .insert([1, 2, 3].map((n) => ({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", status: "sent", body: `Auto ${n}`, ai_assist: "auto", created_at: new Date(Date.now() - n * 3_600_000).toISOString() })))
+      .select("id"),
+    "3 auto replies today",
+  );
+  await textIn(c, "One more question");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect((await conversation(c)).ai_pause).toBe("limit");
+});
+
+test("the month's AI used up: handed over, no AI call", async () => {
+  const c = await client("Capped");
+  ok(await admin.from("messaging_settings").update({ ai_monthly_cap_cents: 0 }).eq("client_id", c.clientId).select("client_id"), "set the cap to nothing");
+  await textIn(c, "Should I clear some space?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect((await conversation(c)).ai_pause).toBe("used_up");
+});
+
+test("never for a funding client, a healthcare pack, a demo agency or a client without AI, even with the switch on", async () => {
+  const funding = await client("Funding");
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", funding.clientId).select("id"), "make it a funding client");
+  const noAi = await client("No AI");
+  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", noAi.clientId).select("client_id"), "take the AI away");
+  const hipaa = `r4c2-med-${randomUUID().slice(0, 6)}`;
+  ok(await admin.from("packs").insert({ key: hipaa, version: 1, name: "R4c-2 medical", archetype: "visit", definition: { compliance_flags: ["hipaa"], extensions: {} } }).select("id"), "a healthcare pack");
+  const medical = await client("Medical");
+  ok(await admin.from("clients").update({ pack_key: hipaa, pack_version: 1 }).eq("id", medical.clientId).select("id"), "on the healthcare pack");
+  try {
+    for (const c of [funding, noAi, medical]) await textIn(c, "Should I clear some space?");
+    expect(await sweep()).toBe(0);
+    const demo = await client("Demo");
+    ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
+    try {
+      await textIn(demo, "Should I clear some space?");
+      expect(await sweep()).toBe(0);
+    } finally {
+      ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is no demo again");
+    }
+    expect(aiCalls()).toBe(0);
+    for (const c of [funding, noAi, medical, demo]) expect(c.account.messages).toHaveLength(0);
+  } finally {
+    await fx.resetClients();
+    await admin.from("packs").delete().eq("key", hipaa);
+  }
+});
+
+test("auto-suggest stores one suggestion for a burst and sends nothing", async () => {
+  const c = await client("Suggest", { autoPilot: false, autoSuggest: true });
+  claude.answer = { text: REPLY };
+  await textIn(c, "Hi");
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(1);
+  expect(vi.mocked(runAiStep).mock.calls[0]![0]).toMatchObject({ kind: "reply", channel: "sms" });
+  expect(c.account.messages).toHaveLength(0);
+  const stored = ok(await admin.from("conversation_suggestions").select("body, nonce").eq("conversation_id", c.conversationId), "read the suggestion");
+  expect(stored).toEqual([{ body: REPLY, nonce: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+  expect(await autoMessages(c)).toEqual([]);
+});

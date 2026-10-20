@@ -23,6 +23,7 @@ import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner, resendHeld, sendBulkItem } from "@/lib/signing/mail";
 import { sendClientMessage } from "@/lib/connectors/client-messages";
 import { sendIssuedInvoice } from "@/lib/payments/send";
+import { drainAiReplies } from "@/lib/conversations/autopilot";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
 import { type SafePost, safePost } from "./net";
@@ -214,6 +215,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await bulkSends();
   if (Date.now() < deadline) await invoiceSends();
   if (Date.now() < deadline) await drainScheduled(admin, { providers, deadline, log }); // Send later (Task R4a-2)
+  if (Date.now() < deadline) await drainAiReplies(admin, { providers, deadline, log }); // Auto-pilot and auto-suggest (Task R4c-2)
   if (alertEmails) await alerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
   return totals;
