@@ -26,14 +26,17 @@ create table public.client_business_hours (
   opens time not null,
   closes time not null,
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
   check (closes > opens),
   unique (client_id, weekday, opens)
 );
 create trigger audit_settings after insert or update or delete on public.client_business_hours
   for each row execute function private.audit_settings();
+create trigger set_updated_at before update on public.client_business_hours for each row execute function private.set_updated_at();
 alter table public.client_business_hours enable row level security;
 revoke all on public.client_business_hours from anon, authenticated, service_role;
-grant select on public.client_business_hours to authenticated, service_role;
+grant select on public.client_business_hours to authenticated;
+grant select, insert, update, delete on public.client_business_hours to service_role;
 create policy client_business_hours_select on public.client_business_hours for select to authenticated
   using (client_id = any (array(select private.accessible_client_ids())));
 
@@ -118,14 +121,17 @@ create table public.client_ai_replies (
   client_id bigint primary key references public.clients (id) on delete cascade,
   auto_pilot boolean not null default false,
   auto_suggest boolean not null default false,
-  updated_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- who changed a switch is in the audit log (audit_settings records the actor)
 create trigger audit_settings after insert or update or delete on public.client_ai_replies
   for each row execute function private.audit_settings();
+create trigger set_updated_at before update on public.client_ai_replies for each row execute function private.set_updated_at();
 alter table public.client_ai_replies enable row level security;
 revoke all on public.client_ai_replies from anon, authenticated, service_role;
-grant select on public.client_ai_replies to authenticated, service_role;
+grant select on public.client_ai_replies to authenticated;
+grant select, insert, update, delete on public.client_ai_replies to service_role;
 create policy client_ai_replies_select on public.client_ai_replies for select to authenticated
   using (client_id = any (array(select private.accessible_client_ids())));
 
@@ -153,10 +159,9 @@ begin
   if p_auto_pilot and private.ai_unlock_count(p_client_id) < 20 then -- [A] EN339
     raise exception 'Auto-pilot unlocks after 20 suggested replies are sent' using errcode = 'AR002';
   end if;
-  insert into public.client_ai_replies as r (client_id, auto_pilot, auto_suggest, updated_by)
-  values (p_client_id, p_auto_pilot, p_auto_suggest, (select auth.uid()))
-  on conflict (client_id) do update
-    set auto_pilot = excluded.auto_pilot, auto_suggest = excluded.auto_suggest, updated_by = excluded.updated_by, updated_at = now();
+  insert into public.client_ai_replies as r (client_id, auto_pilot, auto_suggest)
+  values (p_client_id, p_auto_pilot, p_auto_suggest)
+  on conflict (client_id) do update set auto_pilot = excluded.auto_pilot, auto_suggest = excluded.auto_suggest;
 end;
 $$;
 revoke execute on function public.ai_replies_set(bigint, boolean, boolean) from public, anon, authenticated, service_role;
@@ -337,12 +342,15 @@ create table public.conversation_suggestions (
   client_id bigint not null references public.clients (id) on delete cascade,
   body text not null check (char_length(body) between 1 and 320),
   nonce uuid not null unique,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
+create index conversation_suggestions_client_idx on public.conversation_suggestions (client_id);
+create trigger set_updated_at before update on public.conversation_suggestions for each row execute function private.set_updated_at();
 alter table public.conversation_suggestions enable row level security;
 revoke all on public.conversation_suggestions from anon, authenticated, service_role;
 grant select on public.conversation_suggestions to authenticated;
-grant select, delete on public.conversation_suggestions to service_role;
+grant select, insert, update, delete on public.conversation_suggestions to service_role;
 create policy conversation_suggestions_select on public.conversation_suggestions for select to authenticated
   using (client_id = any (array(select private.accessible_client_ids())));
 

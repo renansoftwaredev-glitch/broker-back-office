@@ -359,14 +359,14 @@ isOneToOne: false
                   ]
                 },"client_ai_replies": {
                   Row: {
-                    "auto_pilot": boolean,"auto_suggest": boolean,"client_id": number,"updated_at": string,"updated_by": string | null
+                    "auto_pilot": boolean,"auto_suggest": boolean,"client_id": number,"created_at": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "auto_pilot"?: boolean,"auto_suggest"?: boolean,"client_id": number,"updated_at"?: string,"updated_by"?: string | null
+                    "auto_pilot"?: boolean,"auto_suggest"?: boolean,"client_id": number,"created_at"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "auto_pilot"?: boolean,"auto_suggest"?: boolean,"client_id"?: number,"updated_at"?: string,"updated_by"?: string | null
+                    "auto_pilot"?: boolean,"auto_suggest"?: boolean,"client_id"?: number,"created_at"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -437,14 +437,14 @@ isOneToOne: false
                   ]
                 },"client_business_hours": {
                   Row: {
-                    "client_id": number,"closes": string,"created_at": string,"id": number,"opens": string,"weekday": number
+                    "client_id": number,"closes": string,"created_at": string,"id": number,"opens": string,"updated_at": string,"weekday": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"closes": string,"created_at"?: string,"id"?: never,"opens": string,"weekday": number
+                    "client_id": number,"closes": string,"created_at"?: string,"id"?: never,"opens": string,"updated_at"?: string,"weekday": number
                   }
                   Update: {
-                    "client_id"?: number,"closes"?: string,"created_at"?: string,"id"?: never,"opens"?: string,"weekday"?: number
+                    "client_id"?: number,"closes"?: string,"created_at"?: string,"id"?: never,"opens"?: string,"updated_at"?: string,"weekday"?: number
                   }
                   Relationships: [
                     {
@@ -963,14 +963,14 @@ isOneToOne: false
                   ]
                 },"conversation_suggestions": {
                   Row: {
-                    "body": string,"client_id": number,"conversation_id": number,"created_at": string,"nonce": string
+                    "body": string,"client_id": number,"conversation_id": number,"created_at": string,"nonce": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "body": string,"client_id": number,"conversation_id": number,"created_at"?: string,"nonce": string
+                    "body": string,"client_id": number,"conversation_id": number,"created_at"?: string,"nonce": string,"updated_at"?: string
                   }
                   Update: {
-                    "body"?: string,"client_id"?: number,"conversation_id"?: number,"created_at"?: string,"nonce"?: string
+                    "body"?: string,"client_id"?: number,"conversation_id"?: number,"created_at"?: string,"nonce"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
