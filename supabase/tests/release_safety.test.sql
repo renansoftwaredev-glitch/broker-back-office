@@ -270,11 +270,14 @@ delete from private.webhook_health;
 -- late: an hourly job that last ran 3 hours ago; a job with no run is late only once the check has watched for twice its schedule
 select pg_temp.ran('signing-expire', 'succeeded', interval '3 hours');
 select pg_temp.ran('signing-stuck', 'succeeded', interval '30 minutes');
+-- C165: first seen long ago, so only the check's own short watch holds it back below
+update private.cron_jobs_seen set first_seen = now() - interval '3 hours' where jobid = (select jobid from cron.job where jobname = 'invoice-overdue-sweep');
 select private.health_check();
 select ok(exists (select 1 from health_problems where key = 'cron_late:signing-expire' and resolved_at is null), 'an hourly job not run for 3 hours is late');
 select ok(not exists (select 1 from health_problems where key = 'cron_late:signing-stuck'), 'an hourly job that ran 30 minutes ago is not');
 select ok(not exists (select 1 from health_problems where key = 'cron_late:invoice-overdue-sweep'), 'a job with no run is not late while the check has not watched long');
 select pg_temp.ran('health-check', 'succeeded', interval '3 hours');
+update private.cron_jobs_seen set first_seen = now() where jobid = (select jobid from cron.job where jobname = 'invoice-overdue-sweep');
 select private.health_check();
 select ok(not exists (select 1 from health_problems where key = 'cron_late:invoice-overdue-sweep'),
   'C165: nor while the job itself was first seen less than twice its schedule ago');

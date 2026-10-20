@@ -57,7 +57,8 @@ begin
            'In Supabase, SQL editor, check the job is listed and active (docs/go-live.md section 11, step (b)). If every job is late, ' ||
            'pg_cron has stopped: restart the project (Settings, General, Restart project) and ask for help if it stays late.'
     from jobs, watching
-    where jobs.every is not null and coalesce(jobs.last_start, greatest(watching.since, jobs.first_seen)) < now() - 2 * jobs.every
+    where jobs.every is not null and coalesce(jobs.last_start, watching.since) < now() - 2 * jobs.every
+      and coalesce(jobs.last_start, jobs.first_seen) < now() - 2 * jobs.every
     union all
     select 'webhook_failing:' || w.provider || '.' || w.account,
            case
