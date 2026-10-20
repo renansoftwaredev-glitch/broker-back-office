@@ -231,7 +231,9 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     let { error: extraError } = await db.update("messages", extra).eq("id", messageId);
     // a suggestion already used (its nonce marks another message, EN339): this one is recorded without the mark
     if (extraError?.code === "23505" && message.aiNonce) {
-      const { ai_assist: _assist, ai_nonce: _nonce, ...rest } = extra as Record<string, unknown>;
+      const rest: Record<string, unknown> = { ...extra };
+      delete rest.ai_assist;
+      delete rest.ai_nonce;
       extraError = Object.keys(rest).length > 0 ? (await db.update("messages", rest).eq("id", messageId)).error : null;
     }
     if (extraError) console.error("one-off message: its number or copies were not recorded", { code: extraError.code, clientId: to.clientId, messageId });

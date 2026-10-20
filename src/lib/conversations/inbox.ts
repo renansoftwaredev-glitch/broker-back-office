@@ -1,7 +1,7 @@
 import "server-only";
 import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
-import { rows } from "@/lib/data/load";
+import { row, rows } from "@/lib/data/load";
 import { type Channel, type InboxFilters, whenWords } from "./words";
 
 // The inbox's reads (Task R4a-1), each with the member's own session: conversation_list and conversation_counts are security invoker, and
@@ -85,16 +85,16 @@ const THREAD_LIMIT = 200;
  *  contact pane shows. null when the member cannot read it or it does not exist (the same answer). */
 export async function readThread(supabase: Supabase, clientId: number, conversationId: number) {
   const conversation = rows(
-    await supabase.from("conversations").select("id, contact_id, unread, archived_at, inbound_seq, last_channel").eq("client_id", clientId).eq("id", conversationId).limit(1),
+    await supabase.from("conversations").select("id, contact_id, unread, archived_at, inbound_seq, last_channel, ai_pause, ai_paused_at").eq("client_id", clientId).eq("id", conversationId).limit(1),
     "load the conversation",
   )[0];
   if (!conversation) return null;
   const mine = { client_id: clientId, contact_id: conversation.contact_id };
-  const [contact, messages, calls, star, deals, tasks, scheduled, notes] = await Promise.all([
+  const [contact, messages, calls, star, deals, tasks, scheduled, notes, suggestion] = await Promise.all([
     supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).maybeSingle(),
     supabase
       .from("messages")
-      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc, ai_assist")
+      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc, ai_assist, ai_sources")
       .match(mine)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
@@ -130,6 +130,8 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(THREAD_LIMIT),
+    // Task R4c-2: the waiting auto-suggestion, if any
+    supabase.from("conversation_suggestions").select("body, nonce, created_at").eq("client_id", clientId).eq("conversation_id", conversationId).maybeSingle(),
   ]);
   if (contact.error) throw new Error(`could not load the contact (${contact.error.code})`);
   if (!contact.data) return null; // deleted meanwhile (C163): not found, like a missing conversation
@@ -147,6 +149,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     tasks: rows(tasks, "load the tasks"),
     scheduled: rows(scheduled, "load the scheduled messages"),
     notes: noteRows,
+    suggestion: row(suggestion, "load the suggestion"),
   };
 }
 

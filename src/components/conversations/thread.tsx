@@ -1,4 +1,4 @@
-import { CalendarClock, Mail, MessageSquare, NotebookPen, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Sparkles, Voicemail } from "lucide-react";
+import { Bot, CalendarClock, Hand, Mail, MessageSquare, NotebookPen, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Sparkles, Voicemail } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { cn } from "cn";
@@ -15,6 +15,7 @@ import { callStateWords, outcomeLocked, outcomeOffered, placedWords, transcriptV
 import { Chip } from "@/components/ui/chip";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
+import { pauseOf, pausedWords, sourceWords } from "@/lib/conversations/autopilot-rules";
 import { NOTE_WORDS, noteLocked } from "@/lib/conversations/notes";
 import { SUGGEST_WORDS } from "@/lib/conversations/compose";
 import { deliveryWords, scheduledWords } from "@/lib/conversations/status";
@@ -32,6 +33,8 @@ import { callPreview, dayKey, dayWords, timeWords } from "@/lib/conversations/wo
 // Task R4b-1: the header's Call rings the person's cell, then the contact (ring-my-phone); each call says who made it, where it stands, its
 // outcome buttons (a call made or answered; changeable for 15 minutes) and Call back. Task R4b-4: the header's "Call <first name>" sits
 // beside Star and Archive, shown even when calling is not set up (pressing it says what is missing) and, disabled, for a contact with no phone
+// Task R4c-2 (staff only): a reply Auto-pilot sent says "Sent by Auto-pilot" with "What it used"; with the client's Auto-pilot on, a note
+// under the header says when it is paused in this conversation and why, and More pauses it here or turns it back on
 type Entry = { at: string } & (
   | { kind: "message"; m: Thread["messages"][number] }
   | { kind: "call"; c: Thread["calls"][number] }
@@ -39,7 +42,7 @@ type Entry = { at: string } & (
   | { kind: "note"; n: Thread["notes"][number] }
 );
 
-export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer, calling }: {
+export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer, calling, autoPilot = false }: {
   clientId: number;
   userId: string;
   timeZone: string;
@@ -49,6 +52,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
   listHref: string;
   composer: ComposerProps;
   calling: { ready: CallReady; admin: boolean };
+  autoPilot?: boolean; // the client's Auto-pilot is on
 }) {
   const { conversation, contact } = thread;
   const name = contactName(contact);
@@ -63,6 +67,8 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const keyOf = (e: Entry) => `${e.kind}-${e.kind === "message" ? e.m.id : e.kind === "call" ? e.c.id : e.kind === "scheduled" ? e.s.id : e.n.id}`;
   const contactHref = `/clients/${clientId}/contacts/${contact.id}`;
+  const lastStaffAt = thread.messages.find((m) => m.direction === "out" && m.sent_by)?.created_at ?? null; // newest first
+  const paused = autoPilot ? pauseOf({ aiPause: conversation.ai_pause, aiPausedAt: conversation.ai_paused_at, lastStaffAt, now }) : null;
 
   return (
     <>
@@ -93,8 +99,15 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
           contactHref={contactHref}
           listHref={listHref}
           exportHref={`/clients/${clientId}/conversations/export`}
+          autoPilot={autoPilot ? (paused === "paused" || paused === "handover" ? "paused" : "on") : null}
         />
       </header>
+      {paused && (
+        <p role="note" data-slot="auto-pilot-paused" className="flex items-start gap-2.5 border-b bg-warning-soft px-4 py-3 text-sm md:px-5">
+          <Hand aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+          <span>{pausedWords(paused, conversation.ai_pause, first)}</span>
+        </p>
+      )}
 
       {/* focusable, so the keyboard scrolls it (WCAG 2.1.1) */}
       <div role="region" aria-label={`Messages and calls with ${name}, oldest first`} tabIndex={0} className="flex min-h-32 flex-1 flex-col-reverse overflow-y-auto max-md:h-[60dvh] max-md:flex-none">
@@ -171,8 +184,14 @@ function MessageEntry({ m, first, timeZone, day, sender }: { m: Thread["messages
           <span className="sr-only">, {day}</span>
         </span>
         {automated && <Chip tone="info">Automated</Chip>}
-        {/* Task R4c-1: staff only; the contact never sees it */}
-        {m.ai_assist && (
+        {/* Task R4c-1: staff only; the contact never sees it. Task R4c-2: Auto-pilot's own replies */}
+        {m.ai_assist === "auto" && (
+          <Chip tone="info" data-slot="ai-assist">
+            <Bot aria-hidden="true" />
+            Sent by Auto-pilot
+          </Chip>
+        )}
+        {m.ai_assist && m.ai_assist !== "auto" && (
           <Chip tone="info" data-slot="ai-assist">
             <Sparkles aria-hidden="true" />
             {SUGGEST_WORDS.label}
@@ -191,6 +210,16 @@ function MessageEntry({ m, first, timeZone, day, sender }: { m: Thread["messages
         {m.body || <span className="italic opacity-80">No text</span>}
       </div>
       {delivery && <p className={cn("text-xs", bad ? "text-destructive" : "text-muted-foreground")}>{delivery}</p>}
+      {m.ai_assist === "auto" && sourceWords(m.ai_sources, first).length > 0 && (
+        <details className="text-right text-xs text-muted-foreground">
+          <summary className="cursor-pointer underline underline-offset-4 hover:no-underline">What it used</summary>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {sourceWords(m.ai_sources, first).map((words) => (
+              <li key={words}>{words}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </li>
   );
 }

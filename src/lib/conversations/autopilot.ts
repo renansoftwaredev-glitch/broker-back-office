@@ -12,7 +12,7 @@
 //  * Auto-suggest (the switch on, and Auto-pilot not answering): one "reply" suggestion for the composer, stored with its nonce; nothing sent.
 // Logs are codes and ids only.
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
@@ -22,7 +22,7 @@ import type { Providers } from "@/lib/automation/run";
 import type { Database } from "@/lib/database.types";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
-import { autoRequestId, beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
+import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
 import { hoursInput, hoursState } from "./hours";
 import { replyInput, THREAD_MESSAGES } from "./suggest";
 
@@ -30,6 +30,12 @@ export const AI_REPLY_BATCH = 5; // [A] conversations claimed per tick
 // [A] the time one is given: a tick claims no more than its time left allows. ponytail: a reply started just before the deadline may run
 // AI_TIMEOUT_MS (20 s) and its send past it, inside the route's 60 s; a per-call deadline if replies get slow
 const AI_REPLY_MS = 3_000;
+
+/** Task R4c-2: the send's request id for the burst ending at the newest text: a retried claim finds the message already made and never sends twice. */
+export function autoRequestId(clientId: number, newestTextId: number): string {
+  const hex = createHash("sha256").update(`auto-reply:${clientId}:${newestTextId}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 
 type Claimed = { conversation_id: number; client_id: number; contact_id: number; locked_until: string; quiet: boolean };
 type Message = { id: number; direction: string; channel: string; status: string; body: string | null; client_number: string | null };

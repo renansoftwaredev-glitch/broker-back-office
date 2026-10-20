@@ -2,17 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   AUTO_PER_DAY,
   asksForPerson,
-  autoRequestId,
   beforeCall,
   HANDOVER_WORDS,
   pauseOf,
+  pausedWords,
   replyProblem,
+  sourceWords,
   SETTLE_SECONDS,
   STAFF_PAUSE_MS,
   touchesTopic,
   UNLOCK_AT,
   unlockWords,
 } from "@/lib/conversations/autopilot-rules";
+import { autoRequestId } from "@/lib/conversations/autopilot";
 
 // Task R4c-2 (EN354): when Auto-pilot hands a conversation to a person instead of answering, when it is paused there, and the unlock words.
 
@@ -98,5 +100,27 @@ describe("words and ids", () => {
     expect(autoRequestId(7, 42)).toBe(autoRequestId(7, 42));
     expect(autoRequestId(7, 42)).not.toBe(autoRequestId(7, 43));
     expect(autoRequestId(7, 42)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+});
+
+describe("what the thread shows staff", () => {
+  it("says what an auto reply used, in words", () => {
+    expect(sourceWords({ keys: ["thread.messages", "contact.first_name", "stage.name", "business.name", "business.hours"], messages: [3, 2, 1] }, "Ann")).toEqual([
+      "The last 3 messages in this conversation",
+      "Ann's first name",
+      "The deal's stage",
+      "The business's name",
+      "The business hours",
+    ]);
+    expect(sourceWords({ keys: ["thread.messages"], messages: [1] }, null)).toEqual(["The last message in this conversation"]);
+    expect(sourceWords(null, "Ann")).toEqual([]);
+    expect(sourceWords({ keys: ["unknown.key"], messages: [] }, "Ann")).toEqual([]);
+  });
+  it("says why it is paused here", () => {
+    expect(pausedWords("paused", "paused", "Ann")).toBe("Auto-pilot is paused in this conversation. Turn it back on from More.");
+    expect(pausedWords("handover", "person", "Ann")).toBe(
+      "Auto-pilot handed this conversation to a person: the contact asked for a person. A task is waiting, and Ann has the tag Needs a person. It stays paused until a team member replies, then 24 hours more, or turn it back on from More.",
+    );
+    expect(pausedWords("staff", null, "Ann")).toBe("Auto-pilot is paused here for 24 hours after a team member's reply.");
   });
 });

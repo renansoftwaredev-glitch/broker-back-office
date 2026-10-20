@@ -270,3 +270,17 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     }
   });
 }
+
+// ---------------------------------------------------------------- Auto-pilot in one conversation (Task R4c-2)
+
+/** "Pause Auto-pilot here" (on) and "Turn Auto-pilot back on here" (off; it also ends a handover). Any member who reaches the conversation;
+ *  one they do not reach answers as one that does not exist (CV001). */
+export async function pauseAutoPilot(input: { id: number; on: boolean }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(archiveSchema, input);
+    const { error } = await supabase.rpc("conversation_ai_pause", { p_id: data.id, p_on: data.on });
+    if (error) throw dbFailure(error, "change Auto-pilot in this conversation");
+    refresh();
+    return { ok: true, data: null };
+  });
+}

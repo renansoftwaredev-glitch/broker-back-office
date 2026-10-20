@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarClock, LoaderCircle, NotebookPen, Send, Sparkles } from "lucide-react";
+import { CalendarClock, LoaderCircle, NotebookPen, Pencil, Send, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -37,7 +37,10 @@ import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 //   the person edits and sends; nothing goes by itself. While the words are the suggestion's, "Suggested by AI" shows beside Message; any
 //   edit clears it. A second press replaces an unedited suggestion, and asks first ("Replace your draft?") when the words are the person's
 //   own. While it writes, the message box is read only, so nothing typed meanwhile is lost. Send carries the suggestion and its proof, so the
-//   message records that it came from one (suggested or edited); Send later does not.
+//   message records that it came from one (suggested or edited); Send later does too (Task R4c-2, EN339).
+// - Task R4c-2: a suggestion written when a text came in (the client's "Suggest a reply when a text comes in") waits above the box as
+//   "Suggested reply", with Send (it goes as written, marked suggested) and Edit (it fills the message box with its label, as a pressed Suggest
+//   reply does). It shows while it is newer than the thread's newest message (the page decides), and once per page after either button.
 
 type Channel = "sms" | "email";
 type Mode = Channel | "note";
@@ -64,6 +67,8 @@ export type ComposerProps = {
   team: { userId: string; email: string }[];
   // Task R4c-1: Suggest reply shows (the AI guards pass for this client; past the month's AI it shows and says so when pressed)
   suggest: boolean;
+  // Task R4c-2: the waiting auto-suggestion (a text) with this member's proof; null when there is none newer than the newest message
+  waiting?: { text: string; proof: string | null } | null;
 };
 type Draft = { body: string; subject: string; cc: string; bcc: string };
 const EMPTY: Draft = { body: "", subject: "", cc: "", bcc: "" };
@@ -125,6 +130,8 @@ export function Composer(props: ComposerProps) {
   const replaceButton = useRef<HTMLButtonElement>(null);
   const suggestButton = useRef<HTMLButtonElement>(null);
   const fresh = !noting && suggested !== null && suggested.channel === channel && draft.body === suggested.text;
+  const [waitingUsed, setWaitingUsed] = useState(false);
+  const waiting = !waitingUsed && off.sms === null ? (props.waiting ?? null) : null;
 
   // a draft left here before comes back (after the first render, so the server's page and this one agree)
   useEffect(() => {
@@ -284,6 +291,43 @@ export function Composer(props: ComposerProps) {
     setNotice(SUGGEST_WORDS.filled);
     body.current?.focus();
   }
+  // the waiting suggestion into the message box (a text), labelled as a pressed Suggest reply's is
+  function editWaiting() {
+    if (!waiting) return;
+    flushSync(() => {
+      if (noting || channel !== "sms") switchTo("sms");
+      setDraft((latest) => {
+        const updated = { ...latest, body: waiting.text };
+        writeDraft(draftKey(userId, conversationId, "sms"), updated);
+        return updated;
+      });
+      setSuggested({ text: waiting.text, proof: waiting.proof, channel: "sms" });
+      setWaitingUsed(true);
+    });
+    setNotice(SUGGEST_WORDS.filled);
+    body.current?.focus();
+  }
+  // the waiting suggestion as written; the person's own draft in the box stays
+  async function sendWaiting() {
+    if (busy || !waiting) return;
+    setNotice("");
+    const done = await submit(() =>
+      sendContactMessage({
+        contact_id: contactId,
+        channel: "sms",
+        subject: "",
+        body: waiting.text,
+        ...(from ? { from } : {}),
+        request_id: crypto.randomUUID(),
+        suggestion: waiting.proof ? { text: waiting.text, proof: waiting.proof } : null,
+      }),
+    );
+    if (!done) return;
+    setWaitingUsed(true);
+    setNotice(done.status === "demo" ? "Demo: not sent." : "Sent.");
+    router.refresh();
+    status.current?.focus();
+  }
   function keepDraft() {
     setAsking(false);
     suggestButton.current?.focus();
@@ -327,7 +371,9 @@ export function Composer(props: ComposerProps) {
   async function schedule(at: string) {
     if (busy || off[channel]) return;
     setNotice("");
-    const done = await submit(() => scheduleMessage({ ...message(channel), at }));
+    // the suggestion the words came from goes with them (Task R4c-2, EN339)
+    const suggestion = suggested?.channel === channel && suggested.proof ? { text: suggested.text, proof: suggested.proof } : null;
+    const done = await submit(() => scheduleMessage({ ...message(channel), at, suggestion }));
     if (!done) return;
     if ("quietUntil" in done) return setLater({ at, quiet: done.quietUntil });
     sent(COMPOSE_WORDS.scheduled);
@@ -361,6 +407,25 @@ export function Composer(props: ComposerProps) {
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate aria-label={`Reply to ${name}`} className="flex flex-col gap-2.5">
       {/* a refusal says why above the composer, and the text stays */}
       <FormError id={`${id}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      {waiting && (
+        <section aria-labelledby={`${id}-waiting`} data-slot="auto-suggestion" className="flex flex-col gap-2 rounded-md border border-l-4 border-info/60 border-l-info bg-card p-3">
+          <p id={`${id}-waiting`} className="flex items-center gap-1.5 text-sm font-semibold text-info">
+            <Sparkles aria-hidden="true" className="size-3.5" />
+            Suggested reply
+          </p>
+          <p className="text-sm leading-[1.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]">{waiting.text}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" disabled={busy} aria-label="Send the suggested reply" onClick={() => void sendWaiting()}>
+              <Send aria-hidden="true" />
+              Send
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={busy} aria-label="Edit the suggested reply" onClick={editWaiting}>
+              <Pencil aria-hidden="true" />
+              Edit
+            </Button>
+          </div>
+        </section>
+      )}
       {offer && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <Button type="button" variant="outline" size="sm" onClick={() => switchTo("email")}>

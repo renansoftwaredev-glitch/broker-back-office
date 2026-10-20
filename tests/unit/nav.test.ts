@@ -115,14 +115,15 @@ describe("settings", () => {
   });
   it("leaves out owner-and-admin pages for staff, and other packs' pages", () => {
     const staff = settingsFor({ admin: false, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(staff).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "my-calls", "ghl", "sync"]);
+    expect(staff).toEqual(["locations", "business-hours", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "ghl", "sync"]);
     const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(admin).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    expect(admin).toEqual(["locations", "business-hours", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"]);
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(funding).toEqual(expect.arrayContaining(["registrations", "fees", "authorizations", "vault-log"]));
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("fees");
     // Task R4b-4: Phone numbers is for clients that text through Twilio; funding and credit repair text through GoHighLevel only
     expect(funding).not.toContain("phone-numbers");
+    expect(funding).not.toContain("ai-replies"); // Task R4c-2: never for funding and credit repair
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("phone-numbers");
     expect(settingsFor({ admin: true, packKey: null }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("phone-numbers");
   });

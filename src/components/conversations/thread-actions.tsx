@@ -1,6 +1,6 @@
 "use client";
 
-import { Archive, ArchiveRestore, EllipsisVertical, FileDown, MailOpen, Star, UserRound } from "lucide-react";
+import { Archive, ArchiveRestore, Bot, EllipsisVertical, FileDown, MailOpen, Pause, Star, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactElement, useEffect, useRef, useState } from "react";
@@ -10,7 +10,7 @@ import { leaveThread } from "@/components/conversations/thread-focus";
 import { buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { archiveConversation, markConversationRead, markConversationUnread, starConversation } from "@/lib/actions/conversations";
+import { archiveConversation, markConversationRead, markConversationUnread, pauseAutoPilot, starConversation } from "@/lib/actions/conversations";
 import type { ActionResult } from "@/lib/actions/result";
 import { exportProblem } from "@/lib/conversations/export";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
@@ -23,10 +23,11 @@ import { OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 // Each change tells the list and the sidebar's badge ("conversations:changed"); the page refreshes itself (the actions call refresh).
 // Task R4a-3: a text that comes in while the thread is open and in view (a live update brings it, with a higher `seen`) is marked read too,
 // up to what the page now shows. "More" holds Export conversation (CSV): a POST from a form here, so the conversation is in the body, never
-// in an address.
+// in an address. Task R4c-2: with the client's Auto-pilot on, "Pause Auto-pilot here" (or "Turn Auto-pilot back on here" while it is paused
+// there) sits in More too.
 const told = (id: number, unread: number) => window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED, { detail: { id, unread } }));
 
-export function ThreadActions({ id, unread, seen, starred, archived, contactHref, listHref, exportHref }: {
+export function ThreadActions({ id, unread, seen, starred, archived, contactHref, listHref, exportHref, autoPilot = null }: {
   id: number;
   unread: number;
   seen: number;
@@ -35,6 +36,7 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
   contactHref: string;
   listHref: string;
   exportHref: string;
+  autoPilot?: "on" | "paused" | null; // null: the client's Auto-pilot is off
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -162,6 +164,12 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
             <FileDown aria-hidden="true" />
             Export conversation (CSV)
           </DropdownMenuItem>
+          {autoPilot && (
+            <DropdownMenuItem onClick={() => void run(() => pauseAutoPilot({ id, on: autoPilot === "on" }), () => setProblem(""))}>
+              {autoPilot === "on" ? <Pause aria-hidden="true" /> : <Bot aria-hidden="true" />}
+              {autoPilot === "on" ? "Pause Auto-pilot here" : "Turn Auto-pilot back on here"}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <DetailsButton />

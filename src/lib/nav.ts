@@ -150,6 +150,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     label: "Business",
     pages: [
       { slug: "locations", label: "Locations", does: "Each location's address, phone number and time zone." },
+      // Task R4c-2 (EN339): when the business answers; Auto-pilot replies only inside these hours
+      { slug: "business-hours", label: "Business hours", does: "When the business is open each week. Closed days count as closed." },
       { slug: "closed-days", label: "Closed days", does: "Holidays and time off, once or every year." },
       { slug: "registrations", label: "State registrations", does: "Where the business is registered, with renewal dates and bonds.", packs: FUNDING_AND_CREDIT },
     ],
@@ -170,6 +172,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       // Task R4b-4 (EN345): not for funding and credit repair, whose texts go through GoHighLevel only (no Twilio numbers)
       { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: FUNDING_AND_CREDIT },
       { slug: "saved-replies", label: "Saved replies", does: "Short replies to insert by typing / when you write to a customer." },
+      // Task R4c-2: never for funding and credit repair (their texts are status only, and AI replies are never theirs)
+      { slug: "ai-replies", label: "AI replies", does: "Auto-pilot for texts, and a suggested reply when a text comes in.", notPacks: FUNDING_AND_CREDIT },
       { slug: "my-calls", label: "My calls", does: "The cell we ring when you press Call. Yours alone, on every client." },
     ],
   },

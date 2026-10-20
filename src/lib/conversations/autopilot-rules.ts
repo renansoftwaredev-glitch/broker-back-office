@@ -2,8 +2,6 @@
 // instead of answering: the contact asks for a person; money, prices, payments, funding or credit come up; it has answered AUTO_PER_DAY
 // times in that conversation today; or its reply names a day or time the thread does not hold. When it is paused in a conversation: a
 // person paused it (until turned back on), a handover (until a team member replies), a team member's reply (STAFF_PAUSE_MS after it).
-import { createHash } from "node:crypto";
-
 export const UNLOCK_AT = 20; // [A] EN339: suggested replies sent before Auto-pilot can be turned on
 export const SETTLE_SECONDS = 60; // [A] a burst of texts gets one answer
 export const AUTO_PER_DAY = 3; // [A] auto replies per conversation in 24 hours
@@ -61,8 +59,27 @@ export function pauseOf({ aiPause, aiPausedAt, lastStaffAt, now }: { aiPause: st
 
 export const unlockWords = (sent: number) => `${sent} of ${UNLOCK_AT} suggested replies sent`;
 
-/** The send's request id for the burst ending at the newest text: a retried claim finds the message already made and never sends twice. */
-export function autoRequestId(clientId: number, newestTextId: number): string {
-  const hex = createHash("sha256").update(`auto-reply:${clientId}:${newestTextId}`).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+// ---------------------------------------------------------------- what the thread shows staff (never the customer)
+
+/** "What it used", from an auto reply's ai_sources (the input keys and the thread's message ids), in words. */
+export function sourceWords(sources: unknown, firstName: string | null): string[] {
+  const s = sources as { keys?: unknown; messages?: unknown } | null;
+  if (!s || !Array.isArray(s.keys)) return [];
+  const count = Array.isArray(s.messages) ? s.messages.length : 0;
+  const words: Record<string, string> = {
+    "thread.messages": count === 1 ? "The last message in this conversation" : `The last ${count} messages in this conversation`,
+    "contact.first_name": firstName ? `${firstName}'s first name` : "The contact's first name",
+    "stage.name": "The deal's stage",
+    "business.name": "The business's name",
+    "business.hours": "The business hours",
+  };
+  return s.keys.flatMap((key) => (typeof key === "string" && Object.hasOwn(words, key) ? [words[key]!] : []));
+}
+
+/** Why Auto-pilot is paused in a conversation (pauseOf's answer and the conversation's ai_pause), for the note under its header. */
+export function pausedWords(state: "paused" | "handover" | "staff", reason: string | null, firstName: string): string {
+  if (state === "paused") return "Auto-pilot is paused in this conversation. Turn it back on from More.";
+  if (state === "staff") return "Auto-pilot is paused here for 24 hours after a team member's reply.";
+  const why = reason && Object.hasOwn(HANDOVER_WORDS, reason) ? HANDOVER_WORDS[reason as HandoverReason] : HANDOVER_WORDS.unsure;
+  return `Auto-pilot handed this conversation to a person: ${why}. A task is waiting, and ${firstName} has the tag Needs a person. It stays paused until a team member replies, then 24 hours more, or turn it back on from More.`;
 }
