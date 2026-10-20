@@ -22,25 +22,25 @@ const hoursSchema = z
   });
 
 /** Saves the week's hours (each weekday: closed, or up to 3 ranges), replacing what was there. */
-export async function saveBusinessHours(input: z.input<typeof hoursSchema>): Promise<ActionResult<null>> {
+export async function saveBusinessHours(input: z.input<typeof hoursSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(hoursSchema, input);
     const { error } = await supabase.rpc("business_hours_set", { p_client_id: data.clientId, p_hours: data.hours });
     if (error) throw error.code === "AR003" ? invalid({ hours: "Check the hours: each one closes after it opens, and hours on the same day do not overlap." }) : dbFailure(error, "save the business hours");
     refresh();
-    return { ok: true, data: null };
+    return { ok: true, data: true };
   });
 }
 
 const switchSchema = z.object({ clientId: recordId(), autoPilot: z.boolean(), autoSuggest: z.boolean() });
 
 /** Turns Auto-pilot and auto-suggest on or off for the client. */
-export async function setAiReplies(input: z.input<typeof switchSchema>): Promise<ActionResult<null>> {
+export async function setAiReplies(input: z.input<typeof switchSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(switchSchema, input);
     const { error } = await supabase.rpc("ai_replies_set", { p_client_id: data.clientId, p_auto_pilot: data.autoPilot, p_auto_suggest: data.autoSuggest });
     if (error) throw dbFailure(error, "change AI replies");
     refresh();
-    return { ok: true, data: null };
+    return { ok: true, data: true };
   });
 }

@@ -33,10 +33,14 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [status, setStatus] = useState("");
+  // the switches move at once; a refusal puts them back (its words under the cards)
+  const [on, setOn] = useState({ autoPilot, autoSuggest });
   const unlocked = sent >= UNLOCK_AT;
   const save = async (next: { autoPilot: boolean; autoSuggest: boolean }, words: string) => {
+    const before = on;
     setStatus("");
-    if ((await submit(() => setAiReplies({ clientId, ...next }))) === null) return;
+    setOn(next);
+    if ((await submit(() => setAiReplies({ clientId, ...next }))) === null) return setOn(before);
     setStatus(words);
     router.refresh();
   };
@@ -52,9 +56,9 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
             id="auto-pilot"
             label="Auto-pilot for texts"
             note="Answers texts as the business during business hours, through every sending rule. Hands a conversation to a person when it should."
-            checked={autoPilot}
-            disabled={off || (!unlocked && !autoPilot)}
-            onChange={(on) => save({ autoPilot: on, autoSuggest }, on ? "Auto-pilot is on." : "Auto-pilot is off.")}
+            checked={on.autoPilot}
+            disabled={off || (!unlocked && !on.autoPilot)}
+            onChange={(value) => save({ ...on, autoPilot: value }, value ? "Auto-pilot is on." : "Auto-pilot is off.")}
           />
           {unlocked ? (
             <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -72,7 +76,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
               </p>
             </div>
           )}
-          {autoPilot && !hoursSet && (
+          {on.autoPilot && !hoursSet && (
             <p className="text-sm text-warning">
               No business hours are set, so Auto-pilot does not reply. <AppLink href={`/clients/${clientId}/settings/business-hours`}>Set business hours</AppLink>
             </p>
@@ -93,9 +97,9 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
             id="auto-suggest"
             label="Suggest a reply when a text comes in"
             note="A suggested reply waits above the message box. Nothing is sent until someone presses Send."
-            checked={autoSuggest}
+            checked={on.autoSuggest}
             disabled={off}
-            onChange={(on) => save({ autoPilot, autoSuggest: on }, on ? "Suggested replies are on." : "Suggested replies are off.")}
+            onChange={(value) => save({ ...on, autoSuggest: value }, value ? "Suggested replies are on." : "Suggested replies are off.")}
           />
         </div>
       </div>
