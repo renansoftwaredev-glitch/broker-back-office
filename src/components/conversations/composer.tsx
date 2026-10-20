@@ -408,7 +408,7 @@ export function Composer(props: ComposerProps) {
       {/* a refusal says why above the composer, and the text stays */}
       <FormError id={`${id}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       {waiting && (
-        <section aria-labelledby={`${id}-waiting`} data-slot="auto-suggestion" className="flex flex-col gap-2 rounded-md border border-l-4 border-info/60 border-l-info bg-card p-3">
+        <section aria-labelledby={`${id}-waiting`} data-slot="auto-suggestion" className="flex flex-col gap-2 rounded-md border border-info/50 bg-card p-3 shadow-xs">
           <p id={`${id}-waiting`} className="flex items-center gap-1.5 text-sm font-semibold text-info">
             <Sparkles aria-hidden="true" className="size-3.5" />
             Suggested reply
