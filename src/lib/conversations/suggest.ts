@@ -5,7 +5,7 @@
 // summary uses, read from ai_step_facts. And the proof a suggestion carries back to Send, so a sent message records `suggested` (as
 // written) or `edited` only for words this member was really given for this contact and channel; the words themselves are never stored.
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { type AiFacts, aiBlocked } from "@/lib/ai/step";
 import type { REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { mask } from "@/lib/calls/transcript-text";
@@ -26,7 +26,7 @@ const hide = (text: string) => mask(text).replace(EMAIL, "[removed]").replace(PH
 type ReplyInput = Partial<Record<(typeof REPLY_INPUT_KEYS)[number], string>>;
 
 /** The AI's input for a suggestion. `messages` newest first (as read); the thread comes out oldest first, the newest lines that fit. */
-export function replyInput(p: { messages: { direction: "in" | "out"; body: string | null }[]; firstName: string | null; stage: string | null; business: string }): ReplyInput {
+export function replyInput(p: { messages: { direction: "in" | "out"; body: string | null }[]; firstName: string | null; stage: string | null; business: string; hours?: string }): ReplyInput {
   const lines: string[] = [];
   let size = 0;
   for (const m of p.messages) {
@@ -39,7 +39,7 @@ export function replyInput(p: { messages: { direction: "in" | "out"; body: strin
     lines.push(line);
   }
   const name = (value: string | null) => value?.trim().slice(0, NAME_MAX) || undefined;
-  const input: ReplyInput = { "thread.messages": lines.reverse().join("\n"), "contact.first_name": name(p.firstName), "stage.name": name(p.stage), "business.name": name(p.business) };
+  const input: ReplyInput = { "thread.messages": lines.reverse().join("\n"), "contact.first_name": name(p.firstName), "stage.name": name(p.stage), "business.name": name(p.business), "business.hours": p.hours };
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as ReplyInput;
 }
 
@@ -53,27 +53,34 @@ export function replyBlocked(statusOnly: boolean, facts: AiFacts | null): "off" 
 // ---------------------------------------------------------------- the proof
 
 type Who = { userId: string; contactId: number; channel: "sms" | "email" };
+export type Assist = { assist: "suggested" | "edited"; nonce: string };
 // LINK_TOKEN_SECRET (32 bytes or more, as links.ts), with its own label so a proof is never a link token. Without it nothing is recorded.
 const key = () => {
   const secret = process.env.LINK_TOKEN_SECRET;
   return secret !== undefined && Buffer.byteLength(secret, "utf8") >= 32 ? secret : null;
 };
-const tag = (secret: string, who: Who, text: string) =>
-  createHmac("sha256", secret).update(JSON.stringify(["reply-suggestion", who.userId, who.contactId, who.channel, text.trim()])).digest("base64url");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const tag = (secret: string, who: Who, nonce: string, text: string) =>
+  createHmac("sha256", secret).update(JSON.stringify(["reply-suggestion", who.userId, who.contactId, who.channel, nonce, text.trim()])).digest("base64url");
 
-/** The proof that `text` was suggested to this member for this contact and channel; null without a secret. */
-export function suggestionProof(p: Who & { text: string }): string | null {
+/** The proof that `text` was suggested to this member for this contact and channel: "<nonce>.<mac>"; null without a secret. Task R4c-2
+ *  (EN339): the nonce is the suggestion's own (a waiting auto-suggestion's), else a new one; the sent message stores it under a unique
+ *  index, so one suggestion marks at most one message. */
+export function suggestionProof(p: Who & { text: string; nonce?: string }): string | null {
   const secret = key();
-  return secret ? tag(secret, p, p.text) : null;
+  const nonce = p.nonce ?? randomUUID();
+  return secret ? `${nonce}.${tag(secret, p, nonce, p.text)}` : null;
 }
 
-/** How a sent message came from a suggestion: `suggested` (the words as given), `edited`, or null (no suggestion, or a proof that does
- *  not hold for this member, contact, channel and words). */
-export function assistOf(p: Who & { suggestion: { text: string; proof: string } | null | undefined; body: string }): "suggested" | "edited" | null {
+/** How a sent message came from a suggestion: `suggested` (the words as given) or `edited`, with the suggestion's nonce; or null (no
+ *  suggestion, or a proof that does not hold for this member, contact, channel, nonce and words). */
+export function assistOf(p: Who & { suggestion: { text: string; proof: string } | null | undefined; body: string }): Assist | null {
   const secret = key();
   if (!secret || !p.suggestion) return null;
-  const expected = Buffer.from(tag(secret, p, p.suggestion.text));
-  const given = Buffer.from(p.suggestion.proof);
+  const [nonce, mac] = p.suggestion.proof.split(".");
+  if (!nonce || !mac || !UUID.test(nonce)) return null;
+  const expected = Buffer.from(tag(secret, p, nonce, p.suggestion.text));
+  const given = Buffer.from(mac);
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
-  return p.body.trim() === p.suggestion.text.trim() ? "suggested" : "edited";
+  return { assist: p.body.trim() === p.suggestion.text.trim() ? "suggested" : "edited", nonce };
 }

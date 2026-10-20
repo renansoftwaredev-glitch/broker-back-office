@@ -9,6 +9,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { AiError, type AiFacts, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
+import { hoursInput } from "@/lib/conversations/hours";
 import { readInbox, type InboxRow } from "@/lib/conversations/inbox";
 import { mentionsIn } from "@/lib/conversations/notes";
 import { replyBlocked, replyInput, SUGGEST_WORDS, suggestionProof, THREAD_MESSAGES } from "@/lib/conversations/suggest";
@@ -202,11 +203,11 @@ const suggestSchema = z.object({ conversationId: recordId(), channel: z.enum(["s
 export async function suggestReply(input: { conversationId: number; channel: "sms" | "email" }): Promise<ActionResult<{ text: string; proof: string | null }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(suggestSchema, input);
-    const { data: conversation, error } = await supabase.from("conversations").select("client_id, contact_id, clients!inner(pack_key, name, agencies!clients_agency_id_fkey(is_demo))").eq("id", data.conversationId).maybeSingle();
+    const { data: conversation, error } = await supabase.from("conversations").select("client_id, contact_id, clients!inner(pack_key, name, timezone, agencies!clients_agency_id_fkey(is_demo))").eq("id", data.conversationId).maybeSingle();
     if (error) throw dbFailure(error, "read the conversation");
     if (!conversation) throw dbFailure({ code: "CV001" }, "read the conversation");
     const { client_id: clientId, contact_id: contactId } = conversation;
-    const client = conversation.clients as { pack_key: string | null; name: string; agencies: { is_demo: boolean } | null };
+    const client = conversation.clients as { pack_key: string | null; name: string; timezone: string; agencies: { is_demo: boolean } | null };
     // fix round 1 (review m2): a demo agency never spends on Trifecta's key, as a demo client's workflow AI steps never do
     if (isStatusOnly(client.pack_key) || client.agencies?.is_demo === true) throw fail(SUGGEST_WORDS.off);
     const { data: allowed, error: takeError } = await supabase.rpc("reply_suggest_take", { p_client_id: clientId });
@@ -223,7 +224,8 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
 
     // the inputs, read as the member: the newest messages that reached (or came from) the contact, their first name, the open deal's stage
     const mine = { client_id: clientId, contact_id: contactId };
-    const [messages, contact, deal] = await Promise.all([
+    // Task R4c-2: the business's hours and closed days, so the reply never promises a time outside them
+    const [messages, contact, deal, hours, closed] = await Promise.all([
       supabase
         .from("messages")
         .select("direction, body")
@@ -234,14 +236,17 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
         .limit(THREAD_MESSAGES),
       supabase.from("contacts").select("first_name").eq("client_id", clientId).eq("id", contactId).maybeSingle(),
       supabase.from("opportunities").select("pipeline_stages(name)").match({ ...mine, status: "open" }).order("updated_at", { ascending: false }).limit(1),
+      supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId),
+      supabase.from("client_closed_days").select("starts_on, ends_on, repeats_yearly").eq("client_id", clientId),
     ]);
-    for (const read of [messages, contact, deal]) if (read.error) throw dbFailure(read.error, "read the conversation");
+    for (const read of [messages, contact, deal, hours, closed]) if (read.error) throw dbFailure(read.error, "read the conversation");
     const stage = (deal.data?.[0]?.pipeline_stages as { name: string } | null | undefined)?.name ?? null;
     const replyIn = replyInput({
       messages: (messages.data ?? []).map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
       firstName: contact.data?.first_name ?? null,
       stage,
       business: client.name,
+      hours: hoursInput({ hours: hours.data ?? [], closed: closed.data ?? [], timeZone: client.timezone, now: new Date() }),
     });
 
     if (ai!.plan_counts) {

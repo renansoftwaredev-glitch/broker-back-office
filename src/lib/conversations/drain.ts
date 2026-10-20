@@ -73,6 +73,8 @@ async function sendScheduled(db: ScopedDb, to: Recipient | null, providers: Prov
         ...(row.from_number && { from: row.from_number }),
         ...(row.cc.length > 0 && { cc: row.cc }),
         ...(row.bcc.length > 0 && { bcc: row.bcc }),
+        // Task R4c-2 (EN339): a suggestion sent later keeps its mark and nonce
+        ...(row.ai_assist && row.ai_nonce && { aiAssist: row.ai_assist as "suggested" | "edited", aiNonce: row.ai_nonce }),
       },
       { sms: providers.sms, email: providers.email },
     );

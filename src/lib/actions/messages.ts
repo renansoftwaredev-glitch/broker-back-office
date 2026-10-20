@@ -86,7 +86,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
       ...(data.from && { from: data.from }),
       ...(data.cc?.length && { cc: data.cc }),
       ...(data.bcc?.length && { bcc: data.bcc }),
-      ...(aiAssist && { aiAssist }),
+      ...(aiAssist && { aiAssist: aiAssist.assist, aiNonce: aiAssist.nonce }),
     });
   });
 }
@@ -95,7 +95,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
 
 // "YYYY-MM-DDTHH:MM" as the <input type="datetime-local"> holds it, read in the client's zone
 const at = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Choose a date and time");
-const laterSchema = z.object({ contact_id: recordId("Choose a contact"), ...words, at }).superRefine(rules);
+const laterSchema = z.object({ contact_id: recordId("Choose a contact"), ...words, at, suggestion }).superRefine(rules);
 const editSchema = z.object({ id: recordId(), subject: words.subject, body: words.body, cc: words.cc, bcc: words.bcc, at });
 
 export type Scheduled = { id: number } | { quietUntil: string };
@@ -141,11 +141,12 @@ const answer = (data: unknown): Scheduled => {
 /** Send later: stored to go at `at` in the client's zone; a text whose time is in the contact's quiet hours gets the next allowed time back. */
 export async function scheduleMessage(input: Omit<MessageInput, "request_id"> & { at: string }): Promise<ActionResult<Scheduled>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(laterSchema, input);
+    const { data, supabase, userId } = await begin(laterSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
     await checkNumber(supabase, to.clientId, data.from);
     const when = sendAt(data.at, to.client.timezone);
     await precheck(to, data);
+    const aiAssist = assistOf({ userId, contactId: data.contact_id, channel: data.channel, suggestion: data.suggestion, body: data.body });
     const { data: added, error } = await supabase.rpc("scheduled_message_add", {
       p_contact_id: data.contact_id,
       p_channel: data.channel,
@@ -158,6 +159,11 @@ export async function scheduleMessage(input: Omit<MessageInput, "request_id"> & 
     });
     if (error) throw refusal(error, "schedule the message");
     const scheduled = answer(added);
+    // Task R4c-2 (EN339): the suggestion's mark and nonce, copied to the message when it goes; a failure to record them never stops it
+    if ("id" in scheduled && aiAssist) {
+      const marked = await scopedDb(createAdminSupabase(), to.clientId).update("scheduled_messages", { ai_assist: aiAssist.assist, ai_nonce: aiAssist.nonce }).eq("id", scheduled.id);
+      if (marked.error) console.error("send later: the suggestion's mark was not recorded", { code: marked.error.code, clientId: to.clientId });
+    }
     if ("id" in scheduled) refresh();
     return { ok: true, data: scheduled };
   });

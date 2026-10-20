@@ -18,9 +18,11 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { suggestReply } from "@/lib/actions/conversations";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
-import { sendContactMessage } from "@/lib/actions/messages";
+import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { runAiStep } from "@/lib/ai/step";
+import { drainScheduled } from "@/lib/conversations/drain";
 import { SUGGEST_WORDS } from "@/lib/conversations/suggest";
+import { isoToWallClock } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 import { startTwilioMock, type TwilioMock } from "./mocks/twilio";
@@ -125,9 +127,12 @@ afterAll(async () => {
 test("a client with AI gets a reply on Haiku from the masked thread only; sent as given it is suggested, changed it is edited", async () => {
   const t = await thread("Suggest");
   session.client = owner.client;
+  // Task R4c-2: the business's hours go with it (every day, all day, so the words are known whatever the time)
+  const allWeek = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, opens: "00:00", closes: "23:59" }));
+  expect((await owner.client.rpc("business_hours_set", { p_client_id: t.clientId, p_hours: allWeek })).error).toBeNull();
   const before = aiCalls();
   const result = await suggestReply({ conversationId: t.conversationId, channel: "sms" });
-  expect(result).toEqual({ ok: true, data: { text: REPLY, proof: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) } });
+  expect(result).toEqual({ ok: true, data: { text: REPLY, proof: expect.stringMatching(/^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/) } });
   expect(aiCalls()).toBe(before + 1);
   expect(claude.requests.at(-1)).toEqual({ model: "claude-haiku-5-5" });
   // what the AI read: the thread masked, oldest first; the failed text, the note, the phone and the last name never
@@ -137,6 +142,7 @@ test("a client with AI gets a reply on Haiku from the masked thread only; sent a
     "thread.messages": "Contact: Hi, my card is [number removed]. Can you come Friday? Call [removed] or email [removed]",
     "contact.first_name": "Ana",
     "business.name": expect.stringMatching(/^Suggest /),
+    "business.hours": expect.stringMatching(/^Open now, until 11:59 PM\. Hours \(UTC\): Monday 12:00 AM to 11:59 PM;/),
   });
   expect(JSON.stringify(step)).not.toMatch(/4111|never went|slow payer|Silva|2125550199/);
   // what reached the model: no card, phone number or email address from the thread
@@ -150,10 +156,31 @@ test("a client with AI gets a reply on Haiku from the masked thread only; sent a
   const send = (body: string, suggestion: { text: string; proof: string } | null) =>
     sendContactMessage({ contact_id: t.contactId, channel: "sms", subject: "", body, from: t.number, request_id: randomUUID(), suggestion });
   expect(await send(text, { text, proof })).toMatchObject({ ok: true });
-  expect(await send(`${text} Thanks, Ana!`, { text, proof })).toMatchObject({ ok: true });
+  // Task R4c-2 (EN339): one suggestion marks one message; the same proof again marks nothing (the send still goes)
+  expect(await send(`${text} Again.`, { text, proof })).toMatchObject({ ok: true });
+  const again = await suggestReply({ conversationId: t.conversationId, channel: "sms" });
+  const second = (again as { data: { text: string; proof: string } }).data;
+  expect(await send(`${text} Thanks, Ana!`, second)).toMatchObject({ ok: true });
   expect(await send("Written by hand.", null)).toMatchObject({ ok: true });
-  expect(await send("Forged.", { text: "Forged.", proof: "x".repeat(43) })).toMatchObject({ ok: true });
-  expect((await assists(t.clientId)).map((m) => m.ai_assist)).toEqual(["suggested", "edited", null, null]);
+  expect(await send("Forged.", { text: "Forged.", proof: `${randomUUID()}.${"x".repeat(43)}` })).toMatchObject({ ok: true });
+  expect((await assists(t.clientId)).map((m) => m.ai_assist)).toEqual(["suggested", null, "edited", null, null]);
+  const nonces = ok(await admin.from("messages").select("ai_nonce").eq("client_id", t.clientId).not("ai_nonce", "is", null).order("id"), "read the nonces").map((m) => m.ai_nonce);
+  expect(nonces).toEqual([proof.slice(0, 36), second.proof.slice(0, 36)]);
+});
+
+// Task R4c-2 (EN339): Send later keeps the suggestion's mark and nonce, and the message it becomes carries them
+test("a suggestion sent later is marked when it goes", async () => {
+  const t = await thread("Suggest later");
+  session.client = owner.client;
+  const { text, proof } = ((await suggestReply({ conversationId: t.conversationId, channel: "sms" })) as { data: { text: string; proof: string } }).data;
+  const at = isoToWallClock(new Date(Date.now() + 3_600_000).toISOString(), "UTC");
+  const scheduled = await scheduleMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: `${text} See you.`, from: t.number, at, suggestion: { text, proof } });
+  expect(scheduled).toMatchObject({ ok: true, data: { id: expect.any(Number) } });
+  const id = (scheduled as { data: { id: number } }).data.id;
+  expect(ok(await admin.from("scheduled_messages").select("ai_assist, ai_nonce").eq("id", id), "read the scheduled message")[0]).toEqual({ ai_assist: "edited", ai_nonce: proof.slice(0, 36) });
+  ok(await admin.from("scheduled_messages").update({ send_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", id).select("id"), "make it due");
+  expect(await drainScheduled(admin, { providers: {}, deadline: Date.now() + 20_000, log: console })).toBe(1);
+  expect(ok(await admin.from("messages").select("ai_assist, ai_nonce").eq("client_id", t.clientId).eq("direction", "out").neq("status", "failed"), "read the message")).toEqual([{ ai_assist: "edited", ai_nonce: proof.slice(0, 36) }]);
 });
 
 test("an email reply is written for email", async () => {

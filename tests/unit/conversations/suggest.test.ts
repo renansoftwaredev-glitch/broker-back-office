@@ -84,27 +84,43 @@ describe("replyBlocked", () => {
 describe("the suggestion's proof", () => {
   const secret = "s".repeat(32);
   const who = { userId: "u-1", contactId: 7, channel: "sms" as const };
-  it("a message sent as suggested is suggested; changed words are edited", () => {
+  const nonce = "0b6f3c2e-8f4a-4a51-9d3e-2c1b7a6f5e4d";
+  // Task R4c-2 (EN339): the proof carries the suggestion's single-use nonce, so one suggestion marks at most one sent message
+  it("a message sent as suggested is suggested; changed words are edited; both carry the nonce", () => {
     vi.stubEnv("LINK_TOKEN_SECRET", secret);
     const text = "Yes, see you Thursday.";
-    const proof = suggestionProof({ ...who, text })!;
-    expect(proof).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(assistOf({ ...who, suggestion: { text, proof }, body: text })).toBe("suggested");
-    expect(assistOf({ ...who, suggestion: { text, proof }, body: ` ${text}\n` })).toBe("suggested"); // the send trims
-    expect(assistOf({ ...who, suggestion: { text, proof }, body: "Yes, see you Friday." })).toBe("edited");
+    const proof = suggestionProof({ ...who, text, nonce })!;
+    expect(proof).toMatch(/^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/);
+    expect(proof.startsWith(`${nonce}.`)).toBe(true);
+    expect(assistOf({ ...who, suggestion: { text, proof }, body: text })).toEqual({ assist: "suggested", nonce });
+    expect(assistOf({ ...who, suggestion: { text, proof }, body: ` ${text}\n` })).toEqual({ assist: "suggested", nonce }); // the send trims
+    expect(assistOf({ ...who, suggestion: { text, proof }, body: "Yes, see you Friday." })).toEqual({ assist: "edited", nonce });
+    // a fresh nonce for each suggestion when none is given
+    const a = suggestionProof({ ...who, text })!;
+    const b = suggestionProof({ ...who, text })!;
+    expect(a.slice(0, 36)).not.toBe(b.slice(0, 36));
   });
-  it("records nothing for no suggestion, a forged or other person's proof, another contact or channel, or no secret", () => {
+  it("records nothing for no suggestion, a forged or other person's proof, another nonce, contact or channel, or no secret", () => {
     vi.stubEnv("LINK_TOKEN_SECRET", secret);
     const text = "Yes.";
-    const proof = suggestionProof({ ...who, text })!;
+    const proof = suggestionProof({ ...who, text, nonce })!;
     expect(assistOf({ ...who, suggestion: null, body: text })).toBeNull();
     expect(assistOf({ ...who, suggestion: { text: "Other words.", proof }, body: "Other words." })).toBeNull();
     expect(assistOf({ ...who, userId: "u-2", suggestion: { text, proof }, body: text })).toBeNull();
     expect(assistOf({ ...who, contactId: 8, suggestion: { text, proof }, body: text })).toBeNull();
     expect(assistOf({ ...who, channel: "email", suggestion: { text, proof }, body: text })).toBeNull();
-    expect(assistOf({ ...who, suggestion: { text, proof: "x".repeat(43) }, body: text })).toBeNull();
+    expect(assistOf({ ...who, suggestion: { text, proof: `${nonce}.${"x".repeat(43)}` }, body: text })).toBeNull();
+    expect(assistOf({ ...who, suggestion: { text, proof: proof.replace(nonce, "1b6f3c2e-8f4a-4a51-9d3e-2c1b7a6f5e4d") }, body: text })).toBeNull();
+    expect(assistOf({ ...who, suggestion: { text, proof: proof.slice(37) }, body: text })).toBeNull();
     vi.stubEnv("LINK_TOKEN_SECRET", "short");
     expect(suggestionProof({ ...who, text })).toBeNull();
     expect(assistOf({ ...who, suggestion: { text, proof }, body: text })).toBeNull();
+  });
+});
+
+describe("business hours in the reply's input", () => {
+  it("adds business.hours when given, and leaves it out without hours", () => {
+    expect(replyInput({ ...base, messages: [msg("in", "Open Saturday?")], hours: "Closed now, opens Monday at 8:00 AM." })["business.hours"]).toBe("Closed now, opens Monday at 8:00 AM.");
+    expect(Object.keys(replyInput({ ...base, messages: [msg("in", "Open Saturday?")] }))).not.toContain("business.hours");
   });
 });

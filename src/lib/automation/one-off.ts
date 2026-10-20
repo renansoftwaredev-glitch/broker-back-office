@@ -97,7 +97,10 @@ export type OneOff = {
   cc?: string[];
   bcc?: string[];
   // Task R4c-1: the member's words came from a suggestion (Suggest reply): sent as given, or edited; recorded on the message
-  aiAssist?: "suggested" | "edited";
+  // Task R4c-2: or Auto-pilot wrote them ("auto", with what it used: aiSources); aiNonce, the suggestion's single-use nonce (EN339)
+  aiAssist?: "suggested" | "edited" | "auto";
+  aiNonce?: string;
+  aiSources?: { keys: string[]; messages: number[] };
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -221,9 +224,16 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     ...(channel === "sms" && message.from && { client_number: message.from }),
     ...(channel === "email" && copies.length > 0 && { cc: message.cc?.length ? message.cc : null, bcc: message.bcc?.length ? message.bcc : null }),
     ...(message.aiAssist && { ai_assist: message.aiAssist }),
+    ...(message.aiNonce && { ai_nonce: message.aiNonce }),
+    ...(message.aiSources && { ai_sources: message.aiSources }),
   };
   if (Object.keys(extra).length > 0) {
-    const { error: extraError } = await db.update("messages", extra).eq("id", messageId);
+    let { error: extraError } = await db.update("messages", extra).eq("id", messageId);
+    // a suggestion already used (its nonce marks another message, EN339): this one is recorded without the mark
+    if (extraError?.code === "23505" && message.aiNonce) {
+      const { ai_assist: _assist, ai_nonce: _nonce, ...rest } = extra as Record<string, unknown>;
+      extraError = Object.keys(rest).length > 0 ? (await db.update("messages", rest).eq("id", messageId)).error : null;
+    }
     if (extraError) console.error("one-off message: its number or copies were not recorded", { code: extraError.code, clientId: to.clientId, messageId });
   }
 
