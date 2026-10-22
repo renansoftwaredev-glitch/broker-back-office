@@ -84,7 +84,7 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
   useEffect(() => {
     if (asking) yes.current?.focus(); // the question takes focus on its yes, so the keyboard answers it at once
   }, [asking]);
-  const number = dialE164(q);
+  const number = dialE164(q, ready.abroad); // Task C174 (C169): the client's "Allow calls to other countries"
   const term = q.trim();
   const searching = term.length >= 2; // search_contacts matches names, emails and 3 or more digits of a phone
 

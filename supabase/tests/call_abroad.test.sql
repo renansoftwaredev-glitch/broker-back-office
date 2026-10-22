@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(45);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -100,6 +100,13 @@ select throws_ok($$select pg_temp.start('N11')$$, 'CL010', null, 'on: an N11 cod
 reset role;
 select throws_ok($$select pg_temp.start('Ng')$$, 'CL010', null, 'on: a non-geographic 500 number is still refused');
 reset role;
+-- the person's own cell (My calls) stays a US or Canada number whatever the client's switch says (concern 3): one outside the +1 area
+-- cannot be saved, and a +1 one the list refuses is refused at Call (CL011)
+select throws_ok($$update user_call_settings set cell_e164 = '+442079460958'$$, '23514', null, 'on: a cell outside the +1 area cannot be saved');
+update user_call_settings set cell_e164 = '+18765550190';
+select throws_ok($$select pg_temp.start('Uk')$$, 'CL011', null, 'on: a Jamaica (876) cell is still refused at Call (CL011)');
+reset role;
+update user_call_settings set cell_e164 = '+13125550190';
 select ok((pg_temp.start('Us') ->> 'call_id') is not null, 'on: a US number rings as before');
 reset role;
 -- call_connect reads the switch as the call connects

@@ -151,12 +151,15 @@ export type Dialed = { contactId: number; name: string; phone: string } | { ask:
 export async function dialNumber(input: z.input<typeof dialSchema>): Promise<ActionResult<Dialed>> {
   return attempt<Dialed>(async () => {
     const { data, supabase } = await begin(dialSchema, input);
-    const e164 = dialE164(data.number);
-    if (!e164) throw fail(MY_CALLS_WORDS.cellInvalid);
-    const phone = spokenNumber(e164);
-    const client = await supabase.from("clients").select("id").eq("id", data.clientId).maybeSingle();
+    const client = await supabase.from("clients").select("id, messaging_settings(calls_abroad)").eq("id", data.clientId).maybeSingle();
     if (client.error) throw dbFailure(client.error, "find the contact");
     if (!client.data) throw fail(MY_CALLS_WORDS.notFound);
+    // Task C174 (C169): the client's "Allow calls to other countries" lets a number outside the +1 area through, by call_start's rule
+    const settings = client.data.messaging_settings as { calls_abroad: boolean } | { calls_abroad: boolean }[] | null;
+    const abroad = (Array.isArray(settings) ? settings[0] : settings)?.calls_abroad === true;
+    const e164 = dialE164(data.number, abroad);
+    if (!e164) throw fail(abroad ? MY_CALLS_WORDS.dialInvalidAbroad : MY_CALLS_WORDS.cellInvalid);
+    const phone = spokenNumber(e164);
     const find = async () => {
       const found = await supabase.from("contacts").select("id, first_name, last_name, email").eq("client_id", data.clientId).eq("phone", e164).order("id").limit(1);
       if (found.error) throw dbFailure(found.error, "find the contact");

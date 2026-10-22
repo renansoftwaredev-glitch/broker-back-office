@@ -87,11 +87,14 @@ export const forwardRefusal = (e164: string, abroad: boolean): string | null =>
   callableE164(e164, abroad) ? null : callableE164(e164, true) ? ABROAD_WORDS.outside : ABROAD_WORDS.never;
 
 /** Task R4b-4: a number typed in the top bar's dialer, as E.164: a US or Canada number written any common way ((484) 555-0123, 484.555.0123,
- *  +1 484 555 0123); null for letters (no vanity words), another country, an impossible area code or exchange, or a refused one (EN350). */
-export function dialE164(raw: string): string | null {
+ *  +1 484 555 0123); null for letters (no vanity words), another country, an impossible area code or exchange, or a refused one (EN350).
+ *  Task C174 (C169): with the client's "Allow calls to other countries" on (`abroad`), a number typed with + and a code other than 1
+ *  (+44 20 7946 0958) is taken too, by the rule call_start uses (callableE164). */
+export function dialE164(raw: string, abroad = false): string | null {
   const typed = raw.trim();
   if (!/^\+?[0-9 ().-]+$/.test(typed)) return null;
   const digits = typed.replace(/\D/g, "");
+  if (abroad && typed.startsWith("+") && !digits.startsWith("1")) return callableE164(`+${digits}`, true) ? `+${digits}` : null;
   const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
   if (typed.startsWith("+") && digits.length !== 11) return null; // a + is +1 here
   return callableE164(`+1${ten}`) ? `+1${ten}` : null;
@@ -154,6 +157,7 @@ export const MY_CALLS_WORDS = {
   how: "When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number.",
   cellHint: "A US or Canada mobile number. The contact sees the business number, never this one.",
   cellInvalid: "Enter a US or Canada number, like (312) 555-0123.",
+  dialInvalidAbroad: "Enter a US or Canada number, like (312) 555-0123, or another country's with + and its code, like +44 20 7946 0958.", // C169
   saved: "Saved. Call buttons ring this cell first.",
   savedBrowser: "Saved. Calls ring in this browser while this business is open in the app.",
   cleared: "Saved. Add a cell to make calls.",

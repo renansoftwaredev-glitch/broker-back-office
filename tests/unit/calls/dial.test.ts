@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { ABROAD_WORDS, callableE164, cellE164, dialE164, forwardRefusal, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
+import { ABROAD_WORDS, callableE164, cellE164, dialE164, forwardRefusal, MY_CALLS_WORDS, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
 import { claimProblems } from "@/lib/funding/claims";
 
 // Task R4b-4 (Rulings EN344, EN345): the top bar's dialer reads a typed number (US and Canada only, never letters); every Call button and
@@ -26,7 +26,7 @@ test("a number is said as people write it", () => {
 });
 
 test("what is missing, in the same words everywhere: the number (owners and admins get the link), the cell; nothing when ready", () => {
-  const ready = { demo: false, ways: [] as ("browser" | "phone")[] };
+  const ready = { demo: false, ways: [] as ("browser" | "phone")[], abroad: false };
   expect(missingWords({ ...ready, missing: null }, true)).toBeNull();
   expect(missingWords({ ...ready, missing: "number" }, true)).toEqual({
     words: "Calls need a phone number on this business.",
@@ -90,7 +90,7 @@ test("call_start refuses the same list: the SQL copy matches this one", () => {
 
 test("a funding or credit-repair client: calls are not set up, with no link (fix round 1, m4)", () => {
   for (const admin of [true, false]) {
-    expect(missingWords({ demo: false, ways: [], missing: "pack" }, admin)).toEqual({ words: "Calls are not set up for this business.", link: null });
+    expect(missingWords({ demo: false, ways: [], missing: "pack", abroad: false }, admin)).toEqual({ words: "Calls are not set up for this business.", link: null });
   }
 });
 
@@ -139,4 +139,22 @@ test("call_refused keeps the +1 list on or off: only a number outside the +1 are
 test("the words of the switch and of a refused call pass the claims check", () => {
   const words = [...Object.values(ABROAD_WORDS), CODE_MESSAGES.CL010!, CODE_MESSAGES.CL012!, CODE_MESSAGES.CL013!];
   expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+});
+
+// Task C174 (C169): the top bar's dialer follows the client's "Allow calls to other countries": on, a number typed with + and a code other
+// than 1 is taken by call_start's rule; every +1 number keeps the list; a number with no + is still read as US or Canada. The person's own
+// cell (My calls) stays US and Canada only, whatever any client's switch says.
+test("the dialer takes a number outside the +1 area only with calls to other countries on; My calls' cell never does", () => {
+  for (const typed of ["+44 20 7946 0958", "+44 (20) 7946-0958", "+442079460958"]) {
+    expect(dialE164(typed, true), typed).toBe("+442079460958");
+    expect(dialE164(typed, false), typed).toBeNull();
+    expect(dialE164(typed), typed).toBeNull();
+  }
+  expect(dialE164("+55 11 98765 4321", true)).toBe("+5511987654321");
+  for (const typed of ["+1 876 555 0123", "(876) 555-0123", "+1 900 555 0123", "+44", "44 20 7946 0958", "+44 20 7946 0958 ext 2", "+0 20 7946 0958"]) {
+    expect(dialE164(typed, true), typed).toBeNull();
+  }
+  expect(dialE164("(312) 555-0123", true)).toBe("+13125550123");
+  for (const typed of ["+44 20 7946 0958", "+55 11 98765 4321"]) expect(cellE164(typed), typed).toBeNull();
+  expect(claimProblems(MY_CALLS_WORDS.dialInvalidAbroad)).toEqual([]);
 });

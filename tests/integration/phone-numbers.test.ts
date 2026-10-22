@@ -158,6 +158,31 @@ test("an owner allows calls to other countries: a UK contact is called, premium 
   expect(await as(owner, () => startCall({ clientId, contactId: uk }))).toEqual(refused);
 });
 
+// Task C174 pre-review (concern 3): the top bar's dialer follows the client's switch: on, a number typed with + and a code other than 1 is
+// found or made as a contact and called, by call_start's rule; a +1 number outside the US and Canada stays refused (EN361). The person's
+// own cell in My calls stays US and Canada only, the switch on or off.
+test("with calls to other countries on, the dialer takes +44 and calls it; +1 876 stays refused; My calls' cell stays US and Canada", async () => {
+  const { clientId, account } = await twilioClient("Dialer abroad");
+  const typed = "+44 20 7946 0958";
+  expect(await as(owner, () => dialNumber({ clientId, number: typed, create: true }))).toEqual({ ok: false, error: "Enter a US or Canada number, like (312) 555-0123." });
+  expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: true, data: { on: true } });
+  expect(await as(owner, () => dialNumber({ clientId, number: typed }))).toEqual({ ok: true, data: { ask: true, phone: "+442079460958" } });
+  const made = await as(owner, () => dialNumber({ clientId, number: typed, create: true }));
+  if (!made.ok || !("contactId" in made.data)) throw new Error(`no contact: ${JSON.stringify(made)}`);
+  const { contactId } = made.data;
+  expect(await contactsWith(clientId, "+442079460958")).toEqual([{ id: contactId, source: "Dialer", first_name: null }]);
+  const call = placed(await as(owner, () => startCall({ clientId, contactId })));
+  expect(await callOf(call)).toMatchObject({ contact_id: contactId });
+  expect(account.calls).toHaveLength(1);
+  superuserExec(`update public.calls set status = 'ended' where id = ${call}`);
+  const refused = "Enter a US or Canada number, like (312) 555-0123, or another country's with + and its code, like +44 20 7946 0958.";
+  for (const number of ["+1 876 555 0123", "(876) 555-0123", "+1 900 555 0123"]) {
+    expect(await as(owner, () => dialNumber({ clientId, number, create: true })), number).toEqual({ ok: false, error: refused });
+  }
+  expect(await as(owner, () => saveMyCalls({ cell: typed }))).toMatchObject({ ok: false });
+  expect(ok(await admin.from("user_call_settings").select("cell_e164").eq("user_id", owner.id).single(), "read the cell").cell_e164).toBe(CELL);
+});
+
 // ---------------------------------------------------------------- the default number (EN345)
 
 test("a call goes from the number the contact last texted with, else the default; owners and admins name a number and move the default", async () => {
