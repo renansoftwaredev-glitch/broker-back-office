@@ -51,6 +51,8 @@ describe("touchesTopic", () => {
   });
   it("but feel free, accurate and separate do not", () => {
     for (const text of ["Feel free to text us anytime.", "The reading was accurate.", "Two separate units.", "We are free to come Thursday."]) expect(touchesTopic(text), text).toBe(false);
+    // re-review r1-8 (R13): a reply that says "feel free to" is no price claim
+    expect(replyProblem("Feel free to text us a photo of the unit.", "Contact: Hi")).toBeNull();
   });
 });
 

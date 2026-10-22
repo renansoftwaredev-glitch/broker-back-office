@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(90);
+select plan(92);
 
 -- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -166,6 +166,15 @@ select lives_ok($$select public.ai_replies_set((select n from fx), false, true)$
 select lives_ok($$select public.ai_replies_set((select n from fx), false, false)$$, 'and the other one off');
 select throws_ok($$select public.ai_replies_set((select n from fx), false, true)$$, 'AR001', null, 'but never back on');
 reset role;
+-- re-review r1-8 (Q7): Auto-pilot already on is not checked against the count again (it fell under 20: a sent suggestion failed later)
+update messages set status = 'failed' where id = (select min(id) from messages where client_id = (select a from fx) and ai_assist = 'suggested');
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select is(public.ai_replies_unlock((select a from fx)), 19, 'the count fell to 19');
+select lives_ok($$select public.ai_replies_set((select a from fx), true, false)$$, 'Auto-pilot already on stays on (the other switch turned off)');
+reset role;
+update messages set status = 'sent' where id = (select min(id) from messages where client_id = (select a from fx) and ai_assist = 'suggested');
+update client_ai_replies set auto_pilot = true, auto_suggest = true where client_id = (select a from fx);
 
 -- ---------------------------------------------------------------- pause here
 

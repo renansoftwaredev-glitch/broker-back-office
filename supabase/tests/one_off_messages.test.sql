@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(34);
+select plan(35);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -146,6 +146,14 @@ set local role service_role;
 select is(message_begin((select a from fx), (select k from fx),
                         pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000013', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select id from answered)))),
           '{"go": false, "decision": "block", "reason": "STAFF_REPLIED"}', 'a team member replied after the text: the Auto-pilot send is stopped');
+-- re-review r1-8 (Q2): only a team member's message stops it: a workflow's (no sender) after the text does not
+reset role;
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body)
+values ((select a from fx), (select k from fx), 'email', 'out', 'transactional', 'sent', 'Your visit is Thursday.');
+set local role service_role;
+select is(message_begin((select a from fx), (select k from fx),
+                        pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000015', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select max(id) from messages where contact_id = (select k from fx) and sent_by is not null)))) ->> 'go',
+          'true', 'a workflow''s message after the text does not stop it');
 select is(message_begin((select a from fx), (select k from fx),
                         pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000014', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select max(id) from messages where contact_id = (select k from fx))))) ->> 'go',
           'true', 'nothing after the text it answers: it goes');

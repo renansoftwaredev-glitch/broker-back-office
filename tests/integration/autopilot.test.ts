@@ -394,6 +394,17 @@ test("a team member replies while the AI is writing: the auto reply is not sent"
   expect(aiCalls()).toBe(1);
   expect(c.account.messages).toHaveLength(0);
   expect((await autoMessages(c)).map((m) => m.sent_by)).toEqual([owner.id]);
+  // re-review r1-8 (R9): the team member answered, so nothing is handed over either
+  expect(await handedOver(c)).toEqual({ pause: null, tags: [], tasks: [] });
+});
+
+// Re-review r1-8 (R6): a team member's reply from before the text (over a day ago, past its pause) never stops the answer to the text
+test("a team member's reply a day before the text: the text is answered", async () => {
+  const c = await client("Old staff");
+  ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "See you Thursday.", sent_by: owner.id, created_at: new Date(Date.now() - 25 * 3_600_000).toISOString() }).select("id"), "a team member replied yesterday");
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(1);
+  expect(c.account.messages).toHaveLength(1);
 });
 
 // Review m2: with Auto-pilot on, no burst ends with neither a reply nor a handover
