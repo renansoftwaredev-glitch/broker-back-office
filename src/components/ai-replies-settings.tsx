@@ -55,7 +55,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
           <Switch
             id="auto-pilot"
             label="Auto-pilot for texts"
-            note="Answers texts as the business during business hours, through every sending rule. Hands a conversation to a person when it should."
+            note="Answers texts as the business during business hours, through every sending rule. A text that comes while closed waits for the opening, up to 12 hours. Hands a conversation to a person when it should."
             checked={on.autoPilot}
             disabled={off || (!unlocked && !on.autoPilot)}
             onChange={(value) => save({ ...on, autoPilot: value }, value ? "Auto-pilot is on." : "Auto-pilot is off.")}
@@ -78,7 +78,9 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
           )}
           {on.autoPilot && !hoursSet && (
             <p className="text-sm text-warning">
-              No business hours are set, so Auto-pilot does not reply. <AppLink href={`/clients/${clientId}/settings/business-hours`}>Set business hours</AppLink>
+              {/* review m7: what happens, under Ruling EN358 */}
+              No business hours are set, so Auto-pilot never replies: each text waits 12 hours, then goes to a person as a task.{" "}
+              <AppLink href={`/clients/${clientId}/settings/business-hours`}>Set business hours</AppLink>
             </p>
           )}
           <div className="flex flex-col gap-1.5 text-sm">
@@ -88,6 +90,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
               <li>it is unsure, or a reply would break a rule</li>
               <li>money, prices, dates or funding come up</li>
               <li>{`it has replied ${AUTO_PER_DAY} times today in that conversation`}</li>
+              <li>a text has waited 12 hours for business hours</li>
             </ul>
             <p className="text-muted-foreground">A team member&apos;s reply pauses it in that conversation for 24 hours. Pause it in one conversation from the conversation&apos;s More menu.</p>
           </div>
