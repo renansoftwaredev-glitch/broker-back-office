@@ -6,8 +6,10 @@
 --      inbound route reads as the number's forward list, leaves out every number the rule refuses at the time of the call. Settings, Phone
 --      numbers says which stored number is not rung and why.
 --  (b) A per-client switch, "Allow calls to other countries": messaging_settings.calls_abroad, off by default. Only an owner changes it,
---      through public.calls_abroad_set (CL012 for anyone else; no column grant, so no member writes it directly); the settings trigger
---      audits the change in the owner's name. On, a number outside the +1 area is called too. Ruling EN361: every +1 number keeps the
+--      through public.calls_abroad_set (CL012 for anyone else; no column grant, so no member writes it directly), which audits a change
+--      in its own words in the owner's name: messaging.calls_abroad_on and messaging.calls_abroad_off ("Allowed calls to other countries",
+--      "Stopped calls to other countries"). private.audit_settings (newest body: 20261009085602_team_audit_gaps.sql, re-created with its
+--      revoke and comment) leaves an update of that column alone, so the switch does not read "Changed the sending rules" as well. On, a number outside the +1 area is called too. Ruling EN361: every +1 number keeps the
 --      list, on or off: the Caribbean and Pacific codes (876, 809, 829, 849, 284, 268 and the rest) are the known one-ring and toll-fraud
 --      numbers and look like domestic ones, and premium, N11 and non-geographic codes are never called. The client's own Twilio account
 --      pays for these calls, and Twilio's Geo Permissions must allow the country too.
@@ -44,15 +46,72 @@ begin
   if (select c.agency_id from public.clients c where c.id = p_client_id) not in (select private.agency_ids_with_role(array['owner'])) then
     raise exception 'Only an owner can change calls to other countries.' using errcode = 'CL012';
   end if;
-  -- the settings trigger audits the change, in the caller's name
-  update public.messaging_settings s set calls_abroad = p_on where s.client_id = p_client_id;
-  if not found then
+  update public.messaging_settings s set calls_abroad = p_on where s.client_id = p_client_id and s.calls_abroad is distinct from p_on;
+  if found then
+    -- in its own words, in the caller's name (the settings trigger leaves this column alone)
+    perform private.audit((select c.agency_id from public.clients c where c.id = p_client_id), p_client_id,
+                          case when p_on then 'messaging.calls_abroad_on' else 'messaging.calls_abroad_off' end, 'calls_abroad',
+                          p_client_id::text, null, null, (select auth.uid()));
+  elsif not exists (select 1 from public.messaging_settings s where s.client_id = p_client_id) then
     raise exception 'no messaging settings' using errcode = 'P0002'; -- Twilio connected makes the row: the page offers the switch only then
   end if;
 end;
 $$;
 revoke execute on function public.calls_abroad_set(bigint, boolean) from public, anon;
 grant execute on function public.calls_abroad_set(bigint, boolean) to authenticated;
+
+-- As in 20261009085602_team_audit_gaps.sql, except: an update that changes calls_abroad alone writes nothing here (calls_abroad_set audits
+-- it in its own words). A table without that column is as before.
+create or replace function private.audit_settings() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_old jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
+  v_new jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
+  v_row jsonb := coalesce(v_new, v_old);
+  v_client_id bigint;
+  v_agency_id bigint;
+  v_action text;
+begin
+  if tg_op = 'UPDATE' and v_old - array['updated_at', 'calls_abroad'] = v_new - array['updated_at', 'calls_abroad'] then
+    return null;
+  end if;
+
+  if tg_table_name = 'clients' then
+    if tg_op = 'UPDATE' then
+      if old.created_at = now() then
+        return null;
+      end if;
+    end if;
+    v_client_id := (v_row ->> 'id')::bigint;
+    v_agency_id := (v_row ->> 'agency_id')::bigint;
+    v_action := 'client.' || case tg_op when 'INSERT' then 'created' when 'UPDATE' then 'updated' else 'deleted' end;
+  else
+    v_client_id := (v_row ->> 'client_id')::bigint;
+    select c.agency_id into v_agency_id from public.clients c where c.id = v_client_id and c.created_at <> now();
+    if not found then
+      return null;
+    end if;
+    v_action := 'settings.' || tg_table_name || '.' || lower(tg_op);
+  end if;
+
+  if not exists (select 1 from public.agencies a where a.id = v_agency_id) then
+    return null;
+  end if;
+
+  -- Never contact values (a location's address and phone).
+  perform private.audit(v_agency_id, v_client_id, v_action, tg_table_name, v_row ->> 'id',
+    v_old - array['address', 'phone', 'email'], v_new - array['address', 'phone', 'email'], (select auth.uid()));
+  return null;
+end;
+$$;
+
+revoke execute on function private.audit_settings() from public, anon, authenticated, service_role;
+
+comment on function private.audit_settings() is
+  'Audits a row of clients or of a client settings table. Attach it only to clients and to tables with client_id whose columns hold no '
+  'secrets or contact values (address, phone and email are dropped, nothing else is). On an agency-level table (no client_id) it '
+  'silently writes nothing. An update of messaging_settings.calls_abroad alone is left to calls_abroad_set (Task C174).';
 
 -- ---------------------------------------------------------------- (a) forward numbers: rung only when the rule allows them now
 

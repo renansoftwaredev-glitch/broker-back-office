@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(49);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -14,7 +14,7 @@ end $$;
 --  (a) every forward number is checked by the same rule when it is saved (number_calls_set, CL013); a number stored before the rule stays
 --      stored but is not rung (public.ring_to, the inbound route's forward list);
 --  (b) a per-client switch, "Allow calls to other countries" (messaging_settings.calls_abroad, off by default, owners only through
---      calls_abroad_set, audited by the settings trigger): on, call_start, call_connect and forwarding take numbers outside the +1 area;
+--      calls_abroad_set, audited in its own words, messaging.calls_abroad_on and _off): on, call_start, call_connect and forwarding take numbers outside the +1 area;
 --      every +1 number keeps the US and Canada list whatever the switch says (Ruling EN361: the Caribbean and Pacific codes such as 876 and
 --      809, premium 900 and 976, N11 and non-geographic numbers).
 insert into auth.users (id, email) values ('11111111-1111-1111-1111-111111111111', 'owner@a.example'), ('22222222-2222-2222-2222-222222222222', 'admin@a.example');
@@ -79,8 +79,13 @@ select is((select calls_abroad from messaging_settings), false, 'and it stays of
 select lives_ok($$select pg_temp.switch('11111111-1111-1111-1111-111111111111', true)$$, 'an owner turns it on');
 reset role;
 select is((select calls_abroad from messaging_settings), true, 'it is on');
-select is((select (a.actor_user_id, a.after ->> 'calls_abroad') from audit_log a where a.action = 'settings.messaging_settings.update' order by a.id desc limit 1),
-          ('11111111-1111-1111-1111-111111111111'::uuid, 'true'::text), 'audited in the owner''s name');
+select is((select array_agg((a.action, a.actor_user_id, a.object_type, a.object_id)::text) from audit_log a where a.action like 'messaging.calls_abroad%'),
+          array[('messaging.calls_abroad_on', '11111111-1111-1111-1111-111111111111'::uuid, 'calls_abroad', (select id from clients)::text)::text],
+  'audited in its own words, in the owner''s name');
+select is((select count(*)::int from audit_log a where a.action = 'settings.messaging_settings.update'), 0, 'and not as a change of the sending rules');
+select lives_ok($$select pg_temp.switch('11111111-1111-1111-1111-111111111111', true)$$, 'turning it on again changes nothing');
+reset role;
+select is((select count(*)::int from audit_log a where a.action like 'messaging.calls_abroad%'), 1, 'and writes no second line');
 
 -- ---------------------------------------------------------------- on: outside the +1 area rings; every +1 number keeps the list (EN361)
 
@@ -135,6 +140,8 @@ select is((select public.ring_to(n) from phone_numbers n), array['+442079460958'
 select lives_ok($$select pg_temp.switch('11111111-1111-1111-1111-111111111111', false)$$, 'an owner turns it off');
 reset role;
 select is((select calls_abroad from messaging_settings), false, 'it is off');
+select is((select a.action from audit_log a where a.action like 'messaging.calls_abroad%' order by a.id desc limit 1), 'messaging.calls_abroad_off',
+  'audited as stopped');
 select is((select forward_to from phone_numbers), array['+442079460958', '+13125550123'], 'off: the UK forward number stays stored');
 select is((select public.ring_to(n) from phone_numbers n), array['+13125550123'], 'off: it is skipped when a call rings, the US one rings');
 select throws_ok($$select pg_temp.forward(array['+442079460958', '+13125550123'])$$, 'CL013', null, 'off: a save that keeps it is refused');

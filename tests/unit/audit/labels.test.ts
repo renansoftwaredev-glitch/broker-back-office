@@ -49,6 +49,7 @@ const CODES = [
   "estimate.accepted", "estimate.declined", // Task 36
   ...["insert", "update", "delete"].map((op) => `money.recurring_invoices.${op}`),
   "conversation.exported", // Task R4a-3: Export conversation (CSV), the conversation id and the row count only
+  "messaging.calls_abroad_on", "messaging.calls_abroad_off", // Task C174 (C169): calls_abroad_set, owners only
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -150,6 +151,9 @@ test("days, times and what a row is about read in words", () => {
   expect(auditTime("2026-10-17T20:17:10Z")).toBe("8:17 PM");
   expect(objectWords("deal_fees")).toBe("Fee line");
   expect(objectWords("messaging_settings")).toBe("Sending rules");
+  expect(objectWords("calls_abroad")).toBe("Calls to other countries"); // Task C174 (C169)
+  expect(auditLabel("messaging.calls_abroad_on")).toBe("Allowed calls to other countries");
+  expect(auditLabel("messaging.calls_abroad_off")).toBe("Stopped calls to other countries");
   expect(objectWords("some_new_table")).toBe("Some new table");
   expect(objectWords(null)).toBe("");
   expect(objectWords("clients")).toBe("Client"); // the settings trigger names the table (fix round 1, M2)

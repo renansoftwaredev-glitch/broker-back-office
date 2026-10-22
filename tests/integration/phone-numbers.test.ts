@@ -14,6 +14,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh
 import { dialNumber, saveMyCalls, startCall } from "@/lib/actions/calls";
 import { attachTwilioNumbers, buyTwilioNumber, connectTwilio, findTwilioNumbers } from "@/lib/actions/connections";
 import { makeNumberDefault, setCallsAbroad, setNumberLabel } from "@/lib/actions/phone-numbers";
+import { auditLabel } from "@/lib/audit/labels";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -145,9 +146,9 @@ test("an owner allows calls to other countries: a UK contact is called, premium 
   const adminMember = await fx.member("admin");
   expect(await as(adminMember, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: false, error: "Only an owner can change calls to other countries." });
   expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: true, data: { on: true } });
-  expect(ok(await admin.from("audit_log").select("actor_user_id, after->>calls_abroad").eq("client_id", clientId).eq("action", "settings.messaging_settings.update").order("id", { ascending: false }).limit(1), "read the audit")).toEqual([
-    { actor_user_id: owner.id, calls_abroad: "true" },
-  ]);
+  const switched = async () => ok(await admin.from("audit_log").select("action, actor_user_id").eq("client_id", clientId).like("action", "messaging.calls_abroad%").order("id"), "read the audit");
+  expect(await switched()).toEqual([{ action: "messaging.calls_abroad_on", actor_user_id: owner.id }]);
+  expect(auditLabel("messaging.calls_abroad_on")).toBe("Allowed calls to other countries"); // not "Changed the sending rules"
   expect(await as(owner, () => startCall({ clientId, contactId: premium }))).toEqual(refused);
   expect(account.calls).toHaveLength(0);
   const call = placed(await as(owner, () => startCall({ clientId, contactId: uk })));
@@ -155,6 +156,8 @@ test("an owner allows calls to other countries: a UK contact is called, premium 
   expect(account.calls).toHaveLength(1); // the owner's cell rings first; the UK number is dialled when they press 1
   superuserExec(`update public.calls set status = 'ended' where id = ${call}`);
   expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: false }))).toEqual({ ok: true, data: { on: false } });
+  expect((await switched()).map((row) => row.action)).toEqual(["messaging.calls_abroad_on", "messaging.calls_abroad_off"]);
+  expect(auditLabel("messaging.calls_abroad_off")).toBe("Stopped calls to other countries");
   expect(await as(owner, () => startCall({ clientId, contactId: uk }))).toEqual(refused);
 });
 

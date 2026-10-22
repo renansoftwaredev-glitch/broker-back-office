@@ -150,6 +150,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "messaging.number_bought": "Bought a phone number",
   // the owner's or admin's word that the client's own GoHighLevel location shows its approved texting campaign (Task 70: the answer only)
   "messaging.ghl_a2p_confirmed": "Confirmed the GoHighLevel texting registration",
+  // a client's "Allow calls to other countries", by an owner (Task C174, C169: calls_abroad_set; the client's id only)
+  "messaging.calls_abroad_on": "Allowed calls to other countries",
+  "messaging.calls_abroad_off": "Stopped calls to other countries",
   // a contact's Do not disturb switch, by a member or a workflow (Task 28b: ids, the channel and the source only)
   "contact.dnd_on": "Turned Do not disturb on",
   "contact.dnd_off": "Turned Do not disturb off",
@@ -185,6 +188,7 @@ const OBJECTS: Record<string, { words: string; page?: string }> = {
   connection: { words: "Connection", page: "settings/connections" },
   webhook_endpoint: { words: "Webhook", page: "settings/connections" },
   phone_number: { words: "Phone number", page: "settings/connections" },
+  calls_abroad: { words: "Calls to other countries", page: "settings/phone-numbers" }, // Task C174 (C169)
   scoring_rules: { words: "Scoring rule", page: "settings/scoring" },
   authorization_text: { words: "Authorization text", page: "settings/authorizations" },
   signing_templates: { words: "Signing template", page: "documents" },
