@@ -243,6 +243,8 @@ export async function runAiStep(
     const decided = SCHEMAS.autopilot.safeParse(raw);
     if (!decided.success) throw bad();
     if (decided.data.action === "handover") return { ...out, output: "", handover: decided.data.reason === "none" ? "unsure" : decided.data.reason };
+    // review m5: a reply that gives a reason contradicts itself: that reason's handover, never a send
+    if (decided.data.reason !== "none") return { ...out, output: "", handover: decided.data.reason };
   }
   const parsed = step.kind === "draft" || step.kind === "reply" || step.kind === "autopilot" ? SCHEMAS.draft.safeParse(raw) : SCHEMAS.summarize.safeParse(raw);
   if (!parsed.success) throw bad();

@@ -373,6 +373,11 @@ describe("autopilot", () => {
     expect(await run({ action: "handover", text: "", reason: "none" }).run).toMatchObject({ output: "", handover: "unsure" });
   });
 
+  // review m5: a reply that gives a reason contradicts itself: that reason's handover, nothing sent
+  it("a reply with a reason other than none is that handover", async () => {
+    for (const reason of ["unsure", "topic", "person"]) expect(await run({ action: "reply", text: "Sure, see you then!", reason }).run).toMatchObject({ output: "", handover: reason });
+  });
+
   it("a reply that fails a text's checks is refused, never sent", async () => {
     for (const text of ["", "a".repeat(321), "Book at https://example.com", "Call [removed]", "Yes\u0007"]) expect(await code(run({ action: "reply", text, reason: "none" }).run)).toBe("AI_BAD_OUTPUT");
     // review I2: any link-like text, not only http and www
