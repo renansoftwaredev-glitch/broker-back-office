@@ -365,7 +365,8 @@ grant execute on function public.ai_reply_queue_add(bigint, bigint, int) to serv
 -- be sent, and no AI is spent on it). `quiet_until`: the end of the contact's quiet hours when they are on now, else null (Auto-pilot
 -- waits for it, EN358; a suggestion may still be written). `late`: the burst's newest text is 12 hours old or more [A] (EN358: Auto-pilot
 -- hands it over instead of answering). A row tried 3 times [A] without being let go is given up; with Auto-pilot on and the conversation
--- not paused, it is handed over first ('failed', review m2: never dropped with no one told), keyed on the contact's newest text.
+-- not paused (by a person, a handover, or a team member's reply within 24 hours), it is handed over first ('failed', review m2: never
+-- dropped with no one told), keyed on the contact's newest text.
 create function public.ai_reply_claim(p_limit int) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -385,6 +386,10 @@ begin
     join public.contacts k on k.id = v.contact_id
     join public.client_ai_replies s on s.client_id = q.client_id and s.auto_pilot
     where q.tries >= 3 and q.locked_until < clock_timestamp() and v.ai_pause is null
+      -- re-review r1-7: nor within 24 hours of a team member's reply (Auto-pilot is paused there too)
+      and not exists (select 1 from public.messages m
+                      where m.client_id = q.client_id and m.contact_id = v.contact_id and m.direction = 'out' and m.sent_by is not null
+                        and m.created_at > clock_timestamp() - interval '24 hours')
   loop
     perform public.ai_reply_handover(g.client_id, g.conversation_id, 'failed',
                                      'Reply to ' || coalesce(left(nullif(btrim(g.first_name), ''), 100), 'this contact') || ': it could not answer after 3 tries',

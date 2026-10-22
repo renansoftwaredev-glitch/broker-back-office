@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(81);
+select plan(90);
 
 -- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -247,6 +247,44 @@ select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'and never handed ou
 reset role;
 select is((select count(*) from private.ai_reply_queue where conversation_id = (select conv_bo from fx)), 0::bigint, 'its row is dropped');
 delete from contact_dnd where contact_id = (select bo from fx);
+set local role service_role;
+-- re-review r1-7 and r1-8 (Q5): a burst given up after 3 tries is handed over only where Auto-pilot would answer: never in a conversation a
+-- person paused, nor within 24 hours of a team member's reply; otherwise it is ('failed', with the usual task)
+reset role;
+create function pg_temp.give_up() returns void language sql as $$
+  insert into private.ai_reply_queue (conversation_id, client_id, queued_at, due_at, locked_until, tries)
+  values ((select conv from fx), (select a from fx), now(), now(), clock_timestamp() - interval '1 second', 3);
+$$;
+-- the suggested replies sent to Ann above are a member's messages: a day old here, so each case below tests one thing
+update messages set created_at = now() - interval '25 hours' where contact_id = (select ann from fx) and direction = 'out' and sent_by is not null;
+update conversations set ai_pause = 'paused', ai_paused_at = now() where id = (select conv from fx);
+select pg_temp.give_up();
+set local role service_role;
+select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'a burst tried 3 times is given up');
+reset role;
+select is((select ai_pause from conversations where id = (select conv from fx)), 'paused', 'in a conversation a person paused it is not handed over');
+select is((select count(*) from tasks where contact_id = (select ann from fx)), 0::bigint, 'and no task is made');
+update conversations set ai_pause = null, ai_paused_at = null where id = (select conv from fx);
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body, sent_by)
+values ((select a from fx), (select ann from fx), 'sms', 'out', 'transactional', 'sent', 'On it.', (select m from fx));
+select pg_temp.give_up();
+set local role service_role;
+select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'given up again');
+reset role;
+select is((select ai_pause from conversations where id = (select conv from fx)), null, 'within 24 hours of a team member''s reply it is not handed over');
+select is((select count(*) from tasks where contact_id = (select ann from fx)), 0::bigint, 'and no task is made');
+update messages set created_at = now() - interval '25 hours' where contact_id = (select ann from fx) and body = 'On it.';
+select pg_temp.give_up();
+set local role service_role;
+select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'given up a third time');
+reset role;
+select is((select ai_pause from conversations where id = (select conv from fx)), 'failed', 'otherwise it is handed over as failed');
+select is((select count(*) from tasks where contact_id = (select ann from fx) and title = 'Reply to Ann: it could not answer after 3 tries'), 1::bigint, 'with the usual task');
+-- back to before, for the handover section
+delete from tasks where contact_id = (select ann from fx);
+delete from messages where contact_id = (select ann from fx) and body = 'On it.';
+update conversations set ai_pause = null, ai_paused_at = null where id = (select conv from fx);
+update contacts set tags = '{}' where id = (select ann from fx);
 set local role service_role;
 select throws_ok($$select * from private.ai_reply_queue$$, '42501', null, 'the queue is private');
 reset role;
