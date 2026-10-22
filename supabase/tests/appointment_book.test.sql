@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -216,6 +216,13 @@ select lives_ok($$select appointment_move((select b2 from fx), pg_temp.at((selec
   'after the calendar''s service is switched, its appointment still moves (no BK008)');
 reset role;
 select is((select ends_at - starts_at from appointments where id = (select b2 from fx)), interval '1 hour', 'with its own hour');
+
+-- review n5: a move whose person left the calendar says so
+delete from calendar_members where calendar_id = (select visit from fx);
+set local role authenticated;
+select throws_ok($$select appointment_move((select b3 from fx), pg_temp.at((select mon from fx), '15:30'))$$,
+  'BK007', null, 'a move whose person is no longer on the calendar: BK007, not "just taken"');
+reset role;
 
 -- an appointment made before calendars (no calendar, no person) still moves, unchecked
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Old', pg_temp.at(mon, '09:00'), pg_temp.at(mon, '09:30') from fx;

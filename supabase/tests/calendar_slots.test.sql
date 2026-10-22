@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(52);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -106,8 +106,11 @@ select is(pg_temp.reason((select cal from fx), (select mon + 5 from fx)), 'Off t
 select is((select count(*) from private.calendar_slots_for((select cal from fx), (select mon::timestamp at time zone 'America/Chicago' from fx),
                                                           (select (mon + 7)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where reason is not null),
   2::bigint, 'a week: one reason row for each day without times (the weekend)');
-select throws_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '62 days 1 second', 'UTC')$$,
-  'BK004', null, 'more than 62 days is refused');
+select throws_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '62 days 1 hour 1 second', 'UTC')$$,
+  'BK004', null, 'more than 62 days (and an autumn change''s hour) is refused');
+select lives_ok($$select * from private.calendar_slots_for((select cal from fx), (select (dst - 10)::timestamp at time zone 'America/Chicago' from fx),
+                                                           (select (dst + 52)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago')$$,
+  'review n1: 62 local days across a clock change are fine (62 days and an hour in autumn)');
 select lives_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '62 days', 'UTC')$$, '62 days is fine');
 select throws_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '1 day', 'Mars/Base')$$,
   '22023', null, 'an unknown time zone is refused');
@@ -236,6 +239,28 @@ update services set active = false;
 select throws_ok($$select * from pg_temp.slots((select menu from fx), (select mon from fx), 'America/Chicago', null, (select svc90 from fx))$$,
   'BK008', null, 'a service that is off is not offered');
 update services set active = true;
+
+-- ---------------------------------------------------------------- review n4: which day each limit counts on
+
+-- a date with a closed override and a custom-hours override: closed wins
+insert into availability_overrides (client_id, schedule_id, starts_on, ends_on, closed, opens, closes) select a, sm, mon + 9, mon + 9, false, '10:00', '12:00' from fx;
+insert into availability_overrides (client_id, schedule_id, starts_on, ends_on, closed) select a, sm, mon + 9, mon + 9, true from fx;
+select is(pg_temp.reason((select cal from fx), (select mon + 9 from fx)), 'Off this day', 'a closed override beats custom hours on the same date');
+-- the calendar's cap counts the client's days: a 7 PM visit in Chicago is the next day in UTC, and still fills that Chicago day (S's visit,
+-- so M's own daily max, which defaults to the cap, counts nothing)
+update calendars set daily_cap = 1 where slug = 'cal';
+select pg_temp.book((select cal from fx), '44444444-4444-4444-4444-444444444444', (select mon + 4 from fx), '19:00', '20:00');
+select is(pg_temp.reason((select cal from fx), (select mon + 4 from fx)), 'Fully booked', 'the calendar''s cap counts days in the client''s zone, not UTC');
+update calendars set daily_cap = null where slug = 'cal';
+-- the member's max counts the schedule's days: an 11 PM visit in Phoenix is the next day in Chicago, and still fills that Phoenix day
+update calendar_members set daily_max = 1 where calendar_id = (select phx from fx);
+insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id)
+  select a, ka, 'Late', (mon + 5 + time '23:00') at time zone 'America/Phoenix', (mon + 5 + time '23:30') at time zone 'America/Phoenix', phx,
+         '55555555-5555-5555-5555-555555555555' from fx;
+select is(array[pg_temp.reason((select phx from fx), (select mon + 5 from fx), 'America/Phoenix'),
+                (select count(*) from pg_temp.slots((select phx from fx), (select mon + 6 from fx), 'America/Phoenix'))::text],
+  array['Fully booked', '8'], 'the member''s max counts days in the schedule''s zone (Phoenix), not the client''s (Chicago)');
+update calendar_members set daily_max = null where calendar_id = (select phx from fx);
 
 -- ---------------------------------------------------------------- the entries
 

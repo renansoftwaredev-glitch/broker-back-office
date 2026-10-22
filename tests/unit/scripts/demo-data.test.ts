@@ -903,6 +903,8 @@ describe("demoCalendars", () => {
     const hvac = packs.find((p) => p.key === "hvac")!;
     for (const c of cal.calendars) expect(hvac.services!.map((s) => s.name), c.name).toContain(c.service);
     expect(Object.keys(cal.prices).sort()).toEqual(hvac.services!.map((s) => s.name).sort());
+    expect(cal.ownServices).toEqual([{ name: "Emergency call", durationMin: 60, priceCents: 14900 }]); // review n3: the mockups' own service
+    for (const own of cal.ownServices) expect(hvac.services!.map((s) => s.name)).not.toContain(own.name);
     const today = localDate(now, northside.timezone);
     const local = (at: string) => new Intl.DateTimeFormat("en-CA", { timeZone: northside.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
     for (const a of cal.appointments) {

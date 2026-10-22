@@ -138,7 +138,12 @@ test("saveOverride: a closed date sends no hours; open hours are needed otherwis
 test("calendarSlots asks for at most 62 days and splits the rows into free starts and the reasons of days with none", async () => {
   const ask = { calendarId: 9, from: "2026-11-02T06:00:00Z", to: "2026-11-04T06:00:00Z", timeZone: "America/Chicago" };
   expect(await calendarSlots({ ...ask, to: "2027-01-05T06:00:00Z" })).toMatchObject({ ok: false, fieldErrors: { to: "Choose a range of 62 days or fewer" } });
+  expect(await calendarSlots({ ...ask, from: "2026-10-25T05:00:00Z", to: "2026-12-26T06:00:01Z" })).toMatchObject({ ok: false, fieldErrors: { to: expect.any(String) } });
   expect(fake.calls).toHaveLength(0);
+  // review n1: 62 local days across the autumn change (October 25 to December 26 in Chicago) are 62 days and an hour, and are asked
+  fake.ok("rpc.calendar_slots", []);
+  expect(await calendarSlots({ ...ask, from: "2026-10-25T05:00:00Z", to: "2026-12-26T06:00:00Z" })).toEqual({ ok: true, data: { slots: [], reasons: [] } });
+  fake.reset();
   fake.ok("rpc.calendar_slots", [
     { day: "2026-11-02", starts_at: "2026-11-02T15:00:00+00:00", member: SAM, reason: null },
     { day: "2026-11-03", starts_at: null, member: null, reason: "Fully booked" },

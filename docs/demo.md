@@ -110,7 +110,8 @@ The demo staff member is not assigned to this client.
 Northside Heating & Air opens with the calendars of the R5 mockups (Task R5a-1; there is no Calendar page yet, R5a-3 adds it). Its three
 booking people, Marcus Bell, Dana Reyes and Luis Ortega (`marcus.bell@`, `dana.reyes@` and `luis.ortega@trifecta.test`, staff assigned to
 Northside with no sign-in), each have a week (weekdays 8 to 5 in Chicago; Marcus and Luis also Saturdays 9 to 1). The HVAC pack's services
-carry example prices (Diagnostic visit $89, Maintenance tune-up $129, Install estimate free; the pack itself ships none). Three calendars
+carry example prices (Diagnostic visit $89, Maintenance tune-up $129, Install estimate free; the pack itself ships none), and Northside added
+a service of its own, Emergency call (60 minutes, $149), which only the service menu offers. Three calendars
 take bookings: Diagnostic visit (round robin, Marcus and Luis), Install estimate (Dana) and Maintenance (Luis); the pack's own "Book a
 visit" (a service menu) has all three people and is turned off. Twelve visits fill the next two weeks' weekdays, the first four confirmed.
 

@@ -521,7 +521,7 @@ $$;
 
 -- ---------------------------------------------------------------- 3. the slot engine
 
--- Free starts of the calendar from p_from up to p_to (at most 62 days, BK004), in UTC, one row (day, starts_at, member, null) per member
+-- Free starts of the calendar from p_from up to p_to (at most 62 days, and the hour of an autumn change, BK004), in UTC, one row (day, starts_at, member, null) per member
 -- who is free; and one row (day, null, null, reason) for each day of p_tz with none. Only p_member's when named; p_service sets the
 -- length (a calendar with one service: that one); p_ignore leaves one appointment out (a move re-checks its own new time); p_len, when set,
 -- is the length whatever the services say (a move keeps the appointment's own length; a booking passes the length it books).
@@ -537,6 +537,8 @@ $$;
 --    "Off this day" (no hours), "Too soon to book" (every start too soon, or before the asked time), "Past the booking window" (every start
 --    too late, or after the asked range), else "Fully booked". Review m3: the starts counted are the whole asked day's, so a day asked from
 --    after its hours reads "Too soon to book", never "Off this day".
+--  * Review n2: on an autumn change day, a range opening inside the repeated hour (1:00 to 2:00 in America/Chicago) opens at its second,
+--    standard-time occurrence (PostgreSQL reads an ambiguous local time as standard time), so 01:00 to 04:00 has 3 one-hour starts, not 4.
 -- ponytail: an appointment only blocks starts within 2 days after its own start (index range); longer ones, which booking never makes,
 -- block their first 2 days only.
 create function private.calendar_slots_for(p_calendar bigint, p_from timestamptz, p_to timestamptz, p_tz text, p_member uuid default null,
@@ -559,7 +561,8 @@ declare
   v_days_from timestamptz; -- their start and end: starts are found for whole asked days, so a day's reason counts the starts before p_from
   v_days_to timestamptz;
 begin
-  if p_from is null or p_to is null or p_to <= p_from or p_to - p_from > interval '62 days' then
+  -- review n1: 62 local days across an autumn change are 62 days and an hour
+  if p_from is null or p_to is null or p_to <= p_from or p_to - p_from > interval '62 days 1 hour' then
     raise exception 'choose a range of 62 days or fewer' using errcode = 'BK004';
   end if;
   perform now() at time zone p_tz; -- an unknown zone stops here (22023)
@@ -924,8 +927,10 @@ begin
     perform private.booking_locks(c, array[v.assigned_user_id], p_starts_at);
     select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
     where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v.assigned_user_id;
-    if v_tz is null
-       or not exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v.assigned_user_id,
+    if v_tz is null then
+      raise exception 'no longer a member of this calendar' using errcode = 'BK007'; -- review n5: the person left the calendar
+    end if;
+    if not exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v.assigned_user_id,
                                                                 null, p_id, v.ends_at - v.starts_at) f
                       where f.starts_at = p_starts_at and f.member = v.assigned_user_id) then
       raise exception 'SLOT_TAKEN' using errcode = 'BK001';

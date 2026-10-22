@@ -266,9 +266,10 @@ export async function deleteOverride(input: z.input<typeof idOnly>): Promise<Act
 // ---------------------------------------------------------------- slots and booking
 
 const DAY_MS = 86_400_000;
+const MAX_RANGE_MS = 62 * DAY_MS + 3_600_000; // 62 days, and the hour 62 local days hold across an autumn clock change (review n1)
 const slotsSchema = z
   .object({ calendarId: recordId(), from: instant, to: instant, timeZone, memberId: person.nullish(), serviceId: recordId().nullish() })
-  .refine((s) => Date.parse(s.to) > Date.parse(s.from) && Date.parse(s.to) - Date.parse(s.from) <= 62 * DAY_MS, { error: "Choose a range of 62 days or fewer", path: ["to"] });
+  .refine((s) => Date.parse(s.to) > Date.parse(s.from) && Date.parse(s.to) - Date.parse(s.from) <= MAX_RANGE_MS, { error: "Choose a range of 62 days or fewer", path: ["to"] });
 
 export type Slot = { day: string; startsAt: string; member: string };
 export type DayReason = { day: string; reason: string };

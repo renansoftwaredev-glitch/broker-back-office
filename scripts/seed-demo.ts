@@ -711,6 +711,12 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
     const s = service(name);
     must(await owner.session.rpc("service_save", { p_client_id: clientId, p_id: s.id, p_service: { name, duration_min: s.duration_min, price_cents: cents, active: true, sort: s.sort } }), `price ${name}`);
   }
+  for (const own of cal.ownServices) {
+    must(
+      await owner.session.rpc("service_save", { p_client_id: clientId, p_id: null as unknown as number, p_service: { name: own.name, duration_min: own.durationMin, price_cents: own.priceCents, active: true, sort: services.length } }),
+      `add ${own.name}`,
+    );
+  }
   const schedules: number[] = [];
   for (const [i, person] of cal.people.entries()) {
     const rules: { weekday: number; opens: string; closes: string }[] = [1, 2, 3, 4, 5].map((weekday) => ({ weekday, ...DEMO_WEEK.weekdays }));

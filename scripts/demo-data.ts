@@ -1699,6 +1699,7 @@ export type DemoAppointment = { calendar: number; person: number; contact: numbe
 export type DemoCalendarPlan = {
   people: DemoCalendarPerson[];
   prices: Record<string, number | null>; // the HVAC pack's services: example prices in cents (the pack ships none), null is free
+  ownServices: { name: string; durationMin: number; priceCents: number }[]; // services the client made itself (the mockups' Emergency call)
   calendars: DemoCalendar[];
   appointments: DemoAppointment[];
 };
@@ -1721,7 +1722,7 @@ const VISITS: [number, number, string][] = [
 
 /**
  * Northside's calendars (the R5 mockups): Marcus, Dana and Luis; "Diagnostic visit" (round robin, Marcus and Luis), "Install estimate"
- * (Dana) and "Maintenance" (Luis) on the HVAC pack's services, with example prices; and 12 visits over the next two weeks' weekdays, the
+ * (Dana) and "Maintenance" (Luis) on the HVAC pack's services, with example prices, plus the client's own "Emergency call"; and 12 visits over the next two weeks' weekdays, the
  * first four confirmed, each with a contact who has a phone. Other clients have none (null).
  */
 export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan | null {
@@ -1746,5 +1747,11 @@ export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan |
       notes: k === 0 ? "Upstairs unit blows warm air since Sunday. Use the side gate; dog in the yard." : null,
     };
   });
-  return { people: CALENDAR_PEOPLE, prices: { "Diagnostic visit": 8900, "Maintenance tune-up": 12900, "Install estimate": null }, calendars, appointments };
+  return {
+    people: CALENDAR_PEOPLE,
+    prices: { "Diagnostic visit": 8900, "Maintenance tune-up": 12900, "Install estimate": null },
+    ownServices: [{ name: "Emergency call", durationMin: 60, priceCents: 14900 }],
+    calendars,
+    appointments,
+  };
 }
