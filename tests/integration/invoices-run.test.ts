@@ -755,4 +755,14 @@ test("Void and Remove hold the lease while Stripe voids a draft made there: a Se
   expect(leaseOf(kept)).toEqual([{ claim_until: null }]);
   expect(await send(kept)).toMatchObject({ ok: true });
   expect(email.sent).toHaveLength(1);
+
+  // fix round 1 (review m-1): a Remove Stripe refuses ends its lease too; the draft stays, and a Send right after finishes it
+  const notRemoved = await made();
+  stripe.failOn.push({ path: /\/void$/, times: 1, answer: { status: 400, body: { error: { type: "invalid_request_error", code: "invoice_not_open", message: "x" } } } });
+  session.client = owner.client;
+  expect(await removeDraftInvoice({ invoice_id: notRemoved })).toEqual({ ok: false, error: "Stripe did not void this. Please try again, or void it in Stripe." });
+  expect(leaseOf(notRemoved)).toEqual([{ claim_until: null }]);
+  expect(await row(notRemoved)).toMatchObject({ status: "draft", provider_invoice_id: expect.any(String) });
+  expect(await send(notRemoved)).toMatchObject({ ok: true });
+  expect(email.sent).toHaveLength(2);
 });
