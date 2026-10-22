@@ -1,5 +1,6 @@
 // The audit's fourteen checks and its generic findings (spec §5, severities §6). Pure: the worker, the report and the screens read it.
 // A pack's own signals (industries.ts) are findings of the "industry" check and are not listed here.
+import type { Fingerprint } from "./fingerprints";
 
 export const CHECK_KEYS = ["speed", "search", "answers", "booking", "response", "reviews", "profile", "ads", "social", "competitors", "tools", "offers", "basics", "industry"] as const;
 export type CheckKey = (typeof CHECK_KEYS)[number];
@@ -104,7 +105,17 @@ export type DraftEvidence =
   | { kind: "page"; url: string; quote?: string; captured_at: string }
   | { kind: "pages_read"; pages: string[]; captured_at: string }
   | { kind: "api"; service: string; url: string; fields: string[]; captured_at: string };
-export type DraftFinding = { check_key: CheckKey; key: string; kind: "lack" | "ok" | "info"; severity: number; sentence: string; values: AuditValue[]; evidence: DraftEvidence[] };
+// `tool` only on tool_seen: the tool's name stays here, out of the sentence (the claims check refuses some tool names, spec Decision 3).
+export type DraftFinding = {
+  check_key: CheckKey;
+  key: string;
+  kind: "lack" | "ok" | "info";
+  severity: number;
+  sentence: string;
+  values: AuditValue[];
+  evidence: DraftEvidence[];
+  tool?: { name: string; catalog: string | null; kind: Fingerprint["kind"]; host_or_link: string };
+};
 
 // A generic finding as its registry entry says, with its sentence, values and evidence.
 export const draft = (key: FindingKey, sentence: string, evidence: DraftEvidence[], values: AuditValue[] = []): DraftFinding => {
