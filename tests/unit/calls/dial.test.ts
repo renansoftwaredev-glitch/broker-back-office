@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { ABROAD_WORDS, ALWAYS_REFUSED_AREA_CODES, callableE164, cellE164, dialE164, forwardRefusal, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
+import { ABROAD_WORDS, callableE164, cellE164, dialE164, forwardRefusal, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
 import { claimProblems } from "@/lib/funding/claims";
 
 // Task R4b-4 (Rulings EN344, EN345): the top bar's dialer reads a typed number (US and Canada only, never letters); every Call button and
@@ -102,14 +102,15 @@ test("My calls refuses a premium, foreign NANP or 976 cell; a US, Canada or US t
   expect(cellE164("(787) 555-0190")).toBe("+17875550190"); // EN353
 });
 
-// Task C174 (C169): "Allow calls to other countries" (per client, owners only). On, another country's number is called and kept as a
-// forward number; premium, N11 and non-geographic numbers never are. Off, as before. private.call_refused holds the same rule.
-test("with calls to other countries on, a foreign number is callable; premium, N11 and non-geographic never are", () => {
-  for (const e164 of ["+442079460958", "+18765550123", "+18095550123", "+5511987654321"]) {
+// Task C174 (C169, Ruling EN361): "Allow calls to other countries" (per client, owners only). On, a number outside the +1 area is called and
+// kept as a forward number; every +1 number keeps the list (the Caribbean and Pacific codes are the toll-fraud ones), on or off.
+// private.call_refused holds the same rule.
+test("with calls to other countries on, a number outside the +1 area is callable; every +1 number keeps the list", () => {
+  for (const e164 of ["+442079460958", "+5511987654321", "+61291234567"]) {
     expect(callableE164(e164, false), e164).toBe(false);
     expect(callableE164(e164, true), e164).toBe(true);
   }
-  for (const e164 of ["+19005550123", "+19765550123", "+13129765012", "+19115550123", "+12115550123", "+15005550123", "+17005550123", "+1312555012", "+441", "+0441234567"]) {
+  for (const e164 of ["+18765550123", "+18095550123", "+18295550123", "+12845550123", "+12685550123", "+19005550123", "+19765550123", "+13129765012", "+19115550123", "+15005550123", "+1312555012", "+441", "+0441234567"]) {
     expect(callableE164(e164, true), e164).toBe(false);
     expect(callableE164(e164, false), e164).toBe(false);
   }
@@ -120,17 +121,19 @@ test("a forward number refused says why: outside the US and Canada (an owner can
   expect(forwardRefusal("+13125550123", false)).toBeNull();
   expect(forwardRefusal("+442079460958", true)).toBeNull();
   expect(forwardRefusal("+442079460958", false)).toBe("Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.");
-  expect(forwardRefusal("+18765550123", false)).toBe(ABROAD_WORDS.outside);
-  for (const abroad of [false, true]) expect(forwardRefusal("+19005550123", abroad)).toBe("Premium, service and non-geographic numbers are never called.");
+  for (const abroad of [false, true]) {
+    expect(forwardRefusal("+19005550123", abroad)).toBe("Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.");
+    expect(forwardRefusal("+18765550123", abroad)).toBe(ABROAD_WORDS.never); // EN361
+  }
+  expect(ABROAD_WORDS.help).toContain("Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud.");
 });
 
-test("call_refused's always-refused list matches this one", () => {
+test("call_refused keeps the +1 list on or off: only a number outside the +1 area is let through by the switch", () => {
   const file = readdirSync("supabase/migrations").find((f) => f.endsWith("_call_abroad.sql"));
   expect(file).toBeDefined();
   const sql = readFileSync(`supabase/migrations/${file}`, "utf8");
-  const codes = /array\[([^\]]*)\]\) -- always_refused_area_codes/.exec(sql)?.[1];
-  expect(codes?.match(/\d{3}/g)).toEqual([...ALWAYS_REFUSED_AREA_CODES]);
-  expect(ALWAYS_REFUSED_AREA_CODES.every((code) => (REFUSED_AREA_CODES as readonly string[]).includes(code))).toBe(true);
+  expect(sql).toContain("when coalesce(p_abroad, false) and p_e164 ~ '^\\+[2-9][0-9]{6,14}$' then false");
+  expect(sql).toContain("else private.call_destination_refused(p_e164)");
 });
 
 test("the words of the switch and of a refused call pass the claims check", () => {

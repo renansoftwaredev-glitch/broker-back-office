@@ -7,29 +7,26 @@
 --      numbers says which stored number is not rung and why.
 --  (b) A per-client switch, "Allow calls to other countries": messaging_settings.calls_abroad, off by default. Only an owner changes it,
 --      through public.calls_abroad_set (CL012 for anyone else; no column grant, so no member writes it directly); the settings trigger
---      audits the change in the owner's name. On, a number outside the NANP and the NANP's other countries (the Caribbean and Atlantic
---      codes) are called; premium (900 and 976, the 976 exchange), N11 and the non-geographic 5XX and 700 codes never are, on or off. The
---      client's own Twilio account pays for these calls, and Twilio's Geo Permissions must allow the country too.
---  * private.call_refused(p_e164, p_abroad): the rule with the switch. Off, it is private.call_destination_refused, unchanged. On, the
---    always-refused list (src/lib/calls/words.ts, ALWAYS_REFUSED_AREA_CODES; tests/unit/calls/dial.test.ts checks the two match).
+--      audits the change in the owner's name. On, a number outside the +1 area is called too. Ruling EN361: every +1 number keeps the
+--      list, on or off: the Caribbean and Pacific codes (876, 809, 829, 849, 284, 268 and the rest) are the known one-ring and toll-fraud
+--      numbers and look like domestic ones, and premium, N11 and non-geographic codes are never called. The client's own Twilio account
+--      pays for these calls, and Twilio's Geo Permissions must allow the country too.
+--  * private.call_refused(p_e164, p_abroad): the rule with the switch. A +1 number, or the switch off: private.call_destination_refused,
+--    unchanged. The switch on: any other E.164 number (7 to 15 digits) is allowed (src/lib/calls/words.ts, callableE164, is the same rule).
 --  * call_start and call_connect (newest bodies: 20261019221923_call_destinations.sql) are re-created with the same signatures, their grants
 --    restated, no overloads: the contact's number is checked by private.call_refused with the client's switch. The person's own cell (CL011)
 --    stays a US or Canada number (My calls is the person's, on every client).
 
 alter table public.messaging_settings add column calls_abroad boolean not null default false;
 comment on column public.messaging_settings.calls_abroad is
-  'Task C174 (C169): "Allow calls to other countries". Owners only (calls_abroad_set). Premium, N11 and non-geographic numbers are never called.';
+  'Task C174 (C169): "Allow calls to other countries" (numbers outside the +1 area). Owners only (calls_abroad_set). +1 numbers keep the US and Canada list.';
 
 create function private.call_refused(p_e164 text, p_abroad boolean) returns boolean
 language sql immutable set search_path = ''
 as $$
   select case
-    when not coalesce(p_abroad, false) then private.call_destination_refused(p_e164)
-    when p_e164 ~ '^\+[2-9][0-9]{6,14}$' then false -- outside the NANP: the client allows other countries
-    else p_e164 is null
-      or p_e164 !~ '^\+1[2-9][0-9]{2}[2-9][0-9]{6}$'
-      or substr(p_e164, 3, 3) = any (array['900', '976', '211', '311', '411', '511', '611', '711', '811', '911', '500', '533', '544', '566', '577', '588', '700']) -- always_refused_area_codes
-      or substr(p_e164, 6, 3) = '976'
+    when coalesce(p_abroad, false) and p_e164 ~ '^\+[2-9][0-9]{6,14}$' then false -- outside the +1 area: the client allows other countries
+    else private.call_destination_refused(p_e164) -- every +1 number, on or off (EN361)
   end;
 $$;
 revoke execute on function private.call_refused(text, boolean) from public, anon, authenticated, service_role;
@@ -141,7 +138,7 @@ begin
     raise exception 'no phone' using errcode = 'CL003';
   end if;
   -- Task R4b-4 fix round 1 (Ruling EN350): US and Canada geographic numbers only
-  -- Task C174 (C169): with the client's switch (other countries when an owner allows them; premium, N11 and non-geographic never)
+  -- Task C174 (C169): with the client's switch (outside the +1 area once an owner allows it; every +1 number keeps the list, EN361)
   if private.call_refused(v_phone, coalesce((select s.calls_abroad from public.messaging_settings s where s.client_id = p_client_id), false)) then
     raise exception 'not a number calls go to' using errcode = 'CL010';
   end if;

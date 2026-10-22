@@ -288,6 +288,7 @@ test.describe.serial("calling where people expect it", () => {
     const abroad = page.getByRole("region", { name: "Allow calls to other countries" });
     await expect(abroad).toContainText("Off: calls and forwarding go to US and Canada numbers only.");
     await expect(abroad).toContainText("Twilio's Geo Permissions must also allow each country");
+    await expect(abroad).toContainText("Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud."); // EN361
     const notRung = page.getByText("Not rung: +442079460958.");
     await expect(notRung).toBeVisible();
     await expect(page.getByRole("list", { name: "Phone numbers" })).toContainText(

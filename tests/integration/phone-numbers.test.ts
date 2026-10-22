@@ -126,7 +126,7 @@ test("call_start refuses a contact whose number is outside the US and Canada, in
   const jo = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Jo", phone: "+18765550111", timezone: openZone() }).select("id").single(), "add Jo").id;
   expect(await as(owner, () => startCall({ clientId, contactId: jo }))).toEqual({
     ok: false,
-    error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries, and never to premium or service numbers.",
+    error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
   });
   expect(account.calls).toHaveLength(0);
   expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "read the calls")).toEqual([]);
@@ -140,7 +140,7 @@ test("an owner allows calls to other countries: a UK contact is called, premium 
     ok(await admin.from("contacts").insert({ client_id: clientId, first_name, phone, timezone: openZone() }).select("id").single(), "add a contact").id;
   const uk = await contactWith("Uma", "+442079460958");
   const premium = await contactWith("Pat", "+19005550111");
-  const refused = { ok: false, error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries, and never to premium or service numbers." };
+  const refused = { ok: false, error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called." };
   expect(await as(owner, () => startCall({ clientId, contactId: uk }))).toEqual(refused);
   const adminMember = await fx.member("admin");
   expect(await as(adminMember, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: false, error: "Only an owner can change calls to other countries." });

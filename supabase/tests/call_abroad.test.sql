@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(43);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -14,8 +14,9 @@ end $$;
 --  (a) every forward number is checked by the same rule when it is saved (number_calls_set, CL013); a number stored before the rule stays
 --      stored but is not rung (public.ring_to, the inbound route's forward list);
 --  (b) a per-client switch, "Allow calls to other countries" (messaging_settings.calls_abroad, off by default, owners only through
---      calls_abroad_set, audited by the settings trigger): on, call_start, call_connect and forwarding take numbers outside the US and
---      Canada; premium (900, 976), N11 and non-geographic numbers are refused whatever the switch says.
+--      calls_abroad_set, audited by the settings trigger): on, call_start, call_connect and forwarding take numbers outside the +1 area;
+--      every +1 number keeps the US and Canada list whatever the switch says (Ruling EN361: the Caribbean and Pacific codes such as 876 and
+--      809, premium 900 and 976, N11 and non-geographic numbers).
 insert into auth.users (id, email) values ('11111111-1111-1111-1111-111111111111', 'owner@a.example'), ('22222222-2222-2222-2222-222222222222', 'admin@a.example');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role)
@@ -31,7 +32,7 @@ select (select z from unnest(array['Pacific/Honolulu', 'America/Los_Angeles', 'A
         where extract(hour from now() at time zone z) between 12 and 17 limit 1) as open;
 insert into contacts (client_id, first_name, phone, timezone)
   select c.id, v.f, v.p, (select open from zones) from clients c
-  cross join (values ('Us', '+13125550111'), ('Uk', '+442079460958'), ('Jm', '+18765550111'), ('Prem', '+19005550111'), ('Ex', '+13129765011'),
+  cross join (values ('Us', '+13125550111'), ('Uk', '+442079460958'), ('Jm', '+18765550111'), ('Dr', '+18095550111'), ('Prem', '+19005550111'), ('Ex', '+13129765011'),
                      ('N11', '+19115550111'), ('Ng', '+15005550111')) v (f, p);
 
 create function pg_temp.as_user(p_user text) returns void language plpgsql as $$
@@ -81,12 +82,14 @@ select is((select calls_abroad from messaging_settings), true, 'it is on');
 select is((select (a.actor_user_id, a.after ->> 'calls_abroad') from audit_log a where a.action = 'settings.messaging_settings.update' order by a.id desc limit 1),
           ('11111111-1111-1111-1111-111111111111'::uuid, 'true'::text), 'audited in the owner''s name');
 
--- ---------------------------------------------------------------- on: other countries ring; premium, N11 and non-geographic never
+-- ---------------------------------------------------------------- on: outside the +1 area rings; every +1 number keeps the list (EN361)
 
 select ok((pg_temp.start('Uk') ->> 'call_id') is not null, 'on: a UK number rings');
 reset role;
 update calls set status = 'ended', created_at = now() - interval '2 minutes';
-select ok((pg_temp.start('Jm') ->> 'call_id') is not null, 'on: Jamaica (876), another NANP country, rings');
+select throws_ok($$select pg_temp.start('Jm')$$, 'CL010', null, 'on: Jamaica (876) is still refused (EN361)');
+reset role;
+select throws_ok($$select pg_temp.start('Dr')$$, 'CL010', null, 'on: the Dominican Republic (809) is still refused (EN361)');
 reset role;
 update calls set status = 'ended', created_at = now() - interval '2 minutes';
 select throws_ok($$select pg_temp.start('Prem')$$, 'CL010', null, 'on: premium 900 is still refused');
@@ -107,6 +110,8 @@ select is(public.call_connect((select id from clients), (select id from ringing)
 update calls set status = 'ringing_agent', provider_call_id = 'pending-x' where id = (select id from ringing);
 update contacts set phone = '+19005550111' where first_name = 'Us';
 select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)), null, 'on: one changed to premium is not');
+update contacts set phone = '+18765550111' where first_name = 'Us';
+select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)), null, 'on: nor one changed to Jamaica (876)');
 update contacts set phone = '+13125550111' where first_name = 'Us';
 update calls set status = 'ended', created_at = now() - interval '2 minutes';
 
@@ -115,6 +120,7 @@ update calls set status = 'ended', created_at = now() - interval '2 minutes';
 select lives_ok($$select pg_temp.forward(array['+442079460958', '+13125550123'])$$, 'on: a UK forward number is saved');
 select throws_ok($$select pg_temp.forward(array['+13125550123', '+19005550123'])$$, 'CL013', null, 'on: a premium forward number is refused on save');
 select throws_ok($$select pg_temp.forward(array['+19115550123'])$$, 'CL013', null, 'on: an N11 forward number is refused on save');
+select throws_ok($$select pg_temp.forward(array['+18765550123'])$$, 'CL013', null, 'on: a Jamaica (876) forward number is refused on save (EN361)');
 select is((select forward_to from phone_numbers), array['+442079460958', '+13125550123'], 'and the saved numbers stay as they were');
 select is((select public.ring_to(n) from phone_numbers n), array['+442079460958', '+13125550123'], 'on: both ring');
 
@@ -132,6 +138,10 @@ reset role;
 -- a number stored before the rule (any country, premium too): stored, never rung
 update phone_numbers set forward_to = array['+19005550123', '+13125550123'];
 select is((select public.ring_to(n) from phone_numbers n), array['+13125550123'], 'a premium number stored before the rule is never rung');
+update messaging_settings set calls_abroad = true;
+update phone_numbers set forward_to = array['+18765550123', '+442079460958'];
+select is((select public.ring_to(n) from phone_numbers n), array['+442079460958'], 'on: a stored Jamaica (876) number is never rung, the UK one is');
+update messaging_settings set calls_abroad = false;
 update phone_numbers set forward_to = '{}';
 select is((select public.ring_to(n) from phone_numbers n), '{}'::text[], 'no forward number: none rings');
 
