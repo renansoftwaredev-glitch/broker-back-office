@@ -18,7 +18,7 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { suggestReply } from "@/lib/actions/conversations";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
-import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
+import { editScheduledMessage, scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { runAiStep } from "@/lib/ai/step";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { SUGGEST_WORDS } from "@/lib/conversations/suggest";
@@ -181,6 +181,22 @@ test("a suggestion sent later is marked when it goes", async () => {
   ok(await admin.from("scheduled_messages").update({ send_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", id).select("id"), "make it due");
   expect(await drainScheduled(admin, { providers: {}, deadline: Date.now() + 20_000, log: console })).toBe(1);
   expect(ok(await admin.from("messages").select("ai_assist, ai_nonce").eq("client_id", t.clientId).eq("direction", "out").neq("status", "failed"), "read the message")).toEqual([{ ai_assist: "edited", ai_nonce: proof.slice(0, 36) }]);
+});
+
+// Task R4c-2 review m6: a scheduled suggestion whose words are edited is "edited", not "suggested"; an edit of the time alone keeps it
+test("editing a suggestion sent later: new words make it edited; a new time alone keeps it suggested", async () => {
+  const t = await thread("Suggest edit");
+  session.client = owner.client;
+  const { text, proof } = ((await suggestReply({ conversationId: t.conversationId, channel: "sms" })) as { data: { text: string; proof: string } }).data;
+  const at = isoToWallClock(new Date(Date.now() + 3_600_000).toISOString(), "UTC");
+  const later = isoToWallClock(new Date(Date.now() + 7_200_000).toISOString(), "UTC");
+  const id = ((await scheduleMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: text, from: t.number, at, suggestion: { text, proof } })) as { data: { id: number } }).data.id;
+  const mark = async () => ok(await admin.from("scheduled_messages").select("ai_assist").eq("id", id), "read the scheduled message")[0]!.ai_assist;
+  expect(await mark()).toBe("suggested");
+  expect(await editScheduledMessage({ id, subject: "", body: ` ${text} `, at: later })).toMatchObject({ ok: true });
+  expect(await mark()).toBe("suggested");
+  expect(await editScheduledMessage({ id, subject: "", body: `${text} See you.`, at: later })).toMatchObject({ ok: true });
+  expect(await mark()).toBe("edited");
 });
 
 test("an email reply is written for email", async () => {

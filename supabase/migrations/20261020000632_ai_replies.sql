@@ -18,7 +18,8 @@
 --     answered once both allow, if it is under 12 hours old [A] and no team member has replied since; at 12 hours it is handed over.
 --  7. ai_reply_handover: the pause, the tag "needs_a_person" and a task for the contact's owner (or each agency owner when unassigned).
 --  8. conversation_suggestions: the one waiting auto-suggestion per conversation (the words, which passed the reply checks, and its nonce).
--- Re-created: message_begin (from its newest body, grants restated). send_gate, call_record and health_check are untouched. No overloads.
+-- Re-created: message_begin and scheduled_message_edit (from their newest bodies, grants restated). send_gate, call_record and
+-- health_check are untouched. No overloads.
 
 -- ---------------------------------------------------------------- 1. business hours
 
@@ -172,6 +173,34 @@ end;
 $$;
 revoke execute on function public.message_begin(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.message_begin(bigint, bigint, jsonb) to service_role;
+
+-- scheduled_message_edit, re-created from its newest body (20261017065032_conversation_composer.sql) with its grants restated (review m6):
+-- editing a scheduled suggestion's words marks it edited.
+create or replace function public.scheduled_message_edit(p_id bigint, p_subject text, p_body text, p_cc text[], p_bcc text[], p_send_at timestamptz)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  r public.scheduled_messages := private.scheduled_message_mine(p_id, true);
+  v_until timestamptz;
+begin
+  perform private.scheduled_message_check(r.client_id, r.channel, r.from_number, p_subject, p_body, p_cc, p_bcc, p_send_at);
+  if r.channel = 'sms' then
+    v_until := private.scheduled_quiet_until(r.client_id, r.contact_id, p_send_at);
+    if v_until is not null then
+      return jsonb_build_object('quiet_until', v_until);
+    end if;
+  end if;
+  update public.scheduled_messages s
+  set subject = coalesce(p_subject, ''), body = p_body, cc = coalesce(p_cc, '{}'), bcc = coalesce(p_bcc, '{}'), send_at = p_send_at, error_code = null,
+      -- Task R4c-2 review m6: a suggestion whose words change is edited (as Send's assistOf reads it), never still "suggested"
+      ai_assist = case when s.ai_assist = 'suggested' and btrim(s.body) is distinct from btrim(p_body) then 'edited' else s.ai_assist end
+  where s.id = r.id;
+  return jsonb_build_object('id', r.id);
+end;
+$$;
+revoke execute on function public.scheduled_message_edit(bigint, text, text, text[], text[], timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.scheduled_message_edit(bigint, text, text, text[], text[], timestamptz) to authenticated;
 
 -- ---------------------------------------------------------------- 3. the unlock count
 
