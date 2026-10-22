@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
 import { ANTHROPIC_MOCK_PORT, TWILIO_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedCallingClient, seedReplyThread, seedSuggestedSent, sentMarks, textInQueued } from "./users";
 
 // Task R4c-2: Business hours, then Auto-pilot locked with the count and turned on at 20; a text in (queued as the inbound route queues it)
@@ -19,10 +18,6 @@ let owner: Credentials;
 let twilio: TwilioMock;
 let claude: AnthropicMock;
 
-const axe = async (page: Page) => {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-};
 const noSidewaysScroll = async (page: Page, what: string) => {
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${what} does not scroll sideways at 390 px`).toBe(true);
