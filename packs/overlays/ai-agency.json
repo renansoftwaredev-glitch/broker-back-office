@@ -1,6 +1,6 @@
 {
   "key": "ai-agency",
-  "version": 17,
+  "version": 18,
   "name": "AI agency",
   "base": "b2b",
   "pipelines": [
@@ -61,7 +61,7 @@
     }
   ],
   "fields": [
-    { "object": "opportunity", "key": "industry", "label": "Industry", "type": "dropdown", "options": ["HVAC", "Plumbing", "Roofing", "Law firm", "Other"], "required": false },
+    { "object": "opportunity", "key": "industry", "label": "Industry", "type": "dropdown", "options": ["HVAC", "Plumbing", "Roofing", "Law firm", "Med spa", "Other"], "required": false },
     { "object": "opportunity", "key": "locations", "label": "Locations", "type": "number", "required": false },
     { "object": "opportunity", "key": "monthly_inbound_calls", "label": "Monthly inbound calls", "type": "number", "required": false },
     { "object": "opportunity", "key": "average_job_value", "label": "Average job value", "type": "money", "required": false },

@@ -145,6 +145,8 @@ export const KEEP_IN_MIND: Readonly<Record<string, string>> = {
   voice_ai_outbound: "Outbound calls made by an AI voice",
   no_cold_outbound_ai_voice: "No cold calls by an AI voice",
   review_requests: "How you ask for reviews",
+  hipaa: "Health information privacy (HIPAA)",
+  before_after_media: "Before-and-after photos and videos",
   review_request_no_incentives: "No rewards for reviews",
   can_spam: "Marketing email rules (CAN-SPAM)",
   bulk_sender_authentication: "Sender authentication for bulk email",

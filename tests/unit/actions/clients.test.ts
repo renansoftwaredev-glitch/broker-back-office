@@ -32,6 +32,7 @@ const revalidate = vi.hoisted(() => vi.fn());
 vi.mock("next/cache", () => ({ revalidatePath: revalidate }));
 
 import { createClientWithPack } from "@/lib/actions/clients";
+import { CODE_MESSAGES } from "@/lib/actions/common";
 
 const valid = {
   name: "Acme HVAC",
@@ -199,6 +200,16 @@ test("refuses the credit-repair pack while credit repair is on hold", async () =
   expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { packKey: "Choose a pack" } });
   expect(supabase.rpc).not.toHaveBeenCalled();
   expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: true, outcome: "plan" } });
+});
+
+// Audit Task 1: the med-spa pack serves audits and proposals only, so the form leaves it out like a held pack, and the database's own
+// refusal (BA006, the healthcare guard on clients) reads as one plain sentence.
+test("refuses the med-spa pack, and the database's healthcare refusal reads BA006's message", async () => {
+  expect(await createClientWithPack({ ...valid, packKey: "med-spa" })).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { packKey: "Choose a pack" } });
+  expect(supabase.rpc).not.toHaveBeenCalled();
+  supabase.rpcResult = { data: null, error: { code: "BA006", message: "This pack needs the healthcare setup first." } };
+  expect(await createClientWithPack(valid)).toEqual({ ok: false, error: "This pack needs the healthcare setup first." });
+  expect(CODE_MESSAGES.BA006).toBe("This pack needs the healthcare setup first.");
 });
 
 test.each([

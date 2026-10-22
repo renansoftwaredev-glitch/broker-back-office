@@ -189,6 +189,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK010: "This was not found. Refresh the page.",
   BK011: "A calendar books on this schedule. Choose another schedule for it first.",
   BK012: "Choose a schedule of this person or of the business.",
+  // Audit Task 1: the healthcare guard on clients (private.refuse_healthcare_pack): a hipaa pack waits for the healthcare cell
+  BA006: "This pack needs the healthcare setup first.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

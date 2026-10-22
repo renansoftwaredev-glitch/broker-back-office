@@ -11,7 +11,8 @@ import { publishErrors } from "@/lib/automation/publish-check";
 import { textValue } from "@/lib/automation/registry";
 import { claimProblems } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
-import { estimateRestsOnAssumption, roiSchema } from "@/lib/packs/schema";
+import { estimateRestsOnAssumption, HELD_PACKS, roiSchema } from "@/lib/packs/schema";
+import { computeEstimate, resolveInputs } from "@/lib/proposals/figures";
 import { parseFormula } from "@/lib/proposals/formula";
 import { TEXT_BACK } from "@/lib/proposals/modules";
 import { segmentFilterSchema } from "@/lib/segments/schema";
@@ -25,12 +26,12 @@ const pack = (key: string) => {
 
 test("all wave 1 packs load and validate", () => {
   const keys = packs.map((p) => p.key).sort();
-  expect(keys).toEqual(["ai-agency", "appointment", "b2b", "consult", "credit-repair", "funding", "hvac", "job-estimate", "law-firm", "membership", "plumbing", "roofing", "visit"]);
+  expect(keys).toEqual(["ai-agency", "appointment", "b2b", "consult", "credit-repair", "funding", "hvac", "job-estimate", "law-firm", "med-spa", "membership", "plumbing", "roofing", "visit"]);
 });
 
 test("each overlay keeps its base archetype", () => {
   const archetypes = Object.fromEntries(packs.map((p) => [p.key, p.archetype]));
-  expect(archetypes).toMatchObject({ hvac: "job-estimate", plumbing: "job-estimate", roofing: "job-estimate", "law-firm": "consult", funding: "b2b", "credit-repair": "consult" });
+  expect(archetypes).toMatchObject({ hvac: "job-estimate", plumbing: "job-estimate", roofing: "job-estimate", "law-firm": "consult", "med-spa": "appointment", funding: "b2b", "credit-repair": "consult" });
 });
 
 test("law-firm pack has conflict check before engagement", () => {
@@ -305,8 +306,34 @@ test("ai-agency: checklist order keeps the A2P gate and the contract check befor
   expect(JSON.stringify(p.checklists)).not.toContain("A2P rejects mismatches");
 });
 
-test("the four industries an AI-agency deal can name all have an ROI block", () => {
-  for (const name of ["HVAC", "Plumbing", "Roofing", "Law firm"]) expect(loadAllPacks().find((p) => p.name === name)?.roi, name).toBeDefined();
+test("the five industries an AI-agency deal can name all have an ROI block", () => {
+  for (const name of ["HVAC", "Plumbing", "Roofing", "Law firm", "Med spa"]) expect(loadAllPacks().find((p) => p.name === name)?.roi, name).toBeDefined();
+});
+
+// Audit Task 1 (spec §6): the med-spa pack serves audits and proposals. MS §3 rounds its results to $10; the formulas give whole dollars.
+test("med-spa estimates match MS §3 before its rounding to $10: $1,166–$4,663, $1,134–$2,916, $864–$1,728", () => {
+  const roi = pack("med-spa").roi!;
+  const { inputs, errors } = resolveInputs(roi, {}, () => 1);
+  expect(errors).toEqual({});
+  const dollars = (key: string) => {
+    const result = computeEstimate(roi.estimates.find((e) => e.key === key)!, roi, inputs);
+    if (!result.ok) throw new Error(result.why);
+    return [result.estimate.conservative.value / 100, result.estimate.base.value / 100];
+  };
+  expect(dollars("faster_lead_response")).toEqual([1166, 4663]);
+  expect(dollars("no_show_savings")).toEqual([1134, 2916]);
+  expect(dollars("reactivation_revenue")).toEqual([864, 1728]);
+  expect(roi.estimates.find((e) => e.key === "faster_lead_response")!.formula).toBe("annual_revenue * extra_growth_share / 12");
+});
+
+test("med-spa: the healthcare flags, a held pack (BA006 in the database), and every text passes the claims check", () => {
+  const spa = pack("med-spa");
+  expect(spa.compliance_flags).toEqual(expect.arrayContaining(["hipaa", "before_after_media"]));
+  expect(HELD_PACKS).toContain("med-spa"); // the New client form does not offer it
+  const texts = [spa.name, ...spa.roi!.inputs.flatMap((i) => [i.label, i.source, i.note ?? ""]), ...spa.roi!.estimates.flatMap((e) => [e.need, e.why, e.why_source])];
+  for (const t of texts) expect(claimProblems(t), t).toEqual([]);
+  // Only the two figures read on their own pages are sources; each says when it was read.
+  for (const i of spa.roi!.inputs.filter((x) => x.basis === "sourced")) expect(i.note, i.key).toMatch(/read 2026-10-22/);
 });
 
 test("HVAC keeps the kit's figures, labels and deal fields", () => {
@@ -358,6 +385,7 @@ test("each pack marks the prospect's own figures as what-if inputs", () => {
     visit: ["calls_or_carts_per_month", "average_check"],
     roofing: ["average_roof_job_value", "office_hours_saved_per_month"],
     "law-firm": ["new_matter_calls_per_month", "fee_per_retained_client", "intake_hours_saved_per_month"],
+    "med-spa": ["appointments_per_month", "no_show_rate", "average_ticket", "office_hours_saved_per_month"],
   });
 });
 
@@ -371,6 +399,7 @@ test("the inputs recorded as sources are the benchmarks read on the source's own
     hvac: [...jobs, "value_of_a_recovered_job", "replacement_system_value"],
     plumbing: jobs,
     roofing: [], "law-firm": [],
+    "med-spa": ["annual_revenue", "average_ticket"], // both read on their pages 2026-10-22 (audit Task 1)
   });
   // Every benchmark that is not a source says why in its note.
   for (const p of packs) for (const i of p.roi!.inputs) if (i.research_basis && i.basis !== "sourced") expect(i.note, `${p.key}.${i.key}`).toBeTruthy();
@@ -388,6 +417,7 @@ test("the estimates that rest on an assumption (hidden by default) are pinned pe
     plumbing: ["missed_calls_recovered", "large_ticket_follow_up", "membership_renewals", "staff_hours_saved"],
     roofing: ["speed_to_lead", "unsold_proposal_follow_up", "staff_hours_saved"],
     "law-firm": ["missed_calls_recovered", "faster_form_and_chat_response", "intake_hours_saved"],
+    "med-spa": ["faster_lead_response", "no_show_savings", "reactivation_revenue", "staff_hours_saved"],
   });
 });
 
@@ -406,6 +436,7 @@ test("each pack's estimates are the ones in the plan, in order, with their secti
   expect(list("plumbing")).toEqual(["missed_calls_recovered:money:ai_agents", "large_ticket_follow_up:money:campaigns", "membership_renewals:money:campaigns", "staff_hours_saved:time:ai_agents"]);
   expect(list("roofing")).toEqual(["speed_to_lead:money:ai_agents", "unsold_proposal_follow_up:money:campaigns", "staff_hours_saved:time:ai_agents"]);
   expect(list("law-firm")).toEqual(["missed_calls_recovered:money:ai_agents", "faster_form_and_chat_response:money:inbox", "intake_hours_saved:time:ai_agents"]);
+  expect(list("med-spa")).toEqual(["faster_lead_response:money:ai_agents", "no_show_savings:money:campaigns", "reactivation_revenue:money:campaigns", "staff_hours_saved:time:ai_agents"]);
   // The dropped value metric (visit's customer lifetime value) is not an estimate or an input.
   expect(pack("visit").roi!.estimates.some((e) => e.key === "customer_lifetime_value")).toBe(false);
   expect(pack("visit").roi!.inputs.some((i) => ["visits_per_year", "expected_active_years", "gross_margin"].includes(i.key))).toBe(false);
@@ -417,7 +448,7 @@ test("the unit of each pack is a money input with the plan's label", () => {
     consult: "value_per_client / client", "credit-repair": "value_per_client / client",
     "job-estimate": "value_of_a_recovered_job / job", membership: "monthly_price / membership month", visit: "average_check / visit",
     hvac: "value_of_a_recovered_job / job", plumbing: "value_of_a_recovered_job / job", roofing: "average_roof_job_value / roof job",
-    "law-firm": "fee_per_retained_client / retained client",
+    "law-firm": "fee_per_retained_client / retained client", "med-spa": "average_ticket / treatment",
   });
 });
 
@@ -438,6 +469,7 @@ test("the evidence behind each estimate is pinned: V (shown as a citation) or an
   expect(why("plumbing")).toEqual(["missed_calls_recovered:assumption:3P", "large_ticket_follow_up:assumption", "membership_renewals:assumption", "staff_hours_saved:assumption"]);
   expect(why("roofing")).toEqual(["speed_to_lead:assumption:unverified", "unsold_proposal_follow_up:assumption:3P", "staff_hours_saved:assumption"]);
   expect(why("law-firm")).toEqual(["missed_calls_recovered:assumption:3P", "faster_form_and_chat_response:V:V", "intake_hours_saved:V:V"]);
+  expect(why("med-spa")).toEqual(["faster_lead_response:V:V", "no_show_savings:assumption", "reactivation_revenue:assumption", "staff_hours_saved:assumption"]);
   // The four the review named (Kemtai, GrowthSpree, ABC Fitness, Toast) are not V.
   for (const [key, estimate] of [["appointment", "no_show_savings"], ["b2b", "show_rate_lift"], ["membership", "failed_payment_recovery"], ["visit", "second_purchase"]] as const) {
     expect(pack(key).roi!.estimates.find((e) => e.key === estimate)!.why_basis, `${key}.${estimate}`).toBe("assumption");
@@ -797,6 +829,7 @@ test("every base pack inherits the shared templates; ai-agency adds its two chec
     "law-firm": [...SHARED_KEYS, "referral_ask", "conflict_check_notice"],
     plumbing: JOB,
     roofing: [...JOB, "storm_check_in"],
+    "med-spa": [...SHARED_KEYS, "second_visit_rebook", "late_cancel_refill"], // the appointment base's (audit Task 1)
   };
   for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(own[p.key]);
   expect(packs.filter((p) => p.workflows?.payment_link_on_complete).map((p) => p.key).sort()).toEqual(["hvac", "job-estimate", "plumbing", "roofing"]);
@@ -956,6 +989,7 @@ test("review request: once the work is done or paid, once per contact, a text th
     "law-firm": [["opportunity.stage_entered", { pipeline_key: "past_client", stage_key: "review_requested" }]],
     plumbing: [["opportunity.stage_entered", { pipeline_key: "delivery", stage_key: "paid" }]],
     roofing: [["opportunity.stage_entered", { pipeline_key: "delivery", stage_key: "paid" }]],
+    "med-spa": [["appointment.completed", {}]],
   });
   for (const p of packs) expect(p.tags, p.key).toContain("review_requested");
 });
@@ -1203,15 +1237,20 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
+    expect(p.tags, p.key).toContain("web_lead");
+    // Audit Task 1: med-spa is new at version 1, with the appointment base's templates.
+    if (p.key === "med-spa") {
+      expect(p.version).toBe(1);
+      continue;
+    }
     // Task 100 fix round 2: appointment, visit and roofing again (visit's review, appointment's rebook, roofing's storm check-in);
     // Task 100 fix round 3: every pack again (the asked tags moved to just before the message); Task 92-8 every pack again (the asked
     // tags set by the message as it goes, EN245 a)
     // Task R4a-2: every pack but the status-only ones (funding, credit repair) once more (the saved replies); Task 101 every pack (the
     // shared templates' engine gaps)
-    const before = p.key === "ai-agency" ? 15 : p.key === "roofing" ? 14 : ["appointment", "visit", "funding"].includes(p.key) || JOB_ESTIMATE(p.key) ? 13 : 12;
+    const before = p.key === "ai-agency" ? 16 /* audit Task 1: Med spa in the industry list */ : p.key === "roofing" ? 14 : ["appointment", "visit", "funding"].includes(p.key) || JOB_ESTIMATE(p.key) ? 13 : 12;
     // Task R5a-1: every pack that lists services once more
     expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0)); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
-    expect(p.tags, p.key).toContain("web_lead");
   }
 });
 

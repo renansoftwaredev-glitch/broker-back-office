@@ -155,6 +155,8 @@ const NOT_REASONS: Record<string, string> = {
   STAFF_REPLIED: "an Auto-pilot reply stopped because a team member answered while it was being written",
   // message_begin's refusal of an Auto-pilot text that would use the contact's last text of the day (Ruling EN363): the sweep hands over
   LAST_TEXT: "an Auto-pilot reply held back so the contact's last text of the day stays for a person",
+  // audit Task 1: the healthcare guard on clients (a hipaa pack waits for the healthcare cell), said by CODE_MESSAGES; never a run's reason
+  BA006: "a client put on a pack that needs the healthcare setup",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);

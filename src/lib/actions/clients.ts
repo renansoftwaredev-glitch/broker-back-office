@@ -31,6 +31,7 @@ function describeError(error: { code?: string; message?: string }): string {
   // The clients insert policy is owner/admin-only (with MFA): staff, or a session without MFA, land here.
   if (error.code === "42501") return "Only owners and admins can create clients.";
   if (error.code === "23514") return "Use international format for the phone number, for example +14155550123.";
+  if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) return CODE_MESSAGES[error.code]!; // e.g. BA006, the healthcare guard
   console.error("create_client_with_pack failed", error.code); // the code only: the message can name tables and rows
   return "Could not create the client. Please try again.";
 }

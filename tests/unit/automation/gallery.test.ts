@@ -129,7 +129,7 @@ test("an industry template is listed under its pack's name", () => {
   const old = { key: "hvac", name: "HVAC (old)", version: 1, definition: { archetype: "job-estimate" } };
   const latest = latestPacks([old, ...packs.map((p) => ({ ...p, version: 2 }))]);
   expect(latest.find((p) => p.key === "hvac")?.name).toBe("HVAC");
-  expect(latest).toHaveLength(13);
+  expect(latest).toHaveLength(14); // med-spa joined in audit Task 1
 });
 
 test("every gallery template passes the strict schema and publish checks", () => {

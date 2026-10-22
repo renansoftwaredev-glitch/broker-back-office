@@ -25,11 +25,14 @@ insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-
 insert into packs (key, version, name, archetype, definition) values
   ('t33-visit', 1, 'T33 visit', 'visit', '{"compliance_flags": ["review_requests"], "extensions": {"ai_scripts": {"jobs": ["Draft review responses"], "never": ["Hear a card number"]}}}'),
   ('t33-med', 1, 'T33 med', 'visit', '{"compliance_flags": ["hipaa"], "extensions": {}}');
+-- Med stands for a client once the healthcare cell exists: the guard that keeps hipaa packs off clients (BA006) is off for this insert only.
+alter table clients disable trigger refuse_healthcare_pack;
 insert into clients (agency_id, name, pack_key, pack_version, created_at)
   select a.id, v.c, v.p, 1, now() - interval '1 day' from agencies a
   join (values ('agency-1', 'A', 't33-visit'), ('agency-1', 'Own', null), ('agency-1', 'Med', 't33-med'), ('agency-1', 'Plan', 't33-visit'),
                ('agency-2', 'C', 't33-visit')) v (n, c, p)
     on v.n = a.name;
+alter table clients enable trigger refuse_healthcare_pack;
 insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
 update agencies a set alert_client_id = c.id from clients c where c.agency_id = a.id and c.name = 'Own';

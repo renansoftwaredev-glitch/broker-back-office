@@ -537,9 +537,11 @@ test("never for a funding client, a healthcare pack, a demo agency or a client w
   const noAi = await client("No AI");
   ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", noAi.clientId).select("client_id"), "take the AI away");
   const hipaa = `r4c2-med-${randomUUID().slice(0, 6)}`;
-  ok(await admin.from("packs").insert({ key: hipaa, version: 1, name: "R4c-2 medical", archetype: "visit", definition: { compliance_flags: ["hipaa"], extensions: {} } }).select("id"), "a healthcare pack");
+  // The flag is added once the client is on the pack: the healthcare guard refuses a client on a hipaa pack (BA006) until the cell exists.
+  ok(await admin.from("packs").insert({ key: hipaa, version: 1, name: "R4c-2 medical", archetype: "visit", definition: { compliance_flags: [], extensions: {} } }).select("id"), "a pack");
   const medical = await client("Medical");
-  ok(await admin.from("clients").update({ pack_key: hipaa, pack_version: 1 }).eq("id", medical.clientId).select("id"), "on the healthcare pack");
+  ok(await admin.from("clients").update({ pack_key: hipaa, pack_version: 1 }).eq("id", medical.clientId).select("id"), "on the pack");
+  ok(await admin.from("packs").update({ definition: { compliance_flags: ["hipaa"], extensions: {} } }).eq("key", hipaa).select("id"), "the pack becomes a healthcare pack");
   try {
     for (const c of [funding, noAi, medical]) await textIn(c, "Should I clear some space?");
     expect(await sweep()).toBe(0);

@@ -135,7 +135,10 @@ select is((select count(*) from call_transcripts where client_id = (select a fro
 -- ---------------------------------------------------------------- fix round 1, EN325/EN326: each number's transcript switch
 
 insert into packs (key, version, name, archetype, definition) values ('r4b3-med', 1, 'R4b-3 med', 'visit', '{"compliance_flags": ["hipaa"], "extensions": {}}');
+-- Med stands for a client once the healthcare cell exists: the guard that keeps hipaa packs off clients (BA006) is off for this insert only.
+alter table clients disable trigger refuse_healthcare_pack;
 insert into clients (agency_id, name, pack_key, pack_version, created_at) select id, 'Med', 'r4b3-med', 1, now() - interval '1 day' from agencies where name = 'agency-1';
+alter table clients enable trigger refuse_healthcare_pack;
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550401', 'PN' || md5('a401') from clients where name = 'A';
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550402', 'PN' || md5('m402') from clients where name = 'Med';
 select is((select transcribe_calls from phone_numbers where e164 = '+13125550401'), true, 'a number writes out its recordings by default (EN325)');

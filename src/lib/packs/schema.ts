@@ -8,7 +8,7 @@ const packKey = z.string().regex(/^[a-z0-9_-]+$/);
 const text = z.string().min(1);
 
 // Array of keyed items whose keys must be unique within the list.
-function uniqueKeys<T extends z.ZodType<{ key: string }>>(item: T, label: string) {
+export function uniqueKeys<T extends z.ZodType<{ key: string }>>(item: T, label: string) {
   return z.array(item).check((ctx) => {
     const seen = new Set<string>();
     ctx.value.forEach((x, i) => {
@@ -62,7 +62,7 @@ export const DEAL_FIELDS = ["monthly_inbound_calls", "average_job_value"] as con
 // excerpt only; 3P = a third party's reading of it; unverified = no record that anyone read it. Only V may be shown as a source (ledger PG5).
 export const RESEARCH_BASES = ["V", "S", "3P", "unverified"] as const;
 
-const httpsLink = z.string().regex(/^https:\/\/[^\s;,)]+$/); // stops before ; , ) so a link cut out of a sentence stays clean (F20)
+export const httpsLink = z.string().regex(/^https:\/\/[^\s;,)]+$/); // stops before ; , ) so a link cut out of a sentence stays clean (F20)
 
 // basis "sourced": a benchmark with a link and research basis V. "business": the prospect's own figure, no default. "assumption": ours,
 // labelled as such. A benchmark whose research basis is not V is recorded as an assumption: `source` keeps the research text as written and
@@ -342,5 +342,6 @@ export type PackOverlay = z.infer<typeof overlaySchema>;
 export const isInternalPack = (definition: unknown): boolean => (definition as { internal?: unknown } | null)?.internal === true;
 
 // FR56: packs the New client form does not offer, and its action refuses, while their product is on hold (credit repair, FR55). The packs
-// and their overlays stay as they are.
-export const HELD_PACKS: readonly string[] = ["credit-repair"];
+// and their overlays stay as they are. Med spa serves audits and proposals only until the healthcare cell (audit spec §13; the database
+// refuses a hipaa pack on a client with BA006).
+export const HELD_PACKS: readonly string[] = ["credit-repair", "med-spa"];

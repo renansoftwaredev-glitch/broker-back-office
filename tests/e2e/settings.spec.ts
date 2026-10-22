@@ -442,7 +442,7 @@ test.describe.serial("client settings and packs", () => {
     const fields = region("Fields");
     for (const group of ["On each contact", "On each company", "On each deal"]) await expect(fields.getByRole("heading", { level: 3, name: new RegExp(`^${group}`) })).toBeVisible();
     await expect(fields).toContainText(PACK_HELP.company); // company fields come with the setup, but no screen shows their values
-    await expect(fields.getByRole("listitem").filter({ hasText: /^Industry/ })).toContainText("Dropdown: HVAC, Plumbing, Roofing, Law firm, Other");
+    await expect(fields.getByRole("listitem").filter({ hasText: /^Industry/ })).toContainText("Dropdown: HVAC, Plumbing, Roofing, Law firm, Med spa, Other");
     await expect(fields.getByRole("listitem").filter({ hasText: /^Average job value/ })).toContainText("Money");
 
     // At 320 px nothing scrolls sideways.

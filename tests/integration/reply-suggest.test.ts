@@ -101,7 +101,8 @@ beforeAll(async () => {
   fx = await Fixture.create(admin);
   other = await Fixture.create(admin);
   owner = await fx.owner();
-  ok(await admin.from("packs").insert({ key: HIPAA_PACK, version: 1, name: "R4c-1 medical", archetype: "visit", definition: { compliance_flags: ["hipaa"], extensions: {} } }).select("id"), "a healthcare pack");
+  // The flag is added once a client is on the pack (below): the healthcare guard refuses a client on a hipaa pack (BA006) until the cell exists.
+  ok(await admin.from("packs").insert({ key: HIPAA_PACK, version: 1, name: "R4c-1 medical", archetype: "visit", definition: { compliance_flags: [], extensions: {} } }).select("id"), "a pack");
 });
 beforeEach(() => {
   logged = [];
@@ -233,6 +234,7 @@ test("no suggestion and no AI call for a funding client, a healthcare pack, a cl
   const member = await fx.member("admin"); // its own count of suggestions a minute
   const funding = ok(await admin.from("packs").select("key, version").eq("key", "funding").order("version", { ascending: false }).limit(1).single(), "the funding pack");
   const cases = [await thread("Funding", { pack: funding }), await thread("Medical", { pack: { key: HIPAA_PACK, version: 1 } }), await thread("No AI", { ai: false })];
+  ok(await admin.from("packs").update({ definition: { compliance_flags: ["hipaa"], extensions: {} } }).eq("key", HIPAA_PACK).select("id"), "the pack becomes a healthcare pack");
   session.client = member.client;
   const before = aiCalls();
   for (const t of cases) expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.off });
