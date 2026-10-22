@@ -1,6 +1,10 @@
 {
   "key": "roofing",
-  "version": 16,
+  "version": 17,
+  "services": [
+    { "name": "Roof inspection", "duration_min": 60 },
+    { "name": "Estimate", "duration_min": 45 }
+  ],
   "name": "Roofing",
   "base": "job-estimate",
   "pipelines": [

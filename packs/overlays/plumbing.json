@@ -1,6 +1,11 @@
 {
   "key": "plumbing",
-  "version": 15,
+  "version": 16,
+  "services": [
+    { "name": "Service call", "duration_min": 60 },
+    { "name": "Maintenance inspection", "duration_min": 60 },
+    { "name": "Install estimate", "duration_min": 45 }
+  ],
   "name": "Plumbing",
   "base": "job-estimate",
   "pipelines": [

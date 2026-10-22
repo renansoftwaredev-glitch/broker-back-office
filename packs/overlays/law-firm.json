@@ -1,6 +1,9 @@
 {
   "key": "law-firm",
-  "version": 14,
+  "version": 15,
+  "services": [
+    { "name": "Free consultation", "duration_min": 30 }
+  ],
   "name": "Law firm",
   "base": "consult",
   "pipelines": [

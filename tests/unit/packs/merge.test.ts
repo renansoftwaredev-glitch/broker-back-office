@@ -49,6 +49,13 @@ const template = (name: string) => ({
 });
 
 describe("mergePack", () => {
+  test("services: an overlay's list replaces its base's, and an overlay without one has none (Task R5a-1)", () => {
+    const visit = (name: string, duration_min = 60) => ({ name, duration_min });
+    const withBase = { ...base, services: [visit("Visit")] };
+    expect(mergePack(withBase, ov({ services: [visit("Diagnostic visit"), visit("Install estimate", 45)] })).services).toEqual([visit("Diagnostic visit"), visit("Install estimate", 45)]);
+    expect(mergePack(withBase, ov()).services).toBeUndefined();
+  });
+
   test("saved replies: an overlay's reply replaces the base's by name, keeping its place; new ones follow (Task R4a-2)", () => {
     const r = (name: string, body = name) => ({ name, body, channel: "sms" as const });
     const m = mergePack({ ...base, snippets: [r("A"), r("B")] }, ov({ snippets: [r("B", "own"), r("C")] }));

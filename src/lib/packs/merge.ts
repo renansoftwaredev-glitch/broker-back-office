@@ -28,6 +28,9 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
   const workflows = base.workflows || overlay.workflows ? { ...base.workflows, ...overlay.workflows } : undefined;
   // Saved replies (Task R4a-2): an overlay's reply replaces the base's with the same name. Absent in both stays absent.
   const snippets = base.snippets || overlay.snippets ? byName(base.snippets ?? [], overlay.snippets) : undefined;
+  // Services (Task R5a-1): an industry names its own visits, so an overlay's list replaces its base's, and an overlay without one has none
+  // (credit repair, on hold, books nothing).
+  const services = overlay.services;
   const merged = {
     key: overlay.key,
     version: overlay.version,
@@ -45,6 +48,7 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
     ...(internal !== undefined && { internal }),
     ...(workflows && { workflows }),
     ...(snippets && { snippets }),
+    ...(services && { services }),
   };
   const result = packSchema.safeParse(merged);
   if (!result.success) throw new Error(`Invalid merged pack ${overlay.key}:\n${z.prettifyError(result.error)}`);

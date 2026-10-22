@@ -1,6 +1,9 @@
 {
   "key": "funding",
-  "version": 14,
+  "version": 15,
+  "services": [
+    { "name": "Funding consultation", "duration_min": 30 }
+  ],
   "name": "Funding brokerage",
   "base": "b2b",
   "internal": true,

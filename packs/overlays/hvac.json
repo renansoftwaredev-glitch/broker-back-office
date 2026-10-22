@@ -1,6 +1,11 @@
 {
   "key": "hvac",
-  "version": 15,
+  "version": 16,
+  "services": [
+    { "name": "Diagnostic visit", "duration_min": 60 },
+    { "name": "Maintenance tune-up", "duration_min": 90 },
+    { "name": "Install estimate", "duration_min": 45 }
+  ],
   "name": "HVAC",
   "base": "job-estimate",
   "pipelines": [

@@ -536,3 +536,18 @@ test("every saved reply meets the quality bar", () => {
   for (const key of ["funding", "credit-repair"]) expect(packs.find((p) => p.key === key)?.snippets ?? []).toEqual([]);
   expect(packs.find((p) => p.key === "hvac")?.snippets?.length).toBe(shared.length);
 });
+
+// Task R5a-1: what each pack lets clients book (apply_pack seeds them with no price, and a "Book a visit" calendar). Every name passes the
+// claims check; the lengths are [A]; funding books a consultation only; credit repair, on hold, books nothing.
+test("every pack's services pass the claims check, with the lengths the brief set", () => {
+  const services = (key: string) => (packs.find((p) => p.key === key)?.services ?? []).map((s) => `${s.name} ${s.duration_min}`);
+  for (const p of packs) for (const s of p.services ?? []) expect(claimProblems(s.name), `${p.key}/${s.name}`).toEqual([]);
+  expect(services("hvac")).toEqual(["Diagnostic visit 60", "Maintenance tune-up 90", "Install estimate 45"]);
+  expect(services("plumbing")).toEqual(["Service call 60", "Maintenance inspection 60", "Install estimate 45"]);
+  expect(services("roofing")).toEqual(["Roof inspection 60", "Estimate 45"]);
+  expect(services("law-firm")).toEqual(["Free consultation 30"]);
+  expect(services("funding")).toEqual(["Funding consultation 30"]);
+  expect(services("credit-repair")).toEqual([]);
+  expect([services("appointment"), services("consult"), services("visit")]).toEqual([["Appointment 60"], ["Consultation 30"], ["Visit 30"]]);
+  for (const key of ["job-estimate", "membership", "b2b", "ai-agency"]) expect(services(key), key).toEqual([]);
+});

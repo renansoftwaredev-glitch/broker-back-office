@@ -241,6 +241,21 @@ export const snippetsSchema = z.array(snippetSchema).check((ctx) => {
   });
 });
 
+// A service a client books (Task R5a-1): apply_pack adds each name once to public.services, with no price (the owner sets it), and a
+// service-menu calendar "Book a visit" that offers them. The lengths are [A].
+export const serviceSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  duration_min: z.number().int().min(5).max(720),
+});
+export type PackService = z.infer<typeof serviceSchema>;
+export const servicesSchema = z.array(serviceSchema).max(10).check((ctx) => {
+  const seen = new Set<string>();
+  ctx.value.forEach((x, i) => {
+    if (seen.has(x.name)) ctx.issues.push({ code: "custom", message: `duplicate service "${x.name}"`, input: ctx.value, path: [i] });
+    seen.add(x.name);
+  });
+});
+
 const lists = {
   pipelines: uniqueKeys(pipelineSchema, "pipeline"),
   fields: uniqueKeys(fieldSchema, "field"),
@@ -258,6 +273,8 @@ const lists = {
   workflows: workflowTemplatesSchema.optional(),
   // saved replies (Task R4a-2); every base starts with packs/shared/snippets.json (load.ts)
   snippets: snippetsSchema.optional(),
+  // what clients book (Task R5a-1); an overlay's list replaces its base's (merge.ts)
+  services: servicesSchema.optional(),
 };
 
 export const packSchema = z
@@ -315,6 +332,7 @@ export const overlaySchema = z.strictObject({
   internal: lists.internal,
   workflows: lists.workflows,
   snippets: lists.snippets,
+  services: lists.services,
 });
 
 export type PackDefinition = z.infer<typeof packSchema>;

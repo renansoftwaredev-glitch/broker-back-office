@@ -1,6 +1,9 @@
 {
   "key": "consult",
-  "version": 14,
+  "version": 15,
+  "services": [
+    { "name": "Consultation", "duration_min": 30 }
+  ],
   "name": "High-ticket consult business",
   "archetype": "consult",
   "pipelines": [

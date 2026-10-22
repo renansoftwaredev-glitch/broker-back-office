@@ -1,6 +1,9 @@
 {
   "key": "appointment",
-  "version": 15,
+  "version": 16,
+  "services": [
+    { "name": "Appointment", "duration_min": 60 }
+  ],
   "name": "Appointment-based business",
   "archetype": "appointment",
   "pipelines": [

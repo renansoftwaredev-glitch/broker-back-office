@@ -458,3 +458,14 @@ test("saved replies: names once, a channel, words within the table's limits (Tas
   expect(packSchema.safeParse(pack({ snippets: [r({ name: "x".repeat(81) })] })).success).toBe(false);
   expect(packSchema.safeParse(pack({ snippets: [r({ body: " " })] })).success).toBe(false);
 });
+
+test("services: names once, a length of 5 to 720 minutes, no price, at most 10 (Task R5a-1)", () => {
+  const v = (over: Record<string, unknown> = {}) => ({ name: "Diagnostic visit", duration_min: 60, ...over });
+  expect(packSchema.safeParse(pack({ services: [v(), v({ name: "Install estimate", duration_min: 45 })] })).success).toBe(true);
+  expect(packSchema.safeParse(pack({ services: [v(), v()] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ services: [v({ duration_min: 4 })] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ services: [v({ duration_min: 30.5 })] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ services: [v({ price_cents: 8900 })] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ services: [v({ name: " " })] })).success).toBe(false);
+  expect(packSchema.safeParse(pack({ services: Array.from({ length: 11 }, (_, i) => v({ name: `Visit ${i}` })) })).success).toBe(false);
+});
