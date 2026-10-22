@@ -163,11 +163,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   CL008: "You already have a call ringing. Finish it first.",
   CL009: "To call in this browser, choose Browser or Both in Settings, My calls.",
   // R4b-4 fix round 1 (EN350); Task C174 (C169, EN361): numbers outside the +1 area once an owner allows them; +1 numbers keep the list
-  CL010: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
+  CL010: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries. Premium and service numbers in the US and Canada, international premium-rate, satellite and network numbers, and some +1 numbers outside the US and Canada are never called.",
   CL011: "Your cell number in My calls can't be called. Use a US or Canada mobile number.", // R4b-4 fix round 2 (I-2)
   // Task C174 (C169): calls_abroad_set (owners only) and number_calls_set (a forward number is a call too)
   CL012: "Only an owner can change calls to other countries.",
-  CL013: "A forward number can't be called. Use US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
+  CL013: "A forward number can't be called. Use US and Canada numbers unless an owner allows other countries. Premium and service numbers in the US and Canada, international premium-rate, satellite and network numbers, and some +1 numbers outside the US and Canada are never called.",
   // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
   // not reachable now reads the same (no oracle)
   PN001: "This number was not found. Refresh the page.",

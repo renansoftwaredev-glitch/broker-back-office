@@ -205,7 +205,7 @@ test("a forward number abroad is refused on save unless calls to other countries
   });
   expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+19005550100"] })).toMatchObject({
     ok: false,
-    fieldErrors: { "forward_to.0": "Premium and service numbers, and some +1 numbers outside the US and Canada, are never called." },
+    fieldErrors: { "forward_to.0": "Premium and service numbers in the US and Canada, international premium-rate, satellite and network numbers, and some +1 numbers outside the US and Canada are never called." },
   });
   expect(twilio.requests.length).toBe(before);
   superuserExec(`update public.messaging_settings set calls_abroad = true where client_id = ${clientId}`); // the owner's switch (phone-numbers.test.ts)

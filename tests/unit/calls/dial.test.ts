@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { ABROAD_WORDS, callableE164, cellE164, dialE164, forwardRefusal, MY_CALLS_WORDS, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
+import { ABROAD_E164, ABROAD_WORDS, callableE164, cellE164, dialE164, forwardRefusal, MY_CALLS_WORDS, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, REFUSED_GLOBAL_CODES, spokenNumber } from "@/lib/calls/words";
 import { claimProblems } from "@/lib/funding/claims";
 
 // Task R4b-4 (Rulings EN344, EN345): the top bar's dialer reads a typed number (US and Canada only, never letters); every Call button and
@@ -122,18 +122,34 @@ test("a forward number refused says why: outside the US and Canada (an owner can
   expect(forwardRefusal("+442079460958", true)).toBeNull();
   expect(forwardRefusal("+442079460958", false)).toBe("Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.");
   for (const abroad of [false, true]) {
-    expect(forwardRefusal("+19005550123", abroad)).toBe("Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.");
+    expect(forwardRefusal("+19005550123", abroad)).toBe("Premium and service numbers in the US and Canada, international premium-rate, satellite and network numbers, and some +1 numbers outside the US and Canada are never called.");
     expect(forwardRefusal("+18765550123", abroad)).toBe(ABROAD_WORDS.never); // EN361
   }
   expect(ABROAD_WORDS.help).toContain("Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud.");
 });
 
-test("call_refused keeps the +1 list on or off: only a number outside the +1 area is let through by the switch", () => {
-  const file = readdirSync("supabase/migrations").find((f) => f.endsWith("_call_abroad.sql"));
+// the newest body of private.call_refused (fix round 1: 20261022173009_call_refused_global.sql) holds the same pattern and the same list
+test("call_refused keeps the +1 list on or off, and lets through only a number outside the +1 area that is no global code", () => {
+  const file = readdirSync("supabase/migrations").find((f) => f.endsWith("_call_refused_global.sql"));
   expect(file).toBeDefined();
   const sql = readFileSync(`supabase/migrations/${file}`, "utf8");
-  expect(sql).toContain("when coalesce(p_abroad, false) and p_e164 ~ '^\\+[2-9][0-9]{6,14}$' then false");
+  expect(sql).toContain(`when coalesce(p_abroad, false) and p_e164 ~ '${ABROAD_E164.source}'`);
+  expect(/array\[([^\]]*)\]\) -- refused_global_codes/.exec(sql)?.[1]?.match(/\d{3}/g)?.sort()).toEqual([...REFUSED_GLOBAL_CODES].sort());
   expect(sql).toContain("else private.call_destination_refused(p_e164)");
+});
+
+// Task C174 fix round 1 (review I-1): the ITU's global codes are not countries; the switch never opens them, in the dialer, a contact's
+// Call or a forward number, and the words say so
+test.each([...REFUSED_GLOBAL_CODES])("with calls to other countries on, +%s is refused everywhere", (code) => {
+  const e164 = `+${code}12345678`;
+  expect(callableE164(e164, true)).toBe(false);
+  expect(dialE164(`+${code} 1234 5678`, true)).toBeNull();
+  expect(forwardRefusal(e164, true)).toBe(ABROAD_WORDS.never);
+});
+test("country codes that share their first digits with a global code are still called with the switch on", () => {
+  for (const e164 of ["+97112345678", "+88612345678", "+8801712345678", "+99512345678"]) expect(callableE164(e164, true), e164).toBe(true);
+  expect(ABROAD_WORDS.help).toContain("international premium-rate, satellite and network numbers, are never called");
+  expect(ABROAD_WORDS.help).toContain("Premium numbers inside other countries are not blocked here.");
 });
 
 test("the words of the switch and of a refused call pass the claims check", () => {

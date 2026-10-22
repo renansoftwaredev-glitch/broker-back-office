@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(65);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -32,7 +32,7 @@ select (select z from unnest(array['Pacific/Honolulu', 'America/Los_Angeles', 'A
         where extract(hour from now() at time zone z) between 12 and 17 limit 1) as open;
 insert into contacts (client_id, first_name, phone, timezone)
   select c.id, v.f, v.p, (select open from zones) from clients c
-  cross join (values ('Us', '+13125550111'), ('Uk', '+442079460958'), ('Jm', '+18765550111'), ('Dr', '+18095550111'), ('Prem', '+19005550111'), ('Ex', '+13129765011'),
+  cross join (values ('Us', '+13125550111'), ('Uk', '+442079460958'), ('Jm', '+18765550111'), ('Dr', '+18095550111'), ('Iprs', '+97912345678'), ('Prem', '+19005550111'), ('Ex', '+13129765011'),
                      ('N11', '+19115550111'), ('Ng', '+15005550111')) v (f, p);
 
 create function pg_temp.as_user(p_user text) returns void language plpgsql as $$
@@ -135,6 +135,22 @@ select throws_ok($$select pg_temp.forward(array['+19115550123'])$$, 'CL013', nul
 select throws_ok($$select pg_temp.forward(array['+18765550123'])$$, 'CL013', null, 'on: a Jamaica (876) forward number is refused on save (EN361)');
 select is((select forward_to from phone_numbers), array['+442079460958', '+13125550123'], 'and the saved numbers stay as they were');
 select is((select public.ring_to(n) from phone_numbers n), array['+442079460958', '+13125550123'], 'on: both ring');
+
+-- Fix round 1 (review I-1): the ITU's global codes are not countries, so the switch never opens them (List of Recommendation ITU-T E.164
+-- assigned country codes, position on 15 December 2016, annex to ITU Operational Bulletin 1114; 878, 888 and 991 are unassigned now)
+select is(private.call_refused('+' || g.code || '12345678', true), true, format('on: +%s (%s) is refused', g.code, g.what))
+  from (values ('800', 'international freephone'), ('808', 'international shared cost'), ('878', 'personal telecommunications'),
+               ('979', 'international premium rate'), ('991', 'public correspondence trial'), ('870', 'Inmarsat'),
+               ('881', 'global mobile satellite'), ('882', 'international networks'), ('883', 'international networks'),
+               ('888', 'disaster relief')) g (code, what);
+select is(private.call_refused(n, true), false, format('on: %s, a country code with the same first digits, is not', n))
+  from unnest(array['+97112345678', '+88612345678', '+8801712345678']) n;
+select throws_ok($$select pg_temp.start('Iprs')$$, 'CL010', null, 'on: a +979 contact is refused at Call');
+reset role;
+select throws_ok($$select pg_temp.forward(array['+88161234567'])$$, 'CL013', null, 'on: a +881 forward number is refused on save');
+update phone_numbers set forward_to = array['+88213123456', '+442079460958'];
+select is((select public.ring_to(n) from phone_numbers n), array['+442079460958'], 'on: a stored +882 forward number is not rung');
+update phone_numbers set forward_to = array['+442079460958', '+13125550123'];
 
 -- off again: the UK number stays stored, is not rung, and a save that keeps it is refused
 select lives_ok($$select pg_temp.switch('11111111-1111-1111-1111-111111111111', false)$$, 'an owner turns it off');

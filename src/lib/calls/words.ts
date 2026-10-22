@@ -61,11 +61,24 @@ export const REFUSED_AREA_CODES = [
 /** The premium exchange inside ordinary area codes ((213) 976-xxxx). */
 export const REFUSED_EXCHANGES = ["976"] as const;
 
+/** Task C174 fix round 1 (review I-1): the ITU's global codes, which are not countries, refused whatever the client's switch says (List of
+ *  Recommendation ITU-T E.164 assigned country codes, position on 15 December 2016, annex to ITU Operational Bulletin No. 1114; 878, 888
+ *  and 991 are unassigned now). private.call_refused holds the same list (dial.test.ts checks the two match). */
+export const REFUSED_GLOBAL_CODES = [
+  // global and premium services: international freephone, shared cost, personal telecommunications, premium rate, public correspondence trial
+  "800", "808", "878", "979", "991",
+  // satellite and networks: Inmarsat, global mobile satellite, international networks (two), disaster relief
+  "870", "881", "882", "883", "888",
+] as const;
+/** A number outside the +1 area as E.164 (private.call_refused holds the same pattern). */
+export const ABROAD_E164 = /^\+[2-9][0-9]{6,14}$/;
+
 /** Whether a number is one calls may go to: a US or Canada geographic number (EN350). Task C174 (C169, Ruling EN361): with the client's
- *  "Allow calls to other countries" on (`abroad`), a number outside the +1 area too; every +1 number keeps the list above, on or off (the
- *  Caribbean and Pacific codes are the one-ring and toll-fraud numbers, and look like domestic ones). private.call_refused is the same rule. */
+ *  "Allow calls to other countries" on (`abroad`), a number outside the +1 area too, never one of the global codes; every +1 number keeps
+ *  the list above, on or off (the Caribbean and Pacific codes are the one-ring and toll-fraud numbers, and look like domestic ones).
+ *  private.call_refused is the same rule. */
 export const callableE164 = (e164: string, abroad = false): boolean =>
-  (abroad && /^\+[2-9][0-9]{6,14}$/.test(e164)) ||
+  (abroad && ABROAD_E164.test(e164) && !(REFUSED_GLOBAL_CODES as readonly string[]).includes(e164.slice(1, 4))) ||
   (/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) &&
     !(REFUSED_AREA_CODES as readonly string[]).includes(e164.slice(2, 5)) &&
     !(REFUSED_EXCHANGES as readonly string[]).includes(e164.slice(5, 8)));
@@ -75,12 +88,12 @@ export const ABROAD_WORDS = {
   label: "Allow calls to other countries",
   isOn: "On: contacts and forward numbers in other countries can be called too.",
   isOff: "Off: calls and forwarding go to US and Canada numbers only.",
-  help: "These calls are paid by this business's own Twilio account, and Twilio's Geo Permissions must also allow each country. Premium and service numbers are never called. Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud.",
+  help: "These calls are paid by this business's own Twilio account, and Twilio's Geo Permissions must also allow each country. Premium and service numbers in the US and Canada, and international premium-rate, satellite and network numbers, are never called. Premium numbers inside other countries are not blocked here. Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud.",
   ownerOnly: "Only an owner can change this.",
   turnedOn: "Saved. Calls to other countries are allowed.",
   turnedOff: "Saved. Calls go to US and Canada numbers only.",
   outside: "Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.",
-  never: "Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
+  never: "Premium and service numbers in the US and Canada, international premium-rate, satellite and network numbers, and some +1 numbers outside the US and Canada are never called.",
 } as const;
 /** Why a forward number is not rung, or not saved, in words; null when calls go to it. */
 export const forwardRefusal = (e164: string, abroad: boolean): string | null =>
