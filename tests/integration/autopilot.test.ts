@@ -155,6 +155,24 @@ test("the send fails at Twilio: the message keeps its Auto-pilot mark and what i
   expect(await autoMessages(c)).toEqual([expect.objectContaining({ status: "failed", ai_assist: "auto", sent_by: null, ai_sources: expect.objectContaining({ keys: expect.arrayContaining(["thread.messages"]) }) })]);
 });
 
+// Review m9: the deal's internal stage name never reaches an unattended reply (auto-suggest, read by a person first, keeps it)
+test("Auto-pilot is never given the deal's stage name; a suggestion is", async () => {
+  const c = await client("Stage", { autoSuggest: true });
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.clientId, key: "sales", name: "Sales" }).select("id").single(), "a pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c.clientId, pipeline_id: pipeline, key: "lost", name: "Lost - too pricey", kind: "open", position: 1 }).select("id").single(), "a stage").id;
+  ok(await admin.from("opportunities").insert({ client_id: c.clientId, pipeline_id: pipeline, stage_id: stage, contact_id: c.contactId, name: "New furnace" }).select("id"), "a deal");
+  await textIn(c, "Where is my job at?");
+  expect(await sweep()).toBe(1);
+  expect(Object.keys(vi.mocked(runAiStep).mock.calls[0]![0].input)).not.toContain("stage.name");
+  const [sent] = await autoMessages(c);
+  expect((sent!.ai_sources as { keys: string[] }).keys).not.toContain("stage.name");
+  ok(await admin.from("client_ai_replies").update({ auto_pilot: false }).eq("client_id", c.clientId).select("client_id"), "Auto-pilot off, suggestions on");
+  await textIn(c, "Hello?");
+  claude.answer = { text: REPLY };
+  expect(await sweep()).toBe(0);
+  expect(vi.mocked(runAiStep).mock.calls[1]![0]).toMatchObject({ kind: "reply", input: { "stage.name": "Lost - too pricey" } });
+});
+
 test("a burst of texts gets one reply", async () => {
   const c = await client("Burst");
   for (const body of ["Hi", "Quick question", "Should I clear some space around the unit?"]) await textIn(c, body);

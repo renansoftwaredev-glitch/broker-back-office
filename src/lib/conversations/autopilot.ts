@@ -129,6 +129,9 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     business: client.name,
     hours: hoursInput({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now }),
   });
+  // review m9: the deal's internal stage name never reaches an unattended reply (a suggestion, read by a person first, keeps it)
+  const autoInput = { ...input };
+  delete autoInput["stage.name"];
   const spent = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
   // the plan's written reply, taken before the call and once per burst (a retry after Claude did not answer reuses it): false at the limit
   const take = async () =>
@@ -160,7 +163,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     if (blocked === "AI_CAP_REACHED" || !(await take())) return handover("used_up");
     let out: Awaited<ReturnType<typeof runAiStep>>;
     try {
-      out = await runAiStep({ kind: "autopilot", input, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
+      out = await runAiStep({ kind: "autopilot", input: autoInput, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
     } catch (failure) {
       if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
       if (failure.usage) await spent(failure.usage);
@@ -188,7 +191,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         ...(newest.client_number && { from: newest.client_number }), // from the number the contact texted
         aiAssist: "auto",
         replyTo: newest.id, // review I3: a team member's reply since stops it, under the send lock
-        aiSources: { keys: Object.keys(input), messages: threadIds(lines) }, // review m1: the messages the AI read
+        aiSources: { keys: Object.keys(autoInput), messages: threadIds(lines) }, // review m1: the messages the AI read
       },
       { sms: providers.sms },
     );
