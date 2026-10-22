@@ -29,8 +29,9 @@ export const HANDOVER_WORDS: Record<HandoverReason, string> = {
 };
 
 const PERSON = /\b(?:person|human|agent|manager|representative|operator|call me|(?:talk|speak) (?:to|with) (?:someone|somebody|anyone|a real))\b/i;
+// review m4: also expensive, cheap, afford, rates, dollars, budget, cash, and "free" as a price ("is free", "for free"; not "free to")
 const TOPIC =
-  /\$|\bhow much\b|\b(?:price|prices|pricing|cost|costs|fee|fees|charge|charges|pay|paying|payment|payments|refund|refunds|invoice|invoices|bill|billing|quote|quotes|estimate|estimates|discount|deposit|money|financing|finance|loan|loans|credit|funding|fund|lender)\b/i;
+  /\$|\bhow much\b|\b(?:price|prices|pricing|cost|costs|fee|fees|charge|charges|pay|paying|payment|payments|refund|refunds|invoice|invoices|bill|billing|quote|quotes|estimate|estimates|discount|deposit|money|financing|finance|loan|loans|credit|funding|fund|lender|expensive|inexpensive|cheap|cheaper|cheapest|afford|affordable|rate|rates|dollar|dollars|budget|cash)\b|\bfree\b(?!\s+to\b)/i;
 
 export const asksForPerson = (text: string) => PERSON.test(text);
 export const touchesTopic = (text: string) => TOPIC.test(text);

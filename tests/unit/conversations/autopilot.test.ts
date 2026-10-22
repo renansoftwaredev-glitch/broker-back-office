@@ -42,6 +42,16 @@ describe("touchesTopic", () => {
   it("other words do not", () => {
     for (const text of ["Thursday works", "Should I clear space?", "Thanks so much", "the unit is loud"]) expect(touchesTopic(text), text).toBe(false);
   });
+  // review m4: the common money phrasings, and a reply's "free" price claims
+  it("the common ways money comes up hand over too", () => {
+    for (const text of ["Is it expensive?", "Is there a cheaper option?", "I can't afford a new unit", "Is it affordable?", "What are your rates?", "How many dollars?", "My budget is tight", "Can I pay cash?"])
+      expect(touchesTopic(text), text).toBe(true);
+    for (const text of ["The first visit is free.", "We do it for free.", "The check is free of charge.", "There is no charge for that.", "We can look at no cost."])
+      expect(touchesTopic(text), text).toBe(true);
+  });
+  it("but feel free, accurate and separate do not", () => {
+    for (const text of ["Feel free to text us anytime.", "The reading was accurate.", "Two separate units.", "We are free to come Thursday."]) expect(touchesTopic(text), text).toBe(false);
+  });
 });
 
 describe("beforeCall", () => {
