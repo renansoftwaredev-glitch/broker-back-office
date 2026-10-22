@@ -146,6 +146,8 @@ const NOT_REASONS: Record<string, string> = {
   AR001: "AI replies switched on for a client they are never for",
   AR002: "Auto-pilot switched on before 20 suggested replies were sent (EN339)",
   AR003: "business hours that overlap or close before they open",
+  // the sweep's plan take (ai_reply_take) after its claim's lease was lost: the sweep logs it by code and stops; never a run's reason
+  AR004: "an AI reply's claim lost before its written reply was counted",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 
