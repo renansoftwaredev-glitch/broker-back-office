@@ -31,14 +31,17 @@ export function scrubRoute(path: string): string {
   return pathScrub(bare).slice(0, 200) || "/";
 }
 
+// a frame's shape only (review M7): "at …:line:col" with or without the closing bracket, or "fn@url:line:col"
+const framesOf = (stack: string): string[] =>
+  stack
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^at\s.*:\d+:\d+\)?$/.test(line) || /^\S*@\S+:\d+:\d+$/.test(line));
+
 /** The stack's frames only (V8's "at …" and Firefox's or Safari's "fn@url:line:col"), cleaned; null when none is left. */
 export function scrubStack(stack: unknown): string | null {
   if (typeof stack !== "string") return null;
-  const frames = stack
-    .split("\n")
-    .map((line) => line.trim())
-    // a frame's shape only (review M7): "at …:line:col" with or without the closing bracket, or "fn@url:line:col"
-    .filter((line) => /^at\s.*:\d+:\d+\)?$/.test(line) || /^\S*@\S+:\d+:\d+$/.test(line))
+  const frames = framesOf(stack)
     .slice(0, MAX_FRAMES)
     .map((line) =>
       pathScrub(line.replace(/https?:\/\/[^/\s)]+/g, "").replace(/[?#][^\s)]*/g, ""))
@@ -91,7 +94,9 @@ export function browserReport(body: unknown): ErrorReport | null {
 // A browser error's shape as a code (Task C158, C153): a TypeError reached HQ Health as a bare name, as no message is kept. Only fixed
 // patterns of the browser's own words become a code. The property or function named in them is kept only when the platform itself
 // defines it (focus, length, then, json…): with obj[key] it is the key's value, which may be a person's name or a token (fix round 1, I1).
-// Code of a browser extension (its frame's address) is "extension", whatever it threw. Anything else is null.
+// Code of a browser extension (its frame's address) is "extension", whatever it threw. Task C174 (C173, C153): a stack with frames and none
+// of them the app's (no /_next/ chunk, none at the page's own origin) is code something else ran in the page, a script an extension or
+// automation injects, so "foreign", whatever it threw; HQ Health keeps both out of the app's errors (NOT_THE_APP). Anything else is null.
 const PLATFORM = ["Object", "Function", "Array", "String", "Promise", "Response", "EventTarget", "Node", "Element", "HTMLElement"];
 const builtIn = (name: string): boolean =>
   /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name) &&
@@ -106,10 +111,14 @@ const SHAPES: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^(null|undefined) is not an object \(evaluating '[\s\S]*'\)$/, (m) => `read.${m[1]}`],
   [/^(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_][A-Za-z0-9_]{0,39}) is not a function$/, (m) => named("not_a_function", m[1])],
 ];
-export function errorShape(error: unknown): string | null {
+export const NOT_THE_APP = ["extension", "foreign"] as const;
+const pageOrigin = () => (typeof location === "undefined" ? null : location.origin);
+export function errorShape(error: unknown, origin: string | null = pageOrigin()): string | null {
   if (!(error instanceof Error)) return null;
   const top = scrubStack(error.stack)?.split("\n")[0] ?? "";
   if (/(chrome|moz|safari-web)-extension:/.test(top)) return "extension";
+  const frames = typeof error.stack === "string" ? framesOf(error.stack) : [];
+  if (frames.length > 0 && !frames.some((frame) => frame.includes("/_next/") || (origin !== null && frame.includes(`${origin}/`)))) return "foreign";
   for (const [pattern, code] of SHAPES) {
     const match = pattern.exec(error.message);
     if (match) return code(match);

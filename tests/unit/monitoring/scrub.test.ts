@@ -145,4 +145,23 @@ ${frame}` });
     expect(errorShape(typeError("anything at all", "f@moz-extension://1234/inject.js:3:4"))).toBe("extension");
     expect(errorShape(typeError("anything at all", "f@safari-web-extension://1234/inject.js:3:4"))).toBe("extension");
   });
+
+  // Task C174 (C173, C153): code run in the page by something else (a script an extension or automation injects) has no frame of the app:
+  // none in a /_next/ chunk and none at the page's own origin. It is "foreign", whatever it threw, and HQ Health leaves it out.
+  test("an error with frames and none of them the app's is foreign", () => {
+    const origin = "https://app.example.test";
+    const injected = "    at eval (eval at evaluate (:370:30), <anonymous>:2:31)"; // C171's probe, as app_errors kept it
+    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", injected), origin)).toBe("foreign");
+    expect(errorShape(typeError("anything at all", "    at run (https://cdn.other.example/widget.js:1:20)"), origin)).toBe("foreign");
+    expect(errorShape(typeError("anything at all", "run@https://cdn.other.example/widget.js:1:20"), origin)).toBe("foreign");
+    // the app's own: a /_next/ chunk (on any host: a preview's), or a script at the page's own origin (an inline one)
+    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `${injected}\n    at f (https://preview.example/_next/static/chunks/app.js:1:2)`), origin)).toBe("read.null");
+    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `    at f (${origin}/clients/7:12:3)`), origin)).toBe("read.null");
+    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `    at f (${origin}.evil.example/x.js:1:2)`), origin)).toBe("foreign");
+    // no frame at all: nothing to tell by, so its shape as before; no origin known (the server): only a /_next/ frame is the app's
+    expect(errorShape(Object.assign(new TypeError("Cannot read properties of null (reading 'x')"), { stack: "TypeError: x" }), origin)).toBe("read.null");
+    expect(errorShape(typeError("anything at all", `    at f (${origin}/clients/7:12:3)`), null)).toBe("foreign");
+    // an extension's frame stays "extension"
+    expect(errorShape(typeError("anything at all", `    at f (chrome-extension://${"a".repeat(32)}/content.js:1:2)`), origin)).toBe("extension");
+  });
 });

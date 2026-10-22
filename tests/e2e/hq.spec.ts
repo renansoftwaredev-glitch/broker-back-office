@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, removeAppErrors, removeHealthProblem, seedAgencyWhereStaff,
+  addMemberToAgency, appErrorCodes, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, removeAppErrors, removeHealthProblem, seedAgencyWhereStaff,
   seedConnection, seedFailedRuns, seedHealthProblem, seedHqClients, seedPayment, seedPublishedWorkflow, setMonthlyFee,
 } from "./users";
 
@@ -92,8 +92,9 @@ test.describe.serial("agency hq", () => {
         return (await fetch("/api/errors", { method: "POST", headers: { "content-type": "application/json" }, body })).status;
       }, route);
       expect(status).toBe(204);
-      // Task C158 (C153): an error the page really throws goes through the browser's own report with its shape as the code, so Health says
-      // more than "TypeError" (the address is changed first, so this test's row is its own)
+      // Task C158 (C153): an error thrown in the page goes through the browser's own report with a code (the address is changed first, so
+      // this test's row is its own). Task C174 (C173): this one is a script the test injects, with no frame of the app, so it is "foreign":
+      // kept, but left out of the app's errors and counted apart
       const sent = page.waitForResponse((r) => r.url().endsWith("/api/errors") && r.request().method() === "POST");
       await page.evaluate((path) => {
         history.replaceState(null, "", `${path}/live`);
@@ -113,9 +114,9 @@ test.describe.serial("agency hq", () => {
       await expect(reported).toContainText("In the browser");
       await expect(reported).toContainText("TypeError");
       await expect(page.locator("main")).not.toContainText("pat@example.com");
-      const thrown = errors.getByRole("row").filter({ hasText: `${route}/live` });
-      await expect(thrown).toContainText("In the browser");
-      await expect(thrown).toContainText("TypeError (read.null.focus)");
+      await expect(errors.getByRole("row").filter({ hasText: `${route}/live` })).toHaveCount(0);
+      expect(await appErrorCodes(`${route}/live`)).toEqual(["foreign"]);
+      await expect(health.getByText(/^Not counted: \d+ kinds? of browser error from a browser extension or a script added to the page, not from the app\.$/)).toBeVisible();
     } finally {
       await removeHealthProblem(key);
       await removeAppErrors(route);

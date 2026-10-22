@@ -7,7 +7,7 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markHealthProblemDone } from "@/lib/actions/alerts";
-import { formatCount, formatDateTime } from "@/lib/format";
+import { formatCount, formatDateTime, plural } from "@/lib/format";
 import type { AppErrorRow, HealthProblemRow } from "@/lib/hq/health";
 
 // Agency HQ for owners (engine Task 89, EN178; one line since Task 98-1c): what the health check found, each problem with what to do next,
@@ -18,10 +18,12 @@ import type { AppErrorRow, HealthProblemRow } from "@/lib/hq/health";
 const when = (iso: string) => formatDateTime(iso, "UTC");
 const BY_HAND = new Set(["payment_unrecorded", "webhook_repeat"]);
 
-export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRow[]; errors: AppErrorRow[] }) {
+export function HqSystemHealth({ problems, errors, notApp }: { problems: HealthProblemRow[]; errors: AppErrorRow[]; notApp: number }) {
   const [said, setSaid] = useState("");
   const summary = useRef<HTMLElement>(null);
   const errorsLine = errors.length === 0 ? "No app errors in the last 30 days." : `${formatCount(errors.length)} kinds of app error in the last 30 days.`;
+  // Task C174 (C173): errors from code the app does not run are kept but not counted as the app's
+  const notAppLine = `Not counted: ${plural(notApp, "kind")} of browser error from a browser extension or a script added to the page, not from the app.`;
   const done = (text: string) => {
     setSaid(text);
     summary.current?.focus();
@@ -71,6 +73,7 @@ export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRo
             The checks cover scheduled jobs, provider webhooks and the automation engine. Below are the latest errors the app hit, without any
             personal data. One that keeps coming back needs a fix: send its page, kind and code to whoever maintains the app. Kept 30 days.
           </p>
+          {notApp > 0 && <p className="meta">{notAppLine}</p>}
           {errors.length > 0 && (
             <div className="overflow-x-auto rounded-lg border">
               <table className="data-table">

@@ -129,7 +129,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
           <HqTable clients={shown} money={money} />
         )}
       </section>
-      {health && <HqSystemHealth problems={health.problems} errors={health.errors} />}
+      {health && <HqSystemHealth problems={health.problems} errors={health.errors} notApp={health.notApp} />}
     </div>
   );
 }

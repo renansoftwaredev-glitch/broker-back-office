@@ -814,6 +814,11 @@ export async function removeAppErrors(routePrefix: string): Promise<void> {
   must(await adminClient().from("app_errors").delete().like("route", `${routePrefix}%`).select("id"), "remove the errors");
 }
 
+// The codes of the errors recorded on one route (Task C174, C173: the HQ list leaves some out).
+export async function appErrorCodes(route: string): Promise<(string | null)[]> {
+  return must(await adminClient().from("app_errors").select("code").eq("route", route), "read the errors").map((e) => e.code);
+}
+
 // One statement as the local superuser (the CLI, never a linked database), for rows no API role may write.
 function superuser(sql: string) {
   execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" });
