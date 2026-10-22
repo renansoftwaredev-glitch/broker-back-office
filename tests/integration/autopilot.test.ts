@@ -393,6 +393,22 @@ test("a sending rule stops the reply after the AI wrote it: handed over (blocked
   expect(await handedOver(c)).toEqual({ pause: "blocked", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.blocked}`, assignee_user_id: owner.id }] });
 });
 
+// Re-review r1-3: a send that may have gone is never "nothing was sent", and a send the text service refused is not a sending rule
+test("the text service does not answer (it may have gone) or refuses: handed over with words that say which", async () => {
+  for (const [name, status, reason] of [["Lost", 500, "unknown"], ["Refused", 400, "unsent"]] as const) {
+    const c = await client(name);
+    await textIn(c, "Should I clear some space around the unit?");
+    twilio.failSend = [{ status, body: { code: status === 500 ? 20500 : 21211, message: "No.", status } }];
+    try {
+      expect(await sweep()).toBe(0);
+    } finally {
+      twilio.failSend = [];
+    }
+    expect(await handedOver(c)).toEqual({ pause: reason, tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS[reason]}`, assignee_user_id: owner.id }] });
+  }
+  expect(HANDOVER_WORDS.unknown).toMatch(/may have gone/);
+});
+
 test("Claude does not answer 3 times: the next claim hands it over (failed) instead of dropping it", async () => {
   const c = await client("Outage");
   await textIn(c, "Should I clear some space around the unit?");

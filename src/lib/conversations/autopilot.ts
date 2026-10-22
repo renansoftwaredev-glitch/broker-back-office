@@ -29,6 +29,9 @@ import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem 
 import { hoursInput, hoursState } from "./hours";
 import { replyInput, THREAD_MESSAGES, threadIds } from "./suggest";
 
+// the one-off send's answers when the text service (not a sending rule) did not take the text
+const UNSENT = new Set(["SEND_FAILED", "CONNECTION_INVALID", "TEXT_TOO_LONG", "ALREADY_FAILED"]);
+
 export const AI_REPLY_BATCH = 5; // [A] conversations claimed per tick
 // [A] the time one is given: a tick claims no more than its time left allows. ponytail: a reply started just before the deadline may run
 // AI_TIMEOUT_MS (20 s) and its send past it, inside the route's 60 s; a per-call deadline if replies get slow
@@ -199,7 +202,10 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     // review m2a: a gate's refusal (consent, a cap, a zone) or a failed send: nothing went and nothing is retried, so a person is told; a
     // team member's reply since (STAFF_REPLIED, review I3) already answered it
     if (result.code === "STAFF_REPLIED") return "skipped";
-    return handover(result.code === "LAST_TEXT" ? "cap" : "blocked"); // Ruling EN363: the contact's last text of the day is a person's
+    if (result.code === "LAST_TEXT") return handover("cap"); // Ruling EN363: the contact's last text of the day is a person's
+    // re-review r1-3: a send that may have gone, or one the text service refused, says so; anything else is a sending rule
+    if (result.code === "SEND_UNKNOWN") return handover("unknown");
+    return handover(UNSENT.has(result.code) ? "unsent" : "blocked");
   }
 
   if (!switches.auto_suggest || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
