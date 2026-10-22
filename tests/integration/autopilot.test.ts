@@ -142,6 +142,18 @@ test("a text in business hours gets one reply through the send path, marked auto
   expect(aiCalls()).toBe(1);
 });
 
+test("the send fails at Twilio: the message keeps its Auto-pilot mark and what it used, as failed", async () => {
+  const c = await client("Fails");
+  await textIn(c, "Should I clear some space around the unit?");
+  twilio.failSend = [{ status: 400, body: { code: 21211, message: "The 'To' number is not a valid phone number.", status: 400 } }];
+  try {
+    expect(await sweep()).toBe(0);
+  } finally {
+    twilio.failSend = [];
+  }
+  expect(await autoMessages(c)).toEqual([expect.objectContaining({ status: "failed", ai_assist: "auto", sent_by: null, ai_sources: expect.objectContaining({ keys: expect.arrayContaining(["thread.messages"]) }) })]);
+});
+
 test("a burst of texts gets one reply", async () => {
   const c = await client("Burst");
   for (const body of ["Hi", "Quick question", "Should I clear some space around the unit?"]) await textIn(c, body);

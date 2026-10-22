@@ -1,9 +1,10 @@
 -- Task R4c-2 (Auto-pilot with handover, Rulings EN339 and EN354; docs/superpowers/specs/2026-10-16-conversations-design.md, "R4c"):
 --  1. client_business_hours: each weekday's open ranges in the client's time zone (no row for a day = closed; closed days count as closed,
 --     read with client_closed_days). Members read them; owners and admins replace the week through business_hours_set.
---  2. messages: ai_assist may also be 'auto' (sent by Auto-pilot), ai_nonce (the suggestion's single-use nonce, unique: one suggestion
---     marks at most one message) and ai_sources (what an Auto-pilot reply used: the input keys and the thread's message ids, never the
---     prompt). scheduled_messages keeps a suggestion's ai_assist and ai_nonce for Send later; the drain copies them to the message.
+--  2. messages: ai_assist may also be 'auto' (sent by Auto-pilot; message_begin writes it as the message begins), ai_nonce (the
+--     suggestion's single-use nonce, unique: one suggestion marks at most one message) and ai_sources (what an Auto-pilot reply used: the
+--     input keys and the thread's message ids, never the prompt). scheduled_messages keeps a suggestion's ai_assist and ai_nonce for Send
+--     later; the drain copies them to the message.
 --  3. The unlock count (EN339): sent, delivered or demo messages with ai_assist suggested or edited, one per nonce; rows from before the
 --     nonce at most once per (member, contact, channel, day in the client's zone). ai_replies_unlock reads it for members.
 --  4. client_ai_replies: the per-client switches "Auto-pilot for texts" (only at 20) and "Suggest a reply when a text comes in", off by
@@ -17,7 +18,7 @@
 --     answered once both allow, if it is under 12 hours old [A] and no team member has replied since; at 12 hours it is handed over.
 --  7. ai_reply_handover: the pause, the tag "needs_a_person" and a task for the contact's owner (or each agency owner when unassigned).
 --  8. conversation_suggestions: the one waiting auto-suggestion per conversation (the words, which passed the reply checks, and its nonce).
--- Nothing is re-created; send_gate, call_record and health_check are untouched. No overloads.
+-- Re-created: message_begin (from its newest body, grants restated). send_gate, call_record and health_check are untouched. No overloads.
 
 -- ---------------------------------------------------------------- 1. business hours
 
@@ -92,6 +93,76 @@ alter table public.scheduled_messages
   add column ai_assist text constraint scheduled_messages_ai_assist_check check (ai_assist in ('suggested', 'edited')),
   add column ai_nonce uuid,
   add constraint scheduled_messages_ai_check check ((ai_assist is null) = (ai_nonce is null));
+
+-- message_begin, re-created from its newest body (20261014050227_one_off_messages.sql) with its grants restated: Auto-pilot's send carries
+-- ai_assist 'auto' and ai_sources in p_send, written with the message as it begins (the same claim, under the contact's send lock, before
+-- any provider call), so an Auto-pilot message is never unmarked and counts toward its daily limit at once; a failed send keeps the mark
+-- (message_finish sets it failed). Anything else marked here is refused (22023): a suggestion's mark is set after the begin, as before.
+create or replace function public.message_begin(p_client_id bigint, p_contact_id bigint, p_send jsonb) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_channel text := p_send ->> 'channel';
+  v_purpose text := p_send ->> 'purpose';
+  v_assist text := p_send ->> 'ai_assist';
+  v_request uuid;
+  v_user uuid;
+  v_phone text;
+  v_email text;
+  v_gate jsonb;
+  v_found public.messages;
+  v_message bigint;
+begin
+  if p_send is null or jsonb_typeof(p_send) <> 'object' or v_channel is null or v_channel not in ('sms', 'email')
+     or v_purpose is null or v_purpose not in ('marketing', 'transactional') or p_send ->> 'body' is null
+     or p_send ->> 'request_id' is null then
+    raise exception 'p_send is not a customer message with a request id' using errcode = '22023';
+  end if;
+  -- Task R4c-2: only Auto-pilot's own send (no member) is marked here, with what it used
+  if v_assist is not null and (v_assist <> 'auto' or p_send ->> 'user_id' is not null or coalesce(jsonb_typeof(p_send -> 'ai_sources'), '') <> 'object') then
+    raise exception 'only Auto-pilot''s own send is marked as it begins, with what it used' using errcode = '22023';
+  end if;
+  v_request := (p_send ->> 'request_id')::uuid;
+  v_user := (p_send ->> 'user_id')::uuid;
+  if not exists (select 1 from public.clients c where c.id = p_client_id and c.deleted_at is null) then
+    raise exception 'The client was not found' using errcode = '23503';
+  end if;
+  if v_user is not null and p_client_id not in (select private.client_ids_of(v_user)) then
+    raise exception 'That person does not work on this client.' using errcode = 'EN001';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('send:' || p_contact_id, 0));
+  select * into v_found from public.messages m where m.client_id = p_client_id and m.request_id = v_request;
+  if found then
+    return jsonb_build_object('existing', v_found.status, 'message_id', v_found.id);
+  end if;
+  -- locked for share to the end of this call: the address the gate checks is the one returned
+  select k.phone, k.email into v_phone, v_email from public.contacts k where k.id = p_contact_id and k.client_id = p_client_id for share;
+  if not found then
+    raise exception 'The contact was not found' using errcode = '23503';
+  end if;
+  v_gate := private.send_gate(p_client_id, p_contact_id, v_channel, v_purpose, null, p_send ->> 'kind', p_send ->> 'content_class',
+                              coalesce((p_send ->> 'send_anyway')::boolean, false), now());
+  -- the gate checks a text's number (NO_PHONE); an email needs an address too
+  if v_gate ->> 'decision' = 'send' and v_channel = 'email' and v_email is null then
+    v_gate := v_gate || '{"decision": "block", "reason": "NO_EMAIL", "fallback": "task"}';
+  end if;
+  if v_gate ->> 'decision' is distinct from 'send' then
+    return jsonb_build_object('go', false) || v_gate;
+  end if;
+
+  -- the redact_message trigger stores the masked copy (Task 5)
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, kind, status, provider, subject, body, request_id, sent_by,
+                               ai_assist, ai_sources)
+  values (p_client_id, p_contact_id, v_channel, 'out', v_purpose, p_send ->> 'kind', 'sending', p_send ->> 'provider', p_send ->> 'subject',
+          p_send ->> 'body', v_request, v_user, v_assist, case when v_assist is not null then p_send -> 'ai_sources' end)
+  returning id into v_message;
+  return jsonb_build_object('go', true, 'message_id', v_message, 'first_sms', coalesce((v_gate ->> 'first_sms')::boolean, false),
+                            'to', to_jsonb(case when v_channel = 'sms' then v_phone else v_email end));
+end;
+$$;
+revoke execute on function public.message_begin(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.message_begin(bigint, bigint, jsonb) to service_role;
 
 -- ---------------------------------------------------------------- 3. the unlock count
 

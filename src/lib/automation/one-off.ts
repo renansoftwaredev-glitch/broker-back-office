@@ -192,6 +192,9 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     request_id: message.requestId,
     user_id: message.userId,
     send_anyway: message.sendAnyway ?? true, // review M7 (EN187): a member's own send is not held by a closed day; quiet hours, consent and caps still apply
+    // Task R4c-2: Auto-pilot's mark and what it used, written by message_begin with the message (before the provider call), so an
+    // Auto-pilot message is never unmarked; a failed send keeps it
+    ...(message.aiAssist === "auto" && { ai_assist: "auto", ai_sources: message.aiSources }),
   };
   // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
   // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.
@@ -223,9 +226,8 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   const extra = {
     ...(channel === "sms" && message.from && { client_number: message.from }),
     ...(channel === "email" && copies.length > 0 && { cc: message.cc?.length ? message.cc : null, bcc: message.bcc?.length ? message.bcc : null }),
-    ...(message.aiAssist && { ai_assist: message.aiAssist }),
+    ...(message.aiAssist && message.aiAssist !== "auto" && { ai_assist: message.aiAssist }),
     ...(message.aiNonce && { ai_nonce: message.aiNonce }),
-    ...(message.aiSources && { ai_sources: message.aiSources }),
   };
   if (Object.keys(extra).length > 0) {
     let { error: extraError } = await db.update("messages", extra).eq("id", messageId);

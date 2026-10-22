@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(31);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -113,6 +113,25 @@ select is((select array[status] from messages where id = (select (r ->> 'message
 select is((select count(*) from private.automation_events where kind = 'team.replied'), 1::bigint,
           'only a member''s message counts as a team reply, and a failed one never');
 set local role service_role;
+
+-- Task R4c-2: Auto-pilot's mark and what it used are written with the message as it begins, before any provider call, and stay on a
+-- failed send (an email here: the gate holds no email for quiet hours, so the test does not depend on the time of day)
+create temp table marked as
+select message_begin((select a from fx), (select k from fx),
+                     pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000009', '{"user_id": null, "ai_assist": "auto", "ai_sources": {"keys": ["thread.messages"], "messages": [7]}}')) as r;
+reset role;
+select is((select array[status, ai_assist, ai_sources ->> 'keys'] from messages where id = (select (r ->> 'message_id')::bigint from marked)),
+          array['sending', 'auto', '["thread.messages"]'], 'an Auto-pilot message is marked, with what it used, as it begins');
+set local role service_role;
+select ok(message_finish((select a from fx), (select (r ->> 'message_id')::bigint from marked), 'failed', null, 'TWILIO_21211'), 'its send fails');
+reset role;
+select is((select array[status, ai_assist] from messages where id = (select (r ->> 'message_id')::bigint from marked)), array['failed', 'auto'],
+          'a failed Auto-pilot message keeps its mark');
+set local role service_role;
+select throws_ok($$select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000010', '{"ai_assist": "suggested", "ai_sources": {}}'))$$,
+                 '22023', null, 'only Auto-pilot''s own send is marked as it begins (a suggestion''s mark comes after)');
+select throws_ok($$select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000011', '{"user_id": null, "ai_assist": "auto"}'))$$,
+                 '22023', null, 'an Auto-pilot mark needs what it used');
 
 -- ---------------------------------------------------------------- refusals
 
