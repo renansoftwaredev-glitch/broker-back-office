@@ -612,14 +612,14 @@ begin
       and g - v_before >= w.w_start and g + v_len + v_after <= w.w_end
       and g >= p_from and g < p_to
   ),
-  member_days as (
+  member_days as materialized ( -- once, not once per start
     select a.assigned_user_id as user_id, (a.starts_at at time zone m.tz)::date as local_day, count(*) as n
     from public.appointments a join m on m.user_id = a.assigned_user_id
     where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled' and a.id is distinct from p_ignore
       and a.starts_at >= p_from - interval '2 days' and a.starts_at < p_to + interval '2 days'
     group by 1, 2
   ),
-  calendar_days as (
+  calendar_days as materialized ( -- once, not once per start
     select (a.starts_at at time zone v_client_tz)::date as cday, count(*) as n
     from public.appointments a
     where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled' and a.id is distinct from p_ignore
