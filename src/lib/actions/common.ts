@@ -175,6 +175,20 @@ export const CODE_MESSAGES: Record<string, string> = {
   AR001: "AI replies are not available for this business.",
   AR002: "Auto-pilot unlocks after 20 suggested replies are sent.",
   AR003: "Check the hours: each one closes after it opens, and hours on the same day do not overlap.",
+  // Task R5a-1: calendars and booking. A calendar, appointment, service, schedule or date of a client the member does not reach reads the
+  // same as one that does not exist (no oracle).
+  BK001: "That time was just taken. Pick another time.",
+  BK002: "This calendar was not found, or it is turned off.",
+  BK003: "Round robin and class calendars cannot take bookings yet.",
+  BK004: "Choose a range of 62 days or fewer.",
+  BK005: "Choose a contact, or enter a name with a phone number or an email.",
+  BK006: "This appointment was not found, or it is already cancelled or over.",
+  BK007: "Choose someone who takes bookings on this calendar.",
+  BK008: "Choose a service this calendar offers.",
+  BK009: "Check the hours: each one closes after it opens, and hours on the same day do not overlap.",
+  BK010: "This was not found. Refresh the page.",
+  BK011: "A calendar books on this schedule. Choose another schedule for it first.",
+  BK012: "Choose a schedule of this person or of the business.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

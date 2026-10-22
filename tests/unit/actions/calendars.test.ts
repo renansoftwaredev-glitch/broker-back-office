@@ -1,0 +1,208 @@
+// Calendars and booking (Task R5a-1): zod first (nothing reaches the database on a bad input), the member's own session calls the definer
+// functions with the database's names, and every code comes back in words.
+import { beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock("next/cache", () => ({ refresh }));
+
+import {
+  archiveCalendar,
+  bookAppointment,
+  calendarSlots,
+  cancelAppointment,
+  deleteOverride,
+  deleteSchedule,
+  deleteService,
+  listCalendars,
+  moveAppointment,
+  saveCalendar,
+  saveOverride,
+  saveSchedule,
+  saveService,
+  setCalendarMembers,
+} from "@/lib/actions/calendars";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { failure, fake } from "./fake-supabase";
+
+const SAM = "44444444-4444-4444-4444-444444444444";
+const calendar = {
+  clientId: 7, name: " Diagnostic visit ", slug: "diagnostic-visit", type: "round_robin" as const, durationMin: 60, slotIntervalMin: 30, bufferBeforeMin: 0,
+  bufferAfterMin: 15, minNoticeMin: 120, maxDaysAhead: 60, locationKind: "customer_address" as const, active: true, color: "blue" as const,
+};
+
+beforeEach(() => {
+  fake.reset();
+  refresh.mockClear();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+test("saveCalendar sends the settings by their column names, a new one with no id, and returns the id", async () => {
+  fake.ok("rpc.calendar_save", 31);
+  expect(await saveCalendar(calendar)).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("rpc.calendar_save").payload).toEqual({
+    p_client_id: 7, p_id: null,
+    p_calendar: {
+      name: "Diagnostic visit", slug: "diagnostic-visit", type: "round_robin", owner_user_id: null, description: null, service_id: null, duration_min: 60,
+      slot_interval_min: 30, buffer_before_min: 0, buffer_after_min: 15, min_notice_min: 120, max_days_ahead: 60, daily_cap: null,
+      location_kind: "customer_address", location_text: null, active: true, color: "blue",
+    },
+  });
+  expect(refresh).toHaveBeenCalledOnce();
+  await saveCalendar({ ...calendar, id: 31 });
+  expect(fake.all("rpc.calendar_save")[1]!.payload).toMatchObject({ p_id: 31 });
+});
+
+test("saveCalendar checks the fields first: a personal calendar names its person, the link is lower-case words, lengths are whole minutes", async () => {
+  expect(await saveCalendar({ ...calendar, type: "personal" })).toMatchObject({ ok: false, fieldErrors: { ownerUserId: "Choose whose calendar it is" } });
+  expect(await saveCalendar({ ...calendar, slug: "Diagnostic Visit" })).toMatchObject({ ok: false, fieldErrors: { slug: "Use lower-case letters, numbers and dashes" } });
+  expect(await saveCalendar({ ...calendar, durationMin: 4, maxDaysAhead: 366 })).toMatchObject({
+    ok: false, fieldErrors: { durationMin: "Enter a whole number from 5 to 720", maxDaysAhead: "Enter a whole number from 1 to 365" },
+  });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test("a link name already used, staff changing a team calendar and another client's calendar come back in words", async () => {
+  fake.fail("rpc.calendar_save", failure("23505"));
+  expect(await saveCalendar(calendar)).toEqual({ ok: false, error: "That link name is already used by another calendar of this business." });
+  fake.fail("rpc.calendar_save", failure("CR007"));
+  expect(await saveCalendar(calendar)).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  fake.fail("rpc.calendar_archive", failure("BK002"));
+  expect(await archiveCalendar({ id: 9, archived: true })).toEqual({ ok: false, error: CODE_MESSAGES.BK002 });
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+test("setCalendarMembers sends each person with a schedule and a priority; one person twice is refused before any call", async () => {
+  fake.ok("rpc.calendar_members_set", null);
+  expect(await setCalendarMembers({ calendarId: 9, members: [{ userId: SAM, scheduleId: 3 }] })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.calendar_members_set").payload).toEqual({ p_calendar: 9, p_members: [{ user_id: SAM, schedule_id: 3, priority: 1, daily_max: null }] });
+  fake.reset();
+  expect(await setCalendarMembers({ calendarId: 9, members: [{ userId: SAM, scheduleId: 3 }, { userId: SAM, scheduleId: 4 }] })).toMatchObject({
+    ok: false, fieldErrors: { members: "List each person once" },
+  });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test("saveService keeps the price in cents (blank is no price) and says when the name is taken", async () => {
+  fake.ok("rpc.service_save", 5);
+  expect(await saveService({ clientId: 7, name: "Diagnostic visit", durationMin: 60, price: "$89.50", active: true })).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("rpc.service_save").payload).toEqual({
+    p_client_id: 7, p_id: null, p_service: { name: "Diagnostic visit", description: null, duration_min: 60, price_cents: 8950, active: true, sort: 0 },
+  });
+  await saveService({ clientId: 7, id: 5, name: "Diagnostic visit", durationMin: 60, price: "", active: true });
+  expect(fake.all("rpc.service_save")[1]!.payload).toMatchObject({ p_id: 5, p_service: { price_cents: null } });
+  expect(await saveService({ clientId: 7, name: "Diagnostic visit", durationMin: 60, price: "lots", active: true })).toMatchObject({ ok: false, fieldErrors: { price: expect.any(String) } });
+  fake.fail("rpc.service_save", failure("23505"));
+  expect(await saveService({ clientId: 7, name: "Diagnostic visit", durationMin: 60, active: true })).toEqual({ ok: false, error: "Another service already has this name." });
+  fake.fail("rpc.service_delete", failure("BK010"));
+  expect(await deleteService({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
+});
+
+test("saveSchedule refuses hours that overlap, close before they open or pass 3 a day before any call", async () => {
+  const base = { clientId: 7, name: "My week", timeZone: "America/Chicago", ownerUserId: SAM };
+  expect(await saveSchedule({ ...base, rules: [{ weekday: 1, opens: "09:00", closes: "12:00" }, { weekday: 1, opens: "11:00", closes: "13:00" }] })).toMatchObject({
+    ok: false, fieldErrors: { "rules.1.opens": "These hours overlap other hours that day" },
+  });
+  expect(await saveSchedule({ ...base, rules: [{ weekday: 1, opens: "12:00", closes: "09:00" }] })).toMatchObject({ ok: false, fieldErrors: { "rules.0.closes": "Close after it opens" } });
+  expect(await saveSchedule({ ...base, timeZone: "Mars/Base", rules: [] })).toMatchObject({ ok: false, fieldErrors: { timeZone: "Choose a valid time zone" } });
+  expect(fake.calls).toHaveLength(0);
+  fake.ok("rpc.schedule_save", 3);
+  expect(await saveSchedule({ ...base, rules: [{ weekday: 1, opens: "09:00", closes: "24:00" }] })).toEqual({ ok: true, data: { id: 3 } });
+  expect(fake.one("rpc.schedule_save").payload).toEqual({
+    p_client_id: 7, p_id: null, p_schedule: { name: "My week", timezone: "America/Chicago", owner_user_id: SAM, rules: [{ weekday: 1, opens: "09:00", closes: "24:00" }] },
+  });
+  fake.fail("rpc.schedule_delete", failure("BK011"));
+  expect(await deleteSchedule({ id: 3 })).toEqual({ ok: false, error: CODE_MESSAGES.BK011 });
+});
+
+test("saveOverride: a closed date sends no hours; open hours are needed otherwise; every 2 weeks keeps the first date's weekday", async () => {
+  fake.ok("rpc.override_save", 4);
+  const date = { scheduleId: 3, startsOn: "2026-12-24", endsOn: "2026-12-24", closed: true, opens: "09:00", closes: "10:00" };
+  expect(await saveOverride(date)).toEqual({ ok: true, data: { id: 4 } });
+  expect(fake.one("rpc.override_save").payload).toEqual({
+    p_schedule_id: 3, p_id: null,
+    p_override: { label: null, starts_on: "2026-12-24", ends_on: "2026-12-24", weekday: null, every_2_weeks: false, closed: true, opens: null, closes: null },
+  });
+  fake.reset();
+  expect(await saveOverride({ ...date, closed: false, opens: null })).toMatchObject({ ok: false, fieldErrors: { opens: "Choose the hours, or mark it closed" } });
+  expect(await saveOverride({ ...date, every2Weeks: true, weekday: 3 })).toMatchObject({ ok: false, fieldErrors: { weekday: expect.any(String) } });
+  expect(await saveOverride({ ...date, endsOn: "2026-12-23" })).toMatchObject({ ok: false, fieldErrors: { endsOn: "End on or after the first date" } });
+  expect(fake.calls).toHaveLength(0);
+  fake.fail("rpc.override_delete", failure("CR007"));
+  expect(await deleteOverride({ id: 4 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+});
+
+test("calendarSlots asks for at most 62 days and splits the rows into free starts and the reasons of days with none", async () => {
+  const ask = { calendarId: 9, from: "2026-11-02T06:00:00Z", to: "2026-11-04T06:00:00Z", timeZone: "America/Chicago" };
+  expect(await calendarSlots({ ...ask, to: "2027-01-05T06:00:00Z" })).toMatchObject({ ok: false, fieldErrors: { to: "Choose a range of 62 days or fewer" } });
+  expect(fake.calls).toHaveLength(0);
+  fake.ok("rpc.calendar_slots", [
+    { day: "2026-11-02", starts_at: "2026-11-02T15:00:00+00:00", member: SAM, reason: null },
+    { day: "2026-11-03", starts_at: null, member: null, reason: "Fully booked" },
+  ]);
+  expect(await calendarSlots(ask)).toEqual({
+    ok: true, data: { slots: [{ day: "2026-11-02", startsAt: "2026-11-02T15:00:00.000Z", member: SAM }], reasons: [{ day: "2026-11-03", reason: "Fully booked" }] },
+  });
+  expect(fake.one("rpc.calendar_slots").payload).toEqual({ p_calendar: 9, p_from: ask.from, p_to: ask.to, p_tz: "America/Chicago" });
+  fake.fail("rpc.calendar_slots", failure("BK004"));
+  expect(await calendarSlots(ask)).toEqual({ ok: false, error: CODE_MESSAGES.BK004 });
+});
+
+test("bookAppointment books as staff, a new booker's phone in E.164; a taken time comes back as SLOT_TAKEN's words", async () => {
+  fake.ok("rpc.appointment_book", 77);
+  const at = "2026-11-02T09:00:00-06:00";
+  expect(await bookAppointment({ calendarId: 9, startsAt: at, newContact: { name: "Rosa Diaz", phone: "(312) 555-0188", email: "" }, notes: " Side gate " })).toEqual({ ok: true, data: { id: 77 } });
+  expect(fake.one("rpc.appointment_book").payload).toEqual({
+    p_calendar: 9, p_starts_at: at, p_new: { name: "Rosa Diaz", phone: "+13125550188", email: null }, p_booked_via: "staff", p_notes: "Side gate",
+  });
+  fake.reset();
+  expect(await bookAppointment({ calendarId: 9, startsAt: at })).toMatchObject({ ok: false, fieldErrors: { contactId: "Choose a contact, or enter a new one" } });
+  expect(await bookAppointment({ calendarId: 9, startsAt: at, contactId: 5, newContact: { name: "Rosa", phone: "+13125550188" } })).toMatchObject({ ok: false });
+  expect(await bookAppointment({ calendarId: 9, startsAt: at, newContact: { name: "Rosa", phone: "", email: "" } })).toMatchObject({ ok: false, fieldErrors: { "newContact.phone": "Enter a phone number or an email" } });
+  expect(await bookAppointment({ calendarId: 9, startsAt: "tomorrow at 9", contactId: 5 })).toMatchObject({ ok: false, fieldErrors: { startsAt: "Enter a valid date and time" } });
+  expect(fake.calls).toHaveLength(0);
+  fake.fail("rpc.appointment_book", failure("BK001", "SLOT_TAKEN"));
+  expect(await bookAppointment({ calendarId: 9, startsAt: at, contactId: 5, dealId: 21, timeZone: "America/Chicago" })).toEqual({ ok: false, error: "That time was just taken. Pick another time." });
+  expect(fake.one("rpc.appointment_book").payload).toEqual({ p_calendar: 9, p_starts_at: at, p_contact: 5, p_booked_via: "staff", p_deal: 21, p_timezone: "America/Chicago" });
+  for (const code of ["BK003", "BK005", "BK007", "BK008"]) {
+    fake.fail("rpc.appointment_book", failure(code));
+    expect(await bookAppointment({ calendarId: 9, startsAt: at, contactId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES[code] });
+  }
+});
+
+test("moveAppointment and cancelAppointment send the id with the new time or the reason; an unknown one reads as not found", async () => {
+  fake.ok("rpc.appointment_move", null);
+  fake.ok("rpc.appointment_cancel", null);
+  expect(await moveAppointment({ id: 77, startsAt: "2026-11-02T10:00:00-06:00" })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.appointment_move").payload).toEqual({ p_id: 77, p_starts_at: "2026-11-02T10:00:00-06:00" });
+  expect(await cancelAppointment({ id: 77, reason: "  Customer called " })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.appointment_cancel").payload).toEqual({ p_id: 77, p_reason: "Customer called" });
+  fake.fail("rpc.appointment_cancel", failure("BK006"));
+  expect(await cancelAppointment({ id: 77 })).toEqual({ ok: false, error: CODE_MESSAGES.BK006 });
+  fake.fail("rpc.appointment_move", failure("BK001"));
+  expect(await moveAppointment({ id: 77, startsAt: "2026-11-02T10:00:00-06:00" })).toEqual({ ok: false, error: CODE_MESSAGES.BK001 });
+});
+
+test("listCalendars puts each calendar's members, and each schedule's hours and dates, with it", async () => {
+  fake.ok("calendars.select", [{ id: 9, name: "Visit" }]);
+  fake.ok("calendar_members.select", [{ calendar_id: 9, user_id: SAM, schedule_id: 3, priority: 1, daily_max: null }, { calendar_id: 8, user_id: SAM, schedule_id: 3, priority: 1, daily_max: null }]);
+  fake.ok("services.select", [{ id: 5, name: "Diagnostic visit" }]);
+  fake.ok("availability_schedules.select", [{ id: 3, name: "My week", timezone: "America/Chicago", owner_user_id: SAM }]);
+  fake.ok("availability_rules.select", [{ schedule_id: 3, weekday: 1, opens: "09:00:00", closes: "17:00:00" }]);
+  fake.ok("availability_overrides.select", [{ id: 4, schedule_id: 3, starts_on: "2026-12-24" }]);
+  const listed = await listCalendars({ clientId: 7 });
+  expect(listed).toMatchObject({
+    ok: true,
+    data: {
+      calendars: [{ id: 9, members: [{ calendar_id: 9, user_id: SAM }] }],
+      services: [{ id: 5 }],
+      schedules: [{ id: 3, rules: [{ weekday: 1 }], overrides: [{ id: 4 }] }],
+    },
+  });
+  expect(fake.one("calendars.select").filters).toContainEqual(["eq", "client_id", 7]);
+  fake.fail("services.select", failure("42501"));
+  expect(await listCalendars({ clientId: 7 })).toMatchObject({ ok: false });
+});

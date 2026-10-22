@@ -1,0 +1,354 @@
+"use server";
+
+// Task R5a-1 (Rulings EN359, EN368): calendars, services, availability and booking, for the screens to come (R5a-2 Settings, Calendars;
+// R5a-3 the Calendar page and Book from the record). Thin: zod first, then the member's own session calls the definer functions, which
+// check the member again (owners and admins manage everything; staff their own personal calendar, schedules and overrides) and answer
+// with a code (BK..., CR007), shown in words (CODE_MESSAGES). Lists are read through row-level security.
+import { refresh } from "next/cache";
+import { z } from "zod";
+import type { Json } from "@/lib/database.types";
+import { attempt, begin, dbFailure, email, fail, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
+import type { ActionResult } from "./result";
+
+const whole = (min: number, max: number) => z.int(`Enter a whole number from ${min} to ${max}`).min(min, `Enter a whole number from ${min} to ${max}`).max(max, `Enter a whole number from ${min} to ${max}`);
+const person = z.guid({ error: "Choose a team member" });
+const instant = z.iso.datetime({ offset: true, error: "Enter a valid date and time" });
+const day = z.string().refine(isDay, "Use a date");
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time");
+const closing = z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/, "Choose a time");
+const MAX_RANGES = 3; // [A] ranges a day, as business hours
+
+// The generated types call every argument non-null; a null id makes a new row.
+const idOrNew = (id: number | null | undefined) => (id ?? null) as number;
+
+const done = <T>(data: T): ActionResult<T> => {
+  refresh();
+  return { ok: true, data };
+};
+
+// ---------------------------------------------------------------- calendars
+
+const calendarSchema = z
+  .object({
+    clientId: recordId(),
+    id: recordId().nullish(),
+    name: requiredText("Name the calendar", 80),
+    slug: z.string().trim().min(1, "Enter the link name").max(60, "Use 60 characters or fewer").regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lower-case letters, numbers and dashes"),
+    type: z.enum(["personal", "round_robin", "class", "service_menu"], "Choose a calendar type"),
+    ownerUserId: person.nullish(),
+    description: optionalText(1000),
+    serviceId: recordId().nullish(),
+    durationMin: whole(5, 720),
+    slotIntervalMin: whole(5, 720),
+    bufferBeforeMin: whole(0, 240),
+    bufferAfterMin: whole(0, 240),
+    minNoticeMin: whole(0, 43200),
+    maxDaysAhead: whole(1, 365),
+    dailyCap: whole(1, 200).nullish(),
+    locationKind: z.enum(["in_person", "phone", "video", "customer_address"], "Choose where it happens"),
+    locationText: optionalText(300),
+    active: z.boolean(),
+    color: z.enum(["blue", "violet", "green", "amber", "rose", "teal", "slate"], "Choose a color"),
+  })
+  .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
+
+/** Creates a calendar (no id) or saves its settings. Returns its id. */
+export async function saveCalendar(input: z.input<typeof calendarSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(calendarSchema, input);
+    const { data: id, error } = await supabase.rpc("calendar_save", {
+      p_client_id: data.clientId,
+      p_id: idOrNew(data.id),
+      p_calendar: {
+        name: data.name, slug: data.slug, type: data.type, owner_user_id: data.ownerUserId ?? null, description: data.description ?? null,
+        service_id: data.serviceId ?? null, duration_min: data.durationMin, slot_interval_min: data.slotIntervalMin,
+        buffer_before_min: data.bufferBeforeMin, buffer_after_min: data.bufferAfterMin, min_notice_min: data.minNoticeMin,
+        max_days_ahead: data.maxDaysAhead, daily_cap: data.dailyCap ?? null, location_kind: data.locationKind,
+        location_text: data.locationText ?? null, active: data.active, color: data.color,
+      },
+    });
+    if (error) throw error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
+    return done({ id: id as number });
+  });
+}
+
+const archiveSchema = z.object({ id: recordId(), archived: z.boolean() });
+
+/** Turns a calendar off (it shows no times and takes no bookings; its appointments stay) or on again. */
+export async function archiveCalendar(input: z.input<typeof archiveSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(archiveSchema, input);
+    const { error } = await supabase.rpc("calendar_archive", { p_id: data.id, p_archived: data.archived });
+    if (error) throw dbFailure(error, "change the calendar");
+    return done(true as const);
+  });
+}
+
+const membersSchema = z.object({
+  calendarId: recordId(),
+  members: z
+    .array(z.object({ userId: person, scheduleId: recordId("Choose a schedule"), priority: whole(1, 10).default(1), dailyMax: whole(1, 200).nullish() }))
+    .max(50, "Use 50 people or fewer")
+    .refine((m) => new Set(m.map((x) => x.userId)).size === m.length, "List each person once"),
+});
+
+/** Replaces who takes the calendar's bookings, each on a schedule of their own or of the business. */
+export async function setCalendarMembers(input: z.input<typeof membersSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(membersSchema, input);
+    const members = data.members.map((m) => ({ user_id: m.userId, schedule_id: m.scheduleId, priority: m.priority, daily_max: m.dailyMax ?? null }));
+    const { error } = await supabase.rpc("calendar_members_set", { p_calendar: data.calendarId, p_members: members });
+    if (error) throw dbFailure(error, "save who takes bookings");
+    return done(true as const);
+  });
+}
+
+const clientOnly = z.object({ clientId: recordId() });
+
+/** The client's calendars (with their members), services and schedules (with their hours and overrides), as the member may read them. */
+export async function listCalendars(input: z.input<typeof clientOnly>) {
+  return attempt(async () => {
+    const { data, supabase } = await begin(clientOnly, input);
+    const [calendars, members, services, schedules, rules, overrides] = await Promise.all([
+      supabase.from("calendars").select("*").eq("client_id", data.clientId).order("name"),
+      supabase.from("calendar_members").select("calendar_id, user_id, schedule_id, priority, daily_max").eq("client_id", data.clientId).order("priority"),
+      supabase.from("services").select("*").eq("client_id", data.clientId).order("sort").order("name"),
+      supabase.from("availability_schedules").select("id, name, timezone, owner_user_id").eq("client_id", data.clientId).order("name"),
+      supabase.from("availability_rules").select("schedule_id, weekday, opens, closes").eq("client_id", data.clientId).order("weekday").order("opens"),
+      supabase.from("availability_overrides").select("*").eq("client_id", data.clientId).order("starts_on"),
+    ]);
+    for (const read of [calendars, members, services, schedules, rules, overrides]) if (read.error) throw dbFailure(read.error, "load the calendars");
+    return {
+      ok: true as const,
+      data: {
+        calendars: calendars.data!.map((c) => ({ ...c, members: members.data!.filter((m) => m.calendar_id === c.id) })),
+        services: services.data!,
+        schedules: schedules.data!.map((s) => ({
+          ...s,
+          rules: rules.data!.filter((r) => r.schedule_id === s.id),
+          overrides: overrides.data!.filter((o) => o.schedule_id === s.id),
+        })),
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------- services (owners and admins)
+
+const serviceSchema = z.object({
+  clientId: recordId(),
+  id: recordId().nullish(),
+  name: requiredText("Name the service", 80),
+  description: optionalText(500),
+  durationMin: whole(5, 720),
+  price: optionalDollars("89").optional(), // blank: no price yet
+  active: z.boolean(),
+  sort: whole(0, 1000).default(0),
+});
+
+/** Adds a service (no id) or saves it; the price is typed in dollars and kept in cents. Returns its id. */
+export async function saveService(input: z.input<typeof serviceSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(serviceSchema, input);
+    const { data: id, error } = await supabase.rpc("service_save", {
+      p_client_id: data.clientId,
+      p_id: idOrNew(data.id),
+      p_service: { name: data.name, description: data.description ?? null, duration_min: data.durationMin, price_cents: data.price ?? null, active: data.active, sort: data.sort },
+    });
+    if (error) throw error.code === "23505" ? fail("Another service already has this name.") : dbFailure(error, "save the service");
+    return done({ id: id as number });
+  });
+}
+
+const idOnly = z.object({ id: recordId() });
+
+/** Deletes a service; its appointments and calendars keep going without it. */
+export async function deleteService(input: z.input<typeof idOnly>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { error } = await supabase.rpc("service_delete", { p_id: data.id });
+    if (error) throw dbFailure(error, "delete the service");
+    return done(true as const);
+  });
+}
+
+// ---------------------------------------------------------------- schedules and overrides
+
+const scheduleSchema = z
+  .object({
+    clientId: recordId(),
+    id: recordId().nullish(),
+    name: requiredText("Name the schedule", 80),
+    timeZone,
+    ownerUserId: person.nullish(), // none: the business's schedule
+    rules: z.array(z.object({ weekday: whole(0, 6), opens: clock, closes: closing })).max(7 * MAX_RANGES),
+  })
+  .superRefine(({ rules }, ctx) => {
+    rules.forEach((range, i) => {
+      if (range.closes <= range.opens) ctx.addIssue({ code: "custom", path: ["rules", i, "closes"], message: "Close after it opens" });
+      else if (rules.some((other, j) => j < i && other.weekday === range.weekday && other.opens < range.closes && range.opens < other.closes))
+        ctx.addIssue({ code: "custom", path: ["rules", i, "opens"], message: "These hours overlap other hours that day" });
+    });
+    for (let weekday = 0; weekday < 7; weekday++)
+      if (rules.filter((r) => r.weekday === weekday).length > MAX_RANGES) ctx.addIssue({ code: "custom", path: ["rules"], message: `Use ${MAX_RANGES} ranges a day or fewer` });
+  });
+
+/** Creates a schedule (no id) or replaces its name, zone and weekly hours. Returns its id. */
+export async function saveSchedule(input: z.input<typeof scheduleSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(scheduleSchema, input);
+    const { data: id, error } = await supabase.rpc("schedule_save", {
+      p_client_id: data.clientId,
+      p_id: idOrNew(data.id),
+      p_schedule: { name: data.name, timezone: data.timeZone, owner_user_id: data.ownerUserId ?? null, rules: data.rules },
+    });
+    if (error) throw dbFailure(error, "save the schedule");
+    return done({ id: id as number });
+  });
+}
+
+/** Deletes a schedule no calendar books on. */
+export async function deleteSchedule(input: z.input<typeof idOnly>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { error } = await supabase.rpc("schedule_delete", { p_id: data.id });
+    if (error) throw dbFailure(error, "delete the schedule");
+    return done(true as const);
+  });
+}
+
+const overrideSchema = z
+  .object({
+    scheduleId: recordId(),
+    id: recordId().nullish(),
+    label: optionalText(80),
+    startsOn: day,
+    endsOn: day,
+    weekday: whole(0, 6).nullish(), // only that weekday of the range
+    every2Weeks: z.boolean().default(false), // the first date, then every 14 days until the last
+    closed: z.boolean(),
+    opens: clock.nullish(),
+    closes: closing.nullish(),
+  })
+  .superRefine((o, ctx) => {
+    if (o.endsOn < o.startsOn) ctx.addIssue({ code: "custom", path: ["endsOn"], message: "End on or after the first date" });
+    if (o.every2Weeks && o.weekday != null) ctx.addIssue({ code: "custom", path: ["weekday"], message: "Every 2 weeks repeats the first date's weekday" });
+    if (!o.closed && (!o.opens || !o.closes)) ctx.addIssue({ code: "custom", path: ["opens"], message: "Choose the hours, or mark it closed" });
+    else if (!o.closed && o.closes! <= o.opens!) ctx.addIssue({ code: "custom", path: ["closes"], message: "Close after it opens" });
+  });
+
+/** Adds (no id) or saves a date, a range of dates or an every-2-weeks date with its own hours, or closed. Returns its id. */
+export async function saveOverride(input: z.input<typeof overrideSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(overrideSchema, input);
+    const { data: id, error } = await supabase.rpc("override_save", {
+      p_schedule_id: data.scheduleId,
+      p_id: idOrNew(data.id),
+      p_override: {
+        label: data.label ?? null, starts_on: data.startsOn, ends_on: data.endsOn, weekday: data.weekday ?? null, every_2_weeks: data.every2Weeks,
+        closed: data.closed, opens: data.closed ? null : data.opens!, closes: data.closed ? null : data.closes!,
+      },
+    });
+    if (error) throw dbFailure(error, "save the date");
+    return done({ id: id as number });
+  });
+}
+
+export async function deleteOverride(input: z.input<typeof idOnly>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { error } = await supabase.rpc("override_delete", { p_id: data.id });
+    if (error) throw dbFailure(error, "delete the date");
+    return done(true as const);
+  });
+}
+
+// ---------------------------------------------------------------- slots and booking
+
+const DAY_MS = 86_400_000;
+const slotsSchema = z
+  .object({ calendarId: recordId(), from: instant, to: instant, timeZone, memberId: person.nullish(), serviceId: recordId().nullish() })
+  .refine((s) => Date.parse(s.to) > Date.parse(s.from) && Date.parse(s.to) - Date.parse(s.from) <= 62 * DAY_MS, { error: "Choose a range of 62 days or fewer", path: ["to"] });
+
+export type Slot = { day: string; startsAt: string; member: string };
+export type DayReason = { day: string; reason: string };
+
+/** The calendar's free starts from `from` to `to` (UTC), grouped by the days of `timeZone`, and why each day with none has none. */
+export async function calendarSlots(input: z.input<typeof slotsSchema>): Promise<ActionResult<{ slots: Slot[]; reasons: DayReason[] }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(slotsSchema, input);
+    const { data: rows, error } = await supabase.rpc("calendar_slots", {
+      p_calendar: data.calendarId, p_from: data.from, p_to: data.to, p_tz: data.timeZone, p_member: data.memberId ?? undefined, p_service: data.serviceId ?? undefined,
+    });
+    if (error) throw dbFailure(error, "load the free times");
+    const slots: Slot[] = [];
+    const reasons: DayReason[] = [];
+    for (const r of rows ?? []) {
+      if (r.starts_at && r.member) slots.push({ day: r.day, startsAt: new Date(r.starts_at).toISOString(), member: r.member });
+      else if (r.reason) reasons.push({ day: r.day, reason: r.reason });
+    }
+    return { ok: true, data: { slots, reasons } };
+  });
+}
+
+const bookSchema = z
+  .object({
+    calendarId: recordId(),
+    startsAt: instant,
+    contactId: recordId().nullish(),
+    newContact: z
+      .object({ name: requiredText("Enter their name"), phone, email })
+      .refine((c) => !!c.phone || !!c.email, { error: "Enter a phone number or an email", path: ["phone"] })
+      .nullish(),
+    serviceId: recordId().nullish(),
+    memberId: person.nullish(),
+    notes: optionalText(2000),
+    dealId: recordId().nullish(),
+    timeZone: timeZone.nullish(),
+  })
+  .refine((b) => !b.contactId !== !b.newContact, { error: "Choose a contact, or enter a new one", path: ["contactId"] });
+
+/** Books a free start on a calendar for a contact (or a new booker, matched to a contact by phone or email). Returns the appointment's id. */
+export async function bookAppointment(input: z.input<typeof bookSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(bookSchema, input);
+    const { data: id, error } = await supabase.rpc("appointment_book", {
+      p_calendar: data.calendarId,
+      p_starts_at: data.startsAt,
+      p_contact: data.contactId ?? undefined,
+      p_new: data.newContact ? ({ name: data.newContact.name, phone: data.newContact.phone ?? null, email: data.newContact.email ?? null } as Json) : undefined,
+      p_service: data.serviceId ?? undefined,
+      p_member: data.memberId ?? undefined,
+      p_booked_via: "staff",
+      p_notes: data.notes ?? undefined,
+      p_deal: data.dealId ?? undefined,
+      p_timezone: data.timeZone ?? undefined,
+    });
+    if (error) throw dbFailure(error, "book the appointment");
+    return done({ id: id as number });
+  });
+}
+
+const moveSchema = z.object({ id: recordId(), startsAt: instant });
+
+/** Moves an appointment to a free start, keeping its length and its person (workflow waits on its start move with it). */
+export async function moveAppointment(input: z.input<typeof moveSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(moveSchema, input);
+    const { error } = await supabase.rpc("appointment_move", { p_id: data.id, p_starts_at: data.startsAt });
+    if (error) throw dbFailure(error, "move the appointment");
+    return done(true as const);
+  });
+}
+
+const cancelSchema = z.object({ id: recordId(), reason: optionalText(300) });
+
+/** Cancels a booked or confirmed appointment, with an optional reason. */
+export async function cancelAppointment(input: z.input<typeof cancelSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(cancelSchema, input);
+    const { error } = await supabase.rpc("appointment_cancel", { p_id: data.id, p_reason: data.reason ?? undefined });
+    if (error) throw dbFailure(error, "cancel the appointment");
+    return done(true as const);
+  });
+}
