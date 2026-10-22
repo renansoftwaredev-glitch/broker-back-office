@@ -716,27 +716,35 @@ export async function copyInvoice(input: { invoice_id: number }): Promise<Action
 export async function removeDraftInvoice(input: { invoice_id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
-    const invoice = await readInvoice(supabase, data.invoice_id);
-    await requireClientAdmin(supabase, userId, invoice.client_id);
-    if (invoice.status !== "draft") throw fail("Only a draft can be removed. Void an invoice that was sent.");
-    if (invoice.deal_fee_id) throw fail(FEE_DRAFT); // EN191 (review I1): the fee keeps a true record; invoice_remove_draft refuses it too
-    if (invoice.parent_invoice_id) throw fail(LATE_FEE_DRAFT); // Task 34b review I-2: removed, the next run would make it again
-    if (invoice.installment_of) throw fail(PART_OF_PLAN);
-    const db = scopedDb(createAdminSupabase(), invoice.client_id);
-    await refuseLeased(db, invoice); // before the provider is asked; invoice_remove_draft refuses it again under its lock
-    if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
-    // Task 35: a split draft's installments made at the provider are voided there first (they go with it); a repeat never started goes too
-    for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) if (part.provider_invoice_id) await voidAtProvider(db, part);
-    if (invoice.repeat_plan) {
-      const { error: ruleError } = await db.delete("recurring_invoices").eq("source_invoice_id", invoice.id).eq("active", false);
-      if (ruleError) throw dbFailure(ruleError, "remove the draft");
+    const read = await readInvoice(supabase, data.invoice_id);
+    await requireClientAdmin(supabase, userId, read.client_id);
+    if (read.status !== "draft") throw fail("Only a draft can be removed. Void an invoice that was sent.");
+    if (read.deal_fee_id) throw fail(FEE_DRAFT); // EN191 (review I1): the fee keeps a true record; invoice_remove_draft refuses it too
+    if (read.parent_invoice_id) throw fail(LATE_FEE_DRAFT); // Task 34b review I-2: removed, the next run would make it again
+    if (read.installment_of) throw fail(PART_OF_PLAN);
+    const db = scopedDb(createAdminSupabase(), read.client_id);
+    // Task C174 (C170): the draft's lease is taken before the provider is asked (a send's live lease: BEING_SENT) and ended after, so no
+    // send claims the draft while it is voided there or removed; invoice_remove_draft refuses any other live lease under its lock
+    const claim = await claimDraft(db, read, read.provider, INVOICE_COLUMNS, null);
+    const invoice = claim.invoice;
+    try {
+      if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
+      // Task 35: a split draft's installments made at the provider are voided there first (they go with it); a repeat never started goes too
+      for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) if (part.provider_invoice_id) await voidAtProvider(db, part);
+      if (invoice.repeat_plan) {
+        const { error: ruleError } = await db.delete("recurring_invoices").eq("source_invoice_id", invoice.id).eq("active", false);
+        if (ruleError) throw dbFailure(ruleError, "remove the draft");
+      }
+      // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
+      // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
+      const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId, p_lease: claim.until });
+      if (error?.code === "22023" && [FEE_DRAFT, LATE_FEE_DRAFT, BEING_SENT].includes(error.message)) throw fail(error.message);
+      if (error) throw dbFailure(error, "remove the draft");
+      return { ok: true, data: { id: invoice.id } };
+    } finally {
+      await claim.release(); // a claim of its own (nothing was at a provider) is let go, so a draft not removed is as it was
+      await claim.end();
     }
-    // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
-    // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
-    const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId });
-    if (error?.code === "22023" && [FEE_DRAFT, LATE_FEE_DRAFT, BEING_SENT].includes(error.message)) throw fail(error.message);
-    if (error) throw dbFailure(error, "remove the draft");
-    return { ok: true, data: { id: invoice.id } };
   });
 }
 
@@ -745,43 +753,41 @@ export async function removeDraftInvoice(input: { invoice_id: number }): Promise
 export async function voidInvoice(input: { invoice_id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
-    const invoice = await readInvoice(supabase, data.invoice_id);
-    await requireMoney(supabase, invoice.client_id, await clientPack(supabase, invoice.client_id));
-    if (invoice.status === "void") return { ok: true, data: { id: invoice.id } };
-    if (invoice.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
-    if (!["draft", "open"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
-    if (invoice.installment_of) throw fail(PART_OF_PLAN); // Task 35: the plan is voided whole, never one payment of it
-    const db = scopedDb(createAdminSupabase(), invoice.client_id);
-    await refuseLeased(db, invoice);
-    if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
-    // Task 35: a split invoice's payments are voided first, at the provider and here (none has a payment: the parent's amount paid is theirs)
-    for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) {
-      if (part.status === "void") continue;
-      if (part.provider_invoice_id) await voidAtProvider(db, part);
-      const { data: done, error: partError } = await db.rpc("invoice_void", { p_invoice_id: part.id, p_actor: userId });
-      if (partError) throw dbFailure(partError, "void the invoice");
-      if (!done) throw fail("One of its payments has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+    const read = await readInvoice(supabase, data.invoice_id);
+    await requireMoney(supabase, read.client_id, await clientPack(supabase, read.client_id));
+    if (read.status === "void") return { ok: true, data: { id: read.id } };
+    if (read.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+    if (!["draft", "open"].includes(read.status)) throw fail("This invoice is paid or closed.");
+    if (read.installment_of) throw fail(PART_OF_PLAN); // Task 35: the plan is voided whole, never one payment of it
+    const db = scopedDb(createAdminSupabase(), read.client_id);
+    // Task C174 (C170): a draft's lease is taken before the provider is asked and ended after, as Remove does (an open invoice has none)
+    const claim = read.status === "draft" ? await claimDraft(db, read, read.provider, INVOICE_COLUMNS, null) : null;
+    const invoice = claim?.invoice ?? read;
+    try {
+      if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
+      // Task 35: a split invoice's payments are voided first, at the provider and here (none has a payment: the parent's amount paid is theirs)
+      for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) {
+        if (part.status === "void") continue;
+        if (part.provider_invoice_id) await voidAtProvider(db, part);
+        const { data: done, error: partError } = await db.rpc("invoice_void", { p_invoice_id: part.id, p_actor: userId });
+        if (partError) throw dbFailure(partError, "void the invoice");
+        if (!done) throw fail("One of its payments has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+      }
+      const { data: voided, error } = await db.rpc("invoice_void", { p_invoice_id: invoice.id, p_actor: userId });
+      if (error) throw dbFailure(error, "void the invoice");
+      if (!voided) {
+        // review M1: the database did not void it (a payment came in meanwhile, or it was closed): say what it is now
+        const now = await readInvoice(supabase, invoice.id);
+        if (now.status === "void") return { ok: true, data: { id: invoice.id } };
+        if (now.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+        throw fail("This invoice is paid or closed.");
+      }
+      return { ok: true, data: { id: invoice.id } };
+    } finally {
+      await claim?.release(); // a claim of its own (nothing was at a provider) is let go: a voided draft keeps no tried time it never had
+      await claim?.end();
     }
-    const { data: voided, error } = await db.rpc("invoice_void", { p_invoice_id: invoice.id, p_actor: userId });
-    if (error) throw dbFailure(error, "void the invoice");
-    if (!voided) {
-      // review M1: the database did not void it (a payment came in meanwhile, or it was closed): say what it is now
-      const now = await readInvoice(supabase, invoice.id);
-      if (now.status === "void") return { ok: true, data: { id: invoice.id } };
-      if (now.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
-      throw fail("This invoice is paid or closed.");
-    }
-    return { ok: true, data: { id: invoice.id } };
   });
-}
-
-// Task C166 review m4: a draft a send holds a live lease on (it may be at the provider right now) is neither removed nor voided under it.
-// Compared on the database's clock: the filter value 'now' is Postgres' own current time.
-async function refuseLeased(db: Db, invoice: InvoiceRow) {
-  if (invoice.status !== "draft") return;
-  const { data, error } = await db.select("invoices", "id").eq("id", invoice.id).gte("claim_until", "now");
-  if (error) throw dbFailure(error, "read the invoice");
-  if (data?.length) throw fail(BEING_SENT);
 }
 
 // The provider's own invoice voided, or its payment link turned off. Refused by the provider: the invoice stays as it is, in words.

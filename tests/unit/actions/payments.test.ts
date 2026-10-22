@@ -181,15 +181,32 @@ test("void: an unpaid invoice through invoice_void; one with a payment is refuse
   fake.ok("invoices.select", { ...draft, status: "partially_paid", amount_paid_cents: 100 });
   expect(await voidInvoice({ invoice_id: 31 })).toMatchObject({ ok: false, error: expect.stringContaining("has a payment") });
   expect(fake.all("rpc.invoice_void")).toHaveLength(1);
+  expect(fake.all("rpc.invoice_claim")).toHaveLength(0); // an open invoice has no lease
+  // Task C174 (C170): a draft is claimed before it is voided; one a send holds is being sent, and nothing is voided
+  fake.ok("rpc.invoice_claim", { taken: false, until: CLAIMED.until, request_id: null });
+  fake.ok("invoices.select", draft);
+  expect(await voidInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "This is being sent right now. Try again in a minute." });
+  expect(fake.all("rpc.invoice_void")).toHaveLength(1);
 });
 
 test("removing a draft is for owners and admins (Task 26 N2)", async () => {
   fake.ok("invoices.select", draft);
   fake.ok("agency_members.select", { role: "staff" });
   expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: ADMIN_ONLY });
+  expect(fake.all("rpc.invoice_claim")).toHaveLength(0);
   fake.ok("agency_members.select", { role: "owner" });
+  fake.ok("rpc.invoice_claim", CLAIMED);
+  fake.okOnce("invoices.select", draft); // the read
+  fake.okOnce("invoices.select", [draft]); // the row the claim took
   fake.ok("rpc.invoice_remove_draft", true);
   expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
+  // Task C174 (C170): the lease is taken first and named to invoice_remove_draft (its own lease is not a send's)
+  expect(fake.one("rpc.invoice_claim").payload).toEqual({ p_invoice_id: 31, p_provider: "manual", p_tried_at: null, p_request_id: null, p_client_id: 7 });
+  expect(fake.one("rpc.invoice_remove_draft").payload).toEqual({ p_invoice_id: 31, p_actor: M, p_lease: CLAIMED.until, p_client_id: 7 });
+  // a send holds it: being sent, nothing removed
+  fake.ok("rpc.invoice_claim", { taken: false, until: CLAIMED.until, request_id: null });
+  expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "This is being sent right now. Try again in a minute." });
+  expect(fake.all("rpc.invoice_remove_draft")).toHaveLength(1);
   fake.ok("invoices.select", { ...draft, status: "open" });
   expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a draft can be removed. Void an invoice that was sent." });
   expect(fake.all("rpc.invoice_remove_draft")).toHaveLength(1);

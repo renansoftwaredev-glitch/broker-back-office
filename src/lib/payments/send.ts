@@ -70,7 +70,7 @@ export class BeingSent extends ActionError {
     super({ ok: false, error: BEING_SENT });
   }
 }
-export type Claim<T> = { invoice: T; requestId: string | null; release: () => Promise<void>; keep: () => Promise<void>; end: () => Promise<void> };
+export type Claim<T> = { invoice: T; requestId: string | null; until: string; release: () => Promise<void>; keep: () => Promise<void>; end: () => Promise<void> };
 
 /**
  * Ruling EN250 (Task 92-5), for every send (Task C134: Send, Mark as sent, an estimate's Send, the engine's repeating send and the provider's
@@ -91,6 +91,7 @@ export type Claim<T> = { invoice: T; requestId: string | null; release: () => Pr
  *   fewer), never a discount the invoice does not carry.
  * - end() ends the lease when the send returns, whatever its outcome (callers run it in `finally`). A failure here only leaves the lease
  *   to run out.
+ * - until: the lease's end, which names it (Task C174: Remove passes it to invoice_remove_draft, so its own lease is not refused).
  */
 export async function claimDraft<T extends { id: number; client_id: number; kind: string; provider_tried_at: string | null; coupon_id: number | null }>(
   db: ScopedDb,
@@ -136,7 +137,7 @@ export async function claimDraft<T extends { id: number; client_id: number; kind
     const { error } = await (invoice.coupon_id === null ? stray : stray.neq("coupon_id", invoice.coupon_id));
     if (error) console.error("invoice: a stray coupon use not freed", { code: error.code, ...ids });
   };
-  return { invoice, requestId: taken.request_id ?? null, release, keep, end };
+  return { invoice, requestId: taken.request_id ?? null, until, release, keep, end };
 }
 
 /**

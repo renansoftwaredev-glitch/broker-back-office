@@ -15,6 +15,7 @@ import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, r
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
+import { hostInvoice, SEND_COLUMNS, type SendableInvoice } from "@/lib/payments/send";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
@@ -712,4 +713,46 @@ test("Remove and Void refuse a draft under a live lease, and work once it lapsed
   expect(await row(id)).toMatchObject({ status: "draft" });
   lease(id, "now() - interval '1 second'");
   expect(await removeDraftInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
+});
+
+// Task C174 (C170, the C166 re-review's m-1): Remove and Void take the draft's lease before Stripe is asked and end it after, so a Send
+// pressed while Stripe voids the draft is "being sent" and emails no link to the voided page; a refused void ends the lease at once.
+test("Void and Remove hold the lease while Stripe voids a draft made there: a Send meanwhile sends nothing", async () => {
+  const shop = await stripeShop("Void holds the lease");
+  const made = async () => {
+    const id = await draft(shop.c, await contact(shop.c));
+    const read = ok(await admin.from("invoices").select(SEND_COLUMNS).eq("id", id).single(), "read the draft") as unknown as SendableInvoice;
+    await hostInvoice(scopedDb(admin, shop.c), read, stripeProvider, { first_name: "Ana", last_name: null, email: "ana@example.test" }); // made at Stripe, never sent
+    return id;
+  };
+  const leaseOf = (id: number) => superuserQuery(`select claim_until from public.invoices where id = ${id}`);
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  const voided = await made();
+  let second: unknown = null;
+  stripe.during.push({ path: /\/void$/, run: async () => (second = await send(voided)) });
+  session.client = owner.client;
+  expect(await voidInvoice({ invoice_id: voided })).toEqual({ ok: true, data: { id: voided } });
+  expect(second).toEqual(BEING_SENT);
+  expect(email.sent).toHaveLength(0);
+  expect(await row(voided)).toMatchObject({ status: "void", sent_at: null });
+  expect(leaseOf(voided)).toEqual([{ claim_until: null }]);
+
+  const removed = await made();
+  second = null;
+  stripe.during.push({ path: /\/void$/, run: async () => (second = await send(removed)) });
+  session.client = owner.client;
+  expect(await removeDraftInvoice({ invoice_id: removed })).toEqual({ ok: true, data: { id: removed } });
+  expect(second).toEqual(BEING_SENT);
+  expect(email.sent).toHaveLength(0);
+  expect((await admin.from("invoices").select("id").eq("id", removed)).data).toEqual([]);
+
+  // Stripe refuses the void: the draft stays, its lease ended (not left for 15 minutes), so a Send right after finishes it
+  const kept = await made();
+  stripe.failOn.push({ path: /\/void$/, times: 1, answer: { status: 400, body: { error: { type: "invalid_request_error", code: "invoice_not_open", message: "x" } } } });
+  session.client = owner.client;
+  expect(await voidInvoice({ invoice_id: kept })).toEqual({ ok: false, error: "Stripe did not void this. Please try again, or void it in Stripe." });
+  expect(leaseOf(kept)).toEqual([{ claim_until: null }]);
+  expect(await send(kept)).toMatchObject({ ok: true });
+  expect(email.sent).toHaveLength(1);
 });

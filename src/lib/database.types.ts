@@ -3891,7 +3891,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
                            },
 "invoice_remove_draft":
-{ Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number }; Returns: boolean
+{ Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number,"p_lease"?: string }; Returns: boolean
                            },
 "invoice_send_claim":
 { Args: { "p_limit": number }; Returns: {
