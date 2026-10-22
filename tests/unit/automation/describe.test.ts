@@ -150,6 +150,8 @@ const NOT_REASONS: Record<string, string> = {
   AR004: "an AI reply's claim lost before its written reply was counted",
   // message_begin's refusal of an Auto-pilot send after a team member replied (review I3): the sweep skips it; never a run's reason
   STAFF_REPLIED: "an Auto-pilot reply stopped because a team member answered while it was being written",
+  // message_begin's refusal of an Auto-pilot text that would use the contact's last text of the day (Ruling EN363): the sweep hands over
+  LAST_TEXT: "an Auto-pilot reply held back so the contact's last text of the day stays for a person",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

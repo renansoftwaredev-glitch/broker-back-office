@@ -160,6 +160,15 @@ begin
   if v_gate ->> 'decision' is distinct from 'send' then
     return jsonb_build_object('go', false) || v_gate;
   end if;
+  -- Ruling EN363: Auto-pilot never takes the contact's last text of the day (send_gate's CAP_SMS count over 24 hours), so the person it hands
+  -- over to can always reply ({go: false, reason: LAST_TEXT})
+  if v_assist = 'auto' and v_channel = 'sms'
+     and (select count(*) from public.messages m
+          where m.client_id = p_client_id and m.contact_id = p_contact_id and m.direction = 'out' and m.channel = 'sms'
+            and m.status = any (array['sending', 'sent', 'delivered', 'unknown', 'demo']) and m.created_at > now() - interval '24 hours') + 1
+         >= (select s.sms_per_day from public.messaging_settings s where s.client_id = p_client_id) then
+    return jsonb_build_object('go', false, 'decision', 'block', 'reason', 'LAST_TEXT');
+  end if;
 
   -- the redact_message trigger stores the masked copy (Task 5)
   insert into public.messages (client_id, contact_id, channel, direction, purpose, kind, status, provider, subject, body, request_id, sent_by,
@@ -286,7 +295,7 @@ grant execute on function public.ai_replies_set(bigint, boolean, boolean) to aut
 
 alter table public.conversations
   add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed',
-                                                                         'crossed')),
+                                                                         'crossed', 'cap')),
   add column ai_paused_at timestamptz,
   add constraint conversations_ai_paused_check check ((ai_pause is null) = (ai_paused_at is null));
 
@@ -487,7 +496,8 @@ declare
   v_contact bigint;
   v_owner uuid;
 begin
-  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed', 'crossed') then
+  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed', 'crossed',
+                                         'cap') then
     raise exception 'unknown handover reason' using errcode = '22023';
   end if;
   if p_title is null or char_length(btrim(p_title)) not between 1 and 200 or p_key is null or p_key !~ '^[A-Za-z0-9_-]{1,40}$' then

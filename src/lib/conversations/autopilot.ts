@@ -198,7 +198,8 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     if (result.ok) return "sent";
     // review m2a: a gate's refusal (consent, a cap, a zone) or a failed send: nothing went and nothing is retried, so a person is told; a
     // team member's reply since (STAFF_REPLIED, review I3) already answered it
-    return result.code === "STAFF_REPLIED" ? "skipped" : handover("blocked");
+    if (result.code === "STAFF_REPLIED") return "skipped";
+    return handover(result.code === "LAST_TEXT" ? "cap" : "blocked"); // Ruling EN363: the contact's last text of the day is a person's
   }
 
   if (!switches.auto_suggest || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";

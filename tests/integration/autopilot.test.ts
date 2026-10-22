@@ -17,6 +17,7 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
 });
 
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
+import { sendContactMessage } from "@/lib/actions/messages";
 import { AiError, runAiStep } from "@/lib/ai/step";
 import { handleInboundSms } from "@/lib/connectors/sms-inbound";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
@@ -419,6 +420,34 @@ test("a text that comes in while the AI is answering is handed over (crossed), n
   expect(aiCalls()).toBe(1);
   expect(c.account.messages).toHaveLength(1);
   expect(await handedOver(c)).toEqual({ pause: "crossed", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.crossed}`, assignee_user_id: owner.id }] });
+});
+
+// Ruling EN363: Auto-pilot never uses the contact's last text of the day (the daily cap, sms_per_day 5), so the person it hands over to can
+// always reply
+test("2 reminders and 2 auto replies today: the third auto reply hands over (cap), and the team member's text goes", async () => {
+  const c = await client("Cap");
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const out = { client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent" };
+  ok(
+    await admin
+      .from("messages")
+      .insert([
+        { ...out, body: "Reminder: your visit is Thursday.", created_at: ago(5) },
+        { ...out, body: "Reminder: see you Thursday.", created_at: ago(4) },
+        { ...out, body: "Auto one.", ai_assist: "auto", created_at: ago(3) },
+        { ...out, body: "Auto two.", ai_assist: "auto", created_at: ago(2) },
+      ])
+      .select("id"),
+    "2 reminders and 2 auto replies today",
+  );
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(1);
+  expect(c.account.messages).toHaveLength(0);
+  expect(await handedOver(c)).toEqual({ pause: "cap", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.cap}`, assignee_user_id: owner.id }] });
+  session.client = owner.client;
+  expect(await sendContactMessage({ contact_id: c.contactId, channel: "sms", subject: "", body: "I'll call you in a minute.", from: c.number, request_id: randomUUID() })).toMatchObject({ ok: true });
+  expect(c.account.messages).toHaveLength(1);
 });
 
 test("at most 3 auto replies a day in a conversation: the 4th burst hands over", async () => {
