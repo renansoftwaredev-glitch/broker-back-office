@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(74);
+select plan(78);
 
 -- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -153,9 +153,19 @@ reset role;
 update agencies set is_demo = true where name = 'agency-1';
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
-select throws_ok($$select public.ai_replies_set((select a from fx), true, true)$$, 'AR001', null, 'never for a demo agency');
+select lives_ok($$select public.ai_replies_set((select a from fx), false, false)$$, 'a demo agency can turn the switches off');
+select throws_ok($$select public.ai_replies_set((select a from fx), true, true)$$, 'AR001', null, 'never on for a demo agency');
 reset role;
 update agencies set is_demo = false where name = 'agency-1';
+update client_ai_replies set auto_pilot = true, auto_suggest = true where client_id = (select a from fx);
+-- review m8: only a switch going on is checked, so one that is on can always be turned off, even once the client lost AI
+insert into client_ai_replies (client_id, auto_pilot, auto_suggest) values ((select n from fx), true, true);
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select lives_ok($$select public.ai_replies_set((select n from fx), false, true)$$, 'a client that lost AI turns Auto-pilot off, the other switch staying on');
+select lives_ok($$select public.ai_replies_set((select n from fx), false, false)$$, 'and the other one off');
+select throws_ok($$select public.ai_replies_set((select n from fx), false, true)$$, 'AR001', null, 'but never back on');
+reset role;
 
 -- ---------------------------------------------------------------- pause here
 

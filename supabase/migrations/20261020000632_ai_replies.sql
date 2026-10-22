@@ -247,7 +247,8 @@ create policy client_ai_replies_select on public.client_ai_replies for select to
   using (client_id = any (array(select private.accessible_client_ids())));
 
 -- AR001: not for this client (funding or credit repair, healthcare, no AI, a demo agency); AR002: Auto-pilot before 20 suggested replies.
--- Turning a switch off is always allowed.
+-- Turning a switch off is always allowed: review m8, only a switch going from off to on is checked, so a client that lost AI (or whose count
+-- fell) can still turn one off, and one that stays on is left as it is (the sweep never answers for a client it is not for).
 create function public.ai_replies_set(p_client_id bigint, p_auto_pilot boolean, p_auto_suggest boolean) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -255,19 +256,22 @@ declare
   v_facts jsonb;
   v_pack text;
   v_demo boolean;
+  v_pilot boolean;
+  v_suggest boolean;
 begin
   perform private.require_client_admin(p_client_id);
   if p_auto_pilot is null or p_auto_suggest is null then
     raise exception 'both switches are required' using errcode = '22023';
   end if;
-  if p_auto_pilot or p_auto_suggest then
+  select r.auto_pilot, r.auto_suggest into v_pilot, v_suggest from public.client_ai_replies r where r.client_id = p_client_id for update;
+  if (p_auto_pilot and not coalesce(v_pilot, false)) or (p_auto_suggest and not coalesce(v_suggest, false)) then
     select c.pack_key, a.is_demo into v_pack, v_demo from public.clients c join public.agencies a on a.id = c.agency_id where c.id = p_client_id;
     v_facts := public.ai_step_facts(p_client_id);
     if v_pack in ('funding', 'credit-repair') or v_demo or not coalesce((v_facts ->> 'addon')::boolean, false) or coalesce((v_facts ->> 'hipaa')::boolean, false) then
       raise exception 'AI replies are not available for this client' using errcode = 'AR001';
     end if;
   end if;
-  if p_auto_pilot and private.ai_unlock_count(p_client_id) < 20 then -- [A] EN339
+  if p_auto_pilot and not coalesce(v_pilot, false) and private.ai_unlock_count(p_client_id) < 20 then -- [A] EN339
     raise exception 'Auto-pilot unlocks after 20 suggested replies are sent' using errcode = 'AR002';
   end if;
   insert into public.client_ai_replies as r (client_id, auto_pilot, auto_suggest)

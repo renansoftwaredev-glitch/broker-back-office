@@ -44,7 +44,8 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
     setStatus(words);
     router.refresh();
   };
-  const off = !admin || busy || unavailable !== null;
+  // review m8: a switch that is on can always be turned off, even when the client is no longer eligible
+  const off = (isOn: boolean) => !admin || busy || (unavailable !== null && !isOn);
 
   return (
     <section aria-labelledby="ai-replies-title" className="flex min-w-0 flex-col gap-4">
@@ -57,7 +58,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
             label="Auto-pilot for texts"
             note="Answers texts as the business during business hours, through every sending rule. A text that comes while closed waits for the opening, up to 12 hours. Hands a conversation to a person when it should."
             checked={on.autoPilot}
-            disabled={off || (!unlocked && !on.autoPilot)}
+            disabled={off(on.autoPilot) || (!unlocked && !on.autoPilot)}
             onChange={(value) => save({ ...on, autoPilot: value }, value ? "Auto-pilot is on." : "Auto-pilot is off.")}
           />
           {unlocked ? (
@@ -101,7 +102,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
             label="Suggest a reply when a text comes in"
             note="A suggested reply waits above the message box. Nothing is sent until someone presses Send."
             checked={on.autoSuggest}
-            disabled={off}
+            disabled={off(on.autoSuggest)}
             onChange={(value) => save({ ...on, autoSuggest: value }, value ? "Suggested replies are on." : "Suggested replies are off.")}
           />
         </div>
