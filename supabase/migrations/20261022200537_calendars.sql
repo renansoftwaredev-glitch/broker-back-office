@@ -516,7 +516,8 @@ $$;
 
 -- Free starts of the calendar from p_from up to p_to (at most 62 days, BK004), in UTC, one row (day, starts_at, member, null) per member
 -- who is free; and one row (day, null, null, reason) for each day of p_tz with none. Only p_member's when named; p_service sets the
--- length (a calendar with one service: that one); p_ignore leaves one appointment out (a move re-checks its own new time).
+-- length (a calendar with one service: that one); p_ignore leaves one appointment out (a move re-checks its own new time); p_len, when set,
+-- is the length whatever the services say (a move keeps the appointment's own length; a booking passes the length it books).
 --  * Hours: each member's schedule in its time zone. A date with an override that closes it has none; one with custom-hours overrides has
 --    those ranges instead of the weekly rules (an override applies from starts_on to ends_on, on its weekday when set, and with
 --    every_2_weeks on the anchor starts_on and every 14 days after). A range starting on a client closed day (in the client's zone, as the
@@ -530,7 +531,7 @@ $$;
 -- ponytail: an appointment only blocks starts within 2 days after its own start (index range); longer ones, which booking never makes,
 -- block their first 2 days only.
 create function private.calendar_slots_for(p_calendar bigint, p_from timestamptz, p_to timestamptz, p_tz text, p_member uuid default null,
-                                           p_service bigint default null, p_ignore bigint default null)
+                                           p_service bigint default null, p_ignore bigint default null, p_len interval default null)
 returns table (day date, starts_at timestamptz, member uuid, reason text)
 language plpgsql stable security definer set search_path = ''
 as $$
@@ -553,15 +554,19 @@ begin
   if not found or not c.active or (current_setting('role', true) = 'authenticated' and not private.has_client_access(c.client_id)) then
     raise exception 'calendar not found' using errcode = 'BK002';
   end if;
-  if c.type <> 'service_menu' then
-    p_service := coalesce(p_service, c.service_id);
-  end if;
-  v_len := make_interval(mins => c.duration_min);
-  if p_service is not null then
-    select make_interval(mins => s.duration_min) into v_len from public.services s
-    where s.client_id = c.client_id and s.id = p_service and s.active and (c.type = 'service_menu' or s.id = c.service_id);
-    if not found then
-      raise exception 'service not offered' using errcode = 'BK008';
+  if p_len is not null then
+    v_len := p_len; -- review I1: the appointment's own length, never what its service says today
+  else
+    if c.type <> 'service_menu' then
+      p_service := coalesce(p_service, c.service_id);
+    end if;
+    v_len := make_interval(mins => c.duration_min);
+    if p_service is not null then
+      select make_interval(mins => s.duration_min) into v_len from public.services s
+      where s.client_id = c.client_id and s.id = p_service and s.active and (c.type = 'service_menu' or s.id = c.service_id);
+      if not found then
+        raise exception 'service not offered' using errcode = 'BK008';
+      end if;
     end if;
   end if;
   select k.timezone into v_client_tz from public.clients k where k.id = c.client_id;
@@ -670,8 +675,8 @@ begin
   order by 1, 2, 3;
 end;
 $$;
-revoke execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint) from public, anon, authenticated, service_role;
-grant execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint) to authenticated, service_role;
+revoke execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint, interval) from public, anon, authenticated, service_role;
+grant execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint, interval) to authenticated, service_role;
 
 -- Members: the free times of a calendar of a client they reach. Security invoker; the body is an SQL-standard one (begin atomic), so its
 -- names are bound when it is made and the member needs no access to private; calendar_slots_for refuses a calendar of a client the
@@ -823,7 +828,7 @@ begin
   foreach v_member in array v_members loop
     select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
     where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v_member;
-    if exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v_member, v_service.id) f
+    if exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v_member, null, null, v_len) f
                where f.starts_at = p_starts_at and f.member = v_member) then
       v_chosen := v_member;
       exit;
@@ -886,7 +891,7 @@ $$;
 revoke execute on function private.appointment_for_change(bigint) from public, anon, authenticated, service_role;
 
 -- Moves an appointment to p_starts_at, keeping its length and its person. One of a calendar is checked again inside the same locks as a
--- booking (its own old time left out): taken is BK001. The appointments trigger emits appointment.changed, so waits on its start move.
+-- booking, with its own length (review I1: never what its service says today) and its own old time left out: taken is BK001. The appointments trigger emits appointment.changed, so waits on its start move.
 create function public.appointment_move(p_id bigint, p_starts_at timestamptz) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -906,7 +911,7 @@ begin
     where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v.assigned_user_id;
     if v_tz is null
        or not exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v.assigned_user_id,
-                                                                (select s.id from public.services s where s.id = v.service_id and s.active), p_id) f
+                                                                null, p_id, v.ends_at - v.starts_at) f
                       where f.starts_at = p_starts_at and f.member = v.assigned_user_id) then
       raise exception 'SLOT_TAKEN' using errcode = 'BK001';
     end if;

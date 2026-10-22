@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(46);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -196,6 +196,23 @@ set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","a
 select throws_ok($$select appointment_cancel((select b2 from fx))$$, 'BK006', null, 'another agency''s member: not found (no oracle)');
 select throws_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '16:00'))$$, 'BK006', null, 'the same for a move');
 reset role;
+
+-- review I1: a move keeps the appointment's own length, whatever its service says today. B2 (11:00, 60 minutes) moves next to B3 (12:00)
+-- after the service is shortened to 30 minutes; then the calendar's service is switched and B2 still moves, with its own hour.
+update services set duration_min = 30 where id = (select svc from fx);
+update calendars set slot_interval_min = 30 where slug = 'visit'; -- so 11:30 is a start
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select throws_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '11:30'))$$,
+  'BK001', 'SLOT_TAKEN', 'a move is checked with its own 60 minutes after the service became 30: it would overlap 12:00');
+reset role;
+insert into services (client_id, name, duration_min) select a, 'Tune-up', 45 from fx;
+update calendars set service_id = (select id from services where name = 'Tune-up') where slug = 'visit';
+set local role authenticated;
+select lives_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '15:00'))$$,
+  'after the calendar''s service is switched, its appointment still moves (no BK008)');
+reset role;
+select is((select ends_at - starts_at from appointments where id = (select b2 from fx)), interval '1 hour', 'with its own hour');
 
 -- an appointment made before calendars (no calendar, no person) still moves, unchecked
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Old', pg_temp.at(mon, '09:00'), pg_temp.at(mon, '09:30') from fx;
