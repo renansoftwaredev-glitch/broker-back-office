@@ -203,7 +203,8 @@ create table private.ai_reply_queue (
   queued_at timestamptz not null,
   due_at timestamptz not null,
   locked_until timestamptz,
-  tries int not null default 0 check (tries >= 0)
+  tries int not null default 0 check (tries >= 0),
+  taken_for bigint -- the burst's newest text id whose written reply the plan already counted (ai_reply_take)
 );
 create index ai_reply_queue_due_idx on private.ai_reply_queue (due_at);
 revoke all on private.ai_reply_queue from public, anon, authenticated, service_role;
@@ -314,6 +315,38 @@ end;
 $$;
 revoke execute on function public.ai_reply_done(bigint, bigint, timestamptz, timestamptz) from public, anon, authenticated, service_role;
 grant execute on function public.ai_reply_done(bigint, bigint, timestamptz, timestamptz) to service_role;
+
+-- The plan's written reply for a burst, taken once (usage_take 'ai_messages'): p_key is the burst's newest text id, so a retry of the same
+-- burst (Claude did not answer, the lease ran out, claimed again) reuses the take, and a new text makes a new burst. 'ok' or 'limit' as
+-- usage_take; 'ok' for a burst already taken. AR004 when the claim's lease was lost.
+create function public.ai_reply_take(p_client_id bigint, p_conversation_id bigint, p_lock timestamptz, p_key bigint) returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_taken bigint;
+  v_result text;
+begin
+  if p_key is null then
+    raise exception 'p_key is required' using errcode = '22023';
+  end if;
+  select q.taken_for into v_taken from private.ai_reply_queue q
+  where q.conversation_id = p_conversation_id and q.client_id = p_client_id and q.locked_until = p_lock
+  for update;
+  if not found then
+    raise exception 'the claim was lost' using errcode = 'AR004';
+  end if;
+  if v_taken = p_key then
+    return 'ok';
+  end if;
+  v_result := private.usage_take(p_client_id, 'ai_messages', 1, false);
+  if v_result = 'ok' then
+    update private.ai_reply_queue q set taken_for = p_key where q.conversation_id = p_conversation_id;
+  end if;
+  return v_result;
+end;
+$$;
+revoke execute on function public.ai_reply_take(bigint, bigint, timestamptz, bigint) from public, anon, authenticated, service_role;
+grant execute on function public.ai_reply_take(bigint, bigint, timestamptz, bigint) to service_role;
 
 -- ---------------------------------------------------------------- 7. the handover
 

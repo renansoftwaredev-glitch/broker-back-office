@@ -17,7 +17,7 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
 });
 
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
-import { runAiStep } from "@/lib/ai/step";
+import { AiError, runAiStep } from "@/lib/ai/step";
 import { handleInboundSms } from "@/lib/connectors/sms-inbound";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -292,6 +292,22 @@ test("the month's AI used up: handed over, no AI call", async () => {
   expect(await sweep()).toBe(0);
   expect(aiCalls()).toBe(0);
   expect((await conversation(c)).ai_pause).toBe("used_up");
+});
+
+test("Claude does not answer: tried again on the next claim, and the plan's written reply is taken once for the burst", async () => {
+  const c = await client("Retry");
+  ok(await admin.from("client_plans").upsert({ client_id: c.clientId, plan_key: "starter" }, { onConflict: "client_id" }).select("client_id"), "put the client on Starter");
+  const used = async () => ok(await admin.from("usage_counters").select("used").eq("client_id", c.clientId).eq("metric", "ai_messages"), "read the written replies").reduce((sum, r) => sum + r.used, 0);
+  await textIn(c, "Should I clear some space around the unit?");
+  vi.mocked(runAiStep).mockRejectedValueOnce(new AiError("AI_NO_ANSWER"));
+  expect(await sweep()).toBe(0);
+  expect(c.account.messages).toHaveLength(0);
+  expect(await used()).toBe(1);
+  superuserExec(`update private.ai_reply_queue set locked_until = now() - interval '1 second' where conversation_id = ${c.conversationId}`); // the lease runs out
+  expect(await sweep()).toBe(1);
+  expect(aiCalls()).toBe(2);
+  expect(c.account.messages).toHaveLength(1);
+  expect(await used()).toBe(1);
 });
 
 test("never for a funding client, a healthcare pack, a demo agency or a client without AI, even with the switch on", async () => {

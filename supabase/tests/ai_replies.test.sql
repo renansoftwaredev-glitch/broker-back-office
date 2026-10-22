@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(74);
 
 -- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -183,6 +183,16 @@ select is(public.ai_reply_queue_add((select a from fx), (select ann from fx), 0)
 select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed1), (select locked_until from claimed1), null), false, 'done keeps a row queued again since the claim');
 create temp table claimed2 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'quiet_until')::timestamptz as quiet_until, (e ->> 'late')::boolean as late from jsonb_array_elements(public.ai_reply_claim(10)) e;
 select is((select count(*) from claimed2), 1::bigint, 'it is claimed for the new text');
+-- the plan's written reply, taken once per burst (Starter counts written replies)
+reset role;
+insert into client_plans (client_id, plan_key) values ((select a from fx), 'starter');
+set local role service_role;
+select is(public.ai_reply_take((select a from fx), (select conversation_id from claimed2), (select locked_until from claimed2), 101), 'ok', 'a burst takes a written reply');
+select is(public.ai_reply_take((select a from fx), (select conversation_id from claimed2), (select locked_until from claimed2), 101), 'ok', 'a retry of the same burst reuses it');
+select is((select used from usage_counters where client_id = (select a from fx) and metric = 'ai_messages'), 1::bigint, 'counted once');
+select is(public.ai_reply_take((select a from fx), (select conversation_id from claimed2), (select locked_until from claimed2), 102), 'ok', 'a new burst takes another');
+select is((select used from usage_counters where client_id = (select a from fx) and metric = 'ai_messages'), 2::bigint, 'counted for the new burst');
+select throws_ok($$select public.ai_reply_take((select a from fx), (select conversation_id from claimed2), clock_timestamp(), 103)$$, 'AR004', null, 'a lost claim takes nothing');
 select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed2), (select locked_until from claimed2), null), true, 'done removes it');
 select is((select row(quiet_until, late) from claimed2), row(null::timestamptz, false), 'a fresh burst outside quiet hours is neither quiet nor late');
 

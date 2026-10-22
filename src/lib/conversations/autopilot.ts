@@ -121,8 +121,10 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     hours: hoursInput({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now }),
   });
   const spent = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
-  // the plan's written replies, taken before the call: false at the limit
-  const take = async () => !facts!.plan_counts || must(await db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false }), "count the written replies") !== "limit";
+  // the plan's written reply, taken before the call and once per burst (a retry after Claude did not answer reuses it): false at the limit
+  const take = async () =>
+    !facts!.plan_counts ||
+    must(await db.rpc("ai_reply_take", { p_conversation_id: row.conversation_id, p_lock: row.locked_until, p_key: newest.id }), "count the written replies") !== "limit";
 
   const pause = conversation.data as { ai_pause: string | null; ai_paused_at: string | null };
   const lastStaffAt = (staff.data?.[0] as { created_at: string } | undefined)?.created_at ?? null;

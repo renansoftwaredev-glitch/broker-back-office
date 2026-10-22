@@ -3295,6 +3295,9 @@ isOneToOne: false
 "ai_reply_queue_add":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_settle_seconds": number }; Returns: boolean
                            },
+"ai_reply_take":
+{ Args: { "p_client_id": number,"p_conversation_id": number,"p_key": number,"p_lock": string }; Returns: string
+                           },
 "ai_status":
 { Args: { "p_client_id": number }; Returns: Json
                            },
