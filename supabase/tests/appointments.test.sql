@@ -100,7 +100,7 @@ select throws_ok(
   '42501', null, 'staff cannot book on a client they are not assigned');
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 select is((select count(*) from appointments), 0::bigint, 'an outsider sees none');
-select is_empty($$update appointments set title = 'Taken' returning id$$, 'an outsider changes none');
+select is_empty($$update appointments set status = 'cancelled' returning id$$, 'an outsider changes none'); -- members update the status only (R5a-1 review m4)
 select is_empty($$delete from appointments returning id$$, 'an outsider deletes none');
 select throws_ok(
   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,

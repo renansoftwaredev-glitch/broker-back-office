@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(51);
+select plan(55);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -161,11 +161,18 @@ select is((select array_agg(booked_via order by title) from appointments where c
   'booked_via follows the provider; one made by hand is staff');
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
-select throws_ok($$update appointments set assigned_user_id = '66666666-6666-6666-6666-666666666666' where title = 'By hand'$$,
-  'CR038', null, 'an appointment''s person works on the client');
+-- review m4: members write only the form's columns and the status; a calendar booking goes through the functions
+select throws_ok($$update appointments set assigned_user_id = '44444444-4444-4444-4444-444444444444', calendar_id = (select cal_s from fx) where title = 'By hand'$$,
+  '42501', null, 'members never set an appointment''s person or calendar directly');
+select throws_ok($$update appointments set booked_via = 'booking_page' where title = 'By hand'$$, '42501', null, 'nor how it was booked');
+select throws_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id) select a, ka, 'x', now(), now() + interval '1 hour', cal_s from fx$$,
+  '42501', null, 'nor book on a calendar by insert');
+select lives_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Form', now() + interval '2 days', now() + interval '2 days 1 hour' from fx$$,
+  'the Book an appointment form''s insert still works');
+select lives_ok($$update appointments set status = 'confirmed' where title = 'Form'$$, 'and marking how it went');
+reset role;
 select throws_ok($$update appointments set notes = 'card 4111 1111 1111 1111' where title = 'By hand'$$,
   'CR020', null, 'notes pass the sensitive-number guard');
-reset role;
 
 -- ---------------------------------------------------------------- the calendar module is core (EN368 #5)
 

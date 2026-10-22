@@ -15,6 +15,7 @@
 --  2. appointments gains calendar_id, assigned_user_id, service_id, location_text, notes, timezone (the booker's), booked_via and
 --     cancel_reason. Existing rows keep assigned_user_id null; booked_via comes from source ('manual' is 'staff'), and so does every later
 --     row a provider writes (appointment_booked_via). The assignee must work on the client (owner_guard). Notes pass the sensitive guard.
+--     Members write the table only through column grants for today's form and status (review m4); calendar bookings go through the functions.
 --     Indexes (EN368 #5), each led by client_id because each foreign key is (client_id, x), so one index serves the key and the lookup.
 --  3. The slot engine: private.calendar_slots_for (definer, search_path ''), behind public.calendar_slots (members, security invoker;
 --     the engine refuses a calendar of a client the member does not reach) and public.calendar_slots_service (the service role, for the public page in R5b). At most
@@ -185,6 +186,13 @@ alter table public.appointments
   add constraint appointments_service_fkey foreign key (client_id, service_id)
     references public.services (client_id, id) on delete set null (service_id);
 update public.appointments set booked_via = source where source <> 'manual';
+
+-- Review m4: members write appointments only as today's forms do (Book an appointment: these columns; how it went: status). A calendar
+-- booking, its person, service, notes, zone, booked_via and cancel reason are written only by appointment_book, _move and _cancel, which
+-- lock and check; the service role (Google, Calendly, the engine) keeps its table grants.
+revoke insert, update on public.appointments from authenticated;
+grant insert (client_id, contact_id, opportunity_id, title, starts_at, ends_at) on public.appointments to authenticated;
+grant update (status) on public.appointments to authenticated;
 
 create index appointments_member_busy_idx on public.appointments (client_id, assigned_user_id, starts_at) where status <> 'cancelled';
 create index appointments_calendar_idx on public.appointments (client_id, calendar_id, starts_at);
