@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(45);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -189,9 +189,13 @@ select is((select count(distinct pg_temp.local(s)) from pg_temp.slots((select ds
   (select case when yes then 6 else 5 end from autumn)::bigint, 'local starts 0 to 5 AM: in spring without 2 AM (5), in autumn 1 AM twice (6 distinct)');
 select is((select bool_or(pg_temp.local(s) >= '02:00' and pg_temp.local(s) < '03:00') from pg_temp.slots((select dst_cal from fx), (select dst from fx)) s),
   (select yes from autumn), 'no start at a local time that does not exist (2 AM in spring)');
-select is((select array_agg(distinct (s at time zone 'UTC')::time) from pg_temp.slots((select phx from fx), (select dst from fx), 'America/Phoenix') s
-           where (s at time zone 'UTC')::time = '16:00'),
-  array['16:00'::time], 'America/Phoenix (no daylight saving) is not moved by Chicago''s change: 9:00 is 16:00 UTC');
+select is((select min(s) from pg_temp.slots((select phx from fx), (select dst from fx), 'America/Phoenix') s),
+  (select (dst + time '16:00') at time zone 'UTC' from fx),
+  'America/Phoenix (no daylight saving) is not moved by Chicago''s change: the first start is exactly 9:00 there, 16:00 UTC');
+select ok((select min(s) from pg_temp.slots((select phx from fx), (select mon from fx), 'America/Phoenix') s) = (select (mon + time '16:00') at time zone 'UTC' from fx)
+          and (select min(s) from pg_temp.slots((select phx from fx), (select mon from fx), 'America/Phoenix') s)
+              <> (select min(s) from pg_temp.slots((select cal from fx), (select mon from fx)) s),
+  'the weekly hours are read in the schedule''s zone: Phoenix''s 9:00 is 16:00 UTC, not a Chicago member''s 9:00');
 select is((select count(*) from pg_temp.slots((select phx from fx), (select dst from fx), 'America/Phoenix')), 8::bigint, 'and has its 8 starts that day');
 select is((select array_agg(s order by s) from pg_temp.slots((select cal from fx), (select mon + 3 from fx)) s),
   (select array_agg(f.starts_at order by f.starts_at) from private.calendar_slots_for((select cal from fx),

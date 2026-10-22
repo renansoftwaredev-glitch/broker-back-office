@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(48);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -145,6 +145,9 @@ select lives_ok($$select appointment_book((select visit from fx), pg_temp.at((se
                                           p_new => '{"name": "kim avery", "email": "KA@example.test"}', p_booked_via => 'booking_page')$$,
   'a known email, any case, with the same details: matched');
 reset role;
+select is((select array_agg(contact_id) from appointments where calendar_id = (select visit from fx) and starts_at = pg_temp.at((select mon from fx), '13:00')),
+  (select array[ka] from fx), 'to that contact (review m2: by email, with no phone given)');
+select is((select count(*) from contacts where client_id = (select a from fx)), 1::bigint, 'and no contact is added');
 select is((select count(*) from activities where contact_id = (select ka from fx) and body ->> 'text' like 'Booked with%'), 1::bigint,
   'no note when nothing differs');
 set local role service_role;
