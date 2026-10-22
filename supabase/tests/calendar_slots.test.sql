@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(48);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -173,6 +173,18 @@ select is((select count(*) from pg_temp.slots((select cal from fx), (select mon 
   'the daily max counts the appointments on this calendar only (Monday''s is on none)');
 update calendar_members set daily_max = null where calendar_id = (select cal from fx);
 select is((select count(*) from pg_temp.slots((select cal from fx), (select mon + 2 from fx))), 13::bigint, 'without a cap the day has its other times');
+
+-- review m3: the starts counted for a day's reason are the whole asked day's
+select is((select string_agg(reason, '; ') from private.calendar_slots_for((select cal from fx), (select (mon + time '18:00') at time zone 'America/Chicago' from fx),
+             (select (mon + 1)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where reason is not null),
+  'Too soon to book', 'a work day asked from after its hours: "Too soon to book", not "Off this day"');
+select is((select count(*) from private.calendar_slots_for((select cal from fx), (select (mon + time '12:00') at time zone 'America/Chicago' from fx),
+             (select (mon + 1)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where starts_at is not null),
+  9::bigint, 'asked from noon: only the starts from noon (12:00 to 16:00), and no reason');
+select is((select string_agg(reason, '; ') from private.calendar_slots_for((select cal from fx),
+             ((now() at time zone 'America/Chicago')::date - 1)::timestamp at time zone 'America/Chicago',
+             (now() at time zone 'America/Chicago')::date::timestamp at time zone 'America/Chicago', 'America/Chicago') where reason is not null),
+  'Past', 'a day that is over: "Past"');
 
 -- ---------------------------------------------------------------- time zones
 

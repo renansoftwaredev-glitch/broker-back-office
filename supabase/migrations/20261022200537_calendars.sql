@@ -525,8 +525,10 @@ $$;
 --  * Conflicts: the member's appointments of the client that are not cancelled, any calendar, each widened by the same buffers.
 --  * Limits: start >= now + min_notice; start <= now + max_days_ahead days; fewer than daily_cap of the calendar's appointments that day
 --    (the client's zone), and fewer than the member's daily_max (else daily_cap) of their appointments on it that day (the schedule's zone).
---  * Reasons, in this order: "Past the booking window" (the day starts after it), "Closed" (a client closed day), "Off this day" (no hours),
---    "Too soon to book" (every start too soon), "Past the booking window" (every start too late), else "Fully booked".
+--  * Reasons, in this order: "Past" (the day is over), "Past the booking window" (the day starts after it), "Closed" (a client closed day),
+--    "Off this day" (no hours), "Too soon to book" (every start too soon, or before the asked time), "Past the booking window" (every start
+--    too late, or after the asked range), else "Fully booked". Review m3: the starts counted are the whole asked day's, so a day asked from
+--    after its hours reads "Too soon to book", never "Off this day".
 -- ponytail: an appointment only blocks starts within 2 days after its own start (index range); longer ones, which booking never makes,
 -- block their first 2 days only.
 create function private.calendar_slots_for(p_calendar bigint, p_from timestamptz, p_to timestamptz, p_tz text, p_member uuid default null,
@@ -544,11 +546,19 @@ declare
   v_step interval;
   v_earliest timestamptz;
   v_latest timestamptz;
+  v_first date; -- the asked days, in p_tz
+  v_last date;
+  v_days_from timestamptz; -- their start and end: starts are found for whole asked days, so a day's reason counts the starts before p_from
+  v_days_to timestamptz;
 begin
   if p_from is null or p_to is null or p_to <= p_from or p_to - p_from > interval '62 days' then
     raise exception 'choose a range of 62 days or fewer' using errcode = 'BK004';
   end if;
   perform now() at time zone p_tz; -- an unknown zone stops here (22023)
+  v_first := (p_from at time zone p_tz)::date;
+  v_last := ((p_to - interval '1 microsecond') at time zone p_tz)::date;
+  v_days_from := v_first::timestamp at time zone p_tz;
+  v_days_to := (v_last + 1)::timestamp at time zone p_tz;
   select * into c from public.calendars k where k.id = p_calendar;
   if not found or not c.active or (current_setting('role', true) = 'authenticated' and not private.has_client_access(c.client_id)) then
     raise exception 'calendar not found' using errcode = 'BK002';
@@ -584,7 +594,7 @@ begin
   ),
   md as (
     select m.*, g::date as local_day
-    from m cross join generate_series(((p_from at time zone m.tz)::date - 1)::timestamp, ((p_to at time zone m.tz)::date + 1)::timestamp, interval '1 day') g
+    from m cross join generate_series(((v_days_from at time zone m.tz)::date - 1)::timestamp, ((v_days_to at time zone m.tz)::date + 1)::timestamp, interval '1 day') g
   ),
   ov as (
     select md.user_id, md.local_day, o.closed, o.opens, o.closes
@@ -596,7 +606,7 @@ begin
   ),
   closed_days as (
     select g::date as cday
-    from generate_series(((p_from at time zone v_client_tz)::date - 2)::timestamp, ((p_to at time zone v_client_tz)::date + 2)::timestamp, interval '1 day') g
+    from generate_series(((v_days_from at time zone v_client_tz)::date - 2)::timestamp, ((v_days_to at time zone v_client_tz)::date + 2)::timestamp, interval '1 day') g
     where private.closed_until(c.client_id, (g::date + time '12:00') at time zone v_client_tz) is not null
   ),
   w as (
@@ -614,24 +624,25 @@ begin
     from w cross join generate_series(w.w_start, w.w_end, v_step) g
     where (w.w_start at time zone v_client_tz)::date not in (select cday from closed_days)
       and g - v_before >= w.w_start and g + v_len + v_after <= w.w_end
-      and g >= p_from and g < p_to
+      and g >= v_days_from and g < v_days_to
   ),
   member_days as materialized ( -- once, not once per start
     select a.assigned_user_id as user_id, (a.starts_at at time zone m.tz)::date as local_day, count(*) as n
     from public.appointments a join m on m.user_id = a.assigned_user_id
     where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled' and a.id is distinct from p_ignore
-      and a.starts_at >= p_from - interval '2 days' and a.starts_at < p_to + interval '2 days'
+      and a.starts_at >= v_days_from - interval '2 days' and a.starts_at < v_days_to + interval '2 days'
     group by 1, 2
   ),
   calendar_days as materialized ( -- once, not once per start
     select (a.starts_at at time zone v_client_tz)::date as cday, count(*) as n
     from public.appointments a
     where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled' and a.id is distinct from p_ignore
-      and a.starts_at >= p_from - interval '2 days' and a.starts_at < p_to + interval '2 days'
+      and a.starts_at >= v_days_from - interval '2 days' and a.starts_at < v_days_to + interval '2 days'
     group by 1
   ),
   flagged as (
     select x.user_id, x.s, (x.s at time zone p_tz)::date as asked_day,
+           x.s >= p_from and x.s < p_to as asked,
            x.s < v_earliest as too_soon,
            x.s > v_latest as too_far,
            exists (select 1 from public.appointments a
@@ -645,23 +656,24 @@ begin
   ),
   asked as (
     select g::date as asked_day
-    from generate_series((p_from at time zone p_tz)::date::timestamp, ((p_to - interval '1 microsecond') at time zone p_tz)::date::timestamp, interval '1 day') g
+    from generate_series(v_first::timestamp, v_last::timestamp, interval '1 day') g
   ),
   per_day as (
     select a.asked_day,
            count(f.s) as n,
-           count(f.s) filter (where not (f.too_soon or f.too_far or f.taken or f.capped)) as free,
-           bool_and(f.too_soon) as all_soon,
-           bool_and(f.too_far) as all_far
+           count(f.s) filter (where f.asked and not (f.too_soon or f.too_far or f.taken or f.capped)) as free,
+           bool_and(f.too_soon or f.s < p_from) as all_soon, -- a start before the asked time counts as too soon (review m3)
+           bool_and(f.too_far or f.s >= p_to) as all_far
     from asked a left join flagged f on f.asked_day = a.asked_day
     group by a.asked_day
   )
   select f.asked_day, f.s, f.user_id, null::text
   from flagged f
-  where not (f.too_soon or f.too_far or f.taken or f.capped)
+  where f.asked and not (f.too_soon or f.too_far or f.taken or f.capped)
   union all
   select p.asked_day, null::timestamptz, null::uuid,
          case
+           when (p.asked_day + 1)::timestamp at time zone p_tz <= now() then 'Past'
            when p.asked_day::timestamp at time zone p_tz > v_latest then 'Past the booking window'
            when private.closed_until(c.client_id, (p.asked_day + time '12:00') at time zone v_client_tz) is not null then 'Closed'
            when p.n = 0 then 'Off this day'
