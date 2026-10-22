@@ -164,6 +164,9 @@ test("a client with AI gets a reply on Haiku from the masked thread only; sent a
   expect(await send("Written by hand.", null)).toMatchObject({ ok: true });
   expect(await send("Forged.", { text: "Forged.", proof: `${randomUUID()}.${"x".repeat(43)}` })).toMatchObject({ ok: true });
   expect((await assists(t.clientId)).map((m) => m.ai_assist)).toEqual(["suggested", null, "edited", null, null]);
+  // review m10 (T9): the reused proof's message still records the number it went from (the 23505 fallback writes the rest without the mark)
+  const numbers = ok(await admin.from("messages").select("client_number").eq("client_id", t.clientId).eq("direction", "out").not("request_id", "is", null).order("id"), "read the numbers");
+  expect(numbers.map((m) => m.client_number)).toEqual(Array(5).fill(t.number));
   const nonces = ok(await admin.from("messages").select("ai_nonce").eq("client_id", t.clientId).not("ai_nonce", "is", null).order("id"), "read the nonces").map((m) => m.ai_nonce);
   expect(nonces).toEqual([proof.slice(0, 36), second.proof.slice(0, 36)]);
 });

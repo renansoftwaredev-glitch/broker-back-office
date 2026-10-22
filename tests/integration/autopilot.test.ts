@@ -173,6 +173,38 @@ test("Auto-pilot is never given the deal's stage name; a suggestion is", async (
   expect(vi.mocked(runAiStep).mock.calls[1]![0]).toMatchObject({ kind: "reply", input: { "stage.name": "Lost - too pricey" } });
 });
 
+// Review m10 (T1, T18): a claim retried after a send (a crash before the handover or the let-go) never answers the burst again: the request
+// id is the burst's, and a message already made under it stops the AI call
+test("a claim retried after a failed send: no second AI call and no second text", async () => {
+  const c = await client("Retried");
+  await textIn(c, "Should I clear some space around the unit?");
+  twilio.failSend = [{ status: 400, body: { code: 21211, message: "The 'To' number is not a valid phone number.", status: 400 } }];
+  try {
+    expect(await sweep()).toBe(0);
+  } finally {
+    twilio.failSend = [];
+  }
+  expect(aiCalls()).toBe(1);
+  // as if the handover and the let-go were lost: no pause, the burst queued again
+  ok(await admin.from("conversations").update({ ai_pause: null, ai_paused_at: null }).eq("id", c.conversationId).select("id"), "no pause");
+  superuserExec(`insert into private.ai_reply_queue (conversation_id, client_id, queued_at, due_at) values (${c.conversationId}, ${c.clientId}, now() - interval '1 minute', now() - interval '1 second')`);
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(1);
+  expect(c.account.messages).toHaveLength(0);
+  expect((await autoMessages(c)).map((m) => m.status)).toEqual(["failed"]);
+});
+
+// Review m10 (T15): a message after the text (a workflow's, with no sender, so no staff pause) means it was answered: nothing to do
+test("a workflow's message after the text: not answered again", async () => {
+  const c = await client("Workflow");
+  await textIn(c, "Should I clear some space around the unit?");
+  ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "Your visit is Thursday." }).select("id"), "a workflow texts");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(c.account.messages).toHaveLength(0);
+  expect((await conversation(c)).ai_pause).toBeNull();
+});
+
 test("a burst of texts gets one reply", async () => {
   const c = await client("Burst");
   for (const body of ["Hi", "Quick question", "Should I clear some space around the unit?"]) await textIn(c, body);

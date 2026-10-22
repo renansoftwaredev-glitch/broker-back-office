@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(78);
+select plan(81);
 
 -- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -237,6 +237,16 @@ select is((select count(*) from tasks where contact_id = (select ann from fx) an
 delete from tasks where contact_id = (select ann from fx);
 update conversations set ai_pause = null, ai_paused_at = null where id = (select conv from fx);
 update contacts set tags = '{}' where id = (select ann from fx);
+set local role service_role;
+-- review m10 (S12): a contact with Do not disturb for texts is dropped at the claim, so no AI is spent on it
+reset role;
+insert into contact_dnd (client_id, contact_id, channel, source) values ((select a from fx), (select bo from fx), 'sms', 'manual');
+set local role service_role;
+select is(public.ai_reply_queue_add((select a from fx), (select bo from fx), 0), true, 'a text from a contact with Do not disturb is queued');
+select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'and never handed out by the claim');
+reset role;
+select is((select count(*) from private.ai_reply_queue where conversation_id = (select conv_bo from fx)), 0::bigint, 'its row is dropped');
+delete from contact_dnd where contact_id = (select bo from fx);
 set local role service_role;
 select throws_ok($$select * from private.ai_reply_queue$$, '42501', null, 'the queue is private');
 reset role;
