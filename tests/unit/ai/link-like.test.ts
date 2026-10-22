@@ -17,6 +17,18 @@ describe("linkLike", () => {
     expect(linkLike("Write to HELP@ACME.CO")).toBe("email");
   });
 
+  // re-review r1-6: folded first, so look-alike dots count; "dot com" and "[at]" spelled out count too
+  it("finds a link or address written with look-alike dots or spelled out", () => {
+    expect(linkLike("See acmehvac．com/prep")).toBe("domain");
+    expect(linkLike("See acmehvac。com")).toBe("domain");
+    expect(linkLike("See acmehvac｡com")).toBe("domain");
+    expect(linkLike("Visit acmehvac dot com for the form")).toBe("domain");
+    expect(linkLike("Visit acmehvac (dot) net")).toBe("domain");
+    expect(linkLike("Write to help [at] acmehvac.com")).toBe("email");
+    expect(linkLike("Write to help(at)acmehvac dot com")).toBe("email");
+    expect(linkLike("help＠acmehvac.com")).toBe("email");
+  });
+
   it("passes times, decimals, dates, abbreviations and short numbers", () => {
     for (const text of [
       "The technician comes at 9:00 a.m. on Thursday.",

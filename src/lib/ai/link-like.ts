@@ -1,7 +1,9 @@
 // Task R4c-2 review I2: the one detector for link-like text: a link with a scheme or "www.", a bare domain ("acmehvac.com/prep"), an email
 // address or a phone number. The AI step refuses a text with any of them (FIXED_RULES forbid all four; nothing sends them unchecked), and
 // Suggest reply masks the same email and phone shapes in what the AI reads (suggest.ts). Pure.
-// ponytail: a missing space after a period ("fine.Thanks") reads as a domain and the text is refused; a handover is the safe side.
+// ponytail: a missing space after a period ("fine.Thanks") reads as a domain and the text is refused; a handover is the safe side. Vanity
+// numbers ("1-800-FLOWERS") and spelled digits pass: no detector reads them without refusing ordinary words.
+import { fold } from "@/lib/proposals/modules";
 
 /** A link with a scheme, or one starting "www." (every AI step refuses these). */
 export const SCHEME_LINK = /https?:\/\/|\bwww\./i;
@@ -18,8 +20,17 @@ const PHONE_ONE = new RegExp(PHONE.source);
 
 export type LinkLike = "link" | "email" | "domain" | "phone";
 
+// Re-review r1-6: the text folded first (NFKC: a fullwidth dot or at sign is a dot or an at sign), the ideographic dots read as dots, and a
+// spelled-out "dot com" or "[at]" read as it is meant.
+const plain = (text: string) =>
+  fold(text)
+    .replace(/[\u3002\uff61]/g, ".")
+    .replace(/\s*[[(]\s*dot\s*[\])]\s*|\s+dot\s+(?=(?:com|net|org|io|co|us|biz|info|app)\b)/gi, ".")
+    .replace(/\s*[[(]\s*at\s*[\])]\s*/gi, "@");
+
 /** The first kind of link-like text found, or null. */
-export function linkLike(text: string): LinkLike | null {
+export function linkLike(raw: string): LinkLike | null {
+  const text = plain(raw);
   if (SCHEME_LINK.test(text)) return "link";
   if (EMAIL_ONE.test(text)) return "email";
   if (DOMAIN.test(text)) return "domain";
