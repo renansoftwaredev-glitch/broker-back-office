@@ -88,6 +88,16 @@ describe("replyProblem", () => {
     expect(replyProblem("See you Friday.", thread, hours)).toBe("unsure");
     expect(replyProblem("We're open until 5:00 PM today.", thread)).toBe("unsure");
   });
+  // re-review r1-1: an hours time is held only where the reply states the hours as hours; a promised visit at that time hands over
+  it("a visit promised at an opening time is unsure; the same time stated as hours is held", () => {
+    const hours = "Open now, until 5:00 PM today. Hours (America/Chicago): Monday 8:00 AM to 5:00 PM; Friday 8:00 AM to 5:00 PM; Sunday closed.";
+    for (const reply of ["A technician can be there at 8:00 AM.", "We can come today at 5:00 PM.", "We open at 8:00 AM, and a technician can come then.", "See you at 8:00 AM today."])
+      expect(replyProblem(reply, thread, hours), reply).toBe("unsure");
+    expect(replyProblem("Our hours are 8:00 AM to 5:00 PM.", thread, hours)).toBeNull();
+    expect(replyProblem("We close at 5:00 PM today. Thanks for asking!", thread, hours)).toBeNull();
+    // a time the thread itself holds is still fine for a visit
+    expect(replyProblem("See you Thursday between 8 and 10 am.", thread, hours)).toBeNull();
+  });
 });
 
 describe("pauseOf", () => {

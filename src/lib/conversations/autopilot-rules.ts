@@ -53,15 +53,23 @@ const norm = (text: string) => text.toLowerCase().replace(/[\s.]/g, "");
 
 const CALENDAR = new RegExp(`^(?:${DAYS}|${MONTHS})$`, "i");
 
-/** A reply that names a day or time the thread does not hold is unsure; one about money or funding is a topic; else null. Review m3: the
- *  business's own hours (`hours`, the AI's business.hours) are held for times and "today", never for a day or month name, so a reply quoting
- *  today's closing time goes and "See you Friday" still hands over.
- *  ponytail: "today" is held while the hours say open (or opens today), so "we can come today" goes then too; the prompt forbids it. */
+// re-review r1-1: a sentence that states the business's hours, and one that promises a visit
+const HOURS_TALK = /\b(?:open|opens|opening|close|closes|closing|closed|hours)\b/i;
+const VISIT = /\b(?:come|coming|be there|arrive|arriving|visit|technician|tech|crew|appointment|book|booked|schedule|scheduled|see you|stop by|drop by|on the way)\b/i;
+
+/** A reply that names a day or time the thread does not hold is unsure; one about money or funding is a topic; else null. Review m3 and
+ *  re-review r1-1: the business's own hours (`hours`, the AI's business.hours) hold a time or "today" only in a sentence that states the hours
+ *  as hours ("We close at 5:00 PM today") and promises no visit ("A technician can be there at 8:00 AM" hands over); never a day or month
+ *  name ("See you Friday" hands over). A time the thread itself holds is fine anywhere. */
 export function replyProblem(reply: string, thread: string, hours = ""): "unsure" | "topic" | null {
   if (touchesTopic(reply)) return "topic";
   const held = norm(thread);
   const fromHours = norm(hours);
-  for (const when of reply.match(WHEN) ?? []) if (!held.includes(norm(when)) && (CALENDAR.test(when) || !fromHours.includes(norm(when)))) return "unsure";
+  for (const sentence of reply.split(/(?<=[.!?])\s+(?=[A-Z])/)) {
+    const statesHours = HOURS_TALK.test(sentence) && !VISIT.test(sentence);
+    for (const when of sentence.match(WHEN) ?? [])
+      if (!held.includes(norm(when)) && !(statesHours && !CALENDAR.test(when) && fromHours.includes(norm(when)))) return "unsure";
+  }
   return null;
 }
 
