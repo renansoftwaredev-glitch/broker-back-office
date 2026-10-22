@@ -367,6 +367,20 @@ test("a team member's reply pauses it in that conversation for 24 hours", async 
   expect((await conversation(c)).ai_pause).toBeNull();
 });
 
+// Re-review r1-4: the business's own name is not a tool word ("Gemini Hair Studio"), as claims.ts drops a lender's name; a tool word beside
+// it still hands over
+test("a business named with a tool word can still be answered; an AI claim beside the name still hands over", async () => {
+  const c = await client("Gemini Hair Studio");
+  await textIn(c, "Should I clear some space around the unit?");
+  claude.answer = { action: "reply", text: `Thanks for texting ${c.name}! A stylist will text you soon.`, reason: "none" };
+  expect(await sweep()).toBe(1);
+  const other = await client("Copilot Auto Repair");
+  await textIn(other, "Are you a bot?");
+  claude.answer = { action: "reply", text: `${other.name} here, I'm an AI assistant.`, reason: "none" };
+  expect(await sweep()).toBe(0);
+  expect((await conversation(other)).ai_pause).toBe("claim");
+});
+
 // Review I3: a team member's reply that lands while the model is writing stops the auto send (message_begin, under the contact's send lock)
 test("a team member replies while the AI is writing: the auto reply is not sent", async () => {
   const c = await client("Race");

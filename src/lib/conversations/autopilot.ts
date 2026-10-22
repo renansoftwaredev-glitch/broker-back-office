@@ -135,6 +135,9 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   // review m9: the deal's internal stage name never reaches an unattended reply (a suggestion, read by a person first, keeps it)
   const autoInput = { ...input };
   delete autoInput["stage.name"];
+  // re-review r1-4: the business's own name ("Gemini Hair Studio") is not a tool word, as claims.ts drops a lender's name
+  const ownName = client.name.trim() ? new RegExp(client.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
+  const claims = (text: string) => claimProblems(ownName ? text.replace(ownName, " ") : text).length > 0;
   const spent = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
   // the plan's written reply, taken before the call and once per burst (a retry after Claude did not answer reuses it): false at the limit
   const take = async () =>
@@ -177,7 +180,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     const problem = replyProblem(out.output, input["thread.messages"] ?? "", input["business.hours"] ?? "");
     if (problem) return handover(problem);
     // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes)
-    if (claimProblems(out.output).length > 0) return handover("claim");
+    if (claims(out.output)) return handover("claim");
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== row.client_id) return "skipped";
     const result = await sendOneOff(
@@ -218,7 +221,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     return "skipped";
   }
   await spent(out);
-  if (claimProblems(out.output).length > 0) return "skipped"; // review I1: such a suggestion is never offered
+  if (claims(out.output)) return "skipped"; // review I1: such a suggestion is never offered
   must(await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID() }), "store the suggestion");
   return "suggested";
 }
