@@ -171,6 +171,26 @@ test("a client with AI gets a reply on Haiku from the masked thread only; sent a
   expect(nonces).toEqual([proof.slice(0, 36), second.proof.slice(0, 36)]);
 });
 
+// Task R4c-2 review n1: a send that fails gives its suggestion's nonce back, so sending the same words again is still marked (and counted)
+test("a suggestion whose send fails is marked when it is sent again", async () => {
+  const t = await thread("Suggest retry");
+  session.client = owner.client;
+  const { text, proof } = ((await suggestReply({ conversationId: t.conversationId, channel: "sms" })) as { data: { text: string; proof: string } }).data;
+  const send = () => sendContactMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: text, from: t.number, request_id: randomUUID(), suggestion: { text, proof } });
+  twilio.failSend = [{ status: 400, body: { code: 21211, message: "The 'To' number is not a valid phone number.", status: 400 } }];
+  try {
+    expect(await send()).toMatchObject({ ok: false });
+  } finally {
+    twilio.failSend = [];
+  }
+  expect(await send()).toMatchObject({ ok: true });
+  const sent = ok(await admin.from("messages").select("status, ai_assist, ai_nonce").eq("client_id", t.clientId).eq("direction", "out").not("request_id", "is", null).order("id"), "read the messages");
+  expect(sent).toEqual([
+    { status: "failed", ai_assist: "suggested", ai_nonce: null },
+    { status: "sent", ai_assist: "suggested", ai_nonce: proof.slice(0, 36) },
+  ]);
+});
+
 // Task R4c-2 (EN339): Send later keeps the suggestion's mark and nonce, and the message it becomes carries them
 test("a suggestion sent later is marked when it goes", async () => {
   const t = await thread("Suggest later");

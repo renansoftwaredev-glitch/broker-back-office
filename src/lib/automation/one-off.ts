@@ -273,6 +273,11 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
       const { error: markError } = await connectionFailed(db, connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], settings)[0]!, code);
       if (markError) console.error("one-off message: the connection was not marked", { clientId: to.clientId });
     }
+    // Task R4c-2 review n1: a refused send gives its suggestion's nonce back, so the same words sent again are still marked (and counted)
+    if (kind !== "unknown" && message.aiNonce) {
+      const { error: nonceError } = await db.update("messages", { ai_nonce: null }).eq("id", messageId);
+      if (nonceError) console.error("one-off message: the suggestion's nonce was not given back", { code: nonceError.code, clientId: to.clientId, messageId });
+    }
     // only a send that may have gone is unknown, and it is never sent again; anything else was refused, so nothing went
     return finish(db, messageId, kind === "unknown" ? "unknown" : "failed", null, kind === "auth" ? "CONNECTION_INVALID" : code);
   }
