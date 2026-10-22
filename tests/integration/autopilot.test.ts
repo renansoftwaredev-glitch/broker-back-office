@@ -287,7 +287,14 @@ test("money comes up, or the model is unsure: handed over; an answer with an amo
   expect((await conversation(unsure)).ai_pause).toBe("unsure");
   expect(aiCalls()).toBe(1); // the money question never reached the model
 
-  for (const [name, text] of [["Amount", "The visit is $89."], ["Link", "Book at https://example.com"]] as const) {
+  // review I2: a bare domain, an email address or a phone number too
+  for (const [name, text] of [
+    ["Amount", "The visit is $89."],
+    ["Link", "Book at https://example.com"],
+    ["Domain", "See acmehvac.com/prep before the visit."],
+    ["Email", "Send photos to help@acmehvac.com."],
+    ["Phone", "Call 212 555 0199 to book."],
+  ] as const) {
     const c = await client(name);
     await textIn(c, "Should I clear some space around the unit?");
     claude.answer = { action: "reply", text, reason: "none" };

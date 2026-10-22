@@ -12,6 +12,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { AI_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { testBase } from "@/lib/connectors/test-override";
+import { linkLike, SCHEME_LINK } from "./link-like";
 import { aiCostMicrocents } from "./prices";
 
 // Task R4b-3: "call" is a call's three-line summary (what they wanted, what was agreed, the next step) on Claude Haiku 5.5 (the brief;
@@ -97,8 +98,9 @@ const FIXED_RULES = [
 // Review M4: an amount by sign, word or code ("$40", "€500", "500 dollars", "USD 500", "40 bucks"), never stars or hours. Not "pounds"
 // (Task 92 C85): "lost 10 pounds" is a weight; "£" and "GBP" still catch the money.
 const AMOUNT = /[$€£]\s?\d|\d[\d,.]*\s*(?:usd|dollars?|bucks|euros?)\b|\b(?:usd|eur|gbp)\s?\d/i;
-// Review M3: a draft that would put a link on Google or in a message (a review can ask for one); the rules forbid it too.
-const LINK = /https?:\/\/|\bwww\./i;
+// Review M3: a draft that would put a link on Google or in a message (a review can ask for one); the rules forbid it too (SCHEME_LINK).
+// Task R4c-2 review I2: a text (Auto-pilot's, or a suggested text) is refused for any link-like text: a bare domain, an email address or a
+// phone number too (linkLike, the one detector).
 // What an approver may type (Task 32): line feeds, no other control characters
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
@@ -233,7 +235,7 @@ export async function runAiStep(
     const parsed = SCHEMAS.call.safeParse(raw);
     if (!parsed.success) throw bad();
     const lines = [parsed.data.wanted, parsed.data.agreed, parsed.data.next_step].map((line) => line.replace(/\t/g, " ").trim());
-    if (lines.some((line) => line === "" || line.length > CALL_LINE_MAX || /[\r\n]/.test(line) || CONTROL.test(line) || LINK.test(line))) throw bad();
+    if (lines.some((line) => line === "" || line.length > CALL_LINE_MAX || /[\r\n]/.test(line) || CONTROL.test(line) || SCHEME_LINK.test(line))) throw bad();
     if (lines.some((line) => AMOUNT.test(line))) throw new AiError("AI_AMOUNT", null, null, usage);
     return { ...out, output: lines.join("\n") };
   }
@@ -250,7 +252,7 @@ export async function runAiStep(
   // re-review f2: dashes and the ellipsis do the same, so they come back as ASCII too
   if (texted) written = written.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/…/g, "...");
   const max = texted ? REPLY_SMS_MAX : step.kind === "reply" || step.kind === "draft" ? DRAFT_MAX : NOTE_MAX;
-  if (written === "" || written.length > max || CONTROL.test(written) || LINK.test(written)) throw bad();
+  if (written === "" || written.length > max || CONTROL.test(written) || (texted ? linkLike(written) !== null : SCHEME_LINK.test(written))) throw bad();
   if ((step.kind === "reply" || step.kind === "autopilot") && written.includes("[removed]")) throw bad(); // re-review f3: a hidden number or address is never written back
   if (AMOUNT.test(written)) throw new AiError("AI_AMOUNT", null, null, usage);
   return { ...out, output: written, ...(step.kind === "autopilot" && { handover: null }) };

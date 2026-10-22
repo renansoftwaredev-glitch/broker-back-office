@@ -6,6 +6,7 @@
 // written) or `edited` only for words this member was really given for this contact and channel; the words themselves are never stored.
 import "server-only";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { EMAIL, PHONE } from "@/lib/ai/link-like";
 import { type AiFacts, aiBlocked } from "@/lib/ai/step";
 import type { REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { mask } from "@/lib/calls/transcript-text";
@@ -15,11 +16,8 @@ export const THREAD_MESSAGES = 20; // [A] the newest messages the AI reads
 const LINE_MAX = 1_000; // [A] each message's words, so one long email never crowds out the rest
 const THREAD_MAX = 4_000; // the AI step's per-value limit (step.ts INPUT_MAX): the newest lines that fit
 const NAME_MAX = 100;
-// Fix round 1 (review I1): an email address, and a phone-like number (7 or more digits with + ( ) . - or single spaces between them), written
-// in a message never reach the AI. Applied after the transcript mask (cards, SSNs, long digit runs); times, dates and short numbers stay.
-const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi;
-// separators include the dash family (U+2010–U+2015) that Word, Outlook and pasted signatures write (re-review f1)
-const PHONE = /\+?\(?\d(?:[().+\-‐-―]*\s?[().+\-‐-―]*\d){6,}\)?/g;
+// Fix round 1 (review I1): an email address, and a phone-like number, written in a message never reach the AI (the shapes are link-like.ts's,
+// the one detector). Applied after the transcript mask (cards, SSNs, long digit runs); times, dates and short numbers stay.
 // the mask leaves the "+" of a long international number before its "[removed]"
 const hide = (text: string) => mask(text).replace(EMAIL, "[removed]").replace(PHONE, "[removed]").replace(/\+\s?\[removed\]/g, "[removed]");
 

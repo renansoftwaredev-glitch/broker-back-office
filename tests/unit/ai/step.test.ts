@@ -302,6 +302,8 @@ describe("reply", () => {
 
   it("an empty answer, a link, control characters or an amount is refused, its cost counted", async () => {
     for (const text of ["  ", "Book at https://example.com", "Book at www.example.com", "Yes\u0007"]) expect(await code(reply(text).run)).toBe("AI_BAD_OUTPUT");
+    // review I2: a suggested text is refused for a bare domain, an email address or a phone number too
+    for (const text of ["See acmehvac.com/prep first.", "Send photos to help@acmehvac.com.", "Call 212 555 0199 to book."]) expect(await code(reply(text).run), text).toBe("AI_BAD_OUTPUT");
     const priced = reply("The visit is $89.");
     const failure = await priced.run.catch((error: unknown) => error as AiError);
     expect(failure).toBeInstanceOf(AiError);
@@ -373,6 +375,10 @@ describe("autopilot", () => {
 
   it("a reply that fails a text's checks is refused, never sent", async () => {
     for (const text of ["", "a".repeat(321), "Book at https://example.com", "Call [removed]", "Yes\u0007"]) expect(await code(run({ action: "reply", text, reason: "none" }).run)).toBe("AI_BAD_OUTPUT");
+    // review I2: any link-like text, not only http and www
+    for (const text of ["See acmehvac.com/prep first.", "Send photos to help@acmehvac.com.", "Call 212 555 0199 to book."])
+      expect(await code(run({ action: "reply", text, reason: "none" }).run), text).toBe("AI_BAD_OUTPUT");
+    expect((await run({ action: "reply", text: "Yes, 9:00 a.m. Thursday works.", reason: "none" }).run).output).toBe("Yes, 9:00 a.m. Thursday works.");
     expect(await code(run({ action: "reply", text: "The visit is $89.", reason: "none" }).run)).toBe("AI_AMOUNT");
     expect(await code(run({ action: "maybe", text: "Yes.", reason: "none" }).run)).toBe("AI_BAD_OUTPUT");
   });
