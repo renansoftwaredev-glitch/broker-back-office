@@ -10,8 +10,8 @@ import { Chip } from "@/components/ui/chip";
 import { RowMenu } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
 import { buyTwilioNumber, type FoundNumbers, findTwilioNumbers } from "@/lib/actions/connections";
-import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
-import { spokenNumber } from "@/lib/calls/words";
+import { makeNumberDefault, setCallsAbroad, setNumberLabel } from "@/lib/actions/phone-numbers";
+import { ABROAD_WORDS, forwardRefusal, spokenNumber } from "@/lib/calls/words";
 import type { NumberCalls } from "@/lib/connectors/twilio/spec";
 
 // Settings > Phone numbers (Task R4b-4, Ruling EN345): one row per number of the client: its name, the number, Local or Toll-free when
@@ -22,13 +22,14 @@ import type { NumberCalls } from "@/lib/connectors/twilio/spec";
 export type PhoneNumberRow = NumberCalls & { label: string | null; number_type: string | null; is_default: boolean };
 const TYPE_WORDS: Record<string, string> = { local: "Local", toll_free: "Toll-free", mobile: "Mobile" };
 
-export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa }: {
+export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa, abroad }: {
   clientId: number;
   number: PhoneNumberRow;
   admin: boolean;
   editable: boolean; // owners and admins while Twilio is connected: the call settings are a form
   business: string;
   hipaa: boolean;
+  abroad: boolean; // Task C174 (C169): the client's "Allow calls to other countries"
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -39,6 +40,12 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
   const settingsId = useId();
   const spoken = spokenNumber(number.e164);
   const name = number.label ?? spoken;
+  // Task C174 (C169): a forward number saved before the call rule, or one the switch no longer allows, stays stored and is not rung
+  const skipped = number.forward_to.flatMap((e164) => {
+    const why = forwardRefusal(e164, abroad);
+    return why ? [{ e164, why }] : [];
+  });
+  const ringing = number.forward_to.filter((e164) => !skipped.some((s) => s.e164 === e164));
 
   async function makeDefault() {
     setStatus("");
@@ -91,6 +98,12 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
           )}
         </div>
       </div>
+      {number.voice_on &&
+        skipped.map(({ e164, why }) => (
+          <p key={e164} className="px-5 pb-2 pl-[4.5rem] text-sm max-md:px-4">
+            <span className="font-medium">Not rung: {e164}.</span> {why}
+          </p>
+        ))}
       <p role="status" className="px-5 pl-[4.5rem] text-sm empty:hidden max-md:px-4">
         {status}
       </p>
@@ -111,10 +124,51 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
       )}
       {open && (
         <div id={settingsId} className="px-5 pb-5 pl-[4.5rem] max-md:px-4">
-          <NumberCallSettings clientId={clientId} number={number} business={business} hipaa={hipaa} admin={editable} />
+          <NumberCallSettings clientId={clientId} number={editable ? number : { ...number, forward_to: ringing }} business={business} hipaa={hipaa} admin={editable} />
         </div>
       )}
     </li>
+  );
+}
+
+/** Task C174 (C169): "Allow calls to other countries" for the client, off by default. Every member reads it; only an owner turns it on or off. */
+export function CallsAbroadSwitch({ clientId, on, owner }: { clientId: number; on: boolean; owner: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const errorId = useId();
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    if (!(await submit(() => setCallsAbroad({ client_id: clientId, on: !on })))) return;
+    setStatus(on ? ABROAD_WORDS.turnedOff : ABROAD_WORDS.turnedOn);
+    router.refresh();
+  }
+
+  return (
+    <section aria-labelledby="calls-abroad-title" className="card flex min-w-0 flex-col gap-2 px-5 py-4 max-md:px-4">
+      <h2 id="calls-abroad-title" className="section-title">
+        {ABROAD_WORDS.label}
+      </h2>
+      <p className="text-sm font-medium">{on ? ABROAD_WORDS.isOn : ABROAD_WORDS.isOff}</p>
+      <p className="meta max-w-prose">{ABROAD_WORDS.help}</p>
+      {owner ? (
+        <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
+          <div>
+            <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>
+              {on ? "Turn off" : "Turn on"}
+            </Button>
+          </div>
+          <FormError id={errorId} message={error} />
+          <p role="status" className="min-h-5 text-sm">
+            {status}
+          </p>
+        </form>
+      ) : (
+        <p className="meta">{ABROAD_WORDS.ownerOnly}</p>
+      )}
+    </section>
   );
 }
 

@@ -13,7 +13,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh
 
 import { dialNumber, saveMyCalls, startCall } from "@/lib/actions/calls";
 import { attachTwilioNumbers, buyTwilioNumber, connectTwilio, findTwilioNumbers } from "@/lib/actions/connections";
-import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
+import { makeNumberDefault, setCallsAbroad, setNumberLabel } from "@/lib/actions/phone-numbers";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -126,10 +126,36 @@ test("call_start refuses a contact whose number is outside the US and Canada, in
   const jo = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Jo", phone: "+18765550111", timezone: openZone() }).select("id").single(), "add Jo").id;
   expect(await as(owner, () => startCall({ clientId, contactId: jo }))).toEqual({
     ok: false,
-    error: "This contact's number is outside the US and Canada, so it cannot be called from here.",
+    error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries, and never to premium or service numbers.",
   });
   expect(account.calls).toHaveLength(0);
   expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "read the calls")).toEqual([]);
+});
+
+// Task C174 (C169): "Allow calls to other countries" is the client's, off by default, and only an owner changes it (audited). On, a
+// contact in another country is called; a premium number never is. Off again, the other country is refused as before.
+test("an owner allows calls to other countries: a UK contact is called, premium never is; an admin cannot change it", async () => {
+  const { clientId, account } = await twilioClient("Calls abroad");
+  const contactWith = async (first_name: string, phone: string) =>
+    ok(await admin.from("contacts").insert({ client_id: clientId, first_name, phone, timezone: openZone() }).select("id").single(), "add a contact").id;
+  const uk = await contactWith("Uma", "+442079460958");
+  const premium = await contactWith("Pat", "+19005550111");
+  const refused = { ok: false, error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries, and never to premium or service numbers." };
+  expect(await as(owner, () => startCall({ clientId, contactId: uk }))).toEqual(refused);
+  const adminMember = await fx.member("admin");
+  expect(await as(adminMember, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: false, error: "Only an owner can change calls to other countries." });
+  expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: true, data: { on: true } });
+  expect(ok(await admin.from("audit_log").select("actor_user_id, after->>calls_abroad").eq("client_id", clientId).eq("action", "settings.messaging_settings.update").order("id", { ascending: false }).limit(1), "read the audit")).toEqual([
+    { actor_user_id: owner.id, calls_abroad: "true" },
+  ]);
+  expect(await as(owner, () => startCall({ clientId, contactId: premium }))).toEqual(refused);
+  expect(account.calls).toHaveLength(0);
+  const call = placed(await as(owner, () => startCall({ clientId, contactId: uk })));
+  expect(await callOf(call)).toMatchObject({ contact_id: uk });
+  expect(account.calls).toHaveLength(1); // the owner's cell rings first; the UK number is dialled when they press 1
+  superuserExec(`update public.calls set status = 'ended' where id = ${call}`);
+  expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: false }))).toEqual({ ok: true, data: { on: false } });
+  expect(await as(owner, () => startCall({ clientId, contactId: uk }))).toEqual(refused);
 });
 
 // ---------------------------------------------------------------- the default number (EN345)

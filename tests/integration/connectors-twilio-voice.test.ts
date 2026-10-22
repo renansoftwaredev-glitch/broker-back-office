@@ -193,6 +193,30 @@ test("switching calls on sets the number's voice address in the client's account
   expect(await save(clientId, numberId, { voice_on: true }, staff)).toMatchObject({ ok: false });
 });
 
+// Task C174 (C169, the R4b-4 re-review's n4): a forward number is a call too. On save it passes the call rule with the client's "Allow calls
+// to other countries" (refused in words, before Twilio is asked); one the switch no longer allows stays stored and is not rung.
+test("a forward number abroad is refused on save unless calls to other countries are allowed, and is not rung once they are not", async () => {
+  const { clientId, account, number, numberId } = await callingClient("Forward abroad", ["+13125550100"]);
+  const before = twilio.requests.length;
+  expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+13125550100", "+442079460958"] })).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { "forward_to.1": "Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page." },
+  });
+  expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+19005550100"] })).toMatchObject({
+    ok: false,
+    fieldErrors: { "forward_to.0": "Premium, service and non-geographic numbers are never called." },
+  });
+  expect(twilio.requests.length).toBe(before);
+  superuserExec(`update public.messaging_settings set calls_abroad = true where client_id = ${clientId}`); // the owner's switch (phone-numbers.test.ts)
+  expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+13125550100", "+442079460958"] })).toEqual({ ok: true, data: { voice_on: true } });
+  const dialled = (body: string) => [...body.matchAll(/<Number [^>]*>([^<]+)<\/Number>/g)].map((m) => m[1]);
+  expect(dialled((await voice("in", callFields(account, number, callSid()), account.token)).body)).toEqual(["+13125550100", "+442079460958"]);
+  superuserExec(`update public.messaging_settings set calls_abroad = false where client_id = ${clientId}`);
+  expect(ok(await admin.from("phone_numbers").select("forward_to").eq("id", numberId).single(), "read the number").forward_to).toEqual(["+13125550100", "+442079460958"]);
+  expect(dialled((await voice("in", callFields(account, number, callSid()), account.token)).body)).toEqual(["+13125550100"]);
+});
+
 test("a switch-on the database cannot save puts the number's earlier call setup back in Twilio (EN143)", async () => {
   const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Calls refused ${randomUUID().slice(0, 6)}` }).select("id").single(), "make a client").id;
   const account = twilio.addAccount();

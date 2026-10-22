@@ -47,25 +47,45 @@ export function cellE164(raw: string): string | null {
  *  EN353), and the non-geographic personal and carrier codes. Checked 2026-10-19 (nationalnanpa.com could not be
  *  reached from this machine; Wikipedia's "Area codes in the Caribbean" and the NANP member list were read). call_start holds the same list
  *  (private.call_destination_refused; dial.test.ts checks the two match). */
-export const REFUSED_AREA_CODES = [
-  "900", "976",
-  "211", "311", "411", "511", "611", "711", "811", "911",
-  // Bahamas, Barbados, Anguilla, Antigua, British Virgin Islands, Cayman, Bermuda, Grenada, Turks and Caicos, Jamaica (658), Montserrat,
-  // Sint Maarten, St Lucia, Dominica, St Vincent, Dominican Republic (809, 829, 849), Trinidad and Tobago, St Kitts and Nevis, Jamaica (876)
-  "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849", "868", "869", "876",
-  // (Ruling EN353: the US territories are US customers and are called: Puerto Rico 787 and 939, the US Virgin Islands 340, Guam 671, the
-  // Northern Mariana Islands 670, American Samoa 684)
-  // non-geographic: personal communications (5XX) and 700
-  "500", "533", "544", "566", "577", "588", "700",
-] as const;
+const PREMIUM_AND_SERVICE = ["900", "976", "211", "311", "411", "511", "611", "711", "811", "911"] as const;
+// Bahamas, Barbados, Anguilla, Antigua, British Virgin Islands, Cayman, Bermuda, Grenada, Turks and Caicos, Jamaica (658), Montserrat,
+// Sint Maarten, St Lucia, Dominica, St Vincent, Dominican Republic (809, 829, 849), Trinidad and Tobago, St Kitts and Nevis, Jamaica (876)
+// (Ruling EN353: the US territories are US customers and are called: Puerto Rico 787 and 939, the US Virgin Islands 340, Guam 671, the
+// Northern Mariana Islands 670, American Samoa 684)
+const NANP_ABROAD = ["242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849", "868", "869", "876"] as const;
+// non-geographic: personal communications (5XX) and 700
+const NON_GEOGRAPHIC = ["500", "533", "544", "566", "577", "588", "700"] as const;
+export const REFUSED_AREA_CODES = [...PREMIUM_AND_SERVICE, ...NANP_ABROAD, ...NON_GEOGRAPHIC] as const;
+/** Task C174 (C169): refused whatever the client's "Allow calls to other countries" says: premium, N11 and non-geographic (no country).
+ *  private.call_refused holds the same list (dial.test.ts checks the two match). */
+export const ALWAYS_REFUSED_AREA_CODES = [...PREMIUM_AND_SERVICE, ...NON_GEOGRAPHIC] as const;
 /** The premium exchange inside ordinary area codes ((213) 976-xxxx). */
 export const REFUSED_EXCHANGES = ["976"] as const;
 
-/** Whether a number is one calls may go to: a US or Canada geographic number (EN350). */
-export const callableE164 = (e164: string): boolean =>
-  /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) &&
-  !(REFUSED_AREA_CODES as readonly string[]).includes(e164.slice(2, 5)) &&
-  !(REFUSED_EXCHANGES as readonly string[]).includes(e164.slice(5, 8));
+/** Whether a number is one calls may go to: a US or Canada geographic number (EN350); with the client's "Allow calls to other countries"
+ *  on (`abroad`, C169), a number in another country too (the NANP's other countries, or outside the NANP), never a premium, N11 or
+ *  non-geographic one. private.call_refused is the same rule. */
+export const callableE164 = (e164: string, abroad = false): boolean =>
+  (abroad && /^\+[2-9][0-9]{6,14}$/.test(e164)) ||
+  (/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) &&
+    !((abroad ? ALWAYS_REFUSED_AREA_CODES : REFUSED_AREA_CODES) as readonly string[]).includes(e164.slice(2, 5)) &&
+    !(REFUSED_EXCHANGES as readonly string[]).includes(e164.slice(5, 8)));
+
+/** Task C174 (C169): Settings, Phone numbers, "Allow calls to other countries" (owners only), and why a forward number is refused. */
+export const ABROAD_WORDS = {
+  label: "Allow calls to other countries",
+  isOn: "On: contacts and forward numbers in other countries can be called too.",
+  isOff: "Off: calls and forwarding go to US and Canada numbers only.",
+  help: "These calls are paid by this business's own Twilio account, and Twilio's Geo Permissions must also allow each country. Premium and service numbers are never called.",
+  ownerOnly: "Only an owner can change this.",
+  turnedOn: "Saved. Calls to other countries are allowed.",
+  turnedOff: "Saved. Calls go to US and Canada numbers only.",
+  outside: "Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.",
+  never: "Premium, service and non-geographic numbers are never called.",
+} as const;
+/** Why a forward number is not rung, or not saved, in words; null when calls go to it. */
+export const forwardRefusal = (e164: string, abroad: boolean): string | null =>
+  callableE164(e164, abroad) ? null : callableE164(e164, true) ? ABROAD_WORDS.outside : ABROAD_WORDS.never;
 
 /** Task R4b-4: a number typed in the top bar's dialer, as E.164: a US or Canada number written any common way ((484) 555-0123, 484.555.0123,
  *  +1 484 555 0123); null for letters (no vanity words), another country, an impossible area code or exchange, or a refused one (EN350). */

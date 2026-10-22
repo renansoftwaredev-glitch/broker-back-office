@@ -814,6 +814,11 @@ export async function removeAppErrors(routePrefix: string): Promise<void> {
   must(await adminClient().from("app_errors").delete().like("route", `${routePrefix}%`).select("id"), "remove the errors");
 }
 
+// A number taking calls with these forward numbers, as one saved before the call rule would hold them (Task C174, C169).
+export async function setForwardTo(clientId: number, e164: string, forward: string[]): Promise<void> {
+  must(await adminClient().from("phone_numbers").update({ voice_on: true, forward_to: forward }).eq("client_id", clientId).eq("e164", e164).select("id"), "set the forward numbers");
+}
+
 // The codes of the errors recorded on one route (Task C174, C173: the HQ list leaves some out).
 export async function appErrorCodes(route: string): Promise<(string | null)[]> {
   return must(await adminClient().from("app_errors").select("code").eq("route", route), "read the errors").map((e) => e.code);

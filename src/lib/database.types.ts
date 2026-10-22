@@ -1631,14 +1631,14 @@ isOneToOne: false
                   ]
                 },"messaging_settings": {
                   Row: {
-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2013,9 +2013,9 @@ isOneToOne: false
                   ]
                 },"phone_numbers": {
                   Row: {
-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
+                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null,"ring_to": (string)[] | null
                   }
-                  ComputedFields: never
+                  ComputedFields: "ring_to"
                   Insert: {
                     "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
@@ -3366,6 +3366,9 @@ isOneToOne: false
 "call_voice_store":
 { Args: { "p_client_id": number,"p_lease": string,"p_secret"?: string }; Returns: boolean
                            },
+"calls_abroad_set":
+{ Args: { "p_client_id": number,"p_on": boolean }; Returns: undefined
+                           },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {
               "client_id": number,
@@ -4162,6 +4165,9 @@ isOneToOne: false
                            },
 "reviews_record":
 { Args: { "p_after": string,"p_client_id": number,"p_location_ref": string,"p_reviews": Json }; Returns: number
+                           },
+"ring_to":
+{ Args: { "n": Omit<Database["public"]['Tables']["phone_numbers"]['Row'], Database["public"]['Tables']["phone_numbers"]['ComputedFields']> }; Returns: (string)[]
                            },
 "save_incident_notices":
 { Args: { "p_cleared": (string)[],"p_id": number,"p_set": Json }; Returns: number

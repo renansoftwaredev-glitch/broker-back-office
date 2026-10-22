@@ -21,6 +21,20 @@ export async function setNumberLabel(input: z.input<typeof labelSchema>): Promis
   });
 }
 
+const abroadSchema = z.object({ client_id: recordId(), on: z.boolean("Choose on or off") });
+
+/** Task C174 (C169): "Allow calls to other countries" for the client (owners only: calls_abroad_set refuses anyone else with CL012, and
+ *  the settings trigger audits the change). */
+export async function setCallsAbroad(input: z.input<typeof abroadSchema>): Promise<ActionResult<{ on: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(abroadSchema, input);
+    const { error } = await supabase.rpc("calls_abroad_set", { p_client_id: data.client_id, p_on: data.on });
+    if (error) throw dbFailure(error, "change calls to other countries");
+    refresh();
+    return { ok: true, data: { on: data.on } };
+  });
+}
+
 const defaultSchema = z.object({ phoneNumberId: recordId() });
 
 /** Makes the number the client's default: calls and new conversations go from it when nothing else picks a number. */

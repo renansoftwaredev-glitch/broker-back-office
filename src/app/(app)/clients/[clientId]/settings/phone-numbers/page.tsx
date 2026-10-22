@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { AddNumber, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
+import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
 import { isStatusOnly } from "@/lib/automation/content";
-import { getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
+import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Phone numbers" };
@@ -9,11 +9,12 @@ export const metadata = { title: "Phone numbers" };
 // Settings > Phone numbers (Task R4b-4, Ruling EN345): the client's Twilio numbers, one row each, the default first. Every member reads
 // them (row-level security); owners and admins name them, choose the default, change their call settings (moved here from the
 // Connections page) and add a number while Twilio is connected. Nothing here calls Twilio on load. Funding and credit-repair clients text
-// through GoHighLevel only, so they have no numbers here (the menu leaves the page out).
+// through GoHighLevel only, so they have no numbers here (the menu leaves the page out). Task C174 (C169): "Allow calls to other
+// countries" (every member reads it, only an owner changes it), and under each number the forward numbers a call does not ring, and why.
 export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[clientId]/settings/phone-numbers">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
-  const [client, powers, numbers, twilio] = await Promise.all([
+  const [client, powers, numbers, twilio, settings] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase
@@ -24,10 +25,14 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
       .order("created_at")
       .order("id"),
     supabase.from("connections").select("status").eq("client_id", clientId).eq("provider", "twilio").maybeSingle(),
+    supabase.from("messaging_settings").select("calls_abroad").eq("client_id", clientId).maybeSingle(),
   ]);
   const list: PhoneNumberRow[] = rows(numbers, "load the numbers");
   if (twilio.error) throw new Error(`could not load the Twilio connection (${twilio.error.code})`);
   const connected = twilio.data?.status === "connected";
+  if (settings.error) throw new Error(`could not load the call settings (${settings.error.code})`);
+  const abroad = settings.data?.calls_abroad === true;
+  const owner = (await getAgencyRole(client.agency_id)) === "owner";
   const admin = powers.admin;
   // Task R4b-3 re-review R-5: a healthcare (hipaa) pack, so the transcript switch says when to turn it on (as the Connections page)
   const flags = client.pack_key
@@ -74,11 +79,12 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
         ) : (
           <ul aria-label="Phone numbers" className="flex flex-col">
             {list.map((n) => (
-              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} />
+              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} abroad={abroad} />
             ))}
           </ul>
         )}
       </section>
+      {connected && !isStatusOnly(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
       {admin && connected && !isStatusOnly(client.pack_key) && <AddNumber clientId={clientId} />}
     </div>
   );

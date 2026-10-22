@@ -9,6 +9,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { ProviderError } from "@/lib/automation/errors";
 import { isYelpUrl } from "@/lib/automation/placeholders";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
+import { forwardRefusal } from "@/lib/calls/words";
 import { countGhlRequests, type GhlTexting, ghlTexting, toProviderError } from "@/lib/connectors/ghl-sms/sms";
 import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
 import { type GbpLocation, listGbpLocations } from "@/lib/connectors/google/gbp";
@@ -1252,6 +1253,17 @@ export async function saveNumberCalls(input: {
     if (read.error) throw dbFailure(read.error, "read the number");
     const number = read.data as { id: number; provider_ref: string; voice_on: boolean } | null;
     if (!number) throw fail("Number not found.");
+    // Task C174 (C169, n4): a forward number is a call too, checked with the client's switch before Twilio is asked (number_calls_set
+    // refuses it again, CL013)
+    const settings = await db.select("messaging_settings", "calls_abroad").maybeSingle();
+    if (settings.error) throw dbFailure(settings.error, "read the call settings");
+    const abroad = (settings.data as { calls_abroad: boolean } | null)?.calls_abroad ?? false;
+    const refused: Record<string, string> = {};
+    for (const e164 of data.forward_to) {
+      const why = forwardRefusal(e164, abroad);
+      if (why) refused[`forward_to.${input.forward_to.findIndex((typed) => typed.trim() === e164)}`] ??= why;
+    }
+    if (Object.keys(refused).length > 0) throw invalid(refused);
     let before: VoiceBefore | null = null;
     if (data.voice_on || number.voice_on) {
       const { auth } = await storedTwilio(db, client);

@@ -25,7 +25,8 @@ import { failureCode } from "@/lib/sync/worker";
 // AccountSid whose X-Twilio-Signature is not the HMAC of this address and every field under that client's own Auth Token is refused 403,
 // with nothing written (task-83-verify.md row 61). Then:
 //   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
-//             the forward numbers ring, or the voicemail at once
+//             the forward numbers ring, or the voicemail at once (Task C174, C169: only those the call rule allows now, public.ring_to;
+//             one saved before the rule, or one the client's switch no longer allows, stays stored and is not rung)
 //   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
 //   recorded  the Record ended: hang up (its request has no recording id, row 25)
 //   recording the recording's callback: its RE id and length (EN142); then (Task R4b-3) the client's own Twilio is asked to write it out
@@ -134,7 +135,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     } else {
       const { data: found, error } = await admin
         .from("phone_numbers")
-        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
+        .select("id, client_id, voice_on, forward_to:ring_to, ring_seconds, voicemail_greeting, record_calls, record_notice, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
         .eq("provider", "twilio")
         .eq("e164", params.To!)
         .limit(2);

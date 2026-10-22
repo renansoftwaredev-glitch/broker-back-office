@@ -5,7 +5,7 @@ import { TWILIO_MOCK_PORT } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   callContact, contactsWithPhone, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, phoneNumbersOf, seedCallingClient,
-  seedThreadWith, setCallMode, setMessagingService,
+  seedThreadWith, setCallMode, setForwardTo, setMessagingService,
 } from "./users";
 import { installVoiceShim, type VoiceLog } from "./voice-shim";
 
@@ -275,6 +275,42 @@ test.describe.serial("calling where people expect it", () => {
       { e164: "+14845550123", label: null, is_default: true },
     ]);
     await axe(page);
+    await context.close();
+  });
+
+  // Task C174 (C169): "Allow calls to other countries" is off by default and the owner's; a forward number saved before the call rule is
+  // stored and not rung, and the number's row says so until the switch allows it. axe and no sideways scroll at 1440 and 390.
+  test("Settings, Phone numbers: the owner allows calls to other countries, and a stored forward number abroad is rung only then", async ({ browser }) => {
+    await setForwardTo(clientId, NUMBER, ["+13125550177", "+442079460958"]);
+    const { context, page } = await signedIn(browser);
+    await page.goto(`/clients/${clientId}/settings/phone-numbers`);
+    await hydrated(page);
+    const abroad = page.getByRole("region", { name: "Allow calls to other countries" });
+    await expect(abroad).toContainText("Off: calls and forwarding go to US and Canada numbers only.");
+    await expect(abroad).toContainText("Twilio's Geo Permissions must also allow each country");
+    const notRung = page.getByText("Not rung: +442079460958.");
+    await expect(notRung).toBeVisible();
+    await expect(page.getByRole("list", { name: "Phone numbers" })).toContainText(
+      "Not rung: +442079460958. Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.",
+    );
+    await expect(page.getByText("Not rung: +13125550177.")).toHaveCount(0);
+    await axe(page);
+    await noSidewaysScroll(page, "Phone numbers with a forward number not rung");
+
+    await abroad.getByRole("button", { name: "Turn on" }).click();
+    await expect(abroad.getByRole("status")).toHaveText("Saved. Calls to other countries are allowed.");
+    await expect(abroad).toContainText("On: contacts and forward numbers in other countries can be called too.");
+    await expect(notRung).toHaveCount(0);
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(abroad.getByRole("button", { name: "Turn off" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: "the switch does not scroll sideways at 390 px" }).toBe(true);
+    await axe(page);
+
+    await abroad.getByRole("button", { name: "Turn off" }).click();
+    await expect(abroad.getByRole("status")).toHaveText("Saved. Calls go to US and Canada numbers only.");
+    await expect(notRung).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
     await context.close();
   });
 });

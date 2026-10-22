@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { cellE164, dialE164, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { ABROAD_WORDS, ALWAYS_REFUSED_AREA_CODES, callableE164, cellE164, dialE164, forwardRefusal, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
+import { claimProblems } from "@/lib/funding/claims";
 
 // Task R4b-4 (Rulings EN344, EN345): the top bar's dialer reads a typed number (US and Canada only, never letters); every Call button and
 // the dialer say what is missing in the same words; and the number a call or a new conversation goes from when nothing else picks one is
@@ -98,4 +100,40 @@ test("My calls refuses a premium, foreign NANP or 976 cell; a US, Canada or US t
   expect(cellE164("(312) 555-0190")).toBe("+13125550190");
   expect(cellE164("(416) 555-0190")).toBe("+14165550190");
   expect(cellE164("(787) 555-0190")).toBe("+17875550190"); // EN353
+});
+
+// Task C174 (C169): "Allow calls to other countries" (per client, owners only). On, another country's number is called and kept as a
+// forward number; premium, N11 and non-geographic numbers never are. Off, as before. private.call_refused holds the same rule.
+test("with calls to other countries on, a foreign number is callable; premium, N11 and non-geographic never are", () => {
+  for (const e164 of ["+442079460958", "+18765550123", "+18095550123", "+5511987654321"]) {
+    expect(callableE164(e164, false), e164).toBe(false);
+    expect(callableE164(e164, true), e164).toBe(true);
+  }
+  for (const e164 of ["+19005550123", "+19765550123", "+13129765012", "+19115550123", "+12115550123", "+15005550123", "+17005550123", "+1312555012", "+441", "+0441234567"]) {
+    expect(callableE164(e164, true), e164).toBe(false);
+    expect(callableE164(e164, false), e164).toBe(false);
+  }
+  for (const e164 of ["+13125550123", "+14165550123", "+17875550123"]) expect([callableE164(e164, false), callableE164(e164, true)], e164).toEqual([true, true]);
+});
+
+test("a forward number refused says why: outside the US and Canada (an owner can allow it), or never called", () => {
+  expect(forwardRefusal("+13125550123", false)).toBeNull();
+  expect(forwardRefusal("+442079460958", true)).toBeNull();
+  expect(forwardRefusal("+442079460958", false)).toBe("Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.");
+  expect(forwardRefusal("+18765550123", false)).toBe(ABROAD_WORDS.outside);
+  for (const abroad of [false, true]) expect(forwardRefusal("+19005550123", abroad)).toBe("Premium, service and non-geographic numbers are never called.");
+});
+
+test("call_refused's always-refused list matches this one", () => {
+  const file = readdirSync("supabase/migrations").find((f) => f.endsWith("_call_abroad.sql"));
+  expect(file).toBeDefined();
+  const sql = readFileSync(`supabase/migrations/${file}`, "utf8");
+  const codes = /array\[([^\]]*)\]\) -- always_refused_area_codes/.exec(sql)?.[1];
+  expect(codes?.match(/\d{3}/g)).toEqual([...ALWAYS_REFUSED_AREA_CODES]);
+  expect(ALWAYS_REFUSED_AREA_CODES.every((code) => (REFUSED_AREA_CODES as readonly string[]).includes(code))).toBe(true);
+});
+
+test("the words of the switch and of a refused call pass the claims check", () => {
+  const words = [...Object.values(ABROAD_WORDS), CODE_MESSAGES.CL010!, CODE_MESSAGES.CL012!, CODE_MESSAGES.CL013!];
+  expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
 });
