@@ -99,19 +99,20 @@ test("core modules show Always included with no checkbox", () => {
     expect(html).toContain("CRM and pipelines: Always included");
     expect(html).toContain("Workflows and automations: Always included");
     expect(html).toContain("Conversations inbox and texting: Always included"); // Ruling EN260
-    for (const core of ["crm", "automations", "inbox"]) expect(input(html, `plans.${plan}.includes.${core}`), `${plan} ${core}`).toBeUndefined();
+    expect(html).toContain("Calendar and booking: Always included"); // Ruling EN368
+    for (const core of ["crm", "automations", "inbox", "calendar"]) expect(input(html, `plans.${plan}.includes.${core}`), `${plan} ${core}`).toBeUndefined();
   }
-  expect(html.match(/: Always included/g)).toHaveLength(9); // three core modules on each of three plans, and none on an AI tier
+  expect(html.match(/: Always included/g)).toHaveLength(12); // four core modules on each of three plans, and none on an AI tier
 });
 
 test("a planned module's checkbox says Coming soon", () => {
   const html = render(toOfferForm(offer));
-  expect(labelOf(html, "plans.starter.includes.calendar")).toBe("Calendar and booking (Coming soon)");
+  expect(labelOf(html, "plans.starter.includes.communities")).toBe("Communities (Coming soon)");
   expect(labelOf(html, "ai.growth.includes.ai_agents")).toBe("AI receptionist (Coming soon)");
   // A live module has no such mark, and the Add-ons card marks its planned rows the same way.
   expect(labelOf(html, "plans.starter.includes.lender_hub")).toBe("Lender matching, submissions and commissions");
   expect(html).toContain("<legend");
-  expect(unescape(html)).toContain("Calendar and booking (Coming soon)</legend>");
+  expect(unescape(html)).toContain("Communities (Coming soon)</legend>");
   expect(unescape(html)).toContain("Lender matching, submissions and commissions</legend>");
 });
 
@@ -120,7 +121,7 @@ test("the plan's includes are ticked from the saved values, with the AI tier sel
   values.plans.growth.includes = ["billing", "lender_hub"];
   values.plans.growth.ai_tier = "unlimited";
   const html = render(values);
-  const ticked = (plan: string) => ["ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations", "courses", "communities", "affiliates", "online_store", "gift_cards", "lender_hub", "white_label"]
+  const ticked = (plan: string) => ["ai_agents", "campaigns", "attribution", "website_forms", "billing", "integrations", "courses", "communities", "affiliates", "online_store", "gift_cards", "lender_hub", "white_label"]
     .filter((key) => input(html, `plans.${plan}.includes.${key}`)?.includes('checked=""'));
   expect(ticked("growth")).toEqual(["billing", "lender_hub"]);
   expect(html).toContain("What this plan includes");
@@ -133,7 +134,7 @@ test("the Add-ons, AI add-on and Services cards hold every price, name, cap and 
   const html = render(toOfferForm(DEFAULT_OFFER));
   for (const [id, value] of [
     ["addon_prices.ai_agents.monthly", ""], ["addon_prices.ai_agents.setup", "497.00"], ["addon_prices.white_label.monthly", "49.00"], ["addon_prices.white_label.setup", "297.00"],
-    ["addon_prices.lender_hub.monthly", ""], ["addon_prices.calendar.setup", ""], // a module with no seeded price shows blank fields
+    ["addon_prices.lender_hub.monthly", ""], ["addon_prices.communities.setup", ""], // a module with no seeded price shows blank fields
     ["ai.growth.name", "AI Plus"], ["ai.growth.monthly", "50.00"], ["ai.growth.caps.ai_messages", "1500"], ["ai.growth.caps.ai_voice_minutes", "300"],
     ["ai.unlimited.name", "AI Pro"], ["ai.unlimited.monthly", "97.00"], ["ai.unlimited.caps.ai_messages", "5000"], ["ai.unlimited.caps.ai_voice_minutes", "1500"],
     ["service_prices.connection.monthly", "97.00"], ["service_prices.connection.setup", "497.00"], ["service_prices.gated_connection.monthly", "197.00"], ["service_prices.gated_connection.setup", ""],
@@ -150,7 +151,7 @@ test("the Add-ons, AI add-on and Services cards hold every price, name, cap and 
   for (const label of ["Outside software connection, each system", "Connection to a gated system", "Content done for you"]) expect(html).toContain(label);
   // Each AI tier lists a checkbox per non-core module, ticked from what it includes.
   expect(input(html, "ai.growth.includes.ai_agents")).toContain('checked=""');
-  expect(input(html, "ai.growth.includes.calendar")).not.toContain('checked=""');
+  expect(input(html, "ai.growth.includes.communities")).not.toContain('checked=""');
   expect(input(html, "ai.growth.includes.crm")).toBeUndefined();
   // Task 98-4a: each opens under its own row, which shows the name; the legend still names the group for a screen reader
   for (const legend of ["Add-ons", "AI add-on", "Services"]) expect(html).toContain(`<legend class="sr-only">${legend}</legend>`);
@@ -165,7 +166,7 @@ test("a cap saved as no cap shows blank, and an admin sees every new control dis
   const start = html.indexOf('<fieldset disabled=""');
   const end = html.lastIndexOf("</fieldset>");
   expect(start).toBeGreaterThan(-1);
-  for (const id of ["plans.starter.includes.calendar", "plans.starter.ai_tier", "addon_prices.calendar.monthly", "ai.growth.caps.ai_messages", "service_prices.connection.setup"]) {
+  for (const id of ["plans.starter.includes.communities", "plans.starter.ai_tier", "addon_prices.communities.monthly", "ai.growth.caps.ai_messages", "service_prices.connection.setup"]) {
     const at = html.indexOf(`id="${id}"`);
     expect(at, id).toBeGreaterThan(start);
     expect(at, id).toBeLessThan(end);
@@ -187,12 +188,12 @@ test("a module an AI tier includes says so on its monthly add-on price, and the 
   const hint = "Comes with an AI tier. Only a setup fee can be set; clear this price.";
   const html = render(values);
   expect(html).toContain(`<p id="addon_prices.ai_agents.monthly-hint" class="text-sm text-muted-foreground">${hint}</p>`);
-  expect(html).not.toContain('id="addon_prices.calendar.monthly-hint"');
+  expect(html).not.toContain('id="addon_prices.communities.monthly-hint"');
   expect(html).not.toContain('id="addon_prices.ai_agents.setup-hint"'); // only the monthly price carries it
   expect(input(html, "addon_prices.ai_agents.monthly")).not.toContain('disabled=""'); // an old price can still be cleared
   // Ticking a module into a tier gives it the hint too.
-  values.ai.unlimited.includes = ["ai_agents", "calendar"];
-  expect(render(values)).toContain(`id="addon_prices.calendar.monthly-hint"`);
+  values.ai.unlimited.includes = ["ai_agents", "communities"];
+  expect(render(values)).toContain(`id="addon_prices.communities.monthly-hint"`);
 });
 
 // ---- Task 98-4a: a summary per plan and a row per other part, each opening its editor, one at a time

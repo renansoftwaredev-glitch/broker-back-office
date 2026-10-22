@@ -152,6 +152,15 @@ insert into scheduled_messages (client_id, conversation_id, contact_id, channel,
 insert into client_business_hours (client_id, weekday, opens, closes) select id, 1, '09:00', '17:00' from clients;
 insert into client_ai_replies (client_id) select id from clients;
 insert into conversation_suggestions (conversation_id, client_id, body, nonce) select id, client_id, 'Yes.', gen_random_uuid() from conversations;
+-- Task R5a-1: calendars, services and availability (written by definer functions only): one of each per client, the calendar's member
+-- the owner of agency 1
+insert into services (client_id, name, duration_min) select id, 'Visit', 60 from clients;
+insert into availability_schedules (client_id, name, timezone) select id, 'Hours', 'America/Chicago' from clients;
+insert into availability_rules (client_id, schedule_id, weekday, opens, closes) select client_id, id, 1, '09:00', '17:00' from availability_schedules;
+insert into availability_overrides (client_id, schedule_id, starts_on, ends_on) select client_id, id, '2026-12-24', '2026-12-24' from availability_schedules;
+insert into calendars (client_id, name, slug, type) select id, 'Book a visit', 'book-a-visit', 'service_menu' from clients;
+insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
+  select k.client_id, k.id, '11111111-1111-1111-1111-111111111111', s.id from calendars k join availability_schedules s on s.client_id = k.client_id;
 -- internal notes (Task R4a-3; written only through their definer functions): one per conversation, by the client's owner
 insert into conversation_notes (client_id, conversation_id, author_user_id, body)
   select v.client_id, v.id, case c.name when 'A' then '11111111-1111-1111-1111-111111111111'::uuid else '22222222-2222-2222-2222-222222222222'::uuid end, 'A note'
@@ -542,7 +551,8 @@ select is(
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
                                  'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions', 'conversations',
-                                 'scheduled_messages', 'conversation_notes', 'client_business_hours', 'client_ai_replies', 'conversation_suggestions') then 'SELECT'
+                                 'scheduled_messages', 'conversation_notes', 'client_business_hours', 'client_ai_replies', 'conversation_suggestions',
+                                 'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',

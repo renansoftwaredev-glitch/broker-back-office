@@ -133,9 +133,10 @@ const groupSchema = z.strictObject({
   title: required(60, "Name this group"),
   lines: z.array(lineSchema).max(MAX_LINES, `Use ${MAX_LINES} lines or fewer in a group`),
 });
-// Ruling EN260: the inbox became core after offers were saved listing it in a plan or pricing it. A saved offer still reads: the key is left
-// out (it is on for every client anyway), never refused. The other core keys always were core, so they are still refused.
-const BECAME_CORE: readonly ModuleKey[] = ["inbox"];
+// Rulings EN260 and EN368: the inbox and the calendar became core after offers were saved listing them in a plan or pricing them. A saved
+// offer still reads: the key is left out (it is on for every client anyway), never refused. The other core keys always were core, so they
+// are still refused.
+const BECAME_CORE: readonly ModuleKey[] = ["inbox", "calendar"];
 // What a plan or an AI tier includes: non-core modules, each once.
 const moduleList = z
   .array(z.enum(MODULE_KEYS, { error: "Choose a module" }))

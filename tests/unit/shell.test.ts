@@ -93,14 +93,14 @@ describe("clientNav", () => {
   const planned = (entitlements: SidebarClient["entitlements"]): SidebarClient => ({ ...clients[0]!, entitlements });
 
   test("a client item with a module is hidden when the client's plan lacks it", () => {
-    expect(labels(planned({ ...noEntitlements(4), modules: ["crm", "automations", "calendar"] }))).toEqual(["Contacts", "Calendar", "Conversations"]);
-    expect(labels(planned(noEntitlements(4)))).toEqual(["Contacts", "Conversations"]); // a core item (Ruling EN260) shows with no plan
+    expect(labels(planned({ ...noEntitlements(4), modules: ["crm", "automations", "courses"] }))).toEqual(["Contacts", "Calendar", "Courses", "Conversations"]);
+    expect(labels(planned(noEntitlements(4)))).toEqual(["Contacts", "Calendar", "Conversations"]); // core items (Rulings EN260, EN368) show with no plan
   });
   test("an own account sees every item", () => {
     expect(labels(planned({ ...noEntitlements(4), all: true }))).toEqual(["Contacts", "Calendar", "Courses", "Conversations"]);
   });
   test("a client with no entitlements read, or not in the list yet, keeps only the items with no module or a core one", () => {
-    expect(labels(clients[0])).toEqual(["Contacts", "Conversations"]);
-    expect(labels(undefined)).toEqual(["Contacts", "Conversations"]);
+    expect(labels(clients[0])).toEqual(["Contacts", "Calendar", "Conversations"]);
+    expect(labels(undefined)).toEqual(["Contacts", "Calendar", "Conversations"]);
   });
 });

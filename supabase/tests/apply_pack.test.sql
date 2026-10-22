@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -362,6 +362,34 @@ select throws_ok(
 select throws_ok(
   $$select create_client_with_pack((select agency1 from fx), 'NoMfa', 'UTC', '{"name": "HQ"}', 'testpack', 1)$$,
   '42501', 'new row violates row-level security policy for table "clients"', 'create_client_with_pack needs MFA');
+
+-- ---------------------------------------------------------------- Task R5a-1: the pack's services and its "Book a visit" calendar
+reset role;
+insert into packs (key, version, archetype, name, definition) values
+  ('servicepack', 1, 'job-estimate', 'Service pack',
+   '{"pipelines": [], "services": [{"name": "Diagnostic visit", "duration_min": 60}, {"name": "Install estimate", "duration_min": 45}]}'),
+  ('servicepack', 2, 'job-estimate', 'Service pack',
+   '{"pipelines": [], "services": [{"name": "Diagnostic visit", "duration_min": 90}, {"name": "Tune-up", "duration_min": 90}]}');
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select lives_ok($$insert into created select create_client_with_pack((select agency1 from fx), 'Serviced', 'America/Chicago', '{"name": "Shop"}', 'servicepack', 1)$$,
+  'a new client takes a pack with services');
+select is((select array_agg(s.name || ':' || s.duration_min || ':' || s.sort || ':' || coalesce(s.price_cents::text, 'no price') order by s.sort)
+           from services s join clients c on c.id = s.client_id where c.name = 'Serviced'),
+  array['Diagnostic visit:60:0:no price', 'Install estimate:45:1:no price'], 'its services, in the pack''s order, with no price (the owner sets it)');
+select is((select array_agg(k.name || ':' || k.slug || ':' || k.type || ':' || k.duration_min) from calendars k join clients c on c.id = k.client_id where c.name = 'Serviced'),
+  array['Book a visit:book-a-visit:service_menu:60'], 'and one service-menu calendar "Book a visit" offering them');
+select lives_ok($$select apply_pack((select id from clients where name = 'Serviced'), 'servicepack', 2)$$, 'the next version applies');
+select is((select array_agg(s.name || ':' || s.duration_min order by s.sort, s.name) from services s join clients c on c.id = s.client_id where c.name = 'Serviced'),
+  array['Diagnostic visit:60', 'Install estimate:45', 'Tune-up:90'], 'only the services it lacks by name are added; the client''s own stay as they are');
+select is((select count(*) from calendars k join clients c on c.id = k.client_id where c.name = 'Serviced'), 1::bigint, 'still one "Book a visit"');
+select lives_ok($$select apply_pack_services((select id from clients where name = 'A'), 'servicepack', 1)$$,
+  'a direct call for a pack that is not the client''s');
+select is((select count(*) from services where client_id = (select a from fx)), 0::bigint, 'adds nothing');
+reset role;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local role authenticated;
+select throws_ok($$select apply_pack_services((select b from fx), 'servicepack', 1)$$, 'CR007', null, 'staff cannot seed services');
 
 -- ---------------------------------------------------------------- catalog guards
 reset role;

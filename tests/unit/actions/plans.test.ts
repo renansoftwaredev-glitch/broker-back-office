@@ -81,7 +81,7 @@ test("a core module is refused before any call", async () => {
 
 test("a planned module is refused as an add-on before any call", async () => {
   expect(await setClientPlan({ ...input, addons: ["white_label"] })).toEqual(refused("This module cannot be added yet."));
-  expect(await setClientPlan({ ...input, addons: ["calendar"] })).toEqual(refused("This module cannot be added yet."));
+  expect(await setClientPlan({ ...input, addons: ["communities"] })).toEqual(refused("This module cannot be added yet."));
   expect(fake.all("rpc.client_plan_set")).toHaveLength(0);
   expect(revalidate).not.toHaveBeenCalled();
 });

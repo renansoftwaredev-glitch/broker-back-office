@@ -28,7 +28,7 @@ import { DEFAULT_OFFER, offerSchema, type AgencyOffer } from "@/lib/proposals/of
 import { live, offer as fixtureOffer } from "../../fixtures/proposal";
 
 // The same literal is pinned in supabase/tests/plans_entitlements.test.sql (Task 2): change both or neither.
-const INCLUDED = ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"];
+const INCLUDED = ["affiliates", "attribution", "billing", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"];
 const PINNED = {   // FR72: docs/offers/pricing.md
   plans: {
     starter: { monthly_cents: 49700, includes: INCLUDED, ai_tier: "growth" },
@@ -49,8 +49,8 @@ const oldRow = (): AgencyOffer => {
   return offerSchema.parse(JSON.parse(JSON.stringify({ ...fixtureOffer, plans, addons: {} }))); // JSON drops the undefined parts
 };
 
-test("the core is crm, automations and the inbox (Ruling EN260)", () => expect(CORE_MODULE_KEYS).toEqual(["crm", "automations", "inbox"]));
-test("isCore", () => expect(MODULE_KEYS.filter(isCore)).toEqual(["crm", "automations", "inbox"]));
+test("the core is crm, automations, the inbox (Ruling EN260) and the calendar (Ruling EN368)", () => expect(CORE_MODULE_KEYS).toEqual(["crm", "automations", "inbox", "calendar"]));
+test("isCore", () => expect(MODULE_KEYS.filter(isCore)).toEqual(["crm", "automations", "inbox", "calendar"]));
 test("the default setup is pinned", () => expect(DEFAULT_SETUP).toEqual(PINNED));
 test("every plan includes each module GoHighLevel includes, and nothing else", () =>
   expect(DEFAULT_SETUP.plans.growth.includes).toEqual(MODULE_KEYS.filter((k) => MODULES[k].ghl === "included" && !isCore(k)).sort()));
@@ -116,12 +116,12 @@ test("offerSetup keeps what was saved, even a blank, and fills only the missing 
   const old = oldRow();
   const saved: AgencyOffer = {
     ...old,
-    plans: { ...old.plans, starter: { ...old.plans.starter, includes: [], ai_tier: null }, growth: { ...old.plans.growth, includes: ["calendar"] } },
+    plans: { ...old.plans, starter: { ...old.plans.starter, includes: [], ai_tier: null }, growth: { ...old.plans.growth, includes: ["courses"] } },
     addons: { modules: { white_label: { monthly_cents: null, setup_cents: null }, lender_hub: { monthly_cents: 9700, setup_cents: 0 } }, ai: { growth: { caps: { ai_messages: null } }, unlimited: { name: "AI Max", monthly_cents: null, includes: [] } }, services: {} },
   };
   const setup = offerSetup(saved);
   expect(setup.plans.starter).toEqual({ monthly_cents: 49700, includes: [], ai_tier: null });
-  expect(setup.plans.growth).toEqual({ monthly_cents: 149700, includes: ["calendar"], ai_tier: "unlimited" });
+  expect(setup.plans.growth).toEqual({ monthly_cents: 149700, includes: ["courses"], ai_tier: "unlimited" });
   expect(setup.ai.growth).toEqual({ name: "AI Plus", monthly_cents: 5000, includes: ["ai_agents"], caps: { ai_messages: null, ai_voice_minutes: 300 } });
   expect(setup.ai.unlimited).toEqual({ name: "AI Max", monthly_cents: null, includes: [], caps: { ai_messages: 5000, ai_voice_minutes: 1500 } });
   expect(setup.addon_prices).toEqual({ ai_agents: { monthly_cents: null, setup_cents: 49700 }, white_label: { monthly_cents: null, setup_cents: null }, lender_hub: { monthly_cents: 9700, setup_cents: 0 } });
@@ -224,17 +224,17 @@ test("moduleReason says why a module is on, or null", () => {
   const client = (over: object) => ({ internal: false, plan_key: "starter", addons: [] as string[], ai_tier: null, ...over });
   expect(moduleReason(setup, client({}), "crm")).toBe("Core");
   expect(moduleReason(setup, client({ plan_key: null }), "automations")).toBe("Core");
-  expect(moduleReason(setup, client({}), "calendar")).toBe("In the plan");
+  expect(moduleReason(setup, client({}), "courses")).toBe("In the plan");
   expect(moduleReason(setup, client({}), "lender_hub")).toBeNull();
   expect(moduleReason(setup, client({ addons: ["lender_hub"] }), "lender_hub")).toBe("Add-on");
-  expect(moduleReason(setup, client({ addons: ["calendar"] }), "calendar")).toBe("In the plan"); // the plan wins over an add-on it now includes
+  expect(moduleReason(setup, client({ addons: ["courses"] }), "courses")).toBe("In the plan"); // the plan wins over an add-on it now includes
   expect(moduleReason(setup, client({}), "ai_agents")).toBe("AI tier"); // Starter's own AI Plus
   expect(moduleReason(setup, client({ plan_key: null }), "ai_agents")).toBeNull(); // no plan, no tier
   expect(moduleReason(setup, client({ plan_key: null, ai_tier: "unlimited" }), "ai_agents")).toBe("AI tier"); // a tier of its own with no plan
-  expect(moduleReason(setup, client({ plan_key: null }), "calendar")).toBeNull();
+  expect(moduleReason(setup, client({ plan_key: null }), "courses")).toBeNull();
   expect(moduleReason(setup, client({ internal: true, plan_key: null }), "lender_hub")).toBe("Own account");
   expect(moduleReason(setup, client({ internal: true }), "crm")).toBe("Core");
-  expect(moduleReason(setup, client({ plan_key: "gold", ai_tier: "gold" }), "calendar")).toBeNull(); // an unknown plan or tier grants nothing
+  expect(moduleReason(setup, client({ plan_key: "gold", ai_tier: "gold" }), "courses")).toBeNull(); // an unknown plan or tier grants nothing
 });
 
 test.each([[1199, 1500, "ok"], [1200, 1500, "near"], [1500, 1500, "full"], [0, 0, "full"], [10_000, null, "ok"], [240, 300, "near"], [301, 300, "full"]] as const)("usageState(%i, %s) is %s", (used, included, state) =>
@@ -263,30 +263,31 @@ test("hasModule: core always, own account everything, otherwise only what is lis
   expect(hasModule(undefined, "crm")).toBe(true);
   expect(hasModule(undefined, "automations")).toBe(true);
   expect(hasModule(undefined, "inbox")).toBe(true); // Ruling EN260: Conversations for every client, plan or no plan
-  expect(hasModule(undefined, "calendar")).toBe(false);
-  const ent: Entitlements = { client_id: 7, all: false, modules: ["crm", "automations", "calendar"], usage: {} };
-  expect(hasModule(ent, "calendar")).toBe(true);
+  expect(hasModule(undefined, "calendar")).toBe(true); // Ruling EN368: calendars for every client too
+  expect(hasModule(undefined, "courses")).toBe(false);
+  const ent: Entitlements = { client_id: 7, all: false, modules: ["crm", "automations", "courses"], usage: {} };
+  expect(hasModule(ent, "courses")).toBe(true);
   expect(hasModule(ent, "lender_hub")).toBe(false);
   expect(hasModule({ ...ent, all: true, modules: [] }, "lender_hub")).toBe(true);
   const none = noEntitlements(9);
-  expect(none).toEqual({ client_id: 9, all: false, modules: ["crm", "automations", "inbox"], usage: {} });
-  expect(MODULE_KEYS.filter((k) => hasModule(none, k))).toEqual(["crm", "automations", "inbox"]);
+  expect(none).toEqual({ client_id: 9, all: false, modules: ["crm", "automations", "inbox", "calendar"], usage: {} });
+  expect(MODULE_KEYS.filter((k) => hasModule(none, k))).toEqual(["crm", "automations", "inbox", "calendar"]);
 });
 test("visibleNav drops items whose module is off and keeps items with no module", () => {
-  const items: { href: string; module?: ModuleKey }[] = [{ href: "/a" }, { href: "/b", module: "lender_hub" }, { href: "/c", module: "crm" }, { href: "/d", module: "calendar" }];
-  const ent: Entitlements = { client_id: 7, all: false, modules: ["crm", "automations", "calendar"], usage: {} };
+  const items: { href: string; module?: ModuleKey }[] = [{ href: "/a" }, { href: "/b", module: "lender_hub" }, { href: "/c", module: "crm" }, { href: "/d", module: "courses" }];
+  const ent: Entitlements = { client_id: 7, all: false, modules: ["crm", "automations", "courses"], usage: {} };
   expect(visibleNav(items, ent).map((i) => i.href)).toEqual(["/a", "/c", "/d"]);
   expect(visibleNav(items, undefined).map((i) => i.href)).toEqual(["/a", "/c"]);
   expect(visibleNav(items, { ...ent, all: true })).toEqual(items);
 });
 test("sellableAddons leaves out core, included, AI-tier and planned modules", () => {
-  const registry: ModuleRegistry = live("crm", "automations", "calendar", "lender_hub", "ai_agents");
+  const registry: ModuleRegistry = live("crm", "automations", "courses", "lender_hub", "ai_agents");
   expect(sellableAddons(registry, DEFAULT_SETUP, "starter")).toEqual(["lender_hub"]);
   expect(sellableAddons(MODULES, DEFAULT_SETUP, "growth")).toEqual(["lender_hub"]); // the real registry: the lender hub is the only live extra
-  // A plan that leaves Calendar out can sell it on its own; a tier that leaves the AI receptionist out still keeps it in the other tier.
+  // A plan that leaves Courses out can sell it on its own; a tier that leaves the AI receptionist out still keeps it in the other tier.
   const setup = { ...DEFAULT_SETUP, plans: { ...DEFAULT_SETUP.plans, starter: { ...DEFAULT_SETUP.plans.starter, includes: [] } }, ai: { ...DEFAULT_SETUP.ai, growth: { ...DEFAULT_SETUP.ai.growth, includes: [] } } };
-  expect(sellableAddons(registry, setup, "starter")).toEqual(["calendar", "lender_hub"]);
-  expect(sellableAddons(registry, { ...setup, ai: { growth: setup.ai.growth, unlimited: { ...setup.ai.unlimited, includes: [] } } }, "starter")).toEqual(["ai_agents", "calendar", "lender_hub"]);
+  expect(sellableAddons(registry, setup, "starter")).toEqual(["courses", "lender_hub"]);
+  expect(sellableAddons(registry, { ...setup, ai: { growth: setup.ai.growth, unlimited: { ...setup.ai.unlimited, includes: [] } } }, "starter")).toEqual(["ai_agents", "courses", "lender_hub"]);
 });
 test.each([[null, 54400, 1, "plan"], [0, 54400, 1, "plan"], [49700, 49700, 1, "plan"], [45000, 49700, 1, "keep"], [0, null, 2, "keep"], [99400, 99400, 2, "keep"]] as const)("defaultFeeChoice(%s, %s, %i) is %s", (current, oldFee, locations, choice) =>
   expect(defaultFeeChoice(current, oldFee, locations)).toBe(choice)); // more than one location: keep (FR81 decision 20)

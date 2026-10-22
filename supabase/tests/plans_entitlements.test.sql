@@ -40,11 +40,11 @@ insert into clients (agency_id, name, pack_key, created_at)
                ('agency-2', 'C', null)) v (an, n, p) on v.an = a.name;
 insert into locations (client_id, name) select id, l from clients, (values ('loc-1'), ('loc-2')) v (l) where name = 'A';
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
--- Agency 1's saved offer: Growth at $297.00 with only the calendar and no AI tier, Complete at $1,000.00 with AI Plus (includes not saved),
+-- Agency 1's saved offer: Growth at $297.00 with only courses and no AI tier, Complete at $1,000.00 with AI Plus (includes not saved),
 -- Starter saved with no price; the lender hub at $97.00 as an add-on; AI Plus saved with one cap only. Agency 2 has no offer row.
 insert into agency_offer (agency_id, plans, addons)
   select id,
-    '{"growth": {"monthly_cents": 29700, "includes": ["calendar"], "ai_tier": null}, "complete": {"monthly_cents": 100000, "ai_tier": "growth"},
+    '{"growth": {"monthly_cents": 29700, "includes": ["courses"], "ai_tier": null}, "complete": {"monthly_cents": 100000, "ai_tier": "growth"},
       "starter": {"monthly_cents": null}}',
     '{"modules": {"lender_hub": {"monthly_cents": 9700, "setup_cents": null}}, "ai": {"growth": {"caps": {"ai_messages": 10}}}}'
   from agencies where name = 'agency-1';
@@ -87,11 +87,11 @@ select is((select count(*) from audit_log where action = 'plan.assigned' and act
 select is(private.default_setup(), '{
   "plans": {
     "starter": {"monthly_cents": 49700, "ai_tier": "growth",
-                "includes": ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"]},
+                "includes": ["affiliates", "attribution", "billing", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"]},
     "growth": {"monthly_cents": 99700, "ai_tier": "unlimited",
-               "includes": ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"]},
+               "includes": ["affiliates", "attribution", "billing", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"]},
     "complete": {"monthly_cents": 229700, "ai_tier": "unlimited",
-                 "includes": ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"]}},
+                 "includes": ["affiliates", "attribution", "billing", "campaigns", "communities", "courses", "gift_cards", "integrations", "online_store", "website_forms"]}},
   "ai": {
     "growth": {"name": "AI Plus", "monthly_cents": 5000, "includes": ["ai_agents"], "caps": {"ai_messages": 1500, "ai_voice_minutes": 300}},
     "unlimited": {"name": "AI Pro", "monthly_cents": 9700, "includes": ["ai_agents"], "caps": {"ai_messages": 5000, "ai_voice_minutes": 1500}}},
@@ -105,15 +105,15 @@ select is((private.offer_setup((select ag1 from fx)) -> 'ai' -> 'growth' ->> 'mo
 select is(private.offer_setup((select ag2 from fx)) -> 'plans', private.offer_setup(null) -> 'plans', 'an agency with no saved offer reads the default');
 select is((private.offer_setup((select ag2 from fx)) -> 'plans' -> 'starter' ->> 'monthly_cents')::int, 49700,
   'an agency with no saved offer reads the approved launch prices');
-update agency_offer set plans = jsonb_set(plans, '{complete,includes}', '"calendar"') where agency_id = (select ag1 from fx);
+update agency_offer set plans = jsonb_set(plans, '{complete,includes}', '"courses"') where agency_id = (select ag1 from fx);
 select is(private.offer_setup((select ag1 from fx)) -> 'plans' -> 'complete' -> 'includes', private.default_setup() -> 'plans' -> 'complete' -> 'includes',
   'includes that is not a list reads the default');
 
 -- ---------------------------------------------------------------- the module rule
 select ok(private.client_has_module((select a0 from fx), 'crm') and private.client_has_module((select a0 from fx), 'automations')
-          and private.client_has_module((select a0 from fx), 'inbox'),
-  'the core (crm, automations and, by Ruling EN260, the inbox) is on for a client with no plan');
-select ok(not private.client_has_module((select a0 from fx), 'calendar'), 'nothing else is on without a plan');
+          and private.client_has_module((select a0 from fx), 'inbox') and private.client_has_module((select a0 from fx), 'calendar'),
+  'the core (crm, automations and, by Rulings EN260 and EN368, the inbox and the calendar) is on for a client with no plan');
+select ok(not private.client_has_module((select a0 from fx), 'courses'), 'nothing else is on without a plan');
 select ok(private.client_has_module((select f from fx), 'lender_hub') and private.client_has_module((select f from fx), 'ai_agents'),
   'an own account has every module');
 
@@ -122,10 +122,10 @@ do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); 
 select is(client_plan_set((select a from fx), 'growth', '{}', null, true), true, 'an admin puts A on Growth and the fee follows the plan');
 select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 59400::bigint, 'Growth at $297.00 for 2 locations is $594.00');
 reset role;
-select ok(private.client_has_module((select a from fx), 'calendar') and not private.client_has_module((select a from fx), 'courses'),
+select ok(private.client_has_module((select a from fx), 'courses') and not private.client_has_module((select a from fx), 'communities'),
   'a plan turns on what it includes, and only that');
-select is((select modules from client_entitlements(array[(select a from fx)])), '{automations,calendar,crm,inbox}'::text[],
-  'the entitlements list the core, the inbox too, and what the plan includes');
+select is((select modules from client_entitlements(array[(select a from fx)])), '{automations,calendar,courses,crm,inbox}'::text[],
+  'the entitlements list the core, the inbox and the calendar too, and what the plan includes');
 select ok(not (private.client_setup((select a from fx)) -> 'modules') ? 'inbox', 'the plan''s own modules never list a core key');
 do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
 select is(client_plan_set((select a from fx), 'growth', '{lender_hub}', 'growth', true), true, 'an admin adds the lender hub and AI Plus');

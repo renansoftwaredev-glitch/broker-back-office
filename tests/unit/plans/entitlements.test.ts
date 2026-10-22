@@ -31,13 +31,13 @@ test("the plan codes carry the spec's words", () => {
 
 test("requireModule throws the PL001 message when the module is off", async () => {
   fake.ok("rpc.client_entitlements", [row(7, ["automations", "crm"])]);
-  await expect(requireModule(7, "calendar")).rejects.toMatchObject({ result: { ok: false, error: CODE_MESSAGES.PL001 } });
+  await expect(requireModule(7, "courses")).rejects.toMatchObject({ result: { ok: false, error: CODE_MESSAGES.PL001 } });
   expect(fake.one("rpc.client_entitlements").payload).toEqual({ p_client_ids: [7] });
 });
 
 test("requireModule passes a module the plan holds, and an own account for any module", async () => {
-  fake.ok("rpc.client_entitlements", [row(7, ["automations", "calendar", "crm"])]);
-  await expect(requireModule(7, "calendar")).resolves.toBeUndefined();
+  fake.ok("rpc.client_entitlements", [row(7, ["automations", "courses", "crm"])]);
+  await expect(requireModule(7, "courses")).resolves.toBeUndefined();
   fake.ok("rpc.client_entitlements", [row(7, ["automations", "crm"], { all_modules: true })]);
   await expect(requireModule(7, "lender_hub")).resolves.toBeUndefined();
 });
@@ -45,21 +45,21 @@ test("requireModule passes a module the plan holds, and an own account for any m
 test("requireModule refuses when the read fails or the client has no row, and logs only the code", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("rpc.client_entitlements", { code: "XX000", message: 'permission denied for table "client_plans"' });
-  await expect(requireModule(7, "calendar")).rejects.toMatchObject({ result: { error: CODE_MESSAGES.PL001 } });
+  await expect(requireModule(7, "courses")).rejects.toMatchObject({ result: { error: CODE_MESSAGES.PL001 } });
   expect(log).toHaveBeenCalledOnce();
   expect(JSON.stringify(log.mock.calls)).not.toContain("permission denied");
   expect(JSON.stringify(log.mock.calls)).toContain("XX000");
   fake.ok("rpc.client_entitlements", []); // a client the caller cannot reach
-  await expect(requireModule(7, "calendar")).rejects.toMatchObject({ result: { error: CODE_MESSAGES.PL001 } });
+  await expect(requireModule(7, "courses")).rejects.toMatchObject({ result: { error: CODE_MESSAGES.PL001 } });
 });
 
 test("loadEntitlements maps rows by client and returns an empty map when the call fails", async () => {
-  fake.ok("rpc.client_entitlements", [row(3, ["automations", "crm"]), row(4, ["automations", "calendar", "crm"], { all_modules: true })]);
+  fake.ok("rpc.client_entitlements", [row(3, ["automations", "crm"]), row(4, ["automations", "courses", "crm"], { all_modules: true })]);
   const supabase = fake.client() as unknown as Parameters<typeof loadEntitlements>[0];
   const loaded = await loadEntitlements(supabase, [3, 4, 5]);
   expect([...loaded.keys()]).toEqual([3, 4]);
   expect(loaded.get(3)).toEqual({ client_id: 3, all: false, modules: ["automations", "crm"], usage });
-  expect(loaded.get(4)).toMatchObject({ client_id: 4, all: true, modules: ["automations", "calendar", "crm"] });
+  expect(loaded.get(4)).toMatchObject({ client_id: 4, all: true, modules: ["automations", "courses", "crm"] });
   expect(fake.all("rpc.client_entitlements")).toHaveLength(1); // one call for every listed client
   expect(fake.one("rpc.client_entitlements").payload).toEqual({ p_client_ids: [3, 4, 5] });
 
@@ -75,12 +75,12 @@ test("loadEntitlements asks nothing for no clients, keeps only known modules, an
   expect((await loadEntitlements(supabase, [])).size).toBe(0);
   expect(fake.calls).toHaveLength(0);
   fake.ok("rpc.client_entitlements", [
-    row(3, ["automations", "crm", "not_a_module", "calendar"], {
+    row(3, ["automations", "crm", "not_a_module", "courses"], {
       usage: { ai_messages: { used: 5, included: null }, ai_voice_minutes: { used: "many", included: 300 }, texts: { used: 1, included: 2 } },
     }),
   ]);
   const ent = (await loadEntitlements(supabase, [3])).get(3)!;
-  expect(ent.modules).toEqual(["automations", "crm", "calendar"]);
+  expect(ent.modules).toEqual(["automations", "crm", "courses"]);
   expect(ent.usage).toEqual({ ai_messages: { used: 5, included: null } }); // an own account has no cap; a malformed or unknown metric is dropped
 });
 
@@ -88,20 +88,21 @@ test("moduleOn is true for a core key without asking the database", async () => 
   expect(await moduleOn(7, "crm")).toBe(true);
   expect(await moduleOn(7, "automations")).toBe(true);
   expect(await moduleOn(7, "inbox")).toBe(true); // Ruling EN260
+  expect(await moduleOn(7, "calendar")).toBe(true); // Ruling EN368
   expect(fake.calls).toHaveLength(0);
 });
 
 test("moduleOn follows the client's modules, and is false without a row", async () => {
-  fake.ok("rpc.client_entitlements", [row(7, ["automations", "calendar", "crm"])]);
-  expect(await moduleOn(7, "calendar")).toBe(true);
-  expect(await moduleOn(7, "courses")).toBe(false);
+  fake.ok("rpc.client_entitlements", [row(7, ["automations", "courses", "crm"])]);
+  expect(await moduleOn(7, "courses")).toBe(true);
+  expect(await moduleOn(7, "communities")).toBe(false);
   fake.ok("rpc.client_entitlements", []);
-  expect(await moduleOn(7, "calendar")).toBe(false);
+  expect(await moduleOn(7, "courses")).toBe(false);
 });
 
 test("getEntitlements is the core only when the client has no row", async () => {
   fake.ok("rpc.client_entitlements", []);
-  expect(await getEntitlements(7)).toEqual({ client_id: 7, all: false, modules: ["crm", "automations", "inbox"], usage: {} });
+  expect(await getEntitlements(7)).toEqual({ client_id: 7, all: false, modules: ["crm", "automations", "inbox", "calendar"], usage: {} });
 });
 
 test("the Not in your plan page says it in the spec's words, and an owner or admin gets the link", () => {

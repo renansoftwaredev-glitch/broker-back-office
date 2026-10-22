@@ -72,19 +72,19 @@ const tier = (name: string, patch: Partial<OfferFormValues["ai"]["growth"]> = {}
 
 test("saves addons with the plans", async () => {
   const values = changed({
-    addon_prices: { lender_hub: { monthly: "97", setup: "" }, calendar: { monthly: "", setup: "49.50" } },
+    addon_prices: { lender_hub: { monthly: "97", setup: "" }, communities: { monthly: "", setup: "49.50" } },
     service_prices: { content_service: { monthly: "500", setup: "200" } },
-    ai: { unlimited: tier("AI Max", { monthly: "99", includes: ["ai_agents", "calendar"], caps: { ai_messages: "4000", ai_voice_minutes: "" } }) },
+    ai: { unlimited: tier("AI Max", { monthly: "99", includes: ["ai_agents", "communities"], caps: { ai_messages: "4000", ai_voice_minutes: "" } }) },
   });
   expect(await saveAgencyOffer({ agency_id: 1, ...values })).toEqual({ ok: true, data: { agency_id: 1 } });
   const { addons } = fake.one("agency_offer.upsert").payload as { addons: Record<string, unknown> };
   expect(addons).toMatchObject({
-    modules: { lender_hub: { monthly_cents: 9_700, setup_cents: null }, calendar: { monthly_cents: null, setup_cents: 4_950 }, ai_agents: { monthly_cents: null, setup_cents: 49_700 } },
+    modules: { lender_hub: { monthly_cents: 9_700, setup_cents: null }, communities: { monthly_cents: null, setup_cents: 4_950 }, ai_agents: { monthly_cents: null, setup_cents: 49_700 } },
     ai: { growth: { name: "AI Plus", monthly_cents: 5_000, includes: ["ai_agents"], caps: { ai_messages: 1_500, ai_voice_minutes: 300 } } },
     services: { content_service: { monthly_cents: 50_000, setup_cents: 20_000 }, connection: { monthly_cents: 9_700, setup_cents: 49_700 } },
   });
   // A blank cap is no cap: it is stored as null, never 0 and never left out.
-  expect((addons.ai as Record<string, unknown>).unlimited).toEqual({ name: "AI Max", monthly_cents: 9_900, includes: ["ai_agents", "calendar"], caps: { ai_messages: 4_000, ai_voice_minutes: null } });
+  expect((addons.ai as Record<string, unknown>).unlimited).toEqual({ name: "AI Max", monthly_cents: 9_900, includes: ["ai_agents", "communities"], caps: { ai_messages: 4_000, ai_voice_minutes: null } });
 });
 
 test("saves what each plan includes and its AI tier inside the plans", async () => {
@@ -112,12 +112,12 @@ test("refuses a save whose plan sells a live module it does not include", async 
 test("refuses a price, a setup fee or a cap that is not a whole number of cents or units, with no write", async () => {
   const bad: [string, OfferFormValues, string][] = [
     ["plans.starter.setup", changed({ plans: { starter: { ...form.plans.starter, setup: "-1" } } }), MONEY],
-    ["addon_prices.calendar.monthly", changed({ addon_prices: { calendar: { monthly: "12.345", setup: "" } } }), MONEY],
-    ["addon_prices.calendar.setup", changed({ addon_prices: { calendar: { monthly: "", setup: "-5" } } }), MONEY],
+    ["addon_prices.communities.monthly", changed({ addon_prices: { communities: { monthly: "12.345", setup: "" } } }), MONEY],
+    ["addon_prices.communities.setup", changed({ addon_prices: { communities: { monthly: "", setup: "-5" } } }), MONEY],
     ["service_prices.connection.monthly", changed({ service_prices: { connection: { monthly: "1e3", setup: "" } } }), MONEY],
     ["service_prices.content_service.setup", changed({ service_prices: { content_service: { monthly: "", setup: "NaN" } } }), MONEY],
     ["ai.growth.monthly", changed({ ai: { growth: tier("AI Plus", { monthly: "abc" }) } }), MONEY],
-    ["addon_prices.calendar.monthly", changed({ addon_prices: { calendar: { monthly: "100000001", setup: "" } } }), "Use an amount up to $100,000,000.00"],
+    ["addon_prices.communities.monthly", changed({ addon_prices: { communities: { monthly: "100000001", setup: "" } } }), "Use an amount up to $100,000,000.00"],
     ["ai.growth.caps.ai_messages", changed({ ai: { growth: tier("AI Plus", { caps: { ai_messages: "-1", ai_voice_minutes: "300" } }) } }), CAP],
     ["ai.growth.caps.ai_messages", changed({ ai: { growth: tier("AI Plus", { caps: { ai_messages: "1.5", ai_voice_minutes: "300" } }) } }), CAP],
     ["ai.unlimited.caps.ai_voice_minutes", changed({ ai: { unlimited: tier("AI Pro", { caps: { ai_messages: "5000", ai_voice_minutes: "many" } }) } }), CAP],
@@ -138,7 +138,7 @@ test("a core module, an unknown module and a monthly price on an AI tier's modul
   const message = "This comes with an AI tier, not on its own. Clear its monthly price; its setup fee can stay.";
   expect(await errorsFor(changed({ addon_prices: asAddon }))).toEqual({ "addon_prices.ai_agents.monthly": message });
   // A tier an owner adds a priced module to takes that module off the one-module list too.
-  expect(await errorsFor(changed({ addon_prices: { calendar: { monthly: "19", setup: "" } }, ai: { unlimited: tier("AI Pro", { includes: ["ai_agents", "calendar"] }) } }))).toEqual({ "addon_prices.calendar.monthly": message });
+  expect(await errorsFor(changed({ addon_prices: { communities: { monthly: "19", setup: "" } }, ai: { unlimited: tier("AI Pro", { includes: ["ai_agents", "communities"] }) } }))).toEqual({ "addon_prices.communities.monthly": message });
   expect(fake.all("agency_offer.upsert")).toHaveLength(0);
   expect((await saveAgencyOffer({ agency_id: 1, ...changed({ addon_prices: { ai_agents: { monthly: "", setup: "497" } } }) })).ok).toBe(true); // the seeded default
 });
