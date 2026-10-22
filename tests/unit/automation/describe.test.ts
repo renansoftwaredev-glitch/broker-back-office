@@ -42,6 +42,7 @@ const NOT_REASONS: Record<string, string> = {
   SENTENCE_EMPTY: "a describe-it refusal: its message is shown as it is, and no run ever logs it",
   SENTENCE_TOO_LONG: "as above",
   DESCRIBE_UNAVAILABLE: "as above",
+  SLOT_TAKEN: "appointment_book's and appointment_move's BK001 message (Task R5a-1): the booker is told in words; no run meets it",
   CR007: "a member's refusal, worded by CODE_MESSAGES (agency_set_alert_client, Task 21; client_delete and client_restore refuse anyone but an owner, EN100); no run meets it",
   EN005: "a member's refusal, worded by CODE_MESSAGES (a consent after a link unsubscribe, Task 21); the engine writes no member consent",
   TEMPLATE_REFUSED: "a log code: the template gallery left out a stored template today's checks refuse (Task 80); never shown, never stored",
@@ -155,7 +156,8 @@ const NOT_REASONS: Record<string, string> = {
   // message_begin's refusal of an Auto-pilot text that would use the contact's last text of the day (Ruling EN363): the sweep hands over
   LAST_TEXT: "an Auto-pilot reply held back so the contact's last text of the day stays for a person",
 };
-const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
+// WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
+const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);
 
 function engineSources(): { file: string; text: string; sql: boolean }[] {
   const ts = (dir: string): string[] =>
