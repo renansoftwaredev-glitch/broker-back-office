@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiFacts } from "@/lib/ai/step";
 import { REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
-import { assistOf, replyBlocked, replyInput, suggestionProof, THREAD_MESSAGES } from "@/lib/conversations/suggest";
+import { assistOf, replyBlocked, replyInput, suggestionProof, THREAD_MESSAGES, threadIds } from "@/lib/conversations/suggest";
 
 // Task R4c-1: what "Suggest reply" sends the AI (masked, whitelisted, the newest 20 messages), when the button shows, and how a sent message
 // records that it came from a suggestion.
@@ -50,6 +50,19 @@ describe("replyInput", () => {
     expect(lines).toHaveLength(20);
     expect(lines.at(-1)).toBe("Contact: m30");
     expect(lines[0]).toBe("Team: m11");
+  });
+
+  // Task R4c-2 review m1: "What it used" names the messages the AI read, not every one read from the database
+  it("names the ids of exactly the lines it kept: the newest that fit, none with no words", () => {
+    const long = "word ".repeat(400); // 2,000 characters, cut to 1,000 a line: 3 fit beside the first in 4,000
+    const messages = [
+      { id: 9, direction: "in" as const, body: "Should I clear space?" },
+      { id: 8, direction: "out" as const, body: "  " },
+      ...[7, 6, 5, 4, 3, 2, 1].map((id) => ({ id, direction: (id % 2 ? "in" : "out") as "in" | "out", body: long })),
+    ];
+    const kept = replyInput({ ...base, messages })["thread.messages"]!.split("\n");
+    expect(threadIds(messages)).toEqual([9, 7, 6, 5]);
+    expect(kept).toHaveLength(4);
   });
 
   it("keeps the newest lines when the thread is longer than the AI step's 4,000 characters per value, each line at most 1,000", () => {

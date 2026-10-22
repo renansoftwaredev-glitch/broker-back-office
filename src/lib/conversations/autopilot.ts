@@ -27,7 +27,7 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
 import { hoursInput, hoursState } from "./hours";
-import { replyInput, THREAD_MESSAGES } from "./suggest";
+import { replyInput, THREAD_MESSAGES, threadIds } from "./suggest";
 
 export const AI_REPLY_BATCH = 5; // [A] conversations claimed per tick
 // [A] the time one is given: a tick claims no more than its time left allows. ponytail: a reply started just before the deadline may run
@@ -114,8 +114,9 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   const burst = (lastOut === -1 ? thread : thread.slice(0, lastOut)).map((m) => m.body ?? "");
   const firstName = (contact.data as { first_name: string | null } | null)?.first_name?.trim() || null;
   const hoursRows = hours.data ?? [];
+  const lines = thread.map((m) => ({ id: m.id, direction: m.direction === "in" ? ("in" as const) : ("out" as const), body: m.body }));
   const input = replyInput({
-    messages: thread.map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
+    messages: lines,
     firstName,
     stage: (deal.data?.[0] as { pipeline_stages: { name: string } | null } | undefined)?.pipeline_stages?.name ?? null,
     business: client.name,
@@ -179,7 +180,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         ...(newest.client_number && { from: newest.client_number }), // from the number the contact texted
         aiAssist: "auto",
         replyTo: newest.id, // review I3: a team member's reply since stops it, under the send lock
-        aiSources: { keys: Object.keys(input), messages: thread.filter((m) => m.body?.trim()).map((m) => m.id) },
+        aiSources: { keys: Object.keys(input), messages: threadIds(lines) }, // review m1: the messages the AI read
       },
       { sms: providers.sms },
     );

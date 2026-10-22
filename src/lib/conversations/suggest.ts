@@ -23,11 +23,14 @@ const hide = (text: string) => mask(text).replace(EMAIL, "[removed]").replace(PH
 
 type ReplyInput = Partial<Record<(typeof REPLY_INPUT_KEYS)[number], string>>;
 
-/** The AI's input for a suggestion. `messages` newest first (as read); the thread comes out oldest first, the newest lines that fit. */
-export function replyInput(p: { messages: { direction: "in" | "out"; body: string | null }[]; firstName: string | null; stage: string | null; business: string; hours?: string }): ReplyInput {
+type ThreadMessage = { id?: number; direction: "in" | "out"; body: string | null };
+
+// The lines the AI reads, newest first: the newest messages with words that fit, and their ids.
+function kept(messages: ThreadMessage[]): { lines: string[]; ids: number[] } {
   const lines: string[] = [];
+  const ids: number[] = [];
   let size = 0;
-  for (const m of p.messages) {
+  for (const m of messages) {
     if (lines.length === THREAD_MESSAGES) break;
     const words = hide(m.body?.replace(/\s+/g, " ").trim() ?? "").slice(0, LINE_MAX).trim();
     if (!words) continue;
@@ -35,7 +38,17 @@ export function replyInput(p: { messages: { direction: "in" | "out"; body: strin
     if (size + line.length + (lines.length ? 1 : 0) > THREAD_MAX) break;
     size += line.length + (lines.length ? 1 : 0);
     lines.push(line);
+    if (m.id !== undefined) ids.push(m.id);
   }
+  return { lines, ids };
+}
+
+/** Task R4c-2 review m1: the ids of the messages replyInput keeps (newest first), so "What it used" names only what the AI read. */
+export const threadIds = (messages: ThreadMessage[]): number[] => kept(messages).ids;
+
+/** The AI's input for a suggestion. `messages` newest first (as read); the thread comes out oldest first, the newest lines that fit. */
+export function replyInput(p: { messages: ThreadMessage[]; firstName: string | null; stage: string | null; business: string; hours?: string }): ReplyInput {
+  const { lines } = kept(p.messages);
   const name = (value: string | null) => value?.trim().slice(0, NAME_MAX) || undefined;
   const input: ReplyInput = { "thread.messages": lines.reverse().join("\n"), "contact.first_name": name(p.firstName), "stage.name": name(p.stage), "business.name": name(p.business), "business.hours": p.hours };
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as ReplyInput;
