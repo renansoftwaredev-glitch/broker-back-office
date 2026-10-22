@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(34);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -118,7 +118,9 @@ set local role service_role;
 -- failed send (an email here: the gate holds no email for quiet hours, so the test does not depend on the time of day)
 create temp table marked as
 select message_begin((select a from fx), (select k from fx),
-                     pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000009', '{"user_id": null, "ai_assist": "auto", "ai_sources": {"keys": ["thread.messages"], "messages": [7]}}')) as r;
+                     pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000009',
+                                  jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{"keys": ["thread.messages"], "messages": [7]}'::jsonb,
+                                                     'reply_to', (select max(id) from messages where contact_id = (select k from fx))))) as r;
 reset role;
 select is((select array[status, ai_assist, ai_sources ->> 'keys'] from messages where id = (select (r ->> 'message_id')::bigint from marked)),
           array['sending', 'auto', '["thread.messages"]'], 'an Auto-pilot message is marked, with what it used, as it begins');
@@ -132,6 +134,21 @@ select throws_ok($$select message_begin((select a from fx), (select k from fx), 
                  '22023', null, 'only Auto-pilot''s own send is marked as it begins (a suggestion''s mark comes after)');
 select throws_ok($$select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000011', '{"user_id": null, "ai_assist": "auto"}'))$$,
                  '22023', null, 'an Auto-pilot mark needs what it used');
+select throws_ok($$select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000012', '{"user_id": null, "ai_assist": "auto", "ai_sources": {}}'))$$,
+                 '22023', null, 'and the text it answers');
+-- review I3: a team member's message after the text it answers stops an Auto-pilot send, under the contact's send lock
+reset role;
+create temp table answered as select max(id) as id from messages where contact_id = (select k from fx);
+grant select on answered to service_role;
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body, sent_by)
+values ((select a from fx), (select k from fx), 'email', 'out', 'transactional', 'sent', 'On it.', '11111111-1111-1111-1111-111111111111');
+set local role service_role;
+select is(message_begin((select a from fx), (select k from fx),
+                        pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000013', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select id from answered)))),
+          '{"go": false, "decision": "block", "reason": "STAFF_REPLIED"}', 'a team member replied after the text: the Auto-pilot send is stopped');
+select is(message_begin((select a from fx), (select k from fx),
+                        pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000014', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select max(id) from messages where contact_id = (select k from fx))))) ->> 'go',
+          'true', 'nothing after the text it answers: it goes');
 
 -- ---------------------------------------------------------------- refusals
 

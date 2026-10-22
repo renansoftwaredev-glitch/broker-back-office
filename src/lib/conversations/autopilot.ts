@@ -178,6 +178,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         sendAnyway: false, // a closed day holds it too
         ...(newest.client_number && { from: newest.client_number }), // from the number the contact texted
         aiAssist: "auto",
+        replyTo: newest.id, // review I3: a team member's reply since stops it, under the send lock
         aiSources: { keys: Object.keys(input), messages: thread.filter((m) => m.body?.trim()).map((m) => m.id) },
       },
       { sms: providers.sms },

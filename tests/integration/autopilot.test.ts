@@ -315,6 +315,21 @@ test("a team member's reply pauses it in that conversation for 24 hours", async 
   expect((await conversation(c)).ai_pause).toBeNull();
 });
 
+// Review I3: a team member's reply that lands while the model is writing stops the auto send (message_begin, under the contact's send lock)
+test("a team member replies while the AI is writing: the auto reply is not sent", async () => {
+  const c = await client("Race");
+  await textIn(c, "Should I clear some space around the unit?");
+  const real = (await vi.importActual<typeof import("@/lib/ai/step")>("@/lib/ai/step")).runAiStep;
+  vi.mocked(runAiStep).mockImplementationOnce(async (step) => {
+    ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "On it, I'll call you.", sent_by: owner.id }).select("id"), "a team member replies");
+    return real(step);
+  });
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(1);
+  expect(c.account.messages).toHaveLength(0);
+  expect((await autoMessages(c)).map((m) => m.sent_by)).toEqual([owner.id]);
+});
+
 test("at most 3 auto replies a day in a conversation: the 4th burst hands over", async () => {
   const c = await client("Limit");
   ok(

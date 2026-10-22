@@ -98,6 +98,9 @@ alter table public.scheduled_messages
 -- ai_assist 'auto' and ai_sources in p_send, written with the message as it begins (the same claim, under the contact's send lock, before
 -- any provider call), so an Auto-pilot message is never unmarked and counts toward its daily limit at once; a failed send keeps the mark
 -- (message_finish sets it failed). Anything else marked here is refused (22023): a suggestion's mark is set after the begin, as before.
+-- Review I3: an Auto-pilot send names the text it answers (`reply_to`, the burst's newest text id); a team member's message to the contact
+-- after that text (one sent while the model was writing) stops it ({go: false, reason: STAFF_REPLIED}). Read under the contact's send lock,
+-- which every member's send takes too, so the check is exact.
 create or replace function public.message_begin(p_client_id bigint, p_contact_id bigint, p_send jsonb) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -119,8 +122,9 @@ begin
     raise exception 'p_send is not a customer message with a request id' using errcode = '22023';
   end if;
   -- Task R4c-2: only Auto-pilot's own send (no member) is marked here, with what it used
-  if v_assist is not null and (v_assist <> 'auto' or p_send ->> 'user_id' is not null or coalesce(jsonb_typeof(p_send -> 'ai_sources'), '') <> 'object') then
-    raise exception 'only Auto-pilot''s own send is marked as it begins, with what it used' using errcode = '22023';
+  if v_assist is not null and (v_assist <> 'auto' or p_send ->> 'user_id' is not null or coalesce(jsonb_typeof(p_send -> 'ai_sources'), '') <> 'object'
+                               or coalesce(p_send ->> 'reply_to', '') !~ '^[0-9]{1,18}$') then
+    raise exception 'only Auto-pilot''s own send is marked as it begins, with what it used and the text it answers' using errcode = '22023';
   end if;
   v_request := (p_send ->> 'request_id')::uuid;
   v_user := (p_send ->> 'user_id')::uuid;
@@ -140,6 +144,11 @@ begin
   select k.phone, k.email into v_phone, v_email from public.contacts k where k.id = p_contact_id and k.client_id = p_client_id for share;
   if not found then
     raise exception 'The contact was not found' using errcode = '23503';
+  end if;
+  if v_assist = 'auto' and exists (select 1 from public.messages m
+                                   where m.client_id = p_client_id and m.contact_id = p_contact_id and m.direction = 'out'
+                                     and m.sent_by is not null and m.id > (p_send ->> 'reply_to')::bigint) then
+    return jsonb_build_object('go', false, 'decision', 'block', 'reason', 'STAFF_REPLIED');
   end if;
   v_gate := private.send_gate(p_client_id, p_contact_id, v_channel, v_purpose, null, p_send ->> 'kind', p_send ->> 'content_class',
                               coalesce((p_send ->> 'send_anyway')::boolean, false), now());
