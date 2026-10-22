@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(68);
 
 -- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -176,14 +176,48 @@ reset role;
 set local role service_role;
 select is(public.ai_reply_queue_add((select a from fx), (select ann from fx), 0), true, 'a text in queues the conversation when a switch is on');
 select is(public.ai_reply_queue_add((select c from fx), (select k.id from contacts k where k.client_id = (select c from fx)), 0), false, 'nothing is queued with both switches off');
-create temp table claimed1 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'quiet')::boolean as quiet from jsonb_array_elements(public.ai_reply_claim(10)) e;
+create temp table claimed1 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'quiet_until')::timestamptz as quiet_until, (e ->> 'late')::boolean as late from jsonb_array_elements(public.ai_reply_claim(10)) e;
 select is((select count(*) from claimed1), 1::bigint, 'the due conversation is claimed');
 select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'a claimed one is not claimed again during its lease');
 select is(public.ai_reply_queue_add((select a from fx), (select ann from fx), 0), true, 'a text during the lease queues it again');
-select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed1), (select locked_until from claimed1)), false, 'done keeps a row queued again since the claim');
-create temp table claimed2 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'quiet')::boolean as quiet from jsonb_array_elements(public.ai_reply_claim(10)) e;
+select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed1), (select locked_until from claimed1), null), false, 'done keeps a row queued again since the claim');
+create temp table claimed2 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'quiet_until')::timestamptz as quiet_until, (e ->> 'late')::boolean as late from jsonb_array_elements(public.ai_reply_claim(10)) e;
 select is((select count(*) from claimed2), 1::bigint, 'it is claimed for the new text');
-select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed2), (select locked_until from claimed2)), true, 'done removes it');
+select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed2), (select locked_until from claimed2), null), true, 'done removes it');
+select is((select row(quiet_until, late) from claimed2), row(null::timestamptz, false), 'a fresh burst outside quiet hours is neither quiet nor late');
+
+-- Ruling EN358: a burst while the business is closed (or in the contact's quiet hours) waits for the morning, never past 12 hours after its
+-- newest text; when the morning comes it is claimed for an answer, and at 12 hours it is claimed as late and handed over
+select is(public.ai_reply_queue_add((select a from fx), (select ann from fx), 0), true, 'a text at night queues it');
+create temp table claimed3 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until from jsonb_array_elements(public.ai_reply_claim(10)) e;
+create temp table morning as select clock_timestamp() + interval '8 hours' as at;
+select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed3), (select locked_until from claimed3), (select at from morning)), true, 'closed: done keeps it queued for the morning');
+reset role;
+select is((select row(due_at, locked_until, tries) from private.ai_reply_queue where conversation_id = (select conv from fx)), row((select at from morning), null::timestamptz, 0), 'due at the morning, let go');
+set local role service_role;
+select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'not claimed before the morning');
+reset role;
+update private.ai_reply_queue set queued_at = clock_timestamp() - interval '9 hours', due_at = clock_timestamp() - interval '1 second' where conversation_id = (select conv from fx);
+set local role service_role;
+create temp table claimed4 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'late')::boolean as late from jsonb_array_elements(public.ai_reply_claim(10)) e;
+select is((select row(conversation_id, late) from claimed4), row((select conv from fx), false), 'the next morning, 9 hours on, it is claimed to be answered');
+select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed4), (select locked_until from claimed4), clock_timestamp() + interval '2 days'), true, 'still closed: it waits again');
+reset role;
+select is((select due_at = queued_at + interval '12 hours' from private.ai_reply_queue where conversation_id = (select conv from fx)), true, 'never past 12 hours after its newest text');
+update private.ai_reply_queue set queued_at = clock_timestamp() - interval '12 hours 1 minute', due_at = clock_timestamp() - interval '1 minute' where conversation_id = (select conv from fx);
+set local role service_role;
+create temp table claimed5 as select (e ->> 'conversation_id')::bigint as conversation_id, (e ->> 'locked_until')::timestamptz as locked_until, (e ->> 'late')::boolean as late from jsonb_array_elements(public.ai_reply_claim(10)) e;
+select is((select row(conversation_id, late) from claimed5), row((select conv from fx), true), 'after 12 hours it is claimed as late');
+select lives_ok($$select public.ai_reply_handover((select a from fx), (select conv from fx), 'late', 'Reply to Ann: it could not answer within 12 hours', 'late1')$$, 'a late burst is handed over');
+select is(public.ai_reply_done((select a from fx), (select conversation_id from claimed5), (select locked_until from claimed5), null), true, 'and let go');
+reset role;
+select is((select ai_pause from conversations where id = (select conv from fx)), 'late', 'paused as late');
+select is((select count(*) from tasks where contact_id = (select ann from fx) and title like 'Reply to Ann: it could not answer%'), 1::bigint, 'with the usual task');
+-- back to before, for the handover section
+delete from tasks where contact_id = (select ann from fx);
+update conversations set ai_pause = null, ai_paused_at = null where id = (select conv from fx);
+update contacts set tags = '{}' where id = (select ann from fx);
+set local role service_role;
 select throws_ok($$select * from private.ai_reply_queue$$, '42501', null, 'the queue is private');
 reset role;
 select pg_temp.as_user((select m from fx));

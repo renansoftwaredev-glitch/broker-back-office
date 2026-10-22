@@ -21,7 +21,7 @@ import { runAiStep } from "@/lib/ai/step";
 import { handleInboundSms } from "@/lib/connectors/sms-inbound";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -38,6 +38,7 @@ let logged: unknown[][] = [];
 const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
 const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
 const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18) ?? "America/Chicago";
+const nightZone = () => ZONES.find((z) => hourIn(z) >= 1 && hourIn(z) <= 5)!;
 
 type Client = { clientId: number; contactId: number; conversationId: number; number: string; account: MockAccount; name: string };
 // A client (time zone UTC) texting through its own Twilio (mock) account, with AI, 20 suggested replies sent to another contact (the unlock),
@@ -80,6 +81,13 @@ const sweep = () => drainAiReplies(admin, { providers: {}, deadline: Date.now() 
 const aiCalls = () => vi.mocked(runAiStep).mock.calls.length;
 const autoMessages = async (c: Client) => ok(await admin.from("messages").select("id, body, status, ai_assist, ai_sources, sent_by").eq("contact_id", c.contactId).eq("direction", "out").order("id"), "read the replies");
 const conversation = async (c: Client) => ok(await admin.from("conversations").select("ai_pause").eq("id", c.conversationId).single(), "read the conversation");
+// Ruling EN358: the burst's row in the queue (seconds from its newest text to its due time), and the clock moved on for it
+const queued = (c: Client) =>
+  (superuserQuery(`select extract(epoch from due_at - queued_at)::int as wait_s from private.ai_reply_queue where conversation_id = ${c.conversationId}`) as { wait_s: number | string }[]).map((r) => Number(r.wait_s));
+const later = (c: Client, minutes: number) =>
+  superuserExec(`update private.ai_reply_queue set queued_at = now() - interval '${minutes} minutes', due_at = now() - interval '1 second' where conversation_id = ${c.conversationId}`);
+const closedNow = () => [{ weekday: (new Date().getUTCDay() + 2) % 7, opens: "09:00", closes: "17:00" }];
+const openAllWeek = async (c: Client) => expect((await owner.client.rpc("business_hours_set", { p_client_id: c.clientId, p_hours: ALL_WEEK })).error).toBeNull();
 const handedOver = async (c: Client) => ({
   pause: (await conversation(c)).ai_pause,
   tags: ok(await admin.from("contacts").select("tags").eq("id", c.contactId).single(), "read Ana").tags,
@@ -142,14 +150,66 @@ test("a burst of texts gets one reply", async () => {
   expect(c.account.messages).toHaveLength(1);
 });
 
-test("outside business hours nothing is called and nothing is sent", async () => {
-  const later = (new Date().getUTCDay() + 2) % 7;
-  const c = await client("Closed", { hours: [{ weekday: later, opens: "09:00", closes: "17:00" }] });
-  await textIn(c, "Are you open?");
+test("outside business hours it waits: nothing is called or sent, it stays queued, and the next morning it is answered (EN358)", async () => {
+  const c = await client("Closed", { hours: closedNow() });
+  await textIn(c, "Should I clear some space around the unit?");
   expect(await sweep()).toBe(0);
   expect(aiCalls()).toBe(0);
   expect(c.account.messages).toHaveLength(0);
   expect((await conversation(c)).ai_pause).toBeNull();
+  expect(queued(c)).toEqual([12 * 3600]); // the opening is more than a day ahead: kept until the 12-hour limit
+  // the morning, 9 hours on: open now
+  await openAllWeek(c);
+  later(c, 9 * 60);
+  expect(await sweep()).toBe(1);
+  expect(aiCalls()).toBe(1);
+  expect(c.account.messages).toHaveLength(1);
+  expect(queued(c)).toEqual([]);
+});
+
+test("in the contact's quiet hours it waits for their end, then answers (EN358)", async () => {
+  const c = await client("Quiet");
+  ok(await admin.from("contacts").update({ timezone: nightZone() }).eq("id", c.contactId).select("id"), "Ana's night");
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  const [wait] = queued(c);
+  expect(wait).toBeGreaterThan(0);
+  expect(wait).toBeLessThan(12 * 3600); // due when her quiet hours end, within the 12 hours
+  ok(await admin.from("contacts").update({ timezone: openZone() }).eq("id", c.contactId).select("id"), "Ana's morning");
+  later(c, 60);
+  expect(await sweep()).toBe(1);
+  expect(c.account.messages).toHaveLength(1);
+});
+
+test("still waiting at 12 hours: handed over with the usual task, no AI call (EN358)", async () => {
+  const c = await client("Late", { hours: closedNow() });
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  later(c, 12 * 60 + 1);
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(c.account.messages).toHaveLength(0);
+  expect(await handedOver(c)).toEqual({
+    pause: "late",
+    tags: ["needs_a_person"],
+    tasks: [{ title: "Reply to Ana: it could not answer within 12 hours (the business was closed, or it was the contact's quiet hours)", assignee_user_id: owner.id }],
+  });
+  expect(queued(c)).toEqual([]);
+});
+
+test("a team member's reply while it waits: neither answered nor handed over (EN358)", async () => {
+  const c = await client("Waiting staff", { hours: closedNow() });
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "On it.", sent_by: owner.id }).select("id"), "a team member replies");
+  await openAllWeek(c);
+  later(c, 9 * 60);
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(c.account.messages).toHaveLength(0);
+  expect((await conversation(c)).ai_pause).toBeNull();
+  expect(queued(c)).toEqual([]);
 });
 
 test("a STOP, Do not disturb or an earlier opt-out: nothing is called and nothing is sent", async () => {

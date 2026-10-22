@@ -3,7 +3,9 @@
 // (SETTLE_SECONDS [A]) ai_reply_claim takes it across clients with a 2-minute lease (dropping one whose contact stopped texts or has Do not
 // disturb, so no AI is spent on it). Each conversation, once per burst (the texts since the business's last message):
 //  * never for a deleted, funding or credit-repair, healthcare, demo or no-AI client, or with no key;
-//  * Auto-pilot (the switch on; not paused there; in business hours, closed days counted; outside the contact's quiet hours): hands over
+//  * Auto-pilot (the switch on; not paused there): a burst 12 hours old [A] is handed over ("late"); one while the business is closed
+//    (closed days counted) or in the contact's quiet hours waits for both to allow (Ruling EN358: ai_reply_done keeps it queued, never past
+//    12 hours, and a team member's reply since means it is not answered). Then it hands over
 //    before any AI call when the contact asks for a person, money or funding comes up, the day's AUTO_PER_DAY are used or the month's AI is;
 //    else runAiStep "autopilot" on the R4c-1 masked inputs plus business.hours, counted like Suggest reply (usage_take, then
 //    ai_usage_add); a reply that passes every check (and names no day or time the thread lacks) goes through the one-off send and every
@@ -37,9 +39,10 @@ export function autoRequestId(clientId: number, newestTextId: number): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-type Claimed = { conversation_id: number; client_id: number; contact_id: number; locked_until: string; quiet: boolean };
+type Claimed = { conversation_id: number; client_id: number; contact_id: number; locked_until: string; quiet_until: string | null; late: boolean };
 type Message = { id: number; direction: string; channel: string; status: string; body: string | null; client_number: string | null };
-type Outcome = "sent" | "handover" | "suggested" | "skipped";
+// `wait`: Auto-pilot waits for business hours and the end of the contact's quiet hours (EN358), queued again until then
+type Outcome = "sent" | "handover" | "suggested" | "skipped" | { wait: string };
 
 export async function drainAiReplies(admin: SupabaseClient<Database>, { providers, deadline, log }: { providers: Providers; deadline: number; log: Pick<Console, "error"> }): Promise<number> {
   const limit = Math.min(AI_REPLY_BATCH, Math.floor((deadline - Date.now()) / AI_REPLY_MS));
@@ -55,8 +58,10 @@ export async function drainAiReplies(admin: SupabaseClient<Database>, { provider
     const ids = { clientId: row.client_id, conversationId: row.conversation_id };
     const db = scopedDb(admin, row.client_id);
     try {
-      if ((await answer(admin, db, row, providers)) === "sent") sent++;
-      const done = await db.rpc("ai_reply_done", { p_conversation_id: row.conversation_id, p_lock: row.locked_until });
+      const outcome = await answer(admin, db, row, providers);
+      if (outcome === "sent") sent++;
+      const wait = typeof outcome === "object" ? outcome.wait : null;
+      const done = await db.rpc("ai_reply_done", { p_conversation_id: row.conversation_id, p_lock: row.locked_until, p_wait_until: wait as string });
       if (done.error) log.error("engine: an AI reply could not be let go", { code: `DB_${done.error.code}`, ...ids });
     } catch (failure) {
       log.error("engine: an AI reply stopped", { code: failureCode(failure), ...ids }); // its lease runs out; the next claim tries again
@@ -121,8 +126,8 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
 
   const pause = conversation.data as { ai_pause: string | null; ai_paused_at: string | null };
   const lastStaffAt = (staff.data?.[0] as { created_at: string } | undefined)?.created_at ?? null;
-  const open = hoursState({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now }).open;
-  if (switches.auto_pilot && !row.quiet && open && pauseOf({ aiPause: pause.ai_pause, aiPausedAt: pause.ai_paused_at, lastStaffAt, now }) === null) {
+  const state = hoursState({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now });
+  if (switches.auto_pilot && pauseOf({ aiPause: pause.ai_pause, aiPausedAt: pause.ai_paused_at, lastStaffAt, now }) === null) {
     const handover = async (reason: HandoverReason): Promise<Outcome> => {
       must(
         await db.rpc("ai_reply_handover", { p_conversation_id: row.conversation_id, p_reason: reason, p_title: `Reply to ${firstName ?? "this contact"}: ${HANDOVER_WORDS[reason]}`, p_key: String(newest.id) }),
@@ -130,6 +135,12 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       );
       return "handover";
     };
+    if (row.late) return handover("late");
+    if (!state.open || row.quiet_until) {
+      // the later of the opening and the end of the quiet hours; with no opening ahead (no hours set), the queue's 12-hour limit
+      const opens = state.open ? now.getTime() : state.opensAt ? Date.parse(state.opensAt) : now.getTime() + 12 * 3_600_000;
+      return { wait: new Date(Math.max(opens, row.quiet_until ? Date.parse(row.quiet_until) : 0)).toISOString() };
+    }
     const early = beforeCall({ burst, autoToday: (autos.data ?? []).length });
     if (early) return handover(early);
     const requestId = autoRequestId(row.client_id, newest.id);

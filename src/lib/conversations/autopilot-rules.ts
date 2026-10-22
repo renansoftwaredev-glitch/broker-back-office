@@ -2,12 +2,14 @@
 // instead of answering: the contact asks for a person; money, prices, payments, funding or credit come up; it has answered AUTO_PER_DAY
 // times in that conversation today; or its reply names a day or time the thread does not hold. When it is paused in a conversation: a
 // person paused it (until turned back on), a handover (until a team member replies), a team member's reply (STAFF_PAUSE_MS after it).
+// Ruling EN358: a text that comes while the business is closed or in the contact's quiet hours waits for both to allow, and is handed over
+// ("late") once it is 12 hours old [A] (the queue's own rule: ai_reply_claim, ai_reply_done).
 export const UNLOCK_AT = 20; // [A] EN339: suggested replies sent before Auto-pilot can be turned on
 export const SETTLE_SECONDS = 60; // [A] a burst of texts gets one answer
 export const AUTO_PER_DAY = 3; // [A] auto replies per conversation in 24 hours
 export const STAFF_PAUSE_MS = 24 * 3_600_000; // [A] a team member's reply pauses it in that conversation
 
-export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up";
+export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late";
 export type AiPause = "paused" | HandoverReason;
 
 /** Why it handed over, after "Auto-pilot handed this to a person: the contact ..." (staff only). */
@@ -18,6 +20,7 @@ export const HANDOVER_WORDS: Record<HandoverReason, string> = {
   limit: `it already answered ${AUTO_PER_DAY} times today in this conversation`,
   topic: "the contact asked about money, prices, dates or funding",
   used_up: "this month's AI replies are used up",
+  late: "it could not answer within 12 hours (the business was closed, or it was the contact's quiet hours)",
 };
 
 const PERSON = /\b(?:person|human|agent|manager|representative|operator|call me|(?:talk|speak) (?:to|with) (?:someone|somebody|anyone|a real))\b/i;

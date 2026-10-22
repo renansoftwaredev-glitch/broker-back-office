@@ -3287,7 +3287,7 @@ isOneToOne: false
 { Args: { "p_limit": number }; Returns: Json
                            },
 "ai_reply_done":
-{ Args: { "p_client_id": number,"p_conversation_id": number,"p_lock": string }; Returns: boolean
+{ Args: { "p_client_id": number,"p_conversation_id": number,"p_lock": string,"p_wait_until": string }; Returns: boolean
                            },
 "ai_reply_handover":
 { Args: { "p_client_id": number,"p_conversation_id": number,"p_key": string,"p_reason": string,"p_title": string }; Returns: undefined

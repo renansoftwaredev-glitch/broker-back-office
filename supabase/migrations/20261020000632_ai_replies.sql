@@ -12,7 +12,9 @@
 --  5. conversations.ai_pause / ai_paused_at: Auto-pilot paused in one conversation, by a person ('paused', conversation_ai_pause) or by a
 --     handover (its reason). A handover pause lasts until a team member replies; the app reads that from the messages.
 --  6. private.ai_reply_queue: a conversation with a new text, waiting its settle time [A] (so a burst gets one answer), claimed with a
---     2-minute lease (ai_reply_claim, cross-client, service role), let go by ai_reply_done. Given up after 3 stopped tries [A].
+--     2-minute lease (ai_reply_claim, cross-client, service role), let go by ai_reply_done. Given up after 3 stopped tries [A]. Ruling EN358:
+--     a burst that comes while the business is closed or in the contact's quiet hours waits (ai_reply_done with a wait time) and is
+--     answered once both allow, if it is under 12 hours old [A] and no team member has replied since; at 12 hours it is handed over.
 --  7. ai_reply_handover: the pause, the tag "needs_a_person" and a task for the contact's owner (or each agency owner when unassigned).
 --  8. conversation_suggestions: the one waiting auto-suggestion per conversation (the words, which passed the reply checks, and its nonce).
 -- Nothing is re-created; send_gate, call_record and health_check are untouched. No overloads.
@@ -170,7 +172,7 @@ grant execute on function public.ai_replies_set(bigint, boolean, boolean) to aut
 -- ---------------------------------------------------------------- 5. the pause in a conversation
 
 alter table public.conversations
-  add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up')),
+  add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late')),
   add column ai_paused_at timestamptz,
   add constraint conversations_ai_paused_check check ((ai_pause is null) = (ai_paused_at is null));
 
@@ -234,10 +236,11 @@ $$;
 revoke execute on function public.ai_reply_queue_add(bigint, bigint, int) from public, anon, authenticated, service_role;
 grant execute on function public.ai_reply_queue_add(bigint, bigint, int) to service_role;
 
--- The due conversations, across clients, each with a 2-minute lease: [{conversation_id, client_id, contact_id, locked_until, quiet}]. A
--- row whose client is deleted or paused, or whose contact stopped texts or has Do not disturb for texts, is dropped (nothing could be sent,
--- and no AI is spent on it); `quiet`: the contact's quiet hours now (Auto-pilot waits; a suggestion may still be written). A row tried 3
--- times [A] without being let go is given up.
+-- The due conversations, across clients, each with a 2-minute lease: [{conversation_id, client_id, contact_id, locked_until, quiet_until,
+-- late}]. A row whose client is deleted or paused, or whose contact stopped texts or has Do not disturb for texts, is dropped (nothing could
+-- be sent, and no AI is spent on it). `quiet_until`: the end of the contact's quiet hours when they are on now, else null (Auto-pilot
+-- waits for it, EN358; a suggestion may still be written). `late`: the burst's newest text is 12 hours old or more [A] (EN358: Auto-pilot
+-- hands it over instead of answering). A row tried 3 times [A] without being let go is given up.
 create function public.ai_reply_claim(p_limit int) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -251,7 +254,7 @@ begin
   end if;
   delete from private.ai_reply_queue q where q.tries >= 3 and q.locked_until < clock_timestamp();
   for r in
-    select q.conversation_id, q.client_id, v.contact_id, k.phone
+    select q.conversation_id, q.client_id, q.queued_at, v.contact_id, k.phone
     from private.ai_reply_queue q
     join public.conversations v on v.id = q.conversation_id
     join public.contacts k on k.id = v.contact_id and k.client_id = v.client_id
@@ -271,7 +274,8 @@ begin
     v_lock := clock_timestamp() + interval '2 minutes';
     update private.ai_reply_queue q set locked_until = v_lock, tries = q.tries + 1 where q.conversation_id = r.conversation_id;
     v_out := v_out || jsonb_build_object('conversation_id', r.conversation_id, 'client_id', r.client_id, 'contact_id', r.contact_id, 'locked_until', v_lock,
-                                         'quiet', private.scheduled_quiet_until(r.client_id, r.contact_id, now()) is not null);
+                                         'quiet_until', private.scheduled_quiet_until(r.client_id, r.contact_id, now()),
+                                         'late', r.queued_at <= clock_timestamp() - interval '12 hours');
   end loop;
   return v_out;
 end;
@@ -280,10 +284,24 @@ revoke execute on function public.ai_reply_claim(int) from public, anon, authent
 grant execute on function public.ai_reply_claim(int) to service_role;
 
 -- Let go of a claim: true when removed; false when a text came in since the claim (it stays queued for that one) or the lease was lost.
-create function public.ai_reply_done(p_client_id bigint, p_conversation_id bigint, p_lock timestamptz) returns boolean
+-- EN358: with p_wait_until (the business closed or the contact's quiet hours on), the row stays queued, due at p_wait_until but never later
+-- than 12 hours [A] after the burst's newest text (then the claim reads it as late and Auto-pilot hands it over); true when kept so.
+create function public.ai_reply_done(p_client_id bigint, p_conversation_id bigint, p_lock timestamptz, p_wait_until timestamptz) returns boolean
 language plpgsql security definer set search_path = ''
 as $$
 begin
+  if p_wait_until is not null then
+    update private.ai_reply_queue q
+    set due_at = least(p_wait_until, q.queued_at + interval '12 hours'), locked_until = null, tries = 0
+    where q.conversation_id = p_conversation_id and q.client_id = p_client_id and q.locked_until = p_lock
+      and q.queued_at <= p_lock - interval '2 minutes';
+    if found then
+      return true;
+    end if;
+    update private.ai_reply_queue q set locked_until = null
+    where q.conversation_id = p_conversation_id and q.client_id = p_client_id and q.locked_until = p_lock;
+    return false;
+  end if;
   delete from private.ai_reply_queue q
   where q.conversation_id = p_conversation_id and q.client_id = p_client_id and q.locked_until = p_lock and q.queued_at <= p_lock - interval '2 minutes';
   if found then
@@ -294,8 +312,8 @@ begin
   return false;
 end;
 $$;
-revoke execute on function public.ai_reply_done(bigint, bigint, timestamptz) from public, anon, authenticated, service_role;
-grant execute on function public.ai_reply_done(bigint, bigint, timestamptz) to service_role;
+revoke execute on function public.ai_reply_done(bigint, bigint, timestamptz, timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.ai_reply_done(bigint, bigint, timestamptz, timestamptz) to service_role;
 
 -- ---------------------------------------------------------------- 7. the handover
 
@@ -308,7 +326,7 @@ declare
   v_contact bigint;
   v_owner uuid;
 begin
-  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up') then
+  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late') then
     raise exception 'unknown handover reason' using errcode = '22023';
   end if;
   if p_title is null or char_length(btrim(p_title)) not between 1 and 200 or p_key is null or p_key !~ '^[A-Za-z0-9_-]{1,40}$' then
