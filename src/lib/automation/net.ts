@@ -4,8 +4,10 @@
 // was checked, so a second DNS answer (rebinding) can never swap it; no redirect is followed; the answer is read up to 64 KB and only its
 // status (and a Retry-After) comes back. Every failure leaves as a ProviderError holding a code, never the URL, a header or the body.
 // Not "server-only": run.ts uses it as the engine's default post, and the route and the tests import run.ts. Node built-ins only.
+// The audit's reader (Task 4) reads pages through the same door: createSafePage may also read http on port 80, and returns the headers it
+// needs, and a certificate the handshake refused is its own code there (PAGE_CERTIFICATE).
 import dns from "node:dns";
-import type { ClientRequest, IncomingMessage } from "node:http";
+import http, { type ClientRequest, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
 import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { notSent, retryAfterMs } from "@/lib/connectors/http";
@@ -47,6 +49,9 @@ export function isBlockedAddress(ip: string): boolean {
   }
 }
 
+// Node's codes for a certificate the TLS handshake refused (expired, self-signed, another host's, an unknown issuer).
+const CERTIFICATE = /CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE/;
+
 // Permanent, and nothing was sent.
 const refused = (code: "WEBHOOK_URL_REFUSED" | "WEBHOOK_ADDRESS_REFUSED" | "WEBHOOK_REQUEST_INVALID") => new ProviderError(code, 400, false, null);
 
@@ -56,19 +61,23 @@ export type SafePostOptions = {
   timeoutMs?: number; // the whole call, lookup to last byte read; default 10 s
   maxBytes?: number; // of the answer's body; default 64 KB
 };
+// The audit's reader only: http on port 80 too, through its own request function (Node's http.request by default).
+export type SafePageOptions = SafePostOptions & { allowHttp?: boolean; httpRequest?: typeof http.request };
 
-type Answer = { status: number; retryAfterMs: number | null; location: string | null; body: string };
+type Answer = { status: number; retryAfterMs: number | null; location: string | null; body: string; headers: IncomingHttpHeaders; cut: boolean };
 
 // One request through the guard. A POST sends `body`; a GET sends nothing and keeps the answer's body (up to maxBytes) as text.
-function createSafeRequest(opts: SafePostOptions) {
+function createSafeRequest(opts: SafePageOptions, certificateCode = false) {
   const { timeoutMs = 10_000, maxBytes = 65_536 } = opts;
   return (method: "GET" | "POST", url: string, body: string | null, headers: Record<string, string>): Promise<Answer> => {
-    // read when called, not when made: the defaults are Node's own
-    const lookup = opts.lookup ?? dns.lookup;
-    const request = opts.request ?? https.request;
     const keep = method === "GET";
     const target = URL.canParse(url) ? new URL(url) : null;
-    if (!target || target.protocol !== "https:" || target.port !== "") return Promise.reject(refused("WEBHOOK_URL_REFUSED")); // "" is 443
+    const plain = opts.allowHttp === true && target?.protocol === "http:";
+    // "" is the scheme's own port: 443, or 80 for http when it is allowed
+    if (!target || !(target.protocol === "https:" || plain) || target.port !== "") return Promise.reject(refused("WEBHOOK_URL_REFUSED"));
+    // read when called, not when made: the defaults are Node's own
+    const lookup = opts.lookup ?? dns.lookup;
+    const request = plain ? (opts.httpRequest ?? http.request) : (opts.request ?? https.request);
     const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
     // Node looks nothing up for an IP literal, so a literal is checked here and connected to as it is.
     const literal = isIP(host) !== 0;
@@ -77,11 +86,12 @@ function createSafeRequest(opts: SafePostOptions) {
     return new Promise((resolve, reject) => {
       let settled = false;
       let addressRefused = false;
-      // the TLS connection is up: from here a byte of the request may have left; before it (DNS, TCP, the handshake) none has
+      // the TLS connection is up (the TCP one for http): from here a byte of the request may have left; before it none has
       let connected = false;
-      let answer: Omit<Answer, "body"> | null = null;
+      let cut = false;
+      let answer: Omit<Answer, "body" | "cut"> | null = null;
       const chunks: Buffer[] = [];
-      const answered = () => ({ ...answer!, body: Buffer.concat(chunks).toString("utf8") });
+      const answered = () => ({ ...answer!, body: Buffer.concat(chunks).toString("utf8"), cut });
       let req: ClientRequest | undefined;
       let res: IncomingMessage | undefined;
       const settle = (outcome: () => void) => {
@@ -114,24 +124,32 @@ function createSafeRequest(opts: SafePostOptions) {
         req = request(
           {
             hostname: host,
-            port: 443,
+            port: plain ? 80 : 443,
             path: target.pathname + target.search,
             method,
             headers: body === null ? headers : { ...headers, "content-length": String(Buffer.byteLength(body)) },
             agent: false, // a socket of its own, connected to an address checked for this call
-            ...(literal ? {} : { lookup: guard, servername: host }),
+            ...(literal ? {} : { lookup: guard, ...(plain ? {} : { servername: host }) }),
           },
           (response) => {
             res = response;
             // a 3xx is a status like any other: https.request follows nothing
             const location = response.headers.location;
-            answer = { status: response.statusCode ?? 0, retryAfterMs: retryAfterMs(response.headers["retry-after"] ?? null), location: typeof location === "string" ? location : null };
+            answer = {
+              status: response.statusCode ?? 0,
+              retryAfterMs: retryAfterMs(response.headers["retry-after"] ?? null),
+              location: typeof location === "string" ? location : null,
+              headers: response.headers,
+            };
             const done = () => settle(() => resolve(answered()));
             let read = 0;
             response.on("data", (chunk: Buffer) => {
               if (keep) chunks.push(chunk.subarray(0, Math.max(0, maxBytes - read)));
               read += chunk.length;
-              if (read >= maxBytes) done(); // the rest is never read
+              if (read >= maxBytes) {
+                cut = true;
+                done(); // the rest is never read
+              }
             });
             response.on("end", done);
             response.on("error", done); // the answer came; a body that breaks off does not change it
@@ -141,11 +159,12 @@ function createSafeRequest(opts: SafePostOptions) {
         // Node refused to build the request (a header value it cannot send, for example): nothing left, and a retry would fail the same way
         return settle(() => reject(refused("WEBHOOK_REQUEST_INVALID")));
       }
-      req.on("socket", (socket) => socket.once("secureConnect", () => void (connected = true)));
+      req.on("socket", (socket) => socket.once(plain ? "connect" : "secureConnect", () => void (connected = true)));
       req.on("error", (error) =>
         settle(() => {
           if (answer) resolve(answered());
           else if (addressRefused) reject(refused("WEBHOOK_ADDRESS_REFUSED"));
+          else if (certificateCode && CERTIFICATE.test(String((error as { code?: unknown }).code ?? ""))) reject(new ProviderError("PAGE_CERTIFICATE", null, false, null)); // nothing left
           else if (notSent(error)) reject(new ProviderError("WEBHOOK_UNREACHABLE", null, false, null)); // no DNS answer, no connection
           else reject(new ProviderError("WEBHOOK_NETWORK", null, connected, null)); // after the handshake it may have got through
         }),
@@ -169,6 +188,22 @@ export function createSafeGet(opts: SafePostOptions = {}): SafeGet {
   return (url) => send("GET", url, null, { accept: "text/html, text/plain;q=0.9, */*;q=0.1" }).then(({ status, location, body }) => ({ status, location, text: body }));
 }
 export const safeGet = createSafeGet();
+
+// Audit Task 4: a public page for the audit's reader. The caller sends its own headers (the bot's agent string); `cut` is true when the
+// body was longer than maxBytes and was cut there.
+export type SafePage = (url: string, headers: Record<string, string>) => Promise<{ status: number; location: string | null; text: string; contentType: string | null; hsts: boolean; cut: boolean }>;
+export function createSafePage(opts: SafePageOptions = {}): SafePage {
+  const send = createSafeRequest(opts, true);
+  return (url, headers) =>
+    send("GET", url, null, headers).then(({ status, location, body, headers: answer, cut }) => ({
+      status,
+      location,
+      text: body,
+      contentType: answer["content-type"] ?? null,
+      hsts: answer["strict-transport-security"] !== undefined,
+      cut,
+    }));
+}
 
 /** The engine's default post (run.ts). */
 export const safePost = createSafePost();

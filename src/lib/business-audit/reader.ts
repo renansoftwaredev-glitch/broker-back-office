@@ -1,0 +1,162 @@
+// The audit's reader (spec §14): public pages only, through the engine's SSRF guard (createSafePage: every address checked, the socket
+// pinned to it, http on port 80 and https on 443 only). It obeys robots.txt (robots.ts) for each origin it reads, never sends a query
+// string, a cookie or an auth header, keeps text/html only, cuts a page at 2 MB, waits at least a second (or the site's Crawl-delay)
+// between requests to one site, and follows at most 3 redirects for a page, each within the site or from http to https.
+// ponytail: a long Crawl-delay is waited out here; the worker's budget (Task 7) decides how many pages one run reads.
+import "server-only";
+import { createHash } from "node:crypto";
+import type dns from "node:dns";
+import type http from "node:http";
+import type https from "node:https";
+import { ProviderError } from "@/lib/automation/errors";
+import { createSafePage, type SafePage } from "@/lib/automation/net";
+import { defaultSleep } from "@/lib/ghl/throttle";
+import { siteHost } from "./parse";
+import { crawlDelayMs, isAllowed, robotsFrom, type RobotsRules } from "./robots";
+import { BOT_TOKEN, READER_MAX_BYTES, READER_MAX_REDIRECTS, READER_MIN_GAP_MS, READER_TIMEOUT_MS, ROBOTS_MAX_BYTES, ROBOTS_MAX_REDIRECTS } from "./thresholds";
+
+export type ReaderCode =
+  | "READER_URL_REFUSED"
+  | "READER_ADDRESS_REFUSED"
+  | "READER_TOO_LARGE"
+  | "READER_TIMEOUT"
+  | "READER_NOT_HTML"
+  | "READER_REDIRECT_REFUSED"
+  | "READER_CERTIFICATE"
+  | "READER_UNREACHABLE"
+  | "ROBOTS_DISALLOWED";
+
+// `html` only for a 2xx text/html answer (cut, with READER_TOO_LARGE, past 2 MB); `hsts` is the final answer's Strict-Transport-Security.
+export type PageResult = {
+  url: string;
+  final_url: string;
+  status: number;
+  fetched_at: string;
+  html: string | null;
+  sha256: string | null;
+  hsts: boolean;
+  code: ReaderCode | null;
+};
+// `code` when robots.txt could not be asked at all (the address, the certificate, no answer): its rules then close the site.
+export type RobotsResult = { rules: RobotsRules; status: number | null; code: ReaderCode | null };
+
+export type Reader = { robots(origin: string): Promise<RobotsResult>; page(url: string): Promise<PageResult> };
+
+type ReaderOptions = {
+  lookup?: typeof dns.lookup;
+  request?: typeof https.request;
+  httpRequest?: typeof http.request;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => Date;
+};
+
+const CODES: Record<string, ReaderCode> = {
+  WEBHOOK_URL_REFUSED: "READER_URL_REFUSED",
+  WEBHOOK_ADDRESS_REFUSED: "READER_ADDRESS_REFUSED",
+  WEBHOOK_TIMEOUT: "READER_TIMEOUT",
+  PAGE_CERTIFICATE: "READER_CERTIFICATE",
+};
+const codeOf = (error: unknown): ReaderCode => (error instanceof ProviderError ? CODES[error.code] : undefined) ?? "READER_UNREACHABLE";
+
+// http or https on its own port, with no credentials; the query and fragment are dropped, never sent.
+function clean(href: string, base?: string): URL | null {
+  if (!URL.canParse(href, base)) return null;
+  const url = new URL(href, base);
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.port !== "" || url.username || url.password) return null;
+  url.search = "";
+  url.hash = "";
+  return url;
+}
+
+// "TrifectaAuditBot/1.0 (+info page)", the info page from AUDIT_BOT_INFO_URL when it is set (spec §14, "For Renan" item 3).
+const agent = () => {
+  const info = process.env.AUDIT_BOT_INFO_URL?.trim();
+  return info ? `${BOT_TOKEN}/1.0 (+${info})` : `${BOT_TOKEN}/1.0`;
+};
+
+const isRedirect = (status: number, location: string | null) => status >= 300 && status < 400 && location !== null;
+
+export function createReader(opts: ReaderOptions = {}): Reader {
+  const sleep = opts.sleep ?? defaultSleep;
+  const now = opts.now ?? (() => new Date());
+  const net = { lookup: opts.lookup, request: opts.request, httpRequest: opts.httpRequest, allowHttp: true, timeoutMs: READER_TIMEOUT_MS };
+  const getPage = createSafePage({ ...net, maxBytes: READER_MAX_BYTES });
+  const getRobots = createSafePage({ ...net, maxBytes: ROBOTS_MAX_BYTES });
+  const last = new Map<string, number>(); // site -> when it was last asked
+  const delay = new Map<string, number>(); // site -> the longest Crawl-delay its robots.txt files ask for
+  const robotsByOrigin = new Map<string, Promise<RobotsResult>>(); // for this reader's life, one audit run: far under RFC 9309's 24 h
+
+  // Waits for the site's gap, then asks.
+  const ask = async (get: SafePage, url: string, accept: string) => {
+    const site = siteHost(url);
+    const before = last.get(site);
+    if (before !== undefined) {
+      const wait = before + Math.max(READER_MIN_GAP_MS, delay.get(site) ?? 0) - now().getTime();
+      if (wait > 0) await sleep(wait);
+    }
+    last.set(site, now().getTime());
+    return get(url, { "user-agent": agent(), accept });
+  };
+
+  const fetchRobots = async (origin: string): Promise<RobotsResult> => {
+    let url = `${origin}/robots.txt`;
+    for (let hop = 0; hop <= ROBOTS_MAX_REDIRECTS; hop++) {
+      let answer;
+      try {
+        answer = await ask(getRobots, url, "text/plain");
+      } catch (error) {
+        return { rules: robotsFrom(null, null), status: null, code: codeOf(error) };
+      }
+      // RFC 9309 §2.3.1.2: at least five redirects, even to another host; each is checked by the guard again
+      const next = isRedirect(answer.status, answer.location) ? clean(answer.location!, url) : null;
+      if (next) {
+        url = next.href;
+        continue;
+      }
+      const rules = robotsFrom(answer.status, isRedirect(answer.status, answer.location) ? null : answer.text);
+      const site = siteHost(origin);
+      delay.set(site, Math.max(delay.get(site) ?? 0, crawlDelayMs(rules)));
+      return { rules, status: answer.status, code: null };
+    }
+    return { rules: robotsFrom(null, null), status: null, code: null }; // more redirects than that: no answer, so closed
+  };
+
+  const robots = (origin: string) => {
+    let result = robotsByOrigin.get(origin);
+    if (!result) robotsByOrigin.set(origin, (result = fetchRobots(origin)));
+    return result;
+  };
+
+  const page = async (input: string): Promise<PageResult> => {
+    const done = (over: Partial<PageResult>): PageResult => ({
+      url: input, final_url: input, status: 0, fetched_at: now().toISOString(), html: null, sha256: null, hsts: false, code: null, ...over,
+    });
+    let url = clean(input);
+    if (!url) return done({ code: "READER_URL_REFUSED" });
+    for (let hop = 0; ; hop++) {
+      const allowed = await robots(url.origin);
+      if (allowed.code) return done({ final_url: url.href, code: allowed.code });
+      if (!isAllowed(allowed.rules, url.pathname)) return done({ final_url: url.href, code: "ROBOTS_DISALLOWED" });
+      let answer;
+      try {
+        answer = await ask(getPage, url.href, "text/html");
+      } catch (error) {
+        return done({ final_url: url.href, code: codeOf(error) });
+      }
+      const at = { final_url: url.href, status: answer.status, hsts: answer.hsts };
+      if (isRedirect(answer.status, answer.location)) {
+        const next = clean(answer.location!, url.href);
+        const within = next !== null && siteHost(next.href) === siteHost(url.href) && !(url.protocol === "https:" && next.protocol === "http:");
+        if (!within || hop >= READER_MAX_REDIRECTS) return done({ ...at, code: "READER_REDIRECT_REFUSED" });
+        url = next;
+        continue;
+      }
+      if (answer.status < 200 || answer.status >= 300) return done(at);
+      if (!/^text\/html(?:\s*;|$)/i.test(answer.contentType?.trim() ?? "")) return done({ ...at, code: "READER_NOT_HTML" });
+      const sha256 = createHash("sha256").update(answer.text).digest("hex");
+      return done({ ...at, html: answer.text, sha256, code: answer.cut ? "READER_TOO_LARGE" : null });
+    }
+  };
+
+  return { robots, page };
+}

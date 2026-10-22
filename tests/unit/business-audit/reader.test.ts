@@ -1,0 +1,177 @@
+// The audit's reader (spec §14) against a fake dns.lookup and fake http and https requests: nothing here opens a socket. As in
+// net.test.ts, the fake request asks options.lookup for the addresses when there is a host name, and "connects" to what it hands back.
+import { EventEmitter } from "node:events";
+import type https from "node:https";
+import { Readable } from "node:stream";
+import { afterEach, expect, test, vi } from "vitest";
+import { createReader } from "@/lib/business-audit/reader";
+import { READER_MAX_BYTES } from "@/lib/business-audit/thresholds";
+
+type Address = { address: string; family: number };
+type Page = { status: number; body?: string; bytes?: number; headers?: Record<string, string> } | { error: string };
+const PUBLIC: Address[] = [{ address: "93.184.216.34", family: 4 }];
+const HTML = { "content-type": "text/html; charset=utf-8" };
+
+const fakeDns = (addresses: Address[]) =>
+  vi.fn((_host: string, _options: unknown, callback: (error: null, addresses: Address[]) => void) => void process.nextTick(() => callback(null, addresses)));
+
+// One fake for http and https: `site` answers each "scheme://host/path" (a missing one is a 404); every call is recorded with the time.
+function fakeSite(site: Record<string, Page>, clock: () => number) {
+  const calls: { url: string; headers: Record<string, string>; at: number; connectedTo: Address[] }[] = [];
+  const make = (scheme: "http" | "https") =>
+    vi.fn((options: https.RequestOptions, onResponse: (res: Readable) => void) => {
+      const req = Object.assign(new EventEmitter(), { destroy() {}, end() {} });
+      const url = `${scheme}://${options.hostname}${options.path}`;
+      const call = { url, headers: options.headers as Record<string, string>, at: clock(), connectedTo: [] as Address[] };
+      calls.push(call);
+      req.end = () =>
+        process.nextTick(() => {
+          req.emit("socket", new EventEmitter());
+          const answer = () => {
+            const page: Page = site[url] ?? { status: 404, body: "", headers: HTML };
+            if ("error" in page) return void req.emit("error", Object.assign(new Error(page.error), { code: page.error }));
+            let left = page.bytes ?? 0;
+            const res = page.bytes
+              ? new Readable({ read() { if (left <= 0) return void this.push(null); left -= 65_536; this.push(Buffer.alloc(65_536, 97)); } })
+              : Readable.from([Buffer.from(page.body ?? "")]);
+            onResponse(Object.assign(res, { statusCode: page.status, headers: page.headers ?? HTML }));
+          };
+          if (!options.lookup) return answer();
+          options.lookup(String(options.hostname), { all: true }, (error, addresses) => {
+            if (error) return void req.emit("error", error);
+            call.connectedTo = addresses as Address[];
+            answer();
+          });
+        });
+      return req;
+    });
+  const httpsRequest = make("https");
+  const httpRequest = make("http");
+  return { calls, request: httpsRequest as unknown as typeof https.request, httpRequest: httpRequest as never, spies: [httpsRequest, httpRequest] };
+}
+
+// A reader on a fake clock: sleep moves the clock, so the gaps between requests can be read from the calls.
+function setup(site: Record<string, Page>, addresses = PUBLIC) {
+  let now = Date.parse("2026-10-22T15:00:00Z");
+  const slept: number[] = [];
+  const fake = fakeSite(site, () => now);
+  const reader = createReader({
+    lookup: fakeDns(addresses) as never,
+    request: fake.request,
+    httpRequest: fake.httpRequest,
+    sleep: async (ms) => void (slept.push(ms), (now += ms)),
+    now: () => new Date(now),
+  });
+  return { reader, calls: fake.calls, slept, spies: fake.spies };
+}
+
+afterEach(() => vi.unstubAllEnvs());
+
+test.each(["http://127.0.0.1/", "https://[::ffff:10.0.0.1]/", "https://lumen.example:8080/", "ftp://lumen.example/"])("the reader refuses %s", async (url) => {
+  const { reader, spies } = setup({});
+  const result = await reader.page(url);
+  expect(result).toMatchObject({ url, status: 0, html: null, sha256: null });
+  expect(["READER_URL_REFUSED", "READER_ADDRESS_REFUSED"]).toContain(result.code);
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+});
+
+test("a host resolving to 169.254.169.254 is refused before connecting", async () => {
+  const { reader, calls } = setup({ "https://lumen.example/": { status: 200, body: "<p>x</p>" } }, [{ address: "169.254.169.254", family: 4 }]);
+  expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "READER_ADDRESS_REFUSED", html: null });
+  expect(calls.flatMap((c) => c.connectedTo)).toEqual([]);
+});
+
+test("a redirect to another site is refused", async () => {
+  const { reader, calls } = setup({ "https://lumen.example/": { status: 302, headers: { location: "https://elsewhere.example/" } } });
+  expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "READER_REDIRECT_REFUSED", status: 302, html: null });
+  expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt", "https://lumen.example/"]);
+});
+
+test("a redirect from http to https on the same site is followed, and each origin's robots.txt is read", async () => {
+  const { reader, calls } = setup({
+    "http://lumen.example/": { status: 301, headers: { location: "https://www.lumen.example/" } },
+    "https://www.lumen.example/": { status: 200, body: "<h1>Lumen</h1>", headers: { ...HTML, "strict-transport-security": "max-age=600" } },
+  });
+  const result = await reader.page("http://lumen.example/");
+  expect(result).toMatchObject({ url: "http://lumen.example/", final_url: "https://www.lumen.example/", status: 200, html: "<h1>Lumen</h1>", code: null, hsts: true });
+  expect(result.sha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(result.fetched_at).toBe("2026-10-22T15:00:03.000Z"); // after the 1 s gaps on lumen.example
+  expect(calls.map((c) => c.url)).toEqual(["http://lumen.example/robots.txt", "http://lumen.example/", "https://www.lumen.example/robots.txt", "https://www.lumen.example/"]);
+});
+
+test("more than three redirects are refused, and a redirect from https to http is refused", async () => {
+  const hops = Object.fromEntries([0, 1, 2, 3].map((i) => [`https://lumen.example/r${i}`, { status: 301, headers: { location: `/r${i + 1}` } }]));
+  expect(await setup(hops).reader.page("https://lumen.example/r0")).toMatchObject({ code: "READER_REDIRECT_REFUSED" });
+  const down = { "https://lumen.example/": { status: 301, headers: { location: "http://lumen.example/" } } };
+  expect(await setup(down).reader.page("https://lumen.example/")).toMatchObject({ code: "READER_REDIRECT_REFUSED" });
+});
+
+test("a page over 2 MB is cut and marked too large", async () => {
+  const { reader } = setup({ "https://lumen.example/": { status: 200, bytes: 3 * 1024 * 1024 } });
+  const result = await reader.page("https://lumen.example/");
+  expect(result.code).toBe("READER_TOO_LARGE");
+  expect(result.html!.length).toBe(READER_MAX_BYTES);
+  expect(READER_MAX_BYTES).toBe(2 * 1024 * 1024);
+});
+
+test("a robots-closed page is not requested", async () => {
+  const { reader, calls } = setup({ "https://lumen.example/robots.txt": { status: 200, body: "User-agent: *\nDisallow: /private\n", headers: { "content-type": "text/plain" } } });
+  expect(await reader.page("https://lumen.example/private/x")).toMatchObject({ code: "ROBOTS_DISALLOWED", status: 0, html: null });
+  expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
+});
+
+test("a robots.txt that answers 5xx closes the site; one that answers 404 opens it", async () => {
+  const closed = setup({ "https://lumen.example/robots.txt": { status: 503, body: "" } });
+  expect(await closed.reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED" });
+  const open = setup({ "https://lumen.example/": { status: 200, body: "<p>hi</p>" } });
+  expect(await open.reader.page("https://lumen.example/")).toMatchObject({ code: null, html: "<p>hi</p>" });
+});
+
+test("robots.txt follows up to five redirects, even to another host", async () => {
+  const { reader } = setup({
+    "https://lumen.example/robots.txt": { status: 301, headers: { location: "https://cdn.example/lumen/robots.txt" } },
+    "https://cdn.example/lumen/robots.txt": { status: 200, body: "User-agent: TrifectaAuditBot\nDisallow: /\n", headers: { "content-type": "text/plain" } },
+  });
+  expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED" });
+});
+
+test("two requests to one host are at least the crawl delay apart, and at least 1 s without one", async () => {
+  const slow = setup({ "https://lumen.example/robots.txt": { status: 200, body: "User-agent: *\nCrawl-delay: 3\n", headers: { "content-type": "text/plain" } } });
+  await slow.reader.page("https://lumen.example/a");
+  await slow.reader.page("https://lumen.example/b");
+  const at = slow.calls.map((c) => c.at);
+  expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(1_000); // robots.txt itself, before its delay was known
+  expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(3_000);
+  const quick = setup({});
+  await quick.reader.page("https://lumen.example/a");
+  await quick.reader.page("https://lumen.example/b");
+  const gaps = quick.calls.slice(1).map((c, i) => c.at - quick.calls[i]!.at);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(1_000);
+});
+
+test("the agent string names TrifectaAuditBot and its info page, and no cookie or auth header is sent", async () => {
+  vi.stubEnv("AUDIT_BOT_INFO_URL", "https://trifecta.example/bot");
+  const { reader, calls } = setup({ "https://lumen.example/": { status: 200, body: "<p>x</p>" } });
+  await reader.page("https://lumen.example/");
+  for (const call of calls) {
+    expect(call.headers["user-agent"]).toBe("TrifectaAuditBot/1.0 (+https://trifecta.example/bot)");
+    expect(Object.keys(call.headers).map((h) => h.toLowerCase())).not.toEqual(expect.arrayContaining(["cookie"]));
+    expect(Object.keys(call.headers).map((h) => h.toLowerCase())).not.toContain("authorization");
+  }
+  vi.stubEnv("AUDIT_BOT_INFO_URL", "");
+  const bare = setup({});
+  await bare.reader.page("https://lumen.example/");
+  expect(bare.calls[0]!.headers["user-agent"]).toBe("TrifectaAuditBot/1.0");
+});
+
+test("a query string is never sent, and a page that is not HTML keeps no body", async () => {
+  const { reader, calls } = setup({ "https://lumen.example/menu": { status: 200, body: "%PDF-1.7", headers: { "content-type": "application/pdf" } } });
+  expect(await reader.page("https://lumen.example/menu?utm=x#top")).toMatchObject({ code: "READER_NOT_HTML", html: null, sha256: null, status: 200 });
+  expect(calls.at(-1)!.url).toBe("https://lumen.example/menu");
+});
+
+test("a certificate the handshake refuses is READER_CERTIFICATE; a 404 is a status with no body and no code", async () => {
+  const bad = setup({ "https://lumen.example/robots.txt": { error: "CERT_HAS_EXPIRED" }, "https://lumen.example/": { error: "CERT_HAS_EXPIRED" } });
+  expect(await bad.reader.page("https://lumen.example/")).toMatchObject({ code: "READER_CERTIFICATE", html: null });
+  expect(await setup({}).reader.page("https://lumen.example/gone")).toMatchObject({ code: null, status: 404, html: null });
+});

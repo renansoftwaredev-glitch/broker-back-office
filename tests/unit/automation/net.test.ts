@@ -6,7 +6,7 @@ import type https from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ProviderError } from "@/lib/automation/errors";
-import { createSafeGet, createSafePost, isBlockedAddress } from "@/lib/automation/net";
+import { createSafeGet, createSafePage, createSafePost, isBlockedAddress } from "@/lib/automation/net";
 
 type Address = { address: string; family: number };
 type FakeReq = EventEmitter & { end(body?: string): void; destroy(): void; destroyed: boolean };
@@ -348,5 +348,56 @@ describe("createSafeGet", () => {
     await expect(get("https://intranet.example/")).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
     expect(spy).toHaveBeenCalledTimes(1);
     expect(calls[0]!.connectedTo).toEqual([]);
+  });
+});
+
+// Audit Task 4: the reader's GET is the same door. It may also read http on port 80 (a missing https is a finding), returns the content
+// type and HSTS header, says when the body was cut at maxBytes, and names a certificate the handshake refused (PAGE_CERTIFICATE; a
+// webhook's stays WEBHOOK_NETWORK, above).
+describe("createSafePage", () => {
+  const page = (statusCode: number, text: string, headers: Record<string, string> = {}) => Object.assign(Readable.from([Buffer.from(text)]), { statusCode, headers });
+  const HTML = { "content-type": "text/html; charset=utf-8", "strict-transport-security": "max-age=31536000" };
+
+  test("an https page comes back with its content type, its HSTS header and the headers sent", async () => {
+    const { request, calls } = fakeRequest(({ connect, respond }) => connect(() => respond(page(200, "<h1>Hi</h1>", HTML))));
+    const get = createSafePage({ lookup: fakeDns(PUBLIC) as never, request });
+    await expect(get("https://lumen.example/a", { "user-agent": "Bot/1.0" })).resolves.toEqual({
+      status: 200, location: null, text: "<h1>Hi</h1>", contentType: "text/html; charset=utf-8", hsts: true, cut: false,
+    });
+    expect(calls[0]!.options).toMatchObject({ method: "GET", hostname: "lumen.example", port: 443, path: "/a", servername: "lumen.example", headers: { "user-agent": "Bot/1.0" } });
+  });
+
+  test("http on port 80 is read only when allowed, through the same address check and its own request", async () => {
+    const https = fakeRequest(({ connect, respond }) => connect(() => respond(page(200, "x"))));
+    const http = fakeRequest(({ connect, respond }) => connect(() => respond(page(200, "<p>plain</p>", { "content-type": "text/html" }))));
+    const allowed = createSafePage({ lookup: fakeDns(PUBLIC) as never, request: https.request, httpRequest: http.request as never, allowHttp: true });
+    await expect(allowed("http://lumen.example/", {})).resolves.toMatchObject({ status: 200, text: "<p>plain</p>", hsts: false });
+    expect(http.calls[0]!.options).toMatchObject({ port: 80, path: "/" });
+    expect(http.calls[0]!.options.servername).toBeUndefined();
+    expect(http.calls[0]!.connectedTo).toEqual(PUBLIC);
+    expect(https.spy).not.toHaveBeenCalled();
+    await expect(allowed("http://lumen.example:8080/", {})).rejects.toMatchObject({ code: "WEBHOOK_URL_REFUSED" });
+    await expect(allowed("http://127.0.0.1/", {})).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+    const blocked = createSafePage({ lookup: fakeDns([{ address: "169.254.169.254", family: 4 }]) as never, request: https.request, httpRequest: http.request as never, allowHttp: true });
+    await expect(blocked("http://metadata.example/", {})).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+    // not allowed: refused before anything is sent, as for webhooks and the A2P review
+    await expect(createSafePage({ lookup: fakeDns(PUBLIC) as never, request: https.request, httpRequest: http.request as never })("http://lumen.example/", {})).rejects.toMatchObject({ code: "WEBHOOK_URL_REFUSED" });
+    expect(http.spy).toHaveBeenCalledTimes(2); // the page, and the metadata host, which connected nowhere
+    expect(http.calls[1]!.connectedTo).toEqual([]);
+  });
+
+  test("a body longer than maxBytes is cut there and says so", async () => {
+    let big: ReturnType<typeof response> | undefined;
+    const { request } = fakeRequest(({ connect, respond }) => connect(() => respond((big = response(200, { bytes: 3 * 1024 * 1024, headers: { "content-type": "text/html" } })).res)));
+    const read = await createSafePage({ lookup: fakeDns(PUBLIC) as never, request, maxBytes: 2 * 1024 * 1024 })("https://lumen.example/", {});
+    expect(read).toMatchObject({ status: 200, cut: true });
+    expect(read.text.length).toBe(2 * 1024 * 1024);
+    expect(big!.seen.bytes).toBeLessThan(3 * 1024 * 1024);
+  });
+
+  test.each(["CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_TLS_CERT_ALTNAME_INVALID", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"])("a handshake refused for %s is PAGE_CERTIFICATE for a page, with nothing sent", async (code) => {
+    const { request } = fakeRequest(({ req }) => req.emit("error", Object.assign(new Error("certificate"), { code })));
+    await expect(createSafePage({ lookup: fakeDns(PUBLIC) as never, request })("https://lumen.example/", {})).rejects.toMatchObject({ code: "PAGE_CERTIFICATE", reached: false });
+    await expect(createSafePost({ lookup: fakeDns(PUBLIC) as never, request })("https://hooks.example.com/x", "{}", HEADERS)).rejects.toMatchObject({ code: "WEBHOOK_NETWORK", reached: false });
   });
 });
