@@ -66,6 +66,18 @@ describe("replyProblem", () => {
   it("money or funding in the reply hands over", () => {
     expect(replyProblem("The price depends on the unit.", thread)).toBe("topic");
   });
+  // review m3: relative times count too; the business's own hours are held for times, never for days
+  it("a relative time the thread does not hold is unsure", () => {
+    for (const reply of ["A technician can come by this afternoon.", "We can be there in an hour.", "See you at noon.", "We'll call you today.", "How about this weekend?", "Back in 20 minutes."])
+      expect(replyProblem(reply, thread), reply).toBe("unsure");
+  });
+  it("the business's own hours count as held for times, not for days", () => {
+    const hours = "Open now, until 5:00 PM today. Hours (America/Chicago): Monday 8:00 AM to 5:00 PM; Friday 8:00 AM to 5:00 PM; Sunday closed.";
+    expect(replyProblem("We're open until 5:00 PM today.", thread, hours)).toBeNull();
+    expect(replyProblem("We open at 8:00 AM on Thursday.", thread, hours)).toBeNull();
+    expect(replyProblem("See you Friday.", thread, hours)).toBe("unsure");
+    expect(replyProblem("We're open until 5:00 PM today.", thread)).toBe("unsure");
+  });
 });
 
 describe("pauseOf", () => {

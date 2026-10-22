@@ -168,7 +168,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     }
     await spent(out);
     if (out.handover) return handover(out.handover);
-    const problem = replyProblem(out.output, input["thread.messages"] ?? "");
+    const problem = replyProblem(out.output, input["thread.messages"] ?? "", input["business.hours"] ?? "");
     if (problem) return handover(problem);
     // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes)
     if (claimProblems(out.output).length > 0) return handover("claim");

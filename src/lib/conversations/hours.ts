@@ -85,6 +85,8 @@ export function weekWords(hours: HoursRange[]): string {
 /** The AI's business.hours value: now, then the week; undefined when no hours are set (the key is left out). */
 export function hoursInput(p: { hours: HoursRange[]; closed: ClosedDay[]; timeZone: string; now: Date }): string | undefined {
   if (p.hours.length === 0) return undefined;
-  const words = hoursWords(hoursState(p), p.timeZone, p.now);
+  const state = hoursState(p);
+  // review m3: "today" after an open business's closing time, so a reply quoting it names nothing the AI was not given
+  const words = `${hoursWords(state, p.timeZone, p.now)}${state.open ? " today" : ""}`;
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}. Hours (${p.timeZone}): ${weekWords(p.hours)}.`;
 }

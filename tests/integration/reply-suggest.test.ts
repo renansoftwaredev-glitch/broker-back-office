@@ -142,7 +142,7 @@ test("a client with AI gets a reply on Haiku from the masked thread only; sent a
     "thread.messages": "Contact: Hi, my card is [number removed]. Can you come Friday? Call [removed] or email [removed]",
     "contact.first_name": "Ana",
     "business.name": expect.stringMatching(/^Suggest /),
-    "business.hours": expect.stringMatching(/^Open now, until 11:59 PM\. Hours \(UTC\): Monday 12:00 AM to 11:59 PM;/),
+    "business.hours": expect.stringMatching(/^Open now, until 11:59 PM today\. Hours \(UTC\): Monday 12:00 AM to 11:59 PM;/),
   });
   expect(JSON.stringify(step)).not.toMatch(/4111|never went|slow payer|Silva|2125550199/);
   // what reached the model: no card, phone number or email address from the thread

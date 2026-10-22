@@ -81,7 +81,8 @@ describe("words", () => {
 
   it("is the AI's business.hours value: now and the week, or nothing without hours", () => {
     const now = at("2026-10-19T20:00:00Z");
-    expect(hoursInput({ hours, closed: [], timeZone: CHI, now })).toBe(`Open now, until 5:00 PM. Hours (${CHI}): ${weekWords(hours)}.`);
+    // review m3: "today", so a reply quoting today's closing time names nothing the AI was not given
+    expect(hoursInput({ hours, closed: [], timeZone: CHI, now })).toBe(`Open now, until 5:00 PM today. Hours (${CHI}): ${weekWords(hours)}.`);
     expect(hoursInput({ hours: [], closed: [], timeZone: CHI, now })).toBeUndefined();
   });
 });

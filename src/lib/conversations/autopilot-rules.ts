@@ -45,14 +45,22 @@ export function beforeCall({ burst, autoToday }: { burst: string[]; autoToday: n
 
 const DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday";
 const MONTHS = "january|february|march|april|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
-const WHEN = new RegExp(`\\b(?:${DAYS}|${MONTHS}|tomorrow|tonight|next week)\\b|\\bmay \\d|\\b\\d{1,2}(?::\\d{2})?\\s?(?:a\\.?m\\.?|p\\.?m\\.?)|\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`, "gi");
+// review m3: relative times too ("this afternoon", "in an hour", "noon")
+const RELATIVE = "today|tonight|tomorrow|next week|this (?:morning|afternoon|evening|weekend|week)|noon|midnight|in an hour|in a few (?:minutes|hours)|in \\d+ (?:min(?:ute)?s?|h(?:ou)?rs?)";
+const WHEN = new RegExp(`\\b(?:${DAYS}|${MONTHS}|${RELATIVE})\\b|\\bmay \\d|\\b\\d{1,2}(?::\\d{2})?\\s?(?:a\\.?m\\.?|p\\.?m\\.?)|\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`, "gi");
 const norm = (text: string) => text.toLowerCase().replace(/[\s.]/g, "");
 
-/** A reply that names a day or time the thread does not hold is unsure; one about money or funding is a topic; else null. */
-export function replyProblem(reply: string, thread: string): "unsure" | "topic" | null {
+const CALENDAR = new RegExp(`^(?:${DAYS}|${MONTHS})$`, "i");
+
+/** A reply that names a day or time the thread does not hold is unsure; one about money or funding is a topic; else null. Review m3: the
+ *  business's own hours (`hours`, the AI's business.hours) are held for times and "today", never for a day or month name, so a reply quoting
+ *  today's closing time goes and "See you Friday" still hands over.
+ *  ponytail: "today" is held while the hours say open (or opens today), so "we can come today" goes then too; the prompt forbids it. */
+export function replyProblem(reply: string, thread: string, hours = ""): "unsure" | "topic" | null {
   if (touchesTopic(reply)) return "topic";
   const held = norm(thread);
-  for (const when of reply.match(WHEN) ?? []) if (!held.includes(norm(when))) return "unsure";
+  const fromHours = norm(hours);
+  for (const when of reply.match(WHEN) ?? []) if (!held.includes(norm(when)) && (CALENDAR.test(when) || !fromHours.includes(norm(when)))) return "unsure";
   return null;
 }
 
