@@ -13,8 +13,31 @@ import { publishWorkflow, tick } from "./engine-fixture";
 const admin = localAdmin();
 let fx: Fixture;
 
-// Wednesday 2026-10-14 15:00 UTC: 8:00 AM in Los Angeles (the contact), 10:00 AM in Chicago (the client)
-const NOW = Date.parse("2026-10-14T15:00:00Z");
+// Task C175 (as C167): the days come from the real clock. The engine's claim compares a waiting run's time with the database's clock, so a
+// fixed Tuesday that has passed wakes the run in the same tick. The Wednesday at least 1 day ahead and the Tuesday after it (YYYY-MM-DD).
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const WEDNESDAY_DAY = (() => {
+  let ms = Date.parse(`${day(Date.now())}T00:00:00Z`) + 86_400_000;
+  while (new Date(ms).getUTCDay() !== 3) ms += 86_400_000;
+  return day(ms);
+})();
+const TUESDAY_DAY = day(Date.parse(`${WEDNESDAY_DAY}T00:00:00Z`) + 6 * 86_400_000);
+// The instant a zone's wall clock reads `date` at `time`, found with Intl alone (not the app's own time helpers, so a bug there still fails
+// these tests): the whole-hour or half-hour offset whose instant reads back as that date and time.
+function wall(date: string, time: string, timeZone: string): number {
+  const read = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  for (let half = -28; half <= 28; half++) {
+    const ms = Date.parse(`${date}T${time}:00Z`) - half * 1_800_000;
+    if (read.format(ms).replace(", ", "T") === `${date}T${time}`) return ms;
+  }
+  throw new Error(`no instant reads ${date} ${time} in ${timeZone}`);
+}
+const iso = (ms: number) => new Date(ms).toISOString();
+// Wednesday 8:00 AM in Los Angeles (the contact), 10:00 AM in Chicago (the client)
+const NOW = wall(WEDNESDAY_DAY, "08:00", "America/Los_Angeles");
+// the next Tuesday 9:00 AM in each zone
+const TUESDAY_LA = iso(wall(TUESDAY_DAY, "09:00", "America/Los_Angeles"));
+const TUESDAY_CHICAGO = iso(wall(TUESDAY_DAY, "09:00", "America/Chicago"));
 const MINUTE = 60_000;
 
 const created: WorkflowTrigger = { id: "t_created1", kind: "contact.created", params: {} };
@@ -111,7 +134,7 @@ test("a recurring wait resumes at the next Tuesday 9:00 in the contact's zone", 
   const contactId = await contact(c.id);
   await tick({ now: () => NOW });
   const run = await runOf(workflowId);
-  expect([run.status, run.node_id, at(run.next_run_at), (run.wait as { until?: string }).until]).toEqual(["active", "n_wait0001", "2026-10-20T16:00:00.000Z", "2026-10-20T16:00:00.000Z"]);
+  expect([run.status, run.node_id, at(run.next_run_at), (run.wait as { until?: string }).until]).toEqual(["active", "n_wait0001", TUESDAY_LA, TUESDAY_LA]);
   expect((await history(run.id)).map((e) => e.kind)).toEqual(["started", "step_done", "waiting"]);
   // at its time it goes on, like a duration wait
   await due(run.id, { until: new Date(Date.now() - 1_000).toISOString() });
@@ -125,13 +148,13 @@ test("with the business time zone setting it uses the client's zone", async () =
   const { workflowId } = await publishWorkflow(fx, c, flow([created], [tuesday], { timezone: "business" }));
   await contact(c.id);
   await tick({ now: () => NOW });
-  expect(at((await runOf(workflowId)).next_run_at)).toBe("2026-10-20T14:00:00.000Z");
+  expect(at((await runOf(workflowId)).next_run_at)).toBe(TUESDAY_CHICAGO);
   // a contact with no zone of its own follows the business's too
   const unknown = await client("No zone");
   const second = await publishWorkflow(fx, unknown, flow([created], [tuesday]));
   await contact(unknown.id, null);
   await tick({ now: () => NOW });
-  expect(at((await runOf(second.workflowId)).next_run_at)).toBe("2026-10-20T14:00:00.000Z");
+  expect(at((await runOf(second.workflowId)).next_run_at)).toBe(TUESDAY_CHICAGO);
 });
 
 test("a condition wait goes on at the next tick after the deal moves to won", async () => {
