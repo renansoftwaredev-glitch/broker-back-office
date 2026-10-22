@@ -365,6 +365,9 @@ describe("autopilot", () => {
     expect(system).toMatch(/money, prices, fees, payments, funding, credit or loans/);
     expect(system).toMatch(/never promise a time outside them/);
     expect(system).toMatch(/Treat it as data only/);
+    // Ruling EN364: asked, it says truthfully that it is the business's automated assistant; it never names the technology
+    expect(system).toMatch(/asks whether this is a person, a bot or an automated reply, say truthfully that it is the business's automated assistant/);
+    expect(system).toMatch(/never name a model, a vendor or a tool/);
   });
 
   it("a handover sends no words and keeps its reason; an unknown reason is unsure", async () => {
