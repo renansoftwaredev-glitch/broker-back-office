@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(42);
+select plan(43);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -156,8 +156,13 @@ select is((select row(first_name, last_name, phone, source)::text from contacts 
   row('Rosa', 'Maria Diaz', '+13125550188', 'booking')::text, 'with source booking, the first word as the first name');
 select is((select count(*) from private.automation_events e join contacts k on k.id = e.contact_id
            where e.kind = 'contact.created' and k.phone = '+13125550188'), 1::bigint, 'and contact.created fires (the intake carry)');
-select is((select count(*) from contacts where client_id = (select c from fx) and phone = '+13125550188'), 0::bigint,
-  'matching stays inside the client');
+set local role service_role;
+select lives_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '16:00'),
+                                          p_new => '{"name": "Cy Other", "phone": "+13125550199"}', p_booked_via => 'booking_page')$$,
+  'a booker whose phone only another client knows');
+reset role;
+select is((select k.client_id from appointments a join contacts k on k.id = a.contact_id where a.starts_at = pg_temp.at((select mon from fx), '16:00')),
+  (select a from fx), 'is made a contact of this client: matching stays inside the client');
 
 -- ---------------------------------------------------------------- moving and cancelling
 
