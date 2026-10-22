@@ -1,0 +1,42 @@
+{
+  "id": "https://lumen.example/",
+  "analysisUTCTimestamp": "2026-10-22T15:04:05.123Z",
+  "loadingExperience": {
+    "id": "https://lumen.example/",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": { "percentile": 4100, "category": "SLOW" },
+      "INTERACTION_TO_NEXT_PAINT": { "percentile": 180, "category": "FAST" },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": { "percentile": 5, "category": "FAST" }
+    },
+    "overall_category": "SLOW"
+  },
+  "lighthouseResult": {
+    "requestedUrl": "https://lumen.example/",
+    "finalUrl": "https://lumen.example/",
+    "fetchTime": "2026-10-22T15:03:58.000Z",
+    "categories": {
+      "performance": { "id": "performance", "score": 0.45, "auditRefs": [] },
+      "accessibility": { "id": "accessibility", "score": 0.72, "auditRefs": [{ "id": "color-contrast", "weight": 7 }, { "id": "image-alt", "weight": 10 }, { "id": "label", "weight": 7 }, { "id": "html-has-lang", "weight": 7 }, { "id": "bypass", "weight": 0 }] },
+      "best-practices": { "id": "best-practices", "score": 0.78, "auditRefs": [{ "id": "is-on-https", "weight": 5 }] },
+      "seo": { "id": "seo", "score": 0.83, "auditRefs": [] }
+    },
+    "audits": {
+      "viewport": { "id": "viewport", "score": 0 },
+      "color-contrast": { "id": "color-contrast", "score": 0 },
+      "image-alt": { "id": "image-alt", "score": 0 },
+      "label": { "id": "label", "score": 0 },
+      "html-has-lang": { "id": "html-has-lang", "score": 1 },
+      "bypass": { "id": "bypass", "score": null },
+      "is-on-https": { "id": "is-on-https", "score": 0 },
+      "network-requests": { "id": "network-requests", "details": { "type": "table", "items": [
+        { "url": "https://lumen.example/" },
+        { "url": "https://www.googletagmanager.com/gtag/js?id=G-TEST" },
+        { "url": "https://widgets.boulevard.io/booking.js" },
+        { "url": "http://lumen.example/old.png" },
+        { "url": "data:image/png;base64,AAAA" },
+        { "url": "https://widgets.boulevard.io/booking.css" }
+      ] } },
+      "final-screenshot": { "id": "final-screenshot", "details": { "type": "screenshot", "timing": 2100, "timestamp": 1, "data": "data:image/jpeg;base64,/9j/4AAQSkZJRg==" } }
+    }
+  }
+}

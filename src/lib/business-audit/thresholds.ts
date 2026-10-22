@@ -16,3 +16,6 @@ export const READER_MIN_GAP_MS = 1_000;
 // consecutive redirects for robots.txt (§2.3.1.2).
 export const ROBOTS_MAX_BYTES = 500 * 1024;
 export const ROBOTS_MAX_REDIRECTS = 5;
+
+// [A] spec §5.13 and Decision 8: a Google accessibility score under 90 is a gap, worded as our threshold.
+export const ACCESSIBILITY_MIN = 90;

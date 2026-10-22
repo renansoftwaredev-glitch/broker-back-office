@@ -96,3 +96,18 @@ export const FINDINGS = {
 export type FindingKey = keyof typeof FINDINGS;
 
 export const isFindingKey = (key: string): key is FindingKey => Object.hasOwn(FINDINGS, key);
+
+// What a check found, before it is stored (spec §4.4, §11). Every number is labelled (spec §3 rule 5): "observed" is what the site, a
+// service or a person showed on a date. A finding's key is a FindingKey, or one of the pack's signal keys for the industry check.
+export type AuditValue = { value: number; unit: "score" | "ms" | "ratio" | "count"; kind: "observed" };
+export type DraftEvidence =
+  | { kind: "page"; url: string; quote?: string; captured_at: string }
+  | { kind: "pages_read"; pages: string[]; captured_at: string }
+  | { kind: "api"; service: string; url: string; fields: string[]; captured_at: string };
+export type DraftFinding = { check_key: CheckKey; key: string; kind: "lack" | "ok" | "info"; severity: number; sentence: string; values: AuditValue[]; evidence: DraftEvidence[] };
+
+// A generic finding as its registry entry says, with its sentence, values and evidence.
+export const draft = (key: FindingKey, sentence: string, evidence: DraftEvidence[], values: AuditValue[] = []): DraftFinding => {
+  const def: FindingDef = FINDINGS[key];
+  return { check_key: def.check, key, kind: def.kind, severity: def.severity, sentence, values, evidence };
+};
