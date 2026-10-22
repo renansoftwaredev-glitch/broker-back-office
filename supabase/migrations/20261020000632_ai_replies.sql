@@ -243,7 +243,7 @@ grant execute on function public.ai_replies_set(bigint, boolean, boolean) to aut
 -- ---------------------------------------------------------------- 5. the pause in a conversation
 
 alter table public.conversations
-  add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late')),
+  add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim')),
   add column ai_paused_at timestamptz,
   add constraint conversations_ai_paused_check check ((ai_pause is null) = (ai_paused_at is null));
 
@@ -430,7 +430,7 @@ declare
   v_contact bigint;
   v_owner uuid;
 begin
-  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late') then
+  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim') then
     raise exception 'unknown handover reason' using errcode = '22023';
   end if;
   if p_title is null or char_length(btrim(p_title)) not between 1 and 200 or p_key is null or p_key !~ '^[A-Za-z0-9_-]{1,40}$' then

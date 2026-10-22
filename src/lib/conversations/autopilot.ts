@@ -19,6 +19,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
 import { DbError } from "@/lib/automation/errors";
+import { claimProblems } from "@/lib/funding/claims";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import type { Providers } from "@/lib/automation/run";
 import type { Database } from "@/lib/database.types";
@@ -160,6 +161,8 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     if (out.handover) return handover(out.handover);
     const problem = replyProblem(out.output, input["thread.messages"] ?? "");
     if (problem) return handover(problem);
+    // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes)
+    if (claimProblems(out.output).length > 0) return handover("claim");
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== row.client_id) return "skipped";
     const result = await sendOneOff(
@@ -192,6 +195,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     return "skipped";
   }
   await spent(out);
+  if (claimProblems(out.output).length > 0) return "skipped"; // review I1: such a suggestion is never offered
   must(await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID() }), "store the suggestion");
   return "suggested";
 }

@@ -250,6 +250,32 @@ test("asking for a person hands over: a task for the owner, the tag, the pause; 
   expect(aiCalls()).toBe(0);
 });
 
+// Review I1: an answer naming AI or a tool, or making a claim (claimProblems), is never sent: handed over with the reason in the task; an
+// auto-suggestion like it is never stored
+test("an answer that names AI or a tool, or makes a claim: handed over with the reason in the task, nothing sent", async () => {
+  for (const [name, text] of [
+    ["Bot", "Yes, I'm an AI assistant for the shop, happy to help."],
+    ["Chatbot", "This is our chatbot, a technician will text you soon."],
+    ["Promise", "We guarantee the technician will fix it on the first visit."],
+  ] as const) {
+    const c = await client(name);
+    await textIn(c, "Are you a bot?");
+    claude.answer = { action: "reply", text, reason: "none" };
+    expect(await sweep()).toBe(0);
+    expect(c.account.messages).toHaveLength(0);
+    expect(await handedOver(c)).toEqual({
+      pause: "claim",
+      tags: ["needs_a_person"],
+      tasks: [{ title: "Reply to Ana: its reply named AI or a tool, or made a promise, so nothing was sent", assignee_user_id: owner.id }],
+    });
+  }
+  const suggest = await client("Suggest bot", { autoPilot: false, autoSuggest: true });
+  claude.answer = { text: "Yes, I'm an AI assistant for the shop." };
+  await textIn(suggest, "Are you a bot?");
+  expect(await sweep()).toBe(0);
+  expect(ok(await admin.from("conversation_suggestions").select("body").eq("conversation_id", suggest.conversationId), "read the suggestion")).toEqual([]);
+});
+
 test("money comes up, or the model is unsure: handed over; an answer with an amount or a link: handed over, nothing sent", async () => {
   const money = await client("Money");
   await textIn(money, "How much is the visit?");
