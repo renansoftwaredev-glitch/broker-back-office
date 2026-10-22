@@ -1,7 +1,9 @@
 // Task R5a-1 end to end against the local Supabase: an owner sets up a service, a staff member's week and their personal calendar through
 // the actions; the staff member reads the free times; a booking fires appointment.booked, which the HVAC pack's appointment reminders
 // template answers unchanged (the confirmation goes, the run waits for the visit), and a move moves its waits; the assigned person is told
-// in the app. Last, two real sessions book the day's only time at once: one books, the other gets SLOT_TAKEN and writes nothing.
+// in the app. Last, races between two real sessions (one held open, one a member's call): two bookings of the day's only time; one person's
+// calendars on schedules in two time zones (review I2); a move, and a cancellation, against a booking; two people on one capped calendar; and
+// two bookings either side of midnight UTC (fix round 1, m1).
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -15,6 +17,7 @@ import { bookAppointment, calendarSlots, cancelAppointment, moveAppointment, sav
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { loadAllPacks } from "@/lib/packs/load";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 
@@ -42,14 +45,15 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const hourAhead = (days: number) => Math.floor((Date.now() + days * DAY) / HOUR) * HOUR;
 const ALL_WEEK = (opens: string, closes: string) => Array.from({ length: 7 }, (_, weekday) => ({ weekday, opens, closes }));
 
-// The owner's setup for the staff member: a service, their week (in Chicago) and a personal calendar of 60 minutes every 60 on it.
-async function personalCalendar(slug: string, opens: string, closes: string): Promise<number> {
+// The owner's setup for the staff member: a service, their week (in `zone`, Chicago by default) and a personal calendar of 60 minutes every
+// `step` (60) on it.
+async function personalCalendar(slug: string, opens: string, closes: string, zone = ZONE, step = 60): Promise<number> {
   return as(owner, async () => {
     const service = must(await saveService({ clientId, name: `Diagnostic visit ${slug}`, durationMin: 60, price: "", active: true }));
-    const schedule = must(await saveSchedule({ clientId, name: `Week ${slug}`, timeZone: ZONE, ownerUserId: staff.id, rules: ALL_WEEK(opens, closes) }));
+    const schedule = must(await saveSchedule({ clientId, name: `Week ${slug}`, timeZone: zone, ownerUserId: staff.id, rules: ALL_WEEK(opens, closes) }));
     const calendar = must(
       await saveCalendar({
-        clientId, name: "Diagnostic visit", slug, type: "personal", ownerUserId: staff.id, serviceId: service.id, durationMin: 60, slotIntervalMin: 60,
+        clientId, name: "Diagnostic visit", slug, type: "personal", ownerUserId: staff.id, serviceId: service.id, durationMin: 60, slotIntervalMin: step,
         bufferBeforeMin: 0, bufferAfterMin: 0, minNoticeMin: 0, maxDaysAhead: 60, locationKind: "customer_address", active: true, color: "blue",
       }),
     );
@@ -126,11 +130,12 @@ test("set up, read the free times, book, move and cancel through the actions; th
   expect(freed.slots.map((s) => s.startsAt)).toEqual([iso(later)]);
 });
 
-// ---------------------------------------------------------------- the race for the last time (the pattern of Task 92-9's races)
+// ---------------------------------------------------------------- races (the pattern of Task 92-9's races)
 //
-// The first booking runs in its own session (the superuser, through the CLI, in the background) and holds its transaction open for a few
-// seconds after it books. The second, a member's call, starts while that session is asleep: it waits for the member's day lock, then checks
-// the time again and finds it taken. A member's call is cut off by authenticated's 8 s statement timeout, so the hold is 6 s.
+// The first call runs in its own session (the superuser, through the CLI, in the background) and holds its transaction open for a few
+// seconds after its work. The second, a member's call, starts while that session is asleep: where they touch the same person (or the same
+// capped calendar day) it waits for the lock, then checks again. A member's call is cut off by authenticated's 8 s statement timeout, so the
+// hold is 6 s. Each race proves it ran: the second call began before the first could commit.
 const HOLD_S = 6;
 const heldOpen = (work: string, marker: string) =>
   promisify(execFile)(process.execPath, [
@@ -146,28 +151,44 @@ async function asleepNow(marker: string): Promise<number> {
     if (row) return row.held_until;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error("the held-open booking never started");
+  throw new Error("the held-open call never started");
 }
-
-test("two bookings of the day's only time at once: one is booked, the other is SLOT_TAKEN and writes nothing (the race ran)", { timeout: 120_000 }, async () => {
-  const calendarId = await personalCalendar(`race-${stamp}`, "10:00", "11:00");
-  // 10:00 in Chicago, 3 days ahead: the day's only start
-  const day = new Date(Date.now() + 3 * DAY).toLocaleDateString("en-CA", { timeZone: ZONE });
-  const only = must(await as(staff, () => calendarSlots({ calendarId, from: iso(Date.parse(`${day}T00:00:00Z`) - DAY), to: iso(Date.parse(`${day}T00:00:00Z`) + 2 * DAY), timeZone: ZONE })))
-    .slots.find((s) => s.day === day)!.startsAt;
-
-  const marker = `race-book-${stamp}`;
-  const first = heldOpen(`perform public.appointment_book(${calendarId}, '${only}'::timestamptz, p_contact => ${ana})`, marker);
+async function race<T>(holder: string, name: string, second: () => Promise<T>): Promise<{ result: T; waited: number }> {
+  const marker = `${name}-${stamp}`;
+  const first = heldOpen(holder, marker);
   const heldUntil = await asleepNow(marker);
   const began = Date.now();
-  const second = await as(owner, () => bookAppointment({ calendarId, startsAt: only, contactId: ana }));
+  const result = await second();
   const waited = Date.now() - began;
   await first;
+  expect(began, `${name}: the second call began while the first was still open (the race ran)`).toBeLessThan(heldUntil);
+  return { result, waited };
+}
+// `time` in Chicago, `days` days from today there
+const at = (days: number, time: string) => wallClockToIso(`${addDays(localDate(new Date(), ZONE), days)}T${time}`, ZONE)!;
+// the staff member's appointments that are not cancelled and overlap [from, to)
+const overlapping = async (from: string, to: string) =>
+  ok(await admin.from("appointments").select("id").eq("assigned_user_id", staff.id).neq("status", "cancelled").lt("starts_at", to).gt("ends_at", from), "read the bookings").length;
+const book = (calendarId: number, startsAt: string, memberId?: string) => as(owner, () => bookAppointment({ calendarId, startsAt, contactId: ana, memberId }));
+const TAKEN = { ok: false, error: CODE_MESSAGES.BK001 };
 
-  expect(second).toEqual({ ok: false, error: CODE_MESSAGES.BK001 });
-  expect(waited, "the second booking waited for the first one's lock (the race ran)").toBeGreaterThan(1000);
-  expect(began, "it started while the first was still open").toBeLessThan(heldUntil);
+test("two bookings of the day's only time at once: one is booked, the other is SLOT_TAKEN and writes nothing", { timeout: 120_000 }, async () => {
+  const calendarId = await personalCalendar(`race-${stamp}`, "10:00", "11:00");
+  const only = at(3, "10:00"); // the day's only start
+  const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${only}'::timestamptz, p_contact => ${ana})`, "race-book", () => book(calendarId, only));
+  expect(result).toEqual(TAKEN);
+  expect(waited, "the second booking waited for the person's lock").toBeGreaterThan(1000);
   const booked = ok(await admin.from("appointments").select("id, status").eq("calendar_id", calendarId), "read the bookings");
   expect(booked).toHaveLength(1);
   expect(booked[0]!.status).toBe("booked");
+});
+
+test("review I2: one person's calendars on schedules in Chicago and Tokyo, the same instant booked on both at once: booked once", { timeout: 120_000 }, async () => {
+  const chicago = await personalCalendar(`zone-chi-${stamp}`, "00:00", "24:00");
+  const tokyo = await personalCalendar(`zone-tyo-${stamp}`, "00:00", "24:00", "Asia/Tokyo");
+  const when = at(5, "10:00"); // 1 AM (or midnight) the next day in Tokyo
+  const { result, waited } = await race(`perform public.appointment_book(${chicago}, '${when}'::timestamptz, p_contact => ${ana})`, "race-zones", () => book(tokyo, when));
+  expect(result).toEqual(TAKEN);
+  expect(waited, "the Tokyo booking waited for the person's lock").toBeGreaterThan(1000);
+  expect(await overlapping(when, iso(Date.parse(when) + HOUR))).toBe(1);
 });

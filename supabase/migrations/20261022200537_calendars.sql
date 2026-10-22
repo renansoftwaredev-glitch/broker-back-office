@@ -19,8 +19,7 @@
 --  3. The slot engine: private.calendar_slots_for (definer, search_path ''), behind public.calendar_slots (members, security invoker;
 --     the engine refuses a calendar of a client the member does not reach) and public.calendar_slots_service (the service role, for the public page in R5b). At most
 --     62 days a call (BK004). Free starts, in UTC, for each member, plus one reason row for each day of the asked zone with none.
---  4. Booking: appointment_book, appointment_move and appointment_cancel lock the member's local days (and the calendar's day when it has a
---     daily cap), re-check the slot inside the lock with the same function, then write. The appointments triggers emit
+--  4. Booking: appointment_book, appointment_move and appointment_cancel lock the person (and the calendar's day when it has a daily cap), re-check the slot inside the lock with the same function, then write. The appointments triggers emit
 --     appointment.booked / changed / cancelled (with late) as before, so reminders and their waits follow. A new booker is matched to a
 --     contact of the client by phone or email and never overwrites it (a timeline note lists what differs), or becomes a contact with
 --     source 'booking' (contact.created fires from the contacts trigger); the answer is the appointment's id either way.
@@ -700,10 +699,12 @@ end;
 
 -- ---------------------------------------------------------------- 4. booking
 
--- Takes, in one order for every caller (so two never wait on each other), the advisory locks of the members' local days that
--- [p_starts_at - buffer_before, p_starts_at + p_len + buffer_after] touches, and the calendar's day in the client's zone when it has a
--- daily cap. Held until the transaction ends.
-create function private.booking_locks(p_calendar public.calendars, p_members uuid[], p_starts_at timestamptz, p_len interval) returns void
+-- Takes, in one order for every caller (sorted keys, so two never wait on each other), the advisory lock of each person in p_members, and
+-- the calendar's day in the client's zone when it has a daily cap. Held until the transaction ends. Review I2: one key per person, whatever
+-- the calendar, its schedule's zone or the days the span touches, so any two bookings, moves or cancellations of one person run one after
+-- the other: across midnight, across time zones and across calendars alike, and their daily max is counted under it too.
+-- ponytail: one lock per person serialises all of that person's bookings (each a few ms); per-day keys would have to cover every zone's days.
+create function private.booking_locks(p_calendar public.calendars, p_members uuid[], p_starts_at timestamptz) returns void
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -711,13 +712,7 @@ declare
 begin
   for k in
     select distinct x.k from (
-      select hashtextextended('booking:' || p_calendar.client_id || ':' || cm.user_id || ':' || g::date, 0) as k
-      from public.calendar_members cm
-      join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
-      cross join generate_series(((p_starts_at - make_interval(mins => p_calendar.buffer_before_min)) at time zone s.timezone)::date::timestamp,
-                                 ((p_starts_at + p_len + make_interval(mins => p_calendar.buffer_after_min)) at time zone s.timezone)::date::timestamp,
-                                 interval '1 day') g
-      where cm.client_id = p_calendar.client_id and cm.calendar_id = p_calendar.id and cm.user_id = any (p_members)
+      select hashtextextended('booking:' || m::text, 0) as k from unnest(p_members) m
       union all
       select hashtextextended('booking-calendar:' || p_calendar.id || ':' || (p_starts_at at time zone c.timezone)::date, 0)
       from public.clients c where c.id = p_calendar.client_id and p_calendar.daily_cap is not null
@@ -728,7 +723,7 @@ begin
   end loop;
 end;
 $$;
-revoke execute on function private.booking_locks(public.calendars, uuid[], timestamptz, interval) from public, anon, authenticated, service_role;
+revoke execute on function private.booking_locks(public.calendars, uuid[], timestamptz) from public, anon, authenticated, service_role;
 
 -- Books p_starts_at on a calendar; returns the appointment's id. Members (booked_via 'staff') on a calendar of a client they reach; the
 -- service role ('booking_page' or 'ai'). The contact: p_contact of the client, or p_new {name, phone (E.164), email} matched in the client
@@ -824,7 +819,7 @@ begin
     v_members := array(select cm.user_id from public.calendar_members cm where cm.client_id = c.client_id and cm.calendar_id = c.id
                        order by cm.priority, cm.id);
   end if;
-  perform private.booking_locks(c, v_members, p_starts_at, v_len);
+  perform private.booking_locks(c, v_members, p_starts_at);
   foreach v_member in array v_members loop
     select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
     where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v_member;
@@ -906,7 +901,7 @@ begin
   end if;
   if v.calendar_id is not null and v.assigned_user_id is not null then
     select * into c from public.calendars k where k.id = v.calendar_id;
-    perform private.booking_locks(c, array[v.assigned_user_id], p_starts_at, v.ends_at - v.starts_at);
+    perform private.booking_locks(c, array[v.assigned_user_id], p_starts_at);
     select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
     where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v.assigned_user_id;
     if v_tz is null
@@ -931,7 +926,7 @@ declare
 begin
   if v.calendar_id is not null and v.assigned_user_id is not null then
     select * into c from public.calendars k where k.id = v.calendar_id;
-    perform private.booking_locks(c, array[v.assigned_user_id], v.starts_at, v.ends_at - v.starts_at);
+    perform private.booking_locks(c, array[v.assigned_user_id], v.starts_at);
   end if;
   update public.appointments a set status = 'cancelled', cancel_reason = nullif(btrim(left(p_reason, 300)), '') where a.id = p_id;
 end;
