@@ -20,11 +20,14 @@ import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
 import { generateDataKey, unseal } from "@/lib/vault/crypto";
 import { documentContext, sniffType } from "@/lib/vault/files";
 import {
+  DEMO_CALENDAR_EMAILS,
   DEMO_SOURCE,
   DEMO_STAFF,
+  DEMO_WEEK,
   type DemoClient,
   type DemoRunStep,
   type DemoRunTask,
+  demoCalendars,
   demoConversations,
   demoFolders,
   demoKek,
@@ -884,4 +887,36 @@ test("the demo plan gives every demo client approved texting, the funding client
     expect(demoSendingRules(p), p.key).toEqual({ sms_provider: provider, a2p_status: "approved", a2p_provider: provider });
   }
   expect(plans.some((p) => p.packKey === "funding")).toBe(true);
+});
+
+// Task R5a-1: Northside's calendars as the R5 mockups draw them, relative to now: 3 calendars, 3 people, 12 visits on the next two weeks'
+// weekdays inside their person's week, never two of one person at once, each with a contact who has a phone; no other client has any.
+describe("demoCalendars", () => {
+  test.each(NOWS)("at %s", (iso) => {
+    const now = new Date(iso);
+    const clients = generateDemo({ seed: 2026, now, packs });
+    const northside = clients.find((c) => c.key === "northside")!;
+    const cal = demoCalendars(northside, now)!;
+    expect(clients.filter((c) => c.key !== "northside").map((c) => demoCalendars(c, now))).toEqual(clients.slice(1).map(() => null));
+    expect([cal.calendars.length, cal.people.length, cal.appointments.length]).toEqual([3, 3, 12]);
+    expect(cal.people.map((p) => p.email)).toEqual([...DEMO_CALENDAR_EMAILS]);
+    const hvac = packs.find((p) => p.key === "hvac")!;
+    for (const c of cal.calendars) expect(hvac.services!.map((s) => s.name), c.name).toContain(c.service);
+    expect(Object.keys(cal.prices).sort()).toEqual(hvac.services!.map((s) => s.name).sort());
+    const today = localDate(now, northside.timezone);
+    const local = (at: string) => new Intl.DateTimeFormat("en-CA", { timeZone: northside.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
+    for (const a of cal.appointments) {
+      const [day, time] = local(a.startsAt).split(", ") as [string, string];
+      const [, endTime] = local(a.endsAt).split(", ") as [string, string];
+      expect(day > today && day <= addDays(today, 14), `${a.startsAt} is in the next two weeks`).toBe(true);
+      expect([0, 6]).not.toContain(new Date(`${day}T12:00:00Z`).getUTCDay());
+      expect(time >= DEMO_WEEK.weekdays.opens && endTime <= DEMO_WEEK.weekdays.closes, `${a.startsAt} is inside the week`).toBe(true);
+      expect(cal.calendars[a.calendar]!.people).toContain(a.person);
+      expect(Date.parse(a.endsAt) - Date.parse(a.startsAt)).toBe(cal.calendars[a.calendar]!.durationMin * 60_000);
+      expect(northside.contacts[a.contact]!.phone).not.toBeNull();
+      const overlap = cal.appointments.some((b) => b !== a && b.person === a.person && b.startsAt < a.endsAt && a.startsAt < b.endsAt);
+      expect(overlap, `${a.startsAt} overlaps another visit of the same person`).toBe(false);
+    }
+    expect(cal.appointments.filter((a) => a.status === "confirmed")).toHaveLength(4);
+  });
 });

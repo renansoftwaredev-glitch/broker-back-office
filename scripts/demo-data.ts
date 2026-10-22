@@ -1689,3 +1689,62 @@ export function demoKek(raw: string | undefined): Uint8Array {
   if (key?.length !== 32) throw new Error(KEK_MISSING);
   return key;
 }
+
+// ---------------------------------------------------------------- calendars (Task R5a-1)
+
+/** One person of Northside's booking team: a staff member with no sign-in, assigned to Northside, booking on a week of their own. */
+export type DemoCalendarPerson = { email: string; name: string; saturday: boolean };
+export type DemoCalendar = { name: string; slug: string; type: "personal" | "round_robin"; service: string; people: number[]; durationMin: number; color: "blue" | "violet" | "green" };
+export type DemoAppointment = { calendar: number; person: number; contact: number; startsAt: string; endsAt: string; status: "booked" | "confirmed"; notes: string | null };
+export type DemoCalendarPlan = {
+  people: DemoCalendarPerson[];
+  prices: Record<string, number | null>; // the HVAC pack's services: example prices in cents (the pack ships none), null is free
+  calendars: DemoCalendar[];
+  appointments: DemoAppointment[];
+};
+
+const CALENDAR_PEOPLE: DemoCalendarPerson[] = [
+  { email: "marcus.bell@trifecta.test", name: "Marcus Bell", saturday: true },
+  { email: "dana.reyes@trifecta.test", name: "Dana Reyes", saturday: false },
+  { email: "luis.ortega@trifecta.test", name: "Luis Ortega", saturday: true },
+];
+/** Every email the calendars demo signs up, so a reset can remove them first. */
+export const DEMO_CALENDAR_EMAILS: readonly string[] = CALENDAR_PEOPLE.map((p) => p.email);
+
+// Who works when (each person's week, in the client's zone): weekdays 8 to 5, and Saturday 9 to 1 for those who work it.
+export const DEMO_WEEK = { weekdays: { opens: "08:00", closes: "17:00" }, saturday: { opens: "09:00", closes: "13:00" } } as const;
+
+// The visits of the mockups' week (design/mocks/r5/calendar-week.html), repeated over the next two weeks: [calendar, person, local time].
+const VISITS: [number, number, string][] = [
+  [0, 0, "08:00"], [1, 1, "10:00"], [2, 2, "13:00"], [0, 2, "09:00"], [1, 1, "14:00"], [0, 0, "11:00"],
+];
+
+/**
+ * Northside's calendars (the R5 mockups): Marcus, Dana and Luis; "Diagnostic visit" (round robin, Marcus and Luis), "Install estimate"
+ * (Dana) and "Maintenance" (Luis) on the HVAC pack's services, with example prices; and 12 visits over the next two weeks' weekdays, the
+ * first four confirmed, each with a contact who has a phone. Other clients have none (null).
+ */
+export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan | null {
+  if (client.key !== "northside") return null;
+  const today = localDate(now, client.timezone);
+  const weekdays = Array.from({ length: 14 }, (_, i) => addDays(today, i + 1)).filter((d) => ![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()));
+  const contacts = client.contacts.flatMap((c, i) => (c.phone && !c.delivered ? [i] : []));
+  if (contacts.length < 12) throw new Error(`${client.name}: the calendars need 12 contacts with a phone`);
+  const calendars: DemoCalendar[] = [
+    { name: "Diagnostic visit", slug: "diagnostic-visit", type: "round_robin", service: "Diagnostic visit", people: [0, 2], durationMin: 60, color: "blue" },
+    { name: "Install estimate", slug: "install-estimate", type: "personal", service: "Install estimate", people: [1], durationMin: 45, color: "violet" },
+    { name: "Maintenance", slug: "maintenance", type: "personal", service: "Maintenance tune-up", people: [2], durationMin: 90, color: "green" },
+  ];
+  const appointments = Array.from({ length: 12 }, (_, k): DemoAppointment => {
+    const [calendar, person, time] = VISITS[k % VISITS.length]!;
+    const day = weekdays[Math.floor((k * weekdays.length) / 12)]!;
+    const startsAt = wallClockToIso(`${day}T${time}`, client.timezone) ?? fail(`no ${time} on ${day}`);
+    return {
+      calendar, person, contact: contacts[k]!, startsAt,
+      endsAt: new Date(Date.parse(startsAt) + calendars[calendar]!.durationMin * 60_000).toISOString(),
+      status: k < 4 ? "confirmed" : "booked",
+      notes: k === 0 ? "Upstairs unit blows warm air since Sunday. Use the side gate; dog in the yard." : null,
+    };
+  });
+  return { people: CALENDAR_PEOPLE, prices: { "Diagnostic visit": 8900, "Maintenance tune-up": 12900, "Install estimate": null }, calendars, appointments };
+}

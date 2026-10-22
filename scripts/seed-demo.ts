@@ -37,11 +37,14 @@ import { localDate } from "@/lib/time";
 import { generateDataKey, wrapKey } from "@/lib/vault/crypto";
 import type { VaultClass } from "@/lib/vault/files";
 import {
+  DEMO_CALENDAR_EMAILS,
   DEMO_SOURCE,
   DEMO_STAFF,
+  DEMO_WEEK,
   type DemoClient,
   type DemoRunStep,
   type DemoWorkflowPlan,
+  demoCalendars,
   demoConversations,
   demoSendingRules,
   demoKek,
@@ -686,6 +689,75 @@ async function seedConversations(db: Db, owner: DemoUser, plan: DemoClient, ids:
 }
 
 // The client's folders (demoFolders), made and filled by the owner as the Workflows page does: a folder insert, then the workflows' folder.
+// Northside's calendars (Task R5a-1, the R5 mockups; demoCalendars): its three booking people join as staff assigned to Northside (with no
+// sign-in), each gets a week, the pack's services get example prices, and the three calendars are made and staffed through the functions
+// Settings will call, as the demo owner. The pack's own "Book a visit" (a service menu) gets the three people and is turned off, as the
+// mockups' "Book a service". The visits are written with the service role, as sample records are; each emits appointment.booked, which no
+// workflow of Northside's that is on answers.
+async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: DemoClient, ids: Seeded, now: Date): Promise<string> {
+  const cal = demoCalendars(plan, now);
+  if (!cal) return "none";
+  const clientId = ids.clientId;
+  const people: string[] = [];
+  for (const person of cal.people) {
+    const { data, error } = await db.auth.admin.createUser({ email: person.email, email_confirm: true });
+    if (error) throw error;
+    must(await db.rpc("add_agency_member", { p_agency_id: agencyId, p_user_id: data.user.id, p_role: "staff", p_client_ids: [clientId], p_actor: owner.userId }), `add ${person.name}`);
+    people.push(data.user.id);
+  }
+  const services = must(await db.from("services").select("id, name, duration_min, sort").eq("client_id", clientId), "read the services");
+  const service = (name: string) => services.find((s) => s.name === name) ?? missing(`the service ${name}`);
+  for (const [name, cents] of Object.entries(cal.prices)) {
+    const s = service(name);
+    must(await owner.session.rpc("service_save", { p_client_id: clientId, p_id: s.id, p_service: { name, duration_min: s.duration_min, price_cents: cents, active: true, sort: s.sort } }), `price ${name}`);
+  }
+  const schedules: number[] = [];
+  for (const [i, person] of cal.people.entries()) {
+    const rules: { weekday: number; opens: string; closes: string }[] = [1, 2, 3, 4, 5].map((weekday) => ({ weekday, ...DEMO_WEEK.weekdays }));
+    if (person.saturday) rules.push({ weekday: 6, ...DEMO_WEEK.saturday });
+    schedules.push(must(
+      await owner.session.rpc("schedule_save", { p_client_id: clientId, p_id: null as unknown as number, p_schedule: { name: `${person.name}'s week`, timezone: plan.timezone, owner_user_id: people[i]!, rules } }),
+      `save ${person.name}'s week`,
+    ));
+  }
+  const members = (who: number[]) => who.map((i) => ({ user_id: people[i]!, schedule_id: schedules[i]!, priority: 1 }));
+  const calendarIds: number[] = [];
+  for (const c of cal.calendars) {
+    const id = must(
+      await owner.session.rpc("calendar_save", {
+        p_client_id: clientId,
+        p_id: null as unknown as number,
+        p_calendar: {
+          name: c.name, slug: c.slug, type: c.type, owner_user_id: c.type === "personal" ? people[c.people[0]!]! : null, service_id: service(c.service).id,
+          duration_min: c.durationMin, slot_interval_min: 30, min_notice_min: 120, max_days_ahead: 60, location_kind: "customer_address", color: c.color,
+        },
+      }),
+      `make the ${c.name} calendar`,
+    );
+    done(await owner.session.rpc("calendar_members_set", { p_calendar: id, p_members: members(c.people) }), `staff the ${c.name} calendar`);
+    calendarIds.push(id);
+  }
+  const { id: menu } = must(await db.from("calendars").select("id").eq("client_id", clientId).eq("slug", "book-a-visit").single(), "find Book a visit");
+  done(await owner.session.rpc("calendar_members_set", { p_calendar: menu, p_members: members([0, 1, 2]) }), "staff Book a visit");
+  done(await owner.session.rpc("calendar_archive", { p_id: menu, p_archived: true }), "turn Book a visit off");
+  must(
+    await db
+      .from("appointments")
+      .insert(
+        cal.appointments.map((a) => {
+          const c = cal.calendars[a.calendar]!;
+          return {
+            client_id: clientId, contact_id: ids.contactIds[a.contact] ?? missing(`contact ${a.contact}`), title: c.service, starts_at: a.startsAt, ends_at: a.endsAt,
+            status: a.status, calendar_id: calendarIds[a.calendar]!, assigned_user_id: people[a.person]!, service_id: service(c.service).id, notes: a.notes,
+          };
+        }),
+      )
+      .select("id"),
+    "book the visits",
+  );
+  return `${cal.calendars.length} calendars (and Book a visit, off), ${cal.people.length} people, ${cal.appointments.length} visits in the next two weeks`;
+}
+
 async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
   const folders = demoFolders(plan);
   if (folders.length === 0) return "none";
@@ -1038,7 +1110,7 @@ async function main() {
     }
     console.log(`Deleted ${existing.length} demo workspace(s) and ${files.length} vault file(s).`);
   }
-  for (const email of [OWNER_EMAIL, DEMO_STAFF.email]) {
+  for (const email of [OWNER_EMAIL, DEMO_STAFF.email, ...DEMO_CALENDAR_EMAILS]) {
     const leftover = await findUserByEmail(db, email); // a new password and authenticator on every run
     if (leftover) {
       const { error: userError } = await db.auth.admin.deleteUser(leftover.id);
@@ -1083,6 +1155,7 @@ async function main() {
     console.log(`${plan.name}: ${counts.contacts} contacts, ${counts.deals} deals, ${counts.tasks} tasks, ${counts.notes} notes, ${counts.stageChanges} stage changes, ${counts.consents} consents, ${plan.plan === "own" ? "own account" : `${plan.plan} plan`}`);
     console.log(`  Workflows: ${await seedWorkflows(db, owner, plan, workflows.get(plan.key)!, counts.ids)}`);
     console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
+    console.log(`  Calendars: ${await seedCalendars(db, owner, agency.id, plan, counts.ids, now)}`);
     console.log(`  Conversations: ${await seedConversations(db, owner, plan, counts.ids, now)}`);
     // Ruling EN284: texting approved (demoSendingRules), set last, so the pack's workflows were published as before; nothing is connected
     const rules = demoSendingRules(plan);

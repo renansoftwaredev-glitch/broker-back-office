@@ -105,11 +105,21 @@ Trifecta Funding (Demo) is built with the app's own functions, in the order a br
 
 The demo staff member is not assigned to this client.
 
+## Calendars
+
+Northside Heating & Air opens with the calendars of the R5 mockups (Task R5a-1; there is no Calendar page yet, R5a-3 adds it). Its three
+booking people, Marcus Bell, Dana Reyes and Luis Ortega (`marcus.bell@`, `dana.reyes@` and `luis.ortega@trifecta.test`, staff assigned to
+Northside with no sign-in), each have a week (weekdays 8 to 5 in Chicago; Marcus and Luis also Saturdays 9 to 1). The HVAC pack's services
+carry example prices (Diagnostic visit $89, Maintenance tune-up $129, Install estimate free; the pack itself ships none). Three calendars
+take bookings: Diagnostic visit (round robin, Marcus and Luis), Install estimate (Dana) and Maintenance (Luis); the pack's own "Book a
+visit" (a service menu) has all three people and is turned off. Twelve visits fill the next two weeks' weekdays, the first four confirmed.
+
 ## The team
 
-Two fictional people, both re-created with a new password and authenticator on every seed or reset:
+Two fictional people who sign in, both re-created with a new password and authenticator on every seed or reset, and Northside's three
+booking people (see "Calendars"), who never sign in:
 
 | Login | Role | Shows |
 | --- | --- | --- |
-| `demo-owner@trifecta.test` | Owner | Everything: every client, settings, billing, Plans and prices, Team and Audit log. The Team page lists both people; the Audit log has the staff member's invite under Team and the custom build's settings under Settings. |
+| `demo-owner@trifecta.test` | Owner | Everything: every client, settings, billing, Plans and prices, Team and Audit log. The Team page lists all five people; the Audit log has the staff member's invite under Team and the custom build's settings under Settings. |
 | `demo-staff@trifecta.test` | Staff | The app as staff see it: only Northside Heating & Air and Summit Roofing (never the Trifecta client, ruling TR3), settings shown read-only, no billing, no Team or Audit log. Added through the same database call as the Team page's Invite member (`add_agency_member`), invited by the owner. |
