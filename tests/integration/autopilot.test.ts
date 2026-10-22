@@ -20,6 +20,7 @@ import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import { AiError, runAiStep } from "@/lib/ai/step";
 import { handleInboundSms } from "@/lib/connectors/sms-inbound";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
+import { HANDOVER_WORDS } from "@/lib/conversations/autopilot-rules";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
@@ -328,6 +329,46 @@ test("a team member replies while the AI is writing: the auto reply is not sent"
   expect(aiCalls()).toBe(1);
   expect(c.account.messages).toHaveLength(0);
   expect((await autoMessages(c)).map((m) => m.sent_by)).toEqual([owner.id]);
+});
+
+// Review m2: with Auto-pilot on, no burst ends with neither a reply nor a handover
+test("a sending rule stops the reply after the AI wrote it: handed over (blocked), not dropped", async () => {
+  const c = await client("Blocked");
+  ok(await admin.from("consents").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", purpose: "transactional", status: "revoked", source: "form", captured_at: new Date().toISOString() }).select("id"), "Ana takes her consent back");
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(1);
+  expect(c.account.messages).toHaveLength(0);
+  expect(await handedOver(c)).toEqual({ pause: "blocked", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.blocked}`, assignee_user_id: owner.id }] });
+});
+
+test("Claude does not answer 3 times: the next claim hands it over (failed) instead of dropping it", async () => {
+  const c = await client("Outage");
+  await textIn(c, "Should I clear some space around the unit?");
+  for (let n = 0; n < 3; n++) {
+    vi.mocked(runAiStep).mockRejectedValueOnce(new AiError("AI_NO_ANSWER"));
+    expect(await sweep()).toBe(0);
+    superuserExec(`update private.ai_reply_queue set locked_until = now() - interval '1 second' where conversation_id = ${c.conversationId}`); // the lease runs out
+  }
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(3);
+  expect(await handedOver(c)).toEqual({ pause: "failed", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.failed}`, assignee_user_id: owner.id }] });
+  expect(queued(c)).toEqual([]);
+});
+
+test("a text that comes in while the AI is answering is handed over (crossed), not dropped", async () => {
+  const c = await client("Crossed");
+  await textIn(c, "Should I clear some space around the unit?");
+  const real = (await vi.importActual<typeof import("@/lib/ai/step")>("@/lib/ai/step")).runAiStep;
+  vi.mocked(runAiStep).mockImplementationOnce(async (step) => {
+    await textIn(c, "Also, do you service boilers too?");
+    return real(step);
+  });
+  expect(await sweep()).toBe(1); // the first text's answer goes
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(1);
+  expect(c.account.messages).toHaveLength(1);
+  expect(await handedOver(c)).toEqual({ pause: "crossed", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.crossed}`, assignee_user_id: owner.id }] });
 });
 
 test("at most 3 auto replies a day in a conversation: the 4th burst hands over", async () => {

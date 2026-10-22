@@ -41,7 +41,7 @@ export function autoRequestId(clientId: number, newestTextId: number): string {
 }
 
 type Claimed = { conversation_id: number; client_id: number; contact_id: number; locked_until: string; quiet_until: string | null; late: boolean };
-type Message = { id: number; direction: string; channel: string; status: string; body: string | null; client_number: string | null };
+type Message = { id: number; direction: string; channel: string; status: string; body: string | null; client_number: string | null; ai_assist: string | null };
 // `wait`: Auto-pilot waits for business hours and the end of the contact's quiet hours (EN358), queued again until then
 type Outcome = "sent" | "handover" | "suggested" | "skipped" | { wait: string };
 
@@ -91,7 +91,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   const [conversation, messages, contact, deal, hours, closed, staff, autos] = await Promise.all([
     db.select("conversations", "ai_pause, ai_paused_at").eq("id", row.conversation_id).single(),
     db
-      .select("messages", "id, direction, channel, status, body, client_number")
+      .select("messages", "id, direction, channel, status, body, client_number, ai_assist")
       .eq("contact_id", contactId)
       .not("status", "in", "(failed,blocked,undelivered)")
       .order("created_at", { ascending: false })
@@ -107,9 +107,16 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   ]);
   for (const read of [conversation, messages, contact, deal, hours, closed, staff, autos]) if (read.error) throw new DbError("read the conversation", read.error.code);
   const thread = (messages.data ?? []) as Message[];
-  const newest = thread[0];
-  // answered already, or the newest is not a text in: nothing to do
-  if (!newest || newest.direction !== "in" || newest.channel !== "sms") return "skipped";
+  // the burst's newest text; nothing to do without one
+  const newest = thread.find((m) => m.direction === "in");
+  if (!newest || newest.channel !== "sms") return "skipped";
+  // answered after it (a team member, a workflow, Auto-pilot) means nothing to do, except review m2c: an Auto-pilot reply written for an
+  // earlier text (none was sent for this one) means it came in while Auto-pilot was answering; it is handed over below, never dropped
+  const crossed =
+    thread[0] !== newest &&
+    thread[0]!.ai_assist === "auto" &&
+    (must(await db.select("messages", "id").eq("request_id", autoRequestId(row.client_id, newest.id)).limit(1), "check the reply") as unknown[]).length === 0;
+  if (thread[0] !== newest && !crossed) return "skipped";
   const lastOut = thread.findIndex((m) => m.direction !== "in");
   const burst = (lastOut === -1 ? thread : thread.slice(0, lastOut)).map((m) => m.body ?? "");
   const firstName = (contact.data as { first_name: string | null } | null)?.first_name?.trim() || null;
@@ -140,6 +147,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       return "handover";
     };
     if (row.late) return handover("late");
+    if (crossed) return handover("crossed");
     if (!state.open || row.quiet_until) {
       // the later of the opening and the end of the quiet hours; with no opening ahead (no hours set), the queue's 12-hour limit
       const opens = state.open ? now.getTime() : state.opensAt ? Date.parse(state.opensAt) : now.getTime() + 12 * 3_600_000;
@@ -184,7 +192,10 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       },
       { sms: providers.sms },
     );
-    return result.ok ? "sent" : "skipped"; // a gate's refusal (quiet hours, consent, a cap): nothing went, and nothing is retried
+    if (result.ok) return "sent";
+    // review m2a: a gate's refusal (consent, a cap, a zone) or a failed send: nothing went and nothing is retried, so a person is told; a
+    // team member's reply since (STAFF_REPLIED, review I3) already answered it
+    return result.code === "STAFF_REPLIED" ? "skipped" : handover("blocked");
   }
 
   if (!switches.auto_suggest || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";

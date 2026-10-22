@@ -9,7 +9,7 @@ export const SETTLE_SECONDS = 60; // [A] a burst of texts gets one answer
 export const AUTO_PER_DAY = 3; // [A] auto replies per conversation in 24 hours
 export const STAFF_PAUSE_MS = 24 * 3_600_000; // [A] a team member's reply pauses it in that conversation
 
-export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim";
+export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim" | "blocked" | "failed" | "crossed";
 export type AiPause = "paused" | HandoverReason;
 
 /** Why it handed over, after "Auto-pilot handed this to a person: the contact ..." (staff only). */
@@ -22,6 +22,10 @@ export const HANDOVER_WORDS: Record<HandoverReason, string> = {
   used_up: "this month's AI replies are used up",
   late: "it could not answer within 12 hours (the business was closed, or it was the contact's quiet hours)",
   claim: "its reply named AI or a tool, or made a promise, so nothing was sent",
+  // review m2: the ends that used to leave no one told
+  blocked: "a sending rule stopped its reply, so nothing was sent",
+  failed: "it could not answer after 3 tries", // also written by ai_reply_claim (the migration), which gives such a burst up
+  crossed: "a new text came in while it was answering",
 };
 
 const PERSON = /\b(?:person|human|agent|manager|representative|operator|call me|(?:talk|speak) (?:to|with) (?:someone|somebody|anyone|a real))\b/i;

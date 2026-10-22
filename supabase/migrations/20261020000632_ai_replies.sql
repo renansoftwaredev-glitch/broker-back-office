@@ -252,7 +252,8 @@ grant execute on function public.ai_replies_set(bigint, boolean, boolean) to aut
 -- ---------------------------------------------------------------- 5. the pause in a conversation
 
 alter table public.conversations
-  add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim')),
+  add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed',
+                                                                         'crossed')),
   add column ai_paused_at timestamptz,
   add constraint conversations_ai_paused_check check ((ai_pause is null) = (ai_paused_at is null));
 
@@ -321,18 +322,32 @@ grant execute on function public.ai_reply_queue_add(bigint, bigint, int) to serv
 -- late}]. A row whose client is deleted or paused, or whose contact stopped texts or has Do not disturb for texts, is dropped (nothing could
 -- be sent, and no AI is spent on it). `quiet_until`: the end of the contact's quiet hours when they are on now, else null (Auto-pilot
 -- waits for it, EN358; a suggestion may still be written). `late`: the burst's newest text is 12 hours old or more [A] (EN358: Auto-pilot
--- hands it over instead of answering). A row tried 3 times [A] without being let go is given up.
+-- hands it over instead of answering). A row tried 3 times [A] without being let go is given up; with Auto-pilot on and the conversation
+-- not paused, it is handed over first ('failed', review m2: never dropped with no one told), keyed on the contact's newest text.
 create function public.ai_reply_claim(p_limit int) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
 declare
   r record;
+  g record;
   v_out jsonb := '[]';
   v_lock timestamptz;
 begin
   if p_limit is null or p_limit < 1 then
     raise exception 'p_limit must be 1 or more' using errcode = '22023';
   end if;
+  for g in
+    select q.conversation_id, q.client_id, v.contact_id, k.first_name
+    from private.ai_reply_queue q
+    join public.conversations v on v.id = q.conversation_id
+    join public.contacts k on k.id = v.contact_id
+    join public.client_ai_replies s on s.client_id = q.client_id and s.auto_pilot
+    where q.tries >= 3 and q.locked_until < clock_timestamp() and v.ai_pause is null
+  loop
+    perform public.ai_reply_handover(g.client_id, g.conversation_id, 'failed',
+                                     'Reply to ' || coalesce(left(nullif(btrim(g.first_name), ''), 100), 'this contact') || ': it could not answer after 3 tries',
+                                     coalesce((select max(m.id) from public.messages m where m.contact_id = g.contact_id and m.direction = 'in'), 0)::text);
+  end loop;
   delete from private.ai_reply_queue q where q.tries >= 3 and q.locked_until < clock_timestamp();
   for r in
     select q.conversation_id, q.client_id, q.queued_at, v.contact_id, k.phone
@@ -439,7 +454,7 @@ declare
   v_contact bigint;
   v_owner uuid;
 begin
-  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim') then
+  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed', 'crossed') then
     raise exception 'unknown handover reason' using errcode = '22023';
   end if;
   if p_title is null or char_length(btrim(p_title)) not between 1 and 200 or p_key is null or p_key !~ '^[A-Za-z0-9_-]{1,40}$' then
