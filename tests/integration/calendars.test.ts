@@ -192,3 +192,56 @@ test("review I2: one person's calendars on schedules in Chicago and Tokyo, the s
   expect(waited, "the Tokyo booking waited for the person's lock").toBeGreaterThan(1000);
   expect(await overlapping(when, iso(Date.parse(when) + HOUR))).toBe(1);
 });
+
+test("m1: a booking of the time a move is taking waits for the move and is SLOT_TAKEN", { timeout: 120_000 }, async () => {
+  const calendarId = await personalCalendar(`move-${stamp}`, "00:00", "24:00");
+  const from = at(6, "09:00");
+  const to = at(6, "11:00");
+  const { id } = must(await book(calendarId, from));
+  const { result, waited } = await race(`perform public.appointment_move(${id}, '${to}'::timestamptz)`, "race-move", () => book(calendarId, to));
+  expect(result).toEqual(TAKEN);
+  expect(waited, "the booking waited for the move's lock").toBeGreaterThan(1000);
+  expect(await overlapping(to, iso(Date.parse(to) + HOUR))).toBe(1);
+});
+
+test("m1: a booking of a time being cancelled waits for the cancellation and gets the time", { timeout: 120_000 }, async () => {
+  const calendarId = await personalCalendar(`cancel-${stamp}`, "00:00", "24:00");
+  const when = at(7, "09:00");
+  const { id } = must(await book(calendarId, when));
+  const { result, waited } = await race(`perform public.appointment_cancel(${id})`, "race-cancel", () => book(calendarId, when));
+  expect(result).toMatchObject({ ok: true });
+  expect(waited, "the booking waited for the cancellation's lock").toBeGreaterThan(1000);
+  expect(await overlapping(when, iso(Date.parse(when) + HOUR))).toBe(1);
+});
+
+test("m1: two people on a calendar capped at 1 a day, booked at once on the same day: one booking", { timeout: 120_000 }, async () => {
+  const calendarId = await as(owner, async () => {
+    const schedule = must(await saveSchedule({ clientId, name: `Shop ${stamp}`, timeZone: ZONE, rules: ALL_WEEK("00:00", "24:00") }));
+    const calendar = must(
+      await saveCalendar({
+        clientId, name: "Team", slug: `team-${stamp}`, type: "service_menu", durationMin: 60, slotIntervalMin: 60, bufferBeforeMin: 0, bufferAfterMin: 0,
+        minNoticeMin: 0, maxDaysAhead: 60, dailyCap: 1, locationKind: "in_person", active: true, color: "blue",
+      }),
+    );
+    must(await setCalendarMembers({ calendarId: calendar.id, members: [{ userId: staff.id, scheduleId: schedule.id }, { userId: owner.id, scheduleId: schedule.id }] }));
+    return calendar.id;
+  });
+  const { result, waited } = await race(
+    `perform public.appointment_book(${calendarId}, '${at(8, "10:00")}'::timestamptz, p_contact => ${ana}, p_member => '${staff.id}')`,
+    "race-cap",
+    () => book(calendarId, at(8, "12:00"), owner.id),
+  );
+  expect(result).toEqual(TAKEN);
+  expect(waited, "the second person's booking waited for the calendar's day lock").toBeGreaterThan(1000);
+  expect(ok(await admin.from("appointments").select("id").eq("calendar_id", calendarId), "read the bookings")).toHaveLength(1);
+});
+
+test("m1: two overlapping bookings either side of midnight UTC, at once: one booking", { timeout: 120_000 }, async () => {
+  const calendarId = await personalCalendar(`span-${stamp}`, "00:00", "24:00", ZONE, 30);
+  const midnight = Date.parse(`${addDays(localDate(new Date(), "UTC"), 9)}T00:00:00Z`); // 6 or 7 PM in Chicago
+  const before = iso(midnight - 30 * 60_000);
+  const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${before}'::timestamptz, p_contact => ${ana})`, "race-span", () => book(calendarId, iso(midnight)));
+  expect(result).toEqual(TAKEN);
+  expect(waited, "the second booking waited for the person's lock").toBeGreaterThan(1000);
+  expect(await overlapping(before, iso(midnight + HOUR))).toBe(1);
+});
