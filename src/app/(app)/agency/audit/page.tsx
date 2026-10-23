@@ -7,7 +7,7 @@ import { SelectField, TextField } from "@/components/text-field";
 import { FilterForm } from "@/components/filter-form";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { auditDiff } from "@/lib/audit/diff";
-import { auditDay, auditLabel, auditPlace, auditTime, isClientRow, objectWords, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
+import { aboutWords, auditDay, auditLabel, auditPlace, auditTime, isClientRow, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
 import { administeredAgencies } from "@/lib/data/administered";
 import { param, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
@@ -99,7 +99,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
   };
 
   // A team row names the member it is about, a grant row the member and the grant (object_id is their user id); a record names itself;
-  // any other row says what it is in words (objectWords) and links to the page it lives on (auditPlace) while its client is there.
+  // any other row says what it is in words (aboutWords: with its name, for the calendar records) and links to the page it lives on (auditPlace) while its client is there.
   type Entry = (typeof shown)[number];
   const about = (entry: Entry): { words: string; href: string | null } => {
     const sides = [entry.after, entry.before].filter((side) => side && typeof side === "object" && !Array.isArray(side)) as Record<string, unknown>[];
@@ -113,7 +113,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
     if (record && client !== null && record.names.has(id)) return { words: record.names.get(id)!, href: record.href(client, id) };
     if (isClientRow(entry.object_type) && client !== null) return { words: clientNames.get(client)!, href: `/clients/${client}` };
     const place = auditPlace(entry.object_type, client);
-    const words = [objectWords(entry.object_type), !place && entry.object_id && `#${entry.object_id}`].filter(Boolean).join(" ");
+    const words = [aboutWords(entry.object_type, sides), !place && entry.object_id && `#${entry.object_id}`].filter(Boolean).join(" ");
     return { words, href: place };
   };
   const filters = { member, client: client && String(client), area: area === "all" ? null : area, from, to };

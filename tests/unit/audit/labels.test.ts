@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { AUDIT_LABELS, auditDay, auditLabel, auditPlace, auditTime, isClientRow, objectWords, SETTINGS_ACTION } from "@/lib/audit/labels";
+import { AUDIT_LABELS, aboutWords, auditDay, auditLabel, auditPlace, auditTime, isClientRow, objectWords, SETTINGS_ACTION } from "@/lib/audit/labels";
 
 // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
 // agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
@@ -50,6 +50,9 @@ const CODES = [
   ...["insert", "update", "delete"].map((op) => `money.recurring_invoices.${op}`),
   "conversation.exported", // Task R4a-3: Export conversation (CSV), the conversation id and the row count only
   "messaging.calls_abroad_on", "messaging.calls_abroad_off", // Task C174 (C169): calls_abroad_set, owners only
+  // Settings → Calendars (Task R5a-2): the settings trigger on four tables, calendar_members_set and calendar_archive
+  ...["calendars", "services", "availability_schedules", "availability_overrides"].flatMap((table) => ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`)),
+  "settings.calendar_members.update", "calendar.turned_off", "calendar.turned_on",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -128,7 +131,7 @@ test("plan actions read in words", () => {
 test("a code without a label never shows a dotted code (Task 98-4c), and the Settings area is settings, client, ghl and connection", () => {
   expect(auditLabel("grant.created")).toBe("Another change");
   expect(auditLabel("grant.created")).not.toContain(".");
-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(41); // Task 85b: signing templates and their fields, 3 each; Task 71: scoring rules, 3; Task 92-11: client.files_removed
+  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(54); // Task 85b: signing templates and their fields, 3 each; Task 71: scoring rules, 3; Task 92-11: client.files_removed; Task R5a-2: 4 calendar tables, 3 each, and a calendar's people
   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);
@@ -166,4 +169,25 @@ test("days, times and what a row is about read in words", () => {
   expect(auditPlace("agency_offer", null)).toBe("/agency/offer");
   expect(auditPlace("pipeline_stages", null)).toBeNull(); // no client, no page
   expect(auditPlace("deal_fees", 7)).toBeNull();
+});
+
+// Task R5a-2: calendars, services, schedules and special dates read in words, and About names the record from the row itself
+test("calendar settings read in words, and About names the calendar, service, schedule or date", () => {
+  expect(auditLabel("settings.calendars.insert")).toBe("Added a calendar");
+  expect(auditLabel("settings.calendars.delete")).toBe("Deleted a calendar");
+  expect(auditLabel("calendar.turned_off")).toBe("Turned a calendar off");
+  expect(auditLabel("calendar.turned_on")).toBe("Turned a calendar on");
+  expect(auditLabel("settings.calendar_members.update")).toBe("Changed who takes a calendar's bookings");
+  expect(auditLabel("settings.services.update")).toBe("Changed a service");
+  expect(auditLabel("settings.availability_schedules.update")).toBe("Changed a schedule");
+  expect(auditLabel("settings.availability_overrides.insert")).toBe("Added a special date");
+  expect(aboutWords("calendars", [{ name: "Diagnostic visit", active: false }])).toBe("Calendar: Diagnostic visit");
+  expect(aboutWords("availability_schedules", [{ name: "Dana Reyes's week", hours: "" }])).toBe("Schedule: Dana Reyes's week");
+  expect(aboutWords("availability_overrides", [{ label: "Inventory", name: "not this" }])).toBe("Special date: Inventory");
+  expect(aboutWords("availability_overrides", [{ label: null }])).toBe("Special date");
+  expect(aboutWords("services", [])).toBe("Service");
+  expect(aboutWords("pipelines", [{ name: "Sales" }])).toBe("Pipeline"); // only the calendar records name themselves
+  expect(auditPlace("calendars", 7)).toBe("/clients/7/settings/calendars");
+  expect(auditPlace("services", 7)).toBe("/clients/7/settings/calendars?tab=services");
+  expect(auditPlace("availability_overrides", 7)).toBe("/clients/7/settings/calendars?tab=availability");
 });

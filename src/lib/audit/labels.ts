@@ -22,6 +22,11 @@ const SETTINGS = {
   signing_fields: "a field of a signing template",
   // lead scoring (engine Task 71): a scoring rule's add, change and delete
   scoring_rules: "a scoring rule",
+  // Settings → Calendars (Task R5a-2): the trigger on calendars, services and special dates; schedule_save and schedule_delete
+  calendars: "a calendar",
+  services: "a service",
+  availability_schedules: "a schedule",
+  availability_overrides: "a special date",
 } as const;
 const VERBS = { insert: "Added", update: "Changed", delete: "Deleted" } as const;
 
@@ -161,6 +166,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "plan.addon_removed": "Removed an add-on",
   "plan.ai_tier_set": "Changed the AI add-on",
   "plan.internal_set": "Changed the own-account setting",
+  // Settings → Calendars (Task R5a-2): calendar_members_set (the people by email) and calendar_archive (the calendar's name)
+  "settings.calendar_members.update": "Changed who takes a calendar's bookings",
+  "calendar.turned_off": "Turned a calendar off",
+  "calendar.turned_on": "Turned a calendar on",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),
@@ -172,7 +181,8 @@ export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? "A
 // What a row is about, in words (Task 98-4c), by the row's object_type; any other type reads as its words ("some_table" → "Some table").
 // `page`: where it lives on the client's pages (or the agency's), so About can link there. A record with a page of its own (a workflow, a
 // lender, a partner, a contact, a client) is linked by the Audit log page itself, once it has read that the record still exists.
-const OBJECTS: Record<string, { words: string; page?: string }> = {
+// `name`: the field of the row's before or after that names the record, for About (Task R5a-2: the calendar records).
+const OBJECTS: Record<string, { words: string; page?: string; name?: string }> = {
   agency_offer: { words: "Plans and prices", page: "/agency/offer" },
   // a client row: "client" from the delete and restore functions, "clients" (the table's name) from the settings trigger (fix round 1, M2)
   client: { words: "Client" },
@@ -202,8 +212,19 @@ const OBJECTS: Record<string, { words: string; page?: string }> = {
   workflow: { words: "Workflow" },
   agency_members: { words: "Member" },
   client_grant: { words: "Access" },
+  calendars: { words: "Calendar", page: "settings/calendars", name: "name" },
+  services: { words: "Service", page: "settings/calendars?tab=services", name: "name" },
+  availability_schedules: { words: "Schedule", page: "settings/calendars?tab=availability", name: "name" },
+  availability_overrides: { words: "Special date", page: "settings/calendars?tab=availability", name: "label" },
 };
 export const objectWords = (type: string | null): string => (type ? (OBJECTS[type]?.words ?? humanize(type)) : "");
+// What a row is about, with the record's own name when the row carries it ("Calendar: Diagnostic visit"; Task R5a-2). `sides`: the row's
+// after and before.
+export function aboutWords(type: string | null, sides: Record<string, unknown>[]): string {
+  const field = type ? OBJECTS[type]?.name : undefined;
+  const name = field && sides.map((side) => side[field]).find((value): value is string => typeof value === "string" && value !== "");
+  return name ? `${objectWords(type)}: ${name}` : objectWords(type);
+}
 // A row about a client itself, whichever writer named its type.
 export const isClientRow = (type: string | null): boolean => type === "client" || type === "clients";
 // The page a row's object lives on: a client's page ("/clients/7/settings/pipelines") while the row names a client, or the agency's own.
