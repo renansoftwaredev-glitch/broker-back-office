@@ -1,0 +1,2606 @@
+c071eeb9 fix(calls): Task C174 pre-review (concern 4): the switch has its own audit sentence: calls_abroad_set writes messaging.calls_abroad_on and _off ("Allowed calls to other countries", "Stopped calls to other countries"), once per change, and private.audit_settings (re-created from 20261009085602 with its revoke and comment) leaves an update of calls_abroad alone, so it no longer reads "Changed the sending rules" (migration edited in place, unpushed)
+05aa266e feat(calls): Task C174 pre-review (concern 3): the top bar's dialer follows the client's "Allow calls to other countries": on, a number typed with + and a code other than 1 is found or made as a contact by call_start's rule (callableE164), with words that say so; +1 numbers keep the list; a person's own cell in My calls stays US and Canada only (tests for both)
+47dc4d93 fix(calls): Task C174 pre-review, Ruling EN361: "Allow calls to other countries" opens numbers outside the +1 area only; every +1 number keeps the US and Canada list on or off (the Caribbean and Pacific codes are the one-ring and toll-fraud numbers), and the help line says some +1 numbers stay blocked (private.call_refused edited in place, unpushed)
+04da7d53 feat(calls): Task C174 (C169): forward numbers pass the call rule on save (number_calls_set CL013, a field error before Twilio is asked) and one stored before it is not rung (public.ring_to, read by the voice route) with a note on Settings, Phone numbers; a per-client "Allow calls to other countries" (messaging_settings.calls_abroad, off by default, owners only through calls_abroad_set CL012, audited by the settings trigger) lets call_start, call_connect and forwarding reach other countries, never premium, N11 or non-geographic numbers (call_start, call_connect and number_calls_set re-created from their newest bodies with their grants)
+69d0e618 fix(health): Task C174 (C173): a browser error whose stack has frames and none of them the app's (no /_next/ chunk, none at the page's own origin) is coded "foreign"; HQ Health keeps "foreign" and "extension" rows but leaves them out of the app's errors and their count, and says how many kinds it left out
+23a63aa8 fix(payments): Task C174 (C170): Remove and Void take the draft's lease through invoice_claim before the provider is asked and end it after, so a Send meanwhile is "being sent" and emails no link to a voided page (invoice_remove_draft re-created from 20261019221924 with p_lease, the caller's own lease; old signature dropped, grants restated)
+ .../[clientId]/settings/phone-numbers/page.tsx     |  16 +-
+ src/app/(app)/hq/page.tsx                          |   2 +-
+ src/app/api/hooks/twilio/voice/[step]/route.ts     |   5 +-
+ src/components/dialer.tsx                          |   2 +-
+ src/components/hq-health.tsx                       |   7 +-
+ src/components/phone-numbers.tsx                   |  62 ++++-
+ src/lib/actions/calls.ts                           |  11 +-
+ src/lib/actions/common.ts                          |   6 +-
+ src/lib/actions/connections.ts                     |  12 +
+ src/lib/actions/payments.ts                        | 116 ++++----
+ src/lib/actions/phone-numbers.ts                   |  14 +
+ src/lib/audit/labels.ts                            |   4 +
+ src/lib/calls/ready.ts                             |  17 +-
+ src/lib/calls/words.ts                             |  37 ++-
+ src/lib/database.types.ts                          |  18 +-
+ src/lib/hq/health.ts                               |  18 +-
+ src/lib/monitoring/scrub.ts                        |  23 +-
+ src/lib/payments/send.ts                           |   5 +-
+ .../20261022143306_invoice_remove_void_lease.sql   |  47 ++++
+ supabase/migrations/20261022144221_call_abroad.sql | 292 +++++++++++++++++++++
+ supabase/tests/call_abroad.test.sql                | 180 +++++++++++++
+ supabase/tests/invoice_remove_void_lease.test.sql  |  84 ++++++
+ tests/e2e/calls-dialer.spec.ts                     |  39 ++-
+ tests/e2e/hq.spec.ts                               |  13 +-
+ tests/e2e/users.ts                                 |  10 +
+ tests/integration/connectors-twilio-voice.test.ts  |  24 ++
+ tests/integration/invoices-run.test.ts             |  43 +++
+ tests/integration/phone-numbers.test.ts            |  58 +++-
+ tests/unit/actions/payments.test.ts                |  17 ++
+ tests/unit/audit/labels.test.ts                    |   4 +
+ tests/unit/automation/describe.test.ts             |   2 +
+ tests/unit/calls/dial.test.ts                      |  65 ++++-
+ tests/unit/monitoring/scrub.test.ts                |  19 ++
+ 33 files changed, 1152 insertions(+), 120 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/settings/phone-numbers/page.tsx b/src/app/(app)/clients/[clientId]/settings/phone-numbers/page.tsx
+index ba23a227..09a900cc 100644
+--- a/src/app/(app)/clients/[clientId]/settings/phone-numbers/page.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/phone-numbers/page.tsx
+@@ -1,40 +1,45 @@
+ import Link from "next/link";
+-import { AddNumber, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
++import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
+ import { isStatusOnly } from "@/lib/automation/content";
+-import { getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
++import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ export const metadata = { title: "Phone numbers" };
+ 
+ // Settings > Phone numbers (Task R4b-4, Ruling EN345): the client's Twilio numbers, one row each, the default first. Every member reads
+ // them (row-level security); owners and admins name them, choose the default, change their call settings (moved here from the
+ // Connections page) and add a number while Twilio is connected. Nothing here calls Twilio on load. Funding and credit-repair clients text
+-// through GoHighLevel only, so they have no numbers here (the menu leaves the page out).
++// through GoHighLevel only, so they have no numbers here (the menu leaves the page out). Task C174 (C169): "Allow calls to other
++// countries" (every member reads it, only an owner changes it), and under each number the forward numbers a call does not ring, and why.
+ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[clientId]/settings/phone-numbers">) {
+   const clientId = parseId((await params).clientId);
+   const supabase = await createServerSupabase();
+-  const [client, powers, numbers, twilio] = await Promise.all([
++  const [client, powers, numbers, twilio, settings] = await Promise.all([
+     getClient(clientId),
+     getClientPowers(clientId),
+     supabase
+       .from("phone_numbers")
+       .select("id, e164, label, number_type, is_default, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls")
+       .eq("client_id", clientId)
+       .order("is_default", { ascending: false })
+       .order("created_at")
+       .order("id"),
+     supabase.from("connections").select("status").eq("client_id", clientId).eq("provider", "twilio").maybeSingle(),
++    supabase.from("messaging_settings").select("calls_abroad").eq("client_id", clientId).maybeSingle(),
+   ]);
+   const list: PhoneNumberRow[] = rows(numbers, "load the numbers");
+   if (twilio.error) throw new Error(`could not load the Twilio connection (${twilio.error.code})`);
+   const connected = twilio.data?.status === "connected";
++  if (settings.error) throw new Error(`could not load the call settings (${settings.error.code})`);
++  const abroad = settings.data?.calls_abroad === true;
++  const owner = (await getAgencyRole(client.agency_id)) === "owner";
+   const admin = powers.admin;
+   // Task R4b-3 re-review R-5: a healthcare (hipaa) pack, so the transcript switch says when to turn it on (as the Connections page)
+   const flags = client.pack_key
+     ? (await supabase.from("packs").select("flags:definition->compliance_flags").eq("key", client.pack_key).eq("version", client.pack_version ?? 0).maybeSingle()).data
+     : null;
+   const hipaa = Array.isArray(flags?.flags) && flags.flags.includes("hipaa");
+   const connections = `/clients/${clientId}/settings/connections`;
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+@@ -67,19 +72,20 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
+               )
+             ) : admin ? (
+               "Add one below, or use a number already in the Twilio account from Settings, Connections."
+             ) : (
+               "Ask an owner to connect a phone number."
+             )}
+           </p>
+         ) : (
+           <ul aria-label="Phone numbers" className="flex flex-col">
+             {list.map((n) => (
+-              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} />
++              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} abroad={abroad} />
+             ))}
+           </ul>
+         )}
+       </section>
++      {connected && !isStatusOnly(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
+       {admin && connected && !isStatusOnly(client.pack_key) && <AddNumber clientId={clientId} />}
+     </div>
+   );
+ }
+diff --git a/src/app/(app)/hq/page.tsx b/src/app/(app)/hq/page.tsx
+index 7d24b700..26b66be3 100644
+--- a/src/app/(app)/hq/page.tsx
++++ b/src/app/(app)/hq/page.tsx
+@@ -122,14 +122,14 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+           ) : (
+             // Staff (owner or admin of no agency) see only assigned clients, and sign-in lands here (A22).
+             <EmptyState icon={Building2} title="No clients are assigned to you yet">Ask an owner or admin.</EmptyState>
+           )
+         ) : shown.length === 0 ? (
+           <EmptyState icon={Building2} title="No clients to show">No client matches this view.</EmptyState>
+         ) : (
+           <HqTable clients={shown} money={money} />
+         )}
+       </section>
+-      {health && <HqSystemHealth problems={health.problems} errors={health.errors} />}
++      {health && <HqSystemHealth problems={health.problems} errors={health.errors} notApp={health.notApp} />}
+     </div>
+   );
+ }
+diff --git a/src/app/api/hooks/twilio/voice/[step]/route.ts b/src/app/api/hooks/twilio/voice/[step]/route.ts
+index faa455cc..a204a1bd 100644
+--- a/src/app/api/hooks/twilio/voice/[step]/route.ts
++++ b/src/app/api/hooks/twilio/voice/[step]/route.ts
+@@ -18,21 +18,22 @@ import { failureCode } from "@/lib/sync/worker";
+ // account (saveNumberCalls points the number here). The called number (To) names the client. Task 92 (no oracle; Ruling EN236): a number
+ // Trifecta does not manage (or, for a new call, one with calls switched off), a call no step recorded, a client with no Twilio account or
+ // no saved token, a client in Deleted (EN100), and a form whose AccountSid is not the client's account all get one plain answer, whatever
+ // the request holds: "not taking calls" for a new call, an empty TwiML for any other step, nothing written or counted. Phone numbers are
+ // public, so any other answer would tell outsiders which numbers belong to Trifecta's clients; and (fix round 3, re-review R1-I1) each of
+ // them is answered after the one lookup below, which reads the client's AccountSid with the number, so the time taken tells nothing
+ // either. Only a request naming the client's own
+ // AccountSid whose X-Twilio-Signature is not the HMAC of this address and every field under that client's own Auth Token is refused 403,
+ // with nothing written (task-83-verify.md row 61). Then:
+ //   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
+-//             the forward numbers ring, or the voicemail at once
++//             the forward numbers ring, or the voicemail at once (Task C174, C169: only those the call rule allows now, public.ring_to;
++//             one saved before the rule, or one the client's switch no longer allows, stays stored and is not rung)
+ //   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
+ //   recorded  the Record ended: hang up (its request has no recording id, row 25)
+ //   recording the recording's callback: its RE id and length (EN142); then (Task R4b-3) the client's own Twilio is asked to write it out
+ //             (requestTranscript, once per call; its text comes back on /api/hooks/twilio/transcript)
+ //   status    the end of the call, the only callback Twilio always sends: its length; never answered means missed (EN144)
+ //   leg       a forward phone answered (<Number statusCallbackEvent="answered">): the call is answered, whatever comes after (review I1)
+ //   fallback  the number's fallback when `in` fails (EN145): a plain apology, nothing read or written
+ // The recording callback has no To (verify row 27) and a leg's To is the forward phone, so those two find the client by the call instead:
+ // the one Twilio call row with that CallSid (recording) or ParentCallSid (leg), which `in` made (review C1); the same AccountSid and
+ // signature checks follow. Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever
+@@ -127,21 +128,21 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
+         .eq("provider", "twilio")
+         .eq("provider_call_id", callSid)
+         .limit(2);
+       if (error) throw new DbError("find the call", error.code);
+       const row = (found as ByCall[] | null)?.length === 1 ? (found as ByCall[])[0]! : null;
+       owner = row;
+       if (browserEnd) owner = outCall = row?.direction === "out" && row.way === "browser" ? row : null;
+     } else {
+       const { data: found, error } = await admin
+         .from("phone_numbers")
+-        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
++        .select("id, client_id, voice_on, forward_to:ring_to, ring_seconds, voicemail_greeting, record_calls, record_notice, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
+         .eq("provider", "twilio")
+         .eq("e164", params.To!)
+         .limit(2);
+       if (error) throw new DbError("find the number", error.code);
+       owner = number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
+       if (step === "in" && !number?.voice_on) return plain(step);
+     }
+     // no client, one in Deleted (EN100: nothing written), no Twilio account, or another account's request (EN236): all answered here,
+     // after the same one lookup (R1-I1)
+     const account = owner?.clients?.messaging_settings?.twilio_account_sid;
+diff --git a/src/components/dialer.tsx b/src/components/dialer.tsx
+index cd3eca7f..4299dc0b 100644
+--- a/src/components/dialer.tsx
++++ b/src/components/dialer.tsx
+@@ -77,21 +77,21 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
+   const [dialed, setDialed] = useState<Dialed | null>(null);
+   const [busy, setBusy] = useState(false);
+   const [problem, setProblem] = useState("");
+   const padId = useId();
+   const ids = useId();
+   const yes = useRef<HTMLButtonElement>(null);
+   const asking = !!dialed && "ask" in dialed;
+   useEffect(() => {
+     if (asking) yes.current?.focus(); // the question takes focus on its yes, so the keyboard answers it at once
+   }, [asking]);
+-  const number = dialE164(q);
++  const number = dialE164(q, ready.abroad); // Task C174 (C169): the client's "Allow calls to other countries"
+   const term = q.trim();
+   const searching = term.length >= 2; // search_contacts matches names, emails and 3 or more digits of a phone
+ 
+   // the client's contacts for the words typed, the newest search only
+   useEffect(() => {
+     if (!searching) return;
+     let live = true;
+     const wait = setTimeout(() => {
+       searchContacts(clientId, term, "", 0).then(
+         (result) => live && (result.ok ? setFound({ q: term, contacts: result.data.contacts.slice(0, SHOWN) }) : setProblem(result.error)),
+diff --git a/src/components/hq-health.tsx b/src/components/hq-health.tsx
+index 67bce5fb..44e6d3d8 100644
+--- a/src/components/hq-health.tsx
++++ b/src/components/hq-health.tsx
+@@ -1,34 +1,36 @@
+ "use client";
+ 
+ import { Activity, AlertTriangle, ChevronDown } from "lucide-react";
+ import { useRouter } from "next/navigation";
+ import { type FormEvent, useRef, useState } from "react";
+ import { FormError } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+ import { markHealthProblemDone } from "@/lib/actions/alerts";
+-import { formatCount, formatDateTime } from "@/lib/format";
++import { formatCount, formatDateTime, plural } from "@/lib/format";
+ import type { AppErrorRow, HealthProblemRow } from "@/lib/hq/health";
+ 
+ // Agency HQ for owners (engine Task 89, EN178; one line since Task 98-1c): what the health check found, each problem with what to do next,
+ // and behind "Details" the latest errors the app captured (no personal data: where, what kind, a code, how often). Times in UTC: the app's
+ // own clock, not any client's. Task 92-1 fix round 2 (Ruling EN240): a payment notification that could not be recorded, or a webhook that
+ // failed the same way again and again, stays until an owner or admin presses Mark done; the status line and the focus (on the summary)
+ // outlive the refresh that takes the problem away.
+ const when = (iso: string) => formatDateTime(iso, "UTC");
+ const BY_HAND = new Set(["payment_unrecorded", "webhook_repeat"]);
+ 
+-export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRow[]; errors: AppErrorRow[] }) {
++export function HqSystemHealth({ problems, errors, notApp }: { problems: HealthProblemRow[]; errors: AppErrorRow[]; notApp: number }) {
+   const [said, setSaid] = useState("");
+   const summary = useRef<HTMLElement>(null);
+   const errorsLine = errors.length === 0 ? "No app errors in the last 30 days." : `${formatCount(errors.length)} kinds of app error in the last 30 days.`;
++  // Task C174 (C173): errors from code the app does not run are kept but not counted as the app's
++  const notAppLine = `Not counted: ${plural(notApp, "kind")} of browser error from a browser extension or a script added to the page, not from the app.`;
+   const done = (text: string) => {
+     setSaid(text);
+     summary.current?.focus();
+   };
+   return (
+     <section aria-label="System health" id="health" className="card flex flex-col">
+       <details className="group" open={problems.length > 0}>
+         <summary ref={summary} className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 md:px-5 [&::-webkit-details-marker]:hidden">
+           {problems.length === 0 ? (
+             <Activity aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+@@ -64,20 +66,21 @@ export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRo
+                   </p>
+                   {BY_HAND.has(problem.key.split(":")[0] ?? "") && <MarkDone problem={problem} onDone={done} />}
+                 </li>
+               ))}
+             </ul>
+           )}
+           <p className="meta">
+             The checks cover scheduled jobs, provider webhooks and the automation engine. Below are the latest errors the app hit, without any
+             personal data. One that keeps coming back needs a fix: send its page, kind and code to whoever maintains the app. Kept 30 days.
+           </p>
++          {notApp > 0 && <p className="meta">{notAppLine}</p>}
+           {errors.length > 0 && (
+             <div className="overflow-x-auto rounded-lg border">
+               <table className="data-table">
+                 <caption className="sr-only">Errors, newest first</caption>
+                 <thead>
+                   <tr>
+                     <th scope="col">Last seen</th>
+                     <th scope="col">Page or address</th>
+                     <th scope="col">Where</th>
+                     <th scope="col">Kind and code</th>
+diff --git a/src/components/phone-numbers.tsx b/src/components/phone-numbers.tsx
+index e66febaa..dfd09705 100644
+--- a/src/components/phone-numbers.tsx
++++ b/src/components/phone-numbers.tsx
+@@ -3,49 +3,56 @@
+ import { Check, ChevronDown, Phone, Search } from "lucide-react";
+ import { useRouter } from "next/navigation";
+ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+ import { NumberCallSettings } from "@/components/phone-number-settings";
+ import { FormError, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { Chip } from "@/components/ui/chip";
+ import { RowMenu } from "@/components/ui/row-menu";
+ import { useSubmit } from "@/components/use-submit";
+ import { buyTwilioNumber, type FoundNumbers, findTwilioNumbers } from "@/lib/actions/connections";
+-import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
+-import { spokenNumber } from "@/lib/calls/words";
++import { makeNumberDefault, setCallsAbroad, setNumberLabel } from "@/lib/actions/phone-numbers";
++import { ABROAD_WORDS, forwardRefusal, spokenNumber } from "@/lib/calls/words";
+ import type { NumberCalls } from "@/lib/connectors/twilio/spec";
+ 
+ // Settings > Phone numbers (Task R4b-4, Ruling EN345): one row per number of the client: its name, the number, Local or Toll-free when
+ // known, and Default; owners and admins rename it and make it the default from the row's menu. "Call settings" opens the number's own
+ // settings under its row (moved here from the Connections page's Twilio row; staff read them in one sentence). Add a number (owners and
+ // admins, Twilio connected): search Twilio's numbers by area code or by city and state, choose one, and buy it only after the yes to
+ // "Buy <number> for $<price> a month on your Twilio account?", the price being Twilio's.
+ export type PhoneNumberRow = NumberCalls & { label: string | null; number_type: string | null; is_default: boolean };
+ const TYPE_WORDS: Record<string, string> = { local: "Local", toll_free: "Toll-free", mobile: "Mobile" };
+ 
+-export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa }: {
++export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa, abroad }: {
+   clientId: number;
+   number: PhoneNumberRow;
+   admin: boolean;
+   editable: boolean; // owners and admins while Twilio is connected: the call settings are a form
+   business: string;
+   hipaa: boolean;
++  abroad: boolean; // Task C174 (C169): the client's "Allow calls to other countries"
+ }) {
+   const router = useRouter();
+   const [open, setOpen] = useState(false);
+   const [renaming, setRenaming] = useState(false);
+   const [status, setStatus] = useState("");
+   const [problem, setProblem] = useState("");
+   const menu = useRef<HTMLButtonElement>(null);
+   const settingsId = useId();
+   const spoken = spokenNumber(number.e164);
+   const name = number.label ?? spoken;
++  // Task C174 (C169): a forward number saved before the call rule, or one the switch no longer allows, stays stored and is not rung
++  const skipped = number.forward_to.flatMap((e164) => {
++    const why = forwardRefusal(e164, abroad);
++    return why ? [{ e164, why }] : [];
++  });
++  const ringing = number.forward_to.filter((e164) => !skipped.some((s) => s.e164 === e164));
+ 
+   async function makeDefault() {
+     setStatus("");
+     setProblem("");
+     try {
+       const done = await makeNumberDefault({ phoneNumberId: number.id });
+       if (!done.ok) return setProblem(done.error);
+       setStatus(`${name} is the default number now.`);
+       router.refresh();
+     } catch {
+@@ -84,47 +91,94 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
+               label={`More for ${name}`}
+               triggerRef={menu}
+               items={[
+                 { label: "Rename", run: () => setRenaming(true), opens: true },
+                 ...(number.is_default ? [] : [{ label: "Make default", run: () => void makeDefault() }]),
+               ]}
+             />
+           )}
+         </div>
+       </div>
++      {number.voice_on &&
++        skipped.map(({ e164, why }) => (
++          <p key={e164} className="px-5 pb-2 pl-[4.5rem] text-sm max-md:px-4">
++            <span className="font-medium">Not rung: {e164}.</span> {why}
++          </p>
++        ))}
+       <p role="status" className="px-5 pl-[4.5rem] text-sm empty:hidden max-md:px-4">
+         {status}
+       </p>
+       {problem && (
+         <p role="alert" className="px-5 pb-2 pl-[4.5rem] text-sm text-destructive max-md:px-4">
+           {problem}
+         </p>
+       )}
+       {renaming && (
+         <RenameForm
+           number={number}
+           onDone={(saved) => {
+             setRenaming(false);
+             if (saved !== undefined) setStatus(saved ? `Renamed to ${saved}.` : "Name cleared.");
+             menu.current?.focus();
+           }}
+         />
+       )}
+       {open && (
+         <div id={settingsId} className="px-5 pb-5 pl-[4.5rem] max-md:px-4">
+-          <NumberCallSettings clientId={clientId} number={number} business={business} hipaa={hipaa} admin={editable} />
++          <NumberCallSettings clientId={clientId} number={editable ? number : { ...number, forward_to: ringing }} business={business} hipaa={hipaa} admin={editable} />
+         </div>
+       )}
+     </li>
+   );
+ }
+ 
++/** Task C174 (C169): "Allow calls to other countries" for the client, off by default. Every member reads it; only an owner turns it on or off. */
++export function CallsAbroadSwitch({ clientId, on, owner }: { clientId: number; on: boolean; owner: boolean }) {
++  const router = useRouter();
++  const { formRef, busy, error, submit } = useSubmit();
++  const [status, setStatus] = useState("");
++  const errorId = useId();
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setStatus("");
++    if (!(await submit(() => setCallsAbroad({ client_id: clientId, on: !on })))) return;
++    setStatus(on ? ABROAD_WORDS.turnedOff : ABROAD_WORDS.turnedOn);
++    router.refresh();
++  }
++
++  return (
++    <section aria-labelledby="calls-abroad-title" className="card flex min-w-0 flex-col gap-2 px-5 py-4 max-md:px-4">
++      <h2 id="calls-abroad-title" className="section-title">
++        {ABROAD_WORDS.label}
++      </h2>
++      <p className="text-sm font-medium">{on ? ABROAD_WORDS.isOn : ABROAD_WORDS.isOff}</p>
++      <p className="meta max-w-prose">{ABROAD_WORDS.help}</p>
++      {owner ? (
++        <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
++          <div>
++            <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>
++              {on ? "Turn off" : "Turn on"}
++            </Button>
++          </div>
++          <FormError id={errorId} message={error} />
++          <p role="status" className="min-h-5 text-sm">
++            {status}
++          </p>
++        </form>
++      ) : (
++        <p className="meta">{ABROAD_WORDS.ownerOnly}</p>
++      )}
++    </section>
++  );
++}
++
+ // The name, at most 60 characters [A]; blank clears it. Escape or Cancel closes it; focus goes back to the row's menu.
+ function RenameForm({ number, onDone }: { number: PhoneNumberRow; onDone: (saved?: string) => void }) {
+   const router = useRouter();
+   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+   const id = `label_${number.id}`;
+   const errorId = useId();
+   useEffect(() => document.getElementById(id)?.focus(), [id]);
+ 
+   async function onSubmit(event: FormEvent<HTMLFormElement>) {
+     event.preventDefault();
+diff --git a/src/lib/actions/calls.ts b/src/lib/actions/calls.ts
+index faab3e9d..19685858 100644
+--- a/src/lib/actions/calls.ts
++++ b/src/lib/actions/calls.ts
+@@ -144,26 +144,29 @@ const dialSchema = z.object({ clientId: recordId(), number: z.string().max(40, M
+ export type Dialed = { contactId: number; name: string; phone: string } | { ask: true; phone: string };
+ 
+ /**
+  * The top bar's dialer (Task R4b-4, EN344): a typed number is called only as a contact of the client. The member's own session finds the
+  * client's contact with that number (the oldest); none: the person is asked, and their yes (`create`) makes one with the source Dialer and
+  * no name. The call then starts as any Call press, with that contact's id (call_start takes no number: the R4b-2 toll-fraud rule).
+  */
+ export async function dialNumber(input: z.input<typeof dialSchema>): Promise<ActionResult<Dialed>> {
+   return attempt<Dialed>(async () => {
+     const { data, supabase } = await begin(dialSchema, input);
+-    const e164 = dialE164(data.number);
+-    if (!e164) throw fail(MY_CALLS_WORDS.cellInvalid);
+-    const phone = spokenNumber(e164);
+-    const client = await supabase.from("clients").select("id").eq("id", data.clientId).maybeSingle();
++    const client = await supabase.from("clients").select("id, messaging_settings(calls_abroad)").eq("id", data.clientId).maybeSingle();
+     if (client.error) throw dbFailure(client.error, "find the contact");
+     if (!client.data) throw fail(MY_CALLS_WORDS.notFound);
++    // Task C174 (C169): the client's "Allow calls to other countries" lets a number outside the +1 area through, by call_start's rule
++    const settings = client.data.messaging_settings as { calls_abroad: boolean } | { calls_abroad: boolean }[] | null;
++    const abroad = (Array.isArray(settings) ? settings[0] : settings)?.calls_abroad === true;
++    const e164 = dialE164(data.number, abroad);
++    if (!e164) throw fail(abroad ? MY_CALLS_WORDS.dialInvalidAbroad : MY_CALLS_WORDS.cellInvalid);
++    const phone = spokenNumber(e164);
+     const find = async () => {
+       const found = await supabase.from("contacts").select("id, first_name, last_name, email").eq("client_id", data.clientId).eq("phone", e164).order("id").limit(1);
+       if (found.error) throw dbFailure(found.error, "find the contact");
+       const c = found.data?.[0];
+       return c ? { contactId: c.id, name: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || phone, phone } : null;
+     };
+     const known = await find();
+     if (known) return { ok: true, data: known };
+     if (!data.create) return { ok: true, data: { ask: true, phone } };
+     const made = await createContact({ client_id: data.clientId, phone: e164, source: "Dialer" });
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index 80743a8a..7b3cb03f 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -155,22 +155,26 @@ export const CODE_MESSAGES: Record<string, string> = {
+   // Task R4b-1: calls out (call_start: a contact the member does not reach reads as not found) and their outcomes (call_outcome_set)
+   CL001: "This contact was not found. Open the contact again.",
+   CL002: "To call, add your cell in Settings, My calls.",
+   CL003: "This contact has no phone number to call.",
+   CL004: "This business has no number to call from. An owner or admin can connect one in Settings, Phone numbers.",
+   CL005: "This call was not found. Open the conversation again.",
+   CL006: "An outcome is chosen once a call made or answered has ended, within a day of its end.",
+   CL007: "A call's outcome can be changed for 15 minutes after it is chosen. This one can no longer change.",
+   CL008: "You already have a call ringing. Finish it first.",
+   CL009: "To call in this browser, choose Browser or Both in Settings, My calls.",
+-  CL010: "This contact's number is outside the US and Canada, so it cannot be called from here.", // R4b-4 fix round 1 (EN350)
++  // R4b-4 fix round 1 (EN350); Task C174 (C169, EN361): numbers outside the +1 area once an owner allows them; +1 numbers keep the list
++  CL010: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
+   CL011: "Your cell number in My calls can't be called. Use a US or Canada mobile number.", // R4b-4 fix round 2 (I-2)
++  // Task C174 (C169): calls_abroad_set (owners only) and number_calls_set (a forward number is a call too)
++  CL012: "Only an owner can change calls to other countries.",
++  CL013: "A forward number can't be called. Use US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
+   // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
+   // not reachable now reads the same (no oracle)
+   PN001: "This number was not found. Refresh the page.",
+ };
+ 
+ // Plain messages only: the database error text is never passed on to the user.
+ export function dbFailure(error: DbError, what: string): ActionError {
+   if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) return fail(CODE_MESSAGES[error.code]!);
+   if (error.code === "42501") return fail("You do not have access to this client. Sign in again with MFA and retry.");
+   if (error.code === "23503") return fail("A linked record does not exist for this client.");
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index 05166328..7b9ee081 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -2,20 +2,21 @@
+ 
+ import { randomBytes } from "node:crypto";
+ import { redirect } from "next/navigation";
+ import { z } from "zod";
+ import { appUrl } from "@/lib/app-url";
+ import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
+ import { isStatusOnly } from "@/lib/automation/content";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { isYelpUrl } from "@/lib/automation/placeholders";
+ import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
++import { forwardRefusal } from "@/lib/calls/words";
+ import { countGhlRequests, type GhlTexting, ghlTexting, toProviderError } from "@/lib/connectors/ghl-sms/sms";
+ import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
+ import { type GbpLocation, listGbpLocations } from "@/lib/connectors/google/gbp";
+ import { googleAuthUrl, googleConfigured, googleRedirectUri, revokeGoogle, stateParam } from "@/lib/connectors/google/oauth";
+ import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
+ import { pollA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
+ import {
+   A2P_FIELD_KEYS,
+   A2P_STATUS_WORDS,
+   A2P_STATUSES,
+@@ -1245,20 +1246,31 @@ export async function saveNumberCalls(input: {
+   record_calls: boolean;
+   record_notice: string;
+   transcribe_calls?: boolean;
+ }): Promise<ActionResult<{ voice_on: boolean }>> {
+   return attempt(async () => {
+     const { data, db, client, userId } = await twilioAdmin(callsSchema, input);
+     const read = await db.select("phone_numbers", "id, provider_ref, voice_on").eq("id", data.phone_number_id).maybeSingle();
+     if (read.error) throw dbFailure(read.error, "read the number");
+     const number = read.data as { id: number; provider_ref: string; voice_on: boolean } | null;
+     if (!number) throw fail("Number not found.");
++    // Task C174 (C169, n4): a forward number is a call too, checked with the client's switch before Twilio is asked (number_calls_set
++    // refuses it again, CL013)
++    const settings = await db.select("messaging_settings", "calls_abroad").maybeSingle();
++    if (settings.error) throw dbFailure(settings.error, "read the call settings");
++    const abroad = (settings.data as { calls_abroad: boolean } | null)?.calls_abroad ?? false;
++    const refused: Record<string, string> = {};
++    for (const e164 of data.forward_to) {
++      const why = forwardRefusal(e164, abroad);
++      if (why) refused[`forward_to.${input.forward_to.findIndex((typed) => typed.trim() === e164)}`] ??= why;
++    }
++    if (Object.keys(refused).length > 0) throw invalid(refused);
+     let before: VoiceBefore | null = null;
+     if (data.voice_on || number.voice_on) {
+       const { auth } = await storedTwilio(db, client);
+       try {
+         appUrl("/"); // the addresses Twilio is given
+       } catch {
+         throw fail(CALLS_NO_APP_URL);
+       }
+       try {
+         if (data.voice_on) before = await setNumberVoice(auth, number.provider_ref, true);
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index 6d4d79d3..ca7eb00a 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -709,88 +709,94 @@ export async function copyInvoice(input: { invoice_id: number }): Promise<Action
+     const made = row as { id: number; number: string };
+     return { ok: true, data: { id: made.id, number: made.number } };
+   });
+ }
+ 
+ /** A draft removed by an owner or admin (Task 26 N2): one never sent, or a provider invoice that never finished. A draft the provider made
+  *  is voided there first, so its page stops taking payment. */
+ export async function removeDraftInvoice(input: { invoice_id: number }): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
+-    const invoice = await readInvoice(supabase, data.invoice_id);
+-    await requireClientAdmin(supabase, userId, invoice.client_id);
+-    if (invoice.status !== "draft") throw fail("Only a draft can be removed. Void an invoice that was sent.");
+-    if (invoice.deal_fee_id) throw fail(FEE_DRAFT); // EN191 (review I1): the fee keeps a true record; invoice_remove_draft refuses it too
+-    if (invoice.parent_invoice_id) throw fail(LATE_FEE_DRAFT); // Task 34b review I-2: removed, the next run would make it again
+-    if (invoice.installment_of) throw fail(PART_OF_PLAN);
+-    const db = scopedDb(createAdminSupabase(), invoice.client_id);
+-    await refuseLeased(db, invoice); // before the provider is asked; invoice_remove_draft refuses it again under its lock
+-    if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
+-    // Task 35: a split draft's installments made at the provider are voided there first (they go with it); a repeat never started goes too
+-    for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) if (part.provider_invoice_id) await voidAtProvider(db, part);
+-    if (invoice.repeat_plan) {
+-      const { error: ruleError } = await db.delete("recurring_invoices").eq("source_invoice_id", invoice.id).eq("active", false);
+-      if (ruleError) throw dbFailure(ruleError, "remove the draft");
++    const read = await readInvoice(supabase, data.invoice_id);
++    await requireClientAdmin(supabase, userId, read.client_id);
++    if (read.status !== "draft") throw fail("Only a draft can be removed. Void an invoice that was sent.");
++    if (read.deal_fee_id) throw fail(FEE_DRAFT); // EN191 (review I1): the fee keeps a true record; invoice_remove_draft refuses it too
++    if (read.parent_invoice_id) throw fail(LATE_FEE_DRAFT); // Task 34b review I-2: removed, the next run would make it again
++    if (read.installment_of) throw fail(PART_OF_PLAN);
++    const db = scopedDb(createAdminSupabase(), read.client_id);
++    // Task C174 (C170): the draft's lease is taken before the provider is asked (a send's live lease: BEING_SENT) and ended after, so no
++    // send claims the draft while it is voided there or removed; invoice_remove_draft refuses any other live lease under its lock
++    const claim = await claimDraft(db, read, read.provider, INVOICE_COLUMNS, null);
++    const invoice = claim.invoice;
++    try {
++      if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
++      // Task 35: a split draft's installments made at the provider are voided there first (they go with it); a repeat never started goes too
++      for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) if (part.provider_invoice_id) await voidAtProvider(db, part);
++      if (invoice.repeat_plan) {
++        const { error: ruleError } = await db.delete("recurring_invoices").eq("source_invoice_id", invoice.id).eq("active", false);
++        if (ruleError) throw dbFailure(ruleError, "remove the draft");
++      }
++      // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
++      // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
++      const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId, p_lease: claim.until });
++      if (error?.code === "22023" && [FEE_DRAFT, LATE_FEE_DRAFT, BEING_SENT].includes(error.message)) throw fail(error.message);
++      if (error) throw dbFailure(error, "remove the draft");
++      return { ok: true, data: { id: invoice.id } };
++    } finally {
++      await claim.release(); // a claim of its own (nothing was at a provider) is let go, so a draft not removed is as it was
++      await claim.end();
+     }
+-    // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
+-    // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
+-    const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId });
+-    if (error?.code === "22023" && [FEE_DRAFT, LATE_FEE_DRAFT, BEING_SENT].includes(error.message)) throw fail(error.message);
+-    if (error) throw dbFailure(error, "remove the draft");
+-    return { ok: true, data: { id: invoice.id } };
+   });
+ }
+ 
+ /** An unpaid draft or open invoice voided (#5): at its provider first (a Stripe invoice is voided there, a payment link turned off), then
+  *  here, which ends the overdue sweep and the chaser (invoice.voided). Any member who reaches the invoice's money. */
+ export async function voidInvoice(input: { invoice_id: number }): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
+-    const invoice = await readInvoice(supabase, data.invoice_id);
+-    await requireMoney(supabase, invoice.client_id, await clientPack(supabase, invoice.client_id));
+-    if (invoice.status === "void") return { ok: true, data: { id: invoice.id } };
+-    if (invoice.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+-    if (!["draft", "open"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
+-    if (invoice.installment_of) throw fail(PART_OF_PLAN); // Task 35: the plan is voided whole, never one payment of it
+-    const db = scopedDb(createAdminSupabase(), invoice.client_id);
+-    await refuseLeased(db, invoice);
+-    if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
+-    // Task 35: a split invoice's payments are voided first, at the provider and here (none has a payment: the parent's amount paid is theirs)
+-    for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) {
+-      if (part.status === "void") continue;
+-      if (part.provider_invoice_id) await voidAtProvider(db, part);
+-      const { data: done, error: partError } = await db.rpc("invoice_void", { p_invoice_id: part.id, p_actor: userId });
+-      if (partError) throw dbFailure(partError, "void the invoice");
+-      if (!done) throw fail("One of its payments has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+-    }
+-    const { data: voided, error } = await db.rpc("invoice_void", { p_invoice_id: invoice.id, p_actor: userId });
+-    if (error) throw dbFailure(error, "void the invoice");
+-    if (!voided) {
+-      // review M1: the database did not void it (a payment came in meanwhile, or it was closed): say what it is now
+-      const now = await readInvoice(supabase, invoice.id);
+-      if (now.status === "void") return { ok: true, data: { id: invoice.id } };
+-      if (now.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+-      throw fail("This invoice is paid or closed.");
++    const read = await readInvoice(supabase, data.invoice_id);
++    await requireMoney(supabase, read.client_id, await clientPack(supabase, read.client_id));
++    if (read.status === "void") return { ok: true, data: { id: read.id } };
++    if (read.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
++    if (!["draft", "open"].includes(read.status)) throw fail("This invoice is paid or closed.");
++    if (read.installment_of) throw fail(PART_OF_PLAN); // Task 35: the plan is voided whole, never one payment of it
++    const db = scopedDb(createAdminSupabase(), read.client_id);
++    // Task C174 (C170): a draft's lease is taken before the provider is asked and ended after, as Remove does (an open invoice has none)
++    const claim = read.status === "draft" ? await claimDraft(db, read, read.provider, INVOICE_COLUMNS, null) : null;
++    const invoice = claim?.invoice ?? read;
++    try {
++      if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
++      // Task 35: a split invoice's payments are voided first, at the provider and here (none has a payment: the parent's amount paid is theirs)
++      for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) {
++        if (part.status === "void") continue;
++        if (part.provider_invoice_id) await voidAtProvider(db, part);
++        const { data: done, error: partError } = await db.rpc("invoice_void", { p_invoice_id: part.id, p_actor: userId });
++        if (partError) throw dbFailure(partError, "void the invoice");
++        if (!done) throw fail("One of its payments has a payment on it, so it cannot be voided. Remove or refund the payment first.");
++      }
++      const { data: voided, error } = await db.rpc("invoice_void", { p_invoice_id: invoice.id, p_actor: userId });
++      if (error) throw dbFailure(error, "void the invoice");
++      if (!voided) {
++        // review M1: the database did not void it (a payment came in meanwhile, or it was closed): say what it is now
++        const now = await readInvoice(supabase, invoice.id);
++        if (now.status === "void") return { ok: true, data: { id: invoice.id } };
++        if (now.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
++        throw fail("This invoice is paid or closed.");
++      }
++      return { ok: true, data: { id: invoice.id } };
++    } finally {
++      await claim?.release(); // a claim of its own (nothing was at a provider) is let go: a voided draft keeps no tried time it never had
++      await claim?.end();
+     }
+-    return { ok: true, data: { id: invoice.id } };
+   });
+ }
+ 
+-// Task C166 review m4: a draft a send holds a live lease on (it may be at the provider right now) is neither removed nor voided under it.
+-// Compared on the database's clock: the filter value 'now' is Postgres' own current time.
+-async function refuseLeased(db: Db, invoice: InvoiceRow) {
+-  if (invoice.status !== "draft") return;
+-  const { data, error } = await db.select("invoices", "id").eq("id", invoice.id).gte("claim_until", "now");
+-  if (error) throw dbFailure(error, "read the invoice");
+-  if (data?.length) throw fail(BEING_SENT);
+-}
+-
+ // The provider's own invoice voided, or its payment link turned off. Refused by the provider: the invoice stays as it is, in words.
+ async function voidAtProvider(db: Db, invoice: InvoiceRow) {
+   const key = invoice.provider as (typeof PAYMENT_PROVIDERS)[number];
+   const provider = paymentProvider(key);
+   const name = PROVIDER_NAMES[key] ?? "The provider";
+   const call = invoice.kind === "payment_link" ? provider?.deactivateLink : provider?.voidInvoice;
+   if (!provider || !call) throw fail(`${name} cannot void this here. Void it in ${name}; it closes here when ${name} says so.`);
+   try {
+     if (invoice.kind === "payment_link") await provider.deactivateLink!({ clientId: invoice.client_id, db }, invoice.provider_invoice_id!);
+     else await provider.voidInvoice!({ clientId: invoice.client_id, db }, invoice.provider_invoice_id!, `invoice:${invoice.client_id}:${invoice.id}`);
+diff --git a/src/lib/actions/phone-numbers.ts b/src/lib/actions/phone-numbers.ts
+index 8192301a..1b0b1cd2 100644
+--- a/src/lib/actions/phone-numbers.ts
++++ b/src/lib/actions/phone-numbers.ts
+@@ -14,20 +14,34 @@ const labelSchema = z.object({ phoneNumberId: recordId(), label: z.string().trim
+ export async function setNumberLabel(input: z.input<typeof labelSchema>): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(labelSchema, input);
+     const { error } = await supabase.rpc("phone_number_label_set", { p_phone_number_id: data.phoneNumberId, p_label: data.label });
+     if (error) throw dbFailure(error, "save the number's name");
+     refresh();
+     return { ok: true, data: { id: data.phoneNumberId } };
+   });
+ }
+ 
++const abroadSchema = z.object({ client_id: recordId(), on: z.boolean("Choose on or off") });
++
++/** Task C174 (C169): "Allow calls to other countries" for the client (owners only: calls_abroad_set refuses anyone else with CL012, and
++ *  the settings trigger audits the change). */
++export async function setCallsAbroad(input: z.input<typeof abroadSchema>): Promise<ActionResult<{ on: boolean }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(abroadSchema, input);
++    const { error } = await supabase.rpc("calls_abroad_set", { p_client_id: data.client_id, p_on: data.on });
++    if (error) throw dbFailure(error, "change calls to other countries");
++    refresh();
++    return { ok: true, data: { on: data.on } };
++  });
++}
++
+ const defaultSchema = z.object({ phoneNumberId: recordId() });
+ 
+ /** Makes the number the client's default: calls and new conversations go from it when nothing else picks a number. */
+ export async function makeNumberDefault(input: z.input<typeof defaultSchema>): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(defaultSchema, input);
+     const { error } = await supabase.rpc("phone_number_default_set", { p_phone_number_id: data.phoneNumberId });
+     if (error) throw dbFailure(error, "make the number the default");
+     refresh();
+     return { ok: true, data: { id: data.phoneNumberId } };
+diff --git a/src/lib/audit/labels.ts b/src/lib/audit/labels.ts
+index 50f797d5..50472780 100644
+--- a/src/lib/audit/labels.ts
++++ b/src/lib/audit/labels.ts
+@@ -143,20 +143,23 @@ export const AUDIT_LABELS: Record<string, string> = {
+   "webhook.rotated": "Made a new webhook secret",
+   "webhook.deleted": "Deleted a webhook",
+   // connecting an outside account for a client (engine Task 20's trigger on connections: the provider only)
+   "connection.connected": "Connected an outside account",
+   // Disconnect on a connection card (connection_disconnect, built by Task 27 to Task 26's interface: the provider only)
+   "connection.disconnected": "Disconnected an outside account",
+   // a phone number bought in the app in the client's own Twilio account (Task 27: ids only)
+   "messaging.number_bought": "Bought a phone number",
+   // the owner's or admin's word that the client's own GoHighLevel location shows its approved texting campaign (Task 70: the answer only)
+   "messaging.ghl_a2p_confirmed": "Confirmed the GoHighLevel texting registration",
++  // a client's "Allow calls to other countries", by an owner (Task C174, C169: calls_abroad_set; the client's id only)
++  "messaging.calls_abroad_on": "Allowed calls to other countries",
++  "messaging.calls_abroad_off": "Stopped calls to other countries",
+   // a contact's Do not disturb switch, by a member or a workflow (Task 28b: ids, the channel and the source only)
+   "contact.dnd_on": "Turned Do not disturb on",
+   "contact.dnd_off": "Turned Do not disturb off",
+   "plan.assigned": "Changed the plan",
+   "plan.addon_added": "Added an add-on",
+   "plan.addon_removed": "Removed an add-on",
+   "plan.ai_tier_set": "Changed the AI add-on",
+   "plan.internal_set": "Changed the own-account setting",
+   ...Object.fromEntries(
+     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
+@@ -178,20 +181,21 @@ const OBJECTS: Record<string, { words: string; page?: string }> = {
+   pipeline_stages: { words: "Stage", page: "settings/pipelines" },
+   field_definitions: { words: "Custom field", page: "settings/fields" },
+   locations: { words: "Location", page: "settings/locations" },
+   client_billing: { words: "Billing", page: "settings/billing" },
+   client_plans: { words: "Plan", page: "settings/plan" },
+   client_closed_days: { words: "Closed day", page: "settings/closed-days" },
+   messaging_settings: { words: "Sending rules", page: "settings/connections" },
+   connection: { words: "Connection", page: "settings/connections" },
+   webhook_endpoint: { words: "Webhook", page: "settings/connections" },
+   phone_number: { words: "Phone number", page: "settings/connections" },
++  calls_abroad: { words: "Calls to other countries", page: "settings/phone-numbers" }, // Task C174 (C169)
+   scoring_rules: { words: "Scoring rule", page: "settings/scoring" },
+   authorization_text: { words: "Authorization text", page: "settings/authorizations" },
+   signing_templates: { words: "Signing template", page: "documents" },
+   signing_template: { words: "Signing template", page: "documents" },
+   signing_fields: { words: "Field of a signing template", page: "documents" },
+   signing_request: { words: "Signing request", page: "documents" },
+   deal_fees: { words: "Fee line" },
+   lender_commission_rules: { words: "Commission rule" },
+   client_fee_defaults: { words: "Default client fee" },
+   state_deadline: { words: "State deadline" },
+diff --git a/src/lib/calls/ready.ts b/src/lib/calls/ready.ts
+index 470f7b9e..3bf4c24c 100644
+--- a/src/lib/calls/ready.ts
++++ b/src/lib/calls/ready.ts
+@@ -1,37 +1,40 @@
+ import "server-only";
+ import type { Supabase } from "@/lib/actions/common";
+ import { isStatusOnly } from "@/lib/automation/content";
+ import { takesBrowserCalls } from "@/lib/calls/words";
+ 
+ /** Whether the person can press Call on this client (Task R4b-1): a demo agency always can (its calls are recorded, never made, EN283);
+  *  otherwise the client needs a connected texting and calling account with a number (its own Twilio account, PR1). `ways`: how the person
+  *  can call (R4b-2): in this browser (Browser or Both), and by their phone (My phone or Both, with a cell). `missing` says what is not
+  *  there yet: the number, or (no way at all) the cell; "pack" for funding and credit repair (R4b-4 fix round 1, m4). */
+-export type CallReady = { demo: boolean; missing: "number" | "cell" | "pack" | null; ways: ("browser" | "phone")[] };
++export type CallReady = { demo: boolean; missing: "number" | "cell" | "pack" | null; ways: ("browser" | "phone")[]; abroad: boolean };
+ 
+-/** The member's own reads under row-level security: the client's account and numbers, and their own call settings. */
++/** The member's own reads under row-level security: the client's account and numbers, and their own call settings. `abroad`: the client's
++ *  "Allow calls to other countries" (Task C174, C169), which the top bar's dialer follows. */
+ export async function callReadiness(supabase: Supabase, clientId: number): Promise<CallReady> {
+   const [setup, mine] = await Promise.all([
+     supabase
+       .from("clients")
+-      .select("pack_key, agencies!clients_agency_id_fkey(is_demo), connections(provider, status), phone_numbers(provider)")
++      .select("pack_key, agencies!clients_agency_id_fkey(is_demo), connections(provider, status), phone_numbers(provider), messaging_settings(calls_abroad)")
+       .eq("id", clientId)
+       .maybeSingle(),
+     supabase.from("user_call_settings").select("mode, cell_e164").maybeSingle(),
+   ]);
+   if (setup.error) throw new Error(`could not read the calling setup (${setup.error.code})`);
+   if (mine.error) throw new Error(`could not read your call settings (${mine.error.code})`);
+   const agency = setup.data?.agencies as { is_demo: boolean } | { is_demo: boolean }[] | null | undefined;
+   const demo = (Array.isArray(agency) ? agency[0] : agency)?.is_demo === true;
+-  if (demo) return { demo, missing: null, ways: ["phone"] }; // a demo call is recorded, never made: no browser, no cell (EN283)
++  const settings = setup.data?.messaging_settings as { calls_abroad: boolean } | { calls_abroad: boolean }[] | null | undefined;
++  const abroad = (Array.isArray(settings) ? settings[0] : settings)?.calls_abroad === true;
++  if (demo) return { demo, missing: null, ways: ["phone"], abroad }; // a demo call is recorded, never made: no browser, no cell (EN283)
+   // Task R4b-4 fix round 1, m4: funding and credit repair text through GoHighLevel only, so calls are not set up there (no link to a page
+   // those packs do not have); a demo agency's stay as they were above (EN283)
+-  if (isStatusOnly(setup.data?.pack_key ?? null)) return { demo, missing: "pack", ways: [] };
++  if (isStatusOnly(setup.data?.pack_key ?? null)) return { demo, missing: "pack", ways: [], abroad };
+   const connected = (setup.data?.connections ?? []).some((c) => c.provider === "twilio" && c.status === "connected");
+   const numbered = (setup.data?.phone_numbers ?? []).some((n) => n.provider === "twilio");
+   const mode = mine.data?.mode ?? "phone";
+   const cell = mode === "phone" || mode === "both" ? (mine.data?.cell_e164 ?? null) : null;
+   const ways: CallReady["ways"] = [...(takesBrowserCalls(mode) ? (["browser"] as const) : []), ...(cell ? (["phone"] as const) : [])];
+-  if (!connected || !numbered) return { demo, missing: "number", ways };
+-  return { demo, missing: ways.length > 0 ? null : "cell", ways };
++  if (!connected || !numbered) return { demo, missing: "number", ways, abroad };
++  return { demo, missing: ways.length > 0 ? null : "cell", ways, abroad };
+ }
+diff --git a/src/lib/calls/words.ts b/src/lib/calls/words.ts
+index ba73bf3a..8230e955 100644
+--- a/src/lib/calls/words.ts
++++ b/src/lib/calls/words.ts
+@@ -54,32 +54,54 @@ export const REFUSED_AREA_CODES = [
+   // Sint Maarten, St Lucia, Dominica, St Vincent, Dominican Republic (809, 829, 849), Trinidad and Tobago, St Kitts and Nevis, Jamaica (876)
+   "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664", "721", "758", "767", "784", "809", "829", "849", "868", "869", "876",
+   // (Ruling EN353: the US territories are US customers and are called: Puerto Rico 787 and 939, the US Virgin Islands 340, Guam 671, the
+   // Northern Mariana Islands 670, American Samoa 684)
+   // non-geographic: personal communications (5XX) and 700
+   "500", "533", "544", "566", "577", "588", "700",
+ ] as const;
+ /** The premium exchange inside ordinary area codes ((213) 976-xxxx). */
+ export const REFUSED_EXCHANGES = ["976"] as const;
+ 
+-/** Whether a number is one calls may go to: a US or Canada geographic number (EN350). */
+-export const callableE164 = (e164: string): boolean =>
+-  /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) &&
+-  !(REFUSED_AREA_CODES as readonly string[]).includes(e164.slice(2, 5)) &&
+-  !(REFUSED_EXCHANGES as readonly string[]).includes(e164.slice(5, 8));
++/** Whether a number is one calls may go to: a US or Canada geographic number (EN350). Task C174 (C169, Ruling EN361): with the client's
++ *  "Allow calls to other countries" on (`abroad`), a number outside the +1 area too; every +1 number keeps the list above, on or off (the
++ *  Caribbean and Pacific codes are the one-ring and toll-fraud numbers, and look like domestic ones). private.call_refused is the same rule. */
++export const callableE164 = (e164: string, abroad = false): boolean =>
++  (abroad && /^\+[2-9][0-9]{6,14}$/.test(e164)) ||
++  (/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(e164) &&
++    !(REFUSED_AREA_CODES as readonly string[]).includes(e164.slice(2, 5)) &&
++    !(REFUSED_EXCHANGES as readonly string[]).includes(e164.slice(5, 8)));
++
++/** Task C174 (C169): Settings, Phone numbers, "Allow calls to other countries" (owners only), and why a forward number is refused. */
++export const ABROAD_WORDS = {
++  label: "Allow calls to other countries",
++  isOn: "On: contacts and forward numbers in other countries can be called too.",
++  isOff: "Off: calls and forwarding go to US and Canada numbers only.",
++  help: "These calls are paid by this business's own Twilio account, and Twilio's Geo Permissions must also allow each country. Premium and service numbers are never called. Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud.",
++  ownerOnly: "Only an owner can change this.",
++  turnedOn: "Saved. Calls to other countries are allowed.",
++  turnedOff: "Saved. Calls go to US and Canada numbers only.",
++  outside: "Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.",
++  never: "Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
++} as const;
++/** Why a forward number is not rung, or not saved, in words; null when calls go to it. */
++export const forwardRefusal = (e164: string, abroad: boolean): string | null =>
++  callableE164(e164, abroad) ? null : callableE164(e164, true) ? ABROAD_WORDS.outside : ABROAD_WORDS.never;
+ 
+ /** Task R4b-4: a number typed in the top bar's dialer, as E.164: a US or Canada number written any common way ((484) 555-0123, 484.555.0123,
+- *  +1 484 555 0123); null for letters (no vanity words), another country, an impossible area code or exchange, or a refused one (EN350). */
+-export function dialE164(raw: string): string | null {
++ *  +1 484 555 0123); null for letters (no vanity words), another country, an impossible area code or exchange, or a refused one (EN350).
++ *  Task C174 (C169): with the client's "Allow calls to other countries" on (`abroad`), a number typed with + and a code other than 1
++ *  (+44 20 7946 0958) is taken too, by the rule call_start uses (callableE164). */
++export function dialE164(raw: string, abroad = false): string | null {
+   const typed = raw.trim();
+   if (!/^\+?[0-9 ().-]+$/.test(typed)) return null;
+   const digits = typed.replace(/\D/g, "");
++  if (abroad && typed.startsWith("+") && !digits.startsWith("1")) return callableE164(`+${digits}`, true) ? `+${digits}` : null;
+   const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+   if (typed.startsWith("+") && digits.length !== 11) return null; // a + is +1 here
+   return callableE164(`+1${ten}`) ? `+1${ten}` : null;
+ }
+ 
+ /** (484) 555-0123 for a US or Canada number, else as stored (no phone library in the dialer). */
+ export const spokenNumber = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+ 
+ /** Task R4b-4 (EN344): what stops this person calling on this client, in the same words on every Call button and in the dialer, with
+  *  where to fix it (a Settings page's slug); null when nothing is missing. Staff get no link for the number: an owner connects it. */
+@@ -128,20 +150,21 @@ export const CALL_MODES = [
+ ] as const;
+ export type CallMode = (typeof CALL_MODES)[number]["key"];
+ export const takesBrowserCalls = (mode: string | null | undefined) => mode === "browser" || mode === "both";
+ 
+ /** Settings > My calls, and what the Call button says when something is missing. */
+ export const MY_CALLS_WORDS = {
+   intro: "How you take calls. These settings are yours: they apply on every client you work on.",
+   how: "When you press Call, we ring your cell first. Answer and press 1, and we connect you to the contact from the business number.",
+   cellHint: "A US or Canada mobile number. The contact sees the business number, never this one.",
+   cellInvalid: "Enter a US or Canada number, like (312) 555-0123.",
++  dialInvalidAbroad: "Enter a US or Canada number, like (312) 555-0123, or another country's with + and its code, like +44 20 7946 0958.", // C169
+   saved: "Saved. Call buttons ring this cell first.",
+   savedBrowser: "Saved. Calls ring in this browser while this business is open in the app.",
+   cleared: "Saved. Add a cell to make calls.",
+   // Task R4b-4: the same words on every Call button and in the dialer (missingWords)
+   needCell: "To call by your phone, we ring your cell first.",
+   needNumber: "Calls need a phone number on this business.",
+   needNumberStaff: "Calls need a phone number on this business. Ask an owner to connect a phone number.",
+   notSetUp: "Calls are not set up for this business.", // a funding or credit-repair client: its texts go through GoHighLevel only
+   ringing: "Calling your phone. Answer it and press 1, and we connect you.",
+   demo: "Demo: not called.",
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index c046b9ef..7db1c1e7 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1558,28 +1558,28 @@ isOneToOne: false
+     },{
+       foreignKeyName: "messages_client_id_fkey"
+       columns: ["client_id"]
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
+     }
+                   ]
+                 },"messaging_settings": {
+                   Row: {
+-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
++                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
++                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                   }
+                   Update: {
+-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
++                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+       foreignKeyName: "messaging_settings_client_id_fkey"
+       columns: ["client_id"]
+ isOneToOne: true
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
+     }
+                   ]
+@@ -1940,23 +1940,23 @@ isOneToOne: false
+     },{
+       foreignKeyName: "payouts_client_id_partner_id_fkey"
+       columns: ["client_id","partner_id"]
+ isOneToOne: false
+       referencedRelation: "partners"
+       referencedColumns: ["client_id","id"]
+     }
+                   ]
+                 },"phone_numbers": {
+                   Row: {
+-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
++                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null,"ring_to": (string)[] | null
+                   }
+-                  ComputedFields: never
++                  ComputedFields: "ring_to"
+                   Insert: {
+                     "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                   }
+                   Update: {
+                     "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider"?: string,"provider_ref"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                   }
+                   Relationships: [
+                     {
+       foreignKeyName: "phone_numbers_client_id_fkey"
+       columns: ["client_id"]
+@@ -3266,20 +3266,23 @@ isOneToOne: false
+                            },
+ "call_start":
+ { Args: { "p_anyway"?: boolean,"p_client_id": number,"p_contact_id": number,"p_key_sha256": string,"p_phone_number_id": number,"p_way"?: string }; Returns: Json
+                            },
+ "call_voice_claim":
+ { Args: { "p_client_id": number,"p_gone"?: string,"p_lease": string }; Returns: string
+                            },
+ "call_voice_store":
+ { Args: { "p_client_id": number,"p_lease": string,"p_secret"?: string }; Returns: boolean
+                            },
++"calls_abroad_set":
++{ Args: { "p_client_id": number,"p_on": boolean }; Returns: undefined
++                           },
+ "claim_sync_job":
+ { Args: Record<PropertyKey, never>; Returns: {
+               "client_id": number,
+ "counts": NonNullable<Json>,
+ "created_at": string,
+ "created_by": string | null,
+ "cursor": Json | null,
+ "direction": string,
+ "error": string | null,
+ "failures": number,
+@@ -3788,21 +3791,21 @@ isOneToOne: false
+ "invoice_closed_by_provider":
+ { Args: { "p_client_id": number,"p_provider": string,"p_provider_invoice_id": string,"p_status": string }; Returns: boolean
+                            },
+ "invoice_installments_make":
+ { Args: { "p_invoice_id": number }; Returns: number
+                            },
+ "invoice_issue_token":
+ { Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
+                            },
+ "invoice_remove_draft":
+-{ Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number }; Returns: boolean
++{ Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number,"p_lease"?: string }; Returns: boolean
+                            },
+ "invoice_send_claim":
+ { Args: { "p_limit": number }; Returns: {
+               "client_id": number,"invoice_id": number,"tries": number
+             }[]
+                            },
+ "invoice_send_done":
+ { Args: { "p_client_id": number,"p_failed": boolean,"p_invoice_id": number,"p_retry_at"?: string }; Returns: undefined
+                            },
+ "invoice_send_wait":
+@@ -4060,20 +4063,23 @@ isOneToOne: false
+                            },
+ "review_locations_set":
+ { Args: { "p_actor": string,"p_client_id": number,"p_locations": Json }; Returns: undefined
+                            },
+ "review_replied":
+ { Args: { "p_actor": string,"p_client_id": number,"p_review_id": number,"p_state": string,"p_text": string }; Returns: undefined
+                            },
+ "reviews_record":
+ { Args: { "p_after": string,"p_client_id": number,"p_location_ref": string,"p_reviews": Json }; Returns: number
+                            },
++"ring_to":
++{ Args: { "n": Omit<Database["public"]['Tables']["phone_numbers"]['Row'], Database["public"]['Tables']["phone_numbers"]['ComputedFields']> }; Returns: (string)[]
++                           },
+ "save_incident_notices":
+ { Args: { "p_cleared": (string)[],"p_id": number,"p_set": Json }; Returns: number
+                            },
+ "save_readiness_inputs":
+ { Args: { "p_client_id": number,"p_contact_id": number,"p_inputs": Json }; Returns: number
+                            },
+ "scheduled_message_add":
+ { Args: { "p_bcc": (string)[],"p_body": string,"p_cc": (string)[],"p_channel": string,"p_contact_id": number,"p_from_number": string,"p_send_at": string,"p_subject": string }; Returns: Json
+                            },
+ "scheduled_message_cancel":
+diff --git a/src/lib/hq/health.ts b/src/lib/hq/health.ts
+index 3833cbe6..7aef7b8a 100644
+--- a/src/lib/hq/health.ts
++++ b/src/lib/hq/health.ts
+@@ -1,18 +1,28 @@
+ import "server-only";
+ import { rows } from "@/lib/data/load";
++import { NOT_THE_APP } from "@/lib/monitoring/scrub";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ // Agency HQ's Health and Errors (engine Task 89): through the member's own session; row-level security lets agency owners (with MFA) read
+ // both and everyone else nothing.
+ // `key`: its kind before the colon; "payment_unrecorded" and "webhook_repeat" stay until an owner or admin marks them done (Task 92)
+ export type HealthProblemRow = { id: number; key: string; words: string; todo: string; opened_at: string; seen_at: string };
+ export type AppErrorRow = { id: number; source: string; route: string; name: string; code: string | null; count: number; last_at: string };
+ 
+-export async function loadHealth(): Promise<{ problems: HealthProblemRow[]; errors: AppErrorRow[] }> {
++// Task C174 (C173): a browser error from code the app does not run (an extension's, or a script injected into the page: NOT_THE_APP) is
++// kept but is not an app error: left out of the list and its count, and only counted apart (`notApp`, its kinds).
++export async function loadHealth(): Promise<{ problems: HealthProblemRow[]; errors: AppErrorRow[]; notApp: number }> {
+   const supabase = await createServerSupabase();
+-  const [problems, errors] = await Promise.all([
++  const [problems, errors, notApp] = await Promise.all([
+     supabase.from("health_problems").select("id, key, words, todo, opened_at, seen_at").is("resolved_at", null).order("opened_at"),
+-    supabase.from("app_errors").select("id, source, route, name, code, count, last_at").order("last_at", { ascending: false }).limit(20),
++    supabase
++      .from("app_errors")
++      .select("id, source, route, name, code, count, last_at")
++      .or(`code.is.null,code.not.in.(${NOT_THE_APP.join(",")})`)
++      .order("last_at", { ascending: false })
++      .limit(20),
++    supabase.from("app_errors").select("id", { count: "exact", head: true }).in("code", [...NOT_THE_APP]),
+   ]);
+-  return { problems: rows(problems, "load the health problems"), errors: rows(errors, "load the errors") };
++  if (notApp.error) throw new Error(`could not count the errors (${notApp.error.code})`);
++  return { problems: rows(problems, "load the health problems"), errors: rows(errors, "load the errors"), notApp: notApp.count ?? 0 };
+ }
+diff --git a/src/lib/monitoring/scrub.ts b/src/lib/monitoring/scrub.ts
+index 572aa90f..074dcc59 100644
+--- a/src/lib/monitoring/scrub.ts
++++ b/src/lib/monitoring/scrub.ts
+@@ -24,28 +24,31 @@ const MAX_FRAME = 300;
+ // numbers and long tokens (a link's 43 characters, an unsubscribe link's "<id>.<token>") in a path, up to the next /, :, ) or space
+ const pathScrub = (text: string) =>
+   text.replace(/\/[A-Za-z0-9_.-]{20,}(?=[/:)\s]|$)/g, "/[token]").replace(/\/[0-9]+(?=[/:)\s]|$)/g, "/[id]");
+ 
+ /** A page's path or a route pattern: no query or fragment, numbers as [id], tokens as [token], at most 200 characters. */
+ export function scrubRoute(path: string): string {
+   const bare = (path.split(/[?#]/)[0] ?? "").replace(/\s/g, "");
+   return pathScrub(bare).slice(0, 200) || "/";
+ }
+ 
++// a frame's shape only (review M7): "at …:line:col" with or without the closing bracket, or "fn@url:line:col"
++const framesOf = (stack: string): string[] =>
++  stack
++    .split("\n")
++    .map((line) => line.trim())
++    .filter((line) => /^at\s.*:\d+:\d+\)?$/.test(line) || /^\S*@\S+:\d+:\d+$/.test(line));
++
+ /** The stack's frames only (V8's "at …" and Firefox's or Safari's "fn@url:line:col"), cleaned; null when none is left. */
+ export function scrubStack(stack: unknown): string | null {
+   if (typeof stack !== "string") return null;
+-  const frames = stack
+-    .split("\n")
+-    .map((line) => line.trim())
+-    // a frame's shape only (review M7): "at …:line:col" with or without the closing bracket, or "fn@url:line:col"
+-    .filter((line) => /^at\s.*:\d+:\d+\)?$/.test(line) || /^\S*@\S+:\d+:\d+$/.test(line))
++  const frames = framesOf(stack)
+     .slice(0, MAX_FRAMES)
+     .map((line) =>
+       pathScrub(line.replace(/https?:\/\/[^/\s)]+/g, "").replace(/[?#][^\s)]*/g, ""))
+         .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
+         .slice(0, MAX_FRAME),
+     );
+   return frames.length ? frames.join("\n") : null;
+ }
+ 
+ const field = (value: unknown, key: string): unknown => (typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined);
+@@ -84,35 +87,41 @@ export function browserReport(body: unknown): ErrorReport | null {
+     name: plain(name, NAME) ?? "Error",
+     code: plain(code, CODE),
+     digest: plain(digest, DIGEST),
+     stack: scrubStack(stack),
+   };
+ }
+ 
+ // A browser error's shape as a code (Task C158, C153): a TypeError reached HQ Health as a bare name, as no message is kept. Only fixed
+ // patterns of the browser's own words become a code. The property or function named in them is kept only when the platform itself
+ // defines it (focus, length, then, json…): with obj[key] it is the key's value, which may be a person's name or a token (fix round 1, I1).
+-// Code of a browser extension (its frame's address) is "extension", whatever it threw. Anything else is null.
++// Code of a browser extension (its frame's address) is "extension", whatever it threw. Task C174 (C173, C153): a stack with frames and none
++// of them the app's (no /_next/ chunk, none at the page's own origin) is code something else ran in the page, a script an extension or
++// automation injects, so "foreign", whatever it threw; HQ Health keeps both out of the app's errors (NOT_THE_APP). Anything else is null.
+ const PLATFORM = ["Object", "Function", "Array", "String", "Promise", "Response", "EventTarget", "Node", "Element", "HTMLElement"];
+ const builtIn = (name: string): boolean =>
+   /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name) &&
+   PLATFORM.some((type) => {
+     const made = (globalThis as Record<string, unknown>)[type];
+     return typeof made === "function" && name in made.prototype;
+   });
+ const named = (code: string, name: string | undefined) => (name !== undefined && builtIn(name) ? `${code}.${name}` : code);
+ const SHAPES: [RegExp, (m: RegExpMatchArray) => string][] = [
+   [/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/, () => "network"],
+   [/^Cannot (read|set) properties of (null|undefined) \((?:reading|setting) '([\s\S]*)'\)$/, (m) => named(`${m[1]}.${m[2]}`, m[3])],
+   [/^(null|undefined) is not an object \(evaluating '[\s\S]*'\)$/, (m) => `read.${m[1]}`],
+   [/^(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_][A-Za-z0-9_]{0,39}) is not a function$/, (m) => named("not_a_function", m[1])],
+ ];
+-export function errorShape(error: unknown): string | null {
++export const NOT_THE_APP = ["extension", "foreign"] as const;
++const pageOrigin = () => (typeof location === "undefined" ? null : location.origin);
++export function errorShape(error: unknown, origin: string | null = pageOrigin()): string | null {
+   if (!(error instanceof Error)) return null;
+   const top = scrubStack(error.stack)?.split("\n")[0] ?? "";
+   if (/(chrome|moz|safari-web)-extension:/.test(top)) return "extension";
++  const frames = typeof error.stack === "string" ? framesOf(error.stack) : [];
++  if (frames.length > 0 && !frames.some((frame) => frame.includes("/_next/") || (origin !== null && frame.includes(`${origin}/`)))) return "foreign";
+   for (const [pattern, code] of SHAPES) {
+     const match = pattern.exec(error.message);
+     if (match) return code(match);
+   }
+   return null;
+ }
+diff --git a/src/lib/payments/send.ts b/src/lib/payments/send.ts
+index 1e70485a..78597e16 100644
+--- a/src/lib/payments/send.ts
++++ b/src/lib/payments/send.ts
+@@ -63,41 +63,42 @@ export const CHANGED_MEANWHILE = changedWords("invoice");
+ export const BEING_SENT = "This is being sent right now. Try again in a minute.";
+ /** Another send holds the draft's lease until `until` (the database's clock): nothing was claimed, nothing goes. `requestId`: the holder's. */
+ export class BeingSent extends ActionError {
+   constructor(
+     readonly until: string,
+     readonly requestId: string | null,
+   ) {
+     super({ ok: false, error: BEING_SENT });
+   }
+ }
+-export type Claim<T> = { invoice: T; requestId: string | null; release: () => Promise<void>; keep: () => Promise<void>; end: () => Promise<void> };
++export type Claim<T> = { invoice: T; requestId: string | null; until: string; release: () => Promise<void>; keep: () => Promise<void>; end: () => Promise<void> };
+ 
+ /**
+  * Ruling EN250 (Task 92-5), for every send (Task C134: Send, Mark as sent, an estimate's Send, the engine's repeating send and the provider's
+  * hosted invoice): a draft about to be sent is claimed (still a draft, not yet tried at a provider) on the provider it goes out on, in one
+  * guarded update that returns the row it took. A save that landed after the send's first read is what goes out, and none lands after the
+  * claim (a draft tried at a provider is not saved). A draft tried before (a send cut off) is used only while that same claim holds: it is
+  * read again under that claim's time (C134 fix round 1, M-4, Ruling EN290), so a claim let go and a save made in between are "changed
+  * meanwhile", never an old amount sent. Another send's claim made after the first read is "changed meanwhile" too.
+  * Task C166 (Ruling EN343, option A): the claim carries a lease (invoice_claim: 15 minutes on the database's clock, taken in the same guarded
+  * update). A draft another send holds a live lease on is BEING_SENT, and nothing goes. A lapsed one is taken again under the same claim:
+  * the provider's keys (the tried time) and the request id of the message it sends (`requestId`, the caller's own when the claim had none)
+  * stay, so a message that went is never sent again. A Manual invoice or an estimate whose lapsed claim sent no message is let go to this
+  * send as its own fresh claim (one release() can let go).
+  * - release() lets a fresh claim go while nothing reached a provider or the customer, so the draft can be changed again.
+  * - keep() is the point of no return: every use of a coupon the claimed row does not carry is freed (two saves at once can each record one),
+  *   so the coupon that goes out is the only one counted. Not earlier (re-review R-3): a send refused before then leaves alone the use
+  *   another tab's save has just recorded. A failure here stops nothing: a use left counts its coupon once more (it can be used once
+  *   fewer), never a discount the invoice does not carry.
+  * - end() ends the lease when the send returns, whatever its outcome (callers run it in `finally`). A failure here only leaves the lease
+  *   to run out.
++ * - until: the lease's end, which names it (Task C174: Remove passes it to invoice_remove_draft, so its own lease is not refused).
+  */
+ export async function claimDraft<T extends { id: number; client_id: number; kind: string; provider_tried_at: string | null; coupon_id: number | null }>(
+   db: ScopedDb,
+   read: T,
+   providerKey: string,
+   columns: string,
+   requestId: string | null,
+ ): Promise<Claim<T>> {
+   const ids = { clientId: read.client_id, invoiceId: read.id };
+   const { data, error } = await db.rpc("invoice_claim", {
+@@ -129,21 +130,21 @@ export async function claimDraft<T extends { id: number; client_id: number; kind
+       .eq("id", invoice.id)
+       .eq("provider_tried_at", claimedAt)
+       .is("provider_invoice_id", null);
+     if (error) console.error("invoice: claim not let go", { code: error.code, ...ids });
+   };
+   const keep = async () => {
+     const stray = db.delete("coupon_redemptions").eq("invoice_id", invoice.id);
+     const { error } = await (invoice.coupon_id === null ? stray : stray.neq("coupon_id", invoice.coupon_id));
+     if (error) console.error("invoice: a stray coupon use not freed", { code: error.code, ...ids });
+   };
+-  return { invoice, requestId: taken.request_id ?? null, release, keep, end };
++  return { invoice, requestId: taken.request_id ?? null, until, release, keep, end };
+ }
+ 
+ /**
+  * The provider's own hosted invoice for our draft (Task 26): its page becomes the invoice's pay button, its number goes to provider_number
+  * (EN169; ours stays the only number). The keys are the row's, and the values are figured from the first try (provider_tried_at, N1), so a
+  * repeat makes nothing twice. Review M1: a failure before the provider was called (no connection) leaves the draft as it was; a refusal
+  * Stripe will repeat (N1) says so, and the owner removes the draft; anything else (a timeout, our own write after the provider finished)
+  * keeps the draft, and sending again finishes it. Task 35: the lines, discount, coupon and taxes go as the hosted invoice's items.
+  */
+ export async function hostInvoice(
+diff --git a/supabase/migrations/20261022143306_invoice_remove_void_lease.sql b/supabase/migrations/20261022143306_invoice_remove_void_lease.sql
+new file mode 100644
+index 00000000..fa44a4be
+--- /dev/null
++++ b/supabase/migrations/20261022143306_invoice_remove_void_lease.sql
+@@ -0,0 +1,47 @@
++-- Task C174 (C170, the C166 re-review's m-1): Remove and Void take the draft's lease themselves. Until now they checked the lease and then
++-- asked the provider, so a Send could claim the draft in between and email a link to a page the Void had just voided (nothing charged).
++-- Now removeDraftInvoice and voidInvoice claim the draft through public.invoice_claim (the claim the five send paths use: a live lease of
++-- a send is "being sent") before the provider is asked, and end the lease after; a Send that comes while they hold it is "being sent".
++--  * public.invoice_remove_draft, re-created from its newest body (20261019221924_invoice_claim_lease.sql) with its grants restated, takes
++--    p_lease: the lease end of the caller's own claim. A live lease is refused unless it is that one (left out: any live lease is refused,
++--    as before). The three-argument function is dropped, so no overload is left.
++--  * public.invoice_void is unchanged: Void holds the lease when it voids a draft, and an open invoice has none.
++
++drop function public.invoice_remove_draft(bigint, bigint, uuid);
++
++-- As in 20261019221924_invoice_claim_lease.sql, except: the caller's own live lease (p_lease) is not refused.
++create function public.invoice_remove_draft(p_client_id bigint, p_invoice_id bigint, p_actor uuid, p_lease timestamptz default null) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_status text;
++  v_until timestamptz;
++begin
++  select i.status, i.claim_until into v_status, v_until from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id for update;
++  if not found then
++    return false;
++  end if;
++  if v_status <> 'draft' or exists (select 1 from public.payments p where p.client_id = p_client_id and p.invoice_id = p_invoice_id) then
++    raise exception 'Only a draft with no payment can be removed.' using errcode = '22023';
++  end if;
++  -- Task C166 review m4: a send holds it (it may be at the provider right now); Task C174 (C170): the Remove's own lease is not a send's
++  if v_until >= now() and v_until is distinct from p_lease then
++    raise exception 'This is being sent right now. Try again in a minute.' using errcode = '22023';
++  end if;
++  -- EN191 (review I1): a fee's draft is voided instead, so the fee line keeps a true record and can be invoiced again
++  if exists (select 1 from public.deal_fees f where f.client_id = p_client_id and f.invoice_id = p_invoice_id)
++     or exists (select 1 from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id and i.deal_fee_id is not null) then
++    raise exception 'This draft bills a fee. Void it instead; the fee can then be invoiced again.' using errcode = '22023';
++  end if;
++  -- Task 34b review I-2: removed, a late fee would be made again at the next run; voided, it is never charged again
++  if exists (select 1 from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id and i.parent_invoice_id is not null) then
++    raise exception 'This draft is a late fee. Void it instead; it is not charged again.' using errcode = '22023';
++  end if;
++  delete from public.invoices i where i.client_id = p_client_id and i.id = p_invoice_id;
++  perform private.audit((select c.agency_id from public.clients c where c.id = p_client_id), p_client_id, 'invoice.remove', 'invoice',
++                        p_invoice_id::text, null, null, p_actor);
++  return true;
++end;
++$$;
++revoke execute on function public.invoice_remove_draft(bigint, bigint, uuid, timestamptz) from public, anon, authenticated;
++grant execute on function public.invoice_remove_draft(bigint, bigint, uuid, timestamptz) to service_role;
+diff --git a/supabase/migrations/20261022144221_call_abroad.sql b/supabase/migrations/20261022144221_call_abroad.sql
+new file mode 100644
+index 00000000..2da1e305
+--- /dev/null
++++ b/supabase/migrations/20261022144221_call_abroad.sql
+@@ -0,0 +1,292 @@
++-- Task C174 (C169; Rulings EN350, EN353; the R4b-4 re-review's n4). Calls go only to US and Canada geographic numbers and the US
++-- territories (call_destinations, 20261019221923). Two carries:
++--  (a) Forward numbers. Every number in phone_numbers.forward_to is checked by the same rule when it is saved: number_calls_set (newest
++--      body: 20261018184723_call_transcripts_switch.sql, re-created with the same signature, its grants restated, no overload) refuses one
++--      with CL013. A number stored before this rule stays stored, and is not rung: public.ring_to(phone_numbers), a computed field the
++--      inbound route reads as the number's forward list, leaves out every number the rule refuses at the time of the call. Settings, Phone
++--      numbers says which stored number is not rung and why.
++--  (b) A per-client switch, "Allow calls to other countries": messaging_settings.calls_abroad, off by default. Only an owner changes it,
++--      through public.calls_abroad_set (CL012 for anyone else; no column grant, so no member writes it directly), which audits a change
++--      in its own words in the owner's name: messaging.calls_abroad_on and messaging.calls_abroad_off ("Allowed calls to other countries",
++--      "Stopped calls to other countries"). private.audit_settings (newest body: 20261009085602_team_audit_gaps.sql, re-created with its
++--      revoke and comment) leaves an update of that column alone, so the switch does not read "Changed the sending rules" as well. On, a number outside the +1 area is called too. Ruling EN361: every +1 number keeps the
++--      list, on or off: the Caribbean and Pacific codes (876, 809, 829, 849, 284, 268 and the rest) are the known one-ring and toll-fraud
++--      numbers and look like domestic ones, and premium, N11 and non-geographic codes are never called. The client's own Twilio account
++--      pays for these calls, and Twilio's Geo Permissions must allow the country too.
++--  * private.call_refused(p_e164, p_abroad): the rule with the switch. A +1 number, or the switch off: private.call_destination_refused,
++--    unchanged. The switch on: any other E.164 number (7 to 15 digits) is allowed (src/lib/calls/words.ts, callableE164, is the same rule).
++--  * call_start and call_connect (newest bodies: 20261019221923_call_destinations.sql) are re-created with the same signatures, their grants
++--    restated, no overloads: the contact's number is checked by private.call_refused with the client's switch. The person's own cell (CL011)
++--    stays a US or Canada number (My calls is the person's, on every client).
++
++alter table public.messaging_settings add column calls_abroad boolean not null default false;
++comment on column public.messaging_settings.calls_abroad is
++  'Task C174 (C169): "Allow calls to other countries" (numbers outside the +1 area). Owners only (calls_abroad_set). +1 numbers keep the US and Canada list.';
++
++create function private.call_refused(p_e164 text, p_abroad boolean) returns boolean
++language sql immutable set search_path = ''
++as $$
++  select case
++    when coalesce(p_abroad, false) and p_e164 ~ '^\+[2-9][0-9]{6,14}$' then false -- outside the +1 area: the client allows other countries
++    else private.call_destination_refused(p_e164) -- every +1 number, on or off (EN361)
++  end;
++$$;
++revoke execute on function private.call_refused(text, boolean) from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- (b) the switch
++
++create function public.calls_abroad_set(p_client_id bigint, p_on boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if p_on is null then
++    raise exception 'on or off' using errcode = '22023';
++  end if;
++  perform private.require_client_admin(p_client_id);
++  if (select c.agency_id from public.clients c where c.id = p_client_id) not in (select private.agency_ids_with_role(array['owner'])) then
++    raise exception 'Only an owner can change calls to other countries.' using errcode = 'CL012';
++  end if;
++  update public.messaging_settings s set calls_abroad = p_on where s.client_id = p_client_id and s.calls_abroad is distinct from p_on;
++  if found then
++    -- in its own words, in the caller's name (the settings trigger leaves this column alone)
++    perform private.audit((select c.agency_id from public.clients c where c.id = p_client_id), p_client_id,
++                          case when p_on then 'messaging.calls_abroad_on' else 'messaging.calls_abroad_off' end, 'calls_abroad',
++                          p_client_id::text, null, null, (select auth.uid()));
++  elsif not exists (select 1 from public.messaging_settings s where s.client_id = p_client_id) then
++    raise exception 'no messaging settings' using errcode = 'P0002'; -- Twilio connected makes the row: the page offers the switch only then
++  end if;
++end;
++$$;
++revoke execute on function public.calls_abroad_set(bigint, boolean) from public, anon;
++grant execute on function public.calls_abroad_set(bigint, boolean) to authenticated;
++
++-- As in 20261009085602_team_audit_gaps.sql, except: an update that changes calls_abroad alone writes nothing here (calls_abroad_set audits
++-- it in its own words). A table without that column is as before.
++create or replace function private.audit_settings() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_old jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
++  v_new jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
++  v_row jsonb := coalesce(v_new, v_old);
++  v_client_id bigint;
++  v_agency_id bigint;
++  v_action text;
++begin
++  if tg_op = 'UPDATE' and v_old - array['updated_at', 'calls_abroad'] = v_new - array['updated_at', 'calls_abroad'] then
++    return null;
++  end if;
++
++  if tg_table_name = 'clients' then
++    if tg_op = 'UPDATE' then
++      if old.created_at = now() then
++        return null;
++      end if;
++    end if;
++    v_client_id := (v_row ->> 'id')::bigint;
++    v_agency_id := (v_row ->> 'agency_id')::bigint;
++    v_action := 'client.' || case tg_op when 'INSERT' then 'created' when 'UPDATE' then 'updated' else 'deleted' end;
++  else
++    v_client_id := (v_row ->> 'client_id')::bigint;
++    select c.agency_id into v_agency_id from public.clients c where c.id = v_client_id and c.created_at <> now();
++    if not found then
++      return null;
++    end if;
++    v_action := 'settings.' || tg_table_name || '.' || lower(tg_op);
++  end if;
++
++  if not exists (select 1 from public.agencies a where a.id = v_agency_id) then
++    return null;
++  end if;
++
++  -- Never contact values (a location's address and phone).
++  perform private.audit(v_agency_id, v_client_id, v_action, tg_table_name, v_row ->> 'id',
++    v_old - array['address', 'phone', 'email'], v_new - array['address', 'phone', 'email'], (select auth.uid()));
++  return null;
++end;
++$$;
++
++revoke execute on function private.audit_settings() from public, anon, authenticated, service_role;
++
++comment on function private.audit_settings() is
++  'Audits a row of clients or of a client settings table. Attach it only to clients and to tables with client_id whose columns hold no '
++  'secrets or contact values (address, phone and email are dropped, nothing else is). On an agency-level table (no client_id) it '
++  'silently writes nothing. An update of messaging_settings.calls_abroad alone is left to calls_abroad_set (Task C174).';
++
++-- ---------------------------------------------------------------- (a) forward numbers: rung only when the rule allows them now
++
++-- The number's forward list as a call rings it (PostgREST reads it as a column: forward_to:ring_to), in its order.
++create function public.ring_to(n public.phone_numbers) returns text[]
++language sql stable security definer set search_path = ''
++as $$
++  select coalesce(array_agg(f order by o), '{}')
++  from unnest(n.forward_to) with ordinality as u (f, o)
++  where not private.call_refused(f, coalesce((select s.calls_abroad from public.messaging_settings s where s.client_id = n.client_id), false));
++$$;
++revoke execute on function public.ring_to(public.phone_numbers) from public, anon, authenticated;
++grant execute on function public.ring_to(public.phone_numbers) to service_role;
++
++-- As in 20261018184723_call_transcripts_switch.sql, except: every forward number passes the call rule with the client's switch (CL013).
++create or replace function public.number_calls_set(p_client_id bigint, p_phone_number_id bigint, p_voice_on boolean, p_forward_to text[], p_ring_seconds int,
++                                        p_greeting text, p_before jsonb, p_actor uuid,
++                                        p_record_calls boolean default null, p_record_notice text default null,
++                                        p_transcribe_calls boolean default null) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  -- Task C174 (C169, n4): a forward number is a call too (EN350), checked with the client's switch when it is saved
++  if exists (select 1 from unnest(coalesce(p_forward_to, '{}')) f
++             where private.call_refused(f, coalesce((select s.calls_abroad from public.messaging_settings s where s.client_id = p_client_id), false))) then
++    raise exception 'not a number calls go to' using errcode = 'CL013';
++  end if;
++  update public.phone_numbers n
++  set voice_on = p_voice_on, forward_to = coalesce(p_forward_to, '{}'), ring_seconds = p_ring_seconds, voicemail_greeting = p_greeting,
++      record_calls = coalesce(p_record_calls, n.record_calls), record_notice = coalesce(p_record_notice, n.record_notice),
++      transcribe_calls = coalesce(p_transcribe_calls, n.transcribe_calls)
++  where n.id = p_phone_number_id and n.client_id = p_client_id;
++  if not found then
++    raise exception 'number not found' using errcode = 'P0002';
++  end if;
++  if p_voice_on and p_before is not null then
++    insert into private.number_voice_before (phone_number_id, before) values (p_phone_number_id, p_before) on conflict (phone_number_id) do nothing;
++  elsif not p_voice_on then
++    delete from private.number_voice_before b where b.phone_number_id = p_phone_number_id;
++  end if;
++  perform private.audit(c.agency_id, c.id, 'messaging.number_calls_set', 'phone_number', p_phone_number_id::text, null, null, p_actor)
++  from public.clients c
++  where c.id = p_client_id;
++end;
++$$;
++revoke execute on function public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean) from public, anon, authenticated;
++grant execute on function public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean) to service_role;
++
++-- ---------------------------------------------------------------- call_start and call_connect, with the client's switch
++
++-- As in 20261019221923_call_destinations.sql, except: the contact's number is checked with the client's switch (private.call_refused).
++create or replace function public.call_start(p_client_id bigint, p_contact_id bigint, p_phone_number_id bigint, p_key_sha256 text,
++                                  p_anyway boolean default false, p_way text default 'phone') returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_phone text;
++  v_zone text;
++  v_first text;
++  v_demo boolean;
++  v_cell text;
++  v_gate jsonb;
++  v_closed boolean := false;
++  v_quiet boolean := false;
++  v_s public.messaging_settings;
++  v_local timestamp;
++  v_why text;
++  v_call bigint;
++begin
++  select k.phone, k.timezone, k.first_name into v_phone, v_zone, v_first from public.contacts k
++  where k.id = p_contact_id and k.client_id = p_client_id and k.client_id = any (array(select private.accessible_client_ids()));
++  if not found then
++    raise exception 'contact not found' using errcode = 'CL001';
++  end if;
++  -- one ringing call per person (fix round 1, M-1): two tabs, Call and Call back, or a retry wait for each other here
++  perform pg_advisory_xact_lock(hashtextextended('call_start:' || (select auth.uid())::text, 0));
++  if exists (select 1 from public.calls x
++             where x.placed_by = (select auth.uid()) and x.direction = 'out' and x.status in ('ringing_agent', 'connecting')
++               and x.created_at > now() - interval '45 seconds') then
++    raise exception 'a call is ringing' using errcode = 'CL008';
++  end if;
++  if v_phone is null then
++    raise exception 'no phone' using errcode = 'CL003';
++  end if;
++  -- Task R4b-4 fix round 1 (Ruling EN350): US and Canada geographic numbers only
++  -- Task C174 (C169): with the client's switch (outside the +1 area once an owner allows it; every +1 number keeps the list, EN361)
++  if private.call_refused(v_phone, coalesce((select s.calls_abroad from public.messaging_settings s where s.client_id = p_client_id), false)) then
++    raise exception 'not a number calls go to' using errcode = 'CL010';
++  end if;
++  if p_key_sha256 is null or p_key_sha256 !~ '^[0-9a-f]{64}$' then
++    raise exception 'not a call key' using errcode = '22023';
++  end if;
++  if p_way is null or p_way not in ('phone', 'browser') then
++    raise exception 'not a way to call' using errcode = '22023';
++  end if;
++  select coalesce(a.is_demo, false) into v_demo from public.clients c join public.agencies a on a.id = c.agency_id where c.id = p_client_id;
++  if p_way = 'phone' then
++    select s.cell_e164 into v_cell from public.user_call_settings s where s.user_id = (select auth.uid()) and s.mode in ('phone', 'both');
++    if v_cell is null and not v_demo then
++      raise exception 'no cell' using errcode = 'CL002';
++    end if;
++    -- fix round 2, I-2 (b): the person's own cell is the first leg Twilio rings, so it is a call too (EN350)
++    if v_cell is not null and not v_demo and private.call_destination_refused(v_cell) then
++      raise exception 'not a cell calls go to' using errcode = 'CL011';
++    end if;
++  elsif not v_demo and not exists (select 1 from public.user_call_settings s where s.user_id = (select auth.uid()) and s.mode in ('browser', 'both')) then
++    raise exception 'no calls in the browser' using errcode = 'CL009';
++  end if;
++  if not v_demo and not exists (select 1 from public.phone_numbers n where n.id = p_phone_number_id and n.client_id = p_client_id and n.provider = 'twilio') then
++    raise exception 'number not found' using errcode = 'CL004';
++  end if;
++  -- every gate runs for a demo agency too (EN283); "Call anyway" skips only the closed-day hold, as a member's own text does (EN187)
++  v_gate := private.send_gate(p_client_id, p_contact_id, 'voice', 'transactional', null, 'call', null, coalesce(p_anyway, false), now());
++  if v_gate ->> 'reason' = 'CLOSED_DAY' then
++    v_closed := true;
++  elsif v_gate ->> 'decision' is distinct from 'send' then
++    return jsonb_strip_nulls(jsonb_build_object('refused', coalesce(v_gate ->> 'reason', 'GATE_ERROR'), 'until', v_gate -> 'until'));
++  end if;
++  if not coalesce(p_anyway, false) then
++    select * into v_s from public.messaging_settings m where m.client_id = p_client_id;
++    if found then -- a client with no texting window asks nothing
++      begin
++        v_quiet := private.quiet_until(v_zone, v_phone, now(), v_s) is not null;
++      exception when sqlstate 'ZN001' then
++        v_quiet := false; -- a number whose zone cannot be told (outside North America) and no zone set: nothing to ask (fix round 2, N-9)
++      end;
++    end if;
++    if v_quiet and private.is_zone_name(v_zone) then
++      v_local := now() at time zone v_zone;
++      v_why := case when v_local::time >= v_s.quiet_end then 'after' when extract(isodow from v_local) = 7 then 'sunday' else 'before' end;
++    end if;
++    if v_closed or v_quiet then
++      return jsonb_build_object('ask', true, 'closed', v_closed, 'quiet', v_quiet, 'first_name', v_first,
++                                'local', to_char(v_local, 'FMHH12:MI AM'), 'why', v_why);
++    end if;
++  end if;
++  insert into public.calls (client_id, contact_id, phone_number_id, provider, provider_call_id, direction, started_at, placed_by, status, out_key_sha256, way)
++  values (p_client_id, p_contact_id, case when v_demo then null else p_phone_number_id end, case when v_demo then 'demo' else 'twilio' end,
++          'pending-' || gen_random_uuid()::text, 'out', now(), (select auth.uid()), case when v_demo then 'demo' else 'ringing_agent' end,
++          case when v_demo then null else p_key_sha256 end, p_way)
++  returning id into v_call;
++  insert into public.activities (client_id, contact_id, type, body) values (p_client_id, p_contact_id, 'call', jsonb_build_object('call_id', v_call));
++  return jsonb_build_object('call_id', v_call, 'demo', v_demo) || case when p_way = 'phone' then jsonb_build_object('cell', v_cell) else '{}'::jsonb end;
++end;
++$$;
++revoke execute on function public.call_start(bigint, bigint, bigint, text, boolean, text) from public, anon;
++grant execute on function public.call_start(bigint, bigint, bigint, text, boolean, text) to authenticated;
++
++-- As in 20261019221923_call_destinations.sql, except: the contact's number is checked with the client's switch (private.call_refused).
++create or replace function public.call_connect(p_client_id bigint, p_call_id bigint, p_call_sid text) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  c public.calls;
++  v_dial jsonb;
++begin
++  if p_call_sid is null or p_call_sid !~ '^CA[0-9a-f]{32}$' then
++    raise exception 'not a call' using errcode = '22023';
++  end if;
++  select * into c from public.calls x where x.id = p_call_id and x.client_id = p_client_id and x.direction = 'out' for update;
++  if c.id is null or c.status is distinct from 'ringing_agent' or (c.provider_call_id not like 'pending-%' and c.provider_call_id <> p_call_sid) then
++    return null;
++  end if;
++  select jsonb_build_object('to', k.phone, 'first_name', k.first_name, 'from', n.e164, 'record_calls', n.record_calls, 'record_notice', n.record_notice)
++  into v_dial
++  from public.contacts k
++  join public.phone_numbers n on n.id = c.phone_number_id and n.client_id = c.client_id
++  where k.id = c.contact_id and k.client_id = c.client_id and k.phone is not null
++    and not private.call_refused(k.phone, coalesce((select s.calls_abroad from public.messaging_settings s where s.client_id = c.client_id), false));
++  if v_dial is null then
++    return null;
++  end if;
++  update public.calls x set status = 'connecting', provider_call_id = p_call_sid where x.id = c.id;
++  return v_dial;
++end;
++$$;
++revoke execute on function public.call_connect(bigint, bigint, text) from public, anon, authenticated;
++grant execute on function public.call_connect(bigint, bigint, text) to service_role;
+diff --git a/supabase/tests/call_abroad.test.sql b/supabase/tests/call_abroad.test.sql
+new file mode 100644
+index 00000000..1b054743
+--- /dev/null
++++ b/supabase/tests/call_abroad.test.sql
+@@ -0,0 +1,180 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(49);
++
++-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task C174 (C169; Rulings EN350, EN353; R4b-4 re-review n4). Calls go to US and Canada geographic numbers and the US territories, and now:
++--  (a) every forward number is checked by the same rule when it is saved (number_calls_set, CL013); a number stored before the rule stays
++--      stored but is not rung (public.ring_to, the inbound route's forward list);
++--  (b) a per-client switch, "Allow calls to other countries" (messaging_settings.calls_abroad, off by default, owners only through
++--      calls_abroad_set, audited in its own words, messaging.calls_abroad_on and _off): on, call_start, call_connect and forwarding take numbers outside the +1 area;
++--      every +1 number keeps the US and Canada list whatever the switch says (Ruling EN361: the Caribbean and Pacific codes such as 876 and
++--      809, premium 900 and 976, N11 and non-geographic numbers).
++insert into auth.users (id, email) values ('11111111-1111-1111-1111-111111111111', 'owner@a.example'), ('22222222-2222-2222-2222-222222222222', 'admin@a.example');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select id, v.u::uuid, v.r from agencies cross join (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('22222222-2222-2222-2222-222222222222', 'admin')) v (u, r);
++insert into clients (agency_id, name, created_at) select id, 'A', now() - interval '1 day' from agencies;
++insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+13125550100', 'PN' || md5('a') from clients;
++insert into messaging_settings (client_id, sms_provider, a2p_status, a2p_provider) select id, 'twilio', 'approved', 'twilio' from clients;
++insert into user_call_settings (user_id, mode, cell_e164) values ('11111111-1111-1111-1111-111111111111', 'phone', '+13125550190');
++-- a zone where it is afternoon now, so no quiet-hours question; one of these ten always is
++create temp table zones as
++select (select z from unnest(array['Pacific/Honolulu', 'America/Los_Angeles', 'America/Chicago', 'America/Sao_Paulo', 'Europe/London', 'Europe/Moscow',
++                                   'Asia/Kolkata', 'Asia/Shanghai', 'Australia/Sydney', 'Pacific/Auckland']) z
++        where extract(hour from now() at time zone z) between 12 and 17 limit 1) as open;
++insert into contacts (client_id, first_name, phone, timezone)
++  select c.id, v.f, v.p, (select open from zones) from clients c
++  cross join (values ('Us', '+13125550111'), ('Uk', '+442079460958'), ('Jm', '+18765550111'), ('Dr', '+18095550111'), ('Prem', '+19005550111'), ('Ex', '+13129765011'),
++                     ('N11', '+19115550111'), ('Ng', '+15005550111')) v (f, p);
++
++create function pg_temp.as_user(p_user text) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2', 'role', 'authenticated')::text, true);
++  set local role authenticated;
++end;
++$$;
++create function pg_temp.start(p_first text) returns jsonb language plpgsql as $$
++begin
++  perform pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++  return public.call_start((select id from clients), (select id from contacts where first_name = p_first), (select id from phone_numbers), repeat('ab', 32));
++end;
++$$;
++create function pg_temp.switch(p_user text, p_on boolean) returns void language plpgsql as $$
++begin
++  perform pg_temp.as_user(p_user);
++  perform public.calls_abroad_set((select id from clients), p_on);
++end;
++$$;
++create function pg_temp.forward(p_to text[]) returns void language sql as $$
++  select public.number_calls_set((select id from clients), (select id from phone_numbers), true, p_to, 20, null, null, null);
++$$;
++grant execute on function pg_temp.as_user(text), pg_temp.start(text), pg_temp.switch(text, boolean) to authenticated;
++grant select on zones to authenticated;
++
++-- ---------------------------------------------------------------- the switch: off by default, owners only, audited
++
++select is((select calls_abroad from messaging_settings), false, 'calls to other countries are off by default');
++select ok((select prosecdef from pg_proc where oid = 'public.calls_abroad_set(bigint, boolean)'::regprocedure), 'calls_abroad_set runs as its owner');
++select ok((select proconfig from pg_proc where oid = 'public.calls_abroad_set(bigint, boolean)'::regprocedure) @> array['search_path=""'],
++  'calls_abroad_set has an empty search path');
++select is(
++  (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
++    where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.rolname, 'public.calls_abroad_set(bigint, boolean)', 'execute')),
++  array['authenticated'], 'calls_abroad_set: members (owners only, checked inside), never anon');
++select ok(not has_column_privilege('authenticated', 'public.messaging_settings', 'calls_abroad', 'UPDATE'), 'members cannot write the switch directly');
++
++select throws_ok($$select pg_temp.start('Uk')$$, 'CL010', null, 'off: a number in another country is refused');
++reset role;
++select throws_ok($$select pg_temp.switch('22222222-2222-2222-2222-222222222222', true)$$, 'CL012', null, 'an admin cannot turn it on');
++reset role;
++select is((select calls_abroad from messaging_settings), false, 'and it stays off');
++select lives_ok($$select pg_temp.switch('11111111-1111-1111-1111-111111111111', true)$$, 'an owner turns it on');
++reset role;
++select is((select calls_abroad from messaging_settings), true, 'it is on');
++select is((select array_agg((a.action, a.actor_user_id, a.object_type, a.object_id)::text) from audit_log a where a.action like 'messaging.calls_abroad%'),
++          array[('messaging.calls_abroad_on', '11111111-1111-1111-1111-111111111111'::uuid, 'calls_abroad', (select id from clients)::text)::text],
++  'audited in its own words, in the owner''s name');
++select is((select count(*)::int from audit_log a where a.action = 'settings.messaging_settings.update'), 0, 'and not as a change of the sending rules');
++select lives_ok($$select pg_temp.switch('11111111-1111-1111-1111-111111111111', true)$$, 'turning it on again changes nothing');
++reset role;
++select is((select count(*)::int from audit_log a where a.action like 'messaging.calls_abroad%'), 1, 'and writes no second line');
++
++-- ---------------------------------------------------------------- on: outside the +1 area rings; every +1 number keeps the list (EN361)
++
++select ok((pg_temp.start('Uk') ->> 'call_id') is not null, 'on: a UK number rings');
++reset role;
++update calls set status = 'ended', created_at = now() - interval '2 minutes';
++select throws_ok($$select pg_temp.start('Jm')$$, 'CL010', null, 'on: Jamaica (876) is still refused (EN361)');
++reset role;
++select throws_ok($$select pg_temp.start('Dr')$$, 'CL010', null, 'on: the Dominican Republic (809) is still refused (EN361)');
++reset role;
++update calls set status = 'ended', created_at = now() - interval '2 minutes';
++select throws_ok($$select pg_temp.start('Prem')$$, 'CL010', null, 'on: premium 900 is still refused');
++reset role;
++select throws_ok($$select pg_temp.start('Ex')$$, 'CL010', null, 'on: the premium 976 exchange is still refused');
++reset role;
++select throws_ok($$select pg_temp.start('N11')$$, 'CL010', null, 'on: an N11 code (911) is still refused');
++reset role;
++select throws_ok($$select pg_temp.start('Ng')$$, 'CL010', null, 'on: a non-geographic 500 number is still refused');
++reset role;
++-- the person's own cell (My calls) stays a US or Canada number whatever the client's switch says (concern 3): one outside the +1 area
++-- cannot be saved, and a +1 one the list refuses is refused at Call (CL011)
++select throws_ok($$update user_call_settings set cell_e164 = '+442079460958'$$, '23514', null, 'on: a cell outside the +1 area cannot be saved');
++update user_call_settings set cell_e164 = '+18765550190';
++select throws_ok($$select pg_temp.start('Uk')$$, 'CL011', null, 'on: a Jamaica (876) cell is still refused at Call (CL011)');
++reset role;
++update user_call_settings set cell_e164 = '+13125550190';
++select ok((pg_temp.start('Us') ->> 'call_id') is not null, 'on: a US number rings as before');
++reset role;
++-- call_connect reads the switch as the call connects
++create temp table ringing as select id from calls where status = 'ringing_agent' order by id desc limit 1;
++update contacts set phone = '+442079460958' where first_name = 'Us';
++select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)) ->> 'to', '+442079460958',
++  'on: a phone changed to a UK number while the cell rang is dialled');
++update calls set status = 'ringing_agent', provider_call_id = 'pending-x' where id = (select id from ringing);
++update contacts set phone = '+19005550111' where first_name = 'Us';
++select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)), null, 'on: one changed to premium is not');
++update contacts set phone = '+18765550111' where first_name = 'Us';
++select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)), null, 'on: nor one changed to Jamaica (876)');
++update contacts set phone = '+13125550111' where first_name = 'Us';
++update calls set status = 'ended', created_at = now() - interval '2 minutes';
++
++-- ---------------------------------------------------------------- forward numbers: checked on save by the same rule
++
++select lives_ok($$select pg_temp.forward(array['+442079460958', '+13125550123'])$$, 'on: a UK forward number is saved');
++select throws_ok($$select pg_temp.forward(array['+13125550123', '+19005550123'])$$, 'CL013', null, 'on: a premium forward number is refused on save');
++select throws_ok($$select pg_temp.forward(array['+19115550123'])$$, 'CL013', null, 'on: an N11 forward number is refused on save');
++select throws_ok($$select pg_temp.forward(array['+18765550123'])$$, 'CL013', null, 'on: a Jamaica (876) forward number is refused on save (EN361)');
++select is((select forward_to from phone_numbers), array['+442079460958', '+13125550123'], 'and the saved numbers stay as they were');
++select is((select public.ring_to(n) from phone_numbers n), array['+442079460958', '+13125550123'], 'on: both ring');
++
++-- off again: the UK number stays stored, is not rung, and a save that keeps it is refused
++select lives_ok($$select pg_temp.switch('11111111-1111-1111-1111-111111111111', false)$$, 'an owner turns it off');
++reset role;
++select is((select calls_abroad from messaging_settings), false, 'it is off');
++select is((select a.action from audit_log a where a.action like 'messaging.calls_abroad%' order by a.id desc limit 1), 'messaging.calls_abroad_off',
++  'audited as stopped');
++select is((select forward_to from phone_numbers), array['+442079460958', '+13125550123'], 'off: the UK forward number stays stored');
++select is((select public.ring_to(n) from phone_numbers n), array['+13125550123'], 'off: it is skipped when a call rings, the US one rings');
++select throws_ok($$select pg_temp.forward(array['+442079460958', '+13125550123'])$$, 'CL013', null, 'off: a save that keeps it is refused');
++select throws_ok($$select pg_temp.forward(array['+18765550123'])$$, 'CL013', null, 'off: a Jamaica (876) forward number is refused');
++select lives_ok($$select pg_temp.forward(array['+13125550123', '+14165550123', '+17875550123'])$$, 'off: US, Canada and Puerto Rico are saved');
++select throws_ok($$select pg_temp.start('Uk')$$, 'CL010', null, 'off: a UK contact is refused again');
++reset role;
++-- a number stored before the rule (any country, premium too): stored, never rung
++update phone_numbers set forward_to = array['+19005550123', '+13125550123'];
++select is((select public.ring_to(n) from phone_numbers n), array['+13125550123'], 'a premium number stored before the rule is never rung');
++update messaging_settings set calls_abroad = true;
++update phone_numbers set forward_to = array['+18765550123', '+442079460958'];
++select is((select public.ring_to(n) from phone_numbers n), array['+442079460958'], 'on: a stored Jamaica (876) number is never rung, the UK one is');
++update messaging_settings set calls_abroad = false;
++update phone_numbers set forward_to = '{}';
++select is((select public.ring_to(n) from phone_numbers n), '{}'::text[], 'no forward number: none rings');
++
++-- ---------------------------------------------------------------- the functions
++
++select is(
++  (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
++    where r.rolname in ('anon', 'authenticated', 'service_role') and has_function_privilege(r.rolname, 'public.ring_to(public.phone_numbers)', 'execute')),
++  array['service_role'], 'ring_to: the server only');
++select is(
++  (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
++    where r.rolname in ('anon', 'authenticated', 'service_role') and has_function_privilege(r.rolname, 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text, boolean)', 'execute')),
++  array['service_role'], 'number_calls_set: the server only (its grants restated)');
++select is((select count(*)::int from pg_proc where proname in ('call_start', 'call_connect', 'number_calls_set', 'calls_abroad_set', 'ring_to')), 5,
++  'one of each, no overload');
++select is(
++  (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
++    where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.rolname, 'public.call_start(bigint, bigint, bigint, text, boolean, text)', 'execute')),
++  array['authenticated'], 'call_start: members, never anon (its grants restated)');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/invoice_remove_void_lease.test.sql b/supabase/tests/invoice_remove_void_lease.test.sql
+new file mode 100644
+index 00000000..8b7c888d
+--- /dev/null
++++ b/supabase/tests/invoice_remove_void_lease.test.sql
+@@ -0,0 +1,84 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(17);
++
++-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task C174 (C170, the C166 re-review's m-1): Remove and Void take the draft's lease through invoice_claim (the claim function the five send
++-- paths use) before the provider is asked, and end it after. A Send that claims first makes them "being sent"; one that comes while they
++-- hold it is "being sent" itself, and never sends a link to a page they voided. invoice_remove_draft refuses a live lease other than the
++-- caller's own (p_lease). Fixtures (superuser; rolled back): client A with a contact and four Stripe drafts made at Stripe, not yet sent.
++insert into agencies (name) values ('agency-1');
++insert into clients (agency_id, name, timezone) select id, 'A', 'America/Chicago' from agencies;
++insert into payment_settings (client_id) select id from clients;
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, email) select id, 'Ana', 'ana@example.test' from clients;
++set local engine.bulk = off;
++insert into invoices (client_id, contact_id, provider, kind, status, total_cents, description, provider_tried_at, provider_invoice_id)
++  select c.id, k.id, 'stripe', 'invoice', 'draft', 1000, v.what, now() - interval '1 hour', 'in_' || v.what
++  from clients c join contacts k on k.client_id = c.id cross join (values ('sendvoid'), ('voidsend'), ('removesend'), ('other')) v (what);
++create temp table fx as
++  select (select id from clients) as a,
++         (select id from invoices where description = 'sendvoid') as sendvoid, (select id from invoices where description = 'voidsend') as voidsend,
++         (select id from invoices where description = 'removesend') as removesend, (select id from invoices where description = 'other') as other,
++         now() - interval '1 hour' as tried, '11111111-1111-4111-8111-111111111111'::uuid as send_id;
++create temp table took (what text, r jsonb);
++
++select ok((select prosecdef from pg_proc where oid = 'public.invoice_remove_draft(bigint, bigint, uuid, timestamptz)'::regprocedure),
++  'invoice_remove_draft runs as its owner');
++select ok((select proconfig from pg_proc where oid = 'public.invoice_remove_draft(bigint, bigint, uuid, timestamptz)'::regprocedure) @> array['search_path=""'],
++  'invoice_remove_draft has an empty search path');
++select is(
++  (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
++    where r.rolname in ('anon', 'authenticated', 'service_role') and has_function_privilege(r.rolname, 'public.invoice_remove_draft(bigint, bigint, uuid, timestamptz)', 'execute')),
++  array['service_role'], 'invoice_remove_draft: the server only (its grants restated)');
++select is((select count(*)::int from pg_proc where proname = 'invoice_remove_draft'), 1, 'one invoice_remove_draft, no overload');
++
++-- ---------------------------------------------------------------- Send, then Void: the Void is being sent, nothing changes
++
++insert into took select 'send first', public.invoice_claim((select a from fx), (select sendvoid from fx), 'stripe', (select tried from fx), (select send_id from fx));
++select is((select r ->> 'taken' from took where what = 'send first'), 'true', 'a Send claims the draft');
++insert into took select 'void second', public.invoice_claim((select a from fx), (select sendvoid from fx), 'stripe', (select tried from fx), null);
++select is((select (r ->> 'taken', (r ->> 'until')::timestamptz) from took where what = 'void second'), ('false'::text, now() + interval '15 minutes'),
++  'a Void while it is sent takes no lease: being sent, until the Send''s lease ends (before the provider is asked)');
++select is((select claim_request_id from invoices where id = (select sendvoid from fx)), (select send_id from fx), 'the Send keeps its claim');
++select throws_ok(format('select public.invoice_remove_draft(%s, %s, null, null)', (select a from fx), (select sendvoid from fx)), '22023',
++  'This is being sent right now. Try again in a minute.', 'a Remove without the lease is refused under its lock');
++select throws_ok(format('select public.invoice_remove_draft(%s, %s, null, %L)', (select a from fx), (select sendvoid from fx), now() + interval '14 minutes'),
++  '22023', 'This is being sent right now. Try again in a minute.', 'and so is one naming a lease that is not the live one');
++
++-- ---------------------------------------------------------------- Void, then Send: the Send is being sent, and finds a voided invoice after
++
++insert into took select 'void first', public.invoice_claim((select a from fx), (select voidsend from fx), 'stripe', (select tried from fx), null);
++select is((select (r ->> 'taken', r ->> 'fresh') from took where what = 'void first'), ('true'::text, 'false'::text),
++  'a Void claims the draft made at Stripe, under its own tried time (nothing about it changes but the lease)');
++insert into took select 'send second', public.invoice_claim((select a from fx), (select voidsend from fx), 'stripe', (select tried from fx), (select send_id from fx));
++select is((select (r ->> 'taken', r ->> 'until') from took where what = 'send second'),
++          ('false'::text, (select r ->> 'until' from took where what = 'void first')),
++  'a Send while it is voided is being sent, until the Void''s lease ends');
++select is(public.invoice_void((select a from fx), (select voidsend from fx), null), true, 'the Void voids it under its lease');
++update invoices set claim_until = null where id = (select voidsend from fx) and claim_until = (select (r ->> 'until')::timestamptz from took where what = 'void first');
++insert into took select 'send after', public.invoice_claim((select a from fx), (select voidsend from fx), 'stripe', (select tried from fx), (select send_id from fx));
++select is((select r from took where what = 'send after'), '{"taken": false}'::jsonb, 'a Send after it is no claim (changed meanwhile): nothing goes');
++
++-- ---------------------------------------------------------------- Remove, then Send: removed under its own lease
++
++insert into took select 'remove first', public.invoice_claim((select a from fx), (select removesend from fx), 'stripe', (select tried from fx), null);
++insert into took select 'send during remove', public.invoice_claim((select a from fx), (select removesend from fx), 'stripe', (select tried from fx), (select send_id from fx));
++select is((select r ->> 'taken' from took where what = 'send during remove'), 'false', 'a Send while it is removed is being sent');
++select is(public.invoice_remove_draft((select a from fx), (select removesend from fx), null, (select (r ->> 'until')::timestamptz from took where what = 'remove first')),
++  true, 'the Remove removes it under its own lease');
++select is((select count(*)::int from invoices where id = (select removesend from fx)), 0, 'and it is gone');
++
++-- a lapsed lease is no one's: a Remove with no lease of its own removes the draft as before
++update invoices set claim_until = now() - interval '1 second' where id = (select other from fx);
++select is(public.invoice_remove_draft((select a from fx), (select other from fx), null), true, 'a draft whose lease lapsed is removed (p_lease left out)');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/calls-dialer.spec.ts b/tests/e2e/calls-dialer.spec.ts
+index 64350645..458d09ce 100644
+--- a/tests/e2e/calls-dialer.spec.ts
++++ b/tests/e2e/calls-dialer.spec.ts
+@@ -1,18 +1,18 @@
+ import AxeBuilder from "@axe-core/playwright";
+ import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
+ import { type MockAccount, startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
+ import { TWILIO_MOCK_PORT } from "./app-url";
+ import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+ import {
+   callContact, contactsWithPhone, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, phoneNumbersOf, seedCallingClient,
+-  seedThreadWith, setCallMode, setMessagingService,
++  seedThreadWith, setCallMode, setForwardTo, setMessagingService,
+ } from "./users";
+ import { installVoiceShim, type VoiceLog } from "./voice-shim";
+ 
+ // Calling where people expect it (Task R4b-4, Rulings EN344 and EN345), with the dialer's SDK replaced by the test stand-in (voice-shim.ts)
+ // and Twilio by its mock: the top bar's phone button opens "Make a call" from the keyboard and gives focus back on Escape; a search and
+ // Call starts a call in this browser; a typed number (keypad and keyboard) that is a contact's calls that contact, and a new one asks
+ // first, then makes the contact (source Dialer) and calls it; the thread header's "Call <first name>" calls on a ready client, says what is
+ // missing on one that is not set up, and is disabled for a contact with no phone; Settings, Phone numbers renames a number, buys one after
+ // the price question, and makes it the default. axe at each step, and nothing scrolls sideways at 390 px.
+ const ownerEmail = "e2e-calls-dialer-owner@example.com";
+@@ -270,11 +270,48 @@ test.describe.serial("calling where people expect it", () => {
+     await page.getByRole("button", { name: "More for (484) 555-0123" }).click();
+     await page.getByRole("menuitem", { name: "Make default" }).click();
+     await expect(page.getByRole("status").filter({ hasText: "(484) 555-0123 is the default number now." })).toBeVisible();
+     expect(await phoneNumbersOf(clientId)).toEqual([
+       { e164: NUMBER, label: "Front desk", is_default: false },
+       { e164: "+14845550123", label: null, is_default: true },
+     ]);
+     await axe(page);
+     await context.close();
+   });
++
++  // Task C174 (C169): "Allow calls to other countries" is off by default and the owner's; a forward number saved before the call rule is
++  // stored and not rung, and the number's row says so until the switch allows it. axe and no sideways scroll at 1440 and 390.
++  test("Settings, Phone numbers: the owner allows calls to other countries, and a stored forward number abroad is rung only then", async ({ browser }) => {
++    await setForwardTo(clientId, NUMBER, ["+13125550177", "+442079460958"]);
++    const { context, page } = await signedIn(browser);
++    await page.goto(`/clients/${clientId}/settings/phone-numbers`);
++    await hydrated(page);
++    const abroad = page.getByRole("region", { name: "Allow calls to other countries" });
++    await expect(abroad).toContainText("Off: calls and forwarding go to US and Canada numbers only.");
++    await expect(abroad).toContainText("Twilio's Geo Permissions must also allow each country");
++    await expect(abroad).toContainText("Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud."); // EN361
++    const notRung = page.getByText("Not rung: +442079460958.");
++    await expect(notRung).toBeVisible();
++    await expect(page.getByRole("list", { name: "Phone numbers" })).toContainText(
++      "Not rung: +442079460958. Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.",
++    );
++    await expect(page.getByText("Not rung: +13125550177.")).toHaveCount(0);
++    await axe(page);
++    await noSidewaysScroll(page, "Phone numbers with a forward number not rung");
++
++    await abroad.getByRole("button", { name: "Turn on" }).click();
++    await expect(abroad.getByRole("status")).toHaveText("Saved. Calls to other countries are allowed.");
++    await expect(abroad).toContainText("On: contacts and forward numbers in other countries can be called too.");
++    await expect(notRung).toHaveCount(0);
++    await axe(page);
++    await page.setViewportSize({ width: 390, height: 844 });
++    await expect(abroad.getByRole("button", { name: "Turn off" })).toBeVisible();
++    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: "the switch does not scroll sideways at 390 px" }).toBe(true);
++    await axe(page);
++
++    await abroad.getByRole("button", { name: "Turn off" }).click();
++    await expect(abroad.getByRole("status")).toHaveText("Saved. Calls go to US and Canada numbers only.");
++    await expect(notRung).toBeVisible();
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await context.close();
++  });
+ });
+diff --git a/tests/e2e/hq.spec.ts b/tests/e2e/hq.spec.ts
+index 81a38f71..6dc59e65 100644
+--- a/tests/e2e/hq.spec.ts
++++ b/tests/e2e/hq.spec.ts
+@@ -1,14 +1,14 @@
+ import { expect, type Page, test } from "@playwright/test";
+ import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+ import {
+-  addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, removeAppErrors, removeHealthProblem, seedAgencyWhereStaff,
++  addMemberToAgency, appErrorCodes, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, removeAppErrors, removeHealthProblem, seedAgencyWhereStaff,
+   seedConnection, seedFailedRuns, seedHealthProblem, seedHqClients, seedPayment, seedPublishedWorkflow, setMonthlyFee,
+ } from "./users";
+ 
+ const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
+ const staffEmail = "e2e-hq-staff@example.com"; // a staff member of that agency, with a TOTP factor of their own
+ let owner: Credentials;
+ let staff: Credentials;
+ let agencyId = 0;
+ let seeded = { alpha: 0, beta: 0, gamma: 0 };
+ 
+@@ -85,44 +85,45 @@ test.describe.serial("agency hq", () => {
+     try {
+       await loginWithMfa(page, owner);
+       await page.goto("/hq");
+       await hydrated(page);
+       // a browser error, reported as reportBrowserError sends it (with a message and an email address the app must drop)
+       const status = await page.evaluate(async (path) => {
+         const body = JSON.stringify({ route: `${path}/77?email=pat@example.com`, name: "TypeError", message: "pat@example.com", stack: "TypeError: pat@example.com\n    at load (/x.js:1:2)\n    at pat@example.com" });
+         return (await fetch("/api/errors", { method: "POST", headers: { "content-type": "application/json" }, body })).status;
+       }, route);
+       expect(status).toBe(204);
+-      // Task C158 (C153): an error the page really throws goes through the browser's own report with its shape as the code, so Health says
+-      // more than "TypeError" (the address is changed first, so this test's row is its own)
++      // Task C158 (C153): an error thrown in the page goes through the browser's own report with a code (the address is changed first, so
++      // this test's row is its own). Task C174 (C173): this one is a script the test injects, with no frame of the app, so it is "foreign":
++      // kept, but left out of the app's errors and counted apart
+       const sent = page.waitForResponse((r) => r.url().endsWith("/api/errors") && r.request().method() === "POST");
+       await page.evaluate((path) => {
+         history.replaceState(null, "", `${path}/live`);
+         setTimeout(() => (null as unknown as HTMLElement).focus());
+       }, route);
+       await sent;
+       await page.goto("/hq");
+       await hydrated(page);
+       // one System health line (Task 98-1c), open while a check found a problem; the errors behind its Details
+       const health = page.getByRole("region", { name: "System health" });
+       await expect(health).toContainText("System health: 1 problem found.");
+       await expect(health.getByText("E2E webhooks failed 5 times in a row (last answer 403).")).toBeVisible();
+       await expect(health.getByText("What to do: Copy the signing secret again and redeploy.")).toBeVisible();
+       const errors = page.getByRole("table", { name: "Errors, newest first" });
+       const reported = errors.getByRole("row").filter({ hasText: `${route}/[id]` });
+       await expect(reported).toHaveCount(1);
+       await expect(reported).toContainText("In the browser");
+       await expect(reported).toContainText("TypeError");
+       await expect(page.locator("main")).not.toContainText("pat@example.com");
+-      const thrown = errors.getByRole("row").filter({ hasText: `${route}/live` });
+-      await expect(thrown).toContainText("In the browser");
+-      await expect(thrown).toContainText("TypeError (read.null.focus)");
++      await expect(errors.getByRole("row").filter({ hasText: `${route}/live` })).toHaveCount(0);
++      expect(await appErrorCodes(`${route}/live`)).toEqual(["foreign"]);
++      await expect(health.getByText(/^Not counted: \d+ kinds? of browser error from a browser extension or a script added to the page, not from the app\.$/)).toBeVisible();
+     } finally {
+       await removeHealthProblem(key);
+       await removeAppErrors(route);
+     }
+   });
+ 
+   // Task 92-1 fix round 2 (Ruling EN240): a payment notification that could not be recorded stays on System health until an owner or
+   // admin presses Mark done; the status line says so and the problem goes
+   test("owner: a payment problem stays until Mark done", async ({ page }) => {
+     const key = "payment_unrecorded:e2e-hq-done";
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index 750c4e0d..38056ab5 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -807,20 +807,30 @@ export async function dealStage(dealId: number): Promise<{ status: string; stage
+ export async function seedHealthProblem(key: string, words: string, todo: string): Promise<void> {
+   must(await adminClient().from("health_problems").insert({ key, words, todo }).select("id"), "add the health problem");
+ }
+ export async function removeHealthProblem(key: string): Promise<void> {
+   must(await adminClient().from("health_problems").delete().eq("key", key).select("id"), "remove the health problem");
+ }
+ export async function removeAppErrors(routePrefix: string): Promise<void> {
+   must(await adminClient().from("app_errors").delete().like("route", `${routePrefix}%`).select("id"), "remove the errors");
+ }
+ 
++// A number taking calls with these forward numbers, as one saved before the call rule would hold them (Task C174, C169).
++export async function setForwardTo(clientId: number, e164: string, forward: string[]): Promise<void> {
++  must(await adminClient().from("phone_numbers").update({ voice_on: true, forward_to: forward }).eq("client_id", clientId).eq("e164", e164).select("id"), "set the forward numbers");
++}
++
++// The codes of the errors recorded on one route (Task C174, C173: the HQ list leaves some out).
++export async function appErrorCodes(route: string): Promise<(string | null)[]> {
++  return must(await adminClient().from("app_errors").select("code").eq("route", route), "read the errors").map((e) => e.code);
++}
++
+ // One statement as the local superuser (the CLI, never a linked database), for rows no API role may write.
+ function superuser(sql: string) {
+   execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" });
+ }
+ 
+ // ---- lenders (Funding Task 21)
+ 
+ // Two fictional lenders of a funding client, each with criteria sourced "Demo data, not a real lender": "Example Capital (Demo)", active,
+ // with an agreement (signed Oct 1, 2026; 30 days' notice, section 4.2; every other term not stated) and a 3% commission rule on its
+ // merchant cash advances; and "Sample Funding (Demo)", paused, which bans double funding and states no turn time. Service role: a status is
+diff --git a/tests/integration/connectors-twilio-voice.test.ts b/tests/integration/connectors-twilio-voice.test.ts
+index a4830a04..d938a545 100644
+--- a/tests/integration/connectors-twilio-voice.test.ts
++++ b/tests/integration/connectors-twilio-voice.test.ts
+@@ -186,20 +186,44 @@ test("switching calls on sets the number's voice address in the client's account
+   expect(await as(owner, () => saveNumberCalls({ client_id: clientId, phone_number_id: numberId, voice_on: true, forward_to: [], ring_seconds: 5, voicemail_greeting: null, record_calls: false, record_notice: "" }))).toMatchObject({
+     ok: false,
+     fieldErrors: { ring_seconds: "Ring for 10 to 60 seconds." },
+   });
+   expect(twilio.requests.length).toBe(before);
+   // staff cannot change call settings
+   const staff = await fx.member("staff", [clientId]);
+   expect(await save(clientId, numberId, { voice_on: true }, staff)).toMatchObject({ ok: false });
+ });
+ 
++// Task C174 (C169, the R4b-4 re-review's n4): a forward number is a call too. On save it passes the call rule with the client's "Allow calls
++// to other countries" (refused in words, before Twilio is asked); one the switch no longer allows stays stored and is not rung.
++test("a forward number abroad is refused on save unless calls to other countries are allowed, and is not rung once they are not", async () => {
++  const { clientId, account, number, numberId } = await callingClient("Forward abroad", ["+13125550100"]);
++  const before = twilio.requests.length;
++  expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+13125550100", "+442079460958"] })).toEqual({
++    ok: false,
++    error: "Check the highlighted fields.",
++    fieldErrors: { "forward_to.1": "Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page." },
++  });
++  expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+19005550100"] })).toMatchObject({
++    ok: false,
++    fieldErrors: { "forward_to.0": "Premium and service numbers, and some +1 numbers outside the US and Canada, are never called." },
++  });
++  expect(twilio.requests.length).toBe(before);
++  superuserExec(`update public.messaging_settings set calls_abroad = true where client_id = ${clientId}`); // the owner's switch (phone-numbers.test.ts)
++  expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+13125550100", "+442079460958"] })).toEqual({ ok: true, data: { voice_on: true } });
++  const dialled = (body: string) => [...body.matchAll(/<Number [^>]*>([^<]+)<\/Number>/g)].map((m) => m[1]);
++  expect(dialled((await voice("in", callFields(account, number, callSid()), account.token)).body)).toEqual(["+13125550100", "+442079460958"]);
++  superuserExec(`update public.messaging_settings set calls_abroad = false where client_id = ${clientId}`);
++  expect(ok(await admin.from("phone_numbers").select("forward_to").eq("id", numberId).single(), "read the number").forward_to).toEqual(["+13125550100", "+442079460958"]);
++  expect(dialled((await voice("in", callFields(account, number, callSid()), account.token)).body)).toEqual(["+13125550100"]);
++});
++
+ test("a switch-on the database cannot save puts the number's earlier call setup back in Twilio (EN143)", async () => {
+   const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Calls refused ${randomUUID().slice(0, 6)}` }).select("id").single(), "make a client").id;
+   const account = twilio.addAccount();
+   const number = twilio.addNumber(account, "+13125550163", { voice_url: "https://handler.twilio.com/twiml/EHkeep" });
+   await as(owner, () => connectTwilio({ client_id: clientId, account_sid: account.sid, auth_token: account.token }));
+   await as(owner, () => attachTwilioNumbers({ client_id: clientId, provider_refs: [number.sid] }));
+   const numberId = ok(await admin.from("phone_numbers").select("id").eq("client_id", clientId).single(), "read the number").id;
+   const allow = fx.refuseNumberChanges(clientId);
+   try {
+     expect(await save(clientId, numberId, { voice_on: true })).toMatchObject({ ok: false });
+diff --git a/tests/integration/invoices-run.test.ts b/tests/integration/invoices-run.test.ts
+index 9ba3966e..6a8ab171 100644
+--- a/tests/integration/invoices-run.test.ts
++++ b/tests/integration/invoices-run.test.ts
+@@ -8,20 +8,21 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ const fakes = vi.hoisted(() => ({ email: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
+ 
+ import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, recordPayment, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { stripeProvider } from "@/lib/payments/providers/stripe";
++import { hostInvoice, SEND_COLUMNS, type SendableInvoice } from "@/lib/payments/send";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+ import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { startStripeMock, type StripeMock } from "./mocks/stripe";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const ZONE = "America/Chicago";
+ const KEPT = "Stripe may have made this invoice, so it is kept as a draft. Send it again to finish it.";
+@@ -706,10 +707,52 @@ test("Remove and Void refuse a draft under a live lease, and work once it lapsed
+   const c = await client("Removed while sending");
+   const id = await draft(c, await contact(c));
+   superuserQuery(`update public.invoices set provider_tried_at = now(), claim_until = now() + interval '15 minutes' where id = ${id} returning id`);
+   session.client = owner.client;
+   expect(await removeDraftInvoice({ invoice_id: id })).toEqual(BEING_SENT);
+   expect(await voidInvoice({ invoice_id: id })).toEqual(BEING_SENT);
+   expect(await row(id)).toMatchObject({ status: "draft" });
+   lease(id, "now() - interval '1 second'");
+   expect(await removeDraftInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
+ });
++
++// Task C174 (C170, the C166 re-review's m-1): Remove and Void take the draft's lease before Stripe is asked and end it after, so a Send
++// pressed while Stripe voids the draft is "being sent" and emails no link to the voided page; a refused void ends the lease at once.
++test("Void and Remove hold the lease while Stripe voids a draft made there: a Send meanwhile sends nothing", async () => {
++  const shop = await stripeShop("Void holds the lease");
++  const made = async () => {
++    const id = await draft(shop.c, await contact(shop.c));
++    const read = ok(await admin.from("invoices").select(SEND_COLUMNS).eq("id", id).single(), "read the draft") as unknown as SendableInvoice;
++    await hostInvoice(scopedDb(admin, shop.c), read, stripeProvider, { first_name: "Ana", last_name: null, email: "ana@example.test" }); // made at Stripe, never sent
++    return id;
++  };
++  const leaseOf = (id: number) => superuserQuery(`select claim_until from public.invoices where id = ${id}`);
++  const email = fakeEmail();
++  fakes.email = email.sender;
++  const voided = await made();
++  let second: unknown = null;
++  stripe.during.push({ path: /\/void$/, run: async () => (second = await send(voided)) });
++  session.client = owner.client;
++  expect(await voidInvoice({ invoice_id: voided })).toEqual({ ok: true, data: { id: voided } });
++  expect(second).toEqual(BEING_SENT);
++  expect(email.sent).toHaveLength(0);
++  expect(await row(voided)).toMatchObject({ status: "void", sent_at: null });
++  expect(leaseOf(voided)).toEqual([{ claim_until: null }]);
++
++  const removed = await made();
++  second = null;
++  stripe.during.push({ path: /\/void$/, run: async () => (second = await send(removed)) });
++  session.client = owner.client;
++  expect(await removeDraftInvoice({ invoice_id: removed })).toEqual({ ok: true, data: { id: removed } });
++  expect(second).toEqual(BEING_SENT);
++  expect(email.sent).toHaveLength(0);
++  expect((await admin.from("invoices").select("id").eq("id", removed)).data).toEqual([]);
++
++  // Stripe refuses the void: the draft stays, its lease ended (not left for 15 minutes), so a Send right after finishes it
++  const kept = await made();
++  stripe.failOn.push({ path: /\/void$/, times: 1, answer: { status: 400, body: { error: { type: "invalid_request_error", code: "invoice_not_open", message: "x" } } } });
++  session.client = owner.client;
++  expect(await voidInvoice({ invoice_id: kept })).toEqual({ ok: false, error: "Stripe did not void this. Please try again, or void it in Stripe." });
++  expect(leaseOf(kept)).toEqual([{ claim_until: null }]);
++  expect(await send(kept)).toMatchObject({ ok: true });
++  expect(email.sent).toHaveLength(1);
++});
+diff --git a/tests/integration/phone-numbers.test.ts b/tests/integration/phone-numbers.test.ts
+index 5e1aead5..5badfe38 100644
+--- a/tests/integration/phone-numbers.test.ts
++++ b/tests/integration/phone-numbers.test.ts
+@@ -6,21 +6,22 @@
+ // connected today is. Nothing reaches Twilio: TWILIO_BASE_URL points at the mock for the whole file.
+ import { randomUUID } from "node:crypto";
+ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh; no page here
+ 
+ import { dialNumber, saveMyCalls, startCall } from "@/lib/actions/calls";
+ import { attachTwilioNumbers, buyTwilioNumber, connectTwilio, findTwilioNumbers } from "@/lib/actions/connections";
+-import { makeNumberDefault, setNumberLabel } from "@/lib/actions/phone-numbers";
++import { makeNumberDefault, setCallsAbroad, setNumberLabel } from "@/lib/actions/phone-numbers";
++import { auditLabel } from "@/lib/audit/labels";
+ import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+ import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const CELL = "+13125550190";
+ let fx: Fixture;
+ let owner: Member;
+ let twilio: TwilioMock;
+ let logged: unknown[][] = [];
+@@ -119,26 +120,79 @@ test("letters, another country and a client the member does not reach are refuse
+   const staff = await fx.member("staff", [clientId]); // staff on the client may dial
+   expect(await as(staff, () => dialNumber({ clientId, number: "(484) 555-0124" }))).toEqual({ ok: true, data: { ask: true, phone: "(484) 555-0124" } });
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "read the contacts")).toEqual([]);
+ });
+ 
+ test("call_start refuses a contact whose number is outside the US and Canada, in words, and nothing rings (fix round 1, I-1)", async () => {
+   const { clientId, account } = await twilioClient("Destination refused");
+   const jo = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Jo", phone: "+18765550111", timezone: openZone() }).select("id").single(), "add Jo").id;
+   expect(await as(owner, () => startCall({ clientId, contactId: jo }))).toEqual({
+     ok: false,
+-    error: "This contact's number is outside the US and Canada, so it cannot be called from here.",
++    error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.",
+   });
+   expect(account.calls).toHaveLength(0);
+   expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "read the calls")).toEqual([]);
+ });
+ 
++// Task C174 (C169): "Allow calls to other countries" is the client's, off by default, and only an owner changes it (audited). On, a
++// contact in another country is called; a premium number never is. Off again, the other country is refused as before.
++test("an owner allows calls to other countries: a UK contact is called, premium never is; an admin cannot change it", async () => {
++  const { clientId, account } = await twilioClient("Calls abroad");
++  const contactWith = async (first_name: string, phone: string) =>
++    ok(await admin.from("contacts").insert({ client_id: clientId, first_name, phone, timezone: openZone() }).select("id").single(), "add a contact").id;
++  const uk = await contactWith("Uma", "+442079460958");
++  const premium = await contactWith("Pat", "+19005550111");
++  const refused = { ok: false, error: "This contact's number can't be called from here. Calls go to US and Canada numbers unless an owner allows other countries. Premium and service numbers, and some +1 numbers outside the US and Canada, are never called." };
++  expect(await as(owner, () => startCall({ clientId, contactId: uk }))).toEqual(refused);
++  const adminMember = await fx.member("admin");
++  expect(await as(adminMember, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: false, error: "Only an owner can change calls to other countries." });
++  expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: true, data: { on: true } });
++  const switched = async () => ok(await admin.from("audit_log").select("action, actor_user_id").eq("client_id", clientId).like("action", "messaging.calls_abroad%").order("id"), "read the audit");
++  expect(await switched()).toEqual([{ action: "messaging.calls_abroad_on", actor_user_id: owner.id }]);
++  expect(auditLabel("messaging.calls_abroad_on")).toBe("Allowed calls to other countries"); // not "Changed the sending rules"
++  expect(await as(owner, () => startCall({ clientId, contactId: premium }))).toEqual(refused);
++  expect(account.calls).toHaveLength(0);
++  const call = placed(await as(owner, () => startCall({ clientId, contactId: uk })));
++  expect(await callOf(call)).toMatchObject({ contact_id: uk });
++  expect(account.calls).toHaveLength(1); // the owner's cell rings first; the UK number is dialled when they press 1
++  superuserExec(`update public.calls set status = 'ended' where id = ${call}`);
++  expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: false }))).toEqual({ ok: true, data: { on: false } });
++  expect((await switched()).map((row) => row.action)).toEqual(["messaging.calls_abroad_on", "messaging.calls_abroad_off"]);
++  expect(auditLabel("messaging.calls_abroad_off")).toBe("Stopped calls to other countries");
++  expect(await as(owner, () => startCall({ clientId, contactId: uk }))).toEqual(refused);
++});
++
++// Task C174 pre-review (concern 3): the top bar's dialer follows the client's switch: on, a number typed with + and a code other than 1 is
++// found or made as a contact and called, by call_start's rule; a +1 number outside the US and Canada stays refused (EN361). The person's
++// own cell in My calls stays US and Canada only, the switch on or off.
++test("with calls to other countries on, the dialer takes +44 and calls it; +1 876 stays refused; My calls' cell stays US and Canada", async () => {
++  const { clientId, account } = await twilioClient("Dialer abroad");
++  const typed = "+44 20 7946 0958";
++  expect(await as(owner, () => dialNumber({ clientId, number: typed, create: true }))).toEqual({ ok: false, error: "Enter a US or Canada number, like (312) 555-0123." });
++  expect(await as(owner, () => setCallsAbroad({ client_id: clientId, on: true }))).toEqual({ ok: true, data: { on: true } });
++  expect(await as(owner, () => dialNumber({ clientId, number: typed }))).toEqual({ ok: true, data: { ask: true, phone: "+442079460958" } });
++  const made = await as(owner, () => dialNumber({ clientId, number: typed, create: true }));
++  if (!made.ok || !("contactId" in made.data)) throw new Error(`no contact: ${JSON.stringify(made)}`);
++  const { contactId } = made.data;
++  expect(await contactsWith(clientId, "+442079460958")).toEqual([{ id: contactId, source: "Dialer", first_name: null }]);
++  const call = placed(await as(owner, () => startCall({ clientId, contactId })));
++  expect(await callOf(call)).toMatchObject({ contact_id: contactId });
++  expect(account.calls).toHaveLength(1);
++  superuserExec(`update public.calls set status = 'ended' where id = ${call}`);
++  const refused = "Enter a US or Canada number, like (312) 555-0123, or another country's with + and its code, like +44 20 7946 0958.";
++  for (const number of ["+1 876 555 0123", "(876) 555-0123", "+1 900 555 0123"]) {
++    expect(await as(owner, () => dialNumber({ clientId, number, create: true })), number).toEqual({ ok: false, error: refused });
++  }
++  expect(await as(owner, () => saveMyCalls({ cell: typed }))).toMatchObject({ ok: false });
++  expect(ok(await admin.from("user_call_settings").select("cell_e164").eq("user_id", owner.id).single(), "read the cell").cell_e164).toBe(CELL);
++});
++
+ // ---------------------------------------------------------------- the default number (EN345)
+ 
+ test("a call goes from the number the contact last texted with, else the default; owners and admins name a number and move the default", async () => {
+   const { clientId } = await twilioClient("Default number", 2);
+   const [first, second] = await numberRows(clientId);
+   expect([first!.is_default, second!.is_default]).toEqual([true, false]); // the first number in is the default
+   const ann = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", phone: "+13125550111", timezone: openZone() }).select("id").single(), "add Ann").id;
+   const from = async () => {
+     const id = placed(await as(owner, () => startCall({ clientId, contactId: ann })));
+     await admin.from("calls").update({ status: "ended", created_at: new Date(Date.now() - 60_000).toISOString() }).eq("id", id); // free for the next
+diff --git a/tests/unit/actions/payments.test.ts b/tests/unit/actions/payments.test.ts
+index dc1e9f67..a89b47ca 100644
+--- a/tests/unit/actions/payments.test.ts
++++ b/tests/unit/actions/payments.test.ts
+@@ -174,29 +174,46 @@ test("a copy is a new draft with the same line, due the default days from today"
+ });
+ 
+ test("void: an unpaid invoice through invoice_void; one with a payment is refused", async () => {
+   fake.ok("invoices.select", { ...draft, status: "open" });
+   fake.ok("rpc.invoice_void", true);
+   expect(await voidInvoice({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
+   expect(fake.one("rpc.invoice_void").payload).toEqual({ p_invoice_id: 31, p_actor: M, p_client_id: 7 });
+   fake.ok("invoices.select", { ...draft, status: "partially_paid", amount_paid_cents: 100 });
+   expect(await voidInvoice({ invoice_id: 31 })).toMatchObject({ ok: false, error: expect.stringContaining("has a payment") });
+   expect(fake.all("rpc.invoice_void")).toHaveLength(1);
++  expect(fake.all("rpc.invoice_claim")).toHaveLength(0); // an open invoice has no lease
++  // Task C174 (C170): a draft is claimed before it is voided; one a send holds is being sent, and nothing is voided
++  fake.ok("rpc.invoice_claim", { taken: false, until: CLAIMED.until, request_id: null });
++  fake.ok("invoices.select", draft);
++  expect(await voidInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "This is being sent right now. Try again in a minute." });
++  expect(fake.all("rpc.invoice_void")).toHaveLength(1);
+ });
+ 
+ test("removing a draft is for owners and admins (Task 26 N2)", async () => {
+   fake.ok("invoices.select", draft);
+   fake.ok("agency_members.select", { role: "staff" });
+   expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: ADMIN_ONLY });
++  expect(fake.all("rpc.invoice_claim")).toHaveLength(0);
+   fake.ok("agency_members.select", { role: "owner" });
++  fake.ok("rpc.invoice_claim", CLAIMED);
++  fake.okOnce("invoices.select", draft); // the read
++  fake.okOnce("invoices.select", [draft]); // the row the claim took
+   fake.ok("rpc.invoice_remove_draft", true);
+   expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
++  // Task C174 (C170): the lease is taken first and named to invoice_remove_draft (its own lease is not a send's)
++  expect(fake.one("rpc.invoice_claim").payload).toEqual({ p_invoice_id: 31, p_provider: "manual", p_tried_at: null, p_request_id: null, p_client_id: 7 });
++  expect(fake.one("rpc.invoice_remove_draft").payload).toEqual({ p_invoice_id: 31, p_actor: M, p_lease: CLAIMED.until, p_client_id: 7 });
++  // a send holds it: being sent, nothing removed
++  fake.ok("rpc.invoice_claim", { taken: false, until: CLAIMED.until, request_id: null });
++  expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "This is being sent right now. Try again in a minute." });
++  expect(fake.all("rpc.invoice_remove_draft")).toHaveLength(1);
+   fake.ok("invoices.select", { ...draft, status: "open" });
+   expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a draft can be removed. Void an invoice that was sent." });
+   expect(fake.all("rpc.invoice_remove_draft")).toHaveLength(1);
+ });
+ 
+ test("Invoice this fee: fee_invoice in the member's name; its own refusals in its words, nothing else from the database", async () => {
+   fake.ok("deal_fees.select", { client_id: 7 });
+   fake.ok("clients.select", { pack_key: "funding", agency_id: 1, timezone: "America/Chicago" });
+   fake.ok("rpc.fee_invoice", 44);
+   expect(await invoiceFee({ fee_id: 3 })).toEqual({ ok: true, data: { id: 44 } });
+diff --git a/tests/unit/audit/labels.test.ts b/tests/unit/audit/labels.test.ts
+index 9959e623..3fb5f6db 100644
+--- a/tests/unit/audit/labels.test.ts
++++ b/tests/unit/audit/labels.test.ts
+@@ -42,20 +42,21 @@ const CODES = [
+   // partner commissions and payouts (Task 94d): the money audit trigger on their three tables
+   ...["commission_rules", "commission_lines", "payouts"].flatMap((table) => ["insert", "update", "delete"].map((op) => `money.${table}.${op}`)),
+   // invoice money (Task 34b): the money audit trigger on invoices (insert, update), coupons and saved items
+   "money.invoices.insert", "money.invoices.update",
+   ...["coupons", "invoice_items"].flatMap((table) => ["insert", "update", "delete"].map((op) => `money.${table}.${op}`)),
+   // payment plans and repeating invoices (Task 35): invoice_installments_make, and the money audit trigger on recurring_invoices
+   "invoice.split",
+   "estimate.accepted", "estimate.declined", // Task 36
+   ...["insert", "update", "delete"].map((op) => `money.recurring_invoices.${op}`),
+   "conversation.exported", // Task R4a-3: Export conversation (CSV), the conversation id and the row count only
++  "messaging.calls_abroad_on", "messaging.calls_abroad_off", // Task C174 (C169): calls_abroad_set, owners only
+ ];
+ 
+ test("every action code the database writes has a label in words, and no label is left over", () => {
+   for (const code of CODES) expect(auditLabel(code), code).toMatch(/^[A-Z][a-z]+ [a-zA-Z' -]+$/);
+   expect(Object.keys(AUDIT_LABELS).sort()).toEqual([...CODES].sort());
+   expect(auditLabel("settings.pipelines.update")).toBe("Changed a pipeline");
+   expect(auditLabel("member.assignments_changed")).toBe("Changed client access");
+   expect(auditLabel("settings.client_billing.update")).toBe("Changed billing");
+   expect(auditLabel("settings.agency_offer.update")).toBe("Changed plans and prices");
+   expect(auditLabel("grant.added")).toBe("Gave access");
+@@ -143,20 +144,23 @@ test("scoring rule changes read in words", () => {
+ // Task 98-4c: the Audit log groups rows by UTC day, shows the time alone, and says what a row is about in words, with its page
+ test("days, times and what a row is about read in words", () => {
+   const now = new Date("2026-10-17T22:00:00Z");
+   expect(auditDay("2026-10-17T20:17:10Z", now)).toBe("Today, Oct 17, 2026");
+   expect(auditDay("2026-10-16T23:59:00Z", now)).toBe("Yesterday, Oct 16, 2026");
+   expect(auditDay("2026-10-14T01:00:00Z", now)).toBe("Wednesday, Oct 14, 2026");
+   expect(auditDay("2026-10-18T00:30:00Z", new Date("2026-10-17T23:00:00Z"))).toBe("Sunday, Oct 18, 2026"); // a row ahead of the clock
+   expect(auditTime("2026-10-17T20:17:10Z")).toBe("8:17 PM");
+   expect(objectWords("deal_fees")).toBe("Fee line");
+   expect(objectWords("messaging_settings")).toBe("Sending rules");
++  expect(objectWords("calls_abroad")).toBe("Calls to other countries"); // Task C174 (C169)
++  expect(auditLabel("messaging.calls_abroad_on")).toBe("Allowed calls to other countries");
++  expect(auditLabel("messaging.calls_abroad_off")).toBe("Stopped calls to other countries");
+   expect(objectWords("some_new_table")).toBe("Some new table");
+   expect(objectWords(null)).toBe("");
+   expect(objectWords("clients")).toBe("Client"); // the settings trigger names the table (fix round 1, M2)
+   expect(isClientRow("clients")).toBe(true);
+   expect(isClientRow("client")).toBe(true);
+   expect(isClientRow("client_plans")).toBe(false);
+   for (const words of ["workflow", "pipeline_stages", "client_plans", "webhook_endpoint", "signing_request"].map(objectWords)) expect(words).not.toMatch(/[_.]/);
+   expect(auditPlace("pipeline_stages", 7)).toBe("/clients/7/settings/pipelines");
+   expect(auditPlace("messaging_settings", 7)).toBe("/clients/7/settings/connections");
+   expect(auditPlace("agency_offer", null)).toBe("/agency/offer");
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index b4265b6c..7a3985e5 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -133,20 +133,22 @@ const NOT_REASONS: Record<string, string> = {
+   CL002: "a call by someone with no cell saved",
+   CL003: "a call to a contact with no phone",
+   CL004: "a call from a number that is not the client's",
+   CL005: "call_outcome_set's no-oracle refusal of a call the member does not reach",
+   CL006: "an outcome on a call that was neither made nor answered, has not ended, or ended over a day ago",
+   CL007: "an outcome that can no longer change",
+   CL008: "a second call while the person's first still rings (fix round 1, M-1)",
+   CL009: "a call in the browser by someone whose mode is My phone (Task R4b-2)",
+   CL010: "a call to a number outside the US and Canada (Task R4b-4 fix round 1, EN350)",
+   CL011: "a call by someone whose saved cell the list refuses (Task R4b-4 fix round 2, I-2)",
++  CL012: "a change to calls to other countries by someone who is not an owner (Task C174, C169)",
++  CL013: "a forward number the call rule refuses, on save (Task C174, C169)",
+   // Task R4b-4: Settings, Phone numbers (phone_number_label_set, phone_number_default_set), said by CODE_MESSAGES; never a run's reason
+   PN001: "the no-oracle refusal of a number the member does not reach",
+ };
+ const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
+ 
+ function engineSources(): { file: string; text: string; sql: boolean }[] {
+   const ts = (dir: string): string[] =>
+     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ts(`${dir}/${entry.name}`) : entry.name.endsWith(".ts") ? [`${dir}/${entry.name}`] : []));
+   const migrations = readdirSync("supabase/migrations")
+     // engine Task 3 on (re-stamped after main's 20261011050730, EN13), less any other build's migration merged from main in that range
+diff --git a/tests/unit/calls/dial.test.ts b/tests/unit/calls/dial.test.ts
+index 59ae11bf..3881d189 100644
+--- a/tests/unit/calls/dial.test.ts
++++ b/tests/unit/calls/dial.test.ts
+@@ -1,13 +1,15 @@
+ import { readdirSync, readFileSync } from "node:fs";
+ import { expect, test } from "vitest";
+-import { cellE164, dialE164, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
++import { CODE_MESSAGES } from "@/lib/actions/common";
++import { ABROAD_WORDS, callableE164, cellE164, dialE164, forwardRefusal, MY_CALLS_WORDS, missingWords, pickNumber, REFUSED_AREA_CODES, REFUSED_EXCHANGES, spokenNumber } from "@/lib/calls/words";
++import { claimProblems } from "@/lib/funding/claims";
+ 
+ // Task R4b-4 (Rulings EN344, EN345): the top bar's dialer reads a typed number (US and Canada only, never letters); every Call button and
+ // the dialer say what is missing in the same words; and the number a call or a new conversation goes from when nothing else picks one is
+ // the client's default.
+ 
+ test("a typed number in any common US way is one E.164 number", () => {
+   for (const typed of ["(484) 555-0123", "484-555-0123", "484.555.0123", "4845550123", "484 555 0123", "+1 484 555 0123", "1 (484) 555-0123", "+14845550123", " 484-555-0123 "]) {
+     expect(dialE164(typed), typed).toBe("+14845550123");
+   }
+ });
+@@ -17,21 +19,21 @@ test("letters, short or long numbers, other countries and impossible area codes
+     expect(dialE164(typed), typed).toBeNull();
+   }
+ });
+ 
+ test("a number is said as people write it", () => {
+   expect(spokenNumber("+14845550123")).toBe("(484) 555-0123");
+   expect(spokenNumber("+442079460958")).toBe("+442079460958");
+ });
+ 
+ test("what is missing, in the same words everywhere: the number (owners and admins get the link), the cell; nothing when ready", () => {
+-  const ready = { demo: false, ways: [] as ("browser" | "phone")[] };
++  const ready = { demo: false, ways: [] as ("browser" | "phone")[], abroad: false };
+   expect(missingWords({ ...ready, missing: null }, true)).toBeNull();
+   expect(missingWords({ ...ready, missing: "number" }, true)).toEqual({
+     words: "Calls need a phone number on this business.",
+     link: { slug: "phone-numbers", text: "Connect a phone number in Settings, Phone numbers" },
+   });
+   expect(missingWords({ ...ready, missing: "number" }, false)).toEqual({ words: "Calls need a phone number on this business. Ask an owner to connect a phone number.", link: null });
+   for (const admin of [true, false]) {
+     expect(missingWords({ ...ready, missing: "cell" }, admin)).toEqual({
+       words: "To call by your phone, we ring your cell first.",
+       link: { slug: "my-calls", text: "Add your cell in Settings, My calls" },
+@@ -81,21 +83,78 @@ test("call_start refuses the same list: the SQL copy matches this one", () => {
+   const file = readdirSync("supabase/migrations").find((f) => f.endsWith("_call_destinations.sql"));
+   expect(file).toBeDefined();
+   const sql = readFileSync(`supabase/migrations/${file}`, "utf8");
+   const codes = /array\[([^\]]*)\]\) -- refused_area_codes/.exec(sql)?.[1];
+   expect(codes?.match(/\d{3}/g)).toEqual([...REFUSED_AREA_CODES]);
+   expect(sql).toMatch(/substr\(p_e164, 6, 3\) = '976'/);
+ });
+ 
+ test("a funding or credit-repair client: calls are not set up, with no link (fix round 1, m4)", () => {
+   for (const admin of [true, false]) {
+-    expect(missingWords({ demo: false, ways: [], missing: "pack" }, admin)).toEqual({ words: "Calls are not set up for this business.", link: null });
++    expect(missingWords({ demo: false, ways: [], missing: "pack", abroad: false }, admin)).toEqual({ words: "Calls are not set up for this business.", link: null });
+   }
+ });
+ 
+ // Fix round 2, I-2 (b): the cell Twilio rings first is a call too (EN350): My calls refuses a cell the list refuses
+ test("My calls refuses a premium, foreign NANP or 976 cell; a US, Canada or US territory cell is kept", () => {
+   for (const typed of ["(900) 555-0190", "(876) 555-0190", "(312) 976-0190", "(911) 555-0190"]) expect(cellE164(typed), typed).toBeNull();
+   expect(cellE164("(312) 555-0190")).toBe("+13125550190");
+   expect(cellE164("(416) 555-0190")).toBe("+14165550190");
+   expect(cellE164("(787) 555-0190")).toBe("+17875550190"); // EN353
+ });
++
++// Task C174 (C169, Ruling EN361): "Allow calls to other countries" (per client, owners only). On, a number outside the +1 area is called and
++// kept as a forward number; every +1 number keeps the list (the Caribbean and Pacific codes are the toll-fraud ones), on or off.
++// private.call_refused holds the same rule.
++test("with calls to other countries on, a number outside the +1 area is callable; every +1 number keeps the list", () => {
++  for (const e164 of ["+442079460958", "+5511987654321", "+61291234567"]) {
++    expect(callableE164(e164, false), e164).toBe(false);
++    expect(callableE164(e164, true), e164).toBe(true);
++  }
++  for (const e164 of ["+18765550123", "+18095550123", "+18295550123", "+12845550123", "+12685550123", "+19005550123", "+19765550123", "+13129765012", "+19115550123", "+15005550123", "+1312555012", "+441", "+0441234567"]) {
++    expect(callableE164(e164, true), e164).toBe(false);
++    expect(callableE164(e164, false), e164).toBe(false);
++  }
++  for (const e164 of ["+13125550123", "+14165550123", "+17875550123"]) expect([callableE164(e164, false), callableE164(e164, true)], e164).toEqual([true, true]);
++});
++
++test("a forward number refused says why: outside the US and Canada (an owner can allow it), or never called", () => {
++  expect(forwardRefusal("+13125550123", false)).toBeNull();
++  expect(forwardRefusal("+442079460958", true)).toBeNull();
++  expect(forwardRefusal("+442079460958", false)).toBe("Calls go to US and Canada numbers only. An owner can allow calls to other countries on this page.");
++  for (const abroad of [false, true]) {
++    expect(forwardRefusal("+19005550123", abroad)).toBe("Premium and service numbers, and some +1 numbers outside the US and Canada, are never called.");
++    expect(forwardRefusal("+18765550123", abroad)).toBe(ABROAD_WORDS.never); // EN361
++  }
++  expect(ABROAD_WORDS.help).toContain("Some +1 numbers outside the US and Canada stay blocked, because they are often used for call fraud.");
++});
++
++test("call_refused keeps the +1 list on or off: only a number outside the +1 area is let through by the switch", () => {
++  const file = readdirSync("supabase/migrations").find((f) => f.endsWith("_call_abroad.sql"));
++  expect(file).toBeDefined();
++  const sql = readFileSync(`supabase/migrations/${file}`, "utf8");
++  expect(sql).toContain("when coalesce(p_abroad, false) and p_e164 ~ '^\\+[2-9][0-9]{6,14}$' then false");
++  expect(sql).toContain("else private.call_destination_refused(p_e164)");
++});
++
++test("the words of the switch and of a refused call pass the claims check", () => {
++  const words = [...Object.values(ABROAD_WORDS), CODE_MESSAGES.CL010!, CODE_MESSAGES.CL012!, CODE_MESSAGES.CL013!];
++  expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
++});
++
++// Task C174 (C169): the top bar's dialer follows the client's "Allow calls to other countries": on, a number typed with + and a code other
++// than 1 is taken by call_start's rule; every +1 number keeps the list; a number with no + is still read as US or Canada. The person's own
++// cell (My calls) stays US and Canada only, whatever any client's switch says.
++test("the dialer takes a number outside the +1 area only with calls to other countries on; My calls' cell never does", () => {
++  for (const typed of ["+44 20 7946 0958", "+44 (20) 7946-0958", "+442079460958"]) {
++    expect(dialE164(typed, true), typed).toBe("+442079460958");
++    expect(dialE164(typed, false), typed).toBeNull();
++    expect(dialE164(typed), typed).toBeNull();
++  }
++  expect(dialE164("+55 11 98765 4321", true)).toBe("+5511987654321");
++  for (const typed of ["+1 876 555 0123", "(876) 555-0123", "+1 900 555 0123", "+44", "44 20 7946 0958", "+44 20 7946 0958 ext 2", "+0 20 7946 0958"]) {
++    expect(dialE164(typed, true), typed).toBeNull();
++  }
++  expect(dialE164("(312) 555-0123", true)).toBe("+13125550123");
++  for (const typed of ["+44 20 7946 0958", "+55 11 98765 4321"]) expect(cellE164(typed), typed).toBeNull();
++  expect(claimProblems(MY_CALLS_WORDS.dialInvalidAbroad)).toEqual([]);
++});
+diff --git a/tests/unit/monitoring/scrub.test.ts b/tests/unit/monitoring/scrub.test.ts
+index 0d5bbc24..c73a82da 100644
+--- a/tests/unit/monitoring/scrub.test.ts
++++ b/tests/unit/monitoring/scrub.test.ts
+@@ -138,11 +138,30 @@ ${frame}` });
+     expect(errorShape(typeError("ann@example.test is not a function"))).toBeNull();
+     expect(errorShape("Failed to fetch")).toBeNull(); // not an Error
+     expect(errorShape(null)).toBeNull();
+   });
+ 
+   test("code of a browser extension is named as such, whatever it threw", () => {
+     expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `    at f (chrome-extension://${"a".repeat(32)}/content.js:1:2)`))).toBe("extension");
+     expect(errorShape(typeError("anything at all", "f@moz-extension://1234/inject.js:3:4"))).toBe("extension");
+     expect(errorShape(typeError("anything at all", "f@safari-web-extension://1234/inject.js:3:4"))).toBe("extension");
+   });
++
++  // Task C174 (C173, C153): code run in the page by something else (a script an extension or automation injects) has no frame of the app:
++  // none in a /_next/ chunk and none at the page's own origin. It is "foreign", whatever it threw, and HQ Health leaves it out.
++  test("an error with frames and none of them the app's is foreign", () => {
++    const origin = "https://app.example.test";
++    const injected = "    at eval (eval at evaluate (:370:30), <anonymous>:2:31)"; // C171's probe, as app_errors kept it
++    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", injected), origin)).toBe("foreign");
++    expect(errorShape(typeError("anything at all", "    at run (https://cdn.other.example/widget.js:1:20)"), origin)).toBe("foreign");
++    expect(errorShape(typeError("anything at all", "run@https://cdn.other.example/widget.js:1:20"), origin)).toBe("foreign");
++    // the app's own: a /_next/ chunk (on any host: a preview's), or a script at the page's own origin (an inline one)
++    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `${injected}\n    at f (https://preview.example/_next/static/chunks/app.js:1:2)`), origin)).toBe("read.null");
++    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `    at f (${origin}/clients/7:12:3)`), origin)).toBe("read.null");
++    expect(errorShape(typeError("Cannot read properties of null (reading 'x')", `    at f (${origin}.evil.example/x.js:1:2)`), origin)).toBe("foreign");
++    // no frame at all: nothing to tell by, so its shape as before; no origin known (the server): only a /_next/ frame is the app's
++    expect(errorShape(Object.assign(new TypeError("Cannot read properties of null (reading 'x')"), { stack: "TypeError: x" }), origin)).toBe("read.null");
++    expect(errorShape(typeError("anything at all", `    at f (${origin}/clients/7:12:3)`), null)).toBe("foreign");
++    // an extension's frame stays "extension"
++    expect(errorShape(typeError("anything at all", `    at f (chrome-extension://${"a".repeat(32)}/content.js:1:2)`), origin)).toBe("extension");
++  });
+ });

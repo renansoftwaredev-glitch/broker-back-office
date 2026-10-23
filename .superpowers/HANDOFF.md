@@ -1,4 +1,4 @@
-# Handoff — Trifecta CRM build (updated 2026-10-18 early morning, for a new Claude account on Renan's PC)
+# Handoff — Trifecta CRM build (In flight updated 2026-10-22; the rest updated 2026-10-18; Renan's PC)
 
 Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-10-09-automation-engine/progress.md` (LEDGER). Everything is on GitHub (`renansoftwaredev-glitch/trifecta-crm`) and in the PC folders below. The ledger has every ruling (EN1–EN316) and every task line. When the ledger and git disagree, trust git, then add a ledger line saying what you found.
 
@@ -39,13 +39,16 @@ Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-1
 - **The staging service_role key has shown in chat twice** (2026-10-15, and a screenshot on 2026-10-17). Rotate it before real client data lands on staging; give Renan steps when he asks. Production gets its own key.
 - `npm ci` in Staging reported "9 high severity vulnerabilities" (npm audit). Not looked at yet; a candidate for a lane-2 task (check what they are; no `--force`).
 
-## In flight at the handoff (check these FIRST)
-Renan shut the PC down on 2026-10-19 ~22:00 EDT. Nothing is running; the lock is free; origin feat = 891d641d. Rulings up to EN356; next is **EN357**.
-Done since the last handoff: Release 6 shipped (2026-10-19, main f257f3e9, deploy 816ce5a4), R4b-4 (dialer, call icons, Phone numbers), C166 (claim lease), C167, all on feat.
-1. **Lane 1, R4c-2 (Auto-pilot, business hours, nonce, auto-suggest; brief `task-r4c-2-brief.md`, EN354):** 8 commits c9e28701…59989de8 on 891d641d, unpushed to feat, backed up as `origin/feat/lane1-r4c2`. The implementer had passed its focused e2e and was in the full gate (test:db) when stopped. No report yet. Resume: dispatch an implementer to run the full gate under the lock and write `task-r4c-2-report.md` (it should read the brief and its own commits), then review, fixes, push.
-2. **C171 merge:** reviewed and approved by the controller (task-c171-package.diff). Picked onto feat 891d641d as `feat/lane2-c171m` in lane 2 (pushed). Still to do: db reset + full test:db under the lock on lane 2, then fast-forward feat (if R4c-2 lands first, re-pick onto it; its migration 20261019225124 must sort after feat's newest).
-3. **Release 7** after R4c-2: R4c-1, C142, C164, R4b-4, C166, C167, C171, R4c-2. Same procedure as Release 6 (`release-6-brief.md`/`-report.md`). Release 6 Step 12 (next-day cron check, 26 jobs, all succeeded) is pending with Renan.
-4. **Lane 2 next:** C170 (Remove/Void take the lease), C169 (allow-international switch + forward_to), C172 watch, C173 foreign error code, Task 98 batch 5. Then parity: R5 calendars (Renan's GHL checklist in progress.md), the Email sending page (EN346).
+## In flight at the handoff (check these FIRST) — updated 2026-10-23 (break)
+Read the end of the ledger (progress.md, the "BREAK" line). Rulings through EN377; **next is EN378**. origin feat = **365a2214** (R5a-1 calendars data + Audit Batch A). Nothing is running; no e2e.lock.
+- **Staging:** Release 6 live. Hotfix 6.1 (next 16.4.2, critical advisories) is on main b9522937 but Renan deferred his deploy commit to the next release (EN375): staging still runs 16.4.0; keep real client data off staging. Release 7 held (EN371): ships with the next release cut fresh from feat.
+- **Built, waiting for review (Renan asked for a break):**
+  1. **Lane 1, R5a-2 Settings → Calendars:** 6 commits 966ce01c…fe31c180 on 8ab3b469, unpushed (migration 20261023021619_calendar_settings). Package `task-r5a-2-package.diff`, report `task-r5a-2-report.md`. Needs a rebase onto 365a2214 before its merge.
+  2. **Lane 2, Audit Batch B (T2, T3, T7, T8):** `feat/lane2-audit-b` 4faa2954 on 365a2214, pushed. Package `task-audit-b-package.diff`, report `task-audit-b-report.md`.
+- **On resume:** dispatch both reviews (opus), fix rounds, then merge R5a-2 first, then Audit B rebased on it (nav.ts, labels.ts, go-live.md conflicts); then C172 root cause (`task-c172-brief.md`; sign-in flake, also C183 drag sentence); then R5a-3 (Calendar page + Book from record; carries C181, week start), Audit Batch C, R5b.
+- **Open carries:** C184 (reply-suggest int test moves the send time into quiet hours after midnight), C185 (members have no stored names; people show as emails), C180, C181, C182, C176–C178, C172, C183.
+- **Untracked `client-audits/`** in lane 1 holds real prospect PDFs: never commit or upload it.
+
 
 ## Next work queue (Renan, 2026-10-17: keep the current order — match GoHighLevel first)
 - **Lane 1, Conversations calls and AI:**

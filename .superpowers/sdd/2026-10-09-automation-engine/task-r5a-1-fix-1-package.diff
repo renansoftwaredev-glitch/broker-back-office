@@ -1,0 +1,1248 @@
+8ab3b469 fix(calendars): Task R5a-1 fix round 1 (review nits): n1 62 local days across an autumn change are asked (62 days and an hour, engine and action); n2 the repeated autumn hour documented; n3 Northside's own Emergency call ($149) in the demo; n4 pins for a closed override beside custom hours, the calendar cap on the client's days and the member's max on the schedule's days (kill M3, M7, M13); n5 a move whose person left the calendar is BK007
+6fdca4a0 fix(db): Task R5a-1 fix round 1 (review m4): members write appointments only through column grants for today's form (client_id, contact_id, opportunity_id, title, starts_at, ends_at) and status; a calendar booking, its person, service, notes, zone, booked_via and cancel reason only through appointment_book, _move and _cancel; schema.test's matrix and the pins follow
+db5bb54a fix(db): Task R5a-1 fix round 1 (review m3): a day's reason counts the starts of the whole asked day (a start before the asked time is too soon), so a day asked from after its hours reads "Too soon to book", never "Off this day"; a day that is over reads "Past"; only starts inside the asked range are returned
+4eb28edf test(db): Task R5a-1 fix round 1 (review m2): Phoenix's first start is exactly 16:00 UTC and differs from a Chicago member's 9:00 (kills M11, hours read in the client's zone); an email-only booker matched by email books on that contact and adds none (kills M20, phone-only matching)
+c93a19a6 test(calendars): Task R5a-1 fix round 1 (review m1): two-session races for a move against a booking (SLOT_TAKEN), a cancellation against a booking (waits, then books), two people on a calendar capped at 1 a day, and two bookings either side of midnight UTC; each fails with its mutant (M15 move without its lock, M16 cancel without its lock, M17 no calendar-day lock, M18 a per-day person key)
+39d43fee fix(db): Task R5a-1 fix round 1 (review I2): bookings, moves and cancellations take one advisory lock per person (whatever the calendar, its schedule's zone or the days the span touches), plus the capped calendar's day; the review's two-zone repro (one person on Chicago and Tokyo schedules, the same instant booked on both at once) now gives SLOT_TAKEN, pinned by a two-session race that fails with the old schedule-zone day key
+3c211ce9 fix(db): Task R5a-1 fix round 1 (review I1): a move is re-checked with the appointment's own length (the engine takes p_len), never its service's current length; a booking passes the length it books. Pinned: a shortened service, then a move next to another appointment, is SLOT_TAKEN; a switched service no longer refuses the move
+ docs/demo.md                                     |   3 +-
+ scripts/demo-data.ts                             |  11 +-
+ scripts/seed-demo.ts                             |   6 ++
+ src/lib/actions/calendars.ts                     |   3 +-
+ supabase/migrations/20261022200537_calendars.sql | 123 +++++++++++++---------
+ supabase/tests/appointment_book.test.sql         |  29 +++++-
+ supabase/tests/appointments.test.sql             |   2 +-
+ supabase/tests/calendar_slots.test.sql           |  53 ++++++++--
+ supabase/tests/calendars.test.sql                |  15 ++-
+ supabase/tests/schema.test.sql                   |   4 +-
+ tests/integration/calendars.test.ts              | 124 ++++++++++++++++++-----
+ tests/unit/actions/calendars.test.ts             |   5 +
+ tests/unit/scripts/demo-data.test.ts             |   2 +
+ 13 files changed, 288 insertions(+), 92 deletions(-)
+diff --git a/docs/demo.md b/docs/demo.md
+index 0dfd6be8..c00474dd 100644
+--- a/docs/demo.md
++++ b/docs/demo.md
+@@ -103,21 +103,22 @@ Trifecta Funding (Demo) is built with the app's own functions, in the order a br
+ - **Five vault documents**, all "Demo placeholder" PDFs: two signed lender agreements, the client's bank statements, the lender's disclosure and the funding confirmation.
+ - **Readiness**: the personal funding deal "Debt consolidation" has its contact's readiness inputs, so its checklist shows real counts; the business credit deal "Tier 2 accounts" has the business inputs and **two tradelines, each verified on a dated, sourced report**, so its Tier 2 checklist is open.
+ 
+ The demo staff member is not assigned to this client.
+ 
+ ## Calendars
+ 
+ Northside Heating & Air opens with the calendars of the R5 mockups (Task R5a-1; there is no Calendar page yet, R5a-3 adds it). Its three
+ booking people, Marcus Bell, Dana Reyes and Luis Ortega (`marcus.bell@`, `dana.reyes@` and `luis.ortega@trifecta.test`, staff assigned to
+ Northside with no sign-in), each have a week (weekdays 8 to 5 in Chicago; Marcus and Luis also Saturdays 9 to 1). The HVAC pack's services
+-carry example prices (Diagnostic visit $89, Maintenance tune-up $129, Install estimate free; the pack itself ships none). Three calendars
++carry example prices (Diagnostic visit $89, Maintenance tune-up $129, Install estimate free; the pack itself ships none), and Northside added
++a service of its own, Emergency call (60 minutes, $149), which only the service menu offers. Three calendars
+ take bookings: Diagnostic visit (round robin, Marcus and Luis), Install estimate (Dana) and Maintenance (Luis); the pack's own "Book a
+ visit" (a service menu) has all three people and is turned off. Twelve visits fill the next two weeks' weekdays, the first four confirmed.
+ 
+ ## The team
+ 
+ Two fictional people who sign in, both re-created with a new password and authenticator on every seed or reset, and Northside's three
+ booking people (see "Calendars"), who never sign in:
+ 
+ | Login | Role | Shows |
+ | --- | --- | --- |
+diff --git a/scripts/demo-data.ts b/scripts/demo-data.ts
+index b40e8ea1..ddf70a8d 100644
+--- a/scripts/demo-data.ts
++++ b/scripts/demo-data.ts
+@@ -1692,20 +1692,21 @@ export function demoKek(raw: string | undefined): Uint8Array {
+ 
+ // ---------------------------------------------------------------- calendars (Task R5a-1)
+ 
+ /** One person of Northside's booking team: a staff member with no sign-in, assigned to Northside, booking on a week of their own. */
+ export type DemoCalendarPerson = { email: string; name: string; saturday: boolean };
+ export type DemoCalendar = { name: string; slug: string; type: "personal" | "round_robin"; service: string; people: number[]; durationMin: number; color: "blue" | "violet" | "green" };
+ export type DemoAppointment = { calendar: number; person: number; contact: number; startsAt: string; endsAt: string; status: "booked" | "confirmed"; notes: string | null };
+ export type DemoCalendarPlan = {
+   people: DemoCalendarPerson[];
+   prices: Record<string, number | null>; // the HVAC pack's services: example prices in cents (the pack ships none), null is free
++  ownServices: { name: string; durationMin: number; priceCents: number }[]; // services the client made itself (the mockups' Emergency call)
+   calendars: DemoCalendar[];
+   appointments: DemoAppointment[];
+ };
+ 
+ const CALENDAR_PEOPLE: DemoCalendarPerson[] = [
+   { email: "marcus.bell@trifecta.test", name: "Marcus Bell", saturday: true },
+   { email: "dana.reyes@trifecta.test", name: "Dana Reyes", saturday: false },
+   { email: "luis.ortega@trifecta.test", name: "Luis Ortega", saturday: true },
+ ];
+ /** Every email the calendars demo signs up, so a reset can remove them first. */
+@@ -1714,21 +1715,21 @@ export const DEMO_CALENDAR_EMAILS: readonly string[] = CALENDAR_PEOPLE.map((p) =
+ // Who works when (each person's week, in the client's zone): weekdays 8 to 5, and Saturday 9 to 1 for those who work it.
+ export const DEMO_WEEK = { weekdays: { opens: "08:00", closes: "17:00" }, saturday: { opens: "09:00", closes: "13:00" } } as const;
+ 
+ // The visits of the mockups' week (design/mocks/r5/calendar-week.html), repeated over the next two weeks: [calendar, person, local time].
+ const VISITS: [number, number, string][] = [
+   [0, 0, "08:00"], [1, 1, "10:00"], [2, 2, "13:00"], [0, 2, "09:00"], [1, 1, "14:00"], [0, 0, "11:00"],
+ ];
+ 
+ /**
+  * Northside's calendars (the R5 mockups): Marcus, Dana and Luis; "Diagnostic visit" (round robin, Marcus and Luis), "Install estimate"
+- * (Dana) and "Maintenance" (Luis) on the HVAC pack's services, with example prices; and 12 visits over the next two weeks' weekdays, the
++ * (Dana) and "Maintenance" (Luis) on the HVAC pack's services, with example prices, plus the client's own "Emergency call"; and 12 visits over the next two weeks' weekdays, the
+  * first four confirmed, each with a contact who has a phone. Other clients have none (null).
+  */
+ export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan | null {
+   if (client.key !== "northside") return null;
+   const today = localDate(now, client.timezone);
+   const weekdays = Array.from({ length: 14 }, (_, i) => addDays(today, i + 1)).filter((d) => ![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()));
+   const contacts = client.contacts.flatMap((c, i) => (c.phone && !c.delivered ? [i] : []));
+   if (contacts.length < 12) throw new Error(`${client.name}: the calendars need 12 contacts with a phone`);
+   const calendars: DemoCalendar[] = [
+     { name: "Diagnostic visit", slug: "diagnostic-visit", type: "round_robin", service: "Diagnostic visit", people: [0, 2], durationMin: 60, color: "blue" },
+@@ -1739,12 +1740,18 @@ export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan |
+     const [calendar, person, time] = VISITS[k % VISITS.length]!;
+     const day = weekdays[Math.floor((k * weekdays.length) / 12)]!;
+     const startsAt = wallClockToIso(`${day}T${time}`, client.timezone) ?? fail(`no ${time} on ${day}`);
+     return {
+       calendar, person, contact: contacts[k]!, startsAt,
+       endsAt: new Date(Date.parse(startsAt) + calendars[calendar]!.durationMin * 60_000).toISOString(),
+       status: k < 4 ? "confirmed" : "booked",
+       notes: k === 0 ? "Upstairs unit blows warm air since Sunday. Use the side gate; dog in the yard." : null,
+     };
+   });
+-  return { people: CALENDAR_PEOPLE, prices: { "Diagnostic visit": 8900, "Maintenance tune-up": 12900, "Install estimate": null }, calendars, appointments };
++  return {
++    people: CALENDAR_PEOPLE,
++    prices: { "Diagnostic visit": 8900, "Maintenance tune-up": 12900, "Install estimate": null },
++    ownServices: [{ name: "Emergency call", durationMin: 60, priceCents: 14900 }],
++    calendars,
++    appointments,
++  };
+ }
+diff --git a/scripts/seed-demo.ts b/scripts/seed-demo.ts
+index 389b98ea..35501621 100644
+--- a/scripts/seed-demo.ts
++++ b/scripts/seed-demo.ts
+@@ -704,20 +704,26 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
+     if (error) throw error;
+     must(await db.rpc("add_agency_member", { p_agency_id: agencyId, p_user_id: data.user.id, p_role: "staff", p_client_ids: [clientId], p_actor: owner.userId }), `add ${person.name}`);
+     people.push(data.user.id);
+   }
+   const services = must(await db.from("services").select("id, name, duration_min, sort").eq("client_id", clientId), "read the services");
+   const service = (name: string) => services.find((s) => s.name === name) ?? missing(`the service ${name}`);
+   for (const [name, cents] of Object.entries(cal.prices)) {
+     const s = service(name);
+     must(await owner.session.rpc("service_save", { p_client_id: clientId, p_id: s.id, p_service: { name, duration_min: s.duration_min, price_cents: cents, active: true, sort: s.sort } }), `price ${name}`);
+   }
++  for (const own of cal.ownServices) {
++    must(
++      await owner.session.rpc("service_save", { p_client_id: clientId, p_id: null as unknown as number, p_service: { name: own.name, duration_min: own.durationMin, price_cents: own.priceCents, active: true, sort: services.length } }),
++      `add ${own.name}`,
++    );
++  }
+   const schedules: number[] = [];
+   for (const [i, person] of cal.people.entries()) {
+     const rules: { weekday: number; opens: string; closes: string }[] = [1, 2, 3, 4, 5].map((weekday) => ({ weekday, ...DEMO_WEEK.weekdays }));
+     if (person.saturday) rules.push({ weekday: 6, ...DEMO_WEEK.saturday });
+     schedules.push(must(
+       await owner.session.rpc("schedule_save", { p_client_id: clientId, p_id: null as unknown as number, p_schedule: { name: `${person.name}'s week`, timezone: plan.timezone, owner_user_id: people[i]!, rules } }),
+       `save ${person.name}'s week`,
+     ));
+   }
+   const members = (who: number[]) => who.map((i) => ({ user_id: people[i]!, schedule_id: schedules[i]!, priority: 1 }));
+diff --git a/src/lib/actions/calendars.ts b/src/lib/actions/calendars.ts
+index a3ba30be..f812bf48 100644
+--- a/src/lib/actions/calendars.ts
++++ b/src/lib/actions/calendars.ts
+@@ -259,23 +259,24 @@ export async function deleteOverride(input: z.input<typeof idOnly>): Promise<Act
+     const { data, supabase } = await begin(idOnly, input);
+     const { error } = await supabase.rpc("override_delete", { p_id: data.id });
+     if (error) throw dbFailure(error, "delete the date");
+     return done(true as const);
+   });
+ }
+ 
+ // ---------------------------------------------------------------- slots and booking
+ 
+ const DAY_MS = 86_400_000;
++const MAX_RANGE_MS = 62 * DAY_MS + 3_600_000; // 62 days, and the hour 62 local days hold across an autumn clock change (review n1)
+ const slotsSchema = z
+   .object({ calendarId: recordId(), from: instant, to: instant, timeZone, memberId: person.nullish(), serviceId: recordId().nullish() })
+-  .refine((s) => Date.parse(s.to) > Date.parse(s.from) && Date.parse(s.to) - Date.parse(s.from) <= 62 * DAY_MS, { error: "Choose a range of 62 days or fewer", path: ["to"] });
++  .refine((s) => Date.parse(s.to) > Date.parse(s.from) && Date.parse(s.to) - Date.parse(s.from) <= MAX_RANGE_MS, { error: "Choose a range of 62 days or fewer", path: ["to"] });
+ 
+ export type Slot = { day: string; startsAt: string; member: string };
+ export type DayReason = { day: string; reason: string };
+ 
+ /** The calendar's free starts from `from` to `to` (UTC), grouped by the days of `timeZone`, and why each day with none has none. */
+ export async function calendarSlots(input: z.input<typeof slotsSchema>): Promise<ActionResult<{ slots: Slot[]; reasons: DayReason[] }>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(slotsSchema, input);
+     const { data: rows, error } = await supabase.rpc("calendar_slots", {
+       p_calendar: data.calendarId, p_from: data.from, p_to: data.to, p_tz: data.timeZone, p_member: data.memberId ?? undefined, p_service: data.serviceId ?? undefined,
+diff --git a/supabase/migrations/20261022200537_calendars.sql b/supabase/migrations/20261022200537_calendars.sql
+index d8eb1f92..8a19b602 100644
+--- a/supabase/migrations/20261022200537_calendars.sql
++++ b/supabase/migrations/20261022200537_calendars.sql
+@@ -8,26 +8,26 @@
+ --       range, or every 2 weeks from starts_on (the anchor); closed, or custom hours that replace the weekly rules on those dates.
+ --     * calendars (personal | round_robin | class | service_menu; the type is set now, round robin and class booking ship in R5c) with
+ --       their booking rules; a calendar offers its one service (service_id), a service menu every active service of the client.
+ --       group_id (R5c) is left out until the groups table exists, so it can carry its foreign key.
+ --     * calendar_members: who takes the calendar's bookings, on which schedule (theirs or the business's), priority and daily_max.
+ --     Owners and admins manage calendars, services and every schedule; staff manage their own personal calendar, their own schedules and
+ --     those schedules' overrides (CR007 otherwise).
+ --  2. appointments gains calendar_id, assigned_user_id, service_id, location_text, notes, timezone (the booker's), booked_via and
+ --     cancel_reason. Existing rows keep assigned_user_id null; booked_via comes from source ('manual' is 'staff'), and so does every later
+ --     row a provider writes (appointment_booked_via). The assignee must work on the client (owner_guard). Notes pass the sensitive guard.
++--     Members write the table only through column grants for today's form and status (review m4); calendar bookings go through the functions.
+ --     Indexes (EN368 #5), each led by client_id because each foreign key is (client_id, x), so one index serves the key and the lookup.
+ --  3. The slot engine: private.calendar_slots_for (definer, search_path ''), behind public.calendar_slots (members, security invoker;
+ --     the engine refuses a calendar of a client the member does not reach) and public.calendar_slots_service (the service role, for the public page in R5b). At most
+ --     62 days a call (BK004). Free starts, in UTC, for each member, plus one reason row for each day of the asked zone with none.
+---  4. Booking: appointment_book, appointment_move and appointment_cancel lock the member's local days (and the calendar's day when it has a
+---     daily cap), re-check the slot inside the lock with the same function, then write. The appointments triggers emit
++--  4. Booking: appointment_book, appointment_move and appointment_cancel lock the person (and the calendar's day when it has a daily cap), re-check the slot inside the lock with the same function, then write. The appointments triggers emit
+ --     appointment.booked / changed / cancelled (with late) as before, so reminders and their waits follow. A new booker is matched to a
+ --     contact of the client by phone or email and never overwrites it (a timeline note lists what differs), or becomes a contact with
+ --     source 'booking' (contact.created fires from the contacts trigger); the answer is the appointment's id either way.
+ --  5. Staff alerts (EN368 #3): appointment_alerts tells the assigned person of a booking, a move or a cancellation in the app
+ --     (notification_add), unless they made it themselves. R5a-3 adds email and text per person in that one function.
+ --  6. The calendar module is core (EN368 #5, as the inbox in EN260): private.default_setup, client_setup, client_has_module,
+ --     client_entitlements, client_plan_set and client_plans' check, re-created from their newest bodies (20261017031624_inbox_core.sql).
+ --  7. Packs gain `services`: apply_pack (re-created from its newest body, 20261017065032_conversation_composer.sql) seeds them once per name
+ --     with no price, and one service-menu calendar "Book a visit" (apply_pack_services), for the packs that list services.
+ -- Error codes: BK001 SLOT_TAKEN, BK002 calendar not found or off, BK003 round robin and class booking come later, BK004 range, BK005 the
+@@ -180,20 +180,27 @@ alter table public.appointments
+   add column timezone text check (char_length(timezone) between 1 and 64),
+   add column booked_via text not null default 'staff'
+     check (booked_via in ('staff', 'booking_page', 'ai', 'google', 'microsoft', 'calendly', 'calcom', 'jobber', 'housecallpro', 'servicetitan')),
+   add column cancel_reason text check (char_length(cancel_reason) between 1 and 300),
+   add constraint appointments_calendar_fkey foreign key (client_id, calendar_id)
+     references public.calendars (client_id, id) on delete set null (calendar_id),
+   add constraint appointments_service_fkey foreign key (client_id, service_id)
+     references public.services (client_id, id) on delete set null (service_id);
+ update public.appointments set booked_via = source where source <> 'manual';
+ 
++-- Review m4: members write appointments only as today's forms do (Book an appointment: these columns; how it went: status). A calendar
++-- booking, its person, service, notes, zone, booked_via and cancel reason are written only by appointment_book, _move and _cancel, which
++-- lock and check; the service role (Google, Calendly, the engine) keeps its table grants.
++revoke insert, update on public.appointments from authenticated;
++grant insert (client_id, contact_id, opportunity_id, title, starts_at, ends_at) on public.appointments to authenticated;
++grant update (status) on public.appointments to authenticated;
++
+ create index appointments_member_busy_idx on public.appointments (client_id, assigned_user_id, starts_at) where status <> 'cancelled';
+ create index appointments_calendar_idx on public.appointments (client_id, calendar_id, starts_at);
+ create index appointments_service_idx on public.appointments (client_id, service_id);
+ create index appointments_assigned_user_id_idx on public.appointments (assigned_user_id);
+ 
+ -- A provider's row (Google, Calendly, ...) was booked through that provider.
+ create function private.appointment_booked_via() returns trigger
+ language plpgsql set search_path = ''
+ as $$
+ begin
+@@ -507,178 +514,198 @@ begin
+   if not found or not private.has_client_access(v.client_id) then
+     raise exception 'override not found' using errcode = 'BK010';
+   end if;
+   perform private.calendar_may_edit(v.client_id, v.owner_user_id);
+   delete from public.availability_overrides o where o.id = p_id;
+ end;
+ $$;
+ 
+ -- ---------------------------------------------------------------- 3. the slot engine
+ 
+--- Free starts of the calendar from p_from up to p_to (at most 62 days, BK004), in UTC, one row (day, starts_at, member, null) per member
++-- Free starts of the calendar from p_from up to p_to (at most 62 days, and the hour of an autumn change, BK004), in UTC, one row (day, starts_at, member, null) per member
+ -- who is free; and one row (day, null, null, reason) for each day of p_tz with none. Only p_member's when named; p_service sets the
+--- length (a calendar with one service: that one); p_ignore leaves one appointment out (a move re-checks its own new time).
++-- length (a calendar with one service: that one); p_ignore leaves one appointment out (a move re-checks its own new time); p_len, when set,
++-- is the length whatever the services say (a move keeps the appointment's own length; a booking passes the length it books).
+ --  * Hours: each member's schedule in its time zone. A date with an override that closes it has none; one with custom-hours overrides has
+ --    those ranges instead of the weekly rules (an override applies from starts_on to ends_on, on its weekday when set, and with
+ --    every_2_weeks on the anchor starts_on and every 14 days after). A range starting on a client closed day (in the client's zone, as the
+ --    send gate reads them) is dropped.
+ --  * Steps: by slot_interval from each range's start; a start fits when [start - buffer_before, start + length + buffer_after] is inside it.
+ --  * Conflicts: the member's appointments of the client that are not cancelled, any calendar, each widened by the same buffers.
+ --  * Limits: start >= now + min_notice; start <= now + max_days_ahead days; fewer than daily_cap of the calendar's appointments that day
+ --    (the client's zone), and fewer than the member's daily_max (else daily_cap) of their appointments on it that day (the schedule's zone).
+---  * Reasons, in this order: "Past the booking window" (the day starts after it), "Closed" (a client closed day), "Off this day" (no hours),
+---    "Too soon to book" (every start too soon), "Past the booking window" (every start too late), else "Fully booked".
++--  * Reasons, in this order: "Past" (the day is over), "Past the booking window" (the day starts after it), "Closed" (a client closed day),
++--    "Off this day" (no hours), "Too soon to book" (every start too soon, or before the asked time), "Past the booking window" (every start
++--    too late, or after the asked range), else "Fully booked". Review m3: the starts counted are the whole asked day's, so a day asked from
++--    after its hours reads "Too soon to book", never "Off this day".
++--  * Review n2: on an autumn change day, a range opening inside the repeated hour (1:00 to 2:00 in America/Chicago) opens at its second,
++--    standard-time occurrence (PostgreSQL reads an ambiguous local time as standard time), so 01:00 to 04:00 has 3 one-hour starts, not 4.
+ -- ponytail: an appointment only blocks starts within 2 days after its own start (index range); longer ones, which booking never makes,
+ -- block their first 2 days only.
+ create function private.calendar_slots_for(p_calendar bigint, p_from timestamptz, p_to timestamptz, p_tz text, p_member uuid default null,
+-                                           p_service bigint default null, p_ignore bigint default null)
++                                           p_service bigint default null, p_ignore bigint default null, p_len interval default null)
+ returns table (day date, starts_at timestamptz, member uuid, reason text)
+ language plpgsql stable security definer set search_path = ''
+ as $$
+ #variable_conflict use_column
+ declare
+   c public.calendars;
+   v_client_tz text;
+   v_len interval;
+   v_before interval;
+   v_after interval;
+   v_step interval;
+   v_earliest timestamptz;
+   v_latest timestamptz;
++  v_first date; -- the asked days, in p_tz
++  v_last date;
++  v_days_from timestamptz; -- their start and end: starts are found for whole asked days, so a day's reason counts the starts before p_from
++  v_days_to timestamptz;
+ begin
+-  if p_from is null or p_to is null or p_to <= p_from or p_to - p_from > interval '62 days' then
++  -- review n1: 62 local days across an autumn change are 62 days and an hour
++  if p_from is null or p_to is null or p_to <= p_from or p_to - p_from > interval '62 days 1 hour' then
+     raise exception 'choose a range of 62 days or fewer' using errcode = 'BK004';
+   end if;
+   perform now() at time zone p_tz; -- an unknown zone stops here (22023)
++  v_first := (p_from at time zone p_tz)::date;
++  v_last := ((p_to - interval '1 microsecond') at time zone p_tz)::date;
++  v_days_from := v_first::timestamp at time zone p_tz;
++  v_days_to := (v_last + 1)::timestamp at time zone p_tz;
+   select * into c from public.calendars k where k.id = p_calendar;
+   if not found or not c.active or (current_setting('role', true) = 'authenticated' and not private.has_client_access(c.client_id)) then
+     raise exception 'calendar not found' using errcode = 'BK002';
+   end if;
+-  if c.type <> 'service_menu' then
+-    p_service := coalesce(p_service, c.service_id);
+-  end if;
+-  v_len := make_interval(mins => c.duration_min);
+-  if p_service is not null then
+-    select make_interval(mins => s.duration_min) into v_len from public.services s
+-    where s.client_id = c.client_id and s.id = p_service and s.active and (c.type = 'service_menu' or s.id = c.service_id);
+-    if not found then
+-      raise exception 'service not offered' using errcode = 'BK008';
++  if p_len is not null then
++    v_len := p_len; -- review I1: the appointment's own length, never what its service says today
++  else
++    if c.type <> 'service_menu' then
++      p_service := coalesce(p_service, c.service_id);
++    end if;
++    v_len := make_interval(mins => c.duration_min);
++    if p_service is not null then
++      select make_interval(mins => s.duration_min) into v_len from public.services s
++      where s.client_id = c.client_id and s.id = p_service and s.active and (c.type = 'service_menu' or s.id = c.service_id);
++      if not found then
++        raise exception 'service not offered' using errcode = 'BK008';
++      end if;
+     end if;
+   end if;
+   select k.timezone into v_client_tz from public.clients k where k.id = c.client_id;
+   v_before := make_interval(mins => c.buffer_before_min);
+   v_after := make_interval(mins => c.buffer_after_min);
+   v_step := make_interval(mins => c.slot_interval_min);
+   v_earliest := now() + make_interval(mins => c.min_notice_min);
+   v_latest := now() + make_interval(days => c.max_days_ahead);
+ 
+   return query
+   with m as (
+     select cm.user_id, cm.schedule_id, s.timezone as tz, coalesce(cm.daily_max, c.daily_cap) as cap
+     from public.calendar_members cm
+     join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+     where cm.client_id = c.client_id and cm.calendar_id = c.id and (p_member is null or cm.user_id = p_member)
+   ),
+   md as (
+     select m.*, g::date as local_day
+-    from m cross join generate_series(((p_from at time zone m.tz)::date - 1)::timestamp, ((p_to at time zone m.tz)::date + 1)::timestamp, interval '1 day') g
++    from m cross join generate_series(((v_days_from at time zone m.tz)::date - 1)::timestamp, ((v_days_to at time zone m.tz)::date + 1)::timestamp, interval '1 day') g
+   ),
+   ov as (
+     select md.user_id, md.local_day, o.closed, o.opens, o.closes
+     from md join public.availability_overrides o
+       on o.client_id = c.client_id and o.schedule_id = md.schedule_id
+      and md.local_day between o.starts_on and o.ends_on
+      and (o.weekday is null or o.weekday = extract(dow from md.local_day))
+      and (not o.every_2_weeks or (md.local_day - o.starts_on) % 14 = 0)
+   ),
+   closed_days as (
+     select g::date as cday
+-    from generate_series(((p_from at time zone v_client_tz)::date - 2)::timestamp, ((p_to at time zone v_client_tz)::date + 2)::timestamp, interval '1 day') g
++    from generate_series(((v_days_from at time zone v_client_tz)::date - 2)::timestamp, ((v_days_to at time zone v_client_tz)::date + 2)::timestamp, interval '1 day') g
+     where private.closed_until(c.client_id, (g::date + time '12:00') at time zone v_client_tz) is not null
+   ),
+   w as (
+     select md.user_id, md.tz, md.cap, (md.local_day + ov.opens) at time zone md.tz as w_start, (md.local_day + ov.closes) at time zone md.tz as w_end
+     from md join ov on ov.user_id = md.user_id and ov.local_day = md.local_day
+     where not ov.closed and not exists (select 1 from ov x where x.user_id = md.user_id and x.local_day = md.local_day and x.closed)
+     union all
+     select md.user_id, md.tz, md.cap, (md.local_day + r.opens) at time zone md.tz, (md.local_day + r.closes) at time zone md.tz
+     from md join public.availability_rules r
+       on r.client_id = c.client_id and r.schedule_id = md.schedule_id and r.weekday = extract(dow from md.local_day)
+     where not exists (select 1 from ov x where x.user_id = md.user_id and x.local_day = md.local_day)
+   ),
+   cand as (
+     select w.user_id, w.tz, w.cap, g as s
+     from w cross join generate_series(w.w_start, w.w_end, v_step) g
+     where (w.w_start at time zone v_client_tz)::date not in (select cday from closed_days)
+       and g - v_before >= w.w_start and g + v_len + v_after <= w.w_end
+-      and g >= p_from and g < p_to
++      and g >= v_days_from and g < v_days_to
+   ),
+   member_days as materialized ( -- once, not once per start
+     select a.assigned_user_id as user_id, (a.starts_at at time zone m.tz)::date as local_day, count(*) as n
+     from public.appointments a join m on m.user_id = a.assigned_user_id
+     where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled' and a.id is distinct from p_ignore
+-      and a.starts_at >= p_from - interval '2 days' and a.starts_at < p_to + interval '2 days'
++      and a.starts_at >= v_days_from - interval '2 days' and a.starts_at < v_days_to + interval '2 days'
+     group by 1, 2
+   ),
+   calendar_days as materialized ( -- once, not once per start
+     select (a.starts_at at time zone v_client_tz)::date as cday, count(*) as n
+     from public.appointments a
+     where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled' and a.id is distinct from p_ignore
+-      and a.starts_at >= p_from - interval '2 days' and a.starts_at < p_to + interval '2 days'
++      and a.starts_at >= v_days_from - interval '2 days' and a.starts_at < v_days_to + interval '2 days'
+     group by 1
+   ),
+   flagged as (
+     select x.user_id, x.s, (x.s at time zone p_tz)::date as asked_day,
++           x.s >= p_from and x.s < p_to as asked,
+            x.s < v_earliest as too_soon,
+            x.s > v_latest as too_far,
+            exists (select 1 from public.appointments a
+                    where a.client_id = c.client_id and a.assigned_user_id = x.user_id and a.status <> 'cancelled'
+                      and a.id is distinct from p_ignore
+                      and a.starts_at > x.s - interval '2 days' and a.starts_at < x.s + v_len + v_after + v_before
+                      and a.ends_at > x.s - v_before - v_after) as taken,
+            (x.cap is not null and coalesce((select d.n from member_days d where d.user_id = x.user_id and d.local_day = (x.s at time zone x.tz)::date), 0) >= x.cap)
+            or (c.daily_cap is not null and coalesce((select d.n from calendar_days d where d.cday = (x.s at time zone v_client_tz)::date), 0) >= c.daily_cap) as capped
+     from cand x
+   ),
+   asked as (
+     select g::date as asked_day
+-    from generate_series((p_from at time zone p_tz)::date::timestamp, ((p_to - interval '1 microsecond') at time zone p_tz)::date::timestamp, interval '1 day') g
++    from generate_series(v_first::timestamp, v_last::timestamp, interval '1 day') g
+   ),
+   per_day as (
+     select a.asked_day,
+            count(f.s) as n,
+-           count(f.s) filter (where not (f.too_soon or f.too_far or f.taken or f.capped)) as free,
+-           bool_and(f.too_soon) as all_soon,
+-           bool_and(f.too_far) as all_far
++           count(f.s) filter (where f.asked and not (f.too_soon or f.too_far or f.taken or f.capped)) as free,
++           bool_and(f.too_soon or f.s < p_from) as all_soon, -- a start before the asked time counts as too soon (review m3)
++           bool_and(f.too_far or f.s >= p_to) as all_far
+     from asked a left join flagged f on f.asked_day = a.asked_day
+     group by a.asked_day
+   )
+   select f.asked_day, f.s, f.user_id, null::text
+   from flagged f
+-  where not (f.too_soon or f.too_far or f.taken or f.capped)
++  where f.asked and not (f.too_soon or f.too_far or f.taken or f.capped)
+   union all
+   select p.asked_day, null::timestamptz, null::uuid,
+          case
++           when (p.asked_day + 1)::timestamp at time zone p_tz <= now() then 'Past'
+            when p.asked_day::timestamp at time zone p_tz > v_latest then 'Past the booking window'
+            when private.closed_until(c.client_id, (p.asked_day + time '12:00') at time zone v_client_tz) is not null then 'Closed'
+            when p.n = 0 then 'Off this day'
+            when p.all_soon then 'Too soon to book'
+            when p.all_far then 'Past the booking window'
+            else 'Fully booked'
+          end
+   from per_day p
+   where p.free = 0
+   order by 1, 2, 3;
+ end;
+ $$;
+-revoke execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint) from public, anon, authenticated, service_role;
+-grant execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint) to authenticated, service_role;
++revoke execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint, interval) from public, anon, authenticated, service_role;
++grant execute on function private.calendar_slots_for(bigint, timestamptz, timestamptz, text, uuid, bigint, bigint, interval) to authenticated, service_role;
+ 
+ -- Members: the free times of a calendar of a client they reach. Security invoker; the body is an SQL-standard one (begin atomic), so its
+ -- names are bound when it is made and the member needs no access to private; calendar_slots_for refuses a calendar of a client the
+ -- member does not reach (BK002, the same as one that does not exist).
+ create function public.calendar_slots(p_calendar bigint, p_from timestamptz, p_to timestamptz, p_tz text, p_member uuid default null,
+                                       p_service bigint default null)
+ returns table (day date, starts_at timestamptz, member uuid, reason text)
+ language sql stable set search_path = ''
+ begin atomic
+   select f.day, f.starts_at, f.member, f.reason from private.calendar_slots_for(p_calendar, p_from, p_to, p_tz, p_member, p_service) f;
+@@ -688,49 +715,45 @@ end;
+ create function public.calendar_slots_service(p_calendar bigint, p_from timestamptz, p_to timestamptz, p_tz text, p_member uuid default null,
+                                               p_service bigint default null)
+ returns table (day date, starts_at timestamptz, member uuid, reason text)
+ language sql stable set search_path = ''
+ begin atomic
+   select f.day, f.starts_at, f.member, f.reason from private.calendar_slots_for(p_calendar, p_from, p_to, p_tz, p_member, p_service) f;
+ end;
+ 
+ -- ---------------------------------------------------------------- 4. booking
+ 
+--- Takes, in one order for every caller (so two never wait on each other), the advisory locks of the members' local days that
+--- [p_starts_at - buffer_before, p_starts_at + p_len + buffer_after] touches, and the calendar's day in the client's zone when it has a
+--- daily cap. Held until the transaction ends.
+-create function private.booking_locks(p_calendar public.calendars, p_members uuid[], p_starts_at timestamptz, p_len interval) returns void
++-- Takes, in one order for every caller (sorted keys, so two never wait on each other), the advisory lock of each person in p_members, and
++-- the calendar's day in the client's zone when it has a daily cap. Held until the transaction ends. Review I2: one key per person, whatever
++-- the calendar, its schedule's zone or the days the span touches, so any two bookings, moves or cancellations of one person run one after
++-- the other: across midnight, across time zones and across calendars alike, and their daily max is counted under it too.
++-- ponytail: one lock per person serialises all of that person's bookings (each a few ms); per-day keys would have to cover every zone's days.
++create function private.booking_locks(p_calendar public.calendars, p_members uuid[], p_starts_at timestamptz) returns void
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   k bigint;
+ begin
+   for k in
+     select distinct x.k from (
+-      select hashtextextended('booking:' || p_calendar.client_id || ':' || cm.user_id || ':' || g::date, 0) as k
+-      from public.calendar_members cm
+-      join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+-      cross join generate_series(((p_starts_at - make_interval(mins => p_calendar.buffer_before_min)) at time zone s.timezone)::date::timestamp,
+-                                 ((p_starts_at + p_len + make_interval(mins => p_calendar.buffer_after_min)) at time zone s.timezone)::date::timestamp,
+-                                 interval '1 day') g
+-      where cm.client_id = p_calendar.client_id and cm.calendar_id = p_calendar.id and cm.user_id = any (p_members)
++      select hashtextextended('booking:' || m::text, 0) as k from unnest(p_members) m
+       union all
+       select hashtextextended('booking-calendar:' || p_calendar.id || ':' || (p_starts_at at time zone c.timezone)::date, 0)
+       from public.clients c where c.id = p_calendar.client_id and p_calendar.daily_cap is not null
+     ) x
+     order by x.k
+   loop
+     perform pg_advisory_xact_lock(k);
+   end loop;
+ end;
+ $$;
+-revoke execute on function private.booking_locks(public.calendars, uuid[], timestamptz, interval) from public, anon, authenticated, service_role;
++revoke execute on function private.booking_locks(public.calendars, uuid[], timestamptz) from public, anon, authenticated, service_role;
+ 
+ -- Books p_starts_at on a calendar; returns the appointment's id. Members (booked_via 'staff') on a calendar of a client they reach; the
+ -- service role ('booking_page' or 'ai'). The contact: p_contact of the client, or p_new {name, phone (E.164), email} matched in the client
+ -- by phone or email (never changed: a timeline note lists what differs) or made with source 'booking'. A personal or service-menu calendar
+ -- books p_member, or its first member free then (by priority); round robin and class come later (BK003). Inside the locks the slot is
+ -- checked again with private.calendar_slots_for: taken is BK001 'SLOT_TAKEN', and nothing is written. The title is the service's name,
+ -- else the calendar's; p_deal links the deal (the client's).
+ create function public.appointment_book(p_calendar bigint, p_starts_at timestamptz, p_contact bigint default null, p_new jsonb default null,
+                                         p_service bigint default null, p_member uuid default null, p_booked_via text default 'staff',
+                                         p_notes text default null, p_deal bigint default null, p_timezone text default null)
+@@ -812,25 +835,25 @@ begin
+   -- who: the named member, or each member in turn
+   if p_member is not null then
+     if not exists (select 1 from public.calendar_members cm where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = p_member) then
+       raise exception 'not a member of this calendar' using errcode = 'BK007';
+     end if;
+     v_members := array[p_member];
+   else
+     v_members := array(select cm.user_id from public.calendar_members cm where cm.client_id = c.client_id and cm.calendar_id = c.id
+                        order by cm.priority, cm.id);
+   end if;
+-  perform private.booking_locks(c, v_members, p_starts_at, v_len);
++  perform private.booking_locks(c, v_members, p_starts_at);
+   foreach v_member in array v_members loop
+     select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+     where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v_member;
+-    if exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v_member, v_service.id) f
++    if exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v_member, null, null, v_len) f
+                where f.starts_at = p_starts_at and f.member = v_member) then
+       v_chosen := v_member;
+       exit;
+     end if;
+   end loop;
+   if v_chosen is null then
+     raise exception 'SLOT_TAKEN' using errcode = 'BK001';
+   end if;
+ 
+   -- the contact (EN368 #4): matched in the client by phone or email and never changed, or made
+@@ -879,61 +902,63 @@ begin
+   if not found or v.status not in ('booked', 'confirmed')
+      or (current_setting('role', true) = 'authenticated' and not private.has_client_access(v.client_id)) then
+     raise exception 'appointment not found' using errcode = 'BK006';
+   end if;
+   return v;
+ end;
+ $$;
+ revoke execute on function private.appointment_for_change(bigint) from public, anon, authenticated, service_role;
+ 
+ -- Moves an appointment to p_starts_at, keeping its length and its person. One of a calendar is checked again inside the same locks as a
+--- booking (its own old time left out): taken is BK001. The appointments trigger emits appointment.changed, so waits on its start move.
++-- booking, with its own length (review I1: never what its service says today) and its own old time left out: taken is BK001. The appointments trigger emits appointment.changed, so waits on its start move.
+ create function public.appointment_move(p_id bigint, p_starts_at timestamptz) returns void
+ language plpgsql security definer set search_path = ''
+ as $$
+ #variable_conflict use_column
+ declare
+   v public.appointments := private.appointment_for_change(p_id);
+   c public.calendars;
+   v_tz text;
+ begin
+   if p_starts_at is null then
+     raise exception 'choose a time' using errcode = 'BK001';
+   end if;
+   if v.calendar_id is not null and v.assigned_user_id is not null then
+     select * into c from public.calendars k where k.id = v.calendar_id;
+-    perform private.booking_locks(c, array[v.assigned_user_id], p_starts_at, v.ends_at - v.starts_at);
++    perform private.booking_locks(c, array[v.assigned_user_id], p_starts_at);
+     select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+     where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v.assigned_user_id;
+-    if v_tz is null
+-       or not exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v.assigned_user_id,
+-                                                                (select s.id from public.services s where s.id = v.service_id and s.active), p_id) f
++    if v_tz is null then
++      raise exception 'no longer a member of this calendar' using errcode = 'BK007'; -- review n5: the person left the calendar
++    end if;
++    if not exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v.assigned_user_id,
++                                                                null, p_id, v.ends_at - v.starts_at) f
+                       where f.starts_at = p_starts_at and f.member = v.assigned_user_id) then
+       raise exception 'SLOT_TAKEN' using errcode = 'BK001';
+     end if;
+   end if;
+   update public.appointments a set starts_at = p_starts_at, ends_at = p_starts_at + (v.ends_at - v.starts_at) where a.id = p_id;
+ end;
+ $$;
+ 
+ -- Cancels an appointment that is booked or confirmed, with an optional reason, under the same locks (a booking of that time waits for it).
+ -- The appointments trigger emits appointment.cancelled with late.
+ create function public.appointment_cancel(p_id bigint, p_reason text default null) returns void
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   v public.appointments := private.appointment_for_change(p_id);
+   c public.calendars;
+ begin
+   if v.calendar_id is not null and v.assigned_user_id is not null then
+     select * into c from public.calendars k where k.id = v.calendar_id;
+-    perform private.booking_locks(c, array[v.assigned_user_id], v.starts_at, v.ends_at - v.starts_at);
++    perform private.booking_locks(c, array[v.assigned_user_id], v.starts_at);
+   end if;
+   update public.appointments a set status = 'cancelled', cancel_reason = nullif(btrim(left(p_reason, 300)), '') where a.id = p_id;
+ end;
+ $$;
+ 
+ -- ---------------------------------------------------------------- 5. staff alerts (EN368 #3)
+ 
+ -- The assigned person hears of a booking (or of becoming its person), a move and a cancellation, in the app, unless they made the change.
+ -- Seam for R5a-3: email and text per the person's alert settings go here too, through the send gate.
+ create function private.appointment_alerts() returns trigger
+diff --git a/supabase/tests/appointment_book.test.sql b/supabase/tests/appointment_book.test.sql
+index 7fb9f106..2c13b25b 100644
+--- a/supabase/tests/appointment_book.test.sql
++++ b/supabase/tests/appointment_book.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(43);
++select plan(49);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -138,20 +138,23 @@ select is((select contact_id from appointments where id = (select b3 from fx)),
+ select is((select row(first_name, last_name, phone, email)::text from contacts where id = (select ka from fx)),
+   row('Kim', 'Avery', '+13125550101', 'ka@example.test')::text, 'whose name, phone and email are never changed');
+ select is((select body ->> 'text' from activities where contact_id = (select ka from fx) and type = 'system' and body ->> 'text' like 'Booked with%'),
+   'Booked with details that differ: name Kimberly Avery, email kim@other.test', 'a timeline note says what differs, for staff to choose');
+ select is((select booked_via from appointments where id = (select b3 from fx)), 'booking_page', 'the service role books as the booking page');
+ set local role service_role;
+ select lives_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '13:00'),
+                                           p_new => '{"name": "kim avery", "email": "KA@example.test"}', p_booked_via => 'booking_page')$$,
+   'a known email, any case, with the same details: matched');
+ reset role;
++select is((select array_agg(contact_id) from appointments where calendar_id = (select visit from fx) and starts_at = pg_temp.at((select mon from fx), '13:00')),
++  (select array[ka] from fx), 'to that contact (review m2: by email, with no phone given)');
++select is((select count(*) from contacts where client_id = (select a from fx)), 1::bigint, 'and no contact is added');
+ select is((select count(*) from activities where contact_id = (select ka from fx) and body ->> 'text' like 'Booked with%'), 1::bigint,
+   'no note when nothing differs');
+ set local role service_role;
+ select lives_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '14:00'),
+                                           p_new => '{"name": "Rosa Maria Diaz", "phone": "+13125550188"}', p_booked_via => 'ai')$$,
+   'an unknown booker is made a contact');
+ reset role;
+ select is((select row(first_name, last_name, phone, source)::text from contacts where phone = '+13125550188'),
+   row('Rosa', 'Maria Diaz', '+13125550188', 'booking')::text, 'with source booking, the first word as the first name');
+ select is((select count(*) from private.automation_events e join contacts k on k.id = e.contact_id
+@@ -190,20 +193,44 @@ select is((select count(*) from notifications n where n.text like 'Appointment c
+ set local role authenticated;
+ select throws_ok($$select appointment_cancel((select b1 from fx))$$, 'BK006', null, 'a cancelled appointment cannot be cancelled again');
+ select throws_ok($$select appointment_move((select b1 from fx), pg_temp.at((select mon from fx), '16:00'))$$, 'BK006', null, 'nor moved');
+ select lives_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '10:00'), p_contact => (select ka from fx))$$,
+   'its old time is free again');
+ set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+ select throws_ok($$select appointment_cancel((select b2 from fx))$$, 'BK006', null, 'another agency''s member: not found (no oracle)');
+ select throws_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '16:00'))$$, 'BK006', null, 'the same for a move');
+ reset role;
+ 
++-- review I1: a move keeps the appointment's own length, whatever its service says today. B2 (11:00, 60 minutes) moves next to B3 (12:00)
++-- after the service is shortened to 30 minutes; then the calendar's service is switched and B2 still moves, with its own hour.
++update services set duration_min = 30 where id = (select svc from fx);
++update calendars set slot_interval_min = 30 where slug = 'visit'; -- so 11:30 is a start
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
++set local role authenticated;
++select throws_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '11:30'))$$,
++  'BK001', 'SLOT_TAKEN', 'a move is checked with its own 60 minutes after the service became 30: it would overlap 12:00');
++reset role;
++insert into services (client_id, name, duration_min) select a, 'Tune-up', 45 from fx;
++update calendars set service_id = (select id from services where name = 'Tune-up') where slug = 'visit';
++set local role authenticated;
++select lives_ok($$select appointment_move((select b2 from fx), pg_temp.at((select mon from fx), '15:00'))$$,
++  'after the calendar''s service is switched, its appointment still moves (no BK008)');
++reset role;
++select is((select ends_at - starts_at from appointments where id = (select b2 from fx)), interval '1 hour', 'with its own hour');
++
++-- review n5: a move whose person left the calendar says so
++delete from calendar_members where calendar_id = (select visit from fx);
++set local role authenticated;
++select throws_ok($$select appointment_move((select b3 from fx), pg_temp.at((select mon from fx), '15:30'))$$,
++  'BK007', null, 'a move whose person is no longer on the calendar: BK007, not "just taken"');
++reset role;
++
+ -- an appointment made before calendars (no calendar, no person) still moves, unchecked
+ insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Old', pg_temp.at(mon, '09:00'), pg_temp.at(mon, '09:30') from fx;
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+ set local role authenticated;
+ select lives_ok($$select appointment_move((select id from appointments where title = 'Old'), pg_temp.at((select mon from fx), '09:15'))$$,
+   'an appointment with no calendar moves as before');
+ reset role;
+ 
+ select * from finish();
+ rollback;
+diff --git a/supabase/tests/appointments.test.sql b/supabase/tests/appointments.test.sql
+index 5c4c6ba5..14005934 100644
+--- a/supabase/tests/appointments.test.sql
++++ b/supabase/tests/appointments.test.sql
+@@ -93,21 +93,21 @@ select lives_ok(
+                select a, ka, deal, 'Estimate', pg_temp.at(24), pg_temp.at(25) from fx returning id)
+     update fx set ap = (select id from x)$$,
+   'staff of A book an appointment on A');
+ select is((select count(*) from appointments), 2::bigint, 'staff of A see A''s appointments');
+ select lives_ok($$update appointments set status = 'confirmed' where id = (select ap from fx)$$, 'staff of A change one');
+ select throws_ok(
+   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select b, kb, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,
+   '42501', null, 'staff cannot book on a client they are not assigned');
+ set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+ select is((select count(*) from appointments), 0::bigint, 'an outsider sees none');
+-select is_empty($$update appointments set title = 'Taken' returning id$$, 'an outsider changes none');
++select is_empty($$update appointments set status = 'cancelled' returning id$$, 'an outsider changes none'); -- members update the status only (R5a-1 review m4)
+ select is_empty($$delete from appointments returning id$$, 'an outsider deletes none');
+ select throws_ok(
+   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,
+   '42501', null, 'an outsider cannot book on A');
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+ select is((select count(*) from appointments), 0::bigint, 'an owner without MFA sees none');
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+ select is((select count(*) from appointments), 2::bigint, 'the owner sees A''s appointments');
+ select lives_ok($$delete from appointments where external_id = 'ev-1'$$, 'the owner deletes one');
+ reset role;
+diff --git a/supabase/tests/calendar_slots.test.sql b/supabase/tests/calendar_slots.test.sql
+index d4c1f54e..91ead43e 100644
+--- a/supabase/tests/calendar_slots.test.sql
++++ b/supabase/tests/calendar_slots.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(44);
++select plan(52);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -99,22 +99,25 @@ $$;
+ -- ---------------------------------------------------------------- hours and steps
+ 
+ select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 15::bigint, 'Monday 9 to 5: 60 minutes every 30 is 15 starts');
+ select is((select array[min(pg_temp.local(s)), max(pg_temp.local(s))] from pg_temp.slots((select cal from fx), (select mon from fx)) s),
+   array['09:00'::time, '16:00'::time], 'the first start is the window''s start, the last one ends at closing');
+ select is(pg_temp.reason((select cal from fx), (select mon from fx)), null, 'a day with times has no reason');
+ select is(pg_temp.reason((select cal from fx), (select mon + 5 from fx)), 'Off this day', 'a Saturday without hours is "Off this day"');
+ select is((select count(*) from private.calendar_slots_for((select cal from fx), (select mon::timestamp at time zone 'America/Chicago' from fx),
+                                                           (select (mon + 7)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where reason is not null),
+   2::bigint, 'a week: one reason row for each day without times (the weekend)');
+-select throws_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '62 days 1 second', 'UTC')$$,
+-  'BK004', null, 'more than 62 days is refused');
++select throws_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '62 days 1 hour 1 second', 'UTC')$$,
++  'BK004', null, 'more than 62 days (and an autumn change''s hour) is refused');
++select lives_ok($$select * from private.calendar_slots_for((select cal from fx), (select (dst - 10)::timestamp at time zone 'America/Chicago' from fx),
++                                                           (select (dst + 52)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago')$$,
++  'review n1: 62 local days across a clock change are fine (62 days and an hour in autumn)');
+ select lives_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '62 days', 'UTC')$$, '62 days is fine');
+ select throws_ok($$select * from private.calendar_slots_for((select cal from fx), now(), now() + interval '1 day', 'Mars/Base')$$,
+   '22023', null, 'an unknown time zone is refused');
+ 
+ -- ---------------------------------------------------------------- conflicts and buffers
+ 
+ select pg_temp.book((select cal from fx), '11111111-1111-1111-1111-111111111111', (select mon from fx), '11:00', '12:00');
+ update appointments set calendar_id = null where title = 'Visit'; -- an appointment of M's on no calendar still blocks M
+ select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 12::bigint,
+   'an appointment of the member (any calendar) takes the starts that overlap it: 10:30, 11:00, 11:30');
+@@ -167,38 +170,54 @@ update calendars set max_days_ahead = 365, daily_cap = 1 where slug = 'cal';
+ select pg_temp.book((select cal from fx), '11111111-1111-1111-1111-111111111111', (select mon + 2 from fx), '09:00', '10:00');
+ select is(pg_temp.reason((select cal from fx), (select mon + 2 from fx)), 'Fully booked', 'the calendar''s daily cap reached: "Fully booked"');
+ update calendars set daily_cap = null where slug = 'cal';
+ update calendar_members set daily_max = 1 where calendar_id = (select cal from fx);
+ select is(pg_temp.reason((select cal from fx), (select mon + 2 from fx)), 'Fully booked', 'the member''s daily max reached: "Fully booked"');
+ select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 12::bigint,
+   'the daily max counts the appointments on this calendar only (Monday''s is on none)');
+ update calendar_members set daily_max = null where calendar_id = (select cal from fx);
+ select is((select count(*) from pg_temp.slots((select cal from fx), (select mon + 2 from fx))), 13::bigint, 'without a cap the day has its other times');
+ 
++-- review m3: the starts counted for a day's reason are the whole asked day's
++select is((select string_agg(reason, '; ') from private.calendar_slots_for((select cal from fx), (select (mon + time '18:00') at time zone 'America/Chicago' from fx),
++             (select (mon + 1)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where reason is not null),
++  'Too soon to book', 'a work day asked from after its hours: "Too soon to book", not "Off this day"');
++select is((select count(*) from private.calendar_slots_for((select cal from fx), (select (mon + time '12:00') at time zone 'America/Chicago' from fx),
++             (select (mon + 1)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where starts_at is not null),
++  9::bigint, 'asked from noon: only the starts from noon (12:00 to 16:00), and no reason');
++select is((select string_agg(reason, '; ') from private.calendar_slots_for((select cal from fx),
++             ((now() at time zone 'America/Chicago')::date - 1)::timestamp at time zone 'America/Chicago',
++             (now() at time zone 'America/Chicago')::date::timestamp at time zone 'America/Chicago', 'America/Chicago') where reason is not null),
++  'Past', 'a day that is over: "Past"');
++
+ -- ---------------------------------------------------------------- time zones
+ 
+ select is((select count(*) from pg_temp.slots((select dst_cal from fx), (select dst from fx)) s where pg_temp.local(s) >= '09:00'), 8::bigint,
+   'the day the clocks change (America/Chicago): 9 to 5 still has 8 one-hour starts');
+ select is((select min(pg_temp.local(s)) from pg_temp.slots((select dst_cal from fx), (select dst from fx)) s where pg_temp.local(s) >= '09:00'),
+   '09:00'::time, 'and they start at 9:00 local time, in the offset after the change');
+ select is((select count(*) from pg_temp.slots((select dst_cal from fx), (select dst from fx)) s where pg_temp.local(s) < '09:00'),
+   (select (extract(epoch from (((dst + time '06:00') at time zone 'America/Chicago') - (dst::timestamp at time zone 'America/Chicago'))) / 3600)::bigint from fx),
+   'a window across the change has one start for each real hour in it (5 in spring, 7 in autumn)');
+ create temp table autumn as
+ select (dst + 1)::timestamp at time zone 'America/Chicago' - dst::timestamp at time zone 'America/Chicago' > interval '24 hours' as yes from fx;
+ select is((select count(distinct pg_temp.local(s)) from pg_temp.slots((select dst_cal from fx), (select dst from fx)) s where pg_temp.local(s) < '09:00'),
+   (select case when yes then 6 else 5 end from autumn)::bigint, 'local starts 0 to 5 AM: in spring without 2 AM (5), in autumn 1 AM twice (6 distinct)');
+ select is((select bool_or(pg_temp.local(s) >= '02:00' and pg_temp.local(s) < '03:00') from pg_temp.slots((select dst_cal from fx), (select dst from fx)) s),
+   (select yes from autumn), 'no start at a local time that does not exist (2 AM in spring)');
+-select is((select array_agg(distinct (s at time zone 'UTC')::time) from pg_temp.slots((select phx from fx), (select dst from fx), 'America/Phoenix') s
+-           where (s at time zone 'UTC')::time = '16:00'),
+-  array['16:00'::time], 'America/Phoenix (no daylight saving) is not moved by Chicago''s change: 9:00 is 16:00 UTC');
++select is((select min(s) from pg_temp.slots((select phx from fx), (select dst from fx), 'America/Phoenix') s),
++  (select (dst + time '16:00') at time zone 'UTC' from fx),
++  'America/Phoenix (no daylight saving) is not moved by Chicago''s change: the first start is exactly 9:00 there, 16:00 UTC');
++select ok((select min(s) from pg_temp.slots((select phx from fx), (select mon from fx), 'America/Phoenix') s) = (select (mon + time '16:00') at time zone 'UTC' from fx)
++          and (select min(s) from pg_temp.slots((select phx from fx), (select mon from fx), 'America/Phoenix') s)
++              <> (select min(s) from pg_temp.slots((select cal from fx), (select mon from fx)) s),
++  'the weekly hours are read in the schedule''s zone: Phoenix''s 9:00 is 16:00 UTC, not a Chicago member''s 9:00');
+ select is((select count(*) from pg_temp.slots((select phx from fx), (select dst from fx), 'America/Phoenix')), 8::bigint, 'and has its 8 starts that day');
+ select is((select array_agg(s order by s) from pg_temp.slots((select cal from fx), (select mon + 3 from fx)) s),
+   (select array_agg(f.starts_at order by f.starts_at) from private.calendar_slots_for((select cal from fx),
+      (select (mon + 3)::timestamp at time zone 'America/Chicago' from fx), (select (mon + 4)::timestamp at time zone 'America/Chicago' from fx), 'Asia/Tokyo') f
+    where f.starts_at is not null),
+   'the asked zone changes nothing about the times (they are UTC)');
+ select is((select array_agg(distinct f.day) from private.calendar_slots_for((select cal from fx),
+      (select (mon + 3)::timestamp at time zone 'America/Chicago' from fx), (select (mon + 4)::timestamp at time zone 'America/Chicago' from fx), 'Asia/Tokyo') f
+    where f.starts_at is not null),
+   (select array[mon + 4] from fx), 'only the days they fall on: Thursday 9 AM to 4 PM in Chicago is Friday morning in Tokyo');
+@@ -214,20 +233,42 @@ select is((select array_agg(distinct f.member) from private.calendar_slots_for((
+ select is(array[(select count(*) from pg_temp.slots((select menu from fx), (select mon from fx))),
+                 (select count(*) from pg_temp.slots((select menu from fx), (select mon from fx), 'America/Chicago', null, (select svc90 from fx)))],
+   array[14, 12]::bigint[], 'a service menu: the calendar''s 30 minutes by default, the service''s 90 when one is asked');
+ select throws_ok($$select * from pg_temp.slots((select cal from fx), (select mon from fx), 'America/Chicago', null, (select svc90 from fx))$$,
+   'BK008', null, 'a calendar with no such service refuses it');
+ update services set active = false;
+ select throws_ok($$select * from pg_temp.slots((select menu from fx), (select mon from fx), 'America/Chicago', null, (select svc90 from fx))$$,
+   'BK008', null, 'a service that is off is not offered');
+ update services set active = true;
+ 
++-- ---------------------------------------------------------------- review n4: which day each limit counts on
++
++-- a date with a closed override and a custom-hours override: closed wins
++insert into availability_overrides (client_id, schedule_id, starts_on, ends_on, closed, opens, closes) select a, sm, mon + 9, mon + 9, false, '10:00', '12:00' from fx;
++insert into availability_overrides (client_id, schedule_id, starts_on, ends_on, closed) select a, sm, mon + 9, mon + 9, true from fx;
++select is(pg_temp.reason((select cal from fx), (select mon + 9 from fx)), 'Off this day', 'a closed override beats custom hours on the same date');
++-- the calendar's cap counts the client's days: a 7 PM visit in Chicago is the next day in UTC, and still fills that Chicago day (S's visit,
++-- so M's own daily max, which defaults to the cap, counts nothing)
++update calendars set daily_cap = 1 where slug = 'cal';
++select pg_temp.book((select cal from fx), '44444444-4444-4444-4444-444444444444', (select mon + 4 from fx), '19:00', '20:00');
++select is(pg_temp.reason((select cal from fx), (select mon + 4 from fx)), 'Fully booked', 'the calendar''s cap counts days in the client''s zone, not UTC');
++update calendars set daily_cap = null where slug = 'cal';
++-- the member's max counts the schedule's days: an 11 PM visit in Phoenix is the next day in Chicago, and still fills that Phoenix day
++update calendar_members set daily_max = 1 where calendar_id = (select phx from fx);
++insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id)
++  select a, ka, 'Late', (mon + 5 + time '23:00') at time zone 'America/Phoenix', (mon + 5 + time '23:30') at time zone 'America/Phoenix', phx,
++         '55555555-5555-5555-5555-555555555555' from fx;
++select is(array[pg_temp.reason((select phx from fx), (select mon + 5 from fx), 'America/Phoenix'),
++                (select count(*) from pg_temp.slots((select phx from fx), (select mon + 6 from fx), 'America/Phoenix'))::text],
++  array['Fully booked', '8'], 'the member''s max counts days in the schedule''s zone (Phoenix), not the client''s (Chicago)');
++update calendar_members set daily_max = null where calendar_id = (select phx from fx);
++
+ -- ---------------------------------------------------------------- the entries
+ 
+ set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+ set local role authenticated;
+ select is((select count(*) from calendar_slots((select cal from fx), (select mon::timestamp at time zone 'America/Chicago' from fx),
+                                                (select (mon + 1)::timestamp at time zone 'America/Chicago' from fx), 'America/Chicago') where starts_at is not null),
+   12::bigint, 'a member who reaches the client reads the times through calendar_slots');
+ select throws_ok($$select * from public.calendar_slots_service((select cal from fx), now(), now() + interval '1 day', 'UTC')$$,
+   '42501', null, 'the service-role entry is not the members''');
+ set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+diff --git a/supabase/tests/calendars.test.sql b/supabase/tests/calendars.test.sql
+index d9122251..2c300b39 100644
+--- a/supabase/tests/calendars.test.sql
++++ b/supabase/tests/calendars.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(51);
++select plan(55);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -154,25 +154,32 @@ reset role;
+ 
+ set local engine.bulk = on;
+ insert into appointments (client_id, contact_id, title, starts_at, ends_at, source, external_id)
+   select a, ka, 'From Google', now() + interval '1 day', now() + interval '1 day 1 hour', 'google', 'g-1' from fx;
+ insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'By hand', now() + interval '1 day', now() + interval '1 day 1 hour' from fx;
+ set local engine.bulk = off;
+ select is((select array_agg(booked_via order by title) from appointments where client_id = (select a from fx)), array['staff', 'google'],
+   'booked_via follows the provider; one made by hand is staff');
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+ set local role authenticated;
+-select throws_ok($$update appointments set assigned_user_id = '66666666-6666-6666-6666-666666666666' where title = 'By hand'$$,
+-  'CR038', null, 'an appointment''s person works on the client');
++-- review m4: members write only the form's columns and the status; a calendar booking goes through the functions
++select throws_ok($$update appointments set assigned_user_id = '44444444-4444-4444-4444-444444444444', calendar_id = (select cal_s from fx) where title = 'By hand'$$,
++  '42501', null, 'members never set an appointment''s person or calendar directly');
++select throws_ok($$update appointments set booked_via = 'booking_page' where title = 'By hand'$$, '42501', null, 'nor how it was booked');
++select throws_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id) select a, ka, 'x', now(), now() + interval '1 hour', cal_s from fx$$,
++  '42501', null, 'nor book on a calendar by insert');
++select lives_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Form', now() + interval '2 days', now() + interval '2 days 1 hour' from fx$$,
++  'the Book an appointment form''s insert still works');
++select lives_ok($$update appointments set status = 'confirmed' where title = 'Form'$$, 'and marking how it went');
++reset role;
+ select throws_ok($$update appointments set notes = 'card 4111 1111 1111 1111' where title = 'By hand'$$,
+   'CR020', null, 'notes pass the sensitive-number guard');
+-reset role;
+ 
+ -- ---------------------------------------------------------------- the calendar module is core (EN368 #5)
+ 
+ select ok(private.client_has_module((select b from fx), 'calendar'), 'every client has the calendar module, plan or no plan');
+ select ok((select 'calendar' = any (modules) from client_entitlements(array[(select b from fx)])), 'its entitlements list it');
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+ set local role authenticated;
+ select throws_ok($$select client_plan_set((select b from fx), 'growth', array['calendar'], null, false)$$, '22023', null, 'it is never an add-on');
+ reset role;
+ 
+diff --git a/supabase/tests/schema.test.sql b/supabase/tests/schema.test.sql
+index 2112a227..a308ecc1 100644
+--- a/supabase/tests/schema.test.sql
++++ b/supabase/tests/schema.test.sql
+@@ -173,27 +173,27 @@ select is(
+               when c.relname in ('sync_jobs', 'proposal_versions', 'consents', 'signing_written_files')
+                 then 'authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'offers', 'clients')
+                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('document_links', 'document_requests')
+                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname = 'tradeline_reports'
+                 then 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname = 'webhook_endpoints'
+                 then 'authenticated:DELETE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+-              when c.relname in ('registrations', 'conversation_stars', 'snippets', 'user_call_settings') -- Task 92-9: members write through column grants, never who marked a deadline done or when; R4a-1: a star's conversation only, never its user; R4a-2: never who made a saved reply; R4b-1: a person's own call settings, never their dates
++              when c.relname in ('registrations', 'conversation_stars', 'snippets', 'user_call_settings', 'appointments') -- Task 92-9: members write through column grants, never who marked a deadline done or when; R4a-1: a star's conversation only, never its user; R4a-2: never who made a saved reply; R4b-1: a person's own call settings, never their dates; R5a-1 (review m4): an appointment's form columns and status only, calendar bookings through their functions
+                 then 'authenticated:DELETE,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname = 'connections' -- Task 92-1 fix round 1: members read every column but hook_key (column grants)
+                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+             end),
+-  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, enrollment_jobs, phone_numbers, contact_dnd, calls, call_transcripts, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores, score_events, connect_invites, coupon_redemptions, recurring_invoices, subscriptions, conversations, scheduled_messages, conversation_notes, client_business_hours, client_ai_replies, conversation_suggestions and the calendars tables (services, availability_schedules, availability_rules, availability_overrides, calendars, calendar_members) (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications, payment_settings and coupons (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; connections read by members on every column but hook_key (Task 92), written by server code; registrations read and deleted by members, who write them through column grants that leave out done_by and done_at (Task 92-9), and conversation_stars too (a star''s conversation only, R4a-1), and snippets (never who made one, R4a-2), and user_call_settings (a person''s own row, R4b-1); anon nothing');
++  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, enrollment_jobs, phone_numbers, contact_dnd, calls, call_transcripts, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores, score_events, connect_invites, coupon_redemptions, recurring_invoices, subscriptions, conversations, scheduled_messages, conversation_notes, client_business_hours, client_ai_replies, conversation_suggestions and the calendars tables (services, availability_schedules, availability_rules, availability_overrides, calendars, calendar_members) (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications, payment_settings and coupons (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; connections read by members on every column but hook_key (Task 92), written by server code; registrations read and deleted by members, who write them through column grants that leave out done_by and done_at (Task 92-9), and conversation_stars too (a star''s conversation only, R4a-1), and snippets (never who made one, R4a-2), and user_call_settings (a person''s own row, R4b-1), and appointments (the form''s columns and status, R5a-1); anon nothing');
+ select is(
+   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
+   false, 'private schema is closed to API roles');
+ 
+ -- Documents & Contracts, several signers (engine Task 85a): the signer's new columns, a waiting signer has no link yet, and the new statuses
+ select is(
+   (select array_agg(column_name::text order by column_name) from information_schema.columns
+    where table_schema = 'public' and table_name = 'signing_signers'
+      and column_name in ('role', 'contact_id', 'user_id', 'declined_reason', 'in_person_token_hash', 'in_person_expires_at', 'in_person_host', 'signature_document_id')),
+   array['contact_id', 'declined_reason', 'in_person_expires_at', 'in_person_host', 'in_person_token_hash', 'role', 'signature_document_id', 'user_id'],
+diff --git a/tests/integration/calendars.test.ts b/tests/integration/calendars.test.ts
+index 8d878be9..b407987d 100644
+--- a/tests/integration/calendars.test.ts
++++ b/tests/integration/calendars.test.ts
+@@ -1,27 +1,30 @@
+ // Task R5a-1 end to end against the local Supabase: an owner sets up a service, a staff member's week and their personal calendar through
+ // the actions; the staff member reads the free times; a booking fires appointment.booked, which the HVAC pack's appointment reminders
+ // template answers unchanged (the confirmation goes, the run waits for the visit), and a move moves its waits; the assigned person is told
+-// in the app. Last, two real sessions book the day's only time at once: one books, the other gets SLOT_TAKEN and writes nothing.
++// in the app. Last, races between two real sessions (one held open, one a member's call): two bookings of the day's only time; one person's
++// calendars on schedules in two time zones (review I2); a move, and a cancellation, against a booking; two people on one capped calendar; and
++// two bookings either side of midnight UTC (fix round 1, m1).
+ import { execFile } from "node:child_process";
+ import { randomUUID } from "node:crypto";
+ import { promisify } from "node:util";
+ import { afterAll, beforeAll, expect, test, vi } from "vitest";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh; no page here
+ 
+ import { bookAppointment, calendarSlots, cancelAppointment, moveAppointment, saveCalendar, saveSchedule, saveService, setCalendarMembers } from "@/lib/actions/calendars";
+ import { CODE_MESSAGES } from "@/lib/actions/common";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import { loadAllPacks } from "@/lib/packs/load";
++import { addDays, localDate, wallClockToIso } from "@/lib/time";
+ import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ 
+ const admin = localAdmin();
+ const ZONE = "America/Chicago";
+ const HOUR = 3_600_000;
+ const DAY = 24 * HOUR;
+ const stamp = randomUUID().slice(0, 8);
+ let fx: Fixture;
+ let owner: Member;
+@@ -35,28 +38,29 @@ const as = <T>(member: Member, run: () => Promise<T>): Promise<T> => {
+ };
+ const must = <T>(result: { ok: true; data: T } | { ok: false; error: string }): T => {
+   if (!result.ok) throw new Error(`the action failed: ${result.error}`);
+   return result.data;
+ };
+ const iso = (ms: number) => new Date(ms).toISOString();
+ // a whole hour `days` days from now
+ const hourAhead = (days: number) => Math.floor((Date.now() + days * DAY) / HOUR) * HOUR;
+ const ALL_WEEK = (opens: string, closes: string) => Array.from({ length: 7 }, (_, weekday) => ({ weekday, opens, closes }));
+ 
+-// The owner's setup for the staff member: a service, their week (in Chicago) and a personal calendar of 60 minutes every 60 on it.
+-async function personalCalendar(slug: string, opens: string, closes: string): Promise<number> {
++// The owner's setup for the staff member: a service, their week (in `zone`, Chicago by default) and a personal calendar of 60 minutes every
++// `step` (60) on it.
++async function personalCalendar(slug: string, opens: string, closes: string, zone = ZONE, step = 60): Promise<number> {
+   return as(owner, async () => {
+     const service = must(await saveService({ clientId, name: `Diagnostic visit ${slug}`, durationMin: 60, price: "", active: true }));
+-    const schedule = must(await saveSchedule({ clientId, name: `Week ${slug}`, timeZone: ZONE, ownerUserId: staff.id, rules: ALL_WEEK(opens, closes) }));
++    const schedule = must(await saveSchedule({ clientId, name: `Week ${slug}`, timeZone: zone, ownerUserId: staff.id, rules: ALL_WEEK(opens, closes) }));
+     const calendar = must(
+       await saveCalendar({
+-        clientId, name: "Diagnostic visit", slug, type: "personal", ownerUserId: staff.id, serviceId: service.id, durationMin: 60, slotIntervalMin: 60,
++        clientId, name: "Diagnostic visit", slug, type: "personal", ownerUserId: staff.id, serviceId: service.id, durationMin: 60, slotIntervalMin: step,
+         bufferBeforeMin: 0, bufferAfterMin: 0, minNoticeMin: 0, maxDaysAhead: 60, locationKind: "customer_address", active: true, color: "blue",
+       }),
+     );
+     must(await setCalendarMembers({ calendarId: calendar.id, members: [{ userId: staff.id, scheduleId: schedule.id }] }));
+     return calendar.id;
+   });
+ }
+ 
+ beforeAll(async () => {
+   fx = await Fixture.create(admin);
+@@ -119,55 +123,125 @@ test("set up, read the free times, book, move and cancel through the actions; th
+   expect(Date.parse((await runOf()).next_run_at!)).toBe(later - 3 * DAY);
+   expect(email.sent).toHaveLength(1);
+ 
+   // cancelled: appointment.cancelled, with late false (4 days ahead), and the hour is free again
+   expect(await as(staff, () => cancelAppointment({ id, reason: "Customer called" }))).toEqual({ ok: true, data: true });
+   expect(fx.automationEvents({ id: clientId }, "appointment.cancelled")).toBe(1);
+   const freed = must(await as(staff, () => calendarSlots({ calendarId, from: iso(later), to: iso(later + HOUR), timeZone: ZONE })));
+   expect(freed.slots.map((s) => s.startsAt)).toEqual([iso(later)]);
+ });
+ 
+-// ---------------------------------------------------------------- the race for the last time (the pattern of Task 92-9's races)
++// ---------------------------------------------------------------- races (the pattern of Task 92-9's races)
+ //
+-// The first booking runs in its own session (the superuser, through the CLI, in the background) and holds its transaction open for a few
+-// seconds after it books. The second, a member's call, starts while that session is asleep: it waits for the member's day lock, then checks
+-// the time again and finds it taken. A member's call is cut off by authenticated's 8 s statement timeout, so the hold is 6 s.
++// The first call runs in its own session (the superuser, through the CLI, in the background) and holds its transaction open for a few
++// seconds after its work. The second, a member's call, starts while that session is asleep: where they touch the same person (or the same
++// capped calendar day) it waits for the lock, then checks again. A member's call is cut off by authenticated's 8 s statement timeout, so the
++// hold is 6 s. Each race proves it ran: the second call began before the first could commit.
+ const HOLD_S = 6;
+ const heldOpen = (work: string, marker: string) =>
+   promisify(execFile)(process.execPath, [
+     "node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json",
+     `do $$ begin ${work}; perform pg_sleep(${HOLD_S}); end $$ /* ${marker} */`,
+   ]);
+ async function asleepNow(marker: string): Promise<number> {
+   for (let i = 0; i < 60; i++) {
+     const [row] = superuserQuery(
+       `select (extract(epoch from xact_start) * 1000)::float8 + ${HOLD_S * 1000} as held_until from pg_stat_activity
+        where wait_event = 'PgSleep' and query like '%${marker}%' and query not like '%pg_stat_activity%'`,
+     ) as { held_until: number }[];
+     if (row) return row.held_until;
+     await new Promise((resolve) => setTimeout(resolve, 100));
+   }
+-  throw new Error("the held-open booking never started");
++  throw new Error("the held-open call never started");
+ }
+-
+-test("two bookings of the day's only time at once: one is booked, the other is SLOT_TAKEN and writes nothing (the race ran)", { timeout: 120_000 }, async () => {
+-  const calendarId = await personalCalendar(`race-${stamp}`, "10:00", "11:00");
+-  // 10:00 in Chicago, 3 days ahead: the day's only start
+-  const day = new Date(Date.now() + 3 * DAY).toLocaleDateString("en-CA", { timeZone: ZONE });
+-  const only = must(await as(staff, () => calendarSlots({ calendarId, from: iso(Date.parse(`${day}T00:00:00Z`) - DAY), to: iso(Date.parse(`${day}T00:00:00Z`) + 2 * DAY), timeZone: ZONE })))
+-    .slots.find((s) => s.day === day)!.startsAt;
+-
+-  const marker = `race-book-${stamp}`;
+-  const first = heldOpen(`perform public.appointment_book(${calendarId}, '${only}'::timestamptz, p_contact => ${ana})`, marker);
++async function race<T>(holder: string, name: string, second: () => Promise<T>): Promise<{ result: T; waited: number }> {
++  const marker = `${name}-${stamp}`;
++  const first = heldOpen(holder, marker);
+   const heldUntil = await asleepNow(marker);
+   const began = Date.now();
+-  const second = await as(owner, () => bookAppointment({ calendarId, startsAt: only, contactId: ana }));
++  const result = await second();
+   const waited = Date.now() - began;
+   await first;
+-
+-  expect(second).toEqual({ ok: false, error: CODE_MESSAGES.BK001 });
+-  expect(waited, "the second booking waited for the first one's lock (the race ran)").toBeGreaterThan(1000);
+-  expect(began, "it started while the first was still open").toBeLessThan(heldUntil);
++  expect(began, `${name}: the second call began while the first was still open (the race ran)`).toBeLessThan(heldUntil);
++  return { result, waited };
++}
++// `time` in Chicago, `days` days from today there
++const at = (days: number, time: string) => wallClockToIso(`${addDays(localDate(new Date(), ZONE), days)}T${time}`, ZONE)!;
++// the staff member's appointments that are not cancelled and overlap [from, to)
++const overlapping = async (from: string, to: string) =>
++  ok(await admin.from("appointments").select("id").eq("assigned_user_id", staff.id).neq("status", "cancelled").lt("starts_at", to).gt("ends_at", from), "read the bookings").length;
++const book = (calendarId: number, startsAt: string, memberId?: string) => as(owner, () => bookAppointment({ calendarId, startsAt, contactId: ana, memberId }));
++const TAKEN = { ok: false, error: CODE_MESSAGES.BK001 };
++
++test("two bookings of the day's only time at once: one is booked, the other is SLOT_TAKEN and writes nothing", { timeout: 120_000 }, async () => {
++  const calendarId = await personalCalendar(`race-${stamp}`, "10:00", "11:00");
++  const only = at(3, "10:00"); // the day's only start
++  const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${only}'::timestamptz, p_contact => ${ana})`, "race-book", () => book(calendarId, only));
++  expect(result).toEqual(TAKEN);
++  expect(waited, "the second booking waited for the person's lock").toBeGreaterThan(1000);
+   const booked = ok(await admin.from("appointments").select("id, status").eq("calendar_id", calendarId), "read the bookings");
+   expect(booked).toHaveLength(1);
+   expect(booked[0]!.status).toBe("booked");
+ });
++
++test("review I2: one person's calendars on schedules in Chicago and Tokyo, the same instant booked on both at once: booked once", { timeout: 120_000 }, async () => {
++  const chicago = await personalCalendar(`zone-chi-${stamp}`, "00:00", "24:00");
++  const tokyo = await personalCalendar(`zone-tyo-${stamp}`, "00:00", "24:00", "Asia/Tokyo");
++  const when = at(5, "10:00"); // 1 AM (or midnight) the next day in Tokyo
++  const { result, waited } = await race(`perform public.appointment_book(${chicago}, '${when}'::timestamptz, p_contact => ${ana})`, "race-zones", () => book(tokyo, when));
++  expect(result).toEqual(TAKEN);
++  expect(waited, "the Tokyo booking waited for the person's lock").toBeGreaterThan(1000);
++  expect(await overlapping(when, iso(Date.parse(when) + HOUR))).toBe(1);
++});
++
++test("m1: a booking of the time a move is taking waits for the move and is SLOT_TAKEN", { timeout: 120_000 }, async () => {
++  const calendarId = await personalCalendar(`move-${stamp}`, "00:00", "24:00");
++  const from = at(6, "09:00");
++  const to = at(6, "11:00");
++  const { id } = must(await book(calendarId, from));
++  const { result, waited } = await race(`perform public.appointment_move(${id}, '${to}'::timestamptz)`, "race-move", () => book(calendarId, to));
++  expect(result).toEqual(TAKEN);
++  expect(waited, "the booking waited for the move's lock").toBeGreaterThan(1000);
++  expect(await overlapping(to, iso(Date.parse(to) + HOUR))).toBe(1);
++});
++
++test("m1: a booking of a time being cancelled waits for the cancellation and gets the time", { timeout: 120_000 }, async () => {
++  const calendarId = await personalCalendar(`cancel-${stamp}`, "00:00", "24:00");
++  const when = at(7, "09:00");
++  const { id } = must(await book(calendarId, when));
++  const { result, waited } = await race(`perform public.appointment_cancel(${id})`, "race-cancel", () => book(calendarId, when));
++  expect(result).toMatchObject({ ok: true });
++  expect(waited, "the booking waited for the cancellation's lock").toBeGreaterThan(1000);
++  expect(await overlapping(when, iso(Date.parse(when) + HOUR))).toBe(1);
++});
++
++test("m1: two people on a calendar capped at 1 a day, booked at once on the same day: one booking", { timeout: 120_000 }, async () => {
++  const calendarId = await as(owner, async () => {
++    const schedule = must(await saveSchedule({ clientId, name: `Shop ${stamp}`, timeZone: ZONE, rules: ALL_WEEK("00:00", "24:00") }));
++    const calendar = must(
++      await saveCalendar({
++        clientId, name: "Team", slug: `team-${stamp}`, type: "service_menu", durationMin: 60, slotIntervalMin: 60, bufferBeforeMin: 0, bufferAfterMin: 0,
++        minNoticeMin: 0, maxDaysAhead: 60, dailyCap: 1, locationKind: "in_person", active: true, color: "blue",
++      }),
++    );
++    must(await setCalendarMembers({ calendarId: calendar.id, members: [{ userId: staff.id, scheduleId: schedule.id }, { userId: owner.id, scheduleId: schedule.id }] }));
++    return calendar.id;
++  });
++  const { result, waited } = await race(
++    `perform public.appointment_book(${calendarId}, '${at(8, "10:00")}'::timestamptz, p_contact => ${ana}, p_member => '${staff.id}')`,
++    "race-cap",
++    () => book(calendarId, at(8, "12:00"), owner.id),
++  );
++  expect(result).toEqual(TAKEN);
++  expect(waited, "the second person's booking waited for the calendar's day lock").toBeGreaterThan(1000);
++  expect(ok(await admin.from("appointments").select("id").eq("calendar_id", calendarId), "read the bookings")).toHaveLength(1);
++});
++
++test("m1: two overlapping bookings either side of midnight UTC, at once: one booking", { timeout: 120_000 }, async () => {
++  const calendarId = await personalCalendar(`span-${stamp}`, "00:00", "24:00", ZONE, 30);
++  const midnight = Date.parse(`${addDays(localDate(new Date(), "UTC"), 9)}T00:00:00Z`); // 6 or 7 PM in Chicago
++  const before = iso(midnight - 30 * 60_000);
++  const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${before}'::timestamptz, p_contact => ${ana})`, "race-span", () => book(calendarId, iso(midnight)));
++  expect(result).toEqual(TAKEN);
++  expect(waited, "the second booking waited for the person's lock").toBeGreaterThan(1000);
++  expect(await overlapping(before, iso(midnight + HOUR))).toBe(1);
++});
+diff --git a/tests/unit/actions/calendars.test.ts b/tests/unit/actions/calendars.test.ts
+index 1fd9d33d..d064734f 100644
+--- a/tests/unit/actions/calendars.test.ts
++++ b/tests/unit/actions/calendars.test.ts
+@@ -131,21 +131,26 @@ test("saveOverride: a closed date sends no hours; open hours are needed otherwis
+   expect(await saveOverride({ ...date, every2Weeks: true, weekday: 3 })).toMatchObject({ ok: false, fieldErrors: { weekday: expect.any(String) } });
+   expect(await saveOverride({ ...date, endsOn: "2026-12-23" })).toMatchObject({ ok: false, fieldErrors: { endsOn: "End on or after the first date" } });
+   expect(fake.calls).toHaveLength(0);
+   fake.fail("rpc.override_delete", failure("CR007"));
+   expect(await deleteOverride({ id: 4 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+ });
+ 
+ test("calendarSlots asks for at most 62 days and splits the rows into free starts and the reasons of days with none", async () => {
+   const ask = { calendarId: 9, from: "2026-11-02T06:00:00Z", to: "2026-11-04T06:00:00Z", timeZone: "America/Chicago" };
+   expect(await calendarSlots({ ...ask, to: "2027-01-05T06:00:00Z" })).toMatchObject({ ok: false, fieldErrors: { to: "Choose a range of 62 days or fewer" } });
++  expect(await calendarSlots({ ...ask, from: "2026-10-25T05:00:00Z", to: "2026-12-26T06:00:01Z" })).toMatchObject({ ok: false, fieldErrors: { to: expect.any(String) } });
+   expect(fake.calls).toHaveLength(0);
++  // review n1: 62 local days across the autumn change (October 25 to December 26 in Chicago) are 62 days and an hour, and are asked
++  fake.ok("rpc.calendar_slots", []);
++  expect(await calendarSlots({ ...ask, from: "2026-10-25T05:00:00Z", to: "2026-12-26T06:00:00Z" })).toEqual({ ok: true, data: { slots: [], reasons: [] } });
++  fake.reset();
+   fake.ok("rpc.calendar_slots", [
+     { day: "2026-11-02", starts_at: "2026-11-02T15:00:00+00:00", member: SAM, reason: null },
+     { day: "2026-11-03", starts_at: null, member: null, reason: "Fully booked" },
+   ]);
+   expect(await calendarSlots(ask)).toEqual({
+     ok: true, data: { slots: [{ day: "2026-11-02", startsAt: "2026-11-02T15:00:00.000Z", member: SAM }], reasons: [{ day: "2026-11-03", reason: "Fully booked" }] },
+   });
+   expect(fake.one("rpc.calendar_slots").payload).toEqual({ p_calendar: 9, p_from: ask.from, p_to: ask.to, p_tz: "America/Chicago" });
+   fake.fail("rpc.calendar_slots", failure("BK004"));
+   expect(await calendarSlots(ask)).toEqual({ ok: false, error: CODE_MESSAGES.BK004 });
+diff --git a/tests/unit/scripts/demo-data.test.ts b/tests/unit/scripts/demo-data.test.ts
+index 3abd7cb9..cb1c5610 100644
+--- a/tests/unit/scripts/demo-data.test.ts
++++ b/tests/unit/scripts/demo-data.test.ts
+@@ -896,20 +896,22 @@ describe("demoCalendars", () => {
+     const now = new Date(iso);
+     const clients = generateDemo({ seed: 2026, now, packs });
+     const northside = clients.find((c) => c.key === "northside")!;
+     const cal = demoCalendars(northside, now)!;
+     expect(clients.filter((c) => c.key !== "northside").map((c) => demoCalendars(c, now))).toEqual(clients.slice(1).map(() => null));
+     expect([cal.calendars.length, cal.people.length, cal.appointments.length]).toEqual([3, 3, 12]);
+     expect(cal.people.map((p) => p.email)).toEqual([...DEMO_CALENDAR_EMAILS]);
+     const hvac = packs.find((p) => p.key === "hvac")!;
+     for (const c of cal.calendars) expect(hvac.services!.map((s) => s.name), c.name).toContain(c.service);
+     expect(Object.keys(cal.prices).sort()).toEqual(hvac.services!.map((s) => s.name).sort());
++    expect(cal.ownServices).toEqual([{ name: "Emergency call", durationMin: 60, priceCents: 14900 }]); // review n3: the mockups' own service
++    for (const own of cal.ownServices) expect(hvac.services!.map((s) => s.name)).not.toContain(own.name);
+     const today = localDate(now, northside.timezone);
+     const local = (at: string) => new Intl.DateTimeFormat("en-CA", { timeZone: northside.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
+     for (const a of cal.appointments) {
+       const [day, time] = local(a.startsAt).split(", ") as [string, string];
+       const [, endTime] = local(a.endsAt).split(", ") as [string, string];
+       expect(day > today && day <= addDays(today, 14), `${a.startsAt} is in the next two weeks`).toBe(true);
+       expect([0, 6]).not.toContain(new Date(`${day}T12:00:00Z`).getUTCDay());
+       expect(time >= DEMO_WEEK.weekdays.opens && endTime <= DEMO_WEEK.weekdays.closes, `${a.startsAt} is inside the week`).toBe(true);
+       expect(cal.calendars[a.calendar]!.people).toContain(a.person);
+       expect(Date.parse(a.endsAt) - Date.parse(a.startsAt)).toBe(cal.calendars[a.calendar]!.durationMin * 60_000);

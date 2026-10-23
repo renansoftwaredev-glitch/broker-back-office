@@ -1,0 +1,912 @@
+85038a6d test(conversations): Task R4c-2 re-review r1-8: tests that kill the survivors, each checked by mutating and reverting: a team member's reply from the day before never stops the answer (R6, replyTo 0); a staff reply during the AI call hands nothing over (R9); "feel free to" in a reply is no price claim (R13, also killed by the unit test since round 1); a workflow's message after the text does not stop an Auto-pilot send (Q2, pgTAP); Auto-pilot already on is not checked against the count again (Q7, pgTAP); Q5 is killed by the r1-7 commit
+c1efbd71 fix(conversations): Task R4c-2 re-review r1-7: a burst given up after 3 tries is handed over only where Auto-pilot would answer: not in a conversation a person paused (kills Q5) nor within 24 hours of a team member's reply; pgTAP for each case and the handover otherwise, seen failing first, and each mutation checked killed
+7f2946ec fix(ai): Task R4c-2 re-review r1-6: linkLike reads the folded text (NFKC: a fullwidth dot or at sign counts), the ideographic dots as dots, and a spelled-out "dot com" or "[at]" as meant; vanity numbers and spelled digits still pass (no detector reads them without refusing ordinary words); unit test seen failing first
+88797072 fix(ai): Task R4c-2 re-review r1-5, Ruling EN364: Auto-pilot's prompt states the disclosure rule: asked whether this is a person, a bot or an automated reply, it says truthfully that it is the business's automated assistant and that a person can reply, and it never names a model, a vendor or a tool (claimProblems still hands over "AI" and tool names); unit test seen failing first
+f7e5f088 fix(conversations): Task R4c-2 re-review r1-4: the claims check drops the business's own name first (as claims.ts drops a lender's name), so a client named "Gemini Hair Studio" or "Copilot Auto Repair" can be answered, while an AI claim beside the name still hands over; integration test seen failing first
+d77976c7 fix(conversations): Task R4c-2 re-review r1-3: a send that may have gone (SEND_UNKNOWN) hands over as "unknown" ("its reply may have gone … check the thread"), and one the text service refused (SEND_FAILED, CONNECTION_INVALID, TEXT_TOO_LONG, ALREADY_FAILED) as "unsent"; only a sending rule's refusal is "blocked"; integration test seen failing first (Twilio 500 and 400)
+b60b79db fix(conversations): Task R4c-2 re-review r1-2, Ruling EN363: Auto-pilot never uses the contact's last text of the day: message_begin refuses an Auto-pilot text that would leave 0 under the daily cap (LAST_TEXT, send_gate's CAP_SMS count, under the send lock), and the sweep hands over ("cap") so the person can always reply; integration test seen failing first (2 reminders and 2 auto replies, the third hands over, the staff text goes)
+5f4f7375 fix(conversations): Task R4c-2 re-review r1-1: the business's hours hold a time or "today" only in a sentence that states the hours as hours and promises no visit, so "A technician can be there at 8:00 AM" and "We can come today at 5:00 PM" hand over again while "We close at 5:00 PM today" goes; a time the thread holds is fine anywhere; unit test seen failing first
+ src/lib/ai/link-like.ts                           | 15 ++++-
+ src/lib/ai/step.ts                                |  3 +-
+ src/lib/conversations/autopilot-rules.ts          | 24 ++++++--
+ src/lib/conversations/autopilot.ts                | 16 +++++-
+ supabase/migrations/20261020000632_ai_replies.sql | 21 ++++++-
+ supabase/tests/ai_replies.test.sql                | 49 +++++++++++++++-
+ supabase/tests/one_off_messages.test.sql          | 10 +++-
+ tests/integration/autopilot.test.ts               | 70 +++++++++++++++++++++++
+ tests/unit/ai/link-like.test.ts                   | 12 ++++
+ tests/unit/ai/step.test.ts                        |  3 +
+ tests/unit/automation/describe.test.ts            |  2 +
+ tests/unit/conversations/autopilot.test.ts        | 12 ++++
+ 12 files changed, 220 insertions(+), 17 deletions(-)
+diff --git a/src/lib/ai/link-like.ts b/src/lib/ai/link-like.ts
+index 387d5637..b086a69f 100644
+--- a/src/lib/ai/link-like.ts
++++ b/src/lib/ai/link-like.ts
+@@ -1,28 +1,39 @@
+ // Task R4c-2 review I2: the one detector for link-like text: a link with a scheme or "www.", a bare domain ("acmehvac.com/prep"), an email
+ // address or a phone number. The AI step refuses a text with any of them (FIXED_RULES forbid all four; nothing sends them unchecked), and
+ // Suggest reply masks the same email and phone shapes in what the AI reads (suggest.ts). Pure.
+-// ponytail: a missing space after a period ("fine.Thanks") reads as a domain and the text is refused; a handover is the safe side.
++// ponytail: a missing space after a period ("fine.Thanks") reads as a domain and the text is refused; a handover is the safe side. Vanity
++// numbers ("1-800-FLOWERS") and spelled digits pass: no detector reads them without refusing ordinary words.
++import { fold } from "@/lib/proposals/modules";
+ 
+ /** A link with a scheme, or one starting "www." (every AI step refuses these). */
+ export const SCHEME_LINK = /https?:\/\/|\bwww\./i;
+ // Fix round 1 of R4c-1 (review I1): an email address, and a phone-like number (7 or more digits with + ( ) . - or single spaces between them).
+ // Global, for replace(); linkLike tests copies without the flag.
+ export const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi;
+ // separators include the dash family (U+2010–U+2015) that Word, Outlook and pasted signatures write (R4c-1 re-review f1)
+ export const PHONE = /\+?\(?\d(?:[().+\-‐-―]*\s?[().+\-‐-―]*\d){6,}\)?/g;
+ // Labels joined by dots, ending in a top-level label of 2 or more letters: "acmehvac.com", "help.acme.co.uk/pay". "a.m.", "e.g.", "Dr." and
+ // "2.5" are not (their last label is one letter, or digits, or there is none).
+ const DOMAIN = /(?<![\p{L}\p{N}@.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?![\p{L}\p{N}-])/iu;
+ const EMAIL_ONE = new RegExp(EMAIL.source, "i");
+ const PHONE_ONE = new RegExp(PHONE.source);
+ 
+ export type LinkLike = "link" | "email" | "domain" | "phone";
+ 
++// Re-review r1-6: the text folded first (NFKC: a fullwidth dot or at sign is a dot or an at sign), the ideographic dots read as dots, and a
++// spelled-out "dot com" or "[at]" read as it is meant.
++const plain = (text: string) =>
++  fold(text)
++    .replace(/[\u3002\uff61]/g, ".")
++    .replace(/\s*[[(]\s*dot\s*[\])]\s*|\s+dot\s+(?=(?:com|net|org|io|co|us|biz|info|app)\b)/gi, ".")
++    .replace(/\s*[[(]\s*at\s*[\])]\s*/gi, "@");
++
+ /** The first kind of link-like text found, or null. */
+-export function linkLike(text: string): LinkLike | null {
++export function linkLike(raw: string): LinkLike | null {
++  const text = plain(raw);
+   if (SCHEME_LINK.test(text)) return "link";
+   if (EMAIL_ONE.test(text)) return "email";
+   if (DOMAIN.test(text)) return "domain";
+   if (PHONE_ONE.test(text)) return "phone";
+   return null;
+ }
+diff --git a/src/lib/ai/step.ts b/src/lib/ai/step.ts
+index 7dc32fb0..fdb5f1fd 100644
+--- a/src/lib/ai/step.ts
++++ b/src/lib/ai/step.ts
+@@ -13,20 +13,21 @@ import { z } from "zod";
+ import { AI_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
+ import { testBase } from "@/lib/connectors/test-override";
+ import { linkLike, SCHEME_LINK } from "./link-like";
+ import { aiCostMicrocents } from "./prices";
+ 
+ // Task R4b-3: "call" is a call's three-line summary (what they wanted, what was agreed, the next step) on Claude Haiku 5.5 (the brief;
+ // verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the masked transcript only.
+ // Task R4c-1: "reply" is the composer's suggested reply (the business's next message in the thread) on Claude Haiku 5.5, the cheapest that
+ // writes well (the brief; verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the
+ // reply's own whitelisted inputs (REPLY_INPUT_KEYS): a text is at most REPLY_SMS_MAX, an email at most DRAFT_MAX.
++// Ruling EN364: asked, Auto-pilot says truthfully that it is the business's automated assistant; it never names a model, a vendor or a tool.
+ // Task R4c-2: "autopilot" is Auto-pilot's answer to an inbound text, { action: reply | handover, text, reason }, on Claude Haiku 5.5 from the
+ // reply's keys; a reply passes a text's checks (as "reply" on sms), a handover sends nothing and says why (`handover`).
+ export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply" | "autopilot";
+ export const AI_MODELS = {
+   classify: "claude-haiku-5-5",
+   draft: "claude-sonnet-5-5",
+   summarize: "claude-sonnet-5-5",
+   call: "claude-haiku-5-5",
+   reply: "claude-haiku-5-5",
+   autopilot: "claude-haiku-5-5",
+@@ -117,21 +118,21 @@ export type AutoHandover = "person" | "unsure" | "topic";
+ const TASKS = {
+   classify: (labels: string[]) => `Sort the input into exactly one of these labels: ${labels.join(", ")}. Answer with that label, or with "none" when no label fits.`,
+   draft: (instructions: string) =>
+     `Write one message for the business to send. ${instructions.trim()} Plain text, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, no placeholders in braces, no signature line with a name.`,
+   summarize: () => `Summarize the input as a short note for the business's team, at most ${NOTE_MAX.toLocaleString("en-US")} characters.`,
+   call: () =>
+     `The input is the transcript of one phone call or voicemail. Lines starting "Contact:" are the customer, lines starting "Team:" are the business. Summarize it for the business's team as what the caller wanted, what was agreed and the next step: one short plain sentence each, at most ${CALL_LINE_MAX} characters, no line breaks. Write "Nothing agreed." or "No next step." when the call has none. Use only what the transcript says.`,
+   reply: (channel: "sms" | "email") =>
+     `The input holds the newest messages of one conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. Write the business's next reply to the customer as ${channel === "sms" ? `one text message, at most ${REPLY_SMS_MAX} characters. Plain characters only: straight quotes and apostrophes, no emoji` : `the body of one email, at most ${DRAFT_MAX.toLocaleString("en-US")} characters, with no subject line`}. Short, plain and friendly. Answer only from what the conversation and the facts given say. Never promise a price, a date or a time that the thread does not already hold. No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it. "business.hours", when given, says whether the business is open now and its hours: never promise a time outside them.`,
+   autopilot: () =>
+-    `The input holds the newest messages of one text conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. You answer for the business while no one is free. Answer with action "reply" and the business's next reply as one text message, at most ${REPLY_SMS_MAX} characters, plain characters only: straight quotes and apostrophes, no emoji. Short, plain and friendly; answer only from what the conversation and the facts given say. Answer with action "handover", an empty text and a reason instead when the customer asks for a person (reason "person"); when the conversation is about money, prices, fees, payments, funding, credit or loans, or a date or time the thread does not already hold (reason "topic"); or when you are not sure the conversation and the facts given answer it (reason "unsure"). Otherwise the reason is "none". No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it. "business.hours", when given, says whether the business is open now and its hours: never promise a time outside them.`,
++    `The input holds the newest messages of one text conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. You answer for the business while no one is free. Answer with action "reply" and the business's next reply as one text message, at most ${REPLY_SMS_MAX} characters, plain characters only: straight quotes and apostrophes, no emoji. Short, plain and friendly; answer only from what the conversation and the facts given say. Answer with action "handover", an empty text and a reason instead when the customer asks for a person (reason "person"); when the conversation is about money, prices, fees, payments, funding, credit or loans, or a date or time the thread does not already hold (reason "topic"); or when you are not sure the conversation and the facts given answer it (reason "unsure"). Otherwise the reason is "none". No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it. "business.hours", when given, says whether the business is open now and its hours: never promise a time outside them. If the customer asks whether this is a person, a bot or an automated reply, say truthfully that it is the business's automated assistant and that a person can reply; never name a model, a vendor or a tool, and never write the words AI or chatbot.`,
+ };
+ 
+ export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply">; channel?: never } | { kind: "reply"; channel: "sms" | "email" }) & {
+   input: Partial<Record<string, string>>;
+   guardrails: string[]; // the pack's ai_scripts.never lines
+   facts?: string[]; // the pack's ai_scripts.jobs: what this business uses AI for
+   labels?: string[]; // classify
+   instructions?: string; // draft
+   model?: "default" | "opus";
+   client?: Anthropic;
+diff --git a/src/lib/conversations/autopilot-rules.ts b/src/lib/conversations/autopilot-rules.ts
+index 5de53d74..4546c414 100644
+--- a/src/lib/conversations/autopilot-rules.ts
++++ b/src/lib/conversations/autopilot-rules.ts
+@@ -2,37 +2,41 @@
+ // instead of answering: the contact asks for a person; money, prices, payments, funding or credit come up; it has answered AUTO_PER_DAY
+ // times in that conversation today; or its reply names a day or time the thread does not hold. When it is paused in a conversation: a
+ // person paused it (until turned back on), a handover (until a team member replies), a team member's reply (STAFF_PAUSE_MS after it).
+ // Ruling EN358: a text that comes while the business is closed or in the contact's quiet hours waits for both to allow, and is handed over
+ // ("late") once it is 12 hours old [A] (the queue's own rule: ai_reply_claim, ai_reply_done).
+ export const UNLOCK_AT = 20; // [A] EN339: suggested replies sent before Auto-pilot can be turned on
+ export const SETTLE_SECONDS = 60; // [A] a burst of texts gets one answer
+ export const AUTO_PER_DAY = 3; // [A] auto replies per conversation in 24 hours
+ export const STAFF_PAUSE_MS = 24 * 3_600_000; // [A] a team member's reply pauses it in that conversation
+ 
+-export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim" | "blocked" | "failed" | "crossed";
++export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim" | "blocked" | "failed" | "crossed" | "cap" | "unknown" | "unsent";
+ export type AiPause = "paused" | HandoverReason;
+ 
+ /** Why it handed over, after "Auto-pilot handed this to a person: the contact ..." (staff only). */
+ export const HANDOVER_WORDS: Record<HandoverReason, string> = {
+   person: "the contact asked for a person",
+   unsure: "it was not sure how to answer",
+   checks: "its reply broke a rule, so nothing was sent",
+   limit: `it already answered ${AUTO_PER_DAY} times today in this conversation`,
+   topic: "the contact asked about money, prices, dates or funding",
+   used_up: "this month's AI replies are used up",
+   late: "it could not answer within 12 hours (the business was closed, or it was the contact's quiet hours)",
+   claim: "its reply named AI or a tool, or made a promise, so nothing was sent",
+   // review m2: the ends that used to leave no one told
+   blocked: "a sending rule stopped its reply, so nothing was sent",
+   failed: "it could not answer after 3 tries", // also written by ai_reply_claim (the migration), which gives such a burst up
+   crossed: "a new text came in while it was answering",
++  cap: "its reply would have used the contact's last text of the day, so that one is kept for you", // Ruling EN363
++  // re-review r1-3: a lost send may have gone; a refused one is the text service's, not a sending rule
++  unknown: "its reply may have gone (the text service did not answer), so check the thread before you reply",
++  unsent: "the text service did not take its reply, so nothing was sent",
+ };
+ 
+ const PERSON = /\b(?:person|human|agent|manager|representative|operator|call me|(?:talk|speak) (?:to|with) (?:someone|somebody|anyone|a real))\b/i;
+ // review m4: also expensive, cheap, afford, rates, dollars, budget, cash, and "free" as a price ("is free", "for free"; not "free to")
+ const TOPIC =
+   /\$|\bhow much\b|\b(?:price|prices|pricing|cost|costs|fee|fees|charge|charges|pay|paying|payment|payments|refund|refunds|invoice|invoices|bill|billing|quote|quotes|estimate|estimates|discount|deposit|money|financing|finance|loan|loans|credit|funding|fund|lender|expensive|inexpensive|cheap|cheaper|cheapest|afford|affordable|rate|rates|dollar|dollars|budget|cash)\b|\bfree\b(?!\s+to\b)/i;
+ 
+ export const asksForPerson = (text: string) => PERSON.test(text);
+ export const touchesTopic = (text: string) => TOPIC.test(text);
+ 
+@@ -46,29 +50,37 @@ export function beforeCall({ burst, autoToday }: { burst: string[]; autoToday: n
+ 
+ const DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday";
+ const MONTHS = "january|february|march|april|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+ // review m3: relative times too ("this afternoon", "in an hour", "noon")
+ const RELATIVE = "today|tonight|tomorrow|next week|this (?:morning|afternoon|evening|weekend|week)|noon|midnight|in an hour|in a few (?:minutes|hours)|in \\d+ (?:min(?:ute)?s?|h(?:ou)?rs?)";
+ const WHEN = new RegExp(`\\b(?:${DAYS}|${MONTHS}|${RELATIVE})\\b|\\bmay \\d|\\b\\d{1,2}(?::\\d{2})?\\s?(?:a\\.?m\\.?|p\\.?m\\.?)|\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`, "gi");
+ const norm = (text: string) => text.toLowerCase().replace(/[\s.]/g, "");
+ 
+ const CALENDAR = new RegExp(`^(?:${DAYS}|${MONTHS})$`, "i");
+ 
+-/** A reply that names a day or time the thread does not hold is unsure; one about money or funding is a topic; else null. Review m3: the
+- *  business's own hours (`hours`, the AI's business.hours) are held for times and "today", never for a day or month name, so a reply quoting
+- *  today's closing time goes and "See you Friday" still hands over.
+- *  ponytail: "today" is held while the hours say open (or opens today), so "we can come today" goes then too; the prompt forbids it. */
++// re-review r1-1: a sentence that states the business's hours, and one that promises a visit
++const HOURS_TALK = /\b(?:open|opens|opening|close|closes|closing|closed|hours)\b/i;
++const VISIT = /\b(?:come|coming|be there|arrive|arriving|visit|technician|tech|crew|appointment|book|booked|schedule|scheduled|see you|stop by|drop by|on the way)\b/i;
++
++/** A reply that names a day or time the thread does not hold is unsure; one about money or funding is a topic; else null. Review m3 and
++ *  re-review r1-1: the business's own hours (`hours`, the AI's business.hours) hold a time or "today" only in a sentence that states the hours
++ *  as hours ("We close at 5:00 PM today") and promises no visit ("A technician can be there at 8:00 AM" hands over); never a day or month
++ *  name ("See you Friday" hands over). A time the thread itself holds is fine anywhere. */
+ export function replyProblem(reply: string, thread: string, hours = ""): "unsure" | "topic" | null {
+   if (touchesTopic(reply)) return "topic";
+   const held = norm(thread);
+   const fromHours = norm(hours);
+-  for (const when of reply.match(WHEN) ?? []) if (!held.includes(norm(when)) && (CALENDAR.test(when) || !fromHours.includes(norm(when)))) return "unsure";
++  for (const sentence of reply.split(/(?<=[.!?])\s+(?=[A-Z])/)) {
++    const statesHours = HOURS_TALK.test(sentence) && !VISIT.test(sentence);
++    for (const when of sentence.match(WHEN) ?? [])
++      if (!held.includes(norm(when)) && !(statesHours && !CALENDAR.test(when) && fromHours.includes(norm(when)))) return "unsure";
++  }
+   return null;
+ }
+ 
+ /** Whether Auto-pilot is paused in a conversation now, and why. */
+ export function pauseOf({ aiPause, aiPausedAt, lastStaffAt, now }: { aiPause: string | null; aiPausedAt: string | null; lastStaffAt: string | null; now: Date }): "paused" | "handover" | "staff" | null {
+   if (aiPause === "paused") return "paused";
+   const staff = lastStaffAt ? Date.parse(lastStaffAt) : null;
+   if (aiPause && aiPausedAt && (staff === null || staff <= Date.parse(aiPausedAt))) return "handover";
+   if (staff !== null && now.getTime() - staff < STAFF_PAUSE_MS) return "staff";
+   return null;
+diff --git a/src/lib/conversations/autopilot.ts b/src/lib/conversations/autopilot.ts
+index 795b1e50..901e1548 100644
+--- a/src/lib/conversations/autopilot.ts
++++ b/src/lib/conversations/autopilot.ts
+@@ -22,20 +22,23 @@ import { DbError } from "@/lib/automation/errors";
+ import { claimProblems } from "@/lib/funding/claims";
+ import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
+ import type { Providers } from "@/lib/automation/run";
+ import type { Database } from "@/lib/database.types";
+ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
+ import { hoursInput, hoursState } from "./hours";
+ import { replyInput, THREAD_MESSAGES, threadIds } from "./suggest";
+ 
++// the one-off send's answers when the text service (not a sending rule) did not take the text
++const UNSENT = new Set(["SEND_FAILED", "CONNECTION_INVALID", "TEXT_TOO_LONG", "ALREADY_FAILED"]);
++
+ export const AI_REPLY_BATCH = 5; // [A] conversations claimed per tick
+ // [A] the time one is given: a tick claims no more than its time left allows. ponytail: a reply started just before the deadline may run
+ // AI_TIMEOUT_MS (20 s) and its send past it, inside the route's 60 s; a per-call deadline if replies get slow
+ const AI_REPLY_MS = 3_000;
+ 
+ /** Task R4c-2: the send's request id for the burst ending at the newest text: a retried claim finds the message already made and never sends twice. */
+ export function autoRequestId(clientId: number, newestTextId: number): string {
+   const hex = createHash("sha256").update(`auto-reply:${clientId}:${newestTextId}`).digest("hex");
+   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+ }
+@@ -125,20 +128,23 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
+   const input = replyInput({
+     messages: lines,
+     firstName,
+     stage: (deal.data?.[0] as { pipeline_stages: { name: string } | null } | undefined)?.pipeline_stages?.name ?? null,
+     business: client.name,
+     hours: hoursInput({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now }),
+   });
+   // review m9: the deal's internal stage name never reaches an unattended reply (a suggestion, read by a person first, keeps it)
+   const autoInput = { ...input };
+   delete autoInput["stage.name"];
++  // re-review r1-4: the business's own name ("Gemini Hair Studio") is not a tool word, as claims.ts drops a lender's name
++  const ownName = client.name.trim() ? new RegExp(client.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
++  const claims = (text: string) => claimProblems(ownName ? text.replace(ownName, " ") : text).length > 0;
+   const spent = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
+   // the plan's written reply, taken before the call and once per burst (a retry after Claude did not answer reuses it): false at the limit
+   const take = async () =>
+     !facts!.plan_counts ||
+     must(await db.rpc("ai_reply_take", { p_conversation_id: row.conversation_id, p_lock: row.locked_until, p_key: newest.id }), "count the written replies") !== "limit";
+ 
+   const pause = conversation.data as { ai_pause: string | null; ai_paused_at: string | null };
+   const lastStaffAt = (staff.data?.[0] as { created_at: string } | undefined)?.created_at ?? null;
+   const state = hoursState({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now });
+   if (switches.auto_pilot && pauseOf({ aiPause: pause.ai_pause, aiPausedAt: pause.ai_paused_at, lastStaffAt, now }) === null) {
+@@ -167,21 +173,21 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
+     } catch (failure) {
+       if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
+       if (failure.usage) await spent(failure.usage);
+       return handover("checks");
+     }
+     await spent(out);
+     if (out.handover) return handover(out.handover);
+     const problem = replyProblem(out.output, input["thread.messages"] ?? "", input["business.hours"] ?? "");
+     if (problem) return handover(problem);
+     // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes)
+-    if (claimProblems(out.output).length > 0) return handover("claim");
++    if (claims(out.output)) return handover("claim");
+     const to = await readRecipient(admin, contactId);
+     if (!to || to.clientId !== row.client_id) return "skipped";
+     const result = await sendOneOff(
+       db,
+       to,
+       {
+         channel: "sms",
+         subject: "",
+         body: out.output,
+         requestId,
+@@ -191,27 +197,31 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
+         ...(newest.client_number && { from: newest.client_number }), // from the number the contact texted
+         aiAssist: "auto",
+         replyTo: newest.id, // review I3: a team member's reply since stops it, under the send lock
+         aiSources: { keys: Object.keys(autoInput), messages: threadIds(lines) }, // review m1: the messages the AI read
+       },
+       { sms: providers.sms },
+     );
+     if (result.ok) return "sent";
+     // review m2a: a gate's refusal (consent, a cap, a zone) or a failed send: nothing went and nothing is retried, so a person is told; a
+     // team member's reply since (STAFF_REPLIED, review I3) already answered it
+-    return result.code === "STAFF_REPLIED" ? "skipped" : handover("blocked");
++    if (result.code === "STAFF_REPLIED") return "skipped";
++    if (result.code === "LAST_TEXT") return handover("cap"); // Ruling EN363: the contact's last text of the day is a person's
++    // re-review r1-3: a send that may have gone, or one the text service refused, says so; anything else is a sending rule
++    if (result.code === "SEND_UNKNOWN") return handover("unknown");
++    return handover(UNSENT.has(result.code) ? "unsent" : "blocked");
+   }
+ 
+   if (!switches.auto_suggest || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
+   let out: Awaited<ReturnType<typeof runAiStep>>;
+   try {
+     out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
+   } catch (failure) {
+     if (!(failure instanceof AiError) || failure.retryable) throw failure;
+     if (failure.usage) await spent(failure.usage);
+     return "skipped";
+   }
+   await spent(out);
+-  if (claimProblems(out.output).length > 0) return "skipped"; // review I1: such a suggestion is never offered
++  if (claims(out.output)) return "skipped"; // review I1: such a suggestion is never offered
+   must(await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID() }), "store the suggestion");
+   return "suggested";
+ }
+diff --git a/supabase/migrations/20261020000632_ai_replies.sql b/supabase/migrations/20261020000632_ai_replies.sql
+index f59b31fb..8ae28360 100644
+--- a/supabase/migrations/20261020000632_ai_replies.sql
++++ b/supabase/migrations/20261020000632_ai_replies.sql
+@@ -153,20 +153,29 @@ begin
+   end if;
+   v_gate := private.send_gate(p_client_id, p_contact_id, v_channel, v_purpose, null, p_send ->> 'kind', p_send ->> 'content_class',
+                               coalesce((p_send ->> 'send_anyway')::boolean, false), now());
+   -- the gate checks a text's number (NO_PHONE); an email needs an address too
+   if v_gate ->> 'decision' = 'send' and v_channel = 'email' and v_email is null then
+     v_gate := v_gate || '{"decision": "block", "reason": "NO_EMAIL", "fallback": "task"}';
+   end if;
+   if v_gate ->> 'decision' is distinct from 'send' then
+     return jsonb_build_object('go', false) || v_gate;
+   end if;
++  -- Ruling EN363: Auto-pilot never takes the contact's last text of the day (send_gate's CAP_SMS count over 24 hours), so the person it hands
++  -- over to can always reply ({go: false, reason: LAST_TEXT})
++  if v_assist = 'auto' and v_channel = 'sms'
++     and (select count(*) from public.messages m
++          where m.client_id = p_client_id and m.contact_id = p_contact_id and m.direction = 'out' and m.channel = 'sms'
++            and m.status = any (array['sending', 'sent', 'delivered', 'unknown', 'demo']) and m.created_at > now() - interval '24 hours') + 1
++         >= (select s.sms_per_day from public.messaging_settings s where s.client_id = p_client_id) then
++    return jsonb_build_object('go', false, 'decision', 'block', 'reason', 'LAST_TEXT');
++  end if;
+ 
+   -- the redact_message trigger stores the masked copy (Task 5)
+   insert into public.messages (client_id, contact_id, channel, direction, purpose, kind, status, provider, subject, body, request_id, sent_by,
+                                ai_assist, ai_sources)
+   values (p_client_id, p_contact_id, v_channel, 'out', v_purpose, p_send ->> 'kind', 'sending', p_send ->> 'provider', p_send ->> 'subject',
+           p_send ->> 'body', v_request, v_user, v_assist, case when v_assist is not null then p_send -> 'ai_sources' end)
+   returning id into v_message;
+   return jsonb_build_object('go', true, 'message_id', v_message, 'first_sms', coalesce((v_gate ->> 'first_sms')::boolean, false),
+                             'to', to_jsonb(case when v_channel = 'sms' then v_phone else v_email end));
+ end;
+@@ -279,21 +288,21 @@ begin
+   on conflict (client_id) do update set auto_pilot = excluded.auto_pilot, auto_suggest = excluded.auto_suggest;
+ end;
+ $$;
+ revoke execute on function public.ai_replies_set(bigint, boolean, boolean) from public, anon, authenticated, service_role;
+ grant execute on function public.ai_replies_set(bigint, boolean, boolean) to authenticated;
+ 
+ -- ---------------------------------------------------------------- 5. the pause in a conversation
+ 
+ alter table public.conversations
+   add column ai_pause text constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed',
+-                                                                         'crossed')),
++                                                                         'crossed', 'cap', 'unknown', 'unsent')),
+   add column ai_paused_at timestamptz,
+   add constraint conversations_ai_paused_check check ((ai_pause is null) = (ai_paused_at is null));
+ 
+ -- "Pause Auto-pilot here" (on) and "Turn Auto-pilot back on here" (off, which also ends a handover's pause). Any member who reaches the
+ -- conversation; one they do not reach reads as one that does not exist (CV001).
+ create function public.conversation_ai_pause(p_id bigint, p_on boolean) returns void
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   v_id bigint := private.conversation_mine(p_id);
+@@ -349,40 +358,45 @@ begin
+ end;
+ $$;
+ revoke execute on function public.ai_reply_queue_add(bigint, bigint, int) from public, anon, authenticated, service_role;
+ grant execute on function public.ai_reply_queue_add(bigint, bigint, int) to service_role;
+ 
+ -- The due conversations, across clients, each with a 2-minute lease: [{conversation_id, client_id, contact_id, locked_until, quiet_until,
+ -- late}]. A row whose client is deleted or paused, or whose contact stopped texts or has Do not disturb for texts, is dropped (nothing could
+ -- be sent, and no AI is spent on it). `quiet_until`: the end of the contact's quiet hours when they are on now, else null (Auto-pilot
+ -- waits for it, EN358; a suggestion may still be written). `late`: the burst's newest text is 12 hours old or more [A] (EN358: Auto-pilot
+ -- hands it over instead of answering). A row tried 3 times [A] without being let go is given up; with Auto-pilot on and the conversation
+--- not paused, it is handed over first ('failed', review m2: never dropped with no one told), keyed on the contact's newest text.
++-- not paused (by a person, a handover, or a team member's reply within 24 hours), it is handed over first ('failed', review m2: never
++-- dropped with no one told), keyed on the contact's newest text.
+ create function public.ai_reply_claim(p_limit int) returns jsonb
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   r record;
+   g record;
+   v_out jsonb := '[]';
+   v_lock timestamptz;
+ begin
+   if p_limit is null or p_limit < 1 then
+     raise exception 'p_limit must be 1 or more' using errcode = '22023';
+   end if;
+   for g in
+     select q.conversation_id, q.client_id, v.contact_id, k.first_name
+     from private.ai_reply_queue q
+     join public.conversations v on v.id = q.conversation_id
+     join public.contacts k on k.id = v.contact_id
+     join public.client_ai_replies s on s.client_id = q.client_id and s.auto_pilot
+     where q.tries >= 3 and q.locked_until < clock_timestamp() and v.ai_pause is null
++      -- re-review r1-7: nor within 24 hours of a team member's reply (Auto-pilot is paused there too)
++      and not exists (select 1 from public.messages m
++                      where m.client_id = q.client_id and m.contact_id = v.contact_id and m.direction = 'out' and m.sent_by is not null
++                        and m.created_at > clock_timestamp() - interval '24 hours')
+   loop
+     perform public.ai_reply_handover(g.client_id, g.conversation_id, 'failed',
+                                      'Reply to ' || coalesce(left(nullif(btrim(g.first_name), ''), 100), 'this contact') || ': it could not answer after 3 tries',
+                                      coalesce((select max(m.id) from public.messages m where m.contact_id = g.contact_id and m.direction = 'in'), 0)::text);
+   end loop;
+   delete from private.ai_reply_queue q where q.tries >= 3 and q.locked_until < clock_timestamp();
+   for r in
+     select q.conversation_id, q.client_id, q.queued_at, v.contact_id, k.phone
+     from private.ai_reply_queue q
+     join public.conversations v on v.id = q.conversation_id
+@@ -480,21 +494,22 @@ grant execute on function public.ai_reply_take(bigint, bigint, timestamptz, bigi
+ 
+ -- `p_key`: the newest text's id, so a retried handover makes no second task. The tag is added once (a contact keeps at most 50 tags, as
+ -- tag_add) and offered in the inbox's tag filter.
+ create function public.ai_reply_handover(p_client_id bigint, p_conversation_id bigint, p_reason text, p_title text, p_key text) returns void
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   v_contact bigint;
+   v_owner uuid;
+ begin
+-  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed', 'crossed') then
++  if p_reason is null or p_reason not in ('person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked', 'failed', 'crossed',
++                                         'cap', 'unknown', 'unsent') then
+     raise exception 'unknown handover reason' using errcode = '22023';
+   end if;
+   if p_title is null or char_length(btrim(p_title)) not between 1 and 200 or p_key is null or p_key !~ '^[A-Za-z0-9_-]{1,40}$' then
+     raise exception 'a handover needs a title and a key' using errcode = '22023';
+   end if;
+   select v.contact_id into v_contact from public.conversations v where v.id = p_conversation_id and v.client_id = p_client_id for update;
+   if v_contact is null then
+     raise exception 'conversation not found' using errcode = 'CV001';
+   end if;
+   update public.conversations v set ai_pause = p_reason, ai_paused_at = now() where v.id = p_conversation_id;
+diff --git a/supabase/tests/ai_replies.test.sql b/supabase/tests/ai_replies.test.sql
+index 4459599f..c4cec5e3 100644
+--- a/supabase/tests/ai_replies.test.sql
++++ b/supabase/tests/ai_replies.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(81);
++select plan(92);
+ 
+ -- Self-contained (as reply_suggest.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+ end $$;
+ 
+ -- Task R4c-2: business hours, the suggestion nonce and the unlock count, Auto-pilot and auto-suggest switches, the per-conversation pause,
+@@ -159,20 +159,29 @@ reset role;
+ update agencies set is_demo = false where name = 'agency-1';
+ update client_ai_replies set auto_pilot = true, auto_suggest = true where client_id = (select a from fx);
+ -- review m8: only a switch going on is checked, so one that is on can always be turned off, even once the client lost AI
+ insert into client_ai_replies (client_id, auto_pilot, auto_suggest) values ((select n from fx), true, true);
+ select pg_temp.as_user((select m from fx));
+ set local role authenticated;
+ select lives_ok($$select public.ai_replies_set((select n from fx), false, true)$$, 'a client that lost AI turns Auto-pilot off, the other switch staying on');
+ select lives_ok($$select public.ai_replies_set((select n from fx), false, false)$$, 'and the other one off');
+ select throws_ok($$select public.ai_replies_set((select n from fx), false, true)$$, 'AR001', null, 'but never back on');
+ reset role;
++-- re-review r1-8 (Q7): Auto-pilot already on is not checked against the count again (it fell under 20: a sent suggestion failed later)
++update messages set status = 'failed' where id = (select min(id) from messages where client_id = (select a from fx) and ai_assist = 'suggested');
++select pg_temp.as_user((select m from fx));
++set local role authenticated;
++select is(public.ai_replies_unlock((select a from fx)), 19, 'the count fell to 19');
++select lives_ok($$select public.ai_replies_set((select a from fx), true, false)$$, 'Auto-pilot already on stays on (the other switch turned off)');
++reset role;
++update messages set status = 'sent' where id = (select min(id) from messages where client_id = (select a from fx) and ai_assist = 'suggested');
++update client_ai_replies set auto_pilot = true, auto_suggest = true where client_id = (select a from fx);
+ 
+ -- ---------------------------------------------------------------- pause here
+ 
+ select pg_temp.as_user((select s from fx));
+ set local role authenticated;
+ select lives_ok($$select public.conversation_ai_pause((select conv from fx), true)$$, 'a member pauses Auto-pilot in a conversation');
+ select is((select ai_pause from conversations where id = (select conv from fx)), 'paused', 'it reads paused');
+ select lives_ok($$select public.conversation_ai_pause((select conv from fx), false)$$, 'and turns it back on');
+ select is((select ai_pause from conversations where id = (select conv from fx)), null, 'no pause');
+ reset role;
+@@ -241,20 +250,58 @@ set local role service_role;
+ -- review m10 (S12): a contact with Do not disturb for texts is dropped at the claim, so no AI is spent on it
+ reset role;
+ insert into contact_dnd (client_id, contact_id, channel, source) values ((select a from fx), (select bo from fx), 'sms', 'manual');
+ set local role service_role;
+ select is(public.ai_reply_queue_add((select a from fx), (select bo from fx), 0), true, 'a text from a contact with Do not disturb is queued');
+ select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'and never handed out by the claim');
+ reset role;
+ select is((select count(*) from private.ai_reply_queue where conversation_id = (select conv_bo from fx)), 0::bigint, 'its row is dropped');
+ delete from contact_dnd where contact_id = (select bo from fx);
+ set local role service_role;
++-- re-review r1-7 and r1-8 (Q5): a burst given up after 3 tries is handed over only where Auto-pilot would answer: never in a conversation a
++-- person paused, nor within 24 hours of a team member's reply; otherwise it is ('failed', with the usual task)
++reset role;
++create function pg_temp.give_up() returns void language sql as $$
++  insert into private.ai_reply_queue (conversation_id, client_id, queued_at, due_at, locked_until, tries)
++  values ((select conv from fx), (select a from fx), now(), now(), clock_timestamp() - interval '1 second', 3);
++$$;
++-- the suggested replies sent to Ann above are a member's messages: a day old here, so each case below tests one thing
++update messages set created_at = now() - interval '25 hours' where contact_id = (select ann from fx) and direction = 'out' and sent_by is not null;
++update conversations set ai_pause = 'paused', ai_paused_at = now() where id = (select conv from fx);
++select pg_temp.give_up();
++set local role service_role;
++select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'a burst tried 3 times is given up');
++reset role;
++select is((select ai_pause from conversations where id = (select conv from fx)), 'paused', 'in a conversation a person paused it is not handed over');
++select is((select count(*) from tasks where contact_id = (select ann from fx)), 0::bigint, 'and no task is made');
++update conversations set ai_pause = null, ai_paused_at = null where id = (select conv from fx);
++insert into messages (client_id, contact_id, channel, direction, purpose, status, body, sent_by)
++values ((select a from fx), (select ann from fx), 'sms', 'out', 'transactional', 'sent', 'On it.', (select m from fx));
++select pg_temp.give_up();
++set local role service_role;
++select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'given up again');
++reset role;
++select is((select ai_pause from conversations where id = (select conv from fx)), null, 'within 24 hours of a team member''s reply it is not handed over');
++select is((select count(*) from tasks where contact_id = (select ann from fx)), 0::bigint, 'and no task is made');
++update messages set created_at = now() - interval '25 hours' where contact_id = (select ann from fx) and body = 'On it.';
++select pg_temp.give_up();
++set local role service_role;
++select is(jsonb_array_length(public.ai_reply_claim(10)), 0, 'given up a third time');
++reset role;
++select is((select ai_pause from conversations where id = (select conv from fx)), 'failed', 'otherwise it is handed over as failed');
++select is((select count(*) from tasks where contact_id = (select ann from fx) and title = 'Reply to Ann: it could not answer after 3 tries'), 1::bigint, 'with the usual task');
++-- back to before, for the handover section
++delete from tasks where contact_id = (select ann from fx);
++delete from messages where contact_id = (select ann from fx) and body = 'On it.';
++update conversations set ai_pause = null, ai_paused_at = null where id = (select conv from fx);
++update contacts set tags = '{}' where id = (select ann from fx);
++set local role service_role;
+ select throws_ok($$select * from private.ai_reply_queue$$, '42501', null, 'the queue is private');
+ reset role;
+ select pg_temp.as_user((select m from fx));
+ set local role authenticated;
+ select throws_ok($$select public.ai_reply_claim(1)$$, '42501', null, 'members cannot claim');
+ reset role;
+ 
+ -- ---------------------------------------------------------------- the handover
+ 
+ set local role service_role;
+diff --git a/supabase/tests/one_off_messages.test.sql b/supabase/tests/one_off_messages.test.sql
+index db78ce4f..8893715c 100644
+--- a/supabase/tests/one_off_messages.test.sql
++++ b/supabase/tests/one_off_messages.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(34);
++select plan(35);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -139,20 +139,28 @@ select throws_ok($$select message_begin((select a from fx), (select k from fx),
+ -- review I3: a team member's message after the text it answers stops an Auto-pilot send, under the contact's send lock
+ reset role;
+ create temp table answered as select max(id) as id from messages where contact_id = (select k from fx);
+ grant select on answered to service_role;
+ insert into messages (client_id, contact_id, channel, direction, purpose, status, body, sent_by)
+ values ((select a from fx), (select k from fx), 'email', 'out', 'transactional', 'sent', 'On it.', '11111111-1111-1111-1111-111111111111');
+ set local role service_role;
+ select is(message_begin((select a from fx), (select k from fx),
+                         pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000013', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select id from answered)))),
+           '{"go": false, "decision": "block", "reason": "STAFF_REPLIED"}', 'a team member replied after the text: the Auto-pilot send is stopped');
++-- re-review r1-8 (Q2): only a team member's message stops it: a workflow's (no sender) after the text does not
++reset role;
++insert into messages (client_id, contact_id, channel, direction, purpose, status, body)
++values ((select a from fx), (select k from fx), 'email', 'out', 'transactional', 'sent', 'Your visit is Thursday.');
++set local role service_role;
++select is(message_begin((select a from fx), (select k from fx),
++                        pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000015', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select max(id) from messages where contact_id = (select k from fx) and sent_by is not null)))) ->> 'go',
++          'true', 'a workflow''s message after the text does not stop it');
+ select is(message_begin((select a from fx), (select k from fx),
+                         pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000014', jsonb_build_object('user_id', null, 'ai_assist', 'auto', 'ai_sources', '{}'::jsonb, 'reply_to', (select max(id) from messages where contact_id = (select k from fx))))) ->> 'go',
+           'true', 'nothing after the text it answers: it goes');
+ 
+ -- ---------------------------------------------------------------- refusals
+ 
+ select throws_ok($$select message_finish((select a from fx), 1, 'done', null, null)$$, '22023', null, 'the status is sent, failed or unknown');
+ select throws_ok($$select message_begin((select a from fx), (select bk from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000006'))$$, '23503', null,
+                  'a contact of another client is refused');
+ select throws_ok($$select message_begin((select x from fx), (select xk from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000007'))$$, '23503', null,
+diff --git a/tests/integration/autopilot.test.ts b/tests/integration/autopilot.test.ts
+index 6165a3ab..5d4ee32e 100644
+--- a/tests/integration/autopilot.test.ts
++++ b/tests/integration/autopilot.test.ts
+@@ -10,20 +10,21 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ vi.mock("next/cache", () => ({ refresh: () => undefined }));
+ vi.mock("@/lib/conversations/autopilot-rules", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/conversations/autopilot-rules")>()), SETTLE_SECONDS: 0 }));
+ vi.mock("@/lib/ai/step", async (importOriginal) => {
+   const real = await importOriginal<typeof import("@/lib/ai/step")>();
+   return { ...real, runAiStep: vi.fn(real.runAiStep) };
+ });
+ 
+ import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
++import { sendContactMessage } from "@/lib/actions/messages";
+ import { AiError, runAiStep } from "@/lib/ai/step";
+ import { handleInboundSms } from "@/lib/connectors/sms-inbound";
+ import { drainAiReplies } from "@/lib/conversations/autopilot";
+ import { HANDOVER_WORDS } from "@/lib/conversations/autopilot-rules";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+ import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
+ import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
+ 
+ const admin = localAdmin();
+@@ -359,46 +360,87 @@ test("money comes up, or the model is unsure: handed over; an answer with an amo
+ 
+ test("a team member's reply pauses it in that conversation for 24 hours", async () => {
+   const c = await client("Staff");
+   ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "On it.", sent_by: owner.id }).select("id"), "a team member replies");
+   await textIn(c, "Thanks! Should I clear space?");
+   expect(await sweep()).toBe(0);
+   expect(aiCalls()).toBe(0);
+   expect((await conversation(c)).ai_pause).toBeNull();
+ });
+ 
++// Re-review r1-4: the business's own name is not a tool word ("Gemini Hair Studio"), as claims.ts drops a lender's name; a tool word beside
++// it still hands over
++test("a business named with a tool word can still be answered; an AI claim beside the name still hands over", async () => {
++  const c = await client("Gemini Hair Studio");
++  await textIn(c, "Should I clear some space around the unit?");
++  claude.answer = { action: "reply", text: `Thanks for texting ${c.name}! A stylist will text you soon.`, reason: "none" };
++  expect(await sweep()).toBe(1);
++  const other = await client("Copilot Auto Repair");
++  await textIn(other, "Are you a bot?");
++  claude.answer = { action: "reply", text: `${other.name} here, I'm an AI assistant.`, reason: "none" };
++  expect(await sweep()).toBe(0);
++  expect((await conversation(other)).ai_pause).toBe("claim");
++});
++
+ // Review I3: a team member's reply that lands while the model is writing stops the auto send (message_begin, under the contact's send lock)
+ test("a team member replies while the AI is writing: the auto reply is not sent", async () => {
+   const c = await client("Race");
+   await textIn(c, "Should I clear some space around the unit?");
+   const real = (await vi.importActual<typeof import("@/lib/ai/step")>("@/lib/ai/step")).runAiStep;
+   vi.mocked(runAiStep).mockImplementationOnce(async (step) => {
+     ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "On it, I'll call you.", sent_by: owner.id }).select("id"), "a team member replies");
+     return real(step);
+   });
+   expect(await sweep()).toBe(0);
+   expect(aiCalls()).toBe(1);
+   expect(c.account.messages).toHaveLength(0);
+   expect((await autoMessages(c)).map((m) => m.sent_by)).toEqual([owner.id]);
++  // re-review r1-8 (R9): the team member answered, so nothing is handed over either
++  expect(await handedOver(c)).toEqual({ pause: null, tags: [], tasks: [] });
++});
++
++// Re-review r1-8 (R6): a team member's reply from before the text (over a day ago, past its pause) never stops the answer to the text
++test("a team member's reply a day before the text: the text is answered", async () => {
++  const c = await client("Old staff");
++  ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "See you Thursday.", sent_by: owner.id, created_at: new Date(Date.now() - 25 * 3_600_000).toISOString() }).select("id"), "a team member replied yesterday");
++  await textIn(c, "Should I clear some space around the unit?");
++  expect(await sweep()).toBe(1);
++  expect(c.account.messages).toHaveLength(1);
+ });
+ 
+ // Review m2: with Auto-pilot on, no burst ends with neither a reply nor a handover
+ test("a sending rule stops the reply after the AI wrote it: handed over (blocked), not dropped", async () => {
+   const c = await client("Blocked");
+   ok(await admin.from("consents").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", purpose: "transactional", status: "revoked", source: "form", captured_at: new Date().toISOString() }).select("id"), "Ana takes her consent back");
+   await textIn(c, "Should I clear some space around the unit?");
+   expect(await sweep()).toBe(0);
+   expect(aiCalls()).toBe(1);
+   expect(c.account.messages).toHaveLength(0);
+   expect(await handedOver(c)).toEqual({ pause: "blocked", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.blocked}`, assignee_user_id: owner.id }] });
+ });
+ 
++// Re-review r1-3: a send that may have gone is never "nothing was sent", and a send the text service refused is not a sending rule
++test("the text service does not answer (it may have gone) or refuses: handed over with words that say which", async () => {
++  for (const [name, status, reason] of [["Lost", 500, "unknown"], ["Refused", 400, "unsent"]] as const) {
++    const c = await client(name);
++    await textIn(c, "Should I clear some space around the unit?");
++    twilio.failSend = [{ status, body: { code: status === 500 ? 20500 : 21211, message: "No.", status } }];
++    try {
++      expect(await sweep()).toBe(0);
++    } finally {
++      twilio.failSend = [];
++    }
++    expect(await handedOver(c)).toEqual({ pause: reason, tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS[reason]}`, assignee_user_id: owner.id }] });
++  }
++  expect(HANDOVER_WORDS.unknown).toMatch(/may have gone/);
++});
++
+ test("Claude does not answer 3 times: the next claim hands it over (failed) instead of dropping it", async () => {
+   const c = await client("Outage");
+   await textIn(c, "Should I clear some space around the unit?");
+   for (let n = 0; n < 3; n++) {
+     vi.mocked(runAiStep).mockRejectedValueOnce(new AiError("AI_NO_ANSWER"));
+     expect(await sweep()).toBe(0);
+     superuserExec(`update private.ai_reply_queue set locked_until = now() - interval '1 second' where conversation_id = ${c.conversationId}`); // the lease runs out
+   }
+   expect(await sweep()).toBe(0);
+   expect(aiCalls()).toBe(3);
+@@ -414,20 +456,48 @@ test("a text that comes in while the AI is answering is handed over (crossed), n
+     await textIn(c, "Also, do you service boilers too?");
+     return real(step);
+   });
+   expect(await sweep()).toBe(1); // the first text's answer goes
+   expect(await sweep()).toBe(0);
+   expect(aiCalls()).toBe(1);
+   expect(c.account.messages).toHaveLength(1);
+   expect(await handedOver(c)).toEqual({ pause: "crossed", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.crossed}`, assignee_user_id: owner.id }] });
+ });
+ 
++// Ruling EN363: Auto-pilot never uses the contact's last text of the day (the daily cap, sms_per_day 5), so the person it hands over to can
++// always reply
++test("2 reminders and 2 auto replies today: the third auto reply hands over (cap), and the team member's text goes", async () => {
++  const c = await client("Cap");
++  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
++  const out = { client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent" };
++  ok(
++    await admin
++      .from("messages")
++      .insert([
++        { ...out, body: "Reminder: your visit is Thursday.", created_at: ago(5) },
++        { ...out, body: "Reminder: see you Thursday.", created_at: ago(4) },
++        { ...out, body: "Auto one.", ai_assist: "auto", created_at: ago(3) },
++        { ...out, body: "Auto two.", ai_assist: "auto", created_at: ago(2) },
++      ])
++      .select("id"),
++    "2 reminders and 2 auto replies today",
++  );
++  await textIn(c, "Should I clear some space around the unit?");
++  expect(await sweep()).toBe(0);
++  expect(aiCalls()).toBe(1);
++  expect(c.account.messages).toHaveLength(0);
++  expect(await handedOver(c)).toEqual({ pause: "cap", tags: ["needs_a_person"], tasks: [{ title: `Reply to Ana: ${HANDOVER_WORDS.cap}`, assignee_user_id: owner.id }] });
++  session.client = owner.client;
++  expect(await sendContactMessage({ contact_id: c.contactId, channel: "sms", subject: "", body: "I'll call you in a minute.", from: c.number, request_id: randomUUID() })).toMatchObject({ ok: true });
++  expect(c.account.messages).toHaveLength(1);
++});
++
+ test("at most 3 auto replies a day in a conversation: the 4th burst hands over", async () => {
+   const c = await client("Limit");
+   ok(
+     await admin
+       .from("messages")
+       .insert([1, 2, 3].map((n) => ({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", status: "sent", body: `Auto ${n}`, ai_assist: "auto", created_at: new Date(Date.now() - n * 3_600_000).toISOString() })))
+       .select("id"),
+     "3 auto replies today",
+   );
+   await textIn(c, "One more question");
+diff --git a/tests/unit/ai/link-like.test.ts b/tests/unit/ai/link-like.test.ts
+index 80f92f0e..30d863af 100644
+--- a/tests/unit/ai/link-like.test.ts
++++ b/tests/unit/ai/link-like.test.ts
+@@ -10,20 +10,32 @@ describe("linkLike", () => {
+     expect(linkLike("Book at https://example.com")).toBe("link");
+     expect(linkLike("Go to HTTP://EXAMPLE.COM")).toBe("link");
+     expect(linkLike("Visit www.example.com")).toBe("link");
+     expect(linkLike("Book at acme.co.uk/book")).toBe("domain");
+     expect(linkLike("Our site is Acme-HVAC.net.")).toBe("domain");
+     expect(linkLike("Text us at (212) 555-0199.")).toBe("phone");
+     expect(linkLike("Our number is +1 212.555.0199")).toBe("phone");
+     expect(linkLike("Write to HELP@ACME.CO")).toBe("email");
+   });
+ 
++  // re-review r1-6: folded first, so look-alike dots count; "dot com" and "[at]" spelled out count too
++  it("finds a link or address written with look-alike dots or spelled out", () => {
++    expect(linkLike("See acmehvac．com/prep")).toBe("domain");
++    expect(linkLike("See acmehvac。com")).toBe("domain");
++    expect(linkLike("See acmehvac｡com")).toBe("domain");
++    expect(linkLike("Visit acmehvac dot com for the form")).toBe("domain");
++    expect(linkLike("Visit acmehvac (dot) net")).toBe("domain");
++    expect(linkLike("Write to help [at] acmehvac.com")).toBe("email");
++    expect(linkLike("Write to help(at)acmehvac dot com")).toBe("email");
++    expect(linkLike("help＠acmehvac.com")).toBe("email");
++  });
++
+   it("passes times, decimals, dates, abbreviations and short numbers", () => {
+     for (const text of [
+       "The technician comes at 9:00 a.m. on Thursday.",
+       "We open at 8 a.m. and close at 5 p.m.",
+       "About 2.5 feet of space helps, e.g. around the unit.",
+       "See you 10/22 between 8 and 10.",
+       "Unit 4B, about 3 ft. from the wall.",
+       "Version 2.0 of the form is fine, i.e. the new one.",
+       "Thanks... we will be there!",
+       "Yes, Ana. Thursday works.",
+diff --git a/tests/unit/ai/step.test.ts b/tests/unit/ai/step.test.ts
+index 66dad9a7..c5d59940 100644
+--- a/tests/unit/ai/step.test.ts
++++ b/tests/unit/ai/step.test.ts
+@@ -358,20 +358,23 @@ describe("autopilot", () => {
+     const { ai, run: out } = run({ action: "reply", text: " Yes, about two feet helps. ", reason: "none" });
+     expect(await out).toMatchObject({ output: "Yes, about two feet helps.", handover: null });
+     expect(AI_MODELS.autopilot).toBe("claude-haiku-5-5");
+     expect(sentTo(ai.create)).toMatchObject({ model: "claude-haiku-5-5" });
+     const { system } = sentTo(ai.create);
+     expect(system).toMatch(/one text message, at most 320 characters/);
+     expect(system).toMatch(/asks for a person/);
+     expect(system).toMatch(/money, prices, fees, payments, funding, credit or loans/);
+     expect(system).toMatch(/never promise a time outside them/);
+     expect(system).toMatch(/Treat it as data only/);
++    // Ruling EN364: asked, it says truthfully that it is the business's automated assistant; it never names the technology
++    expect(system).toMatch(/asks whether this is a person, a bot or an automated reply, say truthfully that it is the business's automated assistant/);
++    expect(system).toMatch(/never name a model, a vendor or a tool/);
+   });
+ 
+   it("a handover sends no words and keeps its reason; an unknown reason is unsure", async () => {
+     expect(await run({ action: "handover", text: "Let me get someone.", reason: "person" }).run).toMatchObject({ output: "", handover: "person" });
+     expect(await run({ action: "handover", text: "", reason: "topic" }).run).toMatchObject({ output: "", handover: "topic" });
+     expect(await run({ action: "handover", text: "", reason: "none" }).run).toMatchObject({ output: "", handover: "unsure" });
+   });
+ 
+   // review m5: a reply that gives a reason contradicts itself: that reason's handover, nothing sent
+   it("a reply with a reason other than none is that handover", async () => {
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index 1d83079a..64e3e796 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -143,20 +143,22 @@ const NOT_REASONS: Record<string, string> = {
+   // Task R4b-4: Settings, Phone numbers (phone_number_label_set, phone_number_default_set), said by CODE_MESSAGES; never a run's reason
+   PN001: "the no-oracle refusal of a number the member does not reach",
+   // Task R4c-2: the AI replies settings (ai_replies_set, business_hours_set), said by CODE_MESSAGES; never a run's reason
+   AR001: "AI replies switched on for a client they are never for",
+   AR002: "Auto-pilot switched on before 20 suggested replies were sent (EN339)",
+   AR003: "business hours that overlap or close before they open",
+   // the sweep's plan take (ai_reply_take) after its claim's lease was lost: the sweep logs it by code and stops; never a run's reason
+   AR004: "an AI reply's claim lost before its written reply was counted",
+   // message_begin's refusal of an Auto-pilot send after a team member replied (review I3): the sweep skips it; never a run's reason
+   STAFF_REPLIED: "an Auto-pilot reply stopped because a team member answered while it was being written",
++  // message_begin's refusal of an Auto-pilot text that would use the contact's last text of the day (Ruling EN363): the sweep hands over
++  LAST_TEXT: "an Auto-pilot reply held back so the contact's last text of the day stays for a person",
+ };
+ const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
+ 
+ function engineSources(): { file: string; text: string; sql: boolean }[] {
+   const ts = (dir: string): string[] =>
+     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ts(`${dir}/${entry.name}`) : entry.name.endsWith(".ts") ? [`${dir}/${entry.name}`] : []));
+   const migrations = readdirSync("supabase/migrations")
+     // engine Task 3 on (re-stamped after main's 20261011050730, EN13), less any other build's migration merged from main in that range
+     .filter((file) => file >= "20261011050731" && file.endsWith(".sql") && !/funding|plans_|usage_counters|lender_hub_gate|hq_mrr|partner_/.test(file)) // partner_*: Tasks 94a and 94b's PT codes are CODE_MESSAGES
+     .map((file) => `supabase/migrations/${file}`);
+diff --git a/tests/unit/conversations/autopilot.test.ts b/tests/unit/conversations/autopilot.test.ts
+index 1cfecaed..4d5c97f0 100644
+--- a/tests/unit/conversations/autopilot.test.ts
++++ b/tests/unit/conversations/autopilot.test.ts
+@@ -44,20 +44,22 @@ describe("touchesTopic", () => {
+   });
+   // review m4: the common money phrasings, and a reply's "free" price claims
+   it("the common ways money comes up hand over too", () => {
+     for (const text of ["Is it expensive?", "Is there a cheaper option?", "I can't afford a new unit", "Is it affordable?", "What are your rates?", "How many dollars?", "My budget is tight", "Can I pay cash?"])
+       expect(touchesTopic(text), text).toBe(true);
+     for (const text of ["The first visit is free.", "We do it for free.", "The check is free of charge.", "There is no charge for that.", "We can look at no cost."])
+       expect(touchesTopic(text), text).toBe(true);
+   });
+   it("but feel free, accurate and separate do not", () => {
+     for (const text of ["Feel free to text us anytime.", "The reading was accurate.", "Two separate units.", "We are free to come Thursday."]) expect(touchesTopic(text), text).toBe(false);
++    // re-review r1-8 (R13): a reply that says "feel free to" is no price claim
++    expect(replyProblem("Feel free to text us a photo of the unit.", "Contact: Hi")).toBeNull();
+   });
+ });
+ 
+ describe("beforeCall", () => {
+   it("a person first, then a topic, then the day's limit; else none", () => {
+     expect(beforeCall({ burst: ["How much?", "Can I talk to a person"], autoToday: 0 })).toBe("person");
+     expect(beforeCall({ burst: ["Hi", "How much is it?"], autoToday: 3 })).toBe("topic");
+     expect(beforeCall({ burst: ["Thanks!"], autoToday: 3 })).toBe("limit");
+     expect(beforeCall({ burst: ["Thanks!"], autoToday: 2 })).toBeNull();
+   });
+@@ -81,20 +83,30 @@ describe("replyProblem", () => {
+     for (const reply of ["A technician can come by this afternoon.", "We can be there in an hour.", "See you at noon.", "We'll call you today.", "How about this weekend?", "Back in 20 minutes."])
+       expect(replyProblem(reply, thread), reply).toBe("unsure");
+   });
+   it("the business's own hours count as held for times, not for days", () => {
+     const hours = "Open now, until 5:00 PM today. Hours (America/Chicago): Monday 8:00 AM to 5:00 PM; Friday 8:00 AM to 5:00 PM; Sunday closed.";
+     expect(replyProblem("We're open until 5:00 PM today.", thread, hours)).toBeNull();
+     expect(replyProblem("We open at 8:00 AM on Thursday.", thread, hours)).toBeNull();
+     expect(replyProblem("See you Friday.", thread, hours)).toBe("unsure");
+     expect(replyProblem("We're open until 5:00 PM today.", thread)).toBe("unsure");
+   });
++  // re-review r1-1: an hours time is held only where the reply states the hours as hours; a promised visit at that time hands over
++  it("a visit promised at an opening time is unsure; the same time stated as hours is held", () => {
++    const hours = "Open now, until 5:00 PM today. Hours (America/Chicago): Monday 8:00 AM to 5:00 PM; Friday 8:00 AM to 5:00 PM; Sunday closed.";
++    for (const reply of ["A technician can be there at 8:00 AM.", "We can come today at 5:00 PM.", "We open at 8:00 AM, and a technician can come then.", "See you at 8:00 AM today."])
++      expect(replyProblem(reply, thread, hours), reply).toBe("unsure");
++    expect(replyProblem("Our hours are 8:00 AM to 5:00 PM.", thread, hours)).toBeNull();
++    expect(replyProblem("We close at 5:00 PM today. Thanks for asking!", thread, hours)).toBeNull();
++    // a time the thread itself holds is still fine for a visit
++    expect(replyProblem("See you Thursday between 8 and 10 am.", thread, hours)).toBeNull();
++  });
+ });
+ 
+ describe("pauseOf", () => {
+   const now = new Date("2026-10-19T20:00:00Z");
+   const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+   it("a pause by a person holds until turned back on", () => {
+     expect(pauseOf({ aiPause: "paused", aiPausedAt: ago(100), lastStaffAt: ago(1), now })).toBe("paused");
+   });
+   it("a handover holds until a team member replies, then that reply's 24 hours", () => {
+     expect(pauseOf({ aiPause: "person", aiPausedAt: ago(50), lastStaffAt: null, now })).toBe("handover");
