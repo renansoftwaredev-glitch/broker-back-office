@@ -9,7 +9,9 @@ import { claimProblems } from "@/lib/funding/claims";
 
 const AT = "2026-10-22T15:00:00.000Z";
 const HTTPS = { used: true, certificate_ok: true, redirects_to_https: true, hsts: true };
-const page = (path: string, body: string, head = "") => parsePage(`https://lumen.example${path}`, `<html><head>${head}</head><body>${body}</body></html>`);
+// Every test page carries some plain text (no check's words), so it reads as a page a person can read (review M5).
+const FILLER = "<p>We care for every client with skill and attention. Our team is glad to help you, and we look forward to seeing you soon.</p>";
+const page = (path: string, body: string, head = "") => parsePage(`https://lumen.example${path}`, `<html><head>${head}</head><body>${body}${FILLER}</body></html>`);
 
 // A bare site: one page, nothing on it.
 const bare = [page("/", "<h1>Lumen</h1><p>Welcome.</p>"), page("/about", "<p>About us.</p>")];
@@ -165,4 +167,22 @@ test("no_consult_booking does not fire on a med spa that books online, whatever 
   expect(find(law, "no_free_consultation_path")).toBeUndefined();
   // with no booking anywhere it is still a lack
   expect(find(siteFindings(input({ pack: spa })), "no_consult_booking")).toBeDefined();
+});
+
+// Review M5: a page built by scripts shows almost no text to a reader that runs none; its absences would all be false.
+test("pages with almost no text are not judged for what is missing, and say why", () => {
+  const shell = parsePage("https://lumen.example/", `<html><head><title>Lumen</title><meta name="description" content="Med spa"></head>
+    <body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`);
+  const findings = siteFindings(input({ pages: [shell], pack: INDUSTRY_AUDITS["med-spa"]! }));
+  expect(findings.filter((f) => f.sentence.startsWith("We did not find"))).toEqual([]);
+  expect(find(findings, "site_not_readable")).toMatchObject({
+    check_key: "basics", kind: "info",
+    sentence: "Your pages show almost no text until a browser runs their scripts, so we did not judge what is missing from them (read Oct 22, 2026).",
+    evidence: [{ kind: "pages_read", pages: ["https://lumen.example/"], captured_at: AT }],
+  });
+  const cut = page("/", "<h1>Lumen</h1>");
+  expect(find(siteFindings(input({ pages: [cut], partial: [cut.url] })), "site_not_readable")!.sentence).toBe(
+    "We could not read your pages in full on Oct 22, 2026, so we did not judge what is missing from them.",
+  );
+  expect(find(siteFindings(input()), "site_not_readable")).toBeUndefined();
 });

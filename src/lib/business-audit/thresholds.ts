@@ -17,5 +17,9 @@ export const READER_MIN_GAP_MS = 1_000;
 export const ROBOTS_MAX_BYTES = 500 * 1024;
 export const ROBOTS_MAX_REDIRECTS = 5;
 
+// [A] review M5: pages read in full that hold fewer visible characters than this, all together, were built by scripts the reader does not
+// run (a site that "needs a browser"), so nothing is judged missing from them. A real home page holds far more; a script shell far less.
+export const READABLE_TEXT_MIN = 100;
+
 // [A] spec §5.13 and Decision 8: a Google accessibility score under 90 is a gap, worded as our threshold.
 export const ACCESSIBILITY_MIN = 90;

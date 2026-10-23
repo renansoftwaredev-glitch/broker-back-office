@@ -92,6 +92,8 @@ export const FINDINGS = {
   no_https_redirect: info("basics"),
   mixed_content: info("basics"),
   accessibility_score: info("basics"),
+  // the pages read show almost no text without scripts, or none was read in full: nothing was judged missing (review I1, M5)
+  site_not_readable: info("basics"),
 } satisfies Record<string, FindingDef>;
 
 export type FindingKey = keyof typeof FINDINGS;

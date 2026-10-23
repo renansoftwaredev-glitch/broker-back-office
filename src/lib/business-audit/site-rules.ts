@@ -7,6 +7,7 @@ import { type Detection, type Fingerprint, FINGERPRINTS } from "./fingerprints";
 import type { AuditBlock } from "./industries";
 import type { ParsedPage } from "./parse";
 import { findWords } from "./signals";
+import { READABLE_TEXT_MIN } from "./thresholds";
 
 export type SiteInput = {
   pages: ParsedPage[]; // the home page first
@@ -42,8 +43,11 @@ export function siteFindings(input: SiteInput): DraftFinding[] {
   const { pages, capturedAt, detections, pack, https } = input;
   const home = pages[0];
   const partial = new Set(input.partial);
-  // An absence is judged only on the pages read in full, and names them; anything any page shows counts as seen.
-  const full = pages.filter((p) => !partial.has(p.url));
+  // An absence is judged only on the pages read in full, and names them, and only when they hold readable text (a page built by scripts
+  // shows almost none to a reader that runs none); anything any page shows counts as seen.
+  const fullPages = pages.filter((p) => !partial.has(p.url));
+  const readable = fullPages.reduce((n, p) => n + p.text.length, 0) >= READABLE_TEXT_MIN;
+  const full = readable ? fullPages : [];
   const homeFull = home !== undefined && !partial.has(home.url);
   const on = dayWords(capturedAt);
   const read: DraftEvidence[] = [{ kind: "pages_read", pages: full.map((p) => p.url), captured_at: capturedAt }];
@@ -52,6 +56,12 @@ export function siteFindings(input: SiteInput): DraftFinding[] {
   const seen = (kind: Fingerprint["kind"]) => detections.some((d) => FINGERPRINTS[d.index]?.kind === kind);
   const links = pages.flatMap((p) => p.links);
   const out: DraftFinding[] = [];
+  if (pages.length > 0 && !readable) {
+    const all: DraftEvidence[] = [{ kind: "pages_read", pages: pages.map((p) => p.url), captured_at: capturedAt }];
+    out.push(draft("site_not_readable", fullPages.length === 0
+      ? `We could not read your pages in full on ${on}, so we did not judge what is missing from them.`
+      : `Your pages show almost no text until a browser runs their scripts, so we did not judge what is missing from them (read ${on}).`, all));
+  }
   const lack = (key: FindingKey, what: string, found: boolean) => {
     if (!found && full.length > 0) out.push(draft(key, absent(what), read));
   };
