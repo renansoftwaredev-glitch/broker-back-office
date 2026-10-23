@@ -65,3 +65,26 @@ test("siteHost drops www. so a site's two names are one site", () => {
   expect(siteHost("http://lumen.example/")).toBe("lumen.example");
   expect(siteHost("https://book.lumen.example/")).toBe("book.lumen.example");
 });
+
+// Review M3: a hostile or broken JSON-LD block reads as no data; it never fails the page.
+test("deeply nested JSON-LD arrays or @graph chains read as no data instead of throwing", () => {
+  const deepArrays = `<script type="application/ld+json">${"[".repeat(200_000)}${"]".repeat(200_000)}</script><p>still read</p>`;
+  expect(() => parsePage("https://lumen.example/", deepArrays)).not.toThrow();
+  expect(parsePage("https://lumen.example/", deepArrays)).toMatchObject({ local_business: null, text: "still read" });
+  let graph = `{"@type": "Plumber", "name": "Deep", "address": "x", "telephone": "y"}`;
+  for (let i = 0; i < 20_000; i++) graph = `{"@graph": [${graph}]}`;
+  expect(() => parsePage("https://lumen.example/", `<script type="application/ld+json">${graph}</script>`)).not.toThrow();
+});
+
+// Review M4: Google reads microdata and full schema.org addresses as types too.
+test("LocalBusiness in microdata, or as a full schema.org address in JSON-LD, is local data", () => {
+  const micro = `<div itemscope itemtype="https://schema.org/LocalBusiness"><span itemprop="name">Lumen</span>
+    <div itemprop="address" itemscope itemtype="https://schema.org/PostalAddress"><span itemprop="streetAddress">1 Main St</span></div>
+    <span itemprop="telephone">+1 512 555 0142</span></div>`;
+  expect(parsePage("https://lumen.example/", micro).local_business).toEqual({ name: true, address: true, phone: true });
+  const iri = `<script type="application/ld+json">{"@type": "https://schema.org/MedicalBusiness", "name": "Lumen", "address": "1 Main St", "telephone": "+15125550142"}</script>`;
+  const page = parsePage("https://lumen.example/", iri);
+  expect(page.local_business).toEqual({ name: true, address: true, phone: true });
+  expect(page.json_ld_types).toEqual(["MedicalBusiness"]);
+  expect(parsePage("https://lumen.example/", `<div itemscope itemtype="http://schema.org/Person"><span itemprop="name">Jane</span></div>`).local_business).toBeNull();
+});

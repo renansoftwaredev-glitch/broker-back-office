@@ -59,17 +59,32 @@ const decoded = (text: string) => {
   }
 };
 
-// The types of the JSON-LD's top-level nodes and its @graph (not of nested values such as an address).
+// The JSON-LD's top-level nodes and its @graph, in order (not nested values such as an address). Walked with a stack and at most
+// JSON_LD_STEPS steps, so a block nested a hundred thousand deep reads as no data instead of overflowing the call stack (review M3).
+const JSON_LD_STEPS = 10_000;
 function jsonLdNodes(value: unknown): Record<string, unknown>[] {
-  if (Array.isArray(value)) return value.flatMap(jsonLdNodes);
-  if (typeof value !== "object" || value === null) return [];
-  const node = value as Record<string, unknown>;
-  return [node, ...jsonLdNodes(node["@graph"])];
+  const nodes: Record<string, unknown>[] = [];
+  const stack: unknown[] = [value];
+  for (let steps = 0; stack.length > 0 && steps < JSON_LD_STEPS; steps++) {
+    const next = stack.pop();
+    if (Array.isArray(next)) {
+      for (let i = next.length - 1; i >= 0; i--) stack.push(next[i]);
+    } else if (typeof next === "object" && next !== null) {
+      const node = next as Record<string, unknown>;
+      nodes.push(node);
+      if (node["@graph"] !== undefined) stack.push(node["@graph"]);
+    }
+  }
+  return nodes;
 }
+// "https://schema.org/Plumber" is "Plumber" (review M4).
+const schemaType = (type: string) => type.trim().replace(/^https?:\/\/(?:www\.)?schema\.org\//i, "");
 const typesOf = (node: Record<string, unknown>): string[] => {
   const type = node["@type"];
-  return (Array.isArray(type) ? type : [type]).filter((t): t is string => typeof t === "string");
+  return (Array.isArray(type) ? type : [type]).filter((t): t is string => typeof t === "string").map(schemaType);
 };
+type Local = NonNullable<ParsedPage["local_business"]>;
+const whole = (l: Local | null) => Boolean(l?.name && l.address && l.phone);
 
 export function parsePage(url: string, html: string): ParsedPage {
   const page: ParsedPage = {
@@ -77,6 +92,10 @@ export function parsePage(url: string, html: string): ParsedPage {
     json_ld_types: [], local_business: null,
   };
   const texts: string[] = [];
+  // microdata (review M4): an itemtype of the LocalBusiness family, and the itemprop names on the page
+  // ponytail: itemprops are counted page-wide, not only inside that itemscope; upgrade by walking each itemscope's own properties.
+  let microLocal = false;
+  const props = new Set<string>();
   const scripts = new Set<string>();
   const frames = new Set<string>();
   const stack: { node: T.Node; hidden: boolean }[] = [{ node: parse(html), hidden: false }];
@@ -88,6 +107,8 @@ export function parsePage(url: string, html: string): ParsedPage {
     }
     if (isElement(node)) {
       const tag = node.tagName;
+      if ((attr(node, "itemtype") ?? "").split(/\s+/).some((t) => LOCAL_TYPES.has(schemaType(t)))) microLocal = true;
+      for (const prop of (attr(node, "itemprop") ?? "").split(/\s+/)) if (prop) props.add(prop);
       if (tag === "title" && page.title === null) page.title = textOf(node) || null;
       else if (tag === "meta") {
         const name = attr(node, "name")?.toLowerCase();
@@ -129,6 +150,8 @@ export function parsePage(url: string, html: string): ParsedPage {
     const hide = hidden || (isElement(node) && HIDDEN.has(node.tagName));
     for (const child of [...children(node)].reverse()) stack.push({ node: child, hidden: hide });
   }
+  const micro: Local | null = microLocal ? { name: props.has("name"), address: props.has("address"), phone: props.has("telephone") } : null;
+  if (!whole(page.local_business) && (whole(micro) || !page.local_business)) page.local_business = micro;
   page.script_hosts = [...scripts];
   page.iframe_hosts = [...frames];
   page.text = squash(texts.join(" ")).slice(0, TEXT_MAX);
