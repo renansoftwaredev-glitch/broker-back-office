@@ -197,6 +197,9 @@ test.each([
   "https://www.facebook.com/lumenmedspa", "https://m.facebook.com/lumen", "https://fb.com/lumen", "https://www.instagram.com/lumen/",
   "https://www.tiktok.com/@lumen", "https://www.yelp.com/biz/lumen-austin", "https://yelp.ca/biz/lumen", "https://www.google.com/maps/place/lumen",
   "https://www.google.com/search", "https://maps.google.com/", "https://www.google.co.uk/maps", "https://maps.app.goo.gl/abc", "https://g.page/lumen", "https://g.co/kgs/abc",
+  // Batch A re-review Minor A: the platforms' short and alternate domains, and every Google host but a business's own Google Site
+  "https://instagr.am/lumenspa", "https://ig.me/m/lumenspa", "https://fb.watch/abc123/", "https://m.me/lumenspa", "https://www.messenger.com/t/lumenspa",
+  "https://m.google.com/", "https://share.google/abc123", "https://business.google.com/", "https://www.google.com.au/maps",
 ])("a platform page is refused before any request: %s", async (url) => {
   const { reader, spies } = setup({});
   expect(await reader.page(url)).toMatchObject({ code: "READER_PLATFORM_REFUSED", status: 0, html: null });

@@ -186,3 +186,22 @@ test("pages with almost no text are not judged for what is missing, and say why"
   );
   expect(find(siteFindings(input()), "site_not_readable")).toBeUndefined();
 });
+
+// Batch A re-review Minor B: each page is judged on its own. A home page built by scripts beside one plain page (here a privacy page) is a
+// site built by scripts: the reviewer's probe drew 11 med-spa lacks from it, every one about the empty shell.
+test("a script-built home page beside one plain page is not judged for what is missing", () => {
+  const shell = parsePage("https://lumen.example/", `<html><head><title>Lumen</title><meta name="description" content="Med spa"></head>
+    <body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`);
+  const privacy = parsePage("https://lumen.example/privacy", `<html><body><h1>Privacy</h1><p>${"We keep the details you share with us private and use them only to answer you. ".repeat(3)}</p></body></html>`);
+  expect(privacy.text.length).toBeGreaterThan(200);
+  const findings = siteFindings(input({ pages: [shell, privacy], pack: INDUSTRY_AUDITS["med-spa"]! }));
+  expect(findings.filter((f) => f.kind === "lack")).toEqual([]);
+  expect(find(findings, "site_not_readable")!.sentence).toBe(
+    "Your pages show almost no text until a browser runs their scripts, so we did not judge what is missing from them (read Oct 22, 2026).",
+  );
+  // a readable home page beside a script-built inner page: the inner page is left out of the pages judged
+  const inner = parsePage("https://lumen.example/book", `<html><body><div id="app"></div></body></html>`);
+  const judged = find(siteFindings(input({ pages: [bare[0]!, inner] })), "no_online_booking")!;
+  expect(judged.sentence).toBe("We did not find a way to book online on the 1 page we read on Oct 22, 2026.");
+  expect(judged.evidence).toEqual([{ kind: "pages_read", pages: ["https://lumen.example/"], captured_at: AT }]);
+});

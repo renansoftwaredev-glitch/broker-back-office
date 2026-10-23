@@ -43,12 +43,14 @@ export function siteFindings(input: SiteInput): DraftFinding[] {
   const { pages, capturedAt, detections, pack, https } = input;
   const home = pages[0];
   const partial = new Set(input.partial);
-  // An absence is judged only on the pages read in full, and names them, and only when they hold readable text (a page built by scripts
-  // shows almost none to a reader that runs none); anything any page shows counts as seen.
+  // An absence is judged only on the pages read in full that each hold readable text, and names them (a page built by scripts shows almost
+  // none to a reader that runs none). A home page built that way means the site is, so nothing is judged (re-review Minor B). Anything any
+  // page shows counts as seen.
   const fullPages = pages.filter((p) => !partial.has(p.url));
-  const readable = fullPages.reduce((n, p) => n + p.text.length, 0) >= READABLE_TEXT_MIN;
-  const full = readable ? fullPages : [];
   const homeFull = home !== undefined && !partial.has(home.url);
+  const shell = homeFull && home.text.length < READABLE_TEXT_MIN;
+  const full = shell ? [] : fullPages.filter((p) => p.text.length >= READABLE_TEXT_MIN);
+  const readable = full.length > 0;
   const on = dayWords(capturedAt);
   const read: DraftEvidence[] = [{ kind: "pages_read", pages: full.map((p) => p.url), captured_at: capturedAt }];
   const absent = (what: string) => `We did not find ${what} on the ${plural(full.length, "page")} we read on ${on}.`;

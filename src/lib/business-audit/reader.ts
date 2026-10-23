@@ -70,14 +70,17 @@ const CODES: Record<string, ReaderCode> = {
 const codeOf = (error: unknown): ReaderCode => (error instanceof ProviderError ? CODES[error.code] : undefined) ?? "READER_UNREACHABLE";
 
 // Spec §2 Out and §3 rule 4: the reader never reads a third-party platform's pages (their data comes from official APIs or a person).
-// Whole labels: facebook.com and m.facebook.com, never notfacebook.com. Yelp under any country domain; Google's own search and maps hosts
-// (google.com, www.google.co.uk, maps.google.com), while other Google hosts such as sites.google.com (a business's own site) stay readable.
-const PLATFORM_HOSTS = ["facebook.com", "fb.com", "fb.me", "instagram.com", "tiktok.com", "goo.gl", "g.page", "g.co"];
+// Whole labels: facebook.com and m.facebook.com, never notfacebook.com. The platforms' short and alternate domains too (Facebook's fb.com,
+// fb.me, fb.watch, m.me and messenger.com; Instagram's instagr.am and ig.me; Google's goo.gl, g.page, g.co and any host under its own .google
+// domain, such as share.google). Yelp under any country domain. Every google.<country> host but sites.google.<country>, where a business's
+// own site lives.
+const PLATFORM_HOSTS = ["facebook.com", "fb.com", "fb.me", "fb.watch", "m.me", "messenger.com", "instagram.com", "instagr.am", "ig.me", "tiktok.com", "goo.gl", "g.page", "g.co"];
 export const isPlatformHost = (hostname: string): boolean => {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   return PLATFORM_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
+    || /(?:^|\.)google$/.test(host)
     || /(?:^|\.)yelp\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host)
-    || /^(?:www\.|maps\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host);
+    || (/(?:^|\.)google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host) && !/^sites\.google\./.test(host));
 };
 
 // http or https on its own port, with no credentials; the query and fragment are dropped, never sent.
