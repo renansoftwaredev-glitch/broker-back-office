@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(10);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -18,7 +18,10 @@ insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
 insert into packs (key, version, name, archetype, definition) values
   ('ba006-med', 1, 'BA006 med', 'appointment', '{"compliance_flags": ["review_requests", "hipaa"], "extensions": {}}'),
-  ('ba006-plain', 1, 'BA006 plain', 'appointment', '{"compliance_flags": ["review_requests"], "extensions": {}}');
+  ('ba006-plain', 1, 'BA006 plain', 'appointment', '{"compliance_flags": ["review_requests"], "extensions": {}}'),
+  -- a pack whose later version gained the flag: any version that carries it makes the pack a healthcare pack (review N3)
+  ('ba006-later', 1, 'BA006 later', 'appointment', '{"compliance_flags": ["review_requests"], "extensions": {}}'),
+  ('ba006-later', 2, 'BA006 later', 'appointment', '{"compliance_flags": ["review_requests", "hipaa"], "extensions": {}}');
 insert into packs (key, version, name, archetype, definition)
   values ('med-spa', 1, 'Med spa', 'appointment', '{"compliance_flags": ["hipaa", "before_after_media"], "extensions": {}}')
   on conflict (key, version) do nothing;
@@ -33,6 +36,8 @@ select throws_ok($$insert into clients (agency_id, name, pack_key, pack_version)
 select throws_ok($$update clients set pack_key = 'ba006-med', pack_version = 1 where id = (select a from fx)$$,
   'BA006', 'This pack needs the healthcare setup first.', 'a client cannot be moved to a hipaa pack');
 select lives_ok($$insert into clients (agency_id, name, pack_key, pack_version) select a1, 'Shop', 'ba006-plain', 1 from fx$$, 'other packs are unaffected');
+select throws_ok($$insert into clients (agency_id, name, pack_key, pack_version) select a1, 'Older', 'ba006-later', 1 from fx$$,
+  'BA006', null, 'a version without the flag is refused when another version of the pack carries it');
 select lives_ok($$insert into clients (agency_id, name) select a1, 'No pack' from fx$$, 'a client with no pack is unaffected');
 
 -- The API paths an owner has: a direct insert (clients_insert) and the New client RPC (apply_pack sets the pack last).

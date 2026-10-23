@@ -43,6 +43,10 @@ test("robots: a 5xx or no answer disallows everything", () => {
   }
 });
 
+test("robots: a 429 is a request to wait, so it closes everything like a 5xx (review N5)", () => {
+  expect(isAllowed(robotsFrom(429, ""), "/")).toBe(false);
+});
+
 test("robots: a 4xx allows everything", () => {
   for (const status of [400, 401, 403, 404, 410]) expect(isAllowed(robotsFrom(status, "User-agent: *\nDisallow: /"), "/private")).toBe(true);
   expect(isAllowed(robotsFrom(200, "User-agent: *\nDisallow: /private"), "/private")).toBe(false);

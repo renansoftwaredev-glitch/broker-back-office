@@ -97,7 +97,9 @@ export async function runSpeedTest(url: string, key: string, fetchImpl?: typeof 
   let json: unknown;
   try {
     json = await response.json();
-  } catch {
+  } catch (error) {
+    // the 60 s limit can fire while the body is read (review N1)
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) throw new ProviderError("SPEED_TIMEOUT", 200, true, null);
     throw bad();
   }
   return parseSpeed(json);

@@ -1,7 +1,8 @@
 // robots.txt as RFC 9309 reads it (https://www.rfc-editor.org/rfc/rfc9309.html, read 2026-10-22). Pure.
 // - The group whose user-agent is our product token (in any case, merged when there are several), else the "*" groups; none: no rules.
 // - The longest matching rule wins and Allow wins a tie; "*" matches any characters and a final "$" anchors the end.
-// - 4xx: no rules. 5xx or no answer: everything is closed (§2.3.1.3, §2.3.1.4). At most 500 KiB is parsed (§2.5).
+// - 4xx: no rules. 5xx or no answer: everything is closed (§2.3.1.3, §2.3.1.4). A 429 asks us to wait, so it is read as a 5xx, as Google
+//   reads it (review N5). At most 500 KiB is parsed (§2.5).
 // - "not a form of access authorization" (§1): it is what we obey, not a licence.
 // ponytail: paths are matched as written, without RFC 3986 percent-encoding normalisation. Upgrade: decode unreserved octets in both first.
 import { BOT_TOKEN, ROBOTS_MAX_BYTES } from "./thresholds";
@@ -40,8 +41,8 @@ export function parseRobots(text: string): RobotsRules {
 }
 
 export function robotsFrom(status: number | null, body: string | null): RobotsRules {
-  if (status !== null && status >= 400 && status < 500) return { all: "allow", groups: [], sitemaps: [] };
-  if (status === null || status >= 500 || body === null) return { all: "disallow", groups: [], sitemaps: [] };
+  if (status !== null && status >= 400 && status < 500 && status !== 429) return { all: "allow", groups: [], sitemaps: [] };
+  if (status === null || status >= 500 || status === 429 || body === null) return { all: "disallow", groups: [], sitemaps: [] };
   return parseRobots(body);
 }
 

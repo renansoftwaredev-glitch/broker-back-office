@@ -111,3 +111,15 @@ test.each([
 ])("a failed run maps to its code (%#: %s)", async (answer, code) => {
   await expect(runSpeedTest("https://lumen.example/", KEY, vi.fn(answer) as unknown as typeof fetch)).rejects.toMatchObject({ code });
 });
+
+// Review N1: the 60 s limit can fire while the body is read; that is a timeout too.
+test("a timeout while the answer's body is read is SPEED_TIMEOUT", async () => {
+  const slowBody = { ok: true, status: 200, headers: new Headers(), json: () => Promise.reject(Object.assign(new Error("slow"), { name: "TimeoutError" })) };
+  await expect(runSpeedTest("https://lumen.example/", KEY, vi.fn(async () => slowBody) as unknown as typeof fetch)).rejects.toMatchObject({ code: "SPEED_TIMEOUT" });
+});
+
+// Review N2 (kills mutation M27): 90 is the threshold itself, so it is no gap.
+test("an accessibility score of exactly 90 is information; 89 is a gap", () => {
+  const at = (score: number) => speedFindings({ ...good, accessibility_score: score }, "https://quiet.example/").find((f) => f.key.startsWith("accessibility"))!.key;
+  expect([at(90), at(89)]).toEqual(["accessibility_score", "accessibility_low"]);
+});

@@ -259,3 +259,17 @@ test("pages asked at the same time go out at least a second apart", async () => 
     vi.useRealTimers();
   }
 });
+
+// Review N4 (kills mutation M15): an address with a user name or password is refused by the reader itself, before any request.
+test("an address with credentials is refused before any request", async () => {
+  const { reader, spies } = setup({});
+  expect(await reader.page("https://user:pass@lumen.example/")).toMatchObject({ code: "READER_URL_REFUSED" });
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+});
+
+// Review N5: a robots.txt answering 429 asks us to wait, so the site is closed this time (as Google reads it), not opened as a 4xx.
+test("a robots.txt answering 429 closes the site", async () => {
+  const { reader, calls } = setup({ "https://lumen.example/robots.txt": { status: 429, body: "" }, "https://lumen.example/": { status: 200, body: "<p>x</p>" } });
+  expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED" });
+  expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
+});
