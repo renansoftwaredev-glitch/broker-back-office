@@ -10,9 +10,11 @@ export type Fingerprint = {
   name: string;
   tool: string | null;
   kind: "booking" | "chat" | "form" | "reviews" | "site_builder" | "financing" | "texting" | "other";
-  // a script, frame or link host, or a host below it ("cdn.callrail.com" matches itself and its subdomains, never "xcdn.callrail.com")
+  // a script, frame or link host, or a host below it ("cdn.callrail.com" matches itself and its subdomains, never "xcdn.callrail.com");
+  // "*.vendor.com" only a business's own subdomain, never the vendor's site itself or its www (review M6)
   hosts: string[];
-  // "host/path-prefix" of a link or frame: the host matches as above and the path starts with the prefix
+  // "host/path-prefix" of a link: the host matches as above and the path goes on past the prefix (a business's own page, never the
+  // vendor's home or a bare /go/; review M6)
   link_patterns: string[];
   source_url: string;
   checked: string;
@@ -26,7 +28,7 @@ export const FINGERPRINTS: readonly Fingerprint[] = Object.freeze([
   { name: "Calendly", tool: "Calendly", kind: "booking", hosts: ["assets.calendly.com"], link_patterns: ["calendly.com/"],
     source_url: "https://developer.calendly.com/api-docs/overview/embedding/getting-started", checked: "2026-10-22" },
   // the page's scheduling address is <business>.acuityscheduling.com/schedule.php, as a link or an embedded frame
-  { name: "Acuity Scheduling", tool: "Acuity Scheduling", kind: "booking", hosts: ["acuityscheduling.com"], link_patterns: [],
+  { name: "Acuity Scheduling", tool: "Acuity Scheduling", kind: "booking", hosts: ["*.acuityscheduling.com"], link_patterns: [],
     source_url: "https://developers.acuityscheduling.com/v1.0/docs/embedding", checked: "2026-10-22" },
   { name: "Tidio", tool: "Tidio", kind: "chat", hosts: ["code.tidio.co"], link_patterns: [],
     source_url: "https://developers.tidio.com/docs/widget-code-snipets", checked: "2026-10-22" },
@@ -51,12 +53,14 @@ export const FINGERPRINTS: readonly Fingerprint[] = Object.freeze([
 // `from` "requests": the host was in the list Google's speed test saw the home page load (scripts that add scripts).
 export type Detection = { index: number; url: string; host_or_link: string; from: "page" | "requests" };
 
-const hostIs = (host: string, wanted: string) => host === wanted || host.endsWith(`.${wanted}`);
+const hostIs = (host: string, wanted: string) =>
+  wanted.startsWith("*.") ? host.endsWith(wanted.slice(1)) && !host.startsWith("www.") : host === wanted || host.endsWith(`.${wanted}`);
 const linkIs = (href: string, pattern: string) => {
   if (!URL.canParse(href)) return false;
   const url = new URL(href);
   const slash = pattern.indexOf("/");
-  return hostIs(url.hostname.toLowerCase(), pattern.slice(0, slash)) && url.pathname.startsWith(pattern.slice(slash));
+  const prefix = pattern.slice(slash);
+  return hostIs(url.hostname.toLowerCase(), pattern.slice(0, slash)) && url.pathname.startsWith(prefix) && url.pathname.length > prefix.length;
 };
 
 // The first place each fingerprint shows: the pages in order (scripts, frames, links), then the speed test's request list (home page).

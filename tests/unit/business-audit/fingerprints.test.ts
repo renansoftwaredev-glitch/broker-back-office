@@ -70,3 +70,12 @@ test("findWords matches whole words in any case and quotes at most 200 character
   expect(findWords(pages, ["botox"])).toBeNull();
   expect(findWords([parsePage("https://x.example/", "<p>Open 24/7 for emergencies</p>")], ["24/7"])).toMatchObject({ quote: "Open 24/7 for emergencies" });
 });
+
+// Review M6: a link to the vendor's own site (a blog post about it) is not the tool installed.
+test("a link to the vendor's own home or pages is not the tool installed", () => {
+  const blog = parsePage("https://lumen.example/blog", ["https://acuityscheduling.com/", "https://www.acuityscheduling.com/pricing", "https://calendly.com/",
+    "https://calendly.com", "https://www.carecredit.com/go/"].map((href) => `<a href="${href}">x</a>`).join(""));
+  expect(detect([blog], [])).toEqual([]);
+  const booked = parsePage("https://lumen.example/", `<a href="https://lumen.acuityscheduling.com/schedule.php">Book</a><a href="https://calendly.com/lumen">Talk</a>`);
+  expect(detect([booked], []).map((d) => FINGERPRINTS[d.index]!.name)).toEqual(["Calendly", "Acuity Scheduling"]);
+});
