@@ -7,7 +7,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
-import { attempt, begin, dbFailure, email, fail, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const whole = (min: number, max: number) => z.int(`Enter a whole number from ${min} to ${max}`).min(min, `Enter a whole number from ${min} to ${max}`).max(max, `Enter a whole number from ${min} to ${max}`);
@@ -80,6 +80,40 @@ export async function archiveCalendar(input: z.input<typeof archiveSchema>): Pro
     const { data, supabase } = await begin(archiveSchema, input);
     const { error } = await supabase.rpc("calendar_archive", { p_id: data.id, p_archived: data.archived });
     if (error) throw dbFailure(error, "change the calendar");
+    return done(true as const);
+  });
+}
+
+const idOnly = z.object({ id: recordId() });
+
+/** Deletes a calendar (Task R5a-2): its people go with it, its appointments stay on no calendar. */
+export async function deleteCalendar(input: z.input<typeof idOnly>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { error } = await supabase.rpc("calendar_delete", { p_id: data.id });
+    if (error) throw dbFailure(error, "delete the calendar");
+    return done(true as const);
+  });
+}
+
+const preferencesSchema = z.object({
+  clientId: recordId(),
+  timeZone: timeZone.nullable(), // null: the business's own zone
+  weekStart: z.union([z.literal(0), z.literal(1)], "Choose Sunday or Monday"),
+  slotIntervalMin: whole(5, 720),
+});
+
+/** The Preferences tab (Task R5a-2): the zone new schedules start in, the day weeks start on and a new calendar's step. Owners and admins. */
+export async function saveCalendarPreferences(input: z.input<typeof preferencesSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(preferencesSchema, input);
+    const { data: rows, error } = await supabase
+      .from("clients")
+      .update({ calendar_timezone: data.timeZone, calendar_week_start: data.weekStart, calendar_slot_interval_min: data.slotIntervalMin })
+      .eq("id", data.clientId)
+      .select("id");
+    if (error) throw dbFailure(error, "save the calendar preferences");
+    if (!rows?.length) throw fail(CODE_MESSAGES.CR007); // row-level security: only owners and admins change a client
     return done(true as const);
   });
 }
@@ -159,8 +193,6 @@ export async function saveService(input: z.input<typeof serviceSchema>): Promise
     return done({ id: id as number });
   });
 }
-
-const idOnly = z.object({ id: recordId() });
 
 /** Deletes a service; its appointments and calendars keep going without it. */
 export async function deleteService(input: z.input<typeof idOnly>): Promise<ActionResult<true>> {

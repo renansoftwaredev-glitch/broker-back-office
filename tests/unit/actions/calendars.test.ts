@@ -14,12 +14,14 @@ import {
   bookAppointment,
   calendarSlots,
   cancelAppointment,
+  deleteCalendar,
   deleteOverride,
   deleteSchedule,
   deleteService,
   listCalendars,
   moveAppointment,
   saveCalendar,
+  saveCalendarPreferences,
   saveOverride,
   saveSchedule,
   saveService,
@@ -210,4 +212,39 @@ test("listCalendars puts each calendar's members, and each schedule's hours and 
   expect(fake.one("calendars.select").filters).toContainEqual(["eq", "client_id", 7]);
   fake.fail("services.select", failure("42501"));
   expect(await listCalendars({ clientId: 7 })).toMatchObject({ ok: false });
+});
+
+// Task R5a-2: Delete in a calendar's ⋮, and the Preferences tab
+test("deleteCalendar calls calendar_delete with the id; another client's or a gone calendar, and staff on a team calendar, come back in words", async () => {
+  fake.ok("rpc.calendar_delete", null);
+  expect(await deleteCalendar({ id: 9 })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.calendar_delete").payload).toEqual({ p_id: 9 });
+  expect(refresh).toHaveBeenCalledOnce();
+  fake.fail("rpc.calendar_delete", failure("BK002"));
+  expect(await deleteCalendar({ id: 9 })).toEqual({ ok: false, error: CODE_MESSAGES.BK002 });
+  fake.fail("rpc.calendar_delete", failure("CR007"));
+  expect(await deleteCalendar({ id: 9 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(await deleteCalendar({ id: 0 })).toMatchObject({ ok: false });
+  expect(fake.all("rpc.calendar_delete")).toHaveLength(3);
+});
+
+test("saveCalendarPreferences writes the client's calendar zone (blank: the business's own), week start and default step", async () => {
+  fake.ok("clients.update", [{ id: 7 }]);
+  expect(await saveCalendarPreferences({ clientId: 7, timeZone: "America/Denver", weekStart: 1, slotIntervalMin: 15 })).toEqual({ ok: true, data: true });
+  const call = fake.one("clients.update");
+  expect(call.payload).toEqual({ calendar_timezone: "America/Denver", calendar_week_start: 1, calendar_slot_interval_min: 15 });
+  expect(call.filters).toContainEqual(["eq", "id", 7]);
+  expect(refresh).toHaveBeenCalledOnce();
+  await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30 });
+  expect(fake.all("clients.update")[1]!.payload).toMatchObject({ calendar_timezone: null });
+});
+
+test("saveCalendarPreferences checks the fields first, and a member who may not change the client is told so", async () => {
+  expect(await saveCalendarPreferences({ clientId: 7, timeZone: "Mars/Base", weekStart: 3, slotIntervalMin: 2 })).toMatchObject({
+    ok: false, fieldErrors: { timeZone: "Choose a valid time zone", weekStart: "Choose Sunday or Monday", slotIntervalMin: "Enter a whole number from 5 to 720" },
+  });
+  expect(fake.calls).toHaveLength(0);
+  fake.ok("clients.update", []); // row-level security: staff update no row
+  expect(await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(refresh).not.toHaveBeenCalled();
 });
