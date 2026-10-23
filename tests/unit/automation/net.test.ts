@@ -362,7 +362,7 @@ describe("createSafePage", () => {
     const { request, calls } = fakeRequest(({ connect, respond }) => connect(() => respond(page(200, "<h1>Hi</h1>", HTML))));
     const get = createSafePage({ lookup: fakeDns(PUBLIC) as never, request });
     await expect(get("https://lumen.example/a", { "user-agent": "Bot/1.0" })).resolves.toEqual({
-      status: 200, location: null, text: "<h1>Hi</h1>", contentType: "text/html; charset=utf-8", hsts: true, cut: false,
+      status: 200, location: null, text: "<h1>Hi</h1>", contentType: "text/html; charset=utf-8", hsts: true, cut: false, partial: false,
     });
     expect(calls[0]!.options).toMatchObject({ method: "GET", hostname: "lumen.example", port: 443, path: "/a", servername: "lumen.example", headers: { "user-agent": "Bot/1.0" } });
   });
@@ -393,6 +393,33 @@ describe("createSafePage", () => {
     expect(read).toMatchObject({ status: 200, cut: true });
     expect(read.text.length).toBe(2 * 1024 * 1024);
     expect(big!.seen.bytes).toBeLessThan(3 * 1024 * 1024);
+  });
+
+  // Review I1: what came before the timer or a broken connection is only the page's start, and says so (webhooks keep their behaviour).
+  test("a body still arriving when the timer fires comes back partial, with what came", async () => {
+    const trickle = () => Object.assign(new Readable({ read() {} }), { statusCode: 200, headers: { "content-type": "text/html" } });
+    const { request } = fakeRequest(({ connect, respond }) => connect(() => {
+      const res = trickle();
+      respond(res);
+      res.push(Buffer.from("<html><body><h1>Lumen</h1>"));
+    }));
+    await expect(createSafePage({ lookup: fakeDns(PUBLIC) as never, request, timeoutMs: 50 })("https://lumen.example/", {})).resolves.toMatchObject({
+      status: 200, text: "<html><body><h1>Lumen</h1>", cut: false, partial: true,
+    });
+  });
+
+  test("a body that breaks off after the headers comes back partial; a whole one does not", async () => {
+    const broken = fakeRequest(({ connect, respond }) => connect(() => {
+      const res = Object.assign(new Readable({ read() {} }), { statusCode: 200, headers: { "content-type": "text/html" } });
+      respond(res);
+      res.push(Buffer.from("<html><body><h1>Lumen</h1>"));
+      setTimeout(() => res.destroy(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })), 5);
+    }));
+    await expect(createSafePage({ lookup: fakeDns(PUBLIC) as never, request: broken.request })("https://lumen.example/", {})).resolves.toMatchObject({
+      text: "<html><body><h1>Lumen</h1>", partial: true,
+    });
+    const whole = fakeRequest(({ connect, respond }) => connect(() => respond(page(200, "<p>all of it</p>", HTML))));
+    await expect(createSafePage({ lookup: fakeDns(PUBLIC) as never, request: whole.request })("https://lumen.example/", {})).resolves.toMatchObject({ partial: false });
   });
 
   test.each(["CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_TLS_CERT_ALTNAME_INVALID", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"])("a handshake refused for %s is PAGE_CERTIFICATE for a page, with nothing sent", async (code) => {

@@ -19,6 +19,7 @@ export type ReaderCode =
   | "READER_URL_REFUSED"
   | "READER_ADDRESS_REFUSED"
   | "READER_TOO_LARGE"
+  | "READER_PARTIAL"
   | "READER_TIMEOUT"
   | "READER_NOT_HTML"
   | "READER_REDIRECT_REFUSED"
@@ -26,7 +27,9 @@ export type ReaderCode =
   | "READER_UNREACHABLE"
   | "ROBOTS_DISALLOWED";
 
-// `html` only for a 2xx text/html answer (cut, with READER_TOO_LARGE, past 2 MB); `hsts` is the final answer's Strict-Transport-Security.
+// `html` only for a 2xx text/html answer; `hsts` is the final answer's Strict-Transport-Security. A page read only in part keeps what came,
+// marked READER_TOO_LARGE (cut at 2 MB) or READER_PARTIAL (the timer, or the connection broke off after the headers): no absence is drawn
+// from it (site-rules.ts, `partial`).
 export type PageResult = {
   url: string;
   final_url: string;
@@ -39,6 +42,8 @@ export type PageResult = {
 };
 // `code` when robots.txt could not be asked at all (the address, the certificate, no answer): its rules then close the site.
 export type RobotsResult = { rules: RobotsRules; status: number | null; code: ReaderCode | null };
+
+export const PARTIAL_CODES: ReadonlySet<ReaderCode> = new Set<ReaderCode>(["READER_TOO_LARGE", "READER_PARTIAL"]);
 
 export type Reader = { robots(origin: string): Promise<RobotsResult>; page(url: string): Promise<PageResult> };
 
@@ -154,7 +159,7 @@ export function createReader(opts: ReaderOptions = {}): Reader {
       if (answer.status < 200 || answer.status >= 300) return done(at);
       if (!/^text\/html(?:\s*;|$)/i.test(answer.contentType?.trim() ?? "")) return done({ ...at, code: "READER_NOT_HTML" });
       const sha256 = createHash("sha256").update(answer.text).digest("hex");
-      return done({ ...at, html: answer.text, sha256, code: answer.cut ? "READER_TOO_LARGE" : null });
+      return done({ ...at, html: answer.text, sha256, code: answer.cut ? "READER_TOO_LARGE" : answer.partial ? "READER_PARTIAL" : null });
     }
   };
 

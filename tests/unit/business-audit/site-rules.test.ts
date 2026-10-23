@@ -14,7 +14,7 @@ const page = (path: string, body: string, head = "") => parsePage(`https://lumen
 // A bare site: one page, nothing on it.
 const bare = [page("/", "<h1>Lumen</h1><p>Welcome.</p>"), page("/about", "<p>About us.</p>")];
 const input = (over: Partial<SiteInput> = {}): SiteInput => ({
-  pages: bare, pagesRead: bare.map((p) => p.url), capturedAt: AT, detections: [], pack: null, https: HTTPS, googlebotBlocked: false, ...over,
+  pages: bare, partial: [], capturedAt: AT, detections: [], pack: null, https: HTTPS, googlebotBlocked: false, ...over,
 });
 const keys = (findings: ReturnType<typeof siteFindings>) => findings.map((f) => f.key).sort();
 const find = (findings: ReturnType<typeof siteFindings>, key: string) => findings.find((f) => f.key === key);
@@ -33,18 +33,18 @@ test("a booking widget seen means no no_online_booking finding; so does a bookin
   const acuity = FINGERPRINTS.findIndex((f) => f.name === "Acuity Scheduling");
   expect(find(siteFindings(input({ detections: [{ index: acuity, url: "https://lumen.example/", host_or_link: "lumen.acuityscheduling.com", from: "page" }] })), "no_online_booking")).toBeUndefined();
   const linked = [page("/", `<a href="https://lumen.example/appointments">Book now</a>`)];
-  expect(find(siteFindings(input({ pages: linked, pagesRead: [linked[0]!.url] })), "no_online_booking")).toBeUndefined();
+  expect(find(siteFindings(input({ pages: linked })), "no_online_booking")).toBeUndefined();
   const facebook = [page("/", `<a href="https://www.facebook.com/lumen">Facebook</a>`)];
-  expect(find(siteFindings(input({ pages: facebook, pagesRead: [facebook[0]!.url] })), "no_online_booking")).toBeDefined(); // "book" inside a host is no booking
+  expect(find(siteFindings(input({ pages: facebook })), "no_online_booking")).toBeDefined(); // "book" inside a host is no booking
 });
 
 test("search basics: a title, a description, local data and a phone seen on the site are not lacks; noindex or a robots.txt closed to Google is", () => {
   const home = parsePage("https://lumen.example/", readFileSync("tests/fixtures/business-audit/pages/lumen-home.html", "utf8"));
-  const findings = siteFindings(input({ pages: [home], pagesRead: [home.url] }));
+  const findings = siteFindings(input({ pages: [home] }));
   for (const key of ["no_title", "no_description", "phone_not_on_site", "no_web_form", "no_chat_or_text", "no_online_booking", "no_social_links"]) expect(find(findings, key), key).toBeUndefined();
   expect(find(findings, "no_local_data")).toBeDefined(); // name and address, but no telephone in its local data
   const noindex = page("/", "<p>x</p>", `<meta name="robots" content="noindex, nofollow">`);
-  expect(find(siteFindings(input({ pages: [noindex], pagesRead: [noindex.url] })), "not_indexable")).toMatchObject({
+  expect(find(siteFindings(input({ pages: [noindex] })), "not_indexable")).toMatchObject({
     sentence: "Your home page asks search engines not to list it (read Oct 22, 2026).",
     evidence: [{ kind: "page", url: "https://lumen.example/", quote: "noindex, nofollow", captured_at: AT }],
   });
@@ -59,7 +59,7 @@ test("an offer the pack does not list is never a lack", () => {
   expect(find(spa, "no_financing_shown")!.sentence).toBe("We did not find a financing option on the 2 pages we read on Oct 22, 2026.");
   // financing shown in words, or a financing provider seen, is no lack
   const words = [page("/", "<p>Ask about our monthly payment plans and financing.</p>")];
-  expect(find(siteFindings(input({ pages: words, pagesRead: [words[0]!.url], pack: INDUSTRY_AUDITS["med-spa"]! })), "no_financing_shown")).toBeUndefined();
+  expect(find(siteFindings(input({ pages: words, pack: INDUSTRY_AUDITS["med-spa"]! })), "no_financing_shown")).toBeUndefined();
   const sunbit = FINGERPRINTS.findIndex((f) => f.name === "Sunbit");
   expect(find(siteFindings(input({ pack: INDUSTRY_AUDITS["med-spa"]!, detections: [{ index: sunbit, url: "https://lumen.example/", host_or_link: "apply.sunbit.com", from: "page" }] })), "no_financing_shown")).toBeUndefined();
 });
@@ -73,7 +73,7 @@ test("med spa: no gallery, no credentials and no consult booking are lacks with 
     ["no_consult_booking", "lack", 3, "We did not find a way to book a consultation online on the 2 pages we read on Oct 22, 2026."],
   ]);
   const full = [page("/", "<p>See our before and after gallery.</p><p>Jane Doe, RN, our nurse injector.</p><a href='/c'>Book a consultation</a>")];
-  expect(siteFindings(input({ pages: full, pagesRead: [full[0]!.url], pack: INDUSTRY_AUDITS["med-spa"]! })).filter((f) => f.check_key === "industry")).toEqual([]);
+  expect(siteFindings(input({ pages: full, pack: INDUSTRY_AUDITS["med-spa"]! })).filter((f) => f.check_key === "industry")).toEqual([]);
 });
 
 test("no HTTPS, a bad certificate and no privacy page are lacks; HSTS missing alone is information", () => {
@@ -87,7 +87,7 @@ test("no HTTPS, a bad certificate and no privacy page are lacks; HSTS missing al
   expect([find(loose, "no_hsts")?.kind, find(loose, "no_https_redirect")?.kind]).toEqual(["info", "info"]);
   expect(find(siteFindings(input()), "no_privacy_policy")).toMatchObject({ kind: "lack" });
   const privacy = [page("/", `<a href="/legal">Privacy Policy</a>`)];
-  expect(find(siteFindings(input({ pages: privacy, pagesRead: [privacy[0]!.url] })), "no_privacy_policy")).toBeUndefined();
+  expect(find(siteFindings(input({ pages: privacy })), "no_privacy_policy")).toBeUndefined();
 });
 
 test("a tool_seen finding carries the tool, the host and the page; its sentence names no tool", () => {
@@ -130,4 +130,23 @@ test("every finding sentence passes the claims check, fits 300 characters and us
       }
     }
   }
+});
+
+// Review I1: a page read only in part (cut, or cut short by the timer or a dropped connection) shows what it shows, and proves no absence.
+test("no absence is drawn from a page read only in part", () => {
+  const cutHome = page("/", "<h1>Lumen</h1>");
+  const about = page("/about", "<p>About us.</p><a href='/privacy'>Privacy</a>");
+  const findings = siteFindings(input({ pages: [cutHome, about], partial: [cutHome.url] }));
+  expect(find(findings, "no_online_booking")).toMatchObject({
+    sentence: "We did not find a way to book online on the 1 page we read on Oct 22, 2026.",
+    evidence: [{ kind: "pages_read", pages: ["https://lumen.example/about"], captured_at: AT }],
+  });
+  expect(find(findings, "no_title")).toBeUndefined(); // the home page's head may not have arrived
+  expect(find(findings, "no_privacy_policy")).toBeUndefined(); // seen on a full page
+  // a partial page still shows what it shows: its booking link counts
+  const booked = page("/", `<a href="/book">Book now</a>`);
+  expect(find(siteFindings(input({ pages: [booked, about], partial: [booked.url] })), "no_online_booking")).toBeUndefined();
+  // nothing read in full: no absence at all
+  const allCut = siteFindings(input({ pages: [cutHome], partial: [cutHome.url], pack: INDUSTRY_AUDITS["med-spa"]! }));
+  expect(allCut.filter((f) => f.sentence.startsWith("We did not find") || f.key === "no_title" || f.key === "no_description")).toEqual([]);
 });

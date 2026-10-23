@@ -64,7 +64,9 @@ export type SafePostOptions = {
 // The audit's reader only: http on port 80 too, through its own request function (Node's http.request by default).
 export type SafePageOptions = SafePostOptions & { allowHttp?: boolean; httpRequest?: typeof http.request };
 
-type Answer = { status: number; retryAfterMs: number | null; location: string | null; body: string; headers: IncomingHttpHeaders; cut: boolean };
+// `cut`: the body was longer than maxBytes and was cut there. `partial`: the body stopped early (the timer, or the connection broke off
+// after the headers), so what came is only its start.
+type Answer = { status: number; retryAfterMs: number | null; location: string | null; body: string; headers: IncomingHttpHeaders; cut: boolean; partial: boolean };
 
 // One request through the guard. A POST sends `body`; a GET sends nothing and keeps the answer's body (up to maxBytes) as text.
 function createSafeRequest(opts: SafePageOptions, certificateCode = false) {
@@ -89,9 +91,9 @@ function createSafeRequest(opts: SafePageOptions, certificateCode = false) {
       // the TLS connection is up (the TCP one for http): from here a byte of the request may have left; before it none has
       let connected = false;
       let cut = false;
-      let answer: Omit<Answer, "body" | "cut"> | null = null;
+      let answer: Omit<Answer, "body" | "cut" | "partial"> | null = null;
       const chunks: Buffer[] = [];
-      const answered = () => ({ ...answer!, body: Buffer.concat(chunks).toString("utf8"), cut });
+      const answered = (partial = false) => ({ ...answer!, body: Buffer.concat(chunks).toString("utf8"), cut, partial });
       let req: ClientRequest | undefined;
       let res: IncomingMessage | undefined;
       const settle = (outcome: () => void) => {
@@ -104,7 +106,7 @@ function createSafeRequest(opts: SafePageOptions, certificateCode = false) {
         outcome();
       };
       // An answer that came beats the timer: a body that never ends does not undo its status.
-      const timer = setTimeout(() => settle(() => (answer ? resolve(answered()) : reject(new ProviderError("WEBHOOK_TIMEOUT", null, connected, null)))), timeoutMs);
+      const timer = setTimeout(() => settle(() => (answer ? resolve(answered(true)) : reject(new ProviderError("WEBHOOK_TIMEOUT", null, connected, null)))), timeoutMs);
 
       // Node asks this for the host's addresses (all of them: happy eyeballs) and connects only to what it hands back: the addresses it
       // checked, from one DNS answer.
@@ -152,7 +154,7 @@ function createSafeRequest(opts: SafePageOptions, certificateCode = false) {
               }
             });
             response.on("end", done);
-            response.on("error", done); // the answer came; a body that breaks off does not change it
+            response.on("error", () => settle(() => resolve(answered(true)))); // the answer came; a body that breaks off does not change it
           },
         );
       } catch {
@@ -162,7 +164,7 @@ function createSafeRequest(opts: SafePageOptions, certificateCode = false) {
       req.on("socket", (socket) => socket.once(plain ? "connect" : "secureConnect", () => void (connected = true)));
       req.on("error", (error) =>
         settle(() => {
-          if (answer) resolve(answered());
+          if (answer) resolve(answered(true));
           else if (addressRefused) reject(refused("WEBHOOK_ADDRESS_REFUSED"));
           else if (certificateCode && CERTIFICATE.test(String((error as { code?: unknown }).code ?? ""))) reject(new ProviderError("PAGE_CERTIFICATE", null, false, null)); // nothing left
           else if (notSent(error)) reject(new ProviderError("WEBHOOK_UNREACHABLE", null, false, null)); // no DNS answer, no connection
@@ -190,18 +192,19 @@ export function createSafeGet(opts: SafePostOptions = {}): SafeGet {
 export const safeGet = createSafeGet();
 
 // Audit Task 4: a public page for the audit's reader. The caller sends its own headers (the bot's agent string); `cut` is true when the
-// body was longer than maxBytes and was cut there.
-export type SafePage = (url: string, headers: Record<string, string>) => Promise<{ status: number; location: string | null; text: string; contentType: string | null; hsts: boolean; cut: boolean }>;
+// body was longer than maxBytes and was cut there; `partial` is true when it stopped early (the timer, or the connection broke off).
+export type SafePage = (url: string, headers: Record<string, string>) => Promise<{ status: number; location: string | null; text: string; contentType: string | null; hsts: boolean; cut: boolean; partial: boolean }>;
 export function createSafePage(opts: SafePageOptions = {}): SafePage {
   const send = createSafeRequest(opts, true);
   return (url, headers) =>
-    send("GET", url, null, headers).then(({ status, location, body, headers: answer, cut }) => ({
+    send("GET", url, null, headers).then(({ status, location, body, headers: answer, cut, partial }) => ({
       status,
       location,
       text: body,
       contentType: answer["content-type"] ?? null,
       hsts: answer["strict-transport-security"] !== undefined,
       cut,
+      partial,
     }));
 }
 

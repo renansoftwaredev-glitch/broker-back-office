@@ -4,11 +4,12 @@ import { EventEmitter } from "node:events";
 import type https from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, expect, test, vi } from "vitest";
-import { createReader } from "@/lib/business-audit/reader";
+import { createReader, PARTIAL_CODES } from "@/lib/business-audit/reader";
 import { READER_MAX_BYTES } from "@/lib/business-audit/thresholds";
 
 type Address = { address: string; family: number };
-type Page = { status: number; body?: string; bytes?: number; headers?: Record<string, string> } | { error: string };
+// `reset`: the body breaks off after what `body` holds (the connection drops)
+type Page = { status: number; body?: string; bytes?: number; reset?: true; headers?: Record<string, string> } | { error: string };
 const PUBLIC: Address[] = [{ address: "93.184.216.34", family: 4 }];
 const HTML = { "content-type": "text/html; charset=utf-8" };
 
@@ -33,7 +34,13 @@ function fakeSite(site: Record<string, Page>, clock: () => number) {
             let left = page.bytes ?? 0;
             const res = page.bytes
               ? new Readable({ read() { if (left <= 0) return void this.push(null); left -= 65_536; this.push(Buffer.alloc(65_536, 97)); } })
-              : Readable.from([Buffer.from(page.body ?? "")]);
+              : page.reset
+                ? new Readable({ read() {} })
+                : Readable.from([Buffer.from(page.body ?? "")]);
+            if (page.reset) {
+              res.push(Buffer.from(page.body ?? ""));
+              setTimeout(() => res.destroy(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })), 5);
+            }
             onResponse(Object.assign(res, { statusCode: page.status, headers: page.headers ?? HTML }));
           };
           if (!options.lookup) return answer();
@@ -174,4 +181,13 @@ test("a certificate the handshake refuses is READER_CERTIFICATE; a 404 is a stat
   const bad = setup({ "https://lumen.example/robots.txt": { error: "CERT_HAS_EXPIRED" }, "https://lumen.example/": { error: "CERT_HAS_EXPIRED" } });
   expect(await bad.reader.page("https://lumen.example/")).toMatchObject({ code: "READER_CERTIFICATE", html: null });
   expect(await setup({}).reader.page("https://lumen.example/gone")).toMatchObject({ code: null, status: 404, html: null });
+});
+
+// Review I1: a page whose connection drops after the headers is kept as what came, marked READER_PARTIAL, so no absence is drawn from it.
+test("a page that breaks off after its headers is marked partial, with what came", async () => {
+  const { reader } = setup({ "https://lumen.example/": { status: 200, body: "<html><body><h1>Lumen</h1>", reset: true } });
+  const result = await reader.page("https://lumen.example/");
+  expect(result).toMatchObject({ code: "READER_PARTIAL", status: 200, html: "<html><body><h1>Lumen</h1>" });
+  expect(PARTIAL_CODES.has(result.code!)).toBe(true);
+  expect(PARTIAL_CODES.has("READER_TOO_LARGE")).toBe(true);
 });
