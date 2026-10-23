@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { agencyMenu, clientFooter, clientMenu, currentOf, type NavItem } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, type NavItem } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, monogram, type SidebarClient } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 import { askAttention, askUnread } from "@/lib/shell-client";
@@ -102,7 +102,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const groups =
     id === undefined
       ? agencyMenu({ offer, owner }).map((g) => ({ label: g.label, items: g.items.map(draw) }))
-      : clientMenu(id, { funding: client?.packKey === "funding" })
+      : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements) })
           .map((g) => ({ label: g.label, items: clientNav(g.items, client).map(draw) }))
           .filter((g) => g.items.length > 0);
   return (

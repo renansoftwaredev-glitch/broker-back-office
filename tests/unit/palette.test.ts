@@ -25,6 +25,13 @@ describe("pageEntries", () => {
       expect.arrayContaining(["Billing", "Plans and prices", "Audit log"]),
     );
   });
+  it("finds Audits only in the agency's own ai-agency account (Audit Task 8)", () => {
+    const own = pageEntries({ clientId: 5, funding: false, admin: true, packKey: "ai-agency", offer: true, owner: false, access: { all: true, modules: [] } });
+    expect(own.find((e) => e.label === "Audits")).toMatchObject({ href: "/clients/5/business-audits", detail: "Customers" });
+    expect(own.map((e) => e.label)).toContain("Site opt-outs");
+    expect(pageEntries({ clientId: 5, funding: false, admin: true, packKey: "ai-agency", offer: true, owner: false, access: { all: false, modules: [] } }).map((e) => e.label))
+      .not.toContain("Audits");
+  });
   it("lists the agency's pages at agency level", () => {
     const agency = pageEntries({ clientId: null, funding: false, admin: false, packKey: null, offer: false, owner: false }).map((e) => e.label);
     expect(agency).toEqual(expect.arrayContaining(["HQ", "Clients", "My tasks", "Industry packs"]));

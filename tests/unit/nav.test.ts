@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agencyMenu, clientFooter, clientMenu, currentOf, menuHome, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, menuHome, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
 
 const labels = (groups: ReturnType<typeof clientMenu>) => groups.flatMap((g) => g.items.map((i) => i.label));
 
@@ -27,6 +27,16 @@ describe("clientMenu", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
     for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);
   });
+  it("shows Audits under Customers after Deals only in the agency's own ai-agency account (Audit Task 8)", () => {
+    const customers = clientMenu(7, { funding: false, audits: true })[1]!;
+    expect(customers.items.map((i) => i.label)).toEqual(["Contacts", "Deals", "Audits", "Conversations", "Reviews"]);
+    expect(customers.items[2]).toMatchObject({ href: "/clients/7/business-audits", below: true });
+    expect(labels(clientMenu(7, { funding: false }))).not.toContain("Audits");
+    expect(hasAudits("ai-agency", { all: true, modules: [] })).toBe(true);
+    expect(hasAudits("ai-agency", { all: false, modules: [] })).toBe(false); // a marketing agency on the ai-agency setup (refresh G7)
+    expect(hasAudits("hvac", { all: true, modules: [] })).toBe(false);
+    expect(hasAudits("ai-agency", undefined)).toBe(false);
+  });
   it("shows Conversations under Customers with its unread count, on the inbox module (Task R4a-1)", () => {
     const conversations = clientMenu(7, { funding: false })[1]!.items.find((i) => i.label === "Conversations");
     expect(conversations).toMatchObject({ href: "/clients/7/conversations", count: "unread", module: "inbox" });
@@ -40,7 +50,7 @@ describe("clientMenu", () => {
 describe("agencyMenu", () => {
   it("shows the admin groups by role", () => {
     expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
-    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Plans and prices", "Team", "Industry packs", "Audit log", "State rules"]);
+    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Plans and prices", "Team", "Industry packs", "Audit log", "State rules", "Site opt-outs"]);
     expect(agencyMenu({ offer: true, owner: true }).map((g) => g.label)).toEqual([null, "Run the agency", "Records and compliance"]);
     expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
   });
@@ -83,7 +93,7 @@ describe("menuHome", () => {
     }
   };
   walk(root);
-  const clientItems = [...clientMenu(1, { funding: true }).flatMap((g) => g.items), ...clientFooter(1)];
+  const clientItems = [...clientMenu(1, { funding: true, audits: true }).flatMap((g) => g.items), ...clientFooter(1)];
   const agencyItems = agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));

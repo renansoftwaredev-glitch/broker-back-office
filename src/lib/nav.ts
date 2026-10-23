@@ -1,7 +1,8 @@
 import {
-  BadgeCheck, Building2, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScrollText,
+  Ban, BadgeCheck, Building2, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
 } from "lucide-react";
+import type { ModuleAccess } from "@/lib/plans/setup";
 import type { ModuleKey } from "@/lib/proposals/modules";
 
 // The app's menu, by job (Task 96, direction §3.1). The client switcher decides which tree shows: inside a client, that client's work (Home,
@@ -22,8 +23,11 @@ export type NavItem = {
 };
 export type NavGroup = { label: string | null; items: NavItem[] };
 
-/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). */
-export function clientMenu(clientId: number, { funding }: { funding: boolean }): NavGroup[] {
+/** Audits run only in the agency's own account on the ai-agency pack (Audit Task 8; refresh G7: own account = every module on). */
+export const hasAudits = (packKey: string | null | undefined, access: ModuleAccess | undefined): boolean => packKey === "ai-agency" && access?.all === true;
+
+/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). `audits`: hasAudits. */
+export function clientMenu(clientId: number, { funding, audits = false }: { funding: boolean; audits?: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
   return [
     {
@@ -56,6 +60,8 @@ export function clientMenu(clientId: number, { funding }: { funding: boolean }):
         { href: `${base}/contacts`, label: "Contacts", icon: Users, below: true },
         // "Deals" on screen; the board and its tables keep "pipelines" and "opportunities" (direction §3.1)
         { href: `${base}/pipelines`, label: "Deals", icon: SquareKanban, below: true, also: [`${base}/opportunities`] },
+        // a prospect's website, listing and phone answers checked before a sales call (Audit Task 8): Trifecta's own account only
+        ...(audits ? [{ href: `${base}/business-audits`, label: "Audits", icon: ScanSearch, below: true }] : []),
         // the inbox (Task R4a-1): its count is the client's unread conversations; a core module (Ruling EN260), so every client has it
         { href: `${base}/conversations`, label: "Conversations", icon: MessageSquareText, module: "inbox", count: "unread" },
         { href: `${base}/reviews`, label: "Reviews", icon: Star, below: true },
@@ -115,6 +121,8 @@ export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean })
             items: [
               { href: "/agency/audit", label: "Audit log", icon: ScrollText },
               { href: "/agency/state-rules", label: "State rules", icon: Landmark },
+              // the sites that asked the audit's reader not to read them (Audit Task 8)
+              { href: "/agency/site-optouts", label: "Site opt-outs", icon: Ban },
               ...(owner ? [{ href: "/agency/incidents", label: "Incidents", icon: ShieldAlert }] : []),
             ],
           },
