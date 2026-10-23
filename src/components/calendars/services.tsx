@@ -14,7 +14,7 @@ import { useSubmit } from "@/components/use-submit";
 import { deleteService, reorderServices, saveService } from "@/lib/actions/calendars";
 import { CALENDAR_WORDS, priceWords } from "@/lib/calendars/words";
 import { dollarsText } from "@/lib/money";
-import { type CalendarRow, ConfirmDelete, Modal, type ServiceRow } from "./shared";
+import { type CalendarRow, ConfirmDelete, Modal, openModal, type ServiceRow } from "./shared";
 
 // The Services tab (Task R5a-2, the approved mockup): what customers can book, in the order a service menu shows them. Add, Edit, Archive
 // (a service menu stops offering it), Delete, and Move up or down in each row's ⋮. A price is optional (none is free), typed in dollars and
@@ -30,7 +30,7 @@ export function Services({ clientId, services, calendars }: { clientId: number; 
   const { move, error: moveError, announcement } = useReorder("service", services.map((s) => ({ id: s.id, name: s.name })), (ids) => reorderServices({ clientId, ids }));
 
   useEffect(() => {
-    if (editing) dialog.current?.showModal();
+    if (editing) openModal(dialog);
   }, [editing]);
   const edit = (service: ServiceRow | null) => {
     setSaid("");
@@ -41,7 +41,7 @@ export function Services({ clientId, services, calendars }: { clientId: number; 
     const saved = await submit(() =>
       saveService({ clientId, id: s.id, name: s.name, description: s.description ?? "", durationMin: s.duration_min, price: dollarsText(s.price_cents), active: !s.active, sort: s.sort }),
     );
-    if (saved) setSaid(s.active ? `Archived ${s.name}. Calendars no longer offer it.` : `${s.name} is offered again.`);
+    if (saved) setSaid(s.active ? `Archived ${s.name}. Service menus no longer offer it.` : `${s.name} is offered again.`);
   }
   const offeredOn = (s: ServiceRow) =>
     calendars.filter((c) => c.service_id === s.id || (c.type === "service_menu" && s.active)).map((c) => c.name).join(", ") || "No calendar yet";

@@ -2,7 +2,7 @@
 
 import { CalendarPlus, Code, Copy, Search, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EmptyState } from "@/components/empty-state";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { useSubmit } from "@/components/use-submit";
 import { archiveCalendar, deleteCalendar, saveCalendar, setCalendarMembers } from "@/lib/actions/calendars";
 import { CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, type LocationKind, typeLabel, uniqueSlug } from "@/lib/calendars/words";
 import { CalendarWizard, type WizardData } from "./calendar-wizard";
-import { type CalendarRow, ConfirmDelete, emailOf, Panel, Swatch } from "./shared";
+import { CalendarsHead, CalendarTabs, type CalendarRow, ConfirmDelete, emailOf, openModal, Panel, Swatch } from "./shared";
 
 // The Calendars tab (Task R5a-2, the approved mockup): search and filters (status, type, owner), then each calendar with its booking link,
 // type and people, length, status, last change and its actions: Edit, Copy link, Copy embed and ⋮ (Duplicate, Turn off or on, Delete).
@@ -24,8 +24,10 @@ type Open = { calendar: CalendarRow | null; step: number; n: number } | null;
 const UPDATED = (timeZone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone });
 const people = (c: CalendarRow) => (c.type === "personal" ? (c.owner_user_id ? [c.owner_user_id] : []) : c.members.map((m) => m.user_id));
 
-// `head` (the title and its line) and `tabs` are the shell's: the New calendar button sits beside the title, as in the mockup.
-export function CalendarList({ calendars, data, timeZone, now, head, tabs }: { calendars: CalendarRow[]; data: WizardData; timeZone: string; now: string; head: ReactNode; tabs: ReactNode }) {
+// The page's title, its line (`intro`) and the tabs are drawn here, so the New calendar button sits beside the title, as in the mockup.
+export function CalendarList({ calendars, data, timeZone, now, intro, base, servicesCount }: {
+  calendars: CalendarRow[]; data: WizardData; timeZone: string; now: string; intro: string; base: string; servicesCount: number;
+}) {
   const router = useRouter();
   const wizard = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState<Open>(null);
@@ -37,7 +39,7 @@ export function CalendarList({ calendars, data, timeZone, now, head, tabs }: { c
   const [deleting, setDeleting] = useState<CalendarRow | null>(null);
 
   useEffect(() => {
-    if (open) wizard.current?.showModal();
+    if (open) openModal(wizard);
   }, [open]);
 
   const start = (calendar: CalendarRow | null, step: number) => {
@@ -97,7 +99,7 @@ export function CalendarList({ calendars, data, timeZone, now, head, tabs }: { c
               {c.name}
             </button>
           </span>
-          <span className="ml-5 text-[0.8125rem] font-normal text-muted-foreground">{CALENDAR_WORDS.bookingSoon}</span>
+          <span className="ml-5 text-[0.8125rem] font-normal whitespace-nowrap text-muted-foreground max-md:text-xs">{CALENDAR_WORDS.bookingSoon}</span>
           {people(c).length === 0 && (
             <button type="button" className="relative z-10 mt-1 ml-5 flex w-fit items-start gap-1.5 text-left text-[0.8125rem] font-medium text-warning underline-offset-4 hover:underline" onClick={() => start(c, 3)}>
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -158,14 +160,13 @@ export function CalendarList({ calendars, data, timeZone, now, head, tabs }: { c
   const owners = data.team.filter((m) => calendars.some((c) => people(c).includes(m.userId)));
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        {head}
+      <CalendarsHead intro={intro}>
         <Button className="max-md:h-11 max-md:w-full" onClick={() => start(null, 1)}>
           <CalendarPlus aria-hidden="true" />
           {CALENDAR_WORDS.newCalendar}
         </Button>
-      </div>
-      {tabs}
+      </CalendarsHead>
+      <CalendarTabs base={base} current="calendars" counts={{ calendars: calendars.length, services: servicesCount }} />
       <Panel tab="calendars">
       {calendars.length === 0 ? (
         <EmptyState icon={CalendarPlus} title="No calendars yet">{CALENDAR_WORDS.none}</EmptyState>
@@ -228,7 +229,7 @@ export function CalendarList({ calendars, data, timeZone, now, head, tabs }: { c
 function Filter({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: (readonly [string, string])[] }) {
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 w-auto min-w-33 rounded-md border border-input bg-card px-3 text-sm max-md:min-w-0 max-md:flex-1">
-      <option value="">{label}: all</option>
+      <option value="">{label}</option>
       {options.map(([key, words]) => (
         <option key={key} value={key}>{words}</option>
       ))}

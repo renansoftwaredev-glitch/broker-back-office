@@ -1,6 +1,6 @@
 "use client";
 
-import { Info, TriangleAlert } from "lucide-react";
+import { Info, List, type LucideIcon, TriangleAlert, User, Users, UsersRound } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ type Draft = {
 const STEP_WORDS = ["", CALENDAR_WORDS.step1, CALENDAR_WORDS.step2, CALENDAR_WORDS.step3, CALENDAR_WORDS.step4];
 const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4 };
 const stepOf = (field: string) => FIELD_STEP[field.split(".")[0]!] ?? 2;
+const TYPE_ICONS: Record<CalendarType, LucideIcon> = { personal: User, round_robin: Users, class: UsersRound, service_menu: List };
 
 export type WizardData = { clientId: number; services: ServiceRow[]; schedules: ScheduleRow[]; team: Team; businessHours: HoursRow[]; defaultZone: string; defaultInterval: number };
 
@@ -148,9 +149,10 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
               {CALENDAR_TYPES.map((t) => (
                 <label
                   key={t.key}
-                  className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border px-3.5 py-3 hover:bg-surface-2 has-checked:border-primary has-checked:bg-surface-2 has-checked:shadow-[inset_0_0_0_1px_var(--primary)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
+                  className="grid cursor-pointer grid-cols-[auto_2.25rem_minmax(0,1fr)] items-center gap-3 rounded-lg border px-3.5 py-3 hover:bg-surface-2 has-checked:border-primary has-checked:bg-surface-2 has-checked:shadow-[inset_0_0_0_1px_var(--primary)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
                 >
                   <input type="radio" name="type" value={t.key} checked={d.type === t.key} onChange={() => set({ type: t.key })} className="size-4 accent-primary focus-visible:outline-none" />
+                  <TypeIcon type={t.key} />
                   <span>
                     <b className="block font-semibold">{t.label}</b>
                     <span className="meta block">{t.explain}</span>
@@ -405,6 +407,15 @@ function HoursPicker({ id, label, hideLabel = false, schedules, person, onChange
       <label htmlFor={id} className="text-sm font-medium">{label}</label>
       {select}
     </div>
+  );
+}
+
+function TypeIcon({ type }: { type: CalendarType }) {
+  const Icon = TYPE_ICONS[type];
+  return (
+    <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+      <Icon className="size-[18px]" />
+    </span>
   );
 }
 

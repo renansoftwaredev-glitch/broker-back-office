@@ -12,7 +12,7 @@ import { useSubmit } from "@/components/use-submit";
 import { deleteOverride, deleteSchedule, saveOverride, saveSchedule } from "@/lib/actions/calendars";
 import { CALENDAR_WORDS, overrideWords, weekSummary } from "@/lib/calendars/words";
 import { zoneWords } from "@/lib/time";
-import { type CalendarRow, ConfirmDelete, emailOf, type HoursRow, Modal, type ScheduleRow, startingHours, type Team } from "./shared";
+import { type CalendarRow, ConfirmDelete, emailOf, type HoursRow, Modal, openModal, type ScheduleRow, startingHours, type Team } from "./shared";
 
 // Reusable weekly schedules (Task R5a-2): the Availability tab (owners and admins: the business's and everyone's) and My availability (each
 // person: their own). Each schedule is a week of hours in its own time zone, with special dates that close a day or change its hours (one
@@ -39,7 +39,7 @@ export function Schedules({ clientId, schedules, calendars, team, businessHours,
   const [deleting, setDeleting] = useState<{ schedule: ScheduleRow; date: Override | null } | null>(null);
   const [said, setSaid] = useState("");
   useEffect(() => {
-    if (open) dialog.current?.showModal();
+    if (open) openModal(dialog);
   }, [open]);
   const n = (open?.n ?? 0) + 1;
   const usedBy = (s: ScheduleRow) => calendars.filter((c) => c.members.some((m) => m.schedule_id === s.id)).map((c) => c.name);

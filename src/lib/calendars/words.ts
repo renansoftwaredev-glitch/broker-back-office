@@ -35,13 +35,13 @@ export const CALENDAR_WORDS = {
   capHint: "Leave empty for no limit.",
   newService: "New service",
   servicesIntro: "What customers can book, how long it takes and what it costs. A service menu calendar offers every active service.",
-  noServices: "No services yet.",
+  noServices: "No services yet",
   priceHint: "Leave empty if it is free.",
   depositSoon: "Comes with paid bookings",
   newSchedule: "New schedule",
   availabilityIntro: "Weekly hours that calendars book on, each in its own time zone. Special dates close a day or change its hours.",
   fromBusinessHours: "A new schedule starts from the business hours.",
-  noSchedules: "No schedules yet.",
+  noSchedules: "No schedules yet",
   specialDates: "Special dates",
   addDate: "Add a special date",
   noDates: "No special dates.",
@@ -51,6 +51,15 @@ export const CALENDAR_WORDS = {
   myNone: "You have no hours here yet. Set them, and calendars you are on can offer your time.",
   setHours: "Set your hours",
 } as const;
+
+// The tabs of Settings → Calendars (here, not in the client components, so the server page can read them).
+export const TABS = [
+  { key: "calendars", words: "Calendars" },
+  { key: "services", words: "Services" },
+  { key: "availability", words: "Availability" },
+  { key: "preferences", words: "Preferences" },
+] as const;
+export type Tab = (typeof TABS)[number]["key"];
 
 export const CALENDAR_TYPES: { key: CalendarType; label: string; explain: string }[] = [
   { key: "personal", label: "Personal", explain: "One person's calendar. Customers book time with them." },

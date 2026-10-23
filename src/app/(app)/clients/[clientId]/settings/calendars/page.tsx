@@ -3,8 +3,8 @@ import { CalendarList } from "@/components/calendars/calendar-list";
 import { CalendarPreferences } from "@/components/calendars/preferences";
 import { Schedules } from "@/components/calendars/schedules";
 import { Services } from "@/components/calendars/services";
-import { CalendarTabs, Panel, type Tab, TABS } from "@/components/calendars/shared";
-import { CALENDAR_WORDS } from "@/lib/calendars/words";
+import { CalendarsHead, CalendarTabs, Panel } from "@/components/calendars/shared";
+import { CALENDAR_WORDS, type Tab, TABS } from "@/lib/calendars/words";
 import { getCalendarSettings } from "@/lib/data/calendars";
 import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
 
@@ -18,20 +18,11 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
   const asked = param((await searchParams).tab);
   const tab: Tab = TABS.find((t) => t.key === asked)?.key ?? "calendars";
   const [client, powers] = await Promise.all([getClient(clientId), getClientPowers(clientId)]);
-  const head = (
-    <div className="min-w-0">
-      <h2 id="calendars-title" className="font-heading text-[1.375rem] leading-[1.875rem] font-semibold tracking-[-0.008em]">
-        Calendars
-      </h2>
-      <p className="mt-1 max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">
-        {`The ways customers book time with ${client.name}. Each calendar has its own booking link to share or put on the website.`}
-      </p>
-    </div>
-  );
+  const intro = `The ways customers book time with ${client.name}. Each calendar has its own booking link to share or put on the website.`;
   if (!powers.admin)
     return (
       <section aria-labelledby="calendars-title" className="flex min-w-0 flex-col gap-4">
-        {head}
+        <CalendarsHead intro={intro} />
         <p className="card p-5 text-sm">
           {`${CALENDAR_WORDS.staffOnly} Your own hours: `}
           <AppLink href={`/clients/${clientId}/settings/my-availability`}>My availability</AppLink>
@@ -40,7 +31,7 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
     );
 
   const settings = await getCalendarSettings(clientId);
-  const tabs = <CalendarTabs base={`/clients/${clientId}/settings/calendars`} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length }} />;
+  const base = `/clients/${clientId}/settings/calendars`;
   return (
     <section aria-labelledby="calendars-title" className="flex min-w-0 flex-col gap-5">
       {tab === "calendars" ? (
@@ -52,13 +43,14 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
           }}
           timeZone={client.timezone}
           now={new Date().toISOString()}
-          head={head}
-          tabs={tabs}
+          intro={intro}
+          base={base}
+          servicesCount={settings.services.length}
         />
       ) : (
         <>
-          {head}
-          {tabs}
+          <CalendarsHead intro={intro} />
+          <CalendarTabs base={base} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length }} />
           <Panel tab={tab}>
             {tab === "services" && <Services clientId={clientId} services={settings.services} calendars={settings.calendars} />}
             {tab === "availability" && (

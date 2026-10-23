@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import type { listCalendars } from "@/lib/actions/calendars";
 import type { ActionResult } from "@/lib/actions/result";
-import { swatchOf } from "@/lib/calendars/words";
+import { swatchOf, type Tab, TABS } from "@/lib/calendars/words";
 import type { TeamMember } from "@/lib/team/users";
 import { cn } from "cn";
 
@@ -30,6 +30,11 @@ export const emailOf = (team: Team, userId: string | null): string => (userId ? 
 /** A calendar's colour as a small square; the name beside it always says which calendar it is. */
 export function Swatch({ color, className }: { color: string; className?: string }) {
   return <span aria-hidden="true" className={cn("inline-block size-3 shrink-0 rounded-[3px]", className)} style={{ background: swatchOf(color) }} />;
+}
+
+/** Opens a dialog as a modal, once (an effect that runs twice in development must not open it twice). */
+export function openModal(dialog: RefObject<HTMLDialogElement | null>) {
+  if (dialog.current && !dialog.current.open) dialog.current.showModal();
 }
 
 /**
@@ -53,7 +58,7 @@ export function Modal({ dialog, title, sub, children, onClose, wide = false }: {
       onClose={onClose}
       className={cn(
         "m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1rem)] overflow-y-auto rounded-lg border bg-popover p-0 text-left text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]",
-        wide ? "max-w-2xl" : "max-w-lg",
+        wide ? "max-w-xl" : "max-w-lg",
       )}
     >
       <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 max-md:px-4">
@@ -70,14 +75,7 @@ export function Modal({ dialog, title, sub, children, onClose, wide = false }: {
   );
 }
 
-export const TABS = [
-  { key: "calendars", words: "Calendars" },
-  { key: "services", words: "Services" },
-  { key: "availability", words: "Availability" },
-  { key: "preferences", words: "Preferences" },
-] as const;
-export type Tab = (typeof TABS)[number]["key"];
-export const tabId = (tab: Tab) => `calendar-tab-${tab}`;
+const tabId = (tab: Tab) => `calendar-tab-${tab}`;
 
 // The tabs (WAI-ARIA tabs: arrow keys, Home and End move between them, Tab goes into the panel), as links: each tab is its own address
 // (?tab=services), so a tab can be bookmarked and the page reads only once per tab.
@@ -125,6 +123,21 @@ function arrowKeys(event: KeyboardEvent<HTMLDivElement>) {
   tabs[(next + tabs.length) % tabs.length]?.focus();
 }
 
+/** The page's title and its line, with the tab's main action (New calendar) on its right, as the mockup draws it. */
+export function CalendarsHead({ intro, children }: { intro: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0">
+        <h2 id="calendars-title" className="font-heading text-[1.375rem] leading-[1.875rem] font-semibold tracking-[-0.008em]">
+          Calendars
+        </h2>
+        <p className="mt-1 max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">{intro}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 /** The open tab's panel, named by its tab. */
 export function Panel({ tab, children }: { tab: Tab; children: ReactNode }) {
   return (
@@ -144,7 +157,7 @@ export function ConfirmDelete({ title, body, action, run, onClosed, onDeleted }:
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, submit } = useSubmit();
-  useEffect(() => dialog.current?.showModal(), []);
+  useEffect(() => openModal(dialog), []);
   async function onDelete() {
     if ((await submit(run)) === null) return;
     dialog.current?.close();

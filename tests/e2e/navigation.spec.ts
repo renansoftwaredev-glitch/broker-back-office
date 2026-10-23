@@ -236,7 +236,7 @@ test.describe.serial("find your way", () => {
   });
 
   test("the Settings home lists the groups, every old settings address still opens, and Connect opens the credential form", async ({ page }) => {
-    test.setTimeout(120_000); // eighteen pages
+    test.setTimeout(120_000); // twenty pages
     await loginWithMfa(page);
     await page.goto(`/clients/${clientId}/settings`);
     await expect(page.getByRole("main").getByRole("heading", { level: 2 })).toHaveText([
@@ -249,7 +249,7 @@ test.describe.serial("find your way", () => {
       "Import and sync",
     ]);
     await axe(page);
-    const hvac = ["locations", "business-hours", "closed-days", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
+    const hvac = ["locations", "business-hours", "closed-days", "calendars", "my-availability", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
     const funding = ["registrations", "fees", "authorizations", "vault-log"];
     for (const [id, slugs] of [[clientId, hvac], [fundingId, funding]] as const) {
       for (const slug of slugs) {
