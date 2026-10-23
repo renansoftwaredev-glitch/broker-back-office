@@ -161,6 +161,19 @@ insert into availability_overrides (client_id, schedule_id, starts_on, ends_on) 
 insert into calendars (client_id, name, slug, type) select id, 'Book a visit', 'book-a-visit', 'service_menu' from clients;
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, '11111111-1111-1111-1111-111111111111', s.id from calendars k join availability_schedules s on s.client_id = k.client_id;
+-- the audit tool (Audit Task 2; written by the audit functions and the worker only): an audit per company with a check, evidence, a lack
+-- on that evidence, a test and an observation; an opt-out per agency
+insert into business_audits (client_id, company_id, url) select client_id, id, 'https://lumen.example/' from companies;
+insert into business_audit_checks (client_id, audit_id, check_key, status) select client_id, id, 'booking', 'queued' from business_audits;
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at) select client_id, id, 'booking', 'page', url, now() from business_audits;
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select e.client_id, e.audit_id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online.', array[e.id], now()
+  from business_audit_evidence e join business_audits a on a.id = e.audit_id;
+insert into business_audit_tests (client_id, audit_id, channel, to_number, placed_at, outcome, evidence_id)
+  select client_id, audit_id, 'call', '+12125550100', now(), 'rang_out', id from business_audit_evidence;
+insert into business_audit_observations (client_id, audit_id, check_key, field, value, seen_at, evidence_id)
+  select client_id, audit_id, 'reviews', 'rating', '4.5', now(), id from business_audit_evidence;
+insert into business_audit_optouts (agency_id, domain) select id, 'optedout.example' from agencies;
 -- internal notes (Task R4a-3; written only through their definer functions): one per conversation, by the client's owner
 insert into conversation_notes (client_id, conversation_id, author_user_id, body)
   select v.client_id, v.id, case c.name when 'A' then '11111111-1111-1111-1111-111111111111'::uuid else '22222222-2222-2222-2222-222222222222'::uuid end, 'A note'
@@ -340,7 +353,7 @@ select is(
   (select string_agg(tablename, ',' order by tablename) from pg_tables
    where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
                                                      'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars',
-                                                     'user_call_settings')),
+                                                     'user_call_settings', 'business_audit_optouts')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -552,7 +565,9 @@ select is(
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
                                  'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions', 'conversations',
                                  'scheduled_messages', 'conversation_notes', 'client_business_hours', 'client_ai_replies', 'conversation_suggestions',
-                                 'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members') then 'SELECT'
+                                 'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members',
+                                 'business_audits', 'business_audit_checks', 'business_audit_evidence', 'business_audit_findings', 'business_audit_tests',
+                                 'business_audit_observations', 'business_audit_optouts') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',

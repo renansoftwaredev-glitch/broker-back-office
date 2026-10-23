@@ -146,6 +146,18 @@ insert into availability_overrides (client_id, schedule_id, starts_on, ends_on) 
 insert into calendars (client_id, name, slug, type) select id, 'Book a visit', 'book-a-visit', 'service_menu' from clients;
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, '11111111-1111-1111-1111-111111111111', s.id from calendars k join availability_schedules s on s.client_id = k.client_id;
+-- the audit tool (Audit Task 2; written by the audit functions and the worker only): an audit per company with a check, evidence, a lack
+-- on that evidence, a test and an observation (one of each per client)
+insert into business_audits (client_id, company_id, url) select client_id, id, 'https://lumen.example/' from companies;
+insert into business_audit_checks (client_id, audit_id, check_key, status) select client_id, id, 'booking', 'queued' from business_audits;
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at) select client_id, id, 'booking', 'page', url, now() from business_audits;
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select e.client_id, e.audit_id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online.', array[e.id], now()
+  from business_audit_evidence e join business_audits a on a.id = e.audit_id;
+insert into business_audit_tests (client_id, audit_id, channel, to_number, placed_at, outcome, evidence_id)
+  select client_id, audit_id, 'call', '+12125550100', now(), 'rang_out', id from business_audit_evidence;
+insert into business_audit_observations (client_id, audit_id, check_key, field, value, seen_at, evidence_id)
+  select client_id, audit_id, 'reviews', 'rating', '4.5', now(), id from business_audit_evidence;
 -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
 -- review and the switch per client
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;

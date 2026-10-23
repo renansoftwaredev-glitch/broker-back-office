@@ -377,6 +377,206 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"business_audit_checks": {
+                  Row: {
+                    "attempts": number,"audit_id": number,"check_key": string,"client_id": number,"cost_microcents": number,"created_at": string,"id": number,"locked_until": string | null,"reason_code": string | null,"result": NonNullable<Json>,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempts"?: number,"audit_id": number,"check_key": string,"client_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"locked_until"?: string | null,"reason_code"?: string | null,"result"?: NonNullable<Json>,"status": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "attempts"?: number,"audit_id"?: number,"check_key"?: string,"client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"locked_until"?: string | null,"reason_code"?: string | null,"result"?: NonNullable<Json>,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_checks_client_id_audit_id_fkey"
+      columns: ["client_id","audit_id"]
+isOneToOne: false
+      referencedRelation: "business_audits"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_checks_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"business_audit_evidence": {
+                  Row: {
+                    "audit_id": number,"captured_at": string,"check_key": string,"client_id": number,"content_sha256": string | null,"created_at": string,"fields": (string)[] | null,"id": number,"kind": string,"note": string | null,"pages": (string)[] | null,"quote": string | null,"recorded_by": string | null,"storage_path": string | null,"updated_at": string,"url": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "audit_id": number,"captured_at": string,"check_key": string,"client_id": number,"content_sha256"?: string | null,"created_at"?: string,"fields"?: (string)[] | null,"id"?: never,"kind": string,"note"?: string | null,"pages"?: (string)[] | null,"quote"?: string | null,"recorded_by"?: string | null,"storage_path"?: string | null,"updated_at"?: string,"url"?: string | null
+                  }
+                  Update: {
+                    "audit_id"?: number,"captured_at"?: string,"check_key"?: string,"client_id"?: number,"content_sha256"?: string | null,"created_at"?: string,"fields"?: (string)[] | null,"id"?: never,"kind"?: string,"note"?: string | null,"pages"?: (string)[] | null,"quote"?: string | null,"recorded_by"?: string | null,"storage_path"?: string | null,"updated_at"?: string,"url"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_evidence_client_id_audit_id_fkey"
+      columns: ["client_id","audit_id"]
+isOneToOne: false
+      referencedRelation: "business_audits"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_evidence_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"business_audit_findings": {
+                  Row: {
+                    "audit_id": number,"check_key": string,"client_id": number,"company_id": number,"created_at": string,"dismissed_by": string | null,"dismissed_reason": string | null,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"sentence": string,"severity": number,"status": string,"tool": Json | null,"updated_at": string,"values": NonNullable<Json>
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "audit_id": number,"check_key": string,"client_id": number,"company_id": number,"created_at"?: string,"dismissed_by"?: string | null,"dismissed_reason"?: string | null,"evidence_ids"?: (number)[],"id"?: never,"key": string,"kind": string,"measured_at": string,"sentence": string,"severity": number,"status"?: string,"tool"?: Json | null,"updated_at"?: string,"values"?: NonNullable<Json>
+                  }
+                  Update: {
+                    "audit_id"?: number,"check_key"?: string,"client_id"?: number,"company_id"?: number,"created_at"?: string,"dismissed_by"?: string | null,"dismissed_reason"?: string | null,"evidence_ids"?: (number)[],"id"?: never,"key"?: string,"kind"?: string,"measured_at"?: string,"sentence"?: string,"severity"?: number,"status"?: string,"tool"?: Json | null,"updated_at"?: string,"values"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_findings_client_id_audit_id_fkey"
+      columns: ["client_id","audit_id"]
+isOneToOne: false
+      referencedRelation: "business_audits"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_findings_client_id_company_id_fkey"
+      columns: ["client_id","company_id"]
+isOneToOne: false
+      referencedRelation: "companies"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_findings_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"business_audit_observations": {
+                  Row: {
+                    "audit_id": number,"check_key": string,"client_id": number,"created_at": string,"evidence_id": number | null,"field": string,"id": number,"seen_at": string,"seen_by": string | null,"updated_at": string,"value": NonNullable<Json>
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "audit_id": number,"check_key": string,"client_id": number,"created_at"?: string,"evidence_id"?: number | null,"field": string,"id"?: never,"seen_at": string,"seen_by"?: string | null,"updated_at"?: string,"value": NonNullable<Json>
+                  }
+                  Update: {
+                    "audit_id"?: number,"check_key"?: string,"client_id"?: number,"created_at"?: string,"evidence_id"?: number | null,"field"?: string,"id"?: never,"seen_at"?: string,"seen_by"?: string | null,"updated_at"?: string,"value"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_observations_client_id_audit_id_fkey"
+      columns: ["client_id","audit_id"]
+isOneToOne: false
+      referencedRelation: "business_audits"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_observations_client_id_evidence_id_fkey"
+      columns: ["client_id","evidence_id"]
+isOneToOne: false
+      referencedRelation: "business_audit_evidence"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_observations_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"business_audit_optouts": {
+                  Row: {
+                    "agency_id": number,"created_at": string,"created_by": string | null,"domain": string,"id": number,"reason": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"created_at"?: string,"created_by"?: string | null,"domain": string,"id"?: never,"reason"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "agency_id"?: number,"created_at"?: string,"created_by"?: string | null,"domain"?: string,"id"?: never,"reason"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_optouts_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"business_audit_tests": {
+                  Row: {
+                    "answer_seconds": number | null,"audit_id": number,"channel": string,"checked_until": string | null,"client_id": number,"created_at": string,"evidence_id": number | null,"id": number,"note": string | null,"outcome": string,"outside_hours": boolean | null,"placed_at": string,"placed_by": string | null,"reply_at": string | null,"to_number": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "answer_seconds"?: number | null,"audit_id": number,"channel": string,"checked_until"?: string | null,"client_id": number,"created_at"?: string,"evidence_id"?: number | null,"id"?: never,"note"?: string | null,"outcome": string,"outside_hours"?: boolean | null,"placed_at": string,"placed_by"?: string | null,"reply_at"?: string | null,"to_number"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "answer_seconds"?: number | null,"audit_id"?: number,"channel"?: string,"checked_until"?: string | null,"client_id"?: number,"created_at"?: string,"evidence_id"?: number | null,"id"?: never,"note"?: string | null,"outcome"?: string,"outside_hours"?: boolean | null,"placed_at"?: string,"placed_by"?: string | null,"reply_at"?: string | null,"to_number"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_tests_client_id_audit_id_fkey"
+      columns: ["client_id","audit_id"]
+isOneToOne: false
+      referencedRelation: "business_audits"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_tests_client_id_evidence_id_fkey"
+      columns: ["client_id","evidence_id"]
+isOneToOne: false
+      referencedRelation: "business_audit_evidence"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_tests_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"business_audits": {
+                  Row: {
+                    "client_id": number,"company_id": number,"cost_microcents": number,"created_at": string,"id": number,"opportunity_id": number | null,"pack_key": string | null,"place_id": string | null,"report": Json | null,"requested_by": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"started_at": string,"status": string,"updated_at": string,"url": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"company_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url": string
+                  }
+                  Update: {
+                    "client_id"?: number,"company_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audits_client_id_company_id_fkey"
+      columns: ["client_id","company_id"]
+isOneToOne: false
+      referencedRelation: "companies"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audits_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "business_audits_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"calendar_members": {
                   Row: {
                     "calendar_id": number,"client_id": number,"created_at": string,"daily_max": number | null,"id": number,"priority": number,"schedule_id": number,"updated_at": string,"user_id": string
