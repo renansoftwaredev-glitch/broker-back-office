@@ -191,3 +191,24 @@ test("a page that breaks off after its headers is marked partial, with what came
   expect(PARTIAL_CODES.has(result.code!)).toBe(true);
   expect(PARTIAL_CODES.has("READER_TOO_LARGE")).toBe(true);
 });
+
+// Review I2, spec §2 Out and §3 rule 4: never a third-party platform's pages, refused before any request (robots.txt included).
+test.each([
+  "https://www.facebook.com/lumenmedspa", "https://m.facebook.com/lumen", "https://fb.com/lumen", "https://www.instagram.com/lumen/",
+  "https://www.tiktok.com/@lumen", "https://www.yelp.com/biz/lumen-austin", "https://yelp.ca/biz/lumen", "https://www.google.com/maps/place/lumen",
+  "https://www.google.com/search", "https://maps.google.com/", "https://www.google.co.uk/maps", "https://maps.app.goo.gl/abc", "https://g.page/lumen", "https://g.co/kgs/abc",
+])("a platform page is refused before any request: %s", async (url) => {
+  const { reader, spies } = setup({});
+  expect(await reader.page(url)).toMatchObject({ code: "READER_PLATFORM_REFUSED", status: 0, html: null });
+  expect((await reader.robots(new URL(url).origin)).code).toBe("READER_PLATFORM_REFUSED");
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+});
+
+test("a business's own site on a platform-like name is read, and a robots.txt that redirects to a platform closes the site unread", async () => {
+  for (const url of ["https://sites.google.com/view/lumen", "https://notfacebook.com/", "https://lumen-yelp.example/"]) {
+    expect((await setup({ [url]: { status: 200, body: "<p>ok</p>" } }).reader.page(url)).code, url).toBeNull();
+  }
+  const { reader, calls } = setup({ "https://lumen.example/robots.txt": { status: 301, headers: { location: "https://www.facebook.com/robots.txt" } } });
+  expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "READER_PLATFORM_REFUSED" });
+  expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
+});
