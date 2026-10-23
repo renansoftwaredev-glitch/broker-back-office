@@ -153,6 +153,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       // Task R4c-2 (EN339): when the business answers; Auto-pilot replies only inside these hours
       { slug: "business-hours", label: "Business hours", does: "When the business is open each week. Closed days count as closed." },
       { slug: "closed-days", label: "Closed days", does: "Holidays and time off, once or every year." },
+      // Task R5a-2: calendars, services and everyone's hours for owners and admins; each person's own hours for everyone
+      { slug: "calendars", label: "Calendars", does: "Booking calendars, the services customers book, the hours each is open and the booking rules.", admin: true },
+      { slug: "my-availability", label: "My availability", does: "The hours you take bookings on this client, and your days off." },
       { slug: "registrations", label: "State registrations", does: "Where the business is registered, with renewal dates and bonds.", packs: FUNDING_AND_CREDIT },
     ],
   },
