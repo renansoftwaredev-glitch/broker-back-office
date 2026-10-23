@@ -6,12 +6,15 @@
 // percentile given as 100 times the score.
 // It runs only in the worker (a real browser on Google's side takes 20 to 60 s), and never for a page robots.txt closes to us.
 import { providerFetch } from "@/lib/connectors/http";
+import { testBase } from "@/lib/connectors/test-override";
 import { ProviderError } from "@/lib/automation/errors";
 import { dayWords } from "@/lib/format";
 import { type AuditValue, draft, type DraftEvidence, type DraftFinding } from "./checks";
 import { ACCESSIBILITY_MIN } from "./thresholds";
 
-export const PSI_URL = "https://pagespeedonline.googleapis.com/pagespeedonline/v5/runPagespeed";
+const PSI_ORIGIN = "https://pagespeedonline.googleapis.com";
+const PSI_PATH = "/pagespeedonline/v5/runPagespeed";
+export const PSI_URL = `${PSI_ORIGIN}${PSI_PATH}`;
 const TIMEOUT_MS = 60_000;
 
 // Google's bands. Core Web Vitals at the 75th percentile, "poor" above these
@@ -88,12 +91,16 @@ export function parseSpeed(json: unknown): SpeedFacts {
   };
 }
 
-// The key goes in the query string, which providerFetch never puts in an error or a log.
+// The key goes in the query string, which providerFetch never puts in an error or a log. GOOGLE_BASE_URL (tests and the e2e run only; refused
+// in production) sends the run to a mock with Google's own path. The page is asked for without its query or fragment.
 export async function runSpeedTest(url: string, key: string, fetchImpl?: typeof fetch): Promise<SpeedFacts> {
-  const query = new URLSearchParams({ url, strategy: "MOBILE" });
+  const page = new URL(url);
+  page.search = "";
+  page.hash = "";
+  const query = new URLSearchParams({ url: page.href, strategy: "MOBILE" });
   for (const category of ["PERFORMANCE", "SEO", "ACCESSIBILITY", "BEST_PRACTICES"]) query.append("category", category);
   query.append("key", key);
-  const response = await providerFetch("speed", `${PSI_URL}?${query}`, { method: "GET", cache: "no-store" }, { timeoutMs: TIMEOUT_MS, fetchImpl });
+  const response = await providerFetch("speed", `${testBase("GOOGLE_BASE_URL") ?? PSI_ORIGIN}${PSI_PATH}?${query}`, { method: "GET", cache: "no-store" }, { timeoutMs: TIMEOUT_MS, fetchImpl });
   let json: unknown;
   try {
     json = await response.json();

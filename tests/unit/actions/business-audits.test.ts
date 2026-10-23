@@ -8,6 +8,8 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock("next/cache", () => ({ refresh }));
+const kick = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/business-audit/server", () => ({ kickAuditWorker: kick }));
 
 import { deleteBusinessAudit, dismissAuditFinding, setSiteOptOut, startBusinessAudit } from "@/lib/actions/business-audits";
 import { CODE_MESSAGES } from "@/lib/actions/common";
@@ -18,16 +20,18 @@ const start = { clientId: 7, url: " Lumen.example ", companyId: null, companyNam
 beforeEach(() => {
   fake.reset();
   refresh.mockClear();
+  kick.mockClear();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
-test("starts an audit with the session's client and a normalised address", async () => {
+test("starts an audit with the session's client and a normalised address, then wakes the worker", async () => {
   fake.ok("rpc.business_audit_start", 41);
   expect(await startBusinessAudit(start)).toEqual({ ok: true, data: { auditId: 41 } });
   expect(fake.one("rpc.business_audit_start").payload).toEqual({
     p_client_id: 7, p_url: "https://lumen.example/", p_company_id: null, p_company_name: "Lumen Aesthetics", p_opportunity_id: 12, p_pack_key: "med-spa",
     p_place_id: null,
   });
+  expect(kick).toHaveBeenCalledOnce();
   // "Other" runs the generic checks only
   await startBusinessAudit({ ...start, packKey: null });
   expect(fake.all("rpc.business_audit_start")[1]!.payload).toMatchObject({ p_pack_key: null });
@@ -38,6 +42,7 @@ test.each(["", "ftp://lumen.example/", "https://lumen.example:8443/", "https://u
   async (url) => {
     expect(await startBusinessAudit({ ...start, url })).toMatchObject({ ok: false, fieldErrors: { url: "Enter the website address, like https://example.com" } });
     expect(fake.calls).toEqual([]);
+    expect(kick).not.toHaveBeenCalled();
   },
 );
 
@@ -52,6 +57,7 @@ test.each(["BA001", "BA002", "BA003", "BA004", "BA005", "BA007"])("%s maps to it
   const result = await startBusinessAudit(start);
   expect(result).toEqual({ ok: false, error: CODE_MESSAGES[code] });
   expect(CODE_MESSAGES[code]).toMatch(/^[A-Z].+\.$/);
+  expect(kick).not.toHaveBeenCalled();
 });
 
 test("a dismissal without a reason is refused before any call; with one, and undoing it, go to the database", async () => {

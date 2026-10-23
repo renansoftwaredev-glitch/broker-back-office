@@ -80,6 +80,7 @@ test.each([
   "/pay/tok", // the customer's pay page: the signed token is the only check, and it asks for the hosted page at click time (Task 41)
   "/pay",
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
+  "/api/audit-worker", // the audit worker: pg_cron calls it with the worker secret (Audit Task 7)
   "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
   "/api/hooks/twilio/status",
   "/api/hooks/twilio/voice/out",
@@ -115,6 +116,7 @@ const API_ROUTES: Record<string, boolean> = {
   "/api/oauth/stripe/callback": true,
   "/api/[...rest]": false, // no route: 404 JSON
   "/api/engine": false, // pg_cron, with the worker secret
+  "/api/audit-worker": false, // pg_cron, with the worker secret (Audit Task 7)
   "/api/worker": false,
   "/api/vault/dispose": false,
   "/api/errors": false, // browser error reports, also from the public link pages

@@ -3698,6 +3698,14 @@ isOneToOne: false
 "billing_payment_received":
 { Args: { "p_customer_id": string,"p_invoice_id": string }; Returns: undefined
                            },
+"business_audit_check_save":
+{ Args: { "p_check_id": number,"p_client_id": number,"p_cost_microcents": number,"p_evidence": Json,"p_findings": Json,"p_lock": string,"p_reason_code": string,"p_result": Json,"p_status": string }; Returns: undefined
+                           },
+"business_audit_claim":
+{ Args: { "p_audits": number,"p_keys": (string)[] }; Returns: {
+              "audit_id": number,"check_key": string,"client_id": number,"id": number,"locked_until": string,"pack_key": string,"url": string
+            }[]
+                           },
 "business_audit_delete":
 { Args: { "p_audit_id": number,"p_client_id": number }; Returns: undefined
                            },

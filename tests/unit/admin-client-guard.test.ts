@@ -96,6 +96,11 @@ const ALLOWED = [
   // only), which take a token's hash or an invite's state and decide everything; the connection is then written for that client only,
   // through scopedDb, by the same code as the owner's own connect
   "src/app/(public)/c/**",
+  // Audit Task 7 (proposed ruling, refresh §T7): the audit worker runs without a user. Its route and its kick after a start reach the
+  // database through scopedDb for each check's own client, except the cross-client claim (business_audit_claim, as engine_claim) and the
+  // evidence bucket's upload of the speed test's screenshot into the check's own client and audit folder; pinned in AUDIT_WORKER_DIRECT_CALLS
+  "src/app/api/audit-worker/route.ts",
+  "src/lib/business-audit/server.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -343,6 +348,21 @@ const VAULT_RUN_DIRECT_CALLS = [
 test("the daily vault run calls the service-role client directly only for the lease, the two listings and Storage", () => {
   const file = "src/lib/vault/dispose.ts";
   expect(serviceRoleUses(file, readFileSync(file, "utf8")).sort()).toEqual(VAULT_RUN_DIRECT_CALLS);
+});
+
+// Audit Task 7: the audit worker's service-role uses, pinned as the engine's are. Every check's save goes through scopedDb for its client.
+const AUDIT_WORKER_DIRECT_CALLS = [
+  "src/lib/business-audit/server.ts: rpc business_audit_claim", // the due checks across clients (a lease each; never a deleted or demo client)
+  "src/lib/business-audit/server.ts: storage (not a literal name)", // the screenshot, into <client>/<audit>/ of the audit-evidence bucket
+];
+
+test("the audit worker calls the service-role client directly only for the claim and the screenshot upload", () => {
+  const files = ["src/app/api/audit-worker/route.ts", "src/lib/business-audit/server.ts"];
+  expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(AUDIT_WORKER_DIRECT_CALLS);
+  // the rest of the audit's code never holds the service role
+  for (const file of globSync("src/lib/business-audit/*.ts").map((f) => f.replaceAll("\\", "/")).filter((f) => !files.includes(f))) {
+    expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+  }
 });
 
 test("the ruling 53 scan catches what it must", () => {

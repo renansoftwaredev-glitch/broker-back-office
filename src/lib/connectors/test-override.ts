@@ -17,6 +17,7 @@ export const TEST_OVERRIDES = {
       "https://mybusiness.googleapis.com",
       "https://mybusinessaccountmanagement.googleapis.com",
       "https://mybusinessbusinessinformation.googleapis.com",
+      "https://pagespeedonline.googleapis.com", // the audit's speed test (Audit Task 7)
     ],
   },
   TWILIO_BASE_URL: {
@@ -34,6 +35,8 @@ export const TEST_OVERRIDES = {
   CALENDLY_BASE_URL: { vendor: "Calendly", origins: ["https://api.calendly.com"] },
   // the A2P website read goes through the address guard (safeGet) in production; there is no vendor address to point it at
   A2P_SITE_BASE_URL: { vendor: "A2P website review", origins: [] },
+  // Audit Task 7: the public sites the audit reads go through the address guard in production; tests and the e2e run read a site mock
+  AUDIT_SITE_BASE_URL: { vendor: "audit site reader", origins: [] },
   // Task R4b-3: the AI (Claude) on Trifecta's key; tests and the e2e run point it at a fake, so no test reaches Anthropic
   ANTHROPIC_BASE_URL: { vendor: "Anthropic", origins: ["https://api.anthropic.com"] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;

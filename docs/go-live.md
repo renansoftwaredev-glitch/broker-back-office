@@ -115,6 +115,14 @@ While `engine_url` is missing the 30-second tick does nothing and no error shows
 
 Backups: a disposed item's key and value stay in Supabase's database backups until those age out on Supabase's schedule (verified 2026-10-09 at https://supabase.com/docs/guides/platform/backups): daily backups are kept 7 days on Pro, 14 days on Team and up to 30 days on Enterprise; with point-in-time recovery the window chosen (7, 14 or 28 days) applies instead. Storage files are not in database backups ("Database backups do not include objects you store via the Storage API"), so a removed file is gone at once. Restoring a backup older than a disposal brings the key back without its file.
 
+The audit worker (job `audit-worker`, every minute; Audit Task 7) calls `POST /api/audit-worker` with the same `worker_secret` and one more secret:
+
+```sql
+select vault.create_secret('https://<app>/api/audit-worker', 'audit_worker_url');
+```
+
+While `audit_worker_url` is missing the job does nothing: an audit's automated checks then run only for 20 seconds after it starts (the kick, site checks only), and its speed check never runs. Once the secret is set, Health raises "The audit worker is behind" when audit checks wait more than 10 minutes. Check, after the first audit: Vercel's logs show `POST /api/audit-worker` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Audit worker not configured" means `WORKER_SECRET` is not set). The route declares `maxDuration = 120` (Google's speed test alone can take a minute); the Vercel plan must allow a 120-second function (Hobby and Pro both do, with Fluid compute).
+
 ## 4. Deleting a client deletes its secrets (hosted check)
 
 When a client is deleted, triggers delete its secrets from `vault.secrets`: its GHL token (`private.delete_ghl_secret`, migration `sync_infra`), and, since the automation engine, each connection's secret (`private.delete_connection_secret`) and each webhook's signing secret (`private.webhook_endpoint_deleted`). Locally the database owner is a superuser; on a hosted project `postgres` is not, so check once that these triggers are allowed to delete from Vault, and again after a release that adds such a trigger (section 9). Run the whole block in the SQL editor; it changes nothing (it ends with `rollback`):
@@ -203,6 +211,7 @@ Environment variables (Production), from `.env.example`, plus the optional Googl
 | `APP_URL` | `https://<app>` (no trailing slash): every link the app sends or registers (unsubscribe and review links, webhook and OAuth addresses) is built from it (EF14); a step that needs it fails while it is missing |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: an OAuth client (Web) of the Google Cloud project, with the redirects `https://<app>/api/oauth/google/callback` and `https://<app>/c/callback/google` (the client's invite link, Task 69). Without them the Google card's **Connect Google** says "Google is not set up yet, so it cannot be connected." and nothing else changes. Server only; never a `NEXT_PUBLIC_` variable |
 | `GOOGLE_BASE_URL` | **Not set.** Empty means Google itself; the tests point it at a mock |
+| `AUDIT_GOOGLE_API_KEY` | Before the first live audit: a Google Cloud API key restricted to the PageSpeed Insights API and Places API (New), server only, Production. Without it the audit's speed check is skipped ("not set up") |
 | `VAULT_KEK_V1` | Vercel → Settings → Environment Variables: `VAULT_KEK_V1`, 32 random bytes in base64 (for example `openssl rand -base64 32`), Production only; keep a copy offline; losing it loses every vault item. Never a `NEXT_PUBLIC_` variable |
 
 **Function Region.** Vercel → the project → **Settings** → **Functions** → **Function Region**: **Portland, USA (West) – `pdx1`**, next to the database; Task 99's speed gains assume it. Still pending with Renan: confirm it on each project before the release that relies on it.
@@ -385,13 +394,14 @@ Vercel → the project → **Settings** → **Environment Variables** → **Prod
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Set when Google is offered | The OAuth client (Web) of the Google Cloud project (step (d)) | Google Cloud console → **APIs & Services** → **Credentials** |
 | `ANTHROPIC_API_KEY` | Set when the AI add-on is sold | Trifecta's own Anthropic API key: the AI steps (Write a reply with AI, Sort with AI, Summarize with AI) run on it for clients with the AI add-on, each stopped at the client's monthly AI spending cap ($20.00 by default, Sending rules). Without it every AI step fails with "AI not configured" and calls nothing. Server only; never a `NEXT_PUBLIC_` variable | Anthropic Console → **API keys** → **Create key** (a workspace for Trifecta CRM, with a monthly spend limit there too) |
 | `AUDIT_BOT_INFO_URL` | Set before the first live audit | The public page on Trifecta's site that says what the audit's site reader (TrifectaAuditBot) reads and how a site opts out; the reader names it in its agent string, `TrifectaAuditBot/1.0 (+<address>)`. Without it the agent string carries no address | Trifecta's public website (Renan publishes the page) |
+| `AUDIT_GOOGLE_API_KEY` | Set before the first live audit | The audit's Google key: PageSpeed Insights (the speed check) and, from Audit Task 9, Places. Restrict it in the Cloud console to those two APIs; server only, never a `NEXT_PUBLIC_` variable. Without it the speed check is skipped as "not set up" | The Google Cloud project's Credentials page (Renan) |
 | `STRIPE_SECRET_KEY` | Set when Stripe is offered | Trifecta's restricted key (`rk_…`) | Stripe → **Developers** → **API keys** → **Create restricted key** (step (d)) |
 | `STRIPE_WEBHOOK_SECRET` | Set with Stripe | The signing secret (`whsec_…`) of the platform webhook | Stripe → **Developers** → **Webhooks** → the `/api/hooks/stripe/platform/<key>` destination |
 | `STRIPE_WEBHOOK_PATH_KEY` | Set with Stripe | The last part of both Stripe webhook addresses (`/api/hooks/stripe/platform/<key>` and `/api/hooks/stripe/connect/<key>`), 32 to 128 letters, digits, `-` or `_`. Without it both answer 503; a post to any other key is 404 and never counts toward the health check (Task 92). Changing it means changing both addresses in Stripe | Make one (below, hex) |
 | `STRIPE_CONNECT_CLIENT_ID` | Set with Stripe Connect | The Connect client id (`ca_…`; one for test, one for live) | Stripe → **Connect** → **Settings** → **OAuth** |
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | Set with Stripe Connect | The signing secret of the connected-accounts webhook | Stripe → **Webhooks** → the `/api/hooks/stripe/connect/<key>` destination |
 | `AUTHORIZENET_SANDBOX` | `true` on staging only, never in production | `true` sends every Authorize.net call and the customer's hosted payment form to Authorize.net's sandbox; each client then connects a sandbox account. Unset means the real Authorize.net (Task 41) | — |
-| `GHL_BASE_URL`, `GOOGLE_BASE_URL`, `TWILIO_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`, `A2P_SITE_BASE_URL`, `AUTHORIZENET_BASE_URL`, `CALENDLY_BASE_URL`, `ANTHROPIC_BASE_URL` | **Never in production** | Test-only: they point a connector at a mock | The tests set them. In production the app **refuses** to start that connector while one is set (anything but the vendor's own address): the step fails with "a test-only setting is on in production", and Vercel's log names the variable at start (Task 89) |
+| `GHL_BASE_URL`, `GOOGLE_BASE_URL`, `TWILIO_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`, `A2P_SITE_BASE_URL`, `AUTHORIZENET_BASE_URL`, `CALENDLY_BASE_URL`, `ANTHROPIC_BASE_URL`, `AUDIT_SITE_BASE_URL` | **Never in production** | Test-only: they point a connector at a mock | The tests set them. In production the app **refuses** to start that connector while one is set (anything but the vendor's own address): the step fails with "a test-only setting is on in production", and Vercel's log names the variable at start (Task 89) |
 | `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV` | Never set by hand | Set by Next and Vercel; the app reads them to know it is in production | — |
 | `PORT`, `MAILPIT_URL`, `GHL_MOCK_PORT`, `GOOGLE_MOCK_PORT`, `TWILIO_MOCK_PORT`, `RESEND_MOCK_PORT`, `STRIPE_MOCK_PORT`, `ANET_MOCK_PORT` | **Never in production** | The local stack and the test runs only | — |
 | `VAULT_KEK_V2` | Not read by the app yet | The vault's next key-encryption key: only the tests use it today. Rotating the vault's key will need it in production, set by the task that builds the rotation | — |
@@ -422,6 +432,7 @@ Each job is listed once, `active` = `true`:
 | --- | --- | --- |
 | `alerts-trim` | `47 3 * * *` | Team alerts older than 13 months go |
 | `app-errors-trim` | `13 4 * * *` | Errors not seen for 30 days go (newest 500 kept); resolved health problems after 90 days |
+| `audit-worker` | `* * * * *` | Runs the audits' automated checks (section 3): the site read, the speed test |
 | `calls-trim` | `53 3 * * *` | Call records older than 13 months go (5 years for a funding or credit-repair client) |
 | `client-messages-trim` | `57 3 * * *` | Queued reminder messages (Task 72) older than 5 years go |
 | `client-purge` | `41 3 * * *` | Clients in Deleted for 30 days removed (section 10) |
@@ -455,7 +466,7 @@ from cron.job j left join cron.job_run_details d on d.jobid = j.jobid
 order by j.jobname, d.start_time desc;
 ```
 
-Expected: `succeeded` for each, with a start time inside its schedule (the daily ones that night, the hourly ones within the hour, `engine-tick` and `sync-worker` within the minute). A job with no row yet has not had its first run. A `failed` row: read `return_message`, fix what it names, and stop and ask if it is unclear. The health check (h) raises the same problems on Agency HQ by itself, every 15 minutes.
+Expected: `succeeded` for each, with a start time inside its schedule (the daily ones that night, the hourly ones within the hour, `engine-tick`, `sync-worker` and `audit-worker` within the minute). A job with no row yet has not had its first run. A `failed` row: read `return_message`, fix what it names, and stop and ask if it is unclear. The health check (h) raises the same problems on Agency HQ by itself, every 15 minutes.
 
 ### (c) Packs after the `db push`
 

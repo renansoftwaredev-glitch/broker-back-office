@@ -1,0 +1,242 @@
+// The audit worker (Audit Task 7; spec §4.2, §14; plan refresh §T7). It runs without a user, with the service role: it claims due checks
+// across clients (business_audit_claim, by design, as engine_claim; never a client in Deleted or a demo agency), and saves each check through
+// scopedDb for its own client (business_audit_check_save, under the claim's lease). One run takes the site checks of up to two audits and
+// the slow checks (speed, answers) of one:
+//  * the site checks read the site once per audit (robots.txt, the home page, the pages picked from its links), then siteFindings;
+//  * speed asks Google's speed test unless robots.txt closes the page to us, and keeps its screenshot in the audit's own folder.
+// Logs carry codes and ids only: no address, no page text, no key (spec §14).
+import "server-only";
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { after } from "next/server";
+import { ProviderError } from "@/lib/automation/errors";
+import type { Database, Json } from "@/lib/database.types";
+import { dayWords } from "@/lib/format";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
+import { type DraftEvidence, type DraftFinding, draft } from "./checks";
+import { detect } from "./fingerprints";
+import { INDUSTRY_AUDITS } from "./industries";
+import { type ParsedPage, parsePage } from "./parse";
+import { pickPages } from "./pick";
+import { PARTIAL_CODES, type Reader } from "./reader";
+import { isAllowed } from "./robots";
+import { type AuditServices, auditServices } from "./services";
+import { findWords } from "./signals";
+import { siteFindings } from "./site-rules";
+import { speedFindings } from "./speed";
+
+type Admin = SupabaseClient<Database>;
+type Claimed = Database["public"]["Functions"]["business_audit_claim"]["Returns"][number];
+
+export const SITE_CHECKS = ["search", "booking", "tools", "offers", "basics", "industry", "social"] as const;
+export const SLOW_CHECKS = ["speed", "answers"] as const;
+// [A] refresh §T7: the route works 90 s of its 120; the kick after a start 20 s, site checks only. A request starts no later than the budget
+// less 10 s (a request takes at most READER_TIMEOUT_MS, 10 s).
+export const AUDIT_BUDGET_MS = 90_000;
+export const KICK_BUDGET_MS = 20_000;
+const LAST_REQUEST_MS = 10_000;
+const SITE_AUDITS = 2; // [A] audits whose site checks one run takes
+const SLOW_AUDITS = 1; // [A] and whose slow checks: Google's speed test alone takes 20 to 60 s (refresh §T6)
+// Words that say a business takes texts (spec §4.3), beside an sms: link.
+const TEXTING_WORDS = ["text us", "send us a text", "call or text", "text or call", "text message us"];
+
+type Saved = { kind: string; url?: string; pages?: string[]; fields?: string[]; captured_at: string; quote?: string; sha256?: string; storage_path?: string; note?: string };
+type Outcome = {
+  status: "done" | "skipped" | "failed" | "person";
+  reason: string | null;
+  result?: Record<string, Json>;
+  findings?: DraftFinding[];
+  evidence?: Saved[]; // evidence no finding names (a screenshot)
+};
+
+// Puts a file in the audit-evidence bucket; false when Storage refused it.
+type Store = (path: string, body: Buffer, contentType: string) => Promise<boolean>;
+
+const codeOf = (error: unknown) => (error instanceof ProviderError ? error.code : failureCode(error));
+const skipped = (reason: string): Outcome => ({ status: "skipped", reason });
+const failed = (reason: string): Outcome => ({ status: "failed", reason });
+
+// ---------------------------------------------------------------- the site
+
+type SiteRead =
+  | { code: string; at: string; url: string }
+  | { code: null; pages: ParsedPage[]; partial: string[]; shas: Map<string, string>; read: { url: string; status: number; code: string | null }[];
+      https: { used: boolean; certificate_ok: boolean; redirects_to_https: boolean; hsts: boolean }; googlebotBlocked: boolean; at: string };
+
+async function readSite(reader: Reader, start: string, notAfter: number): Promise<SiteRead> {
+  const home = await reader.page(start, notAfter);
+  if (!home.html) return { code: home.code ?? `READER_HTTP_${home.status}`, at: home.fetched_at, url: home.final_url };
+  const pages = [parsePage(home.final_url, home.html)];
+  const partial = PARTIAL_CODES.has(home.code!) ? [home.final_url] : [];
+  const shas = new Map([[home.final_url, home.sha256!]]);
+  const read = [{ url: home.final_url, status: home.status, code: home.code }];
+  for (const next of pickPages(pages[0]!, []).slice(1)) {
+    const page = await reader.page(next, notAfter);
+    read.push({ url: page.final_url, status: page.status, code: page.code });
+    if (!page.html || shas.has(page.final_url)) continue;
+    pages.push(parsePage(page.final_url, page.html));
+    shas.set(page.final_url, page.sha256!);
+    if (PARTIAL_CODES.has(page.code!)) partial.push(page.final_url);
+  }
+  const final = new URL(home.final_url);
+  const used = final.protocol === "https:";
+  // the plain address sends visitors to the secure one: seen already when the audit started from it, else asked once
+  let redirects = used && new URL(start).protocol === "http:";
+  if (used && !redirects) redirects = new URL((await reader.page(`http://${final.host}/`, notAfter)).final_url).protocol === "https:";
+  const robots = await reader.robots(final.origin, notAfter); // read already, for the home page
+  return {
+    code: null, pages, partial, shas, read, at: home.fetched_at,
+    https: { used, certificate_ok: true, redirects_to_https: redirects, hsts: home.hsts },
+    googlebotBlocked: robots.code === null && !isAllowed(robots.rules, "/", "Googlebot"),
+  };
+}
+
+// Each finding's evidence as saved rows: the same evidence once, a page with its hash (never its HTML), a service's name in the note.
+function toRows(findings: DraftFinding[], shas: Map<string, string>, extra: Saved[] = []) {
+  const evidence: Saved[] = [...extra];
+  const index = new Map<string, number>();
+  const saved = (e: DraftEvidence): Saved => {
+    if (e.kind === "page") return { kind: "page", url: e.url, captured_at: e.captured_at, ...(e.quote ? { quote: e.quote } : {}), ...(shas.has(e.url) ? { sha256: shas.get(e.url) } : {}) };
+    if (e.kind === "pages_read") return { kind: "pages_read", pages: e.pages, captured_at: e.captured_at };
+    return { kind: "api", url: e.url, fields: e.fields, captured_at: e.captured_at, note: e.service };
+  };
+  const rows = findings.map((f) => ({
+    key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, values: f.values, tool: f.tool ?? null, measured_at: f.evidence[0]?.captured_at ?? new Date().toISOString(),
+    evidence: f.evidence.map((e) => {
+      const row = saved(e);
+      const key = JSON.stringify(row);
+      if (!index.has(key)) index.set(key, evidence.push(row) - 1);
+      return index.get(key)!;
+    }),
+  }));
+  return { evidence, findings: rows };
+}
+
+async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Promise<Map<number, Outcome & { shas?: Map<string, string> }>> {
+  const audit = checks[0]!;
+  const out = new Map<number, Outcome & { shas?: Map<string, string> }>();
+  const all = (outcome: Outcome) => {
+    for (const c of checks) out.set(c.id, outcome);
+    return out;
+  };
+  let site: SiteRead;
+  try {
+    site = await readSite(reader, audit.url, notAfter);
+  } catch (error) {
+    return all(failed(codeOf(error)));
+  }
+  if (site.code === "ROBOTS_DISALLOWED") return all(skipped("ROBOTS_DISALLOWED"));
+  if (site.code === "READER_CERTIFICATE") {
+    // the certificate is the finding; the other checks could not read the site over it
+    const problem = draft("certificate_problem", `Your site's security certificate was not valid when we read it on ${dayWords(site.at)}.`,
+      [{ kind: "page", url: site.url, captured_at: site.at }]);
+    for (const c of checks) out.set(c.id, c.check_key === "basics" ? { status: "done", reason: null, findings: [problem] } : failed("READER_CERTIFICATE"));
+    return out;
+  }
+  if (site.code !== null) return all(failed(site.code));
+
+  const findings = siteFindings({
+    pages: site.pages, partial: site.partial, capturedAt: site.at, detections: detect(site.pages, []), pack: INDUSTRY_AUDITS[audit.pack_key ?? ""] ?? null,
+    https: site.https, googlebotBlocked: site.googlebotBlocked,
+  });
+  const texting = site.pages.some((p) => p.sms.length > 0) || findWords(site.pages, TEXTING_WORDS) !== null;
+  for (const c of checks) {
+    const mine = findings.filter((f) => f.check_key === c.check_key);
+    // social: the profiles a site links to wait on a person for their newest posts (Task 10); no link is the information finding
+    const status = c.check_key === "social" && !mine.some((f) => f.key === "no_social_links") ? "person" : "done";
+    const result: Record<string, Json> = c.check_key === "search" ? { read: site.read } : c.check_key === "booking" ? { texting } : {};
+    out.set(c.id, { status, reason: null, findings: mine, result, shas: site.shas });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- the slow checks
+
+async function runSlow(check: Claimed, services: AuditServices, notAfter: number, store: Store): Promise<Outcome> {
+  if (check.check_key !== "speed") return skipped("NOT_SET_UP"); // the answer check comes with Task 11
+  if (!services.speed) return skipped("NOT_SET_UP");
+  const page = new URL(check.url);
+  // never ask Google to load a page robots.txt closes to us (spec §3 rule 4); robots.txt that does not answer closes the site
+  const robots = await services.reader.robots(page.origin, notAfter);
+  if (robots.code === "READER_DEFERRED") return failed("READER_DEFERRED");
+  if (robots.code || !isAllowed(robots.rules, page.pathname)) return skipped("ROBOTS_DISALLOWED");
+  const facts = await services.speed(check.url);
+  const { screenshot, ...measured } = facts;
+  const extra: Saved[] = [];
+  if (screenshot) {
+    const path = `${check.client_id}/${check.audit_id}/${randomUUID()}.${screenshot.mime === "image/jpeg" ? "jpg" : screenshot.mime.slice(6)}`;
+    if (!(await store(path, Buffer.from(screenshot.base64, "base64"), screenshot.mime))) console.error("audit screenshot not stored", { audit: check.audit_id });
+    else extra.push({ kind: "screenshot", storage_path: path, captured_at: facts.run_at, note: "Google's mobile speed test" });
+  }
+  return { status: "done", reason: null, findings: speedFindings(facts, check.url), evidence: extra, result: { ...measured, request_hosts: measured.request_hosts.slice(0, 100) } as Record<string, Json> };
+}
+
+// ---------------------------------------------------------------- the run
+
+async function save(db: ScopedDb, check: Claimed, outcome: Outcome & { shas?: Map<string, string> }): Promise<boolean> {
+  const { evidence, findings } = toRows(outcome.findings ?? [], outcome.shas ?? new Map(), outcome.evidence);
+  const { error } = await db.rpc("business_audit_check_save", {
+    p_check_id: check.id, p_lock: check.locked_until, p_status: outcome.status, p_reason_code: outcome.reason as string, p_result: (outcome.result ?? {}) as Json,
+    p_cost_microcents: 0, p_evidence: evidence as unknown as Json, p_findings: findings as unknown as Json,
+  });
+  if (error) console.error("audit check not saved", { audit: check.audit_id, check: check.check_key, code: error.code });
+  return !error;
+}
+
+/** Claims due checks and runs them; `slow: false` (the kick after a start) takes the site checks only. */
+export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_MS, slow = true, now = Date.now }: {
+  admin: Admin;
+  services: AuditServices;
+  budgetMs?: number;
+  slow?: boolean;
+  now?: () => number;
+}): Promise<{ claimed: number; saved: number }> {
+  const notAfter = now() + budgetMs - LAST_REQUEST_MS;
+  const claim = async (keys: readonly string[], audits: number) => {
+    const { data, error } = await admin.rpc("business_audit_claim", { p_keys: [...keys], p_audits: audits });
+    if (error) throw new Error(`Could not claim audit checks (database error ${error.code})`);
+    return data ?? [];
+  };
+  const site = await claim(SITE_CHECKS, SITE_AUDITS);
+  const slowOnes = slow ? await claim(SLOW_CHECKS, SLOW_AUDITS) : [];
+  const byAudit = new Map<number, Claimed[]>();
+  for (const c of site) byAudit.set(c.audit_id, [...(byAudit.get(c.audit_id) ?? []), c]);
+  // the speed test's screenshot, into its client's and audit's own folder of the private bucket
+  const store: Store = async (path, body, contentType) => !(await admin.storage.from("audit-evidence").upload(path, body, { contentType, upsert: false })).error;
+
+  const runs: Promise<[Claimed, Outcome & { shas?: Map<string, string> }][]>[] = [
+    ...[...byAudit.values()].map(async (checks) => {
+      const outcomes = await runSite(checks, services.reader, notAfter);
+      return checks.map((c): [Claimed, Outcome] => [c, outcomes.get(c.id)!]);
+    }),
+    ...slowOnes.map(async (c): Promise<[Claimed, Outcome][]> => {
+      try {
+        return [[c, await runSlow(c, services, notAfter, store)]];
+      } catch (error) {
+        return [[c, failed(codeOf(error))]];
+      }
+    }),
+  ];
+  const done = (await Promise.all(runs)).flat();
+  for (const [c, outcome] of done) if (outcome.status === "failed") console.error("audit check failed", { audit: c.audit_id, check: c.check_key, code: outcome.reason });
+  const saved = await Promise.all(done.map(([c, outcome]) => save(scopedDb(admin, c.client_id), c, outcome)));
+  return { claimed: done.length, saved: saved.filter(Boolean).length };
+}
+
+/** A short run after an audit starts (site checks only, 20 s), so its first results show within the minute; the cron run does the rest. */
+export function kickAuditWorker(): void {
+  const failedKick = (error: unknown) => console.error("audit kick failed", { code: codeOf(error) });
+  try {
+    after(async () => {
+      try {
+        await runAuditWorker({ admin: createAdminSupabase(), services: auditServices(), budgetMs: KICK_BUDGET_MS, slow: false });
+      } catch (error) {
+        failedKick(error);
+      }
+    });
+  } catch (error) {
+    failedKick(error); // after() outside a request scope
+  }
+}

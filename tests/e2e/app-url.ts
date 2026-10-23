@@ -56,3 +56,8 @@ export const CALENDLY_MOCK_URL = `http://127.0.0.1:${CALENDLY_MOCK_PORT}`;
 export const ANTHROPIC_MOCK_PORT = parsePort(process.env.ANTHROPIC_MOCK_PORT, 4692, "ANTHROPIC_MOCK_PORT");
 export const ANTHROPIC_MOCK_URL = `http://127.0.0.1:${ANTHROPIC_MOCK_PORT}`;
 export const ANTHROPIC_TEST_KEY = "e2e-anthropic-mock-only";
+
+// The port of the site mock (tests/integration/mocks/site.ts, Audit Task 7): the app is started with AUDIT_SITE_BASE_URL pointing at it, so an
+// e2e run never reads a real website. Clear of 3100, 4692-4699, 553xx and 543xx.
+export const AUDIT_SITE_MOCK_PORT = parsePort(process.env.AUDIT_SITE_MOCK_PORT, 4691, "AUDIT_SITE_MOCK_PORT");
+export const AUDIT_SITE_MOCK_URL = `http://127.0.0.1:${AUDIT_SITE_MOCK_PORT}`;

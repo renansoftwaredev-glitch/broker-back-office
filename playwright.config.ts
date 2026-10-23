@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, CALENDLY_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
+import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, AUDIT_SITE_MOCK_URL, CALENDLY_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
 import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
@@ -52,6 +52,9 @@ export default defineConfig({
       CALENDLY_BASE_URL: CALENDLY_MOCK_URL,
       // the business's website for the A2P review is the Twilio mock's /__site too (Task 29): no e2e run reads a real site
       A2P_SITE_BASE_URL: TWILIO_MOCK_URL,
+      // the websites the audit reads are the site mock's /__site (Audit Task 7), and no speed test runs: no key, whatever .env.local holds
+      AUDIT_SITE_BASE_URL: AUDIT_SITE_MOCK_URL,
+      AUDIT_GOOGLE_API_KEY: "",
       // Claude (Task R4b-3): its stand-in with a test-only key, never Anthropic, whatever .env.local holds (a call's summary in calls.spec.ts)
       ANTHROPIC_BASE_URL: ANTHROPIC_MOCK_URL,
       ANTHROPIC_API_KEY: ANTHROPIC_TEST_KEY,

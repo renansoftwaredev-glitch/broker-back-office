@@ -7,6 +7,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { normaliseAuditUrl } from "@/lib/business-audit/parse";
+import { kickAuditWorker } from "@/lib/business-audit/server";
 import { attempt, begin, blankText, dbFailure, recordId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -57,6 +58,7 @@ export async function startBusinessAudit(input: z.input<typeof startSchema>): Pr
       p_place_id: orNull(data.placeId),
     });
     if (error) throw dbFailure(error, "start the audit");
+    kickAuditWorker(); // the site checks start within seconds; the cron run (every minute) does the rest
     return done({ auditId: id as number });
   });
 }

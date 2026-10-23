@@ -1,0 +1,190 @@
+import { readFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { GET, POST } from "@/app/api/audit-worker/route";
+import { ProviderError } from "@/lib/automation/errors";
+import { createReader } from "@/lib/business-audit/reader";
+import { auditServices } from "@/lib/business-audit/services";
+import { runAuditWorker } from "@/lib/business-audit/server";
+import { parseSpeed } from "@/lib/business-audit/speed";
+import { Fixture, localAdmin, ok } from "./db";
+import { type SiteMock, startSiteMock } from "./mocks/site";
+
+// Audit Task 7 (spec §4.2, §14): the worker claims an audit's automated checks, reads the site once through the reader (the site mock, behind
+// AUDIT_SITE_BASE_URL), runs the speed test, and saves each check through scopedDb; POST /api/audit-worker is its cron entry.
+
+const SECRET = "audit-worker-secret-for-tests-0123456789";
+const admin = localAdmin();
+const AUTOMATED = ["speed", "search", "answers", "booking", "tools", "offers", "basics", "industry", "social"];
+const PSI = JSON.parse(readFileSync("tests/fixtures/business-audit/psi-poor.json", "utf8")) as unknown;
+const TEXT = "<p>Lumen Aesthetics cares for every client with skill. Our team of nurses and aestheticians welcomes you to our Austin studio.</p>";
+let fx: Fixture;
+let site: SiteMock;
+let clientId: number;
+const stored: string[] = [];
+
+async function audit(url: string, client = clientId): Promise<number> {
+  const company = ok(await admin.from("companies").insert({ client_id: client, name: "Lumen Aesthetics", domain: new URL(url).hostname }).select("id").single(), "make a company");
+  const row = ok(await admin.from("business_audits").insert({ client_id: client, company_id: company.id, url, pack_key: "med-spa" }).select("id").single(), "make an audit");
+  ok(await admin.from("business_audit_checks").insert(AUTOMATED.map((check_key) => ({ client_id: client, audit_id: row.id, check_key, status: "queued" }))).select("id"), "queue its checks");
+  ok(await admin.from("business_audit_checks").insert({ client_id: client, audit_id: row.id, check_key: "response", status: "person" }).select("id"), "a person check");
+  return row.id;
+}
+const checks = async (auditId: number) =>
+  Object.fromEntries(ok(await admin.from("business_audit_checks").select("check_key, status, reason_code").eq("audit_id", auditId), "read the checks")
+    .map((c) => [c.check_key, `${c.status}${c.reason_code ? `:${c.reason_code}` : ""}`]));
+
+function lumen(home = `<html><head><title>Lumen Aesthetics</title><meta name="description" content="Med spa in Austin"></head><body>
+  <h1>Lumen Aesthetics</h1>${TEXT}<a href="https://lumen.example/book">Book a consultation</a><a href="/about">About us</a>
+  <a href="sms:+15125550100">Text us</a><a href="tel:+15125550100">512-555-0100</a><a href="https://www.instagram.com/lumen">Instagram</a></body></html>`) {
+  site.pages.clear();
+  site.asked.length = 0;
+  site.pages.set("https://lumen.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: *\nAllow: /\n" });
+  site.html("https://lumen.example/", home, { "strict-transport-security": "max-age=31536000" });
+  site.html("https://lumen.example/about", `<html><body><h1>About</h1>${TEXT}</body></html>`);
+  site.html("https://lumen.example/book", `<html><body><h1>Book</h1>${TEXT}<form><input name="name"></form></body></html>`);
+  site.pages.set("http://lumen.example/robots.txt", { status: 301, headers: { location: "https://lumen.example/robots.txt" } });
+  site.pages.set("http://lumen.example/", { status: 301, headers: { location: "https://lumen.example/" } });
+}
+
+beforeAll(async () => {
+  site = await startSiteMock();
+  fx = await Fixture.create(admin);
+  clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trifecta" }).select("id").single(), "make the client").id;
+});
+afterAll(async () => {
+  if (stored.length > 0) await admin.storage.from("audit-evidence").remove(stored);
+  await fx?.cleanup();
+  await site?.close();
+});
+beforeEach(async () => {
+  vi.stubEnv("AUDIT_SITE_BASE_URL", site.url);
+  vi.stubEnv("WORKER_SECRET", SECRET);
+  // checks another run left queued would take the claim: set them aside (local database only)
+  ok(await admin.from("business_audit_checks").update({ status: "skipped", reason_code: "TEST_SET_ASIDE", locked_until: null }).in("status", ["queued", "running"]).select("id"), "set aside");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+test("the worker runs every automated check of an audit, reads the site once, and the audit moves to review", { timeout: 90_000 }, async () => {
+  lumen();
+  const id = await audit("https://lumen.example/");
+  const speed = vi.fn(async () => parseSpeed(PSI));
+  const result = await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  expect(result).toEqual({ claimed: 9, saved: 9 });
+  expect(await checks(id)).toEqual({
+    speed: "done", search: "done", answers: "skipped:NOT_SET_UP", booking: "done", tools: "done", offers: "done", basics: "done", industry: "done",
+    social: "person", response: "person",
+  });
+  expect(ok(await admin.from("business_audits").select("status").eq("id", id).single(), "read the audit").status).toBe("review");
+  // the site is read once, with the bot's own agent: robots.txt, the home page and its picked pages; then the plain address, to see it send
+  // visitors to the secure one (its robots.txt and the home page it leads to are asked again)
+  expect(site.asked.map((a) => a.url).sort()).toEqual([
+    "http://lumen.example/", "http://lumen.example/robots.txt", "https://lumen.example/", "https://lumen.example/", "https://lumen.example/about",
+    "https://lumen.example/book", "https://lumen.example/robots.txt", "https://lumen.example/robots.txt",
+  ]);
+  expect(new Set(site.asked.map((a) => a.agent.split(" ")[0]))).toEqual(new Set(["TrifectaAuditBot/1.0"]));
+  expect(speed).toHaveBeenCalledExactlyOnceWith("https://lumen.example/");
+
+  const findings = ok(await admin.from("business_audit_findings").select("check_key, key, kind, sentence, evidence_ids, tool").eq("audit_id", id), "read the findings");
+  const keys = findings.map((f) => f.key);
+  // seen on the pages: a booking link, a form, texting, a phone, social links; absent: local data, prices are not the med spa's offers
+  for (const key of ["no_online_booking", "no_web_form", "no_chat_or_text", "phone_not_on_site", "no_social_links", "no_title"]) expect(keys, key).not.toContain(key);
+  expect(keys).toEqual(expect.arrayContaining(["no_local_data", "no_financing_shown", "speed_poor_lab"]));
+  for (const f of findings.filter((x) => x.kind === "lack")) expect(f.evidence_ids.length, f.key).toBeGreaterThan(0);
+  const absent = findings.find((f) => f.key === "no_local_data")!;
+  const evidence = ok(await admin.from("business_audit_evidence").select("kind, pages, content_sha256, quote").in("id", absent.evidence_ids), "read its evidence");
+  expect(evidence).toEqual([{ kind: "pages_read", pages: ["https://lumen.example/", "https://lumen.example/book", "https://lumen.example/about"], content_sha256: null, quote: null }]);
+  // pages that show texting make the person's test-text task
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", clientId), "read the tasks").map((t) => t.title)).toContain("Audit: send a test text (Lumen Aesthetics)");
+
+  // the speed test's screenshot lands in the client's folder of the evidence bucket
+  const shot = ok(await admin.from("business_audit_evidence").select("storage_path").eq("audit_id", id).eq("kind", "screenshot").single(), "read the screenshot");
+  expect(shot.storage_path).toMatch(new RegExp(`^${clientId}/${id}/[0-9a-f-]{36}\\.jpg$`));
+  stored.push(shot.storage_path!);
+  const { data: file, error } = await admin.storage.from("audit-evidence").download(shot.storage_path!);
+  expect(error).toBeNull();
+  expect(file!.type).toBe("image/jpeg");
+});
+
+test("a robots-closed home page gets no page fetch and no speed call", { timeout: 60_000 }, async () => {
+  lumen();
+  site.pages.set("https://lumen.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: TrifectaAuditBot\nDisallow: /\n" });
+  const id = await audit("https://lumen.example/");
+  const speed = vi.fn(async () => parseSpeed(PSI));
+  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  expect(site.asked.map((a) => a.url)).toEqual(["https://lumen.example/robots.txt"]);
+  expect(speed).not.toHaveBeenCalled();
+  const states = await checks(id);
+  for (const key of ["speed", "search", "booking", "tools", "offers", "basics", "industry", "social"]) expect(states[key], key).toBe("skipped:ROBOTS_DISALLOWED");
+});
+
+test("an internal address is refused before connecting: the checks fail with READER_ADDRESS_REFUSED, after one more try", { timeout: 60_000 }, async () => {
+  const id = await audit("https://127.0.0.1/");
+  const services = { reader: createReader(), speed: null };
+  await runAuditWorker({ admin, services });
+  expect((await checks(id)).booking).toBe("queued:READER_ADDRESS_REFUSED");
+  await runAuditWorker({ admin, services: { reader: createReader(), speed: null } });
+  const states = await checks(id);
+  for (const key of ["search", "booking", "tools", "offers", "basics", "industry", "social"]) expect(states[key], key).toBe("failed:READER_ADDRESS_REFUSED");
+  expect(states.speed).toBe("skipped:NOT_SET_UP");
+  expect(ok(await admin.from("business_audits").select("status").eq("id", id).single(), "read the audit").status).toBe("review");
+});
+
+test("a demo agency's audit is never claimed, so no service is called for it", async () => {
+  const demo = ok(await admin.from("agencies").insert({ name: `Integration demo ${Date.now()}`, is_demo: true }).select("id").single(), "make a demo agency");
+  try {
+    const client = ok(await admin.from("clients").insert({ agency_id: demo.id, name: "Demo Trifecta" }).select("id").single(), "make its client");
+    const id = await audit("https://lumen.example/", client.id);
+    lumen();
+    const speed = vi.fn(async () => parseSpeed(PSI));
+    expect(await runAuditWorker({ admin, services: { ...auditServices(), speed } })).toEqual({ claimed: 0, saved: 0 });
+    expect(site.asked).toEqual([]);
+    expect(speed).not.toHaveBeenCalled();
+    expect((await checks(id)).search).toBe("queued");
+  } finally {
+    ok(await admin.from("agencies").delete().eq("id", demo.id).select("id"), "remove the demo agency");
+  }
+});
+
+test("no log line carries a page's text, an address or a key", { timeout: 60_000 }, async () => {
+  lumen();
+  site.pages.set("https://lumen.example/", { status: 500, headers: { "content-type": "text/html" }, body: `<p>${TEXT} secret-page-words</p>` });
+  await audit("https://lumen.example/?visitor=lena");
+  const lines: unknown[] = [];
+  for (const level of ["error", "warn", "log", "info"] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args));
+  const speed = vi.fn(async () => {
+    throw new ProviderError("SPEED_HTTP_400", 400, false, null);
+  });
+  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  const logged = JSON.stringify(lines);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const secret of ["lumen.example", "visitor", "secret-page-words", "Lumen Aesthetics", "https://"]) expect(logged, secret).not.toContain(secret);
+  expect(logged).toContain("SPEED_HTTP_400");
+});
+
+test("the site reader's test address is refused in production", () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(() => auditServices()).toThrow(expect.objectContaining({ code: "TEST_OVERRIDE_IN_PRODUCTION" }));
+});
+
+test("POST /api/audit-worker: 500 unconfigured, 401 without the secret, 405 on GET, and a run with it", { timeout: 60_000 }, async () => {
+  const call = (authorization?: string) =>
+    POST(new Request("http://localhost/api/audit-worker", { method: "POST", headers: authorization ? { Authorization: authorization } : {} }));
+  vi.stubEnv("WORKER_SECRET", " ");
+  expect(await (await call(`Bearer ${SECRET}`)).json()).toEqual({ error: "Audit worker not configured" });
+  vi.stubEnv("WORKER_SECRET", `${SECRET}\n`);
+  expect((await call("Bearer wrong")).status).toBe(401);
+  expect((await call()).status).toBe(401);
+  const get = GET();
+  expect([get.status, get.headers.get("allow")]).toEqual([405, "POST"]);
+  lumen();
+  vi.stubEnv("AUDIT_GOOGLE_API_KEY", "");
+  const id = await audit("https://lumen.example/");
+  const response = await call(`Bearer ${SECRET}`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ claimed: 9, saved: 9 });
+  expect((await checks(id)).speed).toBe("skipped:NOT_SET_UP");
+});

@@ -10,7 +10,10 @@ const poor = parseSpeed(fixture("psi-poor"));
 const good = parseSpeed(fixture("psi-good"));
 const KEY = "psi-test-key-never-logged";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 test("parseSpeed reads the score, field metrics, viewport, accessibility, https, request hosts and the screenshot", () => {
   expect(poor).toEqual({
@@ -83,6 +86,7 @@ test("every finding sentence passes the claims check, names its date, and carrie
 });
 
 test("runSpeedTest asks for mobile and the four categories and never sends the key to a log", async () => {
+  vi.stubEnv("GOOGLE_BASE_URL", ""); // Google's own address (the unit config points every override at a closed port)
   const fetchImpl = vi.fn(async () => new Response(JSON.stringify(fixture("psi-poor")), { status: 200 }));
   expect(await runSpeedTest("https://lumen.example/", KEY, fetchImpl)).toEqual(poor);
   const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -122,4 +126,14 @@ test("a timeout while the answer's body is read is SPEED_TIMEOUT", async () => {
 test("an accessibility score of exactly 90 is information; 89 is a gap", () => {
   const at = (score: number) => speedFindings({ ...good, accessibility_score: score }, "https://quiet.example/").find((f) => f.key.startsWith("accessibility"))!.key;
   expect([at(90), at(89)]).toEqual(["accessibility_score", "accessibility_low"]);
+});
+
+// Audit Task 7 (refresh G6): GOOGLE_BASE_URL (tests and the e2e run) sends the run to a mock with Google's path; the page goes without its query.
+test("runSpeedTest goes to the test address when one is set, and asks for the page without its query", async () => {
+  vi.stubEnv("GOOGLE_BASE_URL", "http://127.0.0.1:4798/");
+  const fetchImpl = vi.fn(async () => new Response(JSON.stringify(fixture("psi-good")), { status: 200 }));
+  await runSpeedTest("https://lumen.example/book?from=ad#top", KEY, fetchImpl);
+  const asked = new URL((fetchImpl.mock.calls[0] as unknown as [string])[0]);
+  expect(`${asked.origin}${asked.pathname}`).toBe("http://127.0.0.1:4798/pagespeedonline/v5/runPagespeed");
+  expect(asked.searchParams.get("url")).toBe("https://lumen.example/book");
 });
