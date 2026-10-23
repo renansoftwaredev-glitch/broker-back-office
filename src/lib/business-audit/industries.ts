@@ -24,6 +24,8 @@ const signalSchema = z.strictObject({
   why_url: httpsLink.optional(),
   why_basis: z.enum(["V", "assumption"]),
   severity: z.number().int().min(1).max(5),
+  // "booking": any booking the site shows (a booking tool or link) meets it too, so it never contradicts no_online_booking (review I3)
+  met_by: z.literal("booking").optional(),
 });
 
 export const auditSchema = z
@@ -124,6 +126,7 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
             "schedule a consult", "schedule your consultation", "request a consultation", "request a consult", "free consultation", "virtual consultation"],
           lack: "a way to book a consultation online",
           need: "A way to book a consult online, any hour",
+          met_by: "booking",
           // Read on its page 2026-10-22 (vendor-biased: the vendor sells booking software; MSP §1).
           why: "79% of 1,107 Americans surveyed about med spa booking have skipped booking because it was too difficult to reach someone or book online",
           why_source: "Zenoti survey (vendor)",
@@ -202,6 +205,7 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
           need: "A clear way to request a consultation from every page",
           why_basis: "assumption",
           severity: 2,
+          met_by: "booking",
         },
         {
           key: "no_practice_areas",

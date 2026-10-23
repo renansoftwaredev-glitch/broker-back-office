@@ -104,6 +104,11 @@ test("med spa: the gallery need asks for written photo consent, and the booking 
   expect(spa.search_term).toBe("med spa");
 });
 
+test("the consult signals are met by any booking the site shows (review I3)", () => {
+  const metBy = Object.fromEntries(Object.values(INDUSTRY_AUDITS).flatMap((b) => b.signals.filter((s) => s.met_by).map((s) => [s.key, s.met_by])));
+  expect(metBy).toEqual({ no_consult_booking: "booking", no_free_consultation_path: "booking" });
+});
+
 test("roofing never suggests a deductible waiver or rebate", () => {
   expect(JSON.stringify(INDUSTRY_AUDITS.roofing)).not.toMatch(/deductible|rebate|waive/i);
 });

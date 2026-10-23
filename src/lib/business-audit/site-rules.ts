@@ -70,7 +70,8 @@ export function siteFindings(input: SiteInput): DraftFinding[] {
   lack("phone_not_on_site", "a phone number", pages.some((p) => p.tel.length > 0 || PHONE.test(p.text)));
 
   // §5.4 ways to book, write and chat
-  lack("no_online_booking", "a way to book online", seen("booking") || links.some(isBooking));
+  const booked = seen("booking") || links.some(isBooking);
+  lack("no_online_booking", "a way to book online", booked);
   lack("no_web_form", "a contact form", seen("form") || pages.some((p) => p.forms > 0));
   lack("no_chat_or_text", "a way to chat or send a text", seen("chat") || seen("texting") || pages.some((p) => p.sms.length > 0));
 
@@ -107,7 +108,7 @@ export function siteFindings(input: SiteInput): DraftFinding[] {
 
   // §5.14 the industry's own signals
   for (const s of pack?.signals ?? []) {
-    if (full.length === 0 || findWords(pages, s.words)) continue;
+    if (full.length === 0 || (s.met_by === "booking" && booked) || findWords(pages, s.words)) continue;
     out.push({ check_key: "industry", key: s.key, kind: "lack", severity: s.severity, sentence: absent(s.lack), values: [], evidence: read });
   }
   return out;

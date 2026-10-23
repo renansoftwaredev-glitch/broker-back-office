@@ -150,3 +150,19 @@ test("no absence is drawn from a page read only in part", () => {
   const allCut = siteFindings(input({ pages: [cutHome], partial: [cutHome.url], pack: INDUSTRY_AUDITS["med-spa"]! }));
   expect(allCut.filter((f) => f.sentence.startsWith("We did not find") || f.key === "no_title" || f.key === "no_description")).toEqual([]);
 });
+
+// Review I3: a consult signal never contradicts booking the site shows (a booking tool or a booking link).
+test("no_consult_booking does not fire on a med spa that books online, whatever link or tool shows it", () => {
+  const acuity = FINGERPRINTS.findIndex((f) => f.name === "Acuity Scheduling");
+  const spa = INDUSTRY_AUDITS["med-spa"]!;
+  const treat = [page("/", "<p>Book your treatment online any time.</p>")];
+  const withTool = siteFindings(input({ pages: treat, pack: spa, detections: [{ index: acuity, url: "https://lumen.example/", host_or_link: "lumen.acuityscheduling.com", from: "page" }] }));
+  expect([find(withTool, "no_online_booking"), find(withTool, "no_consult_booking")]).toEqual([undefined, undefined]);
+  const withLink = siteFindings(input({ pages: [page("/", `<a href="https://lumen.example/appointments">Reserve</a>`)], pack: spa }));
+  expect(find(withLink, "no_consult_booking")).toBeUndefined();
+  // a law firm's consultation path is met the same way
+  const law = siteFindings(input({ pages: [page("/", `<a href="https://calendly.com/lumen-law/intro">Schedule time with us</a>`)], pack: INDUSTRY_AUDITS["law-firm"]! }));
+  expect(find(law, "no_free_consultation_path")).toBeUndefined();
+  // with no booking anywhere it is still a lack
+  expect(find(siteFindings(input({ pack: spa })), "no_consult_booking")).toBeDefined();
+});
