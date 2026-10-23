@@ -127,11 +127,11 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
           lack: "a way to book a consultation online",
           need: "A way to book a consult online, any hour",
           met_by: "booking",
-          // Read on its page 2026-10-22 (vendor-biased: the vendor sells booking software; MSP §1).
-          why: "79% of 1,107 Americans surveyed about med spa booking have skipped booking because it was too difficult to reach someone or book online",
-          why_source: "Zenoti survey (vendor)",
-          why_url: "https://www.zenoti.com/thecheckin/ai-receptionist-medspa-survey-results",
-          why_basis: "V",
+          // Ruling EN374: the vendor survey behind this (MSP §1) has an address that names AI, so its link and its figure are dropped and the
+          // reason is our assumption.
+          why: "A client who cannot book a consult online at any hour may book with a spa that lets them",
+          why_source: "Assumption",
+          why_basis: "assumption",
           severity: 3,
         },
       ],

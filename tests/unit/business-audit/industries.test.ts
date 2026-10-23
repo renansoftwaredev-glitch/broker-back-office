@@ -93,13 +93,14 @@ test("the signals are the spec's (§5.14), and the offers each pack checks (§5.
   expect(offers).toEqual({ "med-spa": ["financing", "membership"], hvac: ["financing"], plumbing: ["financing"], roofing: ["financing"], "law-firm": [] });
 });
 
-test("med spa: the gallery need asks for written photo consent, and the booking why is the vendor survey read on its page", () => {
+// Ruling EN374: a source whose address names AI or a tool is dropped, and its fact is our assumption, worded with no sourced figure.
+test("med spa: the gallery need asks for written photo consent, and the consult why is our assumption with no link and no figure", () => {
   const spa = INDUSTRY_AUDITS["med-spa"]!;
   expect(spa.signals.find((s) => s.key === "no_before_after_gallery")!.need).toMatch(/with written photo consent$/);
-  expect(spa.signals.find((s) => s.key === "no_consult_booking")).toMatchObject({
-    why_basis: "V",
-    why_url: "https://www.zenoti.com/thecheckin/ai-receptionist-medspa-survey-results",
-  });
+  const consult = spa.signals.find((s) => s.key === "no_consult_booking")!;
+  expect(consult).toMatchObject({ why_basis: "assumption", why_source: "Assumption" });
+  expect(consult.why_url).toBeUndefined();
+  expect(consult.why).not.toMatch(/\d/);
   expect(spa.test_question).toBe("Do you have consult openings this week?");
   expect(spa.search_term).toBe("med spa");
 });
@@ -107,6 +108,21 @@ test("med spa: the gallery need asks for written photo consent, and the booking 
 test("the consult signals are met by any booking the site shows (review I3)", () => {
   const metBy = Object.fromEntries(Object.values(INDUSTRY_AUDITS).flatMap((b) => b.signals.filter((s) => s.met_by).map((s) => [s.key, s.met_by])));
   expect(metBy).toEqual({ no_consult_booking: "booking", no_free_consultation_path: "booking" });
+});
+
+// EN374: claimProblems reads "AI" only in capitals, so a link is checked word by word in capitals: no link a report may print names AI or
+// a tool (every audit signal's why_url, and the input urls and estimate why_urls of the five audit packs, whose gains the report shows).
+test("no source link names AI or a tool (EN374)", () => {
+  const toolWords = (url: string) =>
+    claimProblems(url.split(/[^a-z0-9]+/i).filter(Boolean).join(" ").toUpperCase()).filter((p) => p.endsWith("names a tool. Client copy names only the business."));
+  const links = [
+    ...blocks.flatMap(([key, b]) => b.signals.flatMap((s) => (s.why_url ? [[key, s.why_url] as const] : []))),
+    ...packs.filter((p) => Object.hasOwn(INDUSTRY_AUDITS, p.key))
+      .flatMap((p) => [...p.roi!.inputs.map((i) => i.url), ...p.roi!.estimates.map((e) => e.why_url)].flatMap((u) => (u ? [[p.key, u] as const] : []))),
+  ];
+  expect(links.length).toBeGreaterThan(10);
+  for (const [key, url] of links) expect(toolWords(url), `${key}: ${url}`).toEqual([]);
+  expect(toolWords("https://www.zenoti.com/thecheckin/ai-receptionist-medspa-survey-results")).not.toEqual([]); // the check reads it
 });
 
 test("roofing never suggests a deductible waiver or rebate", () => {
