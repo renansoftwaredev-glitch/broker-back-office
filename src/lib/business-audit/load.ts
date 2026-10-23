@@ -1,0 +1,149 @@
+// The audit screens' reads (Audit Task 8), with the member's own session: row-level security decides what shows (staff not assigned to
+// Trifecta's account see no row). Every query names the client too.
+import type { Supabase } from "@/lib/actions/common";
+import { CHECK_KEYS, CHECK_LABELS, type CheckKey } from "./checks";
+import { type CheckStatus, reasonWords } from "./words";
+
+// the checks the worker runs (the rest wait on a person or read Google live)
+const AUTOMATED = new Set<string>(["speed", "search", "answers", "booking", "tools", "offers", "basics", "industry", "social"]);
+const LIST_MAX = 100; // [A] the newest audits the list shows
+const finished = (status: string) => status !== "queued" && status !== "running";
+
+export type AuditStatus = "running" | "review" | "done" | "failed";
+export type AuditListRow = {
+  id: number;
+  company: string;
+  domain: string | null;
+  status: AuditStatus;
+  startedAt: string;
+  reviewedAt: string | null;
+  gaps: number;
+  automated: { done: number; total: number };
+};
+
+type Company = { name: string; domain: string | null } | { name: string; domain: string | null }[] | null;
+const one = <T>(embed: T | T[] | null): T | null => (Array.isArray(embed) ? (embed[0] ?? null) : embed);
+const fail = (what: string, error: { code?: string }) => new Error(`could not load ${what} (database error ${error.code ?? "unknown"})`);
+
+/** The client's audits, newest first, with each one's open gaps and how many automated checks have finished. */
+export async function listAudits(supabase: Supabase, clientId: number): Promise<AuditListRow[]> {
+  const { data, error } = await supabase
+    .from("business_audits")
+    .select("id, status, started_at, reviewed_at, companies!business_audits_client_id_company_id_fkey(name, domain), business_audit_checks(check_key, status), business_audit_findings(kind, status)")
+    .eq("client_id", clientId)
+    .order("started_at", { ascending: false })
+    .limit(LIST_MAX);
+  if (error) throw fail("the audits", error);
+  return ((data ?? []) as unknown as {
+    id: number; status: AuditStatus; started_at: string; reviewed_at: string | null; companies: Company;
+    business_audit_checks: { check_key: string; status: string }[]; business_audit_findings: { kind: string; status: string }[];
+  }[]).map((a) => {
+    const automated = a.business_audit_checks.filter((c) => AUTOMATED.has(c.check_key));
+    return {
+      id: a.id,
+      company: one(a.companies)?.name ?? "",
+      domain: one(a.companies)?.domain ?? null,
+      status: a.status,
+      startedAt: a.started_at,
+      reviewedAt: a.reviewed_at,
+      gaps: a.business_audit_findings.filter((f) => f.kind === "lack" && f.status === "open").length,
+      automated: { done: automated.filter((c) => finished(c.status)).length, total: automated.length },
+    };
+  });
+}
+
+export type AuditEvidence = { id: number; kind: string; url: string | null; pages: string[]; capturedAt: string; quote: string | null; note: string | null; file: boolean };
+export type AuditFinding = {
+  id: number;
+  key: string;
+  kind: "lack" | "ok" | "info";
+  severity: number;
+  sentence: string;
+  measuredAt: string;
+  reason: string | null; // why it was dismissed
+  evidence: AuditEvidence[];
+};
+export type AuditCheck = { key: CheckKey; label: string; status: CheckStatus; reason: string | null };
+export type AuditDetail = {
+  id: number;
+  url: string;
+  status: AuditStatus;
+  packKey: string | null;
+  startedAt: string;
+  reviewedAt: string | null;
+  requestedBy: string | null;
+  company: string;
+  domain: string | null;
+  deal: { id: number; name: string } | null;
+  checks: AuditCheck[];
+  automated: { done: number; total: number };
+  parts: { key: CheckKey; label: string; findings: AuditFinding[] }[];
+  dismissed: AuditFinding[];
+};
+
+/** One audit: its 14 checks in order with their state in words, its open findings by check (each with its evidence), the dismissed ones. */
+export async function getAudit(supabase: Supabase, clientId: number, auditId: number): Promise<AuditDetail | null> {
+  const [audit, checks, findings, evidence] = await Promise.all([
+    supabase
+      .from("business_audits")
+      .select("id, url, status, pack_key, started_at, reviewed_at, requested_by, opportunity_id, companies!business_audits_client_id_company_id_fkey(name, domain), opportunities!business_audits_client_id_opportunity_id_fkey(name)")
+      .eq("client_id", clientId)
+      .eq("id", auditId)
+      .maybeSingle(),
+    supabase.from("business_audit_checks").select("check_key, status, reason_code").eq("client_id", clientId).eq("audit_id", auditId),
+    supabase
+      .from("business_audit_findings")
+      .select("id, check_key, key, kind, severity, sentence, status, dismissed_reason, evidence_ids, measured_at")
+      .eq("client_id", clientId)
+      .eq("audit_id", auditId)
+      .order("severity", { ascending: false })
+      .order("id"),
+    supabase.from("business_audit_evidence").select("id, kind, url, pages, captured_at, quote, note, storage_path").eq("client_id", clientId).eq("audit_id", auditId),
+  ]);
+  for (const [what, read] of [["the audit", audit], ["its checks", checks], ["its findings", findings], ["its evidence", evidence]] as const) {
+    if (read.error) throw fail(what, read.error);
+  }
+  const row = audit.data as unknown as (Omit<AuditDetail, "company" | "domain" | "deal" | "checks" | "automated" | "parts" | "dismissed" | "packKey" | "startedAt" | "reviewedAt" | "requestedBy"> & {
+    pack_key: string | null; started_at: string; reviewed_at: string | null; requested_by: string | null; opportunity_id: number | null; companies: Company;
+    opportunities: { name: string } | { name: string }[] | null;
+  }) | null;
+  if (!row) return null;
+
+  const stored = new Map(((checks.data ?? []) as { check_key: string; status: CheckStatus; reason_code: string | null }[]).map((c) => [c.check_key, c]));
+  const allChecks: AuditCheck[] = CHECK_KEYS.map((key) => {
+    const c = stored.get(key);
+    return { key, label: CHECK_LABELS[key], status: c?.status ?? "queued", reason: reasonWords(c?.reason_code ?? null) };
+  });
+  const automated = allChecks.filter((c) => AUTOMATED.has(c.key));
+
+  const byId = new Map(((evidence.data ?? []) as { id: number; kind: string; url: string | null; pages: string[] | null; captured_at: string; quote: string | null; note: string | null; storage_path: string | null }[])
+    .map((e): [number, AuditEvidence] => [e.id, { id: e.id, kind: e.kind, url: e.url, pages: e.pages ?? [], capturedAt: e.captured_at, quote: e.quote, note: e.note, file: e.storage_path !== null }]));
+  const shaped = ((findings.data ?? []) as { id: number; check_key: CheckKey; key: string; kind: AuditFinding["kind"]; severity: number; sentence: string; status: string; dismissed_reason: string | null; evidence_ids: number[]; measured_at: string }[])
+    .map((f) => ({
+      check: f.check_key,
+      open: f.status === "open",
+      finding: {
+        id: f.id, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: f.dismissed_reason,
+        evidence: f.evidence_ids.flatMap((id) => byId.get(id) ?? []),
+      } satisfies AuditFinding,
+    }));
+  const parts = CHECK_KEYS.map((key) => ({ key, label: CHECK_LABELS[key], findings: shaped.filter((f) => f.open && f.check === key).map((f) => f.finding) }))
+    .filter((p) => p.findings.length > 0);
+
+  return {
+    id: row.id,
+    url: row.url,
+    status: row.status,
+    packKey: row.pack_key,
+    startedAt: row.started_at,
+    reviewedAt: row.reviewed_at,
+    requestedBy: row.requested_by,
+    company: one(row.companies)?.name ?? "",
+    domain: one(row.companies)?.domain ?? null,
+    deal: row.opportunity_id === null ? null : { id: row.opportunity_id, name: one(row.opportunities)?.name ?? "" },
+    checks: allChecks,
+    automated: { done: automated.filter((c) => finished(c.status)).length, total: automated.length },
+    parts,
+    dismissed: shaped.filter((f) => !f.open).map((f) => f.finding),
+  };
+}
