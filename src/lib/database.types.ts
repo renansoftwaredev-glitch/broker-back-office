@@ -3698,6 +3698,30 @@ isOneToOne: false
 "billing_payment_received":
 { Args: { "p_customer_id": string,"p_invoice_id": string }; Returns: undefined
                            },
+"business_audit_delete":
+{ Args: { "p_audit_id": number,"p_client_id": number }; Returns: undefined
+                           },
+"business_audit_finding_dismiss":
+{ Args: { "p_client_id": number,"p_dismiss": boolean,"p_finding_id": number,"p_reason": string }; Returns: undefined
+                           },
+"business_audit_findings_replace":
+{ Args: { "p_audit_id": number,"p_check_key": string,"p_client_id": number,"p_findings": Json }; Returns: undefined
+                           },
+"business_audit_observe":
+{ Args: { "p_audit_id": number,"p_check_key": string,"p_client_id": number,"p_field": string,"p_note": string,"p_seen_at": string,"p_storage_path": string,"p_value": Json }; Returns: number
+                           },
+"business_audit_optout_set":
+{ Args: { "p_agency_id": number,"p_domain": string,"p_on": boolean,"p_reason": string }; Returns: undefined
+                           },
+"business_audit_review":
+{ Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json }; Returns: undefined
+                           },
+"business_audit_start":
+{ Args: { "p_client_id": number,"p_company_id": number,"p_company_name": string,"p_opportunity_id": number,"p_pack_key": string,"p_place_id": string,"p_url": string }; Returns: number
+                           },
+"business_audit_test_log":
+{ Args: { "p_answer_seconds": number,"p_audit_id": number,"p_channel": string,"p_client_id": number,"p_note": string,"p_outcome": string,"p_outside_hours": boolean,"p_placed_at": string,"p_reply_at": string,"p_storage_path": string,"p_to_number": string }; Returns: number
+                           },
 "business_hours_set":
 { Args: { "p_client_id": number,"p_hours": Json }; Returns: undefined
                            },

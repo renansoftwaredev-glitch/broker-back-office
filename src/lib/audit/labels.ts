@@ -41,6 +41,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "client.delete": "Moved a client to Deleted", // client_delete and client_restore (EN100)
   "client.restore": "Restored a client from Deleted",
   "client.files_removed": "Removed a deleted client's files", // the daily vault run, once a purged client's last file is gone (Task 92-11)
+  // the audit tool (Audit Task 3): business_audit_delete and business_audit_optout_set
+  "business_audit.deleted": "Deleted an audit",
+  "audit_optout.added": "Added a site to the audit opt-out list",
+  "audit_optout.removed": "Removed a site from the audit opt-out list",
   "ghl.connection_saved": "Saved the GoHighLevel connection",
   "settings.agency_offer.insert": "Added plans and prices",
   "settings.agency_offer.update": "Changed plans and prices",

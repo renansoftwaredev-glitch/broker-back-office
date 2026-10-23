@@ -53,6 +53,7 @@ const CODES = [
   // Settings → Calendars (Task R5a-2): the settings trigger on four tables, calendar_members_set and calendar_archive
   ...["calendars", "services", "availability_schedules", "availability_overrides"].flatMap((table) => ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`)),
   "settings.calendar_members.update", "calendar.turned_off", "calendar.turned_on",
+  "business_audit.deleted", "audit_optout.added", "audit_optout.removed", // Audit Task 3: business_audit_delete and business_audit_optout_set
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -118,6 +119,8 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("client.delete")).toBe("Moved a client to Deleted");
   expect(auditLabel("client.restore")).toBe("Restored a client from Deleted");
   expect(auditLabel("client.deleted")).toBe("Removed a client for good");
+  expect(auditLabel("business_audit.deleted")).toBe("Deleted an audit"); // Audit Task 3
+  expect(auditLabel("audit_optout.added")).toBe("Added a site to the audit opt-out list");
 });
 
 test("plan actions read in words", () => {

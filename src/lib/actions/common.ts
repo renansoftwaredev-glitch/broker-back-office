@@ -191,8 +191,15 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK012: "Choose a schedule of this person or of the business.",
   // Task R5a-2 fix round 1 (I1): schedule_save does not give a schedule to a person while a calendar books someone else on it
   BK013: "A calendar books someone else on this schedule. Give them another schedule on that calendar first, or keep whose hours these are.",
+  // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
+  BA001: "Audits run in the agency's own account.",
+  BA002: "This site asked not to be read.",
+  BA003: "This month's audit limit is reached.",
+  BA004: "An audit of this business is still running.",
+  BA005: "Every gap needs its evidence.",
   // Audit Task 1: the healthcare guard on clients (private.refuse_healthcare_pack): a hipaa pack waits for the healthcare cell
   BA006: "This pack needs the healthcare setup first.",
+  BA007: "A test result cannot be in the future or before the test.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
