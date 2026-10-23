@@ -1,0 +1,171 @@
+// Settings → Calendars and My availability (Task R5a-2; Rulings EN359, EN368, EN372): the words the screens show, in one place, and the
+// small helpers that put a calendar, a week of hours, a price and a special date into words. Every string passes claimProblems
+// (tests/unit/calendars/words.test.ts); the screens' own sentences are checked again on the rendered pages (e2e).
+
+export type CalendarType = "personal" | "round_robin" | "class" | "service_menu";
+export type LocationKind = "in_person" | "customer_address" | "phone" | "video";
+export type CalendarColor = "blue" | "violet" | "green" | "amber" | "rose" | "teal" | "slate";
+
+export const CALENDAR_WORDS = {
+  newCalendar: "New calendar",
+  search: "Search calendars",
+  none: "No calendars yet. A calendar is how customers book time: one person's, a team's, a class or a menu of services.",
+  noMatch: "No calendars match. Clear the search or the filters.",
+  // R5b builds the booking page (/b/<client>/<calendar>); until then a link would lead nowhere
+  bookingSoon: "Booking page coming soon",
+  // R5c: round robin and class booking
+  typeSoon: "Booking for this type opens soon",
+  // carry from R5a-1: a calendar no one takes bookings on shows no times
+  noPeople: "Add people so customers can book this calendar",
+  addPeople: "Add people",
+  off: "Off: it shows no times and takes no bookings. Its appointments stay.",
+  deleteBody: "Its settings and its people go. Booked appointments stay with their contacts and keep their times.",
+  staffOnly: "Only owners and admins manage calendars, services and the business's hours.",
+  step1: "What kind of calendar is it?",
+  step2: "The details",
+  step3: "People and hours",
+  step4: "Booking rules",
+  nextHint: "Next: the details, the hours it is open, and the booking rules.",
+  slugHint: "Part of the booking link: lower-case letters, numbers and dashes.",
+  serviceNone: "None: use the length below",
+  menuLength: "Each service's own length. This one is for a service with none.",
+  newHours: "Their own hours, new, from the business hours",
+  newHoursHint: "New hours start from the business hours. Change them on the Availability tab.",
+  noTeam: "No one on the team reaches this client yet. Add people on Access first.",
+  capHint: "Leave empty for no limit.",
+  newService: "New service",
+  servicesIntro: "What customers can book, how long it takes and what it costs. A service menu calendar offers every active service.",
+  noServices: "No services yet.",
+  priceHint: "Leave empty if it is free.",
+  depositSoon: "Comes with paid bookings",
+  newSchedule: "New schedule",
+  availabilityIntro: "Weekly hours that calendars book on, each in its own time zone. Special dates close a day or change its hours.",
+  fromBusinessHours: "A new schedule starts from the business hours.",
+  noSchedules: "No schedules yet.",
+  specialDates: "Special dates",
+  addDate: "Add a special date",
+  noDates: "No special dates.",
+  inUse: "A calendar books on this schedule. Choose another schedule for it first.",
+  prefsIntro: "Defaults for new calendars and schedules. Each one can still change its own.",
+  myIntro: "The hours you take bookings on this client, and your days off. Only you and the owners and admins change them.",
+  myNone: "You have no hours here yet. Set them, and calendars you are on can offer your time.",
+  setHours: "Set your hours",
+} as const;
+
+export const CALENDAR_TYPES: { key: CalendarType; label: string; explain: string }[] = [
+  { key: "personal", label: "Personal", explain: "One person's calendar. Customers book time with them." },
+  { key: "round_robin", label: "Round robin", explain: "A team shares one link. Each booking goes to the next free person." },
+  { key: "class", label: "Class", explain: "Many people book the same time, up to a number of seats." },
+  { key: "service_menu", label: "Service menu", explain: "Customers pick a service first, then a time." },
+];
+export const typeLabel = (type: string): string => CALENDAR_TYPES.find((t) => t.key === type)?.label ?? type;
+/** Round robin and class calendars can be made now; booking on them comes with R5c. */
+export const bookingSoon = (type: string): boolean => type === "round_robin" || type === "class";
+
+export const LOCATION_KINDS: { key: LocationKind; label: string }[] = [
+  { key: "in_person", label: "At the business" },
+  { key: "customer_address", label: "At the customer's address" },
+  { key: "phone", label: "Phone call" },
+  { key: "video", label: "Video call" },
+];
+
+// A calendar's swatch (decorative: the name always says which calendar it is). Blue, violet and green are the mockups' three.
+export const CALENDAR_COLORS: { key: CalendarColor; label: string; swatch: string }[] = [
+  { key: "blue", label: "Blue", swatch: "oklch(0.56 0.14 255)" },
+  { key: "violet", label: "Violet", swatch: "oklch(0.55 0.15 320)" },
+  { key: "green", label: "Green", swatch: "oklch(0.57 0.11 158)" },
+  { key: "amber", label: "Amber", swatch: "oklch(0.6 0.13 45)" },
+  { key: "rose", label: "Rose", swatch: "oklch(0.58 0.16 15)" },
+  { key: "teal", label: "Teal", swatch: "oklch(0.55 0.09 200)" },
+  { key: "slate", label: "Slate", swatch: "oklch(0.55 0.03 262)" },
+];
+export const swatchOf = (color: string): string => CALENDAR_COLORS.find((c) => c.key === color)?.swatch ?? CALENDAR_COLORS[0]!.swatch;
+
+/** A link name from a name: lower-case words and numbers joined by dashes, at most 60 characters ("" when nothing is left). */
+export function slugify(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 60)
+    .replace(/-+$/, "");
+}
+
+/** A link name for a copy that no calendar of the client uses: "x-copy", then "x-copy-2", and so on. */
+export function uniqueSlug(base: string, taken: string[]): string {
+  const used = new Set(taken);
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? "-copy" : `-copy-${n}`;
+    const slug = `${base.slice(0, 60 - end.length).replace(/-+$/, "")}${end}`;
+    if (!used.has(slug)) return slug;
+  }
+}
+
+/** "08:00" or the database's "08:00:00" as "8:00 AM"; "24:00" (the end of a day) is "midnight". */
+export function clockWords(time: string): string {
+  const [h, m] = [Number(time.slice(0, 2)), time.slice(3, 5)];
+  if (h === 24) return "midnight";
+  return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** A length of time for a booking rule: "None", "15 minutes", "1 hour 30 minutes", "2 days", "1 week". */
+export function durationWords(min: number): string {
+  if (min === 0) return "None";
+  if (min % 10080 === 0) return min === 10080 ? "1 week" : `${min / 10080} weeks`;
+  if (min % 1440 === 0) return min === 1440 ? "1 day" : `${min / 1440} days`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return [h && `${h} ${h === 1 ? "hour" : "hours"}`, m && `${m} minutes`].filter(Boolean).join(" ");
+}
+
+type Range = { weekday: number; opens: string; closes: string };
+const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
+
+/** A week of hours, Monday first, days in a row with the same hours together: "Mon–Fri 8:00 AM–5:00 PM, Sat 9:00 AM–1:00 PM". */
+export function weekSummary(rules: Range[]): string {
+  const dayWords = (weekday: number) =>
+    rules
+      .filter((r) => r.weekday === weekday)
+      .sort((a, b) => a.opens.localeCompare(b.opens))
+      .map((r) => `${clockWords(r.opens)}–${clockWords(r.closes)}`)
+      .join(" and ");
+  const runs: { from: number; to: number; words: string }[] = [];
+  MONDAY_FIRST.forEach((weekday, i) => {
+    const words = dayWords(weekday);
+    const last = runs.at(-1);
+    if (!words) return;
+    if (last && last.words === words && last.to + 1 === i) last.to = i;
+    else runs.push({ from: i, to: i, words });
+  });
+  if (runs.length === 0) return "No hours yet";
+  return runs
+    .map((r) => `${SHORT_DAYS[MONDAY_FIRST[r.from]!]}${r.to > r.from ? `–${SHORT_DAYS[MONDAY_FIRST[r.to]!]}` : ""} ${r.words}`)
+    .join(", ");
+}
+
+const whole = /* @__PURE__ */ new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const exact = /* @__PURE__ */ new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+/** A service's price: none (or 0) is "Free"; whole dollars without cents ("$89"), else with them ("$89.50"). */
+export const priceWords = (cents: number | null): string => (!cents ? "Free" : (cents % 100 ? exact : whole).format(cents / 100));
+
+const DATE = /* @__PURE__ */ new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const dateWords = (iso: string) => DATE.format(new Date(`${iso}T00:00:00Z`));
+const DAY_PLURALS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
+export type OverrideRow = { starts_on: string; ends_on: string; weekday: number | null; every_2_weeks: boolean; closed: boolean; opens: string | null; closes: string | null };
+
+/** A special date in words: "Dec 24, 2026: closed", "Every 2 weeks from Jan 8, 2027 to Jun 30, 2027: closed", "Mondays from … to …: 7:00 AM–3:00 PM". */
+export function overrideWords(o: OverrideRow): string {
+  const range = `${dateWords(o.starts_on)} to ${dateWords(o.ends_on)}`;
+  const when = o.every_2_weeks
+    ? `Every 2 weeks from ${range}`
+    : o.weekday !== null
+      ? `${DAY_PLURALS[o.weekday]} from ${range}`
+      : o.starts_on === o.ends_on
+        ? dateWords(o.starts_on)
+        : range;
+  return `${when}: ${o.closed || !o.opens || !o.closes ? "closed" : `${clockWords(o.opens)}–${clockWords(o.closes)}`}`;
+}

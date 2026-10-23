@@ -20,6 +20,7 @@ import {
   deleteService,
   listCalendars,
   moveAppointment,
+  reorderServices,
   saveCalendar,
   saveCalendarPreferences,
   saveOverride,
@@ -240,11 +241,26 @@ test("saveCalendarPreferences writes the client's calendar zone (blank: the busi
 });
 
 test("saveCalendarPreferences checks the fields first, and a member who may not change the client is told so", async () => {
-  expect(await saveCalendarPreferences({ clientId: 7, timeZone: "Mars/Base", weekStart: 3, slotIntervalMin: 2 })).toMatchObject({
+  expect(await saveCalendarPreferences({ clientId: 7, timeZone: "Mars/Base", weekStart: 3 as 0, slotIntervalMin: 2 })).toMatchObject({
     ok: false, fieldErrors: { timeZone: "Choose a valid time zone", weekStart: "Choose Sunday or Monday", slotIntervalMin: "Enter a whole number from 5 to 720" },
   });
   expect(fake.calls).toHaveLength(0);
   fake.ok("clients.update", []); // row-level security: staff update no row
   expect(await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
   expect(refresh).not.toHaveBeenCalled();
+});
+
+test("reorderServices saves each service whose place changed, with all its fields, and refuses an id the client does not have", async () => {
+  const row = (id: number, sort: number) => ({ id, name: `S${id}`, description: null, duration_min: 30, price_cents: 8900, deposit_percent_bp: null, active: true, sort });
+  fake.ok("services.select", [row(1, 0), row(2, 1), row(3, 2)]);
+  fake.ok("rpc.service_save", 1);
+  expect(await reorderServices({ clientId: 7, ids: [2, 1, 3] })).toEqual({ ok: true, data: true });
+  expect(fake.one("services.select").filters).toContainEqual(["eq", "client_id", 7]);
+  expect(fake.all("rpc.service_save").map((c) => c.payload)).toEqual([
+    { p_client_id: 7, p_id: 2, p_service: { name: "S2", description: null, duration_min: 30, price_cents: 8900, deposit_percent_bp: null, active: true, sort: 0 } },
+    { p_client_id: 7, p_id: 1, p_service: { name: "S1", description: null, duration_min: 30, price_cents: 8900, deposit_percent_bp: null, active: true, sort: 1 } },
+  ]);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(await reorderServices({ clientId: 7, ids: [2, 9] })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
+  expect(fake.all("rpc.service_save")).toHaveLength(2);
 });
