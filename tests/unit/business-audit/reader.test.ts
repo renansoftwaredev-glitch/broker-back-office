@@ -212,3 +212,50 @@ test("a business's own site on a platform-like name is read, and a robots.txt th
   expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "READER_PLATFORM_REFUSED" });
   expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
 });
+
+// Review M7: a robots.txt that does not answer in full closes the site, even when the page itself would answer.
+test("a robots.txt whose connection fails, or breaks off after its headers, closes the site and the page is not asked", async () => {
+  const failed = setup({ "https://lumen.example/robots.txt": { error: "ECONNRESET" }, "https://lumen.example/": { status: 200, body: "<p>open</p>" } });
+  expect(await failed.reader.page("https://lumen.example/")).toMatchObject({ code: "READER_UNREACHABLE", html: null });
+  expect(failed.calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
+  const broken = setup({
+    "https://lumen.example/robots.txt": { status: 200, body: "User-agent: *\nAllow: /\n", reset: true, headers: { "content-type": "text/plain" } },
+    "https://lumen.example/": { status: 200, body: "<p>open</p>" },
+  });
+  expect(await broken.reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED", html: null });
+  expect(broken.calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
+});
+
+// Review M1: a caller's deadline. A request whose turn (the gap or a long Crawl-delay) comes after it is not made: READER_DEFERRED, and
+// the next call may try again.
+test("a request whose turn comes after the caller's deadline is deferred, not waited for", async () => {
+  const slow = setup({ "https://lumen.example/robots.txt": { status: 200, body: "User-agent: *\nCrawl-delay: 86400\n", headers: { "content-type": "text/plain" } } });
+  const start = Date.parse("2026-10-22T15:00:00Z");
+  expect(await slow.reader.page("https://lumen.example/", start + 60_000)).toMatchObject({ code: "READER_DEFERRED", status: 0, html: null });
+  expect(slow.slept).toEqual([]);
+  expect(slow.calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
+  // with room, it waits and reads
+  expect(await slow.reader.page("https://lumen.example/", start + 90_000_000)).toMatchObject({ code: null });
+  expect(slow.slept).toEqual([86_400_000]);
+  // a deferred robots.txt is not kept: the next call asks for it
+  const first = setup({});
+  expect(await first.reader.page("https://lumen.example/", start - 1)).toMatchObject({ code: "READER_DEFERRED" });
+  expect(await first.reader.page("https://lumen.example/")).toMatchObject({ code: null, status: 404 });
+});
+
+// Review M2: calls made together each take their own turn.
+test("pages asked at the same time go out at least a second apart", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Date.parse("2026-10-22T15:00:00Z") });
+  try {
+    const fake = fakeSite({}, () => Date.now());
+    const reader = createReader({ lookup: fakeDns(PUBLIC) as never, request: fake.request, httpRequest: fake.httpRequest });
+    const all = Promise.all(["/a", "/b", "/c", "/d"].map((p) => reader.page(`https://lumen.example${p}`)));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await all;
+    const at = fake.calls.map((c) => c.at).sort((a, b) => a - b);
+    expect(at).toHaveLength(5); // robots.txt and four pages
+    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(1_000);
+  } finally {
+    vi.useRealTimers();
+  }
+});

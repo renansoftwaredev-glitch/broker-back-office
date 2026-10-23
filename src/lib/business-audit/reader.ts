@@ -2,7 +2,7 @@
 // pinned to it, http on port 80 and https on 443 only). It obeys robots.txt (robots.ts) for each origin it reads, never sends a query
 // string, a cookie or an auth header, keeps text/html only, cuts a page at 2 MB, waits at least a second (or the site's Crawl-delay)
 // between requests to one site, and follows at most 3 redirects for a page, each within the site or from http to https.
-// ponytail: a long Crawl-delay is waited out here; the worker's budget (Task 7) decides how many pages one run reads.
+// A caller's deadline (`notAfter`, epoch ms) keeps a long Crawl-delay from holding a run: a request whose turn comes after it is not made.
 import "server-only";
 import { createHash } from "node:crypto";
 import type dns from "node:dns";
@@ -26,6 +26,7 @@ export type ReaderCode =
   | "READER_CERTIFICATE"
   | "READER_UNREACHABLE"
   | "READER_PLATFORM_REFUSED"
+  | "READER_DEFERRED"
   | "ROBOTS_DISALLOWED";
 
 // `html` only for a 2xx text/html answer; `hsts` is the final answer's Strict-Transport-Security. A page read only in part keeps what came,
@@ -41,12 +42,14 @@ export type PageResult = {
   hsts: boolean;
   code: ReaderCode | null;
 };
-// `code` when robots.txt could not be asked at all (the address, the certificate, no answer): its rules then close the site.
+// `code` when robots.txt could not be asked at all (the address, the certificate, no answer): its rules then close the site. A robots.txt
+// that breaks off after its headers is no answer either (closed): the rest of it may have closed a path. READER_DEFERRED: its turn came
+// after the caller's deadline; nothing was asked, and the next call asks again.
 export type RobotsResult = { rules: RobotsRules; status: number | null; code: ReaderCode | null };
 
 export const PARTIAL_CODES: ReadonlySet<ReaderCode> = new Set<ReaderCode>(["READER_TOO_LARGE", "READER_PARTIAL"]);
 
-export type Reader = { robots(origin: string): Promise<RobotsResult>; page(url: string): Promise<PageResult> };
+export type Reader = { robots(origin: string, notAfter?: number): Promise<RobotsResult>; page(url: string, notAfter?: number): Promise<PageResult> };
 
 type ReaderOptions = {
   lookup?: typeof dns.lookup;
@@ -62,6 +65,7 @@ const CODES: Record<string, ReaderCode> = {
   WEBHOOK_TIMEOUT: "READER_TIMEOUT",
   PAGE_CERTIFICATE: "READER_CERTIFICATE",
   READER_PLATFORM_REFUSED: "READER_PLATFORM_REFUSED",
+  READER_DEFERRED: "READER_DEFERRED",
 };
 const codeOf = (error: unknown): ReaderCode => (error instanceof ProviderError ? CODES[error.code] : undefined) ?? "READER_UNREACHABLE";
 
@@ -104,25 +108,26 @@ export function createReader(opts: ReaderOptions = {}): Reader {
   const delay = new Map<string, number>(); // site -> the longest Crawl-delay its robots.txt files ask for
   const robotsByOrigin = new Map<string, Promise<RobotsResult>>(); // for this reader's life, one audit run: far under RFC 9309's 24 h
 
-  // Every request goes through here: a platform host is refused before anything else, then the site's gap is waited, then it asks.
-  const ask = async (get: SafePage, url: string, accept: string) => {
+  // Every request goes through here: a platform host is refused before anything else; then the request takes the site's next turn (the
+  // gap after the last turn given, so calls made together each wait their own), or is deferred when that turn is after `notAfter`.
+  const ask = async (get: SafePage, url: string, accept: string, notAfter: number | undefined) => {
     if (isPlatformHost(new URL(url).hostname)) throw new ProviderError("READER_PLATFORM_REFUSED", null, false, null);
     const site = siteHost(url);
+    const at = now().getTime();
     const before = last.get(site);
-    if (before !== undefined) {
-      const wait = before + Math.max(READER_MIN_GAP_MS, delay.get(site) ?? 0) - now().getTime();
-      if (wait > 0) await sleep(wait);
-    }
-    last.set(site, now().getTime());
+    const turn = before === undefined ? at : Math.max(at, before + Math.max(READER_MIN_GAP_MS, delay.get(site) ?? 0));
+    if (notAfter !== undefined && turn > notAfter) throw new ProviderError("READER_DEFERRED", null, false, null);
+    last.set(site, turn);
+    if (turn > at) await sleep(turn - at);
     return get(url, { "user-agent": agent(), accept });
   };
 
-  const fetchRobots = async (origin: string): Promise<RobotsResult> => {
+  const fetchRobots = async (origin: string, notAfter: number | undefined): Promise<RobotsResult> => {
     let url = `${origin}/robots.txt`;
     for (let hop = 0; hop <= ROBOTS_MAX_REDIRECTS; hop++) {
       let answer;
       try {
-        answer = await ask(getRobots, url, "text/plain");
+        answer = await ask(getRobots, url, "text/plain", notAfter);
       } catch (error) {
         return { rules: robotsFrom(null, null), status: null, code: codeOf(error) };
       }
@@ -132,7 +137,7 @@ export function createReader(opts: ReaderOptions = {}): Reader {
         url = next.href;
         continue;
       }
-      const rules = robotsFrom(answer.status, isRedirect(answer.status, answer.location) ? null : answer.text);
+      const rules = robotsFrom(answer.partial ? null : answer.status, isRedirect(answer.status, answer.location) || answer.partial ? null : answer.text);
       const site = siteHost(origin);
       delay.set(site, Math.max(delay.get(site) ?? 0, crawlDelayMs(rules)));
       return { rules, status: answer.status, code: null };
@@ -140,25 +145,28 @@ export function createReader(opts: ReaderOptions = {}): Reader {
     return { rules: robotsFrom(null, null), status: null, code: null }; // more redirects than that: no answer, so closed
   };
 
-  const robots = (origin: string) => {
+  const robots = (origin: string, notAfter?: number) => {
     let result = robotsByOrigin.get(origin);
-    if (!result) robotsByOrigin.set(origin, (result = fetchRobots(origin)));
+    if (!result) {
+      robotsByOrigin.set(origin, (result = fetchRobots(origin, notAfter)));
+      void result.then((r) => r.code === "READER_DEFERRED" && robotsByOrigin.delete(origin)); // never asked: ask next time
+    }
     return result;
   };
 
-  const page = async (input: string): Promise<PageResult> => {
+  const page = async (input: string, notAfter?: number): Promise<PageResult> => {
     const done = (over: Partial<PageResult>): PageResult => ({
       url: input, final_url: input, status: 0, fetched_at: now().toISOString(), html: null, sha256: null, hsts: false, code: null, ...over,
     });
     let url = clean(input);
     if (!url) return done({ code: "READER_URL_REFUSED" });
     for (let hop = 0; ; hop++) {
-      const allowed = await robots(url.origin);
+      const allowed = await robots(url.origin, notAfter);
       if (allowed.code) return done({ final_url: url.href, code: allowed.code });
       if (!isAllowed(allowed.rules, url.pathname)) return done({ final_url: url.href, code: "ROBOTS_DISALLOWED" });
       let answer;
       try {
-        answer = await ask(getPage, url.href, "text/html");
+        answer = await ask(getPage, url.href, "text/html", notAfter);
       } catch (error) {
         return done({ final_url: url.href, code: codeOf(error) });
       }
