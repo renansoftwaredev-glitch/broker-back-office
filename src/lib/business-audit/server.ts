@@ -103,7 +103,7 @@ function toRows(findings: DraftFinding[], shas: Map<string, string>, extra: Save
     return { kind: "api", url: e.url, fields: e.fields, captured_at: e.captured_at, note: e.service };
   };
   const rows = findings.map((f) => ({
-    key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, values: f.values, tool: f.tool ?? null, measured_at: f.evidence[0]?.captured_at ?? new Date().toISOString(),
+    key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, values: f.values, tool: f.tool ? { ...f.tool, host_or_link: f.tool.host_or_link.slice(0, 200) } : null, measured_at: f.evidence[0]?.captured_at ?? new Date().toISOString(),
     evidence: f.evidence.map((e) => {
       const row = saved(e);
       const key = JSON.stringify(row);
