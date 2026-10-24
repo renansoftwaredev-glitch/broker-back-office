@@ -86,25 +86,27 @@ const failure = (error: unknown) =>
 
 /**
  * Asks the first question, then the others at once, and says for each whether the business was named, with the cost of the whole sample.
- * `notAfter` is the worker's deadline: the first request may take half the time left, the others what is left then (M2).
+ * `notAfter` is the worker's deadline: the first request may take half the time left (at most 60 s; fix round 2, R-M4), the others what is
+ * left then (M2).
  */
 export async function runAnswerCheck(input: AnswerInput, client: Anthropic, notAfter: number): Promise<AnswerFacts> {
   const runAt = new Date().toISOString();
   let model: string = ANSWER_MODEL;
   const left = () => Math.min(ANSWER_TIMEOUT_MS, notAfter - Date.now());
+  const half = () => Math.min(ANSWER_TIMEOUT_MS, Math.floor((notAfter - Date.now()) / 2));
   if (left() < ANSWER_MIN_MS) throw new AnswerError("AI_NO_TIME");
   // the first question finds out whether Haiku takes the tool; a 400 there moves the run to the mid model (EN365)
   const [first, ...rest] = input.questions;
   if (!first) return { run_at: runAt, model, items: [], searches: 0, cost_microcents: 0 };
   let firstMessage: Message;
   try {
-    firstMessage = await ask(client, model, first, input, Math.floor(left() / 2));
+    firstMessage = await ask(client, model, first, input, half());
   } catch (error) {
     if (!(error instanceof BadRequestError)) throw failure(error);
     model = ANSWER_FALLBACK_MODEL;
     if (left() < ANSWER_MIN_MS) throw new AnswerError("AI_NO_TIME", 0, model);
     try {
-      firstMessage = await ask(client, model, first, input, Math.floor(left() / 2));
+      firstMessage = await ask(client, model, first, input, half());
     } catch (again) {
       throw failure(again);
     }
