@@ -72,6 +72,10 @@ export async function hydrated(page: Page) {
 }
 
 export async function signIn(page: Page, email: string, password: string) {
+  // C172 review M3: a request of this page to the Auth or REST API that got no answer (reset, refused, empty) leaves one line in the run's
+  // output, the only trace of a request lost before Kong: method, address without its query, the browser's error; never headers or bodies.
+  // Navigation aborts are left out (every page change cancels the alerts poll).
+  page.on("requestfailed", (r) => /\/(auth|rest)\/v1\//.test(r.url()) && r.failure()?.errorText !== "net::ERR_ABORTED" && console.log(`requestfailed ${r.method()} ${r.url().split("?")[0]} ${r.failure()?.errorText}`));
   await page.goto("/login");
   await hydrated(page);
   await page.getByLabel("Email").fill(email);
