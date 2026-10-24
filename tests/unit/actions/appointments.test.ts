@@ -56,7 +56,10 @@ test("records a past visit for a contact (and a deal): the title, the start, its
 
 test("a past visit starts before now and lasts 5 to 720 minutes; a time ahead comes back in words (BK021)", async () => {
   const ahead = new Date(Date.now() + 3_600_000).toISOString();
-  expect(await recordVisit({ clientId: 7, contactId: 5, title: "Visit", startsAt: ahead, minutes: 30 })).toMatchObject({ ok: false, fieldErrors: { startsAt: "Choose a time before now" } });
+  expect(await recordVisit({ clientId: 7, contactId: 5, title: "Visit", startsAt: ahead, minutes: 30 })).toMatchObject({ ok: false, fieldErrors: { startsAt: "Choose a visit that has ended" } });
+  // fix round 2 (m1): one that started 10 minutes ago and lasts an hour has not ended
+  const going = new Date(Date.now() - 600_000).toISOString();
+  expect(await recordVisit({ clientId: 7, contactId: 5, title: "Visit", startsAt: going, minutes: 60 })).toMatchObject({ ok: false, fieldErrors: { startsAt: "Choose a visit that has ended" } });
   expect(await recordVisit({ clientId: 7, contactId: 5, title: "Visit", startsAt: new Date(Date.now() - 3_600_000).toISOString(), minutes: 1 })).toMatchObject({ ok: false, fieldErrors: { minutes: expect.any(String) } });
   expect(fake.calls).toHaveLength(0);
   fake.fail("rpc.appointment_record", failure("BK021"));

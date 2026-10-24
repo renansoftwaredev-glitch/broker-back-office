@@ -413,10 +413,13 @@ begin
     perform private.engine_emit(new.client_id, 'appointment.changed', 'appointment', new.id, new.contact_id, '{"match": {}}');
   end if;
   if old.status = 'cancelled' and new.status in ('booked', 'confirmed') then
-    perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {}}');
+    -- fix round 2 (m4): marked again, so lead scoring (private.apply_scoring) does not count the booking twice; a trigger with no params
+    -- still matches it
+    perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {"again": true}}');
     insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
     values (new.client_id, new.contact_id, new.opportunity_id, 'system',
-            jsonb_build_object('text', format('Appointment "%s" booked again', new.title)), (select auth.uid()));
+            jsonb_build_object('text', format('Appointment "%s" booked again%s', new.title, case when new.status = 'confirmed' then ' and confirmed' end)),
+            (select auth.uid()));
   end if;
   if new.status is distinct from old.status and new.status <> 'booked' then
     perform private.engine_emit(new.client_id, 'appointment.' || new.status, 'appointment', new.id, new.contact_id,
@@ -424,14 +427,65 @@ begin
                                      then jsonb_build_object('match', jsonb_build_object('late', new.starts_at > now() and new.starts_at <= now() + interval '48 hours'))
                                      else '{"match": {}}'::jsonb end);
     v_words := case new.status when 'no_show' then 'no-show' else new.status end;
-    insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
-    values (new.client_id, new.contact_id, new.opportunity_id, 'system',
-            jsonb_build_object('text', format('Appointment "%s" marked %s', new.title, v_words)), (select auth.uid()));
+    if not (old.status = 'cancelled' and new.status = 'confirmed') then -- that change's one line is "booked again and confirmed" (m4)
+      insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
+      values (new.client_id, new.contact_id, new.opportunity_id, 'system',
+              jsonb_build_object('text', format('Appointment "%s" marked %s', new.title, v_words)), (select auth.uid()));
+    end if;
   end if;
   return null;
 end;
 $$;
 revoke execute on function private.engine_appointment_events() from public, anon, authenticated, service_role;
+
+-- Re-created from its newest body (20261015084337_lead_scoring_rule_lock.sql). New (fix round 2, m4): an appointment set on again
+-- ("again" in its event) scores nothing, so a cancel and revive never adds the booking's points twice.
+create or replace function private.apply_scoring() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_rule_id bigint;
+  v_points int;
+  v_old int;
+  v_new int;
+begin
+  if new.kind = 'appointment.booked' and new.payload -> 'match' ->> 'again' = 'true' then
+    return null;
+  end if;
+  select r.id, r.points into v_rule_id, v_points
+  from public.scoring_rules r
+  where r.client_id = new.client_id and r.event_kind = new.kind and r.enabled
+  for key share;
+  if not found then
+    return null;
+  end if;
+  -- a contact deleted since scores nothing (the matcher holds the contact it found for this event)
+  if not exists (select 1 from public.contacts k where k.client_id = new.client_id and k.id = new.contact_id) then
+    return null;
+  end if;
+  -- once per event: a re-processed event finds its row and adds nothing
+  insert into public.score_events (client_id, contact_id, rule_id, event_kind, points, automation_event_id)
+  values (new.client_id, new.contact_id, v_rule_id, new.kind, v_points, new.id)
+  on conflict (client_id, automation_event_id, event_kind) do nothing;
+  if not found then
+    return null;
+  end if;
+  -- the contact's score, made and locked first so two events never lose each other's points
+  insert into public.contact_scores (client_id, contact_id) values (new.client_id, new.contact_id)
+  on conflict (client_id, contact_id) do nothing;
+  select s.score into v_old from public.contact_scores s where s.client_id = new.client_id and s.contact_id = new.contact_id for update;
+  v_new := greatest(v_old + v_points, 0); -- never below 0 [A]
+  if v_new = v_old then
+    return null;
+  end if;
+  update public.contact_scores s set score = v_new where s.client_id = new.client_id and s.contact_id = new.contact_id;
+  insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+  values (new.client_id, 'contact.score_changed', 'scoring', 'score:' || new.id, 'contact', new.contact_id, new.contact_id, '{"match": {}}')
+  on conflict (client_id, source, external_id) do nothing;
+  return null;
+end;
+$$;
+revoke execute on function private.apply_scoring() from public, anon, authenticated, service_role;
 
 -- Re-created from its newest body (20261022200537_calendars.sql). New: an appointment set on again tells its person ("Appointment booked
 -- again: ..."), unless they did it themselves.
@@ -483,7 +537,7 @@ revoke execute on function private.appointment_alerts() from public, anon, authe
 -- ---------------------------------------------------------------- 6. fix round 1: record a past visit (Ruling EN386 (1))
 
 -- A visit that already happened, recorded by a member for a contact of a client they reach (the old form's ability, which Book replaced):
--- the recorder's own, status completed, no calendar, no slot checks, booked_via staff, with its deal and notes. A time from now on is BK021
+-- the recorder's own, status completed, no calendar, no slot checks, booked_via staff, with its deal and notes. One that has not ended is BK021
 -- (book it instead); 5 to 720 minutes (22023). It starts no workflow (engine_appointment_events emits nothing for an appointment inserted
 -- already over, so no reminders), writes a timeline line ("Visit recorded: "<title>", <when>") and an audit row (appointment.recorded,
 -- through calendar_audit). Returns its id.
@@ -500,8 +554,8 @@ begin
   if v_title is null or p_minutes is null or p_minutes not between 5 and 720 then
     raise exception 'a title and 5 to 720 minutes' using errcode = '22023';
   end if;
-  if p_starts_at is null or p_starts_at >= now() then
-    raise exception 'a past visit starts before now' using errcode = 'BK021';
+  if p_starts_at is null or p_starts_at + make_interval(mins => p_minutes) > now() then -- fix round 2 (m1): it has ended
+    raise exception 'a past visit has ended' using errcode = 'BK021';
   end if;
   if not exists (select 1 from public.contacts k where k.client_id = p_client_id and k.id = p_contact) then
     raise exception 'contact not found' using errcode = 'BK005';

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -177,6 +177,23 @@ select is((select count(*) from activities where contact_id = (select ka from fx
   'and its timeline says so');
 select is((select count(*) from notifications where user_id = '44444444-4444-4444-4444-444444444444' and text like 'Appointment booked again: Visit, Kim Avery, %'),
   1::bigint, 'and its person is told');
+-- fix round 2 (m4): the revival's event says so, so lead scoring counts the booking once; one timeline line per change
+select is((select count(*) from private.automation_events e where e.kind = 'appointment.booked' and e.subject_id = (select b1 from fx)
+             and e.payload -> 'match' ->> 'again' = 'true'), 1::bigint, 'the revival''s appointment.booked is marked again (fix round 2, m4)');
+insert into scoring_rules (client_id, event_kind, points) select a, 'appointment.booked', 10 from fx;
+update private.automation_events e set processed_at = now()
+where e.kind = 'appointment.booked' and e.subject_type = 'appointment' and e.subject_id = (select b1 from fx) and e.processed_at is null;
+select is((select count(*) from score_events where contact_id = (select ka from fx) and event_kind = 'appointment.booked'
+             and automation_event_id in (select e.id from private.automation_events e where e.subject_id = (select b1 from fx))), 1::bigint,
+  'lead scoring counts the booking once, not again on its revival');
+set local role authenticated;
+select lives_ok($$select appointment_cancel((select b1 from fx))$$, 'B1 cancelled again');
+select lives_ok($$select appointment_status_set((select b1 from fx), 'confirmed')$$, 'and set on again as confirmed');
+reset role;
+select is((select array_agg(body ->> 'text' order by id) from activities
+           where contact_id = (select ka from fx) and body ->> 'text' like 'Appointment "Visit" %' and created_at = now() and body ->> 'text' not like '%cancelled'),
+  array['Appointment "Visit" marked confirmed', 'Appointment "Visit" booked again', 'Appointment "Visit" booked again and confirmed'],
+  'one timeline line per change: set on again as confirmed is one line');
 
 -- staff: their own calendar's appointments, and those with no calendar and no person (made before calendars)
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Old', pg_temp.at(mon, '09:00'), pg_temp.at(mon, '09:30') from fx;
@@ -222,6 +239,8 @@ select is((select count(*) from audit_log where action = 'appointment.recorded' 
 set local role authenticated;
 select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Visit', now() + interval '1 hour', 30)$$,
   'BK021', null, 'a time ahead is booked, not recorded');
+select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Visit', now() - interval '10 minutes', 720)$$,
+  'BK021', null, 'nor a visit still going on: it has to have ended (fix round 2, m1)');
 select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Visit', now() - interval '1 day', 2)$$,
   '22023', null, 'a length of 5 to 720 minutes');
 select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Card 4111 1111 1111 1111', now() - interval '1 day', 30)$$,

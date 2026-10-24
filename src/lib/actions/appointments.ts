@@ -38,7 +38,8 @@ const recordSchema = z
     minutes: z.int("Choose how long it took").min(5, "Choose how long it took").max(720, "Choose how long it took"),
     notes: optionalText(2000),
   })
-  .refine((v) => Date.parse(v.startsAt) < Date.now(), { error: "Choose a time before now", path: ["startsAt"] });
+  // fix round 2 (m1): the visit has ended (its start and length are both before now), as appointment_record checks (BK021)
+  .refine((v) => Date.parse(v.startsAt) + v.minutes * 60_000 <= Date.now(), { error: "Choose a visit that has ended", path: ["startsAt"] });
 
 export async function recordVisit(input: z.input<typeof recordSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
