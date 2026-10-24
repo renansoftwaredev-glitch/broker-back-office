@@ -8,7 +8,8 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // nothing join the suite's single agency. The audit's site is the site mock (tests/integration/mocks/site.ts, AUDIT_SITE_MOCK_PORT; the app
 // was started with AUDIT_SITE_BASE_URL pointing at it and no Google key, playwright.config.ts): the owner starts an audit from a website,
 // the kick after the start and the worker route fill the checks and findings, a finding is dismissed with its reason, staff assigned see
-// the audit while staff not assigned get a 404, an opted-out site is refused, and the owner deletes the audit.
+// the audit while staff not assigned get a 404, an opted-out site is refused, the owner deletes the audit, and New audit from a deal names
+// the deal and fills in its business's website.
 const ownerEmail = "e2e-audits-owner@example.com";
 const staffEmail = "e2e-audits-staff@example.com";
 const otherEmail = "e2e-audits-other@example.com";
@@ -171,5 +172,21 @@ test.describe.serial("audits", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Delete audit" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/business-audits$`));
     await expect(page.getByText("No audits yet")).toBeVisible();
+  });
+
+  // fix round 1, M6: New audit from a deal takes the deal's company (through the deal's company link) as the business, and its website
+  test("New audit from a deal names the deal and its business, and fills in the business's website", async ({ page }) => {
+    const [deal] = localQuery<{ id: number }>(`
+      with p as (insert into public.pipelines (client_id, key, name) values (${clientId}, 'e2e-audit', 'E2E audit deals') returning id, client_id),
+           s as (insert into public.pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from p returning id, pipeline_id, client_id),
+           co as (insert into public.companies (client_id, name, domain) values (${clientId}, 'Harbor Plumbing', 'harbor-e2e.example') returning id)
+      insert into public.opportunities (client_id, pipeline_id, stage_id, company_id, name)
+      select s.client_id, s.pipeline_id, s.id, co.id, 'Harbor deal' from s, co returning id`);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/business-audits/new?deal=${deal!.id}`);
+    await expect(page.getByText("For the deal Harbor deal, business Harbor Plumbing.")).toBeVisible();
+    await expect(page.getByLabel("Website (required)")).toHaveValue("https://harbor-e2e.example");
+    await expect(page.getByLabel("Business name")).toHaveCount(0); // the deal's company is the business
+    await axe(page);
   });
 });
