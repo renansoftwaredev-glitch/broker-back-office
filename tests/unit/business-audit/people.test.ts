@@ -27,6 +27,8 @@ test("a call that rang out with no call back in 48 hours gives call_not_answered
   // not yet checked for 48 hours, or called back in time: no call-back gap
   expect(keys(personFindings("response", rows([call()]), NOW, ZONE))).toEqual(["call_not_answered"]);
   expect(keys(personFindings("response", rows([call({ reply_at: "2026-10-07T15:00:00Z", checked_until: "2026-10-08T20:00:00Z" })]), NOW, ZONE))).toEqual(["call_not_answered"]);
+  // fix round 1, M9: a call back after 48 hours (here 72) is still no call back within 48 hours
+  expect(keys(personFindings("response", rows([call({ reply_at: "2026-10-09T19:14:00Z", checked_until: "2026-10-09T20:00:00Z" })]), NOW, ZONE))).toEqual(["call_not_answered", "no_callback"]);
   // answered live: no gap at all
   expect(personFindings("response", rows([call({ outcome: "answered_live", answer_seconds: 4 })]), NOW, ZONE)).toEqual([]);
 });
