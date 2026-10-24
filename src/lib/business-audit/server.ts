@@ -34,8 +34,6 @@ import { speedFindings } from "./speed";
 type Admin = SupabaseClient<Database>;
 type Claimed = Database["public"]["Functions"]["business_audit_claim"]["Returns"][number];
 
-// A failed sample's spend is priced before its model is known for sure: the dearer of the two the sample uses, so the cap is never under-counted.
-const AI_MODEL_UNKNOWN = "claude-sonnet-5-5";
 export const SITE_CHECKS = ["search", "booking", "tools", "offers", "basics", "industry", "social"] as const;
 export const SLOW_CHECKS = ["speed", "answers"] as const;
 // [A] refresh §T7: the route works 90 s of its 120. A request starts no later than the budget less 10 s (a request takes at most
@@ -197,10 +195,10 @@ async function runAnswers(check: Claimed, services: AuditServices, notAfter: num
   try {
     sample = await services.answers({
       name: row?.companies?.name ?? domain, domain, city, region: region || null, timezone: null, questions: block.questions.map((q) => q.replaceAll("{city}", city)),
-    });
+    }, notAfter);
   } catch (error) {
     if (error instanceof AnswerError) {
-      await spend(AI_MODEL_UNKNOWN, error.costMicrocents);
+      await spend(error.model, error.costMicrocents);
       return { ...failed(error.code), cost: error.costMicrocents };
     }
     throw error;

@@ -15,7 +15,7 @@ import { runSpeedTest, type SpeedFacts } from "./speed";
 export type AuditServices = {
   reader: Reader;
   speed: ((url: string) => Promise<SpeedFacts>) | null;
-  answers: ((input: AnswerInput) => Promise<AnswerFacts>) | null;
+  answers: ((input: AnswerInput, notAfter: number) => Promise<AnswerFacts>) | null;
 };
 
 function testReader(base: string): Reader {
@@ -41,6 +41,6 @@ export function auditServices(): AuditServices {
   return {
     reader: base ? testReader(base) : createReader(),
     speed: key ? (url) => runSpeedTest(url, key) : null,
-    answers: claude ? (input) => runAnswerCheck(input, claude) : null,
+    answers: claude ? (input, notAfter) => runAnswerCheck(input, claude, notAfter) : null,
   };
 }

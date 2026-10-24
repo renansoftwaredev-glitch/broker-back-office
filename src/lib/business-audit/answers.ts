@@ -7,7 +7,10 @@
 //  * effort low (output_config), thinking left at its default (adaptive on both models); Sonnet opts in to the server-side refusal
 //    fallback ("default" form), as the AI step does;
 //  * the cost: tokens at the AI step's prices, plus usage.server_tool_use.web_search_requests at $10 per 1,000 (WEB_SEARCH_MICROCENTS).
-// Only the business's name, city and category are sent: no contact or customer data. Answers and citations stay internal (spec §5.3).
+// Only the questions go out, with the city and the industry's words in them: never the business's name, a contact or customer data (the
+// name stays here, to read the answers). Answers and citations stay internal (spec §5.3).
+// Fix round 1: only a finished answer counts (M1: a refusal, a cut-off or paused turn or an empty answer is no answer, never "not named");
+// each request's timeout fits in the worker's time left (M2); what a failed sample spent is kept with the model that answered (M3).
 import "server-only";
 import Anthropic, { APIError, BadRequestError } from "@anthropic-ai/sdk";
 import { AI_MODELS } from "@/lib/ai/step";
@@ -20,7 +23,8 @@ export const ANSWER_MODEL = AI_MODELS.reply; // Claude Haiku 5.5
 export const ANSWER_FALLBACK_MODEL = AI_MODELS.draft; // Claude Sonnet 5.5, the mid model
 export const ANSWER_MAX_USES = 2;
 const MAX_TOKENS = 4_096; // [A] a short answer that names businesses, with thinking at low effort
-const ANSWER_TIMEOUT_MS = 60_000; // [A] a question with two searches; the three run at once inside the worker's 90 s
+const ANSWER_TIMEOUT_MS = 60_000; // [A] the longest a question with two searches may take; never more than the worker's time left
+const ANSWER_MIN_MS = 10_000; // [A] with less left than this the sample waits for the next run
 const SYSTEM = [
   "You answer a local customer's question the way a helpful search assistant would.",
   "Search the web, then answer in at most five sentences, naming the specific businesses you would suggest.",
@@ -30,7 +34,7 @@ const SYSTEM = [
 export type AnswerInput = { name: string; domain: string; city: string; region: string | null; timezone: string | null; questions: string[] };
 
 export class AnswerError extends Error {
-  constructor(readonly code: string, readonly costMicrocents = 0) {
+  constructor(readonly code: string, readonly costMicrocents = 0, readonly model: string = ANSWER_MODEL) {
     super(code);
     this.name = "AnswerError";
   }
@@ -46,7 +50,7 @@ export function answerClient(): Anthropic | null {
 type Message = Anthropic.Beta.Messages.BetaMessage;
 const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
 
-async function ask(client: Anthropic, model: string, question: string, where: AnswerInput): Promise<Message> {
+async function ask(client: Anthropic, model: string, question: string, where: AnswerInput, timeout: number): Promise<Message> {
   const message = await client.beta.messages.create({
     model,
     max_tokens: MAX_TOKENS,
@@ -59,13 +63,13 @@ async function ask(client: Anthropic, model: string, question: string, where: An
     output_config: { effort: "low" },
     ...(model !== ANSWER_MODEL && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
     stream: false,
-  });
+  }, { timeout });
   if (!("content" in message)) throw new AnswerError("AI_NO_ANSWER");
   return message;
 }
 
 // The answer's text, the pages it cited (web search citations, in order, once each) and what the turn cost.
-function readAnswer(message: Message, model: string): { text: string; cited: string[]; searches: number; cost: number } {
+function readAnswer(message: Message, model: string): { text: string; cited: string[]; searches: number; cost: number; served: string; finished: boolean } {
   const blocks = message.content as { type: string; text?: string; citations?: { type: string; url?: string }[] | null }[];
   const text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("").replace(/\s+/g, " ").trim();
   const cited = [...new Set(blocks.flatMap((b) => (b.type === "text" ? (b.citations ?? []) : [])).filter((c) => c.type === "web_search_result_location")
@@ -74,40 +78,51 @@ function readAnswer(message: Message, model: string): { text: string; cited: str
   const searches = count(usage.server_tool_use?.web_search_requests);
   const served = typeof message.model === "string" && message.model ? message.model : model;
   const cost = aiCostMicrocents(served, { input: count(usage.input_tokens), output: count(usage.output_tokens) }) + searches * WEB_SEARCH_MICROCENTS;
-  return { text, cited, searches, cost };
+  return { text, cited, searches, cost, served, finished: message.stop_reason === "end_turn" && text !== "" };
 }
 
 const failure = (error: unknown) =>
   error instanceof AnswerError ? error : error instanceof APIError ? new AnswerError(error.status ? `AI_HTTP_${error.status}` : "AI_NO_ANSWER") : new AnswerError("AI_NO_ANSWER");
 
-/** Asks each question once (all at once), and says for each whether the business was named, with the cost of the whole sample. */
-export async function runAnswerCheck(input: AnswerInput, client: Anthropic): Promise<AnswerFacts> {
+/**
+ * Asks the first question, then the others at once, and says for each whether the business was named, with the cost of the whole sample.
+ * `notAfter` is the worker's deadline: the first request may take half the time left, the others what is left then (M2).
+ */
+export async function runAnswerCheck(input: AnswerInput, client: Anthropic, notAfter: number): Promise<AnswerFacts> {
   const runAt = new Date().toISOString();
   let model: string = ANSWER_MODEL;
+  const left = () => Math.min(ANSWER_TIMEOUT_MS, notAfter - Date.now());
+  if (left() < ANSWER_MIN_MS) throw new AnswerError("AI_NO_TIME");
   // the first question finds out whether Haiku takes the tool; a 400 there moves the run to the mid model (EN365)
   const [first, ...rest] = input.questions;
   if (!first) return { run_at: runAt, model, items: [], searches: 0, cost_microcents: 0 };
   let firstMessage: Message;
   try {
-    firstMessage = await ask(client, model, first, input);
+    firstMessage = await ask(client, model, first, input, Math.floor(left() / 2));
   } catch (error) {
     if (!(error instanceof BadRequestError)) throw failure(error);
     model = ANSWER_FALLBACK_MODEL;
+    if (left() < ANSWER_MIN_MS) throw new AnswerError("AI_NO_TIME", 0, model);
     try {
-      firstMessage = await ask(client, model, first, input);
+      firstMessage = await ask(client, model, first, input, Math.floor(left() / 2));
     } catch (again) {
       throw failure(again);
     }
   }
-  const settled = await Promise.allSettled(rest.map((q) => ask(client, model, q, input)));
+  const settled = left() < ANSWER_MIN_MS
+    ? rest.map(() => ({ status: "rejected" as const, reason: new AnswerError("AI_NO_TIME") }))
+    : await Promise.allSettled(rest.map((q) => ask(client, model, q, input, left())));
   const messages = [firstMessage, ...settled.map((s) => (s.status === "fulfilled" ? s.value : null))];
   const read = messages.map((m) => (m ? readAnswer(m, model) : null));
   const cost = read.reduce((sum, r) => sum + (r?.cost ?? 0), 0);
+  const served = read.find((r) => r)?.served ?? model;
+  // a partial sample is not a sample, and an unfinished answer is no answer; what was spent is still counted, with the model that answered
   const lost = settled.find((s) => s.status === "rejected");
-  if (lost) throw new AnswerError(failure(lost.reason).code, cost); // a partial sample is not a sample; what was spent is still counted
+  if (lost) throw new AnswerError(failure(lost.reason).code, cost, served);
+  if (read.some((r) => !r?.finished)) throw new AnswerError("AI_NO_ANSWER", cost, served);
   const items: AnswerItem[] = input.questions.map((question, i) => {
     const r = read[i]!;
     return { question, named: namedIn(r.text, r.cited, { name: input.name, domain: input.domain, city: input.city }), cited: r.cited, excerpt: r.text.slice(0, ANSWER_EXCERPT_MAX) };
   });
-  return { run_at: runAt, model, items, searches: read.reduce((sum, r) => sum + (r?.searches ?? 0), 0), cost_microcents: cost };
+  return { run_at: runAt, model: served, items, searches: read.reduce((sum, r) => sum + (r?.searches ?? 0), 0), cost_microcents: cost };
 }
