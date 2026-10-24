@@ -32,8 +32,8 @@ vi.mock("@/lib/business-audit/review", async () => {
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 
 import {
-  deleteBusinessAudit, dismissAuditFinding, findBusinessPlaces, followUpAuditTest, freezeAuditReport, logAuditTest, recordAuditObservation, setSiteOptOut,
-  showGoogleData, startBusinessAudit,
+  beginEvidenceUpload, deleteBusinessAudit, dismissAuditFinding, evidenceFileUrl, findBusinessPlaces, followUpAuditTest, freezeAuditReport, logAuditTest,
+  recordAuditObservation, setSiteOptOut, showGoogleData, startBusinessAudit,
 } from "@/lib/actions/business-audits";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { FakeSupabase, failure, fake } from "./fake-supabase";
@@ -153,8 +153,46 @@ test("a test with no number, a time that is not one, or another audit's screensh
   expect(await logAuditTest({ ...logged, toNumber: "" })).toMatchObject({ ok: false, fieldErrors: { toNumber: "Enter the number you called or texted" } });
   expect(await logAuditTest({ ...logged, placedAt: "" })).toMatchObject({ ok: false, fieldErrors: { placedAt: "Enter a date and time" } });
   expect(await logAuditTest({ ...logged, storagePath: "7/99/0f8e7d6c-5b4a-4321-8fed-cba987654321.png" })).toMatchObject({ ok: false, fieldErrors: { storagePath: "The screenshot is not this audit's" } });
+  // fix round 1 M7: another client's folder, even for an audit of the same number
+  expect(await logAuditTest({ ...logged, storagePath: "8/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.png" })).toMatchObject({ ok: false, fieldErrors: { storagePath: "The screenshot is not this audit's" } });
   expect(fake.calls).toEqual([]);
   expect(service.calls).toEqual([]);
+});
+
+// fix round 1, M7: a screenshot is signed only after the member's session read an open audit (or the evidence row), into its own folder
+const storage = () => {
+  const createSignedUploadUrl = vi.fn(async (path: string) => ({ data: { path, token: "upload-token", signedUrl: "https://storage.example/u" }, error: null }));
+  const createSignedUrl = vi.fn(async (path: string, seconds: number) => ({ data: { signedUrl: `https://storage.example/${path}?e=${seconds}` }, error: null }));
+  const bucket = vi.fn(() => ({ createSignedUploadUrl, createSignedUrl }));
+  admin.client = { storage: { from: bucket } };
+  return { bucket, createSignedUploadUrl, createSignedUrl };
+};
+
+test("an upload is signed only for an open audit the member reads, into that audit's own folder", async () => {
+  const s = storage();
+  fake.okOnce("business_audits.select", null);
+  expect(await beginEvidenceUpload({ clientId: 7, auditId: 41, mime: "image/png" })).toEqual({ ok: false, error: "Audit not found." });
+  fake.okOnce("business_audits.select", { id: 41, status: "done" });
+  expect(await beginEvidenceUpload({ clientId: 7, auditId: 41, mime: "image/png" })).toEqual({ ok: false, error: "This audit is reviewed; start a new one." });
+  expect(await beginEvidenceUpload({ clientId: 7, auditId: 41, mime: "image/gif" as never })).toMatchObject({ ok: false, fieldErrors: { mime: "Choose a PNG, JPEG or WebP image" } });
+  expect(s.createSignedUploadUrl).not.toHaveBeenCalled();
+  fake.okOnce("business_audits.select", { id: 41, status: "review" });
+  const begun = await beginEvidenceUpload({ clientId: 7, auditId: 41, mime: "image/jpeg" });
+  expect(begun).toMatchObject({ ok: true, data: { token: "upload-token", path: expect.stringMatching(/^7\/41\/[0-9a-f-]{36}\.jpg$/) } });
+  expect(s.bucket).toHaveBeenCalledWith("audit-evidence");
+  expect(fake.all("business_audits.select")[2]!.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 41]]));
+});
+
+test("a screenshot's address is signed for a minute, only for an evidence row the member reads that holds a file", async () => {
+  const s = storage();
+  fake.okOnce("business_audit_evidence.select", null);
+  expect(await evidenceFileUrl({ clientId: 7, evidenceId: 5 })).toEqual({ ok: false, error: "This evidence has no file." });
+  fake.okOnce("business_audit_evidence.select", { storage_path: null });
+  expect(await evidenceFileUrl({ clientId: 7, evidenceId: 5 })).toEqual({ ok: false, error: "This evidence has no file." });
+  expect(s.createSignedUrl).not.toHaveBeenCalled();
+  fake.okOnce("business_audit_evidence.select", { storage_path: "7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.png" });
+  expect(await evidenceFileUrl({ clientId: 7, evidenceId: 5 })).toEqual({ ok: true, data: { url: "https://storage.example/7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.png?e=60" } });
+  expect(fake.all("business_audit_evidence.select")[2]!.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 5]]));
 });
 
 test("an observation keeps each field typed by hand, then its check's findings are rebuilt; a field of another check is refused", async () => {
