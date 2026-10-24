@@ -170,7 +170,8 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
         </Part>
         <Part n={3} id={`${at}-save`} level={headingLevel} title="What you could save">
           {r.save.length === 0 ? <p className="text-muted-foreground">We saw no priced tool on the site.</p> : (
-            <div className="min-w-0 overflow-x-auto">
+            // a table wider than a phone scrolls inside its own box, which the keyboard can reach (fix round 1, M11)
+            <div role="region" aria-label="Tools and prices" tabIndex={0} className="min-w-0 overflow-x-auto rounded-sm">
               <table className="w-full border-collapse text-[0.8125rem]">
                 <caption className="pb-1 text-left text-muted-foreground">Tools we saw on your site, at their lowest list price. If you pay for it; your plan may differ.</caption>
                 <thead><tr className="text-left"><th scope="col" className="py-1.5 pr-2">Tool</th><th scope="col" className="py-1.5 pr-2">Seen on</th><th scope="col" className="py-1.5 pr-2">Lowest list price</th><th scope="col" className="py-1.5">Counted?</th></tr></thead>
