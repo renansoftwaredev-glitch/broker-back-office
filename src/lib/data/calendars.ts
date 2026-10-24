@@ -14,7 +14,7 @@ export async function getCalendarSettings(clientId: number) {
     listCalendars({ clientId }),
     getClientTeam(clientId),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId).order("weekday").order("opens"),
-    supabase.from("clients").select("timezone, calendar_timezone, calendar_week_start, calendar_slot_interval_min").eq("id", clientId).single(),
+    supabase.from("clients").select("timezone, calendar_timezone, calendar_week_start, calendar_slot_interval_min, calendar_google_busy").eq("id", clientId).single(),
     supabase.from("connections").select("status, scopes, account_ref").eq("client_id", clientId).eq("provider", "google").maybeSingle(),
     supabase.from("calendar_busy").select("user_id, seen").eq("client_id", clientId),
   ]);
@@ -24,9 +24,12 @@ export async function getCalendarSettings(clientId: number) {
     ...listed.data,
     team,
     businessHours: rows(hours, "load the business hours"),
-    preferences: { timeZone: client.calendar_timezone, weekStart: client.calendar_week_start === 1 ? (1 as const) : (0 as const), slotIntervalMin: client.calendar_slot_interval_min },
+    preferences: {
+      timeZone: client.calendar_timezone, weekStart: client.calendar_week_start === 1 ? (1 as const) : (0 as const), slotIntervalMin: client.calendar_slot_interval_min,
+      googleBusy: client.calendar_google_busy,
+    },
     defaultZone: client.calendar_timezone ?? client.timezone,
     timeZones: [...Intl.supportedValuesOf("timeZone"), "UTC"],
-    busy: busyOf(row(google, "load the Google connection"), rows(seen, "load the Google busy times")),
+    busy: busyOf(row(google, "load the Google connection"), rows(seen, "load the Google busy times"), client.calendar_google_busy),
   };
 }

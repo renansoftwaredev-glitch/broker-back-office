@@ -338,6 +338,36 @@ test("fix round 1, m1: Google's usage limits and its own failures never take the
   expect(logged.map((args) => (args[1] as { code?: string }).code)).toEqual(["CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "BUSY_HTTP_503"]);
 });
 
+test("fix round 2, R2: unticking busy times on a reconnect turns the business's switch off: no reads, no Health problem", async () => {
+  const { clientId, ownerCalendar } = await busyClient("Busy untick");
+  const start = hourAhead(3);
+  calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
+  await poll(clientId);
+  expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([]);
+  // the same account connects again and leaves busy times unticked on Google's page (a new grant: nothing kept from before)
+  calendar.newAccount();
+  calendar.grant = ["https://www.googleapis.com/auth/gmail.send", GOOGLE_SCOPES.calendar, "openid", "email"];
+  try {
+    session.client = owner.client;
+    session.redirectedTo = null;
+    await startGoogleConnect({ client_id: clientId, scopes: ["gmail", "calendar", "busy"] }).catch((error: Error) => {
+      if (error.message !== "NEXT_REDIRECT") throw error;
+    });
+    const back = (await fetch(session.redirectedTo!, { redirect: "manual" })).headers.get("location")!;
+    expect(new URL((await googleCallback(new NextRequest(back))).headers.get("location")!).search).toBe("?connected=google");
+  } finally {
+    calendar.grant = null;
+  }
+  expect(ok(await admin.from("clients").select("calendar_google_busy").eq("id", clientId).single(), "read the switch").calendar_google_busy).toBe(false);
+  expect((await connectionOf(clientId)).scopes).not.toContain(GOOGLE_SCOPES.busy);
+  calendar.freeBusyQueries.length = 0;
+  await poll(clientId);
+  expect(calendar.freeBusyQueries).toEqual([]); // nothing is read while it is off
+  expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([iso(start)]);
+  superuserQuery("select private.health_check()");
+  expect(ok(await admin.from("health_problems").select("key").eq("key", `google_busy:${clientId}`).is("resolved_at", null), "read Health")).toEqual([]);
+});
+
 test("a revoked token: the Health problem, and one email a day to the owners", async () => {
   const { clientId } = await busyClient("Busy revoked");
   // the owner chooses this client (Gmail, from the connect) for the agency's alerts

@@ -46,12 +46,20 @@ create policy calendar_busy_select on public.calendar_busy for select to authent
 
 -- ---------------------------------------------------------------- 2. when they count
 
--- The client's Google connection is on with the busy scope (src/lib/connectors/google/spec.ts GOOGLE_SCOPES.busy).
+-- Fix round 2, R2: the client's own switch, Settings → Calendars → Preferences, "Block busy times from Google" (default on). Owners and
+-- admins change it through clients' update policy; a reconnect where the person unticks busy times on Google's page turns it off
+-- (engine_busy_switch_off). Off: no busy times are read or count, and no Health problem or email is raised for them.
+alter table public.clients add column calendar_google_busy boolean not null default true;
+comment on column public.clients.calendar_google_busy is
+  'Busy times from Google Calendar keep booking times free of them (Task R5b-1 fix round 2). Off: in-app hours only, no reads, no alerts.';
+
+-- The client's switch is on and its Google connection is on with the busy scope (src/lib/connectors/google/spec.ts GOOGLE_SCOPES.busy).
 create function private.google_busy_on(p_client_id bigint) returns boolean
 language sql stable security definer set search_path = ''
 as $$
   select exists (select 1 from public.connections k
-                 where k.client_id = p_client_id and k.provider = 'google' and k.status = 'connected'
+                 join public.clients c on c.id = k.client_id
+                 where k.client_id = p_client_id and k.provider = 'google' and k.status = 'connected' and c.calendar_google_busy
                    and k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy']);
 $$;
 revoke execute on function private.google_busy_on(bigint) from public, anon, authenticated, service_role;
@@ -81,8 +89,10 @@ as $$
   from public.connections k
   join public.clients c on c.id = k.client_id
   join public.agencies a on a.id = c.agency_id
-  where k.provider = 'google'
-    and ((k.status = 'invalid' and k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy'])
+  where k.provider = 'google' and c.calendar_google_busy -- fix round 2, R2: the client's switch off raises nothing
+    -- fix round 2, R2: still open when it gets worse (the permission taken away, then the token revoked: invalid without the scope)
+    and ((k.status = 'invalid' and (k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy']
+                                    or exists (select 1 from public.calendar_busy b where b.client_id = k.client_id)))
          or (k.status = 'connected' and not k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy']
              and exists (select 1 from public.calendar_busy b where b.client_id = k.client_id)))
     and c.deleted_at is null and not a.is_demo
@@ -564,6 +574,17 @@ end;
 $$;
 revoke execute on function public.engine_busy_save(bigint, timestamptz, timestamptz, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.engine_busy_save(bigint, timestamptz, timestamptz, jsonb) to service_role;
+
+-- Fix round 2, R2: the Google callback's call when the person was asked for busy times and unticked them: the client's switch goes off, so
+-- nothing is read, raised or emailed until an owner or admin turns it on again. True when it was on.
+create function public.engine_busy_switch_off(p_client_id bigint) returns boolean
+language sql security definer set search_path = ''
+as $$
+  with off as (update public.clients c set calendar_google_busy = false where c.id = p_client_id and c.calendar_google_busy returning 1)
+  select exists (select 1 from off);
+$$;
+revoke execute on function public.engine_busy_switch_off(bigint) from public, anon, authenticated, service_role;
+grant execute on function public.engine_busy_switch_off(bigint) to service_role;
 
 -- ---------------------------------------------------------------- 5. a broken connection: one email a day, and Health
 

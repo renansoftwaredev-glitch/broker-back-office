@@ -105,15 +105,20 @@ const preferencesSchema = z.object({
   timeZone: timeZone.nullable(), // null: the business's own zone
   weekStart: z.union([z.literal(0), z.literal(1)], "Choose Sunday or Monday"),
   slotIntervalMin: whole(5, 720),
+  googleBusy: z.boolean().optional(), // Task R5b-1 fix round 2 (R2): "Block busy times from Google"; left out: unchanged
 });
 
-/** The Preferences tab (Task R5a-2): the zone new schedules start in, the day weeks start on and a new calendar's step. Owners and admins. */
+/** The Preferences tab (Task R5a-2): the zone new schedules start in, the day weeks start on and a new calendar's step; whether busy times
+ *  from Google block booking times (R5b-1). Owners and admins. */
 export async function saveCalendarPreferences(input: z.input<typeof preferencesSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(preferencesSchema, input);
     const { data: rows, error } = await supabase
       .from("clients")
-      .update({ calendar_timezone: data.timeZone, calendar_week_start: data.weekStart, calendar_slot_interval_min: data.slotIntervalMin })
+      .update({
+        calendar_timezone: data.timeZone, calendar_week_start: data.weekStart, calendar_slot_interval_min: data.slotIntervalMin,
+        ...(data.googleBusy !== undefined && { calendar_google_busy: data.googleBusy }),
+      })
       .eq("id", data.clientId)
       .select("id");
     if (error) throw dbFailure(error, "save the calendar preferences");

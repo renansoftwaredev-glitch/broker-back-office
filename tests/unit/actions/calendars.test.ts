@@ -277,6 +277,10 @@ test("saveCalendarPreferences writes the client's calendar zone (blank: the busi
   expect(refresh).toHaveBeenCalledOnce();
   await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30 });
   expect(fake.all("clients.update")[1]!.payload).toMatchObject({ calendar_timezone: null });
+  // Task R5b-1 fix round 2 (R2): "Block busy times from Google", written only when the form sends it
+  expect(fake.all("clients.update")[1]!.payload).not.toHaveProperty("calendar_google_busy");
+  await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30, googleBusy: false });
+  expect(fake.all("clients.update")[2]!.payload).toMatchObject({ calendar_google_busy: false });
 });
 
 test("saveCalendarPreferences checks the fields first, and a member who may not change the client is told so", async () => {

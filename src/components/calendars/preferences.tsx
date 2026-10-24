@@ -9,9 +9,10 @@ import { CALENDAR_WORDS, durationWords } from "@/lib/calendars/words";
 import { zoneWords } from "@/lib/time";
 
 // The Preferences tab (Task R5a-2): the zone new schedules start in (none: the business's own), the day weeks start on, and the step a new
-// calendar's times start at. Owners and admins; the database refuses anyone else (clients' update policy).
+// calendar's times start at; Task R5b-1 fix round 2 (R2): whether busy times from Google block booking times. Owners and admins; the
+// database refuses anyone else (clients' update policy).
 
-export type Preferences = { timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number };
+export type Preferences = { timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number; googleBusy: boolean };
 const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 export function CalendarPreferences({ clientId, businessZone, preferences, timeZones }: { clientId: number; businessZone: string; preferences: Preferences; timeZones: string[] }) {
@@ -23,7 +24,10 @@ export function CalendarPreferences({ clientId, businessZone, preferences, timeZ
     const text = (field: string) => String(form.get(field) ?? "");
     setStatus("");
     const saved = await submit(() =>
-      saveCalendarPreferences({ clientId, timeZone: text("pref-zone") || null, weekStart: Number(text("pref-week")) as 0 | 1, slotIntervalMin: Number(text("pref-step")) }),
+      saveCalendarPreferences({
+        clientId, timeZone: text("pref-zone") || null, weekStart: Number(text("pref-week")) as 0 | 1, slotIntervalMin: Number(text("pref-step")),
+        googleBusy: form.get("pref-busy") === "on",
+      }),
     );
     if (saved) setStatus("Saved.");
   }
@@ -47,6 +51,20 @@ export function CalendarPreferences({ clientId, businessZone, preferences, timeZ
             <option key={n} value={n}>{durationWords(n)}</option>
           ))}
         </SelectField>
+      </div>
+      <div className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          id="pref-busy"
+          name="pref-busy"
+          defaultChecked={preferences.googleBusy}
+          aria-describedby="pref-busy-hint"
+          className="mt-0.5 size-4 shrink-0 accent-primary"
+        />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <label htmlFor="pref-busy" className="text-sm font-medium">Block busy times from Google</label>
+          <p id="pref-busy-hint" className="meta">Times that are busy in each person&apos;s Google Calendar are not offered for booking. Off: booking times come from each person&apos;s hours in the app only.</p>
+        </div>
       </div>
       <FormError id="pref-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <div className="flex flex-wrap items-center gap-3">

@@ -163,4 +163,37 @@ test.describe.serial("google busy times", () => {
     await expect(notice(page)).toHaveCount(0);
     await expect(mine).toContainText("Someone it cannot see shows \"not connected\" and is offered on their hours in the app only.");
   });
+
+  // Task R5b-1 fix round 2 (R2): the business's own switch, Preferences → "Block busy times from Google"
+  test("an owner switches busy times from Google off in Preferences: Settings and each person say so; on again", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`${calendars()}?tab=preferences`);
+    await hydrated(page);
+    const box = page.getByRole("checkbox", { name: "Block busy times from Google" });
+    await expect(box).toBeChecked();
+    await expect(box).toHaveAccessibleDescription(/Times that are busy in each person's Google Calendar are not offered for booking\./);
+    await box.uncheck();
+    await page.getByRole("button", { name: "Save preferences" }).click();
+    await expect(page.getByRole("tabpanel").getByRole("status")).toHaveText("Saved.");
+    expect(sql<{ on: boolean }>(`select calendar_google_busy as on from clients where id = ${clientId}`)).toEqual([{ on: false }]);
+    await page.goto(calendars());
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "Calendars", exact: true })).toContainText(
+      "Busy times from Google are off for this business, so booking times come from each person's hours in the app only.",
+    );
+    await expect(notice(page)).toHaveCount(0);
+    await axe(page);
+    await plainWords(page, "Calendars");
+    const dialog = await peopleStep(page);
+    await expect(personLine(dialog, ownerEmail)).toContainText("Google busy times: off");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.goto(`${calendars()}?tab=preferences`);
+    await hydrated(page);
+    await page.getByRole("checkbox", { name: "Block busy times from Google" }).check();
+    await page.getByRole("button", { name: "Save preferences" }).click();
+    await expect(page.getByRole("tabpanel").getByRole("status")).toHaveText("Saved.");
+    expect(sql<{ on: boolean }>(`select calendar_google_busy as on from clients where id = ${clientId}`)).toEqual([{ on: true }]);
+    await noSidewaysScroll(page, "Preferences");
+  });
 });

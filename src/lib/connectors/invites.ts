@@ -150,6 +150,12 @@ export async function storeGoogleConnection(
     })
     .eq("provider", provider);
   if (saved.error) return notSaved(where, clientId, saved.error.code);
+  // Task R5b-1 fix round 2 (R2): asked for busy times and unticked them on Google's page: the client's "Block busy times from Google"
+  // switch goes off, so nothing is read, raised or emailed for them until an owner or admin turns it on again (Settings says so)
+  if (askedKeys.includes("busy") && !scopes.includes(GOOGLE_SCOPES.busy)) {
+    const off = await db.rpc("engine_busy_switch_off", {});
+    if (off.error) console.error(`${where}: busy times switch not turned off`, { code: `DB_${off.error.code}`, clientId });
+  }
   if (scopes.includes(GOOGLE_SCOPES.gmail)) {
     // a new settings row, or the email sender of one that has none; an owner's own choice is never changed
     const chosen = await db.upsert("messaging_settings", { email_provider: "gmail" }, { onConflict: "client_id", ignoreDuplicates: true });

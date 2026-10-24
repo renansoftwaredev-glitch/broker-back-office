@@ -919,14 +919,14 @@ isOneToOne: true
                   ]
                 },"clients": {
                   Row: {
-                    "agency_id": number,"booking_url": string | null,"calendar_slot_interval_min": number,"calendar_timezone": string | null,"calendar_week_start": number,"created_at": string,"deleted_at": string | null,"deleted_from_status": string | null,"id": number,"kept_reason": string | null,"name": string,"pack_key": string | null,"pack_version": number | null,"review_url": string | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
+                    "agency_id": number,"booking_url": string | null,"calendar_google_busy": boolean,"calendar_slot_interval_min": number,"calendar_timezone": string | null,"calendar_week_start": number,"created_at": string,"deleted_at": string | null,"deleted_from_status": string | null,"id": number,"kept_reason": string | null,"name": string,"pack_key": string | null,"pack_version": number | null,"review_url": string | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "agency_id": number,"booking_url"?: string | null,"calendar_slot_interval_min"?: number,"calendar_timezone"?: string | null,"calendar_week_start"?: number,"created_at"?: string,"deleted_at"?: string | null,"deleted_from_status"?: string | null,"id"?: never,"kept_reason"?: string | null,"name": string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                    "agency_id": number,"booking_url"?: string | null,"calendar_google_busy"?: boolean,"calendar_slot_interval_min"?: number,"calendar_timezone"?: string | null,"calendar_week_start"?: number,"created_at"?: string,"deleted_at"?: string | null,"deleted_from_status"?: string | null,"id"?: never,"kept_reason"?: string | null,"name": string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "agency_id"?: number,"booking_url"?: string | null,"calendar_slot_interval_min"?: number,"calendar_timezone"?: string | null,"calendar_week_start"?: number,"created_at"?: string,"deleted_at"?: string | null,"deleted_from_status"?: string | null,"id"?: never,"kept_reason"?: string | null,"name"?: string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                    "agency_id"?: number,"booking_url"?: string | null,"calendar_google_busy"?: boolean,"calendar_slot_interval_min"?: number,"calendar_timezone"?: string | null,"calendar_week_start"?: number,"created_at"?: string,"deleted_at"?: string | null,"deleted_from_status"?: string | null,"id"?: never,"kept_reason"?: string | null,"name"?: string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4086,6 +4086,9 @@ isOneToOne: false
                            },
 "engine_busy_save":
 { Args: { "p_client_id": number,"p_from": string,"p_people": Json,"p_to": string }; Returns: number
+                           },
+"engine_busy_switch_off":
+{ Args: { "p_client_id": number }; Returns: boolean
                            },
 "engine_calendar_contacts":
 { Args: { "p_client_id": number,"p_emails": (string)[] }; Returns: {

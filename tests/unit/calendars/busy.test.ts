@@ -24,7 +24,22 @@ test("a person is on only once Google showed their calendar; needs reconnect whi
   expect(personBusy(reconnect, ANA)).toBe("reconnect");
   expect(personBusy(busyOf({ status: "invalid", scopes: [GOOGLE_SCOPES.busy], account_ref: null }, [{ user_id: ANA, seen: true }]), ANA)).toBe("reconnect");
   expect(personBusy(busyOf(null, [{ user_id: ANA, seen: true }]), ANA)).toBe("not_connected");
-  expect(Object.values(PERSON_BUSY_WORDS)).toEqual(["Google busy times: on", "Google busy times: not connected", "Google busy times: needs reconnect"]);
+  expect(Object.values(PERSON_BUSY_WORDS)).toEqual(["Google busy times: on", "Google busy times: not connected", "Google busy times: needs reconnect", "Google busy times: off"]);
+});
+
+test("fix round 2, R2: the business's switch off wins over any connection; Settings says busy times are off", () => {
+  for (const connection of [null, connected([GOOGLE_SCOPES.busy]), connected([]), { status: "invalid", scopes: [GOOGLE_SCOPES.busy], account_ref: null }]) {
+    const off = busyOf(connection, [{ user_id: ANA, seen: true }], false);
+    expect(off.client).toBe("off");
+    expect(personBusy(off, ANA)).toBe("off");
+  }
+  expect(PERSON_BUSY_WORDS.off).toBe("Google busy times: off");
+  const off = busyOf(connected([GOOGLE_SCOPES.busy]), [], false);
+  expect(clientBusyWords(off, true)).toBe(
+    'Busy times from Google are off for this business, so booking times come from each person\'s hours in the app only. Turn on "Block busy times from Google" in Preferences to use them.',
+  );
+  expect(clientBusyWords(off, false)).toMatch(/An owner or admin can turn them on\.$/);
+  for (const admin of [true, false]) expect(claimProblems(clientBusyWords(off, admin))).toEqual([]);
 });
 
 test("the client's line says plainly where booking times come from, names the account, and tells staff whom to ask", () => {

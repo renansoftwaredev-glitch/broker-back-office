@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(73);
+select plan(85);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -350,6 +350,41 @@ select is((select array_agg(email order by email) from engine_busy_people((selec
 select is(pg_temp.save(now(), now() + interval '1 day', jsonb_build_array(jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'seen', true))), 0,
   'and an answer for them is not saved');
 select is((select count(*) from calendar_busy where user_id = '44444444-4444-4444-4444-444444444444'), 0::bigint, 'nothing of theirs is kept');
+
+-- ---------------------------------------------------------------- fix round 2, R2: the Health problem's edges, and the client's switch
+
+delete from calendar_busy;
+delete from private.busy_alerts;
+select pg_temp.busy(pg_temp.at((select mon from fx), '11:00'), pg_temp.at((select mon from fx), '12:00'));
+-- the busy permission taken away (carry 8b), then the token revoked: invalid without the scope
+update connections set scopes = array['https://www.googleapis.com/auth/calendar.events'] where provider = 'google';
+select private.health_check();
+update connections set status = 'invalid' where provider = 'google';
+select private.health_check();
+select is((select count(*) from health_problems where key = 'google_busy:' || (select a from fx) and resolved_at is null), 1::bigint,
+  'the permission taken away, then the token revoked: the problem stays open');
+-- the switch off: nothing raised, emailed, read or counted
+update connections set status = 'connected', scopes = array['https://www.googleapis.com/auth/calendar.events.freebusy'] where provider = 'google';
+set local role service_role;
+select is(engine_busy_switch_off((select a from fx)), true, 'the callback turns the client''s switch off');
+select is(engine_busy_switch_off((select a from fx)), false, 'once');
+reset role;
+select is((select calendar_google_busy from clients where id = (select a from fx)), false, 'the switch is off');
+select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 15::bigint, 'off: busy times do not count');
+select is((select count(*) from engine_busy_people((select a from fx))), 0::bigint, 'off: nobody is asked about');
+update connections set status = 'invalid' where provider = 'google';
+select private.health_check();
+select is((select count(*) from health_problems where key like 'google_busy:%' and resolved_at is null), 0::bigint, 'off: a stopped connection raises no problem');
+select is((select count(*) from engine_busy_alerts_due()), 0::bigint, 'off: and no email');
+-- an owner turns it on again (clients' update policy)
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select lives_ok($$update clients set calendar_google_busy = true where id = (select a from fx)$$, 'an owner turns it on');
+reset role;
+select is((select calendar_google_busy from clients where id = (select a from fx)), true, 'it is on');
+select private.health_check();
+select is((select count(*) from health_problems where key = 'google_busy:' || (select a from fx) and resolved_at is null), 1::bigint, 'on again: the stopped connection is a problem again');
+select ok(not has_function_privilege('authenticated', 'public.engine_busy_switch_off(bigint)', 'execute'), 'members cannot call the switch-off');
 
 select * from finish();
 rollback;
