@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(18);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -82,6 +82,14 @@ select is((select f.kind || ':' || f.severity || ':' || f.sentence from business
 select is((select e.kind || ':' || e.recorded_by from business_audit_findings f join business_audit_evidence e on e.id = any (f.evidence_ids)
            where f.audit_id = (select id from started) and f.key = 'profile_not_found'),
   'person:77777777-7777-7777-7777-777777777777', 'its evidence is the person who searched');
+
+-- fix round 1, M5: a place ID is only what Google writes (letters, digits, - and _), at the start and in the table
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+set local role authenticated;
+select throws_ok($$select business_audit_start((select a from fx), 'https://bad.example/', null, 'B', null, null, 'ChIJ/../x', null, false)$$, '23514', null,
+  'a place ID with other characters is refused');
+reset role;
+select throws_ok($$update business_audits set place_id = 'a b' where id = (select id from started)$$, '23514', null, 'and the table refuses one too');
 
 select is((select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = 'business_audit_start'), 1::bigint,
   'business_audit_start has one signature (the old one is dropped)');

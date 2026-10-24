@@ -65,6 +65,14 @@ test("starts an audit with the session's client and a normalised address, then w
 });
 
 // Audit Task 9: the city as typed, and the person's "Not on Google"; a listing and Not on Google together are refused before any call
+// fix round 1, M5: a place ID is checked where it comes in
+test("a place ID that is not one Google writes is refused before any call", async () => {
+  for (const placeId of ["ChIJ/../x", "a b", "x".repeat(301)]) {
+    expect(await startBusinessAudit({ ...start, placeId }), placeId).toMatchObject({ ok: false, fieldErrors: { placeId: placeId.length > 300 ? "Use 300 characters or fewer" : "Choose a listing Google found" } });
+  }
+  expect(fake.calls).toEqual([]);
+});
+
 test("the city and Not on Google go to the start; a listing and Not on Google together never do", async () => {
   fake.ok("rpc.business_audit_start", 42);
   await startBusinessAudit({ ...start, city: " Austin, TX ", notOnGoogle: true });

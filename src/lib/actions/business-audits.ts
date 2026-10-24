@@ -56,7 +56,8 @@ const startSchema = z
     opportunityId: recordId().nullish(),
     // an industry with audit content (src/lib/business-audit/industries.ts), or null: "Other", the generic checks only
     packKey: z.string().refine((key) => Object.hasOwn(INDUSTRY_AUDITS, key), "Choose an industry").nullish(),
-    placeId: blankText(300).nullish(),
+    // the listing's ID as Google writes it (letters, digits, - and _), never other text (fix round 1, M5; the table checks the same)
+    placeId: blankText(300).refine((id) => id === null || /^[A-Za-z0-9_-]{1,300}$/.test(id), "Choose a listing Google found").nullish(),
     city: blankText(100).nullish(),
     notOnGoogle: z.boolean().nullish(),
   })
