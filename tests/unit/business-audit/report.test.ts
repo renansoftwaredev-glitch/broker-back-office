@@ -27,9 +27,9 @@ function audit(findings: AuditFinding[], over: Partial<AuditDetail> = {}): Audit
     ...over,
   };
 }
-const build = (a: AuditDetail, over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean> } = {}) =>
+const build = (a: AuditDetail, over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean>; pack?: ReturnType<typeof roiPack> } = {}) =>
   buildAuditReport({
-    audit: a, pack: roiPack("med-spa"), audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: over.modules ?? live("crm"),
+    audit: a, pack: over.pack ?? roiPack("med-spa"), audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: over.modules ?? live("crm"),
     prepared_by: "Dana", show_estimates: over.show ?? {}, today: "2026-10-12", zone: "America/Chicago",
   });
 const report = (r: ReturnType<typeof build>): AuditReport => {
@@ -120,6 +120,37 @@ test("med spa: the faster-replies gain shows $1,166–$4,663 with its formula wh
   const g = r.gains.find((x) => x.key === "faster_lead_response")!;
   expect([g.estimate.conservative.value, g.estimate.base.value]).toEqual([116_600, 466_300]);
   expect(g.formula).toMatch(/\$1,398,833/);
+});
+
+// fix round 1, I3: a gain cites the sources of its sourced figures, and a figure whose source names AI or a tool (EN374) makes it an assumption
+test("a gain cites its sourced figures' sources and only those; the Assumption flag follows its figures", () => {
+  const r = report(build(audit([finding("call_not_answered", "response", 4)]), { show: { faster_lead_response: true } }));
+  const g = r.gains.find((x) => x.key === "faster_lead_response")!;
+  expect(g.label).toBe("Assumption");
+  expect(g.sources.map((n) => r.sources[n - 1]!.name)).toEqual([expect.stringMatching(/^AmSpa 2024/)]); // its sourced factor (annual revenue)
+  expect(r.sources.filter((s) => s.kind === "sourced")).toHaveLength(1); // no source of a figure the page does not use
+  // with the growth share sourced too, the gain is an Estimate citing both
+  const sourcedPack = roiPack("med-spa");
+  const growth = sourcedPack.roi.inputs.find((i) => i.key === "extra_growth_share")!;
+  Object.assign(growth, { basis: "sourced", source: "Zenoti med spa trends 2026", url: "https://www.zenoti.com/thecheckin/medspa-trends-2026" });
+  const estimate = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack }));
+  expect(estimate.gains[0]).toMatchObject({ key: "faster_lead_response", label: "Estimate" });
+  expect(estimate.gains[0]!.sources).toHaveLength(2);
+  // the same with a source that names AI: dropped from Sources, so the gain is an assumption, hidden until shown
+  Object.assign(growth, { source: "ChatGPT growth survey", url: "https://openai.example/survey" });
+  const dropped = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack }));
+  expect(dropped.gains).toEqual([]);
+  const shown = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack, show: { faster_lead_response: true } }));
+  expect(shown.gains[0]).toMatchObject({ label: "Assumption" });
+  expect(shown.sources.map((s) => s.name).join(" ")).not.toMatch(/ChatGPT/);
+  expect(auditFactsCheck(shown)).toEqual([]);
+});
+
+test("auditFactsCheck refuses an estimate with no source, and a gain source out of range", () => {
+  const r = report(build(audit([finding("call_not_answered", "response", 4)]), { show: { faster_lead_response: true } }));
+  const g = r.gains[0]!;
+  expect(auditFactsCheck({ ...r, gains: [{ ...g, label: "Estimate", sources: [] }] })).toContain("The gain for gap 1 cites no source for its figures.");
+  expect(auditFactsCheck({ ...r, gains: [{ ...g, sources: [99] }] })).toContain("The gain for gap 1 cites a source that is not listed.");
 });
 
 test("checks a person never logged are listed as not checked", () => {

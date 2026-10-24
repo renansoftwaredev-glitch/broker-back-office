@@ -38,7 +38,8 @@ export type AuditReport = {
   // the counted prices added up only when they share a unit (EN396 (7)): one per-seat price, or flat prices; null when they differ
   save_total: Labelled | null;
   save_total_per_user: boolean;
-  gains: { lack: number; key: string; need: string; estimate: Range; formula: string; label: "Estimate" | "Assumption" }[];
+  // `sources`: the Sources numbers of the gain's sourced figures (fix round 1, I3); "Assumption" when a figure is ours or its source was dropped
+  gains: { lack: number; key: string; need: string; estimate: Range; formula: string; label: "Estimate" | "Assumption"; sources: number[] }[];
   not_checked: string[];
   more: number;
   sources: SourceRef[];
@@ -151,7 +152,10 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   // gains: the pack's estimates for the gaps shown, on its benchmarks only
   const gains: AuditReport["gains"] = [];
   if (pack && block) {
-    const { inputs } = resolveInputs(pack.roi, {}, ((ref: SourceRef) => cite({ ...ref, kind: "sourced" }) ?? 0) as Cite);
+    // the pack's sources are only noted here (a provisional number each); a gain shown cites its own figures' sources below, so Sources holds
+    // no source of a figure the page does not use
+    const noted: SourceRef[] = [];
+    const { inputs } = resolveInputs(pack.roi, {}, ((ref: SourceRef) => noted.push({ ...ref, kind: "sourced" })) as Cite);
     for (const l of lacks) {
       for (const key of block.gains.find((g) => g.finding === l.key)?.estimates ?? []) {
         if (gains.length >= REPORT_CAPS.gain || gains.some((g) => g.key === key)) continue;
@@ -162,9 +166,15 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
           warnings.push(computed.why);
           continue;
         }
-        if (!estimateShown(computed.estimate, show)) continue;
+        // its sourced figures' sources; one whose name or address the claims check refuses (EN374) is not listed, and the gain then rests on
+        // an assumption
+        const refs = computed.estimate.factors.flatMap((f) => (f.base.kind === "sourced" && f.base.source ? [noted[f.base.source - 1]!] : []));
+        const dropped = refs.some((ref) => claimProblems(`${ref.name} ${ref.url ?? ""}`).length > 0);
+        const assumption = computed.estimate.assumption || dropped;
+        if (!estimateShown({ key, assumption }, show)) continue;
+        const sources = [...new Set(refs.flatMap((ref) => cite(ref) ?? []))];
         const { conservative, base } = computed.estimate;
-        gains.push({ lack: l.n, key, need: est.need, estimate: { conservative, base }, formula: `${conservative.formula} to ${base.formula}`, label: computed.estimate.assumption ? "Assumption" : "Estimate" });
+        gains.push({ lack: l.n, key, need: est.need, estimate: { conservative, base }, formula: `${conservative.formula} to ${base.formula}`, label: assumption ? "Assumption" : "Estimate", sources });
       }
     }
   }
@@ -228,6 +238,8 @@ export function auditFactsCheck(report: AuditReport): string[] {
       labelled(g.estimate.conservative, "A gain");
       labelled(g.estimate.base, "A gain");
     }
+    if (g.sources.some((n) => !inRange(n))) problems.push(`The gain for gap ${g.lack} cites a source that is not listed.`);
+    else if (g.label === "Estimate" && g.sources.length === 0) problems.push(`The gain for gap ${g.lack} cites no source for its figures.`);
   }
   const head = report.glance.largest_gain;
   if (head && !report.gains.some((g) => g.estimate.conservative.value === head.conservative.value && g.estimate.base.value === head.base.value)) {

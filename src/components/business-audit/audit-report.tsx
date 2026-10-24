@@ -33,7 +33,10 @@ export function Sentence({ text }: { text: string }) {
 }
 
 const day = (date: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
-const cite = (n: number | undefined) => (n ? <sup className="text-[0.6875rem] text-muted-foreground">{` [${n}]`}</sup> : null);
+const cite = (n: number | number[] | undefined) => {
+  const list = (Array.isArray(n) ? n : n ? [n] : []).filter((x) => x > 0);
+  return list.length > 0 ? <sup className="text-[0.6875rem] text-muted-foreground">{` [${list.join(", ")}]`}</sup> : null;
+};
 const money = (l: Labelled | null) => (l ? usd(l.value) : "");
 
 type Level = 1 | 3;
@@ -87,6 +90,8 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
   const notCounted = r.save.filter((s) => !s.counted).length;
   const countedTools = r.save.filter((s) => s.counted).length;
   const largest = r.glance.largest_gain;
+  // the headline is one of the gains shown; it says so when that gain rests on an assumption (fix round 1, I3)
+  const headline = largest ? r.gains.find((g) => g.estimate.conservative.value === largest.conservative.value && g.estimate.base.value === largest.base.value) : undefined;
   return (
     <article data-sheet lang="en" className="flex min-w-0 flex-col rounded-xl border bg-card p-4 text-sm shadow-xs sm:p-8">
       {actions && <div data-print-hide className="mb-4 flex justify-end gap-2">{actions}</div>}
@@ -112,7 +117,7 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
         </div>
         <div className="rounded-md border bg-muted px-4 py-3">
           <b className="block font-heading text-[1.375rem] leading-7 font-semibold">{largest ? `${usd(largest.conservative.value)} to ${usd(largest.base.value)}` : "No gain shown"}</b>
-          {largest ? "a month at stake (estimate). Not a promise." : "No estimate is shown for these gaps."}
+          {largest ? `a month at stake (estimate${headline?.label === "Assumption" ? ", assumption" : ""}). Not a promise.` : "No estimate is shown for these gaps."}
         </div>
       </section>
 
@@ -176,7 +181,7 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
                   <span className="font-semibold text-muted-foreground">{`L${g.lack}`}</span>
                   <span className="[overflow-wrap:anywhere]">
                     <b className="font-medium">{`${g.need}:`}</b>{` ${usd(g.estimate.conservative.value)} to ${usd(g.estimate.base.value)} a month. ${g.formula}.`}
-                    {cite(g.estimate.base.source)}{` ${g.label}.`}
+                    {cite(g.sources)}{` ${g.label}.`}
                   </span>
                 </li>
               ))}

@@ -25,7 +25,7 @@ const report: Report = {
   save_total_per_user: true,
   gains: [{ lack: 1, key: "faster_lead_response", need: "Faster replies to new leads", estimate: {
     conservative: { value: 116_600, unit: "money", kind: "computed", formula: "$1,398,833 × 1% ÷ 12" }, base: { value: 466_300, unit: "money", kind: "computed", formula: "$1,398,833 × 4% ÷ 12" } },
-    formula: "$1,398,833 × 1% ÷ 12 to $1,398,833 × 4% ÷ 12", label: "Assumption" }],
+    formula: "$1,398,833 × 1% ÷ 12 to $1,398,833 × 4% ÷ 12", label: "Assumption", sources: [2] }],
   not_checked: ["Ads running: not checked"],
   more: 1,
   sources: [{ name: "Our test calls and texts", url: null, date: "2026-10-06", kind: "what we observed" }, { name: "The answers to the questions we asked online", url: null, date: "2026-10-10", kind: "what we observed" },
@@ -51,6 +51,9 @@ test("the four parts render in order with lack numbers linked to needs and gains
   // fix round 1, I2: each price prints its unit and label; the glance names the per-seat unit
   expect(text(html)).toMatch(/\$10 \[3\] List price \(billed annually\), per seat \(vendor pricing page, checked Oct 8, 2026\)/);
   expect(text(html)).toMatch(/\$10 a month per seat/);
+  // fix round 1, I3: the gain cites its figures' source, and the headline says the gain rests on an assumption
+  expect(text(html)).toMatch(/4% ÷ 12\. \[2\] Assumption\./);
+  expect(text(html)).toMatch(/a month at stake \(estimate, assumption\)\. Not a promise\./);
   expect(text(html)).toMatch(/Not counted: price not published/);
   expect(text(html)).toMatch(/1 more gap on the audit/);
   expect(claimProblems(text(html))).toEqual([]);
