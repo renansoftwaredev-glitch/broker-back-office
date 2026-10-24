@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(51);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -93,6 +93,13 @@ select is((select body ->> 'text' from activities where opportunity_id = (select
 select throws_ok($$select business_audit_start((select a from fx), 'https://lumen.example/again', (select co from fx), 'L', null, null, null)$$, 'BA004',
   'An audit of this business is still running.', 'a second running audit of one company is refused');
 
+-- fix round 1, M7: the next start is made in a time zone where it is already past 7:30 pm (a fixed-offset zone: no daylight saving)
+reset role;
+create temp table late_zone as
+  select name from pg_timezone_names where name like 'Etc/GMT%' and (now() at time zone name)::time between '19:31' and '23:58' order by name limit 1;
+update clients set timezone = (select name from late_zone) where id = (select a from fx);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
 insert into second_start select business_audit_start((select a from fx), 'http://Harbor.example/', null, '  Harbor Plumbing ', null, null, 'ChIJ_test');
 select is((select array[c.name, c.domain] from business_audits a join companies c on c.id = a.company_id where a.id = (select id from second_start)),
   array['Harbor Plumbing', 'harbor.example'], 'a new domain makes a company with that domain');
@@ -101,6 +108,9 @@ select is((select string_agg(check_key || ':' || status || coalesce(':' || reaso
   'competitors:done:LIVE,profile:done:LIVE,reviews:person', 'with a listing chosen, the profile and competitors are read live and reviews wait on a person');
 select is((select count(*) from tasks where title = 'Audit: check the Google reviews and replies (Harbor Plumbing)'), 1::bigint, 'and the reviews task is made');
 reset role;
+select is((select array[to_char(t.due_at at time zone z.name, 'HH24:MI'), ((t.due_at at time zone z.name)::date - (now() at time zone z.name)::date)::text]
+           from tasks t, late_zone z where t.title = 'Audit: place a test call after hours (Harbor Plumbing)'),
+  array['19:30', '1'], 'started after 7:30 pm in the account''s time zone, the after-hours call is due at 7:30 pm the next day, never already overdue');
 
 -- BA003: this month's 200 audits across the agency's clients (as superuser: 200 reviewed audits on A)
 insert into business_audits (client_id, company_id, url, status) select (select a from fx), (select co from fx), 'https://lumen.example/', 'review' from generate_series(1, 198);
