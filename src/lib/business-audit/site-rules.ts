@@ -16,8 +16,9 @@ export type SiteInput = {
   capturedAt: string;
   detections: Detection[];
   pack: AuditBlock | null;
-  // the home page over https: used at all, its certificate, http sending visitors to https, and a Strict-Transport-Security header
-  https: { used: boolean; certificate_ok: boolean; redirects_to_https: boolean; hsts: boolean };
+  // the home page over https: used at all, its certificate, http sending visitors to https (null: the plain address did not answer, so
+  // unknown and no finding), and a Strict-Transport-Security header
+  https: { used: boolean; certificate_ok: boolean; redirects_to_https: boolean | null; hsts: boolean };
   // robots.txt closes the home page to Googlebot (isAllowed(rules, "/", "Googlebot") is false)
   googlebotBlocked: boolean;
 };
@@ -110,7 +111,7 @@ export function siteFindings(input: SiteInput): DraftFinding[] {
   } else if (!https.certificate_ok) {
     out.push(draft("certificate_problem", `Your site's security certificate was not valid when we read it on ${on}.`, homeEvidence()));
   } else {
-    if (!https.redirects_to_https) out.push(draft("no_https_redirect", `Your site's plain (http) address did not send visitors to the secure one when we read it on ${on}.`, homeEvidence()));
+    if (https.redirects_to_https === false) out.push(draft("no_https_redirect", `Your site's plain (http) address did not send visitors to the secure one when we read it on ${on}.`, homeEvidence()));
     if (!https.hsts) out.push(draft("no_hsts", `Your site does not tell browsers to always use its secure connection (read ${on}).`, homeEvidence()));
   }
   lack("no_privacy_policy", "a privacy policy", links.some((l) => /privacy/i.test(l.text) || /privacy/i.test(pathOf(l.href))));

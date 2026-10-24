@@ -108,6 +108,21 @@ test("the worker runs every automated check of an audit, reads the site once, an
   expect(file!.type).toBe("image/jpeg");
 });
 
+// Fix round 1, I1: the plain address is asked last; when the run's window closes before its turn, nothing was seen, so nothing is said.
+test("a plain-address check the window left unasked gives no 'did not send visitors' finding", { timeout: 60_000 }, async () => {
+  lumen(`<html><head><title>Lumen Aesthetics</title></head><body><h1>Lumen Aesthetics</h1>${TEXT}</body></html>`);
+  site.pages.delete("http://lumen.example/robots.txt");
+  site.pages.delete("http://lumen.example/");
+  const id = await audit("https://lumen.example/");
+  // a window of 1.7 s for requests (the budget less the 10 s a request may take): robots.txt and the home page, a second apart, fit; the
+  // plain address's robots.txt, a second later again, does not
+  await runAuditWorker({ admin, services: auditServices(), budgetMs: 11_700, slow: false });
+  expect(site.asked.map((a) => a.url)).toEqual(["https://lumen.example/robots.txt", "https://lumen.example/"]);
+  expect((await checks(id)).basics).toBe("done");
+  const keys = ok(await admin.from("business_audit_findings").select("key").eq("audit_id", id).eq("check_key", "basics"), "read the findings").map((f) => f.key);
+  expect(keys).not.toContain("no_https_redirect");
+});
+
 test("a robots-closed home page gets no page fetch and no speed call", { timeout: 60_000 }, async () => {
   lumen();
   site.pages.set("https://lumen.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: TrifectaAuditBot\nDisallow: /\n" });

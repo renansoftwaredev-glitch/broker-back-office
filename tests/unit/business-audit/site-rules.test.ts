@@ -87,6 +87,9 @@ test("no HTTPS, a bad certificate and no privacy page are lacks; HSTS missing al
   expect(find(cert, "no_https")).toBeUndefined();
   const loose = siteFindings(input({ https: { used: true, certificate_ok: true, redirects_to_https: false, hsts: false } }));
   expect([find(loose, "no_hsts")?.kind, find(loose, "no_https_redirect")?.kind]).toEqual(["info", "info"]);
+  // Fix round 1, I1: a plain address that never answered (deferred, timed out, failed) is unknown, so nothing is said about it
+  const unknown = siteFindings(input({ https: { used: true, certificate_ok: true, redirects_to_https: null, hsts: true } }));
+  expect(find(unknown, "no_https_redirect")).toBeUndefined();
   expect(find(siteFindings(input()), "no_privacy_policy")).toMatchObject({ kind: "lack" });
   const privacy = [page("/", `<a href="/legal">Privacy Policy</a>`)];
   expect(find(siteFindings(input({ pages: privacy })), "no_privacy_policy")).toBeUndefined();

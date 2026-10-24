@@ -63,7 +63,7 @@ const failed = (reason: string): Outcome => ({ status: "failed", reason });
 type SiteRead =
   | { code: string; at: string; url: string }
   | { code: null; pages: ParsedPage[]; partial: string[]; shas: Map<string, string>; read: { url: string; status: number; code: string | null }[];
-      https: { used: boolean; certificate_ok: boolean; redirects_to_https: boolean; hsts: boolean }; googlebotBlocked: boolean; at: string };
+      https: { used: boolean; certificate_ok: boolean; redirects_to_https: boolean | null; hsts: boolean }; googlebotBlocked: boolean; at: string };
 
 async function readSite(reader: Reader, start: string, notAfter: number): Promise<SiteRead> {
   const home = await reader.page(start, notAfter);
@@ -82,9 +82,13 @@ async function readSite(reader: Reader, start: string, notAfter: number): Promis
   }
   const final = new URL(home.final_url);
   const used = final.protocol === "https:";
-  // the plain address sends visitors to the secure one: seen already when the audit started from it, else asked once
-  let redirects = used && new URL(start).protocol === "http:";
-  if (used && !redirects) redirects = new URL((await reader.page(`http://${final.host}/`, notAfter)).final_url).protocol === "https:";
+  // the plain address sends visitors to the secure one: seen already when the audit started from it, else asked once. Only an answer
+  // counts (review I1): a followed redirect to https is yes, an answer without one is no; deferred, timed out or failed is unknown (null)
+  let redirects: boolean | null = used && new URL(start).protocol === "http:";
+  if (used && !redirects) {
+    const probe = await reader.page(`http://${final.host}/`, notAfter);
+    redirects = new URL(probe.final_url).protocol === "https:" ? true : probe.code === null ? false : null;
+  }
   const robots = await reader.robots(final.origin, notAfter); // read already, for the home page
   return {
     code: null, pages, partial, shas, read, at: home.fetched_at,
