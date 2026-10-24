@@ -101,7 +101,7 @@ select throws_ok(
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 select is((select count(*) from appointments), 0::bigint, 'an outsider sees none');
 select throws_ok($$update appointments set status = 'cancelled'$$, '42501', null, 'an outsider changes none'); -- no member updates a row directly (R5a-3, C181)
-select is_empty($$delete from appointments returning id$$, 'an outsider deletes none');
+select throws_ok($$delete from appointments$$, '42501', null, 'an outsider deletes none'); -- no member deletes directly (R5a-3 fix round 1, I1)
 select throws_ok(
   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,
   '42501', null, 'an outsider cannot book on A');
@@ -109,7 +109,7 @@ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","a
 select is((select count(*) from appointments), 0::bigint, 'an owner without MFA sees none');
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 select is((select count(*) from appointments), 2::bigint, 'the owner sees A''s appointments');
-select lives_ok($$delete from appointments where external_id = 'ev-1'$$, 'the owner deletes one');
+select throws_ok($$delete from appointments where external_id = 'ev-1'$$, '42501', null, 'nor the owner: an appointment is cancelled, never deleted (R5a-3 fix round 1, I1)');
 reset role;
 
 -- ---------------------------------------------------------------- the events: one per change

@@ -571,7 +571,8 @@ select is(
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
-                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')
+                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons',
+                                 'appointments') -- R5a-3 fix round 1 (I1): no member deletes an appointment
                 then 'INSERT,SELECT,UPDATE'
               when c.relname in ('tradeline_reports', 'conversation_stars') then 'DELETE,INSERT,SELECT'
               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'

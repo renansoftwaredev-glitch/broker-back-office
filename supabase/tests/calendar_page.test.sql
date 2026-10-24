@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(42);
+select plan(45);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -73,6 +73,7 @@ $$;
 
 select ok(not has_column_privilege('authenticated', 'public.appointments', 'status', 'UPDATE'), 'members have no UPDATE grant on appointments.status');
 select ok(not has_table_privilege('authenticated', 'public.appointments', 'UPDATE'), 'nor on any other column of appointments');
+select ok(not has_table_privilege('authenticated', 'public.appointments', 'DELETE'), 'nor a DELETE grant (fix round 1, review I1)');
 
 -- ---------------------------------------------------------------- booking: staff on their own calendars, Book anyway (EN373)
 
@@ -135,6 +136,7 @@ select isnt((select b2 from fx), null, 'staff book on their own calendar');
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select throws_ok($$update appointments set status = 'cancelled' where id = (select b1 from fx)$$, '42501', null, 'a member cannot set a status directly');
+select throws_ok($$delete from appointments where id = (select b1 from fx)$$, '42501', null, 'nor delete an appointment, owner or not (review I1)');
 select lives_ok($$select appointment_status_set((select b1 from fx), 'confirmed')$$, 'through the function they can');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'cancelled')$$, '22023', null, 'cancelling is appointment_cancel''s (it takes a reason)');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'done')$$, '22023', null, 'only the known statuses');
@@ -167,6 +169,7 @@ set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","a
 select throws_ok($$select appointment_status_set((select b2 from fx), 'no_show')$$, 'CR007', null, 'staff on no calendar cannot change another person''s');
 select throws_ok($$select appointment_move((select b1 from fx), pg_temp.at((select mon from fx), '13:00'))$$, 'CR007', null, 'nor move one');
 select throws_ok($$select appointment_cancel((select b1 from fx))$$, 'CR007', null, 'nor cancel one');
+select throws_ok($$delete from appointments where id = (select b1 from fx)$$, '42501', null, 'nor delete one directly (review I1)');
 select lives_ok($$select appointment_status_set((select old from fx), 'completed')$$, 'an appointment with no calendar and no person is anyone''s on the client');
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 select throws_ok($$select appointment_status_set((select b2 from fx), 'no_show')$$, 'BK006', null, 'another agency''s member: not found (no oracle)');

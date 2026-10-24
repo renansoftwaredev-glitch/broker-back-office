@@ -11,12 +11,18 @@
 --     (BK017), a day at its cap (BK018). With p_anyway the member books it all the same. A time that overlaps another appointment of the
 --     person is never booked (BK001 SLOT_TAKEN), nor a time that has passed (BK020). A time inside the hours between the calendar's start
 --     times is booked as it is. The service role (the booking page, R5b) never books anyway and gets no reasons: only free starts, BK001.
+--  4. Fix round 1 (Ruling EN387): members no longer delete appointments directly (review I1).
 -- appointment_book is re-created from its newest body (20261022200537_calendars.sql) with one parameter more, so the old one is dropped
 -- first (no overload); private.appointment_for_change likewise (same signature). Grants restated.
 
 -- ---------------------------------------------------------------- 1. the grant
 
 revoke update (status) on public.appointments from authenticated;
+-- Fix round 1, review I1: nor do members delete an appointment directly (that skipped the staff gate, appointment_cancel's locks, its
+-- appointment.cancelled event and the person's alert). No app path deletes one; a contact's delete still takes its appointments (the
+-- foreign key's cascade runs as the table's owner).
+revoke delete on public.appointments from authenticated;
+drop policy appointments_delete on public.appointments;
 
 -- ---------------------------------------------------------------- helpers
 
