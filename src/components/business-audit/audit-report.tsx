@@ -178,8 +178,8 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
                 <tbody>
                   {r.save.map((s) => (
                     <tr key={s.tool} className="border-t align-top">
-                      <td className="py-1.5 pr-2 [overflow-wrap:anywhere]">{s.tool}</td>
-                      <td className="py-1.5 pr-2 [overflow-wrap:anywhere]">{s.seen_on}</td>
+                      <td className="py-1.5 pr-2 break-words">{s.tool}</td>
+                      <td className="py-1.5 pr-2 break-words">{s.seen_on}</td>
                       <td className="py-1.5 pr-2">
                         {s.price ? showValue(s.price) : "Not in our price list"}{cite(s.price?.source)}{s.price?.kind === "assumption" ? " (assumption)" : ""}
                         {s.price && <span className="block text-[0.75rem] text-muted-foreground">{s.price_label}</span>}
