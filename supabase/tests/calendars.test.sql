@@ -169,7 +169,7 @@ select throws_ok($$insert into appointments (client_id, contact_id, title, start
   '42501', null, 'nor book on a calendar by insert');
 select lives_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Form', now() + interval '2 days', now() + interval '2 days 1 hour' from fx$$,
   'the Book an appointment form''s insert still works');
-select lives_ok($$update appointments set status = 'confirmed' where title = 'Form'$$, 'and marking how it went');
+select lives_ok($$select appointment_status_set((select id from appointments where title = 'Form'), 'confirmed')$$, 'and marking how it went (through appointment_status_set, R5a-3)');
 reset role;
 select throws_ok($$update appointments set notes = 'card 4111 1111 1111 1111' where title = 'By hand'$$,
   'CR020', null, 'notes pass the sensitive-number guard');

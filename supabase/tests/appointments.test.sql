@@ -94,13 +94,13 @@ select lives_ok(
     update fx set ap = (select id from x)$$,
   'staff of A book an appointment on A');
 select is((select count(*) from appointments), 2::bigint, 'staff of A see A''s appointments');
-select lives_ok($$update appointments set status = 'confirmed' where id = (select ap from fx)$$, 'staff of A change one');
+select lives_ok($$select appointment_status_set((select ap from fx), 'confirmed')$$, 'staff of A change one (through appointment_status_set, R5a-3)');
 select throws_ok(
   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select b, kb, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,
   '42501', null, 'staff cannot book on a client they are not assigned');
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 select is((select count(*) from appointments), 0::bigint, 'an outsider sees none');
-select is_empty($$update appointments set status = 'cancelled' returning id$$, 'an outsider changes none'); -- members update the status only (R5a-1 review m4)
+select throws_ok($$update appointments set status = 'cancelled'$$, '42501', null, 'an outsider changes none'); -- no member updates a row directly (R5a-3, C181)
 select is_empty($$delete from appointments returning id$$, 'an outsider deletes none');
 select throws_ok(
   $$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Visit', pg_temp.at(24), pg_temp.at(25) from fx$$,

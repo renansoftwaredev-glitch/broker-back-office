@@ -3667,13 +3667,19 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: undefined
                            },
 "appointment_book":
-{ Args: { "p_booked_via"?: string,"p_calendar": number,"p_contact"?: number,"p_deal"?: number,"p_member"?: string,"p_new"?: Json,"p_notes"?: string,"p_service"?: number,"p_starts_at": string,"p_timezone"?: string }; Returns: number
+{ Args: { "p_anyway"?: boolean,"p_booked_via"?: string,"p_calendar": number,"p_contact"?: number,"p_deal"?: number,"p_member"?: string,"p_new"?: Json,"p_notes"?: string,"p_service"?: number,"p_starts_at": string,"p_timezone"?: string }; Returns: number
                            },
 "appointment_cancel":
 { Args: { "p_id": number,"p_reason"?: string }; Returns: undefined
                            },
 "appointment_move":
 { Args: { "p_id": number,"p_starts_at": string }; Returns: undefined
+                           },
+"appointment_notes_set":
+{ Args: { "p_id": number,"p_notes": string }; Returns: undefined
+                           },
+"appointment_status_set":
+{ Args: { "p_id": number,"p_status": string }; Returns: undefined
                            },
 "approvals_waiting":
 { Args: { "p_client_id"?: number }; Returns: {
