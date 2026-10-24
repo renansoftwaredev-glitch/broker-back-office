@@ -149,6 +149,19 @@ test("a home page that sends readers to another site gets no speed call", { time
   expect(site.asked.map((a) => a.url)).not.toContain("https://elsewhere.example/");
 });
 
+// Fix round 1, M2: robots.txt that cannot be read closes the site, in its own words, never as the site asking not to be read.
+test("a robots.txt that answers 503 gets no page fetch and no speed call, and says it could not be read", { timeout: 60_000 }, async () => {
+  lumen();
+  site.pages.set("https://lumen.example/robots.txt", { status: 503, headers: { "content-type": "text/plain" }, body: "" });
+  const id = await audit("https://lumen.example/");
+  const speed = vi.fn(async () => parseSpeed(PSI));
+  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  expect(site.asked.map((a) => a.url)).toEqual(["https://lumen.example/robots.txt"]);
+  expect(speed).not.toHaveBeenCalled();
+  const states = await checks(id);
+  for (const key of ["speed", "search", "booking", "basics"]) expect(states[key], key).toBe("queued:ROBOTS_UNREADABLE"); // failed once, tried again
+});
+
 test("an internal address is refused before connecting: the checks fail with READER_ADDRESS_REFUSED, after one more try", { timeout: 60_000 }, async () => {
   const id = await audit("https://127.0.0.1/");
   const services = { reader: createReader(), speed: null };

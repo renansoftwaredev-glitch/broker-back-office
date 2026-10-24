@@ -127,9 +127,10 @@ test("a robots-closed page is not requested", async () => {
   expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
 });
 
+// Fix round 1, M2: a robots.txt that could not be read closes the site as ROBOTS_UNREADABLE, never as the site asking (ROBOTS_DISALLOWED).
 test("a robots.txt that answers 5xx closes the site; one that answers 404 opens it", async () => {
   const closed = setup({ "https://lumen.example/robots.txt": { status: 503, body: "" } });
-  expect(await closed.reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED" });
+  expect(await closed.reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_UNREADABLE", html: null });
   const open = setup({ "https://lumen.example/": { status: 200, body: "<p>hi</p>" } });
   expect(await open.reader.page("https://lumen.example/")).toMatchObject({ code: null, html: "<p>hi</p>" });
 });
@@ -225,7 +226,7 @@ test("a robots.txt whose connection fails, or breaks off after its headers, clos
     "https://lumen.example/robots.txt": { status: 200, body: "User-agent: *\nAllow: /\n", reset: true, headers: { "content-type": "text/plain" } },
     "https://lumen.example/": { status: 200, body: "<p>open</p>" },
   });
-  expect(await broken.reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED", html: null });
+  expect(await broken.reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_UNREADABLE", html: null });
   expect(broken.calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
 });
 
@@ -273,6 +274,6 @@ test("an address with credentials is refused before any request", async () => {
 // Review N5: a robots.txt answering 429 asks us to wait, so the site is closed this time (as Google reads it), not opened as a 4xx.
 test("a robots.txt answering 429 closes the site", async () => {
   const { reader, calls } = setup({ "https://lumen.example/robots.txt": { status: 429, body: "" }, "https://lumen.example/": { status: 200, body: "<p>x</p>" } });
-  expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_DISALLOWED" });
+  expect(await reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_UNREADABLE" });
   expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
 });

@@ -27,7 +27,8 @@ export type ReaderCode =
   | "READER_UNREACHABLE"
   | "READER_PLATFORM_REFUSED"
   | "READER_DEFERRED"
-  | "ROBOTS_DISALLOWED";
+  | "ROBOTS_DISALLOWED"
+  | "ROBOTS_UNREADABLE";
 
 // `html` only for a 2xx text/html answer; `hsts` is the final answer's Strict-Transport-Security. A page read only in part keeps what came,
 // marked READER_TOO_LARGE (cut at 2 MB) or READER_PARTIAL (the timer, or the connection broke off after the headers): no absence is drawn
@@ -166,6 +167,9 @@ export function createReader(opts: ReaderOptions = {}): Reader {
     for (let hop = 0; ; hop++) {
       const allowed = await robots(url.origin, notAfter);
       if (allowed.code) return done({ final_url: url.href, code: allowed.code });
+      // closed because robots.txt could not be read (5xx, 429, broken off, too many redirects: robotsFrom's "disallow"), not because the
+      // site asks it (fix round 1, M2): its own reason
+      if (allowed.rules.all === "disallow") return done({ final_url: url.href, code: "ROBOTS_UNREADABLE" });
       if (!isAllowed(allowed.rules, url.pathname)) return done({ final_url: url.href, code: "ROBOTS_DISALLOWED" });
       let answer;
       try {

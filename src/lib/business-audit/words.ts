@@ -20,6 +20,7 @@ const REASONS: Record<string, string> = {
   NOT_SET_UP: "Not set up yet",
   OPTED_OUT: "The site is on the opt-out list",
   ROBOTS_DISALLOWED: "The site asks automated readers not to read this page",
+  ROBOTS_UNREADABLE: "The site's rules for automated readers could not be read",
   READER_URL_REFUSED: "The address cannot be read",
   READER_ADDRESS_REFUSED: "The address points inside a private network",
   READER_PLATFORM_REFUSED: "The address is a social or listing page, not the business's own site",
