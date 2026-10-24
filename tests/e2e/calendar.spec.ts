@@ -29,7 +29,7 @@ const open = async (page: Page, path: string) => {
 const main = (page: Page) => page.getByRole("main");
 const plainWords = async (page: Page) => expect(claimProblems(await main(page).innerText())).toEqual([]);
 const noSidewaysScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-const said = (page: Page) => main(page).getByRole("status").filter({ hasText: /^(Booked|Moved|.*: (cancelled|completed|note saved)\.)/ });
+const said = (page: Page) => main(page).getByRole("status").filter({ hasText: /^(Booked|Moved|.*: (booked|cancelled|completed|note saved)\.)/ });
 const bookDialog = (page: Page) => page.getByRole("dialog", { name: /^Book an appointment/ });
 const appointment = (page: Page, name: string): Locator => main(page).getByRole("button", { name: new RegExp(`^${name}, `) }).first();
 // a free time on the grid: shown where the pointer is, so it is hovered first
@@ -106,6 +106,10 @@ test.describe.serial("calendar page", () => {
     await expect(appointment(page, "Ana Staffcal")).toHaveAccessibleName(/^Ana Staffcal, Install estimate, \w+day, \w+ \d+, 10:00 to 11:00 AM, with e2e-calendar-staff@example\.com, booked$/);
     await expect(appointment(page, "Otto Ownercal")).toHaveAccessibleName(/, Diagnostic visit, .*1:00 to 2:00 PM, with e2e-calendar-owner@example\.com, confirmed$/);
     await expect(main(page).getByRole("navigation", { name: "View" }).getByRole("link", { name: "Week" })).toHaveAttribute("aria-current", "page");
+    // WCAG 2.5.8 (M4): every appointment and free time on the grid is at least 24 px tall, a short one too
+    const heights = await main(page).locator("[data-col]").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    expect(heights.length).toBeGreaterThan(2);
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(24);
     await axe(page);
     await plainWords(page);
 
@@ -127,7 +131,7 @@ test.describe.serial("calendar page", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
     await open(page, `${base()}?view=week&date=${ids.d1}`);
-    await clickFree(page, new RegExp(`^Book ${longDay(ids.d1)} at 3:00 PM: .*Install estimate with ${staffEmail}`));
+    await clickFree(page, new RegExp(`^Book 3:00 PM, ${longDay(ids.d1)}: .*Install estimate with ${staffEmail}`)); // what it shows first (M2)
     const dialog = bookDialog(page);
     await expect(dialog).toBeVisible();
     await dialog.getByLabel("Calendar", { exact: true }).selectOption({ label: "Install estimate" });
@@ -149,13 +153,14 @@ test.describe.serial("calendar page", () => {
     await dialog.getByLabel("Calendar", { exact: true }).selectOption({ label: "Install estimate" });
     await dialog.getByLabel("Day", { exact: true }).fill(ids.d1);
     await dialog.getByRole("radio", { name: "Another time" }).check({ force: true });
-    await dialog.getByLabel("Time", { exact: true }).fill("10:00");
+    await expect(dialog.getByRole("group", { name: /^Free times on \w+day, \w+ \d+ \(Central Time\)$/ })).toBeVisible(); // whose time it is (M1)
+    await dialog.getByLabel("Time (Central Time)", { exact: true }).fill("10:00");
     await pickContact(dialog, "Kim Booker");
     await dialog.getByRole("button", { name: "Book 10:00 AM" }).click();
     await expect(dialog.getByText("That time was just taken. Pick another time.")).toBeVisible(); // Ana's: never booked anyway
     await expect(dialog.getByRole("button", { name: "Book anyway" })).toHaveCount(0);
 
-    await dialog.getByLabel("Time", { exact: true }).fill("19:00");
+    await dialog.getByLabel("Time (Central Time)", { exact: true }).fill("19:00");
     await dialog.getByRole("button", { name: "Book 7:00 PM" }).click();
     const ask = dialog.getByRole("alert");
     await expect(ask).toHaveText(/That time is outside Install estimate's booking hours\. Book anyway\?/);
@@ -200,6 +205,8 @@ test.describe.serial("calendar page", () => {
     await cancel.getByRole("button", { name: "Cancel appointment" }).click();
     await expect(said(page)).toHaveText("Ana Staffcal: cancelled.");
     await expect(appointment(page, "Ana Staffcal")).toBeHidden(); // the grid shows the time people hold
+    await expect(ana.getByRole("heading", { name: "Ana Staffcal" })).toBeFocused(); // the panel stays on it, focus on its name (M3)
+    await expect(ana.getByLabel("Status")).toHaveValue("cancelled");
     expect(sql<{ status: string; cancel_reason: string }>(`select status, cancel_reason from appointments where title = 'Install estimate' and client_id = ${clientId} and cancel_reason is not null`)).toEqual([
       { status: "cancelled", cancel_reason: "Customer called" },
     ]);
@@ -234,7 +241,14 @@ test.describe.serial("calendar page", () => {
     await axe(page);
     await plainWords(page);
     await table.getByRole("button", { name: /^Ana Staffcal, / }).click();
-    await expect(main(page).getByRole("complementary", { name: "Ana Staffcal" })).toContainText("Cancelled: Customer called");
+    const cancelled = main(page).getByRole("complementary", { name: "Ana Staffcal" });
+    await expect(cancelled).toContainText("Cancelled: Customer called");
+    // set on again (EN386 (2)): its time is free, so it is booked again, and appointment.booked goes out again for its reminders
+    await cancelled.getByLabel("Status").selectOption("booked");
+    await cancelled.getByRole("button", { name: "Save status" }).click();
+    await expect(said(page)).toHaveText("Ana Staffcal: booked.");
+    expect(sql<{ n: number }>(`select count(*)::int as n from private.automation_events e join appointments a on a.id = e.subject_id
+                                 where e.kind = 'appointment.booked' and e.subject_type = 'appointment' and a.contact_id = (select id from contacts where client_id = ${clientId} and first_name = 'Ana')`)[0]!.n).toBe(2);
   });
 
   test("at 390 the week is an agenda with no sideways scroll; an appointment opens on its own with a way back", async ({ page }) => {
@@ -243,9 +257,9 @@ test.describe.serial("calendar page", () => {
     await open(page, `${base()}?view=week&date=${ids.d1}`);
     await noSidewaysScroll(page);
     const day = main(page).getByRole("region").filter({ has: page.getByRole("heading", { level: 3 }) }).filter({ hasText: "Otto Ownercal" });
-    await expect(day.getByRole("button", { name: /^Otto Ownercal, / })).toBeVisible();
+    await expect(day.getByRole("button", { name: /^1:00 PM, Otto Ownercal, / })).toBeVisible(); // the row shows its time first (M2)
     await axe(page);
-    await day.getByRole("button", { name: /^Otto Ownercal, / }).click();
+    await day.getByRole("button", { name: /^1:00 PM, Otto Ownercal, / }).click();
     await expect(main(page).getByRole("complementary", { name: "Otto Ownercal" })).toBeVisible();
     await noSidewaysScroll(page);
     await axe(page);
@@ -253,7 +267,7 @@ test.describe.serial("calendar page", () => {
     await expect(main(page).getByRole("complementary")).toHaveCount(0);
     await main(page).getByLabel("Calendar", { exact: true }).selectOption({ label: "Install estimate" });
     await expect(page).toHaveURL(/cal=\d+/);
-    await expect(main(page).getByRole("button", { name: /^Otto Ownercal, / })).toHaveCount(0);
+    await expect(main(page).getByRole("button", { name: /Otto Ownercal, / })).toHaveCount(0);
   });
 
   test("Book from a contact, a deal (linked to it) and a Conversations thread", async ({ page }) => {
@@ -275,8 +289,21 @@ test.describe.serial("calendar page", () => {
     await section.getByRole("button", { name: "Book appointment" }).click();
     await expect(bookDialog(page)).toHaveAccessibleName("Book an appointment for Kim Booker");
     await bookFirstFree("Diagnostic visit");
-    await expect(section.getByRole("status")).toHaveText(/^Booked Kim Booker: .* at 11:00 AM\.$/);
+    await expect(section.getByRole("status").first()).toHaveText(/^Booked Kim Booker: .* at 11:00 AM\.$/);
     await expect(section.getByRole("list", { name: "Upcoming appointments" })).toContainText("Diagnostic visit");
+    // Record a past visit (EN386 (1)): completed, no reminders, on the timeline
+    await section.getByRole("button", { name: "Record a past visit" }).click();
+    const record = page.getByRole("dialog", { name: "Record a past visit" });
+    await record.getByLabel("What it was").fill("Filter swap");
+    await record.getByLabel("When (Central Time)").fill(`${chicagoDay(-1)}T10:00`);
+    await axe(page);
+    await record.getByRole("button", { name: "Record visit" }).click();
+    await expect(record).toBeHidden();
+    await expect(section.getByRole("status").filter({ hasText: "Recorded" })).toHaveText("Recorded: Filter swap.");
+    await expect(section.getByRole("list", { name: "Past appointments" }).getByRole("listitem").filter({ hasText: "Filter swap" })).toContainText("Completed");
+    await expect(page.getByRole("region", { name: "Activity" })).toContainText('Visit recorded: "Filter swap"');
+    expect(sql<{ n: number }>(`select count(*)::int as n from private.automation_events e join appointments a on a.id = e.subject_id
+                                 where e.subject_type = 'appointment' and a.title = 'Filter swap' and a.client_id = ${clientId}`)[0]!.n).toBe(0); // no reminders
 
     await open(page, `/clients/${clientId}/opportunities/${ids.deal}`);
     await page.getByRole("region", { name: "Appointments" }).getByRole("button", { name: "Book appointment" }).click();
@@ -305,6 +332,13 @@ test.describe.serial("calendar page", () => {
     await expect(appointment(page, "Kim Booker")).toBeVisible();
     await expect(main(page).getByRole("button", { name: /^Otto Ownercal, / })).toHaveCount(0);
     await expect(main(page).getByRole("link", { name: "Calendar settings" })).toHaveCount(0);
+    // EN386 (3): on a contact page, Mark buttons only on their own calendar's appointments, none on the owner's
+    await open(page, `/clients/${clientId}/contacts/${ids.kim}`);
+    const visits = page.getByRole("region", { name: "Appointments" });
+    await expect(visits.getByRole("button", { name: /^Mark completed: Install estimate, / }).first()).toBeVisible();
+    await expect(visits.getByRole("list", { name: "Upcoming appointments" })).toContainText("Diagnostic visit");
+    await expect(visits.getByRole("button", { name: /^Mark (completed|no-show): Diagnostic visit, / })).toHaveCount(0);
+    await open(page, `${base()}?view=week&date=${ids.d1}`);
     await main(page).getByRole("button", { name: "Book appointment" }).click();
     await expect(bookDialog(page).getByLabel("Calendar", { exact: true }).getByRole("option")).toHaveText(["Install estimate"]);
     await axe(page);
@@ -315,10 +349,11 @@ test.describe.serial("calendar page", () => {
     await loginWithMfa(page, owner);
     await open(page, `${base()}?view=week&date=${ids.d1}`);
     // one tab stop in the grid; the arrows move between times (up, down) and days (left or right: the next day may be in the next week)
-    await appointment(page, "Kim Booker").focus();
+    // Kim's 3:00 PM on tomorrow's column (Kim also has the visit recorded yesterday in this week)
+    await main(page).getByRole("button", { name: new RegExp(`^Kim Booker, Install estimate, ${longDay(ids.d1)}, 3:00 to 4:00 PM`) }).focus();
     await page.keyboard.press("ArrowUp");
     const focused = page.locator(":focus");
-    await expect(focused).toHaveAccessibleName(new RegExp(`^Book ${longDay(ids.d1)} at 2:00 PM: `)); // Otto's 1:00 ends at 2:00
+    await expect(focused).toHaveAccessibleName(new RegExp(`^Book 2:00 PM, ${longDay(ids.d1)}: `)); // Otto's 1:00 ends at 2:00
     await expect(focused).toHaveAttribute("tabindex", "0"); // the grid's one tab stop moved with it
     await page.keyboard.press("ArrowDown");
     await expect(focused).toHaveAccessibleName(/^Kim Booker, /);
@@ -327,7 +362,7 @@ test.describe.serial("calendar page", () => {
     await expect(bookDialog(page).getByRole("radio", { name: "2:00 PM", exact: true })).toBeChecked();
     await page.keyboard.press("Escape");
     await expect(bookDialog(page)).toBeHidden();
-    await expect(focused).toHaveAccessibleName(new RegExp(`^Book ${longDay(ids.d1)} at 2:00 PM: `)); // focus is back on it
+    await expect(focused).toHaveAccessibleName(new RegExp(`^Book 2:00 PM, ${longDay(ids.d1)}: `)); // focus is back on it
     const from = await focused.getAttribute("data-col");
     await page.keyboard.press(from === "6" ? "ArrowLeft" : "ArrowRight");
     expect(await focused.getAttribute("data-col")).not.toBe(from);
