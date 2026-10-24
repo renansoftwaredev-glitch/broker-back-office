@@ -198,7 +198,7 @@ test("the connected account's own calendar is read event by event: free, decline
   await poll(clientId);
   const windowed = calendar.lists.filter((q) => q.timeMin !== undefined);
   expect(windowed).toHaveLength(1);
-  expect(windowed[0]).toMatchObject({ singleEvents: "true", fields: expect.stringContaining("transparency") });
+  expect(windowed[0]).toMatchObject({ singleEvents: "true", orderBy: "startTime", fields: expect.stringContaining("transparency") });
   expect(windowed[0]!.fields).not.toMatch(/summary|description|email/); // times and status only
   // the owner is read event by event, so free/busy is asked about the staff member only
   expect((calendar.freeBusyQueries[0] as { items: { id: string }[] }).items).toEqual([{ id: staffEmail }]);
@@ -211,6 +211,23 @@ test("the connected account's own calendar is read event by event: free, decline
   expect(await freeStarts(ownerCalendar, start, start + 9 * HOUR)).toEqual(hours(1, 2, 3, 4, 5, 6, 7));
   // and it moves back onto its own event's hour
   must(await as(owner, () => moveAppointment({ id, startsAt: iso(start + 4 * HOUR) })));
+});
+
+test("fix round 1, m3: past the cap, the account's own calendar keeps its soonest events, and the log says so", async () => {
+  calendar.accountEmail = ownerEmail;
+  const { clientId, ownerCalendar } = await busyClient("Busy capped");
+  const start = hourAhead(2);
+  // 11 events, added furthest first; 10 pages of 1 is the read's cap here
+  for (let n = 10; n >= 0; n--) calendar.put({ id: `ev${n}aaaaa`, status: "confirmed", start: { dateTime: iso(start + n * DAY) }, end: { dateTime: iso(start + n * DAY + HOUR) } });
+  calendar.pageSize = 1;
+  try {
+    await poll(clientId);
+  } finally {
+    calendar.pageSize = 250;
+  }
+  expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([]); // the soonest is read
+  expect(await freeStarts(ownerCalendar, start + 10 * DAY, start + 10 * DAY + HOUR)).toEqual([iso(start + 10 * DAY)]); // the furthest is past the cap
+  expect(logged.map((args) => [args[0], (args[1] as { code?: string }).code])).toEqual([["google busy: the account's own calendar has more events than one read takes", "BUSY_EVENTS_CAPPED"]]);
 });
 
 test("a booking reads the day again: a time busy in Google a minute ago is refused, and the next times are still offered", async () => {

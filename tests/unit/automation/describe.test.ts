@@ -162,6 +162,7 @@ const NOT_REASONS: Record<string, string> = {
   PAGE_CERTIFICATE: "a page whose security certificate is not valid",
   // Task R5b-1: a booking that stopped waiting for Google's busy times; logged by code, never a run's reason
   GOOGLE_BUSY_SLOW: "a booking made on the busy times already saved because Google was slow",
+  BUSY_EVENTS_CAPPED: "a connected Google calendar with more events in the window than one read takes (logged; fix round 1, m3)",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);

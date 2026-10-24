@@ -152,7 +152,9 @@ async function freeBusy(headers: Headers, ids: string[], from: number, to: numbe
   return readFreeBusy(await response.json().catch(() => null), ids);
 }
 
-// The account's own events in the window, page by page (each instance of a repeating event on its own), fields limited to times and status.
+// The account's own events in the window, page by page (each instance of a repeating event on its own), soonest first (fix round 1, m3:
+// orderBy startTime, which singleEvents allows, so a calendar past the cap loses its furthest events, never the near ones), fields limited
+// to times and status.
 async function ownBusy(headers: Headers, clientId: number, from: number, to: number, deadline: number): Promise<BusyRange[]> {
   const busy: BusyRange[] = [];
   let pageToken: string | undefined;
@@ -161,6 +163,7 @@ async function ownBusy(headers: Headers, clientId: number, from: number, to: num
       timeMin: new Date(from).toISOString(),
       timeMax: new Date(to).toISOString(),
       singleEvents: "true",
+      orderBy: "startTime",
       maxResults: "250",
       fields: "items(id,status,transparency,start,end,attendees(self,responseStatus)),nextPageToken,timeZone",
     });
@@ -171,7 +174,8 @@ async function ownBusy(headers: Headers, clientId: number, from: number, to: num
     pageToken = answer.nextPageToken;
     if (!pageToken) return busy;
   }
-  // ponytail: a calendar with more than 2,500 events in the window keeps what the first pages hold; the rest is read on no later poll
+  // ponytail: a calendar with more than 2,500 events in the window keeps the soonest 2,500; the log says so (codes and ids only)
+  console.error("google busy: the account's own calendar has more events than one read takes", { code: "BUSY_EVENTS_CAPPED", clientId });
   return busy;
 }
 

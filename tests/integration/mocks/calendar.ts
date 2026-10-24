@@ -135,6 +135,15 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
           return event.status !== "cancelled" && Date.parse(start?.dateTime ?? start?.date ?? "") < to && Date.parse(end?.dateTime ?? end?.date ?? "") > from - 86_400_000;
         };
         const ids = [...mock.events.keys()].filter((id) => (changedAt.get(id) ?? 0) > since && (query.timeMin === undefined || inWindow(mock.events.get(id)!)));
+        // orderBy=startTime: soonest first, and only with singleEvents=true (Google's rule)
+        if (query.orderBy === "startTime") {
+          if (query.singleEvents !== "true") return answer(400, error(400, "invalid", "The requested ordering is not available for the particular query."));
+          const startOf = (id: string) => {
+            const start = mock.events.get(id)!.start as { dateTime?: string; date?: string } | undefined;
+            return Date.parse(start?.dateTime ?? start?.date ?? "");
+          };
+          ids.sort((a, b) => startOf(a) - startOf(b));
+        }
         page = { ids, offset: 0, sync: version };
       }
       const size = Math.min(Number(query.maxResults ?? 250) || 250, mock.pageSize);
