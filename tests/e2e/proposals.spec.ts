@@ -5,7 +5,7 @@ import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
 import { APP_URL } from "./app-url";
-import { axe, type Credentials, hydrated, loginWithMfa, openPart, script } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openPart, script } from "./helpers";
 import {
   addMemberToAgency,
   assignClients,
@@ -595,6 +595,69 @@ test.describe.serial("proposals", () => {
       await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
       await expect(notice).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Send proposal" })).toBeEnabled();
+    });
+
+    // Audit Task 14 (spec §10): a reviewed audit of the deal's business (seeded as the review freezes one: the frozen report, a tool it saw)
+    // feeds the proposal. The editor's "Use audit findings" puts its gaps first and its tool in Current tools; the send reads the audit
+    // again through row-level security, and the prospect reads What we found as section 01, each gap labelled Seen with its source.
+    test("the proposal editor uses the audit findings and the sent proposal shows What we found first", async ({ page, browser }) => {
+      const deal = await seedDeal(clientId, { name: "Bright Air deal", stageKey: "discovery_held", custom: { industry: "HVAC" }, company: "Bright Air", contactFirst: "Kim", contactLast: "Ng", ownerEmail: owner.email });
+      const BOOK = "We did not find a way to book online on the 4 pages we read.";
+      const CALL = "Our call on Oct 20, 2026 at 2:14 pm rang out.";
+      const report = {
+        v: 1, business: "Bright Air", url: "https://bright-e2e.example/", city: null, checked_on: "2026-10-20", prepared_by: "E2E Agency",
+        glance: { gaps: 2, save: null, largest_gain: null }, needs: [], gains: [], not_checked: [], more: 0, method: "How we checked: what each gap names.", evidence_page: null,
+        lacks: [{ n: 1, key: "call_not_answered", sentence: CALL, source: 1 }, { n: 2, key: "no_online_booking", sentence: BOOK, source: 2 }],
+        save: [{ tool: "Calendly", seen_on: "bright-e2e.example", price: { value: 1000, unit: "money", kind: "sourced", source: 3 }, unit: "per seat", per_user: true, price_label: "List price", counted: true, reason: null }],
+        save_total: null, save_total_unit: null,
+        sources: [
+          { name: "Our test calls and texts", url: null, date: "Oct 20, 2026", kind: "what we observed" },
+          { name: "The pages of your site we read", url: "https://bright-e2e.example/", date: "Oct 20, 2026", kind: "what we observed" },
+          { name: "Calendly Standard, list price", url: "https://calendly.com/pricing", date: "Oct 8, 2026", kind: "catalog price" },
+        ],
+      };
+      localQuery(`
+        with a as (insert into public.business_audits (client_id, company_id, url, status, started_at, reviewed_at, report)
+                   select o.client_id, o.company_id, 'https://bright-e2e.example/', 'done', now() - interval '1 day', now(), '${JSON.stringify(report)}'::jsonb
+                   from public.opportunities o where o.id = ${deal} returning id, client_id, company_id),
+             e as (insert into public.business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at)
+                   select client_id, id, 'tools', 'page', 'https://bright-e2e.example/', now() - interval '1 day' from a returning id, client_id, audit_id)
+        insert into public.business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, tool, evidence_ids, measured_at)
+        select e.client_id, e.audit_id, a.company_id, 'tools', 'tool_seen', 'info', 1, 'We saw a booking tool on your home page.',
+               '{"name":"Calendly","catalog":"Calendly"}'::jsonb, array[e.id], now() - interval '1 day' from e, a returning id`);
+      await loginWithMfa(page, owner);
+      await page.goto(`/clients/${clientId}/opportunities/${deal}/proposal`);
+      await hydrated(page);
+      const check = page.getByRole("group", { name: "Business check" });
+      await check.getByRole("button", { name: /^Use audit findings \(reviewed \w{3} \d{1,2}, \d{4}\)$/ }).click();
+      await expect(check.getByRole("status")).toHaveText("Added 2 findings and 1 tool from the audit. Save to keep them.");
+      await expect(check.getByRole("button", { name: "Stop using the audit findings" })).toBeFocused(); // the button pressed is gone
+      await expect(check).toContainText("Using 2 findings from the audit.");
+      await expect(page.getByRole("group", { name: "Tool 1" }).getByLabel("Tool", { exact: true })).toHaveValue("calendly-standard");
+      const preview = page.getByRole("region", { name: "Preview" });
+      await expect(preview.getByRole("heading", { level: 3 }).first()).toHaveText("01 What we found");
+      await axe(page);
+      await page.getByRole("button", { name: "Save proposal" }).click();
+      await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Send proposal" }).click();
+      await expect(page.getByText("Sent version 1.")).toBeVisible();
+      const sent = await page.getByLabel("Proposal link").inputValue();
+
+      const prospect = await (await browser.newContext()).newPage();
+      await prospect.goto(sent);
+      await hydrated(prospect);
+      const headings = prospect.getByRole("heading", { level: 2 });
+      await expect(headings.nth(1)).toHaveText("01 What we found");
+      await expect(headings.nth(2)).toHaveText("02 What you need and why");
+      const found = prospect.getByRole("region", { name: "01 What we found" });
+      await expect(found).toContainText("What we observed when we checked your business on Oct 20, 2026.");
+      await expect(found.getByRole("listitem")).toHaveText([`${CALL} Seen Source 1`, `${BOOK} Seen Source 2`]);
+      await expect(prospect.getByRole("region", { name: "At a glance" }).getByRole("definition").filter({ hasText: "something we observed on your site, in a test or on a public listing." })).toBeVisible();
+      await expect(prospect.locator("#source-1")).toContainText("Our test calls and texts, what we observed, Oct 20, 2026");
+      await expect(prospect.getByText("The figures in section 3 are estimates", { exact: false })).toBeVisible();
+      await axe(prospect);
+      await prospect.setViewportSize({ width: 390, height: 844 });
+      expect(await prospect.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     });
 
     // FR33: the funding pack is internal, so the industry picker never offers it. Its ROI block stays in code, and the unit tests still

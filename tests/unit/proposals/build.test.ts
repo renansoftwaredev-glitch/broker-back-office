@@ -5,7 +5,8 @@ import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
 import { loadAllPacks } from "@/lib/packs/load";
 import { MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_MESSAGE, type ModuleKey } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, offerSchema } from "@/lib/proposals/offer";
-import { buildProposal, factsCheck, NOT_PROMISED, planOption, readProposalView, renderedEstimates, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+import type { AuditForProposal } from "@/lib/business-audit/for-proposal";
+import { AUDIT_GONE, buildProposal, factsCheck, NOT_PROMISED, NOT_PROMISED_AFTER_FOUND, planOption, readProposalView, renderedEstimates, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
 
 const pack = roiPack("hvac");
@@ -543,4 +544,67 @@ test("a funding-pack proposal carries the same Option A and B cards as the Plans
   const at = { locations: draft.locations, discountBp: offer.annual_discount_bp, onboardingDays: offer.terms.onboarding_days, today: "2026-10-09" };
   expect(c.options!.a).toEqual(planOption(offer.plans.growth, "growth", "Option A", at, live("crm", "ai_agents")));
   expect(c.options!.b).toEqual(planOption(offer.plans.starter, "starter", "Option B", at, live("crm", "ai_agents")));
+});
+
+// ---------------------------------------------------------------- Audit Task 14: What we found (spec §10.3)
+
+const audit: AuditForProposal = {
+  id: 9, checked_on: "2026-10-08", reviewed_at: "2026-10-08T20:00:00Z", tools: [],
+  findings: [
+    { id: 1, sentence: "Our call on Oct 8, 2026 at 2:14 pm rang out.", source: { name: "Our test calls and texts", url: null, date: "Oct 8, 2026", kind: "what we observed" } },
+    { id: 2, sentence: "We did not find a way to book online on the 9 pages we read.", source: { name: "The pages of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" } },
+    { id: 3, sentence: "Your home page has no title.", source: { name: "A page of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" } },
+  ],
+};
+const usingAudit = (found: number[], over: Partial<BuildInput> = {}) => build({ draft: { ...draft, audit: { id: 9, found } }, audit, ...over });
+
+test("found lists the chosen audit findings first, each citing what we observed, and its sources come first", () => {
+  const { content: c, blockers, warnings } = usingAudit([1, 2, 3]);
+  expect(blockers).toEqual([]);
+  expect(warnings).not.toContain(AUDIT_GONE);
+  expect(c!.found).toEqual({ checked_on: "2026-10-08", items: [
+    { sentence: audit.findings[0]!.sentence, source: 1 }, { sentence: audit.findings[1]!.sentence, source: 2 }, { sentence: audit.findings[2]!.sentence, source: 2 },
+  ] });
+  // one entry per link: both pages of the site share the address, so the second and third gaps cite one source
+  expect(c!.sources.slice(0, 2)).toEqual([audit.findings[0]!.source, audit.findings[1]!.source]);
+  expect(c!.guarantee!.not_promised).toBe(NOT_PROMISED_AFTER_FOUND); // money is section 3 once What we found leads
+  expect(NOT_PROMISED_AFTER_FOUND).toContain("The figures in section 3 are estimates");
+  expect(factsCheck(c!)).toEqual([]);
+  // the gap numbers chosen, in the report's order; a number the audit does not have is dropped
+  expect(usingAudit([3, 7]).content!.found!.items.map((i) => i.sentence)).toEqual([audit.findings[2]!.sentence]);
+  expect(usingAudit([]).content!.found).toBeUndefined();
+});
+
+test("factsCheck fails when a found item has no source, or cites one that is not what we observed", () => {
+  const c = usingAudit([1, 2]).content!;
+  expect(factsCheck({ ...c, found: { ...c.found!, items: [{ sentence: "x", source: 0 }] } })).toContain("found.items.0: a finding has no source");
+  expect(factsCheck({ ...c, found: { ...c.found!, items: [{ sentence: "x", source: c.sources.length + 1 }] } })).toContain("found.items.0: a finding has no source");
+  const sources = c.sources.map((s, i) => (i === 0 ? { ...s, kind: "third-party figure" } : s));
+  expect(factsCheck({ ...c, sources })).toEqual(expect.arrayContaining(["found.items.0: a finding cites a source that is not what we observed"]));
+});
+
+test("a snapshot without found builds and renders as before: no found key, section 2 in what we do not promise", () => {
+  const plain = content();
+  expect("found" in plain).toBe(false);
+  expect(plain.guarantee!.not_promised).toBe(NOT_PROMISED);
+  // an audit loaded but not named by the draft changes nothing
+  expect(content({ audit })).toEqual(plain);
+});
+
+test("a draft naming an audit that no longer reads (or another one) goes without What we found, with a warning", () => {
+  for (const loaded of [null, { ...audit, id: 10 }]) {
+    const r = usingAudit([1, 2], { audit: loaded });
+    expect(r.content!.found).toBeUndefined();
+    expect(r.warnings).toContain(AUDIT_GONE);
+    expect(r.blockers).toEqual([]);
+  }
+});
+
+test("with What we found first, the headline's formulas name the money and time sections by their new numbers", () => {
+  const plain = content();
+  const c = usingAudit([1]).content!;
+  expect(plain.headline.money!.base.formula).toBe("Section 2 monthly total, rounded down to $100");
+  expect(c.headline.money!.base.formula).toBe("Section 3 monthly total, rounded down to $100");
+  expect(plain.headline.hours!.base.formula).toBe("Section 4, rounded down to whole hours");
+  expect(c.headline.hours!.base.formula).toBe("Section 5, rounded down to whole hours");
 });

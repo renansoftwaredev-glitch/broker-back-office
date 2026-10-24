@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
-import { NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
+import { FOUND_TITLE, NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
 import { labelWord, pct, showValue, usd, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
 import { dayWords } from "@/lib/format";
 import { type PlanKey, usdExact } from "@/lib/proposals/offer";
@@ -25,6 +25,8 @@ const LEGEND = [
   ["Assumption", "a number we chose; replace it with yours."],
   ["Computed", "arithmetic on the numbers shown, with its formula."],
 ] as const;
+// Audit Task 14: a proposal with "What we found" also explains its label.
+const SEEN = ["Seen", "something we observed on your site, in a test or on a public listing."] as const;
 
 const LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 type Level = (typeof LEVELS)[number];
@@ -334,9 +336,10 @@ export function ProposalView({
     </div>
   );
 
-  const { money, software, time, proof, options, guarantee } = c;
-  // Sections are numbered in reading order; money is always 02, which "What we do not promise" cites as section 2.
-  const order = ["needs", "money", "software", "time", ...(proof ? ["proof"] : []), ...(proposal && options ? ["options"] : []), ...(proposal && guarantee ? ["guarantee"] : []), "next-steps", "sources"];
+  const { found, money, software, time, proof, options, guarantee } = c;
+  // Sections are numbered in reading order; money is 02, which "What we do not promise" cites as section 2, or 03 after "What we found"
+  // (Audit Task 14), which the snapshot's own words then cite.
+  const order = [...(found ? ["found"] : []), "needs", "money", "software", "time", ...(proof ? ["proof"] : []), ...(proposal && options ? ["options"] : []), ...(proposal && guarantee ? ["guarantee"] : []), "next-steps", "sources"];
   const no = (key: string) => order.indexOf(key) + 1;
   const section = (key: string, title: string, body: ReactNode, className = "") => (
     <section aria-labelledby={`${at}${key}`} className={className ? `pv-wrap pv-sec ${className}` : "pv-wrap pv-sec"}>
@@ -471,7 +474,7 @@ export function ProposalView({
           <div className="pv-key">
             <Sub className="pv-serif pv-keyTitle">How to read the numbers</Sub>
             <dl>
-              {LEGEND.map(([term, meaning]) => (
+              {[...LEGEND, ...(found ? [SEEN] : [])].map(([term, meaning]) => (
                 <div key={term}>
                   <dt>{term}</dt>
                   <dd>{meaning}</dd>
@@ -486,6 +489,24 @@ export function ProposalView({
             <p className="pv-note">{c.note}</p>
           </aside>
         )}
+
+        {/* Audit Task 14: the reviewed audit's gaps, each with its label and its source. */}
+        {found &&
+          section(
+            "found",
+            FOUND_TITLE,
+            <>
+              <p>{`What we observed when we checked your business on ${day(found.checked_on)}.`}</p>
+              <ul className="pv-found">
+                {found.items.map((item, i) => (
+                  <li key={i}>
+                    {item.sentence} <span className="pv-lb">Seen</span> {cite(item.source)}
+                  </li>
+                ))}
+              </ul>
+            </>,
+            "pv-first",
+          )}
 
         {section(
           "needs",
@@ -530,7 +551,7 @@ export function ProposalView({
               ))}
             </tbody>
           </table>,
-          "pv-first",
+          found ? "" : "pv-first",
         )}
 
         {/* Reading order (and so source order): counted rows, one-time, total, gross profit, break-even, planned rows last. */}

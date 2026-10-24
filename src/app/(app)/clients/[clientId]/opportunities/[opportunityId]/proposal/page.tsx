@@ -3,9 +3,12 @@ import { PageHeader } from "@/components/page-header";
 import { Collapsible } from "@/components/collapsible";
 import { ProposalEditor } from "@/components/proposal-editor";
 import { ProposalView } from "@/components/proposal-view";
+import { loadAuditForProposal } from "@/lib/business-audit/for-proposal";
 import { stripeConfigured } from "@/lib/connectors/stripe/client";
 import { canManageBilling, getClient, getMemberRoles, one, parseId, row } from "@/lib/data/load";
+import { dayIn } from "@/lib/format";
 import { readProposalView } from "@/lib/proposals/build";
+import { CATALOG } from "@/lib/proposals/catalog";
 import { draftSchema, prefillDraft } from "@/lib/proposals/draft";
 import { loadOffer, loadRoiPacks } from "@/lib/proposals/load";
 import { versionDays } from "@/lib/proposals/status";
@@ -47,6 +50,11 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
     ? stored.data
     : prefillDraft({ business: one(deal.companies)?.name ?? "", person: [contact?.first_name, contact?.last_name].filter(Boolean).join(" "), custom }, packs);
   const versions = [...(proposal?.proposal_versions ?? [])].sort((a, b) => b.version - a.version);
+  // Audit Task 14: the newest reviewed audit of this deal's business (for "Use audit findings") and the one the saved draft uses, read with
+  // the member's own session; only an audit of this deal's company or of the deal itself
+  const usedId = stored?.success ? stored.data.audit?.id : undefined;
+  const latest = await loadAuditForProposal(supabase, clientId, id, CATALOG);
+  const used = usedId === undefined ? null : usedId === latest?.id ? latest : await loadAuditForProposal(supabase, clientId, id, CATALOG, usedId);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -63,6 +71,8 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
         agencyName={agencyName}
         today={today}
         cardPayments={stripeConfigured() && agency?.alert_client_id === clientId} // review M5: the agency's own client only
+        audit={used}
+        latestAudit={latest && { audit: latest, reviewed: dayIn(latest.reviewed_at, client.timezone) }}
       />
 
       <section aria-labelledby="sent-versions-heading" className="flex flex-col gap-3">

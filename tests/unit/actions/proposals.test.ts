@@ -157,6 +157,39 @@ test("a database error is a plain message and never logs the token", async () =>
   expect(spy).toHaveBeenCalledWith("could not send the proposal", { code: "XX000", message: "boom" });
 });
 
+// Audit Task 14: a draft that uses a reviewed audit. The send reads it again through the member's own session (the deal's company, then
+// the audit of that company or of the deal), and the snapshot leads with What we found; the browser sends only the gap numbers.
+test("a send of a draft that uses an audit reads the audit through row-level security and the snapshot has What we found", async () => {
+  const report = {
+    v: 1, checked_on: "2026-10-08", save: [],
+    lacks: [{ n: 1, key: "no_online_booking", sentence: "We did not find a way to book online on the 9 pages we read.", source: 1 }],
+    sources: [{ name: "The pages of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" }],
+  };
+  fake.ok("proposals.select", { ...proposal, draft: { ...draft, audit: { id: 9, found: [1] } } });
+  fake.ok("opportunities.select", { company_id: 31 });
+  fake.ok("business_audits.select", { id: 9, report, reviewed_at: "2026-10-08T20:00:00Z", business_audit_findings: [] });
+  const r = await send();
+  expect(r.ok).toBe(true);
+  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "status", "done"], ["or", "company_id.eq.31,opportunity_id.eq.21"], ["eq", "id", 9]]));
+  const content = payload(fake.one("rpc.proposal_send")).p_content as { found?: unknown; sources: { kind: string }[] };
+  expect(content.found).toEqual({ checked_on: "2026-10-08", items: [{ sentence: report.lacks[0]!.sentence, source: 1 }] });
+  expect(content.sources[0]).toEqual(report.sources[0]);
+  // the audit is read before the service role issues the link
+  const order = fake.calls.map((c) => c.key);
+  expect(order.indexOf("business_audits.select")).toBeLessThan(order.indexOf("rpc.proposal_issue_token"));
+});
+
+test("a draft without an audit reads none; one whose audit no longer reads sends without What we found", async () => {
+  await send();
+  expect(fake.all("business_audits.select")).toEqual([]);
+  fake.calls = [];
+  fake.ok("proposals.select", { ...proposal, draft: { ...draft, audit: { id: 9, found: [1] } } });
+  fake.ok("opportunities.select", { company_id: 31 });
+  fake.ok("business_audits.select", null);
+  expect((await send()).ok).toBe(true);
+  expect(payload(fake.one("rpc.proposal_send")).p_content).not.toHaveProperty("found");
+});
+
 // ---------------------------------------------------------------- saveProposalDraft
 
 test("saveProposalDraft takes created_by from the session and validates the draft", async () => {

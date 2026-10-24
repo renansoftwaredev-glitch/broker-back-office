@@ -182,3 +182,16 @@ test("the missed-call test: each blank one errors, a day must exist, 1000 calls 
   expect(at({ recording_url: "https://example.com/rec.mp3" })).toEqual(["missed_call_test.recording_url: Add the date, calls placed and calls answered, or clear this link."]);
   expect(at({ date: "2026-10-07", placed: "10", answered: "4", recording_url: `https://example.com/${"a".repeat(500)}` })).toEqual(["missed_call_test.recording_url: Use 500 characters or fewer"]);
 });
+
+// Audit Task 14 (spec §10.1): the reviewed audit a draft uses and its gap numbers, at most 6. A stored draft from before has no such key.
+test("a stored draft without the audit key still parses; one with it takes a positive audit id and at most 6 gap numbers", () => {
+  const before = empty();
+  expect("audit" in before).toBe(false); // prefill uses no audit
+  expect(draftSchema.safeParse(before).success).toBe(true);
+  expect(parse({ audit: null }).success).toBe(true);
+  expect(parse({ audit: { id: 9, found: [1, 2, 3, 4, 5, 6] } }).success).toBe(true);
+  expect(parse({ audit: { id: 9, found: [1, 2, 3, 4, 5, 6, 7] } }).success).toBe(false);
+  for (const bad of [{ id: 0, found: [] }, { id: 9, found: [0] }, { id: 9, found: [1.5] }, { id: 9 }, { id: 9, found: [], extra: true }]) {
+    expect(draftSchema.safeParse({ ...before, audit: bad }).success, JSON.stringify(bad)).toBe(false);
+  }
+});

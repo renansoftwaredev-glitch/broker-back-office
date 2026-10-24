@@ -158,6 +158,18 @@ test("Twilio (Task 27): the status route and the connections actions are on the 
   for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
 });
 
+// Audit Task 14 (refresh §T14): proposals.ts is on the allow-list for the link's token. The send reads the audit a draft uses with the
+// member's own session first (loadAuditForProposal, row-level security), never with the service role, and the feed holds no service role.
+test("proposals (Audit Task 14): the send reads the draft's audit with the member's session before the service role issues the link", () => {
+  const text = readFileSync("src/lib/actions/proposals.ts", "utf8");
+  const start = text.indexOf("export async function sendProposal(");
+  const send = text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
+  expect(send.indexOf("loadAuditForProposal(supabase,")).toBeGreaterThan(-1);
+  expect(send.indexOf("loadAuditForProposal(supabase,")).toBeLessThan(send.indexOf("issueProposalLink("));
+  expect(text.match(/createAdminSupabase\(\)/g)).toHaveLength(1); // issueProposalLink's only
+  expect(SERVICE_ROLE.test(readFileSync("src/lib/business-audit/for-proposal.ts", "utf8"))).toBe(false);
+});
+
 test("calls (Task 83): the voicemail route reads the call as the member before it reaches the service role, only through scopedDb", () => {
   const route = readFileSync("src/app/(app)/clients/[clientId]/calls/[callId]/voicemail/route.ts", "utf8");
   expect(route.match(/createAdminSupabase\(\)/g)).toHaveLength(1);

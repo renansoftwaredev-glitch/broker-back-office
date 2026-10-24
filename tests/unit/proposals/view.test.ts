@@ -401,3 +401,21 @@ test("guarantee and next steps: the metric, refund, what we do not promise, the 
 test("the markup holds no link token or proposal path", () => expect(html).not.toMatch(/\/p\/[A-Za-z0-9_-]{43}/));
 
 test("the view uses no dark: utilities", () => expect(readFileSync("src/components/proposal-view.tsx", "utf8")).not.toMatch(/dark:|@\/components\/ui\/button/)); // F26
+
+// Audit Task 14 (spec §10.4): What we found leads when the snapshot has it; older snapshots render as before (the tests above).
+test("found renders as section 01 What we found, each gap labelled Seen with its source; money is 03 and the legend explains Seen", () => {
+  const source = { name: "The pages of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" };
+  const audit = { id: 9, checked_on: "2026-10-08", reviewed_at: "2026-10-08T20:00:00Z", tools: [], findings: [{ id: 1, sentence: "We did not find a way to book online on the 9 pages we read.", source }] };
+  const markup = render(contentOf({ draft: { ...draft, audit: { id: 9, found: [1] } }, audit }));
+  expect(numbered(markup).slice(0, 4)).toEqual(["At a glance", "01 What we found", "02 What you need and why", "03 Money you could recover (estimate)"]);
+  const found = text(between(markup, 'id="found"', "</section>"));
+  expect(found).toContain("What we observed when we checked your business on Oct 8, 2026.");
+  expect(found).toContain("We did not find a way to book online on the 9 pages we read. Seen Source 1");
+  expect(text(between(markup, 'id="sources"', "</ol>"))).toContain("The pages of your site we read, what we observed, Oct 8, 2026");
+  expect(text(markup)).toContain("Seensomething we observed on your site, in a test or on a public listing.");
+  expect(markup).toContain("The figures in section 3 are estimates");
+  expect(markup).toMatch(/<section aria-labelledby="found" class="pv-wrap pv-sec pv-first">/);
+  expect(markup).not.toMatch(/<section aria-labelledby="needs" class="[^"]*pv-first/);
+  // without it, no Seen in the legend
+  expect(text(html)).not.toContain("Seensomething we observed");
+});

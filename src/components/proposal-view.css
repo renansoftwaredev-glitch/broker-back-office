@@ -735,6 +735,15 @@
   display: block;
   font-weight: 600;
 }
+/* Audit Task 14: What we found, one observed gap a row. */
+.pv-found {
+  margin-top: 1rem;
+  max-width: 52rem;
+}
+.pv-found li {
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--border);
+}
 .pv-actions {
   margin-top: 2rem;
   display: flex;
@@ -1173,6 +1182,7 @@
   .pv-plan,
   .pv-np,
   .pv-steps li,
+  .pv-found li,
   .pv-sources li,
   .pv-choice,
   .pv-sign {

@@ -1,3 +1,4 @@
+import type { AuditForProposal } from "@/lib/business-audit/for-proposal";
 import { ROI_UNITS } from "@/lib/packs/schema";
 import { addDays } from "@/lib/time";
 import { BASIS_WORDS, CATALOG_CHECKED, catalogStale, type CatalogRow } from "./catalog";
@@ -45,9 +46,15 @@ export const SECTION_TITLES = {
 } as const;
 // PG2b: a section that renders only when filled, between Time given back and Your options.
 export const PROOF_TITLE = "See it working";
+// Audit Task 14 (spec §10.4): a section that renders only when the snapshot has it, first.
+export const FOUND_TITLE = "What we found";
 export const PLANNED_HEADING = "When these ship (not counted)";
 export const NOT_PROMISED =
   "We do not promise a number of jobs, revenue or return on this fee. Those depend on your prices, your team and your market. The figures in section 2 are estimates from your numbers and industry benchmarks, and we label them that way.";
+// Audit Task 14: "What we found" leads, so the money section is 03.
+export const NOT_PROMISED_AFTER_FOUND = NOT_PROMISED.replace("section 2", "section 3");
+// The draft names an audit that no longer reads (deleted, or not this deal's business): the proposal goes without "What we found".
+export const AUDIT_GONE = 'The audit findings this draft uses can no longer be read, so "What we found" is left out. Use the audit findings again, or stop using them.';
 export const NO_GUARANTEE_YET = "No operating guarantee is offered yet, because the services it measures are not live.";
 export const NO_SOFTWARE = "No current software was listed.";
 export const NO_TIME = "Time given back needs your team's hours.";
@@ -55,6 +62,8 @@ export const TEXTING_WAIT = "Texting starts once the carriers approve your regis
 export const DEAD_LINK_MESSAGE = "This proposal link is no longer active. Ask the person who sent it for a new one.";
 
 const TEST_KIND = "test calls we placed";
+// Audit Task 14 (spec §10.3): a gap a reviewed audit observed, cited to the source its frozen report printed.
+const OBSERVED_KIND = "what we observed";
 
 export type ModuleStatus = { key: ModuleKey; name: string; status: "live" | "planned"; delivered_on: "trifecta" | "managed_stack" | null; roadmap: string };
 // PG17: live within `live_within_days` of signing, which holds for any signing day; `live_by` is the send day plus those days, the date for
@@ -77,6 +86,9 @@ export type Action = { kind: "book_call"; label: string; url: string } | { kind:
 export type ProposalContent = {
   v: 1;
   number: number;
+  // Audit Task 14 (spec §10.3): the reviewed audit's gaps the draft chose, each citing what we observed; the first numbered section. Absent
+  // from every snapshot made without an audit, so those read as before.
+  found?: { checked_on: string; items: { sentence: string; source: number }[] } | null;
   mode: "proposal" | "breakdown";
   prepared_for: { person: string; business: string };
   prepared_by: string;
@@ -106,7 +118,11 @@ export type ProposalContent = {
   proposal_targets: { money: { key: string; need: string; base_cents: number }[]; money_total_base_cents: number | null; hours_base: number | null };
 };
 // `payUrl`: the setup fee's payment link when the send made one (Task 25); a proposal with options then offers it first.
-export type BuildInput = { number: number; draft: ProposalDraft; pack: RoiPack | null; offer: AgencyOffer | null; agencyName: string; catalog: readonly CatalogRow[]; modules: ModuleRegistry; today: string; payUrl?: string | null; payLinkId?: string | null };
+// `audit`: the reviewed audit `draft.audit` names, read through row-level security by the caller (null when it does not read).
+export type BuildInput = {
+  number: number; draft: ProposalDraft; pack: RoiPack | null; offer: AgencyOffer | null; agencyName: string; catalog: readonly CatalogRow[]; modules: ModuleRegistry; today: string;
+  payUrl?: string | null; payLinkId?: string | null; audit?: AuditForProposal | null;
+};
 export type BuildResult = { content: ProposalContent | null; warnings: string[]; blockers: string[]; figureErrors: Record<string, string> };
 
 const mapRange = (r: Range, f: (l: Labelled, c: "conservative" | "base") => Labelled): Range => ({ conservative: f(r.conservative, "conservative"), base: f(r.base, "base") });
@@ -155,7 +171,7 @@ export function planOption(
   };
 }
 
-export function buildProposal({ number, draft, pack, offer, agencyName, catalog, modules, today, payUrl, payLinkId }: BuildInput): BuildResult {
+export function buildProposal({ number, draft, pack, offer, agencyName, catalog, modules, today, payUrl, payLinkId, audit = null }: BuildInput): BuildResult {
   const mode = draft.include_options ? "proposal" : "breakdown";
   const proposal = mode === "proposal";
   const { plans, guarantee: promise, terms, annual_discount_bp } = offer ?? DEFAULT_OFFER;
@@ -174,6 +190,15 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   const refs: SourceRef[] = [];
   const cite: Cite = (ref) => refs.push(ref);
   const { roi } = pack;
+  // 0. What we found (Audit Task 14): the chosen gaps of the audit the draft names, in the report's order, each citing its observed source.
+  // A gap number the audit does not have is dropped; an audit that no longer reads leaves the section out, with a warning.
+  let found: ProposalContent["found"] = null;
+  if (draft.audit) {
+    const chosen = new Set(draft.audit.found);
+    const items = audit?.id === draft.audit.id ? audit.findings.filter((f) => chosen.has(f.id)) : [];
+    if (audit?.id !== draft.audit.id) warnings.push(AUDIT_GONE);
+    else if (items.length > 0) found = { checked_on: audit.checked_on, items: items.map((f) => ({ sentence: f.sentence, source: cite({ ...f.source, kind: OBSERVED_KIND }) })) };
+  }
   const { inputs, errors } = resolveInputs(roi, draft.figures, cite);
   Object.assign(figureErrors, errors);
   const typed = (key: "staff_hours" | "gross_margin", unit: "hours" | "share"): number | null => {
@@ -322,11 +347,13 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
     sources.push(ref);
     return sources.length;
   };
+  const lead = found ? 1 : 0; // What we found is section 1 when present, so the sections the headline names move down one
   const shown = renumber(
     {
+      ...(found && { found }),
       headline: {
-        money: total && mapRange(total, (l) => computed(floorTo100(l.value), "money", "Section 2 monthly total, rounded down to $100", l.kind)),
-        hours: time && timeCounted ? mapRange(time.hours, (l) => computed(Math.floor(l.value), "hours", "Section 4, rounded down to whole hours", l.kind === "assumption" ? "assumption" : "computed")) : null,
+        money: total && mapRange(total, (l) => computed(floorTo100(l.value), "money", `Section ${2 + lead} monthly total, rounded down to $100`, l.kind)),
+        hours: time && timeCounted ? mapRange(time.hours, (l) => computed(Math.floor(l.value), "hours", `Section ${4 + lead}, rounded down to whole hours`, l.kind === "assumption" ? "assumption" : "computed")) : null,
         software: software && software.stop.value > 0 ? software.stop : null,
       },
       needs,
@@ -365,7 +392,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
       ? {
           metrics,
           refund: metrics.length === 0 ? null : `If we miss ${metrics.length === 1 ? "it" : "either"} in a calendar month, measured from the system's own call and message logs, which you can see, that month's fee is refunded in full.`,
-          not_promised: NOT_PROMISED,
+          not_promised: found ? NOT_PROMISED_AFTER_FOUND : NOT_PROMISED,
         }
       : null,
     next_steps: {
@@ -398,7 +425,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
 const KINDS: ReadonlySet<unknown> = new Set<Kind>(["business", "sourced", "assumption", "computed"]);
 const UNITS: ReadonlySet<unknown> = new Set(ROI_UNITS);
 const LABEL_KEYS = new Set(["value", "unit", "kind", "source", "formula"]);
-const CITABLE_KINDS: ReadonlySet<unknown> = new Set([null, TEST_KIND, BASIS_WORDS.V, BASIS_WORDS.D]);
+const CITABLE_KINDS: ReadonlySet<unknown> = new Set([null, TEST_KIND, OBSERVED_KIND, BASIS_WORDS.V, BASIS_WORDS.D]);
 
 // The send's last check (spec §5): every number in the sections the prospect reads carries a label. `options` (the agency's own
 // prices, F22a), `proposal_targets` and `what_if_keys` are not walked.
@@ -440,7 +467,13 @@ export function factsCheck(content: ProposalContent): string[] {
     }
   };
   for (const key of ["headline", "needs", "money", "software", "time", "proof"] as const) walk(content[key], key);
-  // PG5a: a pack source (no kind), our own test, or a catalog price read on the vendor's page (V) or derived from such figures (D).
+  // Audit Task 14: every gap in What we found cites a listed source of what we observed
+  content.found?.items.forEach((item, i) => {
+    if (!listed(item.source)) problems.push(`found.items.${i}: a finding has no source`);
+    else if (content.sources[item.source - 1]!.kind !== OBSERVED_KIND) problems.push(`found.items.${i}: a finding cites a source that is not what we observed`);
+  });
+  // PG5a: a pack source (no kind), our own test, what a reviewed audit observed, or a catalog price read on the vendor's page (V) or
+  // derived from such figures (D).
   content.sources.forEach((s, i) => {
     if (!CITABLE_KINDS.has(s.kind)) problems.push(`sources.${i}: Source ${i + 1} is "${String(s.kind)}", which a proposal may not cite`);
   });

@@ -9,6 +9,8 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveProposalDraft, sendProposal } from "@/lib/actions/proposals";
+import { applyAuditToDraft, type AuditForProposal } from "@/lib/business-audit/for-proposal";
+import { plural } from "@/lib/format";
 import { estimateRestsOnAssumption, type RoiInput } from "@/lib/packs/schema";
 import { buildProposal, renderedEstimates } from "@/lib/proposals/build";
 import { CATALOG, prefillCents, priceLabel } from "@/lib/proposals/catalog";
@@ -45,12 +47,16 @@ type Props = {
   today: string;
   // Task 25: Trifecta's Stripe account is set up, so a send can add "Pay the setup fee"
   cardPayments?: boolean;
+  // Audit Task 14: the reviewed audit the saved draft uses (null: none, or it no longer reads), and the newest reviewed audit of the deal's
+  // business with its review day in words, which "Use audit findings" applies. Both read through row-level security by the page.
+  audit?: AuditForProposal | null;
+  latestAudit?: { audit: AuditForProposal; reviewed: string } | null;
 };
 
 // The proposal editor (spec §3). The draft is sent as typed; the preview is built from it with the same builder and view as a send and the
 // public page, so what is shown is what would be sent. Each field's id is its path in the save action's input ("draft.note"), so a field
 // error lands under the right field; the builder's own figure errors show as the person types.
-export function ProposalEditor({ clientId, opportunityId, proposalId, initial, storedInvalid, packs, offer, agencyName, today, cardPayments = false }: Props) {
+export function ProposalEditor({ clientId, opportunityId, proposalId, initial, storedInvalid, packs, offer, agencyName, today, cardPayments = false, audit: savedAudit = null, latestAudit = null }: Props) {
   const router = useRouter();
   // Destructured: the lint rule reads any property of an object that holds a ref as a ref read.
   const { formRef: saveForm, busy: saving, error: saveError, fieldErrors: saveErrors, submit: submitSave } = useSubmit();
@@ -64,11 +70,13 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   const [validUntil, setValidUntil] = useState(() => addDays(today, offer?.terms.validity_days ?? 30));
   const [sent, setSent] = useState<{ version: number; link: string | null; earlier_link: "on" | "off" | null } | null>(null);
   const [takePayment, setTakePayment] = useState(false);
+  const [audit, setAudit] = useState(savedAudit);
+  const [auditStatus, setAuditStatus] = useState("");
 
   const id = savedId ?? proposalId;
   const busy = saving || sending;
   const pack = packs.find((p) => p.key === draft.pack_key) ?? null;
-  const built = buildProposal({ number: id ?? 0, draft, pack, offer, agencyName, catalog: CATALOG, modules: MODULES, today });
+  const built = buildProposal({ number: id ?? 0, draft, pack, offer, agencyName, catalog: CATALOG, modules: MODULES, today, audit });
   // The send uses the saved draft, so a change must be saved first (and a proposal exists only once saved).
   const unsaved = id === null || savedDraft === null || JSON.stringify(draft) !== JSON.stringify(savedDraft);
   const sendBlock = unsaved ? "Save your changes before sending" : (built.blockers[0] ?? null);
@@ -130,6 +138,21 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   };
   const question = (key: string) => `What is their figure for ${(inputs.get(key)?.label ?? key).toLowerCase()}?`;
 
+  // Audit Task 14 (spec §10.2): the audit's gaps lead as What we found and the tools it saw join Current tools; saved with the draft.
+  function applyAudit(latest: AuditForProposal) {
+    const next = applyAuditToDraft(draft, latest, CATALOG);
+    setAudit(latest);
+    setAuditStatus(`Added ${plural(next.audit!.found.length, "finding")} and ${plural(next.tools.length - draft.tools.length, "tool")} from the audit. Save to keep them.`);
+    moveRows((d) => {
+      d.audit = next.audit;
+      d.tools = next.tools;
+    }, "stop-audit");
+  }
+  function stopAudit() {
+    setAuditStatus("The audit findings are left out. Save to keep this.");
+    moveRows((d) => { d.audit = null; }, latestAudit ? "use-audit" : "draft.pack_key");
+  }
+
   async function onSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaved(false);
@@ -169,6 +192,27 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
               <TextField label="Person's name" autoComplete="off" maxLength={200} {...field("prepared_for.person", draft.prepared_for.person, (d, v) => { d.prepared_for.person = v; })} />
             </div>
           </Group>
+
+          {(latestAudit || draft.audit) && (
+            <Group legend="Business check" hint="A reviewed audit of this business: its gaps lead the proposal as What we found, each with its proof, and the tools it saw join Current tools.">
+              {draft.audit && (
+                <p className="text-sm">
+                  {built.content?.found ? `Using ${plural(built.content.found.items.length, "finding")} from the audit.` : "The audit findings this draft uses cannot be read now."}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-3">
+                {latestAudit && draft.audit?.id !== latestAudit.audit.id && (
+                  <Button id="use-audit" type="button" variant="outline" size="sm" onClick={() => applyAudit(latestAudit.audit)}>
+                    {`Use audit findings (reviewed ${latestAudit.reviewed})`}
+                  </Button>
+                )}
+                {draft.audit && (
+                  <Button id="stop-audit" type="button" variant="outline" size="sm" onClick={stopAudit}>Stop using the audit findings</Button>
+                )}
+              </div>
+              <p role="status" className="text-sm">{auditStatus}</p>
+            </Group>
+          )}
 
           <div className="card grid gap-4 p-5 sm:grid-cols-2">
             <SelectField

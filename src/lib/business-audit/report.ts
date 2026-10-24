@@ -72,6 +72,10 @@ const PROSPECT_REASONS: Record<string, string> = {
 };
 const shortUrl = (url: string) => (URL.canParse(url) ? `${new URL(url).host}${new URL(url).pathname === "/" ? "" : new URL(url).pathname}` : url);
 
+/** A tool's lowest priced catalog row (any plan, any basis), or null when the catalog prices none: the save part and the proposal feed. */
+export const lowestRow = (catalog: readonly CatalogRow[], tool: string): CatalogRow | null =>
+  catalog.filter((r) => r.tool === tool && r.price_cents !== null).reduce<CatalogRow | null>((low, r) => (low === null || r.price_cents! < low.price_cents! ? r : low), null);
+
 // What a person saw, by the check it belongs to (spec §4.4: the person's log is the source).
 const PERSON_SOURCES: Partial<Record<string, string>> = {
   response: "Our test calls and texts", booking: "Our test calls and texts", reviews: "What we saw on your Google listing", ads: "What we saw in the public ad libraries",
@@ -126,8 +130,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
     const t = f.tool!;
     if (save.some((s) => s.tool === t.name)) continue;
     const seenOn = f.evidence[0]?.url ? shortUrl(f.evidence[0].url) : "your site";
-    const rows = t.catalog ? catalog.filter((r) => r.tool === t.catalog && r.price_cents !== null) : [];
-    const lowest = rows.reduce<CatalogRow | null>((low, r) => (low === null || r.price_cents! < low.price_cents! ? r : low), null);
+    const lowest = t.catalog ? lowestRow(catalog, t.catalog) : null;
     if (!lowest || lowest.basis === "NP") {
       save.push({ tool: t.name, seen_on: seenOn, price: null, unit: "", per_user: false, price_label: "Not in our price list", counted: false, reason: "price not published" });
       continue;

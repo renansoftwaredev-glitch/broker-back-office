@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
+import { loadAuditForProposal } from "@/lib/business-audit/for-proposal";
 import { stripeClient, stripeConfigured } from "@/lib/connectors/stripe/client";
 import { retireSetupFeeLink, setupFeeLink } from "@/lib/connectors/stripe/platform";
 import { NO_STRIPE_PACKS } from "@/lib/payments/provider";
@@ -88,10 +89,16 @@ export async function sendProposal(input: {
 
     const draft = draftSchema.safeParse(row.draft);
     if (!draft.success) throw fail("Open the editor and save the proposal again.");
-    const [packs, offer] = await Promise.all([loadRoiPacks(supabase), loadOffer(supabase, row.clients.agency_id)]);
+    // Audit Task 14: the reviewed audit the draft names, read with the member's own session (row-level security) before any service-role
+    // call (the link below), and only an audit of this deal's business or of the deal (pinned in admin-client-guard.test.ts)
+    const [packs, offer, audit] = await Promise.all([
+      loadRoiPacks(supabase),
+      loadOffer(supabase, row.clients.agency_id),
+      draft.data.audit ? loadAuditForProposal(supabase, row.client_id, row.opportunity_id, CATALOG, draft.data.audit.id) : null,
+    ]);
     const pack = packs.find((p) => p.key === draft.data.pack_key) ?? null;
     const build = (pay: { id: string; url: string } | null) =>
-      buildProposal({ number: row.id, draft: draft.data, pack, offer, agencyName: row.clients.agencies.name, catalog: CATALOG, modules: MODULES, today, payUrl: pay?.url ?? null, payLinkId: pay?.id ?? null });
+      buildProposal({ number: row.id, draft: draft.data, pack, offer, agencyName: row.clients.agencies.name, catalog: CATALOG, modules: MODULES, today, payUrl: pay?.url ?? null, payLinkId: pay?.id ?? null, audit });
     let { content, blockers } = build(null);
     if (blockers[0] || !content) throw fail(blockers[0] ?? "Open the editor and save the proposal again.");
     // carry 12 (Task 25 review M4): the newest version sent so far loses its payment link before a new version is made, so a superseded

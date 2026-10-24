@@ -37,6 +37,9 @@ export type ProposalDraft = {
   include_options: boolean;
   note: string;
   missed_call_test: MissedCallTest;
+  // Audit Task 14 (spec §10.1): the reviewed audit this proposal uses and the gap numbers of its frozen report shown as "What we found"
+  // (at most 6). Absent or null: none. The send reads the audit again through row-level security; the browser sends only these numbers.
+  audit?: { id: number; found: number[] } | null;
 };
 
 const chars = (max: number) => z.string().max(max, `Use ${max} characters or fewer`);
@@ -103,6 +106,7 @@ export const draftSchema: z.ZodType<ProposalDraft> = z
     include_options: z.boolean(),
     note: chars(600),
     missed_call_test: missedCallTestSchema,
+    audit: z.strictObject({ id: z.number().int().positive(), found: z.array(z.number().int().positive()).max(6) }).nullable().optional(),
   })
   .check((ctx) => {
     const draft = ctx.value;
