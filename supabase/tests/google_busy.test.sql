@@ -229,13 +229,13 @@ delete from calendar_busy;
 -- ---------------------------------------------------------------- the refresh
 
 set local role service_role;
-select is((select array_agg(email || ':' || days order by email) from engine_busy_people((select a from fx))), array['m@a.test:62', 's@a.test:62'],
-  'who to ask about: the calendar''s person and whoever has hours of their own, by their address in lower case; the window in days...');
+select is((select array_agg(email || ':' || days order by email) from engine_busy_people((select a from fx))), array['m@a.test:366', 's@a.test:366'],
+  'who to ask about: the calendar''s person and whoever has hours of their own, by their address in lower case; the window: a day past the furthest a calendar books...');
 reset role;
 update calendars set max_days_ahead = case slug when 'cal' then 30 else 20 end;
-select is((select max(days) from engine_busy_people((select a from fx))), 30, '...the longest days ahead of the calendars that are on (at most 62)');
+select is((select max(days) from engine_busy_people((select a from fx))), 31, '...of the calendars that are on (fix round 1, m2)');
 select is((select array_agg(email || ':' || days order by email) from engine_busy_people((select a from fx), (select dst_cal from fx))),
-  array['m@a.test:30'], 'for one calendar, its people only');
+  array['m@a.test:31'], 'for one calendar, its people only');
 update calendars set max_days_ahead = 365;
 update connections set status = 'invalid' where provider = 'google';
 select is((select count(*) from engine_busy_people((select a from fx))), 0::bigint, 'nobody while busy times do not count');

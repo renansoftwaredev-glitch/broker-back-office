@@ -450,9 +450,10 @@ grant execute on function public.appointment_book(bigint, timestamptz, bigint, j
 -- ---------------------------------------------------------------- 4. the refresh (service role)
 
 -- Whom the client's Google connection asks about: everyone on a calendar that is on (p_calendar: on that one only) and, for the whole
--- client, everyone with hours of their own (My availability shows their status), by their address in the app; and the window in days
--- the slot engine can show (the longest max_days_ahead of the client's calendars that are on, 1 to 62). Nobody while busy times do not
--- count. The caller asks Google for 50 calendars at most per request (Google's limit).
+-- client, everyone with hours of their own (My availability shows their status), by their address in the app; and the window in days:
+-- the longest max_days_ahead of the client's calendars that are on, plus one day (fix round 1, m2: a start on the last day still has its
+-- length and buffers inside it), 2 to 366. Nobody while busy times do not count. The caller asks Google for 50 calendars at most per
+-- request (Google's limit) and at most 62 days per request (busy.ts).
 create function public.engine_busy_people(p_client_id bigint, p_calendar bigint default null)
 returns table (user_id uuid, email text, days int)
 language sql stable security definer set search_path = ''
@@ -465,7 +466,7 @@ as $$
     where s.client_id = p_client_id and s.owner_user_id is not null and p_calendar is null
   )
   select p.user_id, lower(u.email)::text,
-         least(62, greatest(1, coalesce((select max(k.max_days_ahead) from public.calendars k where k.client_id = p_client_id and k.active), 1)))::int
+         (coalesce((select max(k.max_days_ahead) from public.calendars k where k.client_id = p_client_id and k.active), 1) + 1)::int
   from people p join auth.users u on u.id = p.user_id
   where u.email is not null and private.google_busy_on(p_client_id)
   order by 2;

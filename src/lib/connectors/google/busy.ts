@@ -23,6 +23,10 @@ const FREE_BUSY = "/calendar/v3/freeBusy";
 const EVENTS = "/calendar/v3/calendars/primary/events";
 const MAX_CALENDARS = 50; // Google's calendarExpansionMax
 const MAX_PAGES = 10; // events.list pages of 250 per read: 2,500 events in the window
+// Fix round 1, m2: freeBusy.query's page states no limit on its range (developers.google.com/workspace/calendar/api/v3/reference/
+// freebusy/query, last updated 2026-05-12, read 2026-10-24) [R]; the poll asks for at most 62 days a request [A], as the slot engine
+// reads, so an unwritten limit of Google's never refuses a calendar that books up to a year ahead.
+const MAX_RANGE_MS = 62 * 86_400_000;
 const DAY_MS = 86_400_000;
 /** How long a booking waits for Google before it books on the busy times it already has [A]. */
 export const BOOKING_WAIT_MS = 4_000;
@@ -206,15 +210,20 @@ async function save(db: ScopedDb, from: number, to: number, answers: BusyAnswer[
 }
 
 /**
- * The poll's part (polls.ts, every 5 minutes with the Google poll): everyone's busy times from now for the days the slot engine can show.
- * Nothing while busy times do not count for the connection (no busy scope), or nobody takes bookings.
+ * The poll's part (polls.ts, every 5 minutes with the Google poll): everyone's busy times from now to a day past the furthest a calendar
+ * books (engine_busy_people's days), in requests of at most 62 days, each saved as it comes. Nothing while busy times do not count for the
+ * connection (no busy scope), or nobody takes bookings.
  */
 export async function refreshBusy(db: ScopedDb, connection: Connection, deadline: number): Promise<void> {
   if (!busyAllowed(connection)) return;
   const who = await people(db);
   if (who.length === 0) return;
-  const from = Date.now();
-  await save(db, from, from + who[0]!.days * DAY_MS, await fetchBusy(db, connection, who, from, from + who[0]!.days * DAY_MS, deadline));
+  const now = Date.now();
+  const end = now + who[0]!.days * DAY_MS;
+  for (let from = now; from < end; from += MAX_RANGE_MS) {
+    const to = Math.min(from + MAX_RANGE_MS, end);
+    await save(db, from, to, await fetchBusy(db, connection, who, from, to, deadline));
+  }
 }
 
 /**

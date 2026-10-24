@@ -150,7 +150,7 @@ test("the poll saves each person's busy times from Google, and the free times le
   expect(calendar.freeBusyQueries).toHaveLength(1);
   const asked = calendar.freeBusyQueries[0] as { timeMin: string; timeMax: string; items: { id: string }[] };
   expect(asked.items.map((i) => i.id).sort()).toEqual([ownerEmail, staffEmail].sort());
-  expect(Date.parse(asked.timeMax) - Date.parse(asked.timeMin)).toBe(30 * DAY); // the calendars' days ahead
+  expect(Date.parse(asked.timeMax) - Date.parse(asked.timeMin)).toBe(31 * DAY); // a day past the calendars' days ahead (fix round 1, m2)
   const saved = await busyOf(clientId);
   expect(saved.find((r) => r.user_id === owner.id)).toMatchObject({ seen: true });
   expect(String(saved.find((r) => r.user_id === owner.id)!.busy)).toContain(iso(start).slice(0, 13).replace("T", " "));
@@ -164,6 +164,20 @@ test("the poll saves each person's busy times from Google, and the free times le
   expect(day.slots).toEqual([]);
   expect(day.reasons.map((r) => r.reason)).toEqual(["Busy in Google Calendar"]);
   expect((await connectionOf(clientId)).last_error_code).toBeNull();
+});
+
+test("fix round 1, m2: a calendar that books 100 days ahead is read to day 101, at most 62 days a request", async () => {
+  const { clientId, ownerCalendar } = await busyClient("Busy far");
+  ok(await admin.from("calendars").update({ max_days_ahead: 100 }).eq("id", ownerCalendar).select("id"), "book 100 days ahead");
+  const start = hourAhead(80);
+  calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
+  await poll(clientId);
+  const windows = (calendar.freeBusyQueries as { timeMin: string; timeMax: string }[]).map((q) => [Date.parse(q.timeMin), Date.parse(q.timeMax)]);
+  expect(windows).toHaveLength(2);
+  expect(windows[0]![1] - windows[0]![0]).toBe(62 * DAY);
+  expect(windows[1]![0]).toBe(windows[0]![1]); // back to back
+  expect(windows[1]![1] - windows[0]![0]).toBe(101 * DAY);
+  expect(await freeStarts(ownerCalendar, start - HOUR, start + 2 * HOUR)).toEqual([iso(start - HOUR), iso(start + HOUR)]); // day 80 blocks
 });
 
 test("the connected account's own calendar is read event by event: free, declined and the app's own events never block", async () => {
