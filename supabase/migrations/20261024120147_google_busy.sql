@@ -513,6 +513,8 @@ as $$
          (coalesce((select max(k.max_days_ahead) from public.calendars k where k.client_id = p_client_id and k.active), 1) + 1)::int
   from people p join auth.users u on u.id = p.user_id
   where u.email is not null and private.google_busy_on(p_client_id)
+    -- fix round 2, R1: only someone who still reaches the client (an owner or admin of its agency, or staff assigned to it)
+    and p_client_id in (select private.client_ids_of(p.user_id))
   order by 2;
 $$;
 revoke execute on function public.engine_busy_people(bigint, bigint) from public, anon, authenticated, service_role;
@@ -521,7 +523,8 @@ grant execute on function public.engine_busy_people(bigint, bigint) to service_r
 -- What Google answered for [p_from, p_to): p_people [{user_id, seen, busy: [{s, e}]}]. Each person's ranges inside the window are
 -- replaced by the answer (clipped to the window; ranges outside it are kept, so a booking's fresh read of one day keeps the rest); a
 -- person Google did not show (seen false) keeps nothing inside it. Ranges that ended more than a day ago go. Someone who is not one of
--- the client's people (on one of its calendars, or with hours of their own there) is skipped. Returns how many people were saved.
+-- the client's people (on one of its calendars, or with hours of their own there), or who no longer reaches the client (fix round 2, R1),
+-- is skipped. Returns how many people were saved.
 create function public.engine_busy_save(p_client_id bigint, p_from timestamptz, p_to timestamptz, p_people jsonb) returns int
 language plpgsql security definer set search_path = ''
 as $$
@@ -540,7 +543,8 @@ begin
     v_user := (e ->> 'user_id')::uuid;
     continue when v_user is null or not (
       exists (select 1 from public.calendar_members cm where cm.client_id = p_client_id and cm.user_id = v_user)
-      or exists (select 1 from public.availability_schedules s where s.client_id = p_client_id and s.owner_user_id = v_user));
+      or exists (select 1 from public.availability_schedules s where s.client_id = p_client_id and s.owner_user_id = v_user))
+      or not p_client_id in (select private.client_ids_of(v_user)); -- fix round 2, R1: and who still reaches the client
     v_fresh := '{}';
     if coalesce((e ->> 'seen')::boolean, false) and jsonb_typeof(e -> 'busy') = 'array' then
       select coalesce(range_agg(tstzrange((b ->> 's')::timestamptz, (b ->> 'e')::timestamptz) * v_window), '{}') into v_fresh

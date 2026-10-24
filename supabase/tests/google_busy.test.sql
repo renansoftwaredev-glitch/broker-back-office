@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(73);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -336,6 +336,20 @@ select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'
            where p.proname in ('google_busy_forget_connection', 'google_busy_forget_person'))
           and not has_function_privilege('authenticated', 'private.google_busy_forget_person()', 'execute'),
   'the clean-up triggers are definers with an empty search_path, nobody''s to call');
+
+-- ---------------------------------------------------------------- fix round 2, R1: a person who left the client is neither asked about nor saved
+
+-- S is back on the agency and the client, on M's calendar, with hours of their own; then taken off the client again
+insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-4444-4444-444444444444', 'staff' from agencies where name = 'agency-1';
+insert into client_assignments (agency_id, client_id, user_id) select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
+insert into connections (client_id, provider, status, scopes) select a, 'google', 'connected', array['https://www.googleapis.com/auth/calendar.events.freebusy'] from fx;
+select is((select array_agg(email order by email) from engine_busy_people((select a from fx))), array['m@a.test', 's@a.test'], 'fixture: both are asked about');
+delete from client_assignments where user_id = '44444444-4444-4444-4444-444444444444';
+select is((select array_agg(email order by email) from engine_busy_people((select a from fx))), array['m@a.test'],
+  'after leaving the client (their hours stay there), they are no longer asked about');
+select is(pg_temp.save(now(), now() + interval '1 day', jsonb_build_array(jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'seen', true))), 0,
+  'and an answer for them is not saved');
+select is((select count(*) from calendar_busy where user_id = '44444444-4444-4444-4444-444444444444'), 0::bigint, 'nothing of theirs is kept');
 
 select * from finish();
 rollback;
