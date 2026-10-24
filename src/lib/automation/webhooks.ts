@@ -81,7 +81,13 @@ export function readPath(body: unknown, path: string): unknown {
 
 const path = z.string("Enter a path").min(1, "Enter a path").max(200, "Use 200 characters or fewer");
 // a person's value may be read from one of several paths, the first with a value winning (Google's EMAIL, else WORK_EMAIL; fix round 1, I2)
-const personPath = z.union([path, z.array(path).min(1, "Enter a path").max(5, "Use 5 paths or fewer")]);
+// The cap is checked first, on the length alone: zod 4.6.7 (GHSA-mrhx-c7xc-m3w5) stops an over-long array before its items and a plain
+// union whose options all stop says only "Invalid input" (EN385). The union never sees more than 5 paths.
+const PATHS_MAX = "Use 5 paths or fewer";
+const personPath = z
+  .unknown()
+  .refine((value) => !(Array.isArray(value) && value.length > 5), PATHS_MAX)
+  .pipe(z.union([path, z.array(path).min(1, "Enter a path").max(5, PATHS_MAX)]));
 const purpose = z.enum(["marketing", "transactional"], "Choose marketing or transactional");
 
 // Every string in `fields` is a path into the payload; `source` may instead be a fixed text ({ const }). `tags` are paths too: each

@@ -254,6 +254,11 @@ describe("first-touch source and full names (Tasks 45, 47)", () => {
     expect(mapPayload(listed, { email: "a@b.co", work_email: "w@b.co" }).row).toEqual({ email: "a@b.co" });
     expect(mappingSchema.safeParse({ fields: { email: [] } }).success, "an empty list is no path").toBe(false);
     expect(mappingSchema.safeParse({ fields: { email: ["a", "b", "c", "d", "e", "f"] } }).success, "at most 5").toBe(false);
+    // the cap says so under the path's own key (the form reads mapping.fields.email), not "Invalid input" (zod 4.6.7, EN385)
+    expect(mappingSchema.safeParse({ fields: { email: ["a", "b", "c", "d", "e", "f"] } }).error?.issues.map((issue) => [issue.path.join("."), issue.message])).toEqual([
+      ["fields.email", "Use 5 paths or fewer"],
+    ]);
+    expect(mappingSchema.safeParse({ fields: { email: ["a", ""] } }).error?.issues.map((issue) => [issue.path.join("."), issue.message])).toEqual([["fields.email.1", "Enter a path"]]);
   });
 });
 
