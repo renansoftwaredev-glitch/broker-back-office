@@ -83,9 +83,23 @@ test("each kind's scheme link is capped at 255 characters before its marker", ()
     ["u", `eyJjIjoxfQ.${tag}`, "[unsubscribe link]"],
     ["r", `eyJjIjoxfQ.${tag}`, "[review link]"],
     ["pay", `TjEy.${tag}`, "[payment link]"],
+    ["b/confirm", tag, "[confirmation link]"], // Task R5b-2 fix round 1 (R1)
+    ["b/t", tag, "[booking link]"],
   ];
   for (const [kind, token, words] of kinds) {
     expect(redact(`https://${"h".repeat(255)}/${kind}/${token}`), `${kind} at 255`).toBe(words);
     expect(redact(`https://${"h".repeat(256)}/${kind}/${token}`), `${kind} at 256`).toBe(`https://hhh${words}`);
   }
+});
+
+// Task R5b-2 fix round 1 (R1, EN399): the booking page's confirmation link (/b/confirm/<token>) and the one-time link R5b-3 adds
+// (/b/t/<token>) keep no token, as the SQL twin (supabase/tests/booking_page.test.sql); a calendar's public link stays as it is.
+test("a confirmation link and a one-time booking link are redacted", () => {
+  const t = (c: string) => c.repeat(43);
+  expect(redact(`a https://x.test/b/confirm/${t("C")} b x.test/b/confirm/${t("D")} c x.test%2Fb%2Fconfirm%2F${t("E")} d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Fconfirm%252F${t("F")} e x.test/b/confirm/short`)).toBe(
+    "a [confirmation link] b [confirmation link] c [confirmation link] d login.test/[confirmation link] e x.test/b/confirm/short",
+  );
+  expect(redact(`a https://x.test/b/t/${t("C")} b x.test/b/t/${t("D")} c x.test%2Fb%2Ft%2F${t("E")} d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Ft%252F${t("F")} e https://x.test/b/northside/diagnostic-visit`)).toBe(
+    "a [booking link] b [booking link] c [booking link] d login.test/[booking link] e https://x.test/b/northside/diagnostic-visit",
+  );
 });

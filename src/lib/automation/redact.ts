@@ -33,6 +33,12 @@ const LINKS: [RegExp, string][] = [
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)r(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
   [/https?:\/\/\S{0,255}\/pay\/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"], // Task 41's pay page (EN233)
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)pay(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"],
+  // Task R5b-2 fix round 1 (R1): the booking page's confirmation link and R5b-3's one-time booking link (the slugs "confirm" and "t" are
+  // reserved, so no calendar's public link /b/<client>/<calendar> is one of these)
+  [/https?:\/\/\S{0,255}\/b\/confirm\/[A-Za-z0-9_-]{43}/gi, "[confirmation link]"],
+  [/https?:\/\/\S{0,255}\/b\/t\/[A-Za-z0-9_-]{43}/gi, "[booking link]"],
+  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)confirm(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[confirmation link]"],
+  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)t(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[booking link]"],
 ];
 
 export function redact(value: Json): Json {
