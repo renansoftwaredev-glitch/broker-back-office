@@ -146,6 +146,8 @@ insert into availability_overrides (client_id, schedule_id, starts_on, ends_on) 
 insert into calendars (client_id, name, slug, type) select id, 'Book a visit', 'book-a-visit', 'service_menu' from clients;
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, '11111111-1111-1111-1111-111111111111', s.id from calendars k join availability_schedules s on s.client_id = k.client_id;
+-- Task R5b-1: Google busy times (written by the service role only): one person's row per client
+insert into calendar_busy (client_id, user_id) select client_id, user_id from calendar_members;
 -- the audit tool (Audit Task 2; written by the audit functions and the worker only): an audit per company with a check, evidence, a lack
 -- on that evidence, a test and an observation (one of each per client)
 insert into business_audits (client_id, company_id, url) select client_id, id, 'https://lumen.example/' from companies;

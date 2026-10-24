@@ -577,6 +577,26 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"calendar_busy": {
+                  Row: {
+                    "busy": unknown,"client_id": number,"created_at": string,"fetched_at": string,"seen": boolean,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "busy"?: unknown,"client_id": number,"created_at"?: string,"fetched_at"?: string,"seen"?: boolean,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "busy"?: unknown,"client_id"?: number,"created_at"?: string,"fetched_at"?: string,"seen"?: boolean,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "calendar_busy_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"calendar_members": {
                   Row: {
                     "calendar_id": number,"client_id": number,"created_at": string,"daily_max": number | null,"id": number,"priority": number,"schedule_id": number,"updated_at": string,"user_id": string
@@ -4050,6 +4070,22 @@ isOneToOne: false
                            },
 "engine_begin":
 { Args: { "p_client_id": number,"p_enrollment_id": number,"p_lock": string,"p_node_id": string,"p_provider": string,"p_send": Json,"p_visit_no": number }; Returns: Json
+                           },
+"engine_busy_alert_sent":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
+"engine_busy_alerts_due":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "alert_client_id": number,"client_id": number,"owners": (string)[]
+            }[]
+                           },
+"engine_busy_people":
+{ Args: { "p_calendar"?: number,"p_client_id": number }; Returns: {
+              "days": number,"email": string,"user_id": string
+            }[]
+                           },
+"engine_busy_save":
+{ Args: { "p_client_id": number,"p_from": string,"p_people": Json,"p_to": string }; Returns: number
                            },
 "engine_calendar_contacts":
 { Args: { "p_client_id": number,"p_emails": (string)[] }; Returns: {
