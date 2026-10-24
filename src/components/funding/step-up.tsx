@@ -3,7 +3,7 @@
 import { type FormEvent, useState } from "react";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { codeErrorMessage } from "@/lib/auth/messages";
+import { codeErrorMessage, noAnswer } from "@/lib/auth/messages";
 import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 
 // A fresh authenticator code before a vault item opens (spec §6: MFA verified in the last 5 minutes). The browser verifies it and stores
@@ -24,10 +24,11 @@ export function StepUp({ onVerified, onCancel }: { onVerified: () => void; onCan
       return;
     }
     const supabase = createBrowserSupabase();
-    const { data } = await supabase.auth.mfa.listFactors();
+    const { data, error: readError } = await supabase.auth.mfa.listFactors();
     const factor = data?.totp[0]; // verified factors only
     if (!factor) {
-      setError("Your account has no authenticator app set up. Sign in again.");
+      // a read that got no answer is not a missing authenticator (C172)
+      setError(noAnswer(readError) ? "Could not check the code right now. Try again." : "Your account has no authenticator app set up. Sign in again.");
       setBusy(false);
       return;
     }

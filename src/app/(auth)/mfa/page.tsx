@@ -1,19 +1,18 @@
 "use client";
 
-import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, Suspense, useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SignOutButton } from "@/components/sign-out-button";
 import { FormError, TextField } from "@/components/text-field";
-import { codeErrorMessage } from "@/lib/auth/messages";
+import { codeErrorMessage, noAnswer } from "@/lib/auth/messages";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 // The authenticator to check the code against (totp lists verified factors only). `unanswered`: the read got no answer (a dropped connection,
 // a busy Auth server), which is not a sign-out.
 async function readFactor() {
   const { data, error } = await createBrowserSupabase().auth.mfa.listFactors();
-  return { id: data?.totp[0]?.id ?? null, signedIn: !!data, unanswered: !data && isAuthRetryableFetchError(error) };
+  return { id: data?.totp[0]?.id ?? null, signedIn: !!data, unanswered: !data && noAnswer(error) };
 }
 
 function CodeForm() {

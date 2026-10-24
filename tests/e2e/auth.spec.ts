@@ -98,7 +98,7 @@ test("forgot password gives the same answer whether or not the email has an acco
 });
 
 test.describe("members who need a link, a password or an authenticator", () => {
-  const emails = ["e2e-enroll@example.com", "e2e-invited@example.com", "e2e-recover@example.com", "e2e-reset@example.com"];
+  const emails = ["e2e-enroll@example.com", "e2e-enroll-drop@example.com", "e2e-invited@example.com", "e2e-recover@example.com", "e2e-reset@example.com"];
   test.afterAll(async () => {
     for (const email of emails) await deleteUserByEmail(email);
   });
@@ -111,6 +111,20 @@ test.describe("members who need a link, a password or an authenticator", () => {
     const secret = (await page.getByTestId("totp-secret").innerText()).trim();
     await submitCode(page, totp(secret).generate());
     await expect(page).toHaveURL(/\/hq$/);
+  });
+
+  // C172: the setup page's read of the authenticators getting no answer is not a sign-out either
+  test("a failed authenticator read on the setup page says so, and a reload sets it up", async ({ page }) => {
+    const { email, password } = await createMember("e2e-enroll-drop@example.com");
+    let drop = true;
+    await page.route(/\/auth\/v1\/user$/, (route) => (drop && route.request().method() === "GET" ? route.abort("connectionreset") : route.continue()));
+    await signIn(page, email, password);
+    await expect(page).toHaveURL(/\/mfa\/enroll$/);
+    await expect(page.getByRole("alert").filter({ hasText: "Could not start setup right now. Reload the page to try again." })).toBeVisible();
+    await expect(page).toHaveURL(/\/mfa\/enroll$/);
+    drop = false;
+    await page.reload();
+    await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
   });
 
   test("an invited member sets a password, enrolls TOTP and reaches /hq", async ({ page }) => {

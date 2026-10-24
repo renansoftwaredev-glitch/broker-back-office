@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormError, TextField } from "@/components/text-field";
+import { noAnswer } from "@/lib/auth/messages";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 const MIN_LENGTH = 12; // keep equal to minimum_password_length in supabase/config.toml and the hosted project
@@ -18,7 +19,9 @@ export default function SetPasswordPage() {
   useEffect(() => {
     (async () => {
       const supabase = createBrowserSupabase();
-      const { data } = await supabase.auth.getUser(); // asks the Auth server; the proxy only checked the cookie
+      const { data, error: userError } = await supabase.auth.getUser(); // asks the Auth server; the proxy only checked the cookie
+      // a read that got no answer is not a sign-out (C172): the person stays and reloads
+      if (!data.user && noAnswer(userError)) return setError("Could not check your sign-in right now. Reload the page to try again.");
       if (!data.user) return router.replace("/login");
       // An account with an authenticator can only change its password after entering a code.
       const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();

@@ -5,7 +5,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SignOutButton } from "@/components/sign-out-button";
 import { FormError, TextField } from "@/components/text-field";
-import { codeErrorMessage } from "@/lib/auth/messages";
+import { codeErrorMessage, noAnswer } from "@/lib/auth/messages";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 type Enrollment = { factorId: string; qrCode: string; secret: string };
@@ -22,7 +22,9 @@ export default function EnrollMfaPage() {
     started.current = true;
     (async () => {
       const supabase = createBrowserSupabase();
-      const { data: factors } = await supabase.auth.mfa.listFactors();
+      const { data: factors, error: readError } = await supabase.auth.mfa.listFactors();
+      // a read that got no answer is not a sign-out (C172): the person stays and reloads
+      if (!factors && noAnswer(readError)) return setError("Could not start setup right now. Reload the page to try again.");
       if (!factors) return router.replace("/login"); // not signed in
       if (factors.totp.length) return router.replace("/mfa"); // already has a verified factor
       // Drop half-finished enrollments from earlier visits.
