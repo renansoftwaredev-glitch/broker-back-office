@@ -137,8 +137,15 @@ test.describe.serial("the public booking page", () => {
     expect(chosen).not.toBe("America/New_York");
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Show times" })).toBeFocused();
+    // fix round 2 (n3): while the new times load (held back 3 s here), focus is already on "change", never on the page's body
+    await page.route("**/*", async (route) => {
+      if (route.request().headers()["rsc"]) await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await route.fallback();
+    });
     await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: /^Change the time zone, now / })).toBeFocused({ timeout: 1_000 });
     await expect(page).toHaveURL(new RegExp(`tz=${encodeURIComponent(chosen)}`));
+    await page.unrouteAll({ behavior: "wait" });
     await expect(page.getByRole("button", { name: /^Change the time zone, now / })).toBeFocused();
     const shown = await page.getByRole("heading", { level: 3 }).first().innerText();
     const focusedArrow = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");

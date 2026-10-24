@@ -114,10 +114,10 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
   };
   const applyZone = () => {
     setZoneOpen(false);
-    if (!isZone(zoneChoice) || zoneChoice === zone) {
-      requestAnimationFrame(() => changeButton.current?.focus());
-      return;
-    }
+    // fix round 2 (n3): "change" takes focus as soon as it is back (the select and the button unmount), so focus never falls to the body
+    // while the new times load; the effect above focuses it again once they have come
+    requestAnimationFrame(() => changeButton.current?.focus());
+    if (!isZone(zoneChoice) || zoneChoice === zone) return;
     focusAfter.current = "zone";
     setSaid(`Times shown in ${zoneTitle(zoneChoice)}.`);
     go({ tz: zoneChoice });
