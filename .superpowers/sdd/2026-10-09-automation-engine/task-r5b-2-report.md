@@ -288,21 +288,21 @@ the honeypot is off screen, and the zone control looks the same until it is open
 
 Status: **DONE**. 6 commits on 07271f74, unpushed: 3531cc1b, 191ff875, 03ed15eb, 446c737c, 836b39d3, 0c5a8bec.
 
-## Fix round 2 (task-r5b-2-re-review-1.md; Ruling EN401) — Part A only; Part B (Merge R5b-2) not started
+## Fix round 2 (task-r5b-2-re-review-1.md; Ruling EN401)
 
-`20261024174755_booking_page.sql` edited in place again (unpushed); each function re-applied locally from the file (not yet by a full
-`db reset`). Commits, each with a test seen failing first:
+The booking migration was edited in place again (unpushed). Each function was re-applied locally while building. At the merge it was
+re-stamped as `20261024223817_booking_page.sql` (see merge-r5b-2-report.md) and applied by the merge gate's `db reset`. Hashes are after the
+rebase onto origin feat a4755f3f.
 
-| Commit | Fix | Test (failing first) |
+| Commit | Fix | What, and the test that failed first |
 |---|---|---|
-| d30a6f1a | RI1: the m7 clean-ups (booking-time clear of other lead contacts and their tasks; health_check's 30-day clear) run under `engine.bulk` (saved and restored), which `engine_emit` honours | pgTAP: no `automation_events` row for either lead (had 4) |
-| feb193e8 | n1: a ticked box is judged against its own purpose's newest row; the m4 test's STOP now revokes both sms purposes, as a real STOP does | pgTAP: a marketing-only revoke, then the reminders box → `granted` (had `revoked`) |
-| e700ea89 | n2: one lock for every new link part; the fallback `<name>-<id>` is checked too, then `-<n>`; base cut to 30 characters so a suffix fits 60 | pgTAP: a client already holding the next id's fallback; the third client of the name died with 23505 before |
-| 88b11e55 | n4: SEND_UNKNOWN reads "may not have been sent" on the timeline and in the log | pgTAP (had "could not be sent") |
-| (last commit) | n3: "change" takes focus as soon as the zone panel closes (requestAnimationFrame), before the new times load | booking-page.spec holds the RSC request 3 s and expects focus on "change" within 1 s. **Not yet run**: lane 2 ("merge Audit C") holds the e2e lock since 17:10 |
+| a71e23d5 | RI1 | The m7 clean-ups run under `engine.bulk`, which `engine_emit` honours; the earlier value is saved and restored. One clean-up runs at booking time: other lead contacts lose the mark, their tasks close and their rows go. The other is health_check's 30-day clear. So no `contact.tag_removed` or `task.completed` starts a workflow for someone who only typed a phone or an email. pgTAP: neither lead has any `automation_events` row (4 before the fix). |
+| be8147ff | n1 | Each ticked box is judged against its own purpose's newest row. A marketing-only revoke never turns appointment texts off; a STOP revokes both sms purposes, so the m4 test now stores both, as a real STOP does. pgTAP: a marketing-only revoke, then the reminders box gives `granted` (`revoked` before). |
+| 2ea31dd3 | n2 | One lock covers every new link part (`ponytail:` it serialises client inserts, a few ms each). The fallback is checked too: `<name>-<id>`, then `-<n>`, with the name part cut to 30 characters so it fits 60. pgTAP: a client already holding the next id's fallback; the third client of the name died with 23505 before. |
+| f0616cf2 | n4 | SEND_UNKNOWN reads "may not have been sent" on the timeline and in the log. pgTAP: the line read "could not be sent" before. |
+| f6847ed2 | n3 | "change" takes focus as soon as the zone panel closes (`requestAnimationFrame`), before the new times arrive; the effect focuses it again after. booking-page.spec holds the RSC request 3 s and expects focus on "change" within 1 s. On the commit before (component of f0616cf2) it failed at that line; on f6847ed2 the spec passed 5 / 5. That run happened under the merge lock, before the rebase. |
 
-Runs so far: pgTAP booking_page 99/99 (local functions re-applied); unit booking, guard, redact 34/34; int booking-page 10/10; eslint and
-tsc clean on the changed files. Not run: the e2e (lock), a db reset with the final file, the full gate.
+Runs: pgTAP booking_page **99 / 99**. The whole gate (merge-r5b-2-report.md) covers everything else: test:db 7,800, unit 6,257, int 908,
+typecheck, lint, build, gen:types, the whole e2e and audit.
 
-Part B (Merge R5b-2) not started: origin feat is still 86175a56 (this branch's base) while lane 2's Merge Audit C gate runs; rebasing now
-would be overtaken when it pushes. Nothing pushed.
+Status: **DONE** (see merge-r5b-2-report.md for the push).
