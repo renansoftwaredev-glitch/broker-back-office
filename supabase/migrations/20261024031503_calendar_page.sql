@@ -12,6 +12,8 @@
 --     person is never booked (BK001 SLOT_TAKEN), nor a time that has passed (BK020). A time inside the hours between the calendar's start
 --     times is booked as it is. The service role (the booking page, R5b) never books anyway and gets no reasons: only free starts, BK001.
 --  4. Fix round 1 (Ruling EN387): members no longer delete or insert appointments directly (review I1, EN386 (4)); they only read them.
+--     A cancelled appointment set on again emits appointment.booked, writes a timeline line and tells its person (EN386 (2)):
+--     private.engine_appointment_events and private.appointment_alerts re-created from their newest bodies.
 -- appointment_book is re-created from its newest body (20261022200537_calendars.sql) with one parameter more, so the old one is dropped
 -- first (no overload); private.appointment_for_change likewise (same signature). Grants restated.
 
@@ -386,6 +388,92 @@ begin
   return v_id;
 end;
 $$;
+
+-- ---------------------------------------------------------------- 5. fix round 1: an appointment set on again (Ruling EN386 (2))
+
+-- Re-created from its newest body (20261018184727_appointment_cancelled_late.sql). New: a cancelled appointment set on again (booked or
+-- confirmed, through appointment_status_set) emits appointment.booked, so the reminder workflows start again, and its timeline says
+-- "Appointment "<title>" booked again". Every other event and line is unchanged.
+create or replace function private.engine_appointment_events() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_words text;
+begin
+  if tg_op = 'INSERT' then
+    perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {}}');
+    return null;
+  end if;
+  if new.starts_at is distinct from old.starts_at then
+    perform private.engine_emit(new.client_id, 'appointment.changed', 'appointment', new.id, new.contact_id, '{"match": {}}');
+  end if;
+  if old.status = 'cancelled' and new.status in ('booked', 'confirmed') then
+    perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {}}');
+    insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
+    values (new.client_id, new.contact_id, new.opportunity_id, 'system',
+            jsonb_build_object('text', format('Appointment "%s" booked again', new.title)), (select auth.uid()));
+  end if;
+  if new.status is distinct from old.status and new.status <> 'booked' then
+    perform private.engine_emit(new.client_id, 'appointment.' || new.status, 'appointment', new.id, new.contact_id,
+                                case when new.status = 'cancelled'
+                                     then jsonb_build_object('match', jsonb_build_object('late', new.starts_at > now() and new.starts_at <= now() + interval '48 hours'))
+                                     else '{"match": {}}'::jsonb end);
+    v_words := case new.status when 'no_show' then 'no-show' else new.status end;
+    insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
+    values (new.client_id, new.contact_id, new.opportunity_id, 'system',
+            jsonb_build_object('text', format('Appointment "%s" marked %s', new.title, v_words)), (select auth.uid()));
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function private.engine_appointment_events() from public, anon, authenticated, service_role;
+
+-- Re-created from its newest body (20261022200537_calendars.sql). New: an appointment set on again tells its person ("Appointment booked
+-- again: ..."), unless they did it themselves.
+create or replace function private.appointment_alerts() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_kind text;
+  v_tz text;
+  v_who text;
+  v_when text;
+begin
+  if new.assigned_user_id is null or new.assigned_user_id is not distinct from (select auth.uid()) then
+    return null;
+  end if;
+  if tg_op = 'INSERT' then
+    v_kind := 'booked';
+  elsif new.assigned_user_id is distinct from old.assigned_user_id then
+    v_kind := 'booked';
+  elsif old.status = 'cancelled' and new.status in ('booked', 'confirmed') then
+    v_kind := 'again';
+  elsif new.status = 'cancelled' and old.status <> 'cancelled' then
+    v_kind := 'cancelled';
+  elsif new.starts_at is distinct from old.starts_at then
+    v_kind := 'moved';
+  else
+    return null;
+  end if;
+  select coalesce((select s.timezone from public.calendar_members cm
+                   join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+                   where cm.client_id = new.client_id and cm.calendar_id = new.calendar_id and cm.user_id = new.assigned_user_id),
+                  k.timezone)
+  into v_tz from public.clients k where k.id = new.client_id;
+  select coalesce(nullif(btrim(concat_ws(' ', k.first_name, k.last_name)), ''), k.phone, k.email, 'a contact') into v_who
+  from public.contacts k where k.client_id = new.client_id and k.id = new.contact_id;
+  v_when := to_char(new.starts_at at time zone v_tz, 'Dy Mon FMDD, FMHH12:MI AM');
+  perform public.notification_add(new.client_id, new.assigned_user_id,
+    case v_kind when 'booked' then format('New booking: %s, %s, %s', new.title, v_who, v_when)
+                when 'again' then format('Appointment booked again: %s, %s, %s', new.title, v_who, v_when)
+                when 'moved' then format('Appointment moved: %s, %s, now %s', new.title, v_who, v_when)
+                else format('Appointment cancelled: %s, %s, %s', new.title, v_who, v_when) end,
+    '/clients/' || new.client_id || '/contacts/' || new.contact_id,
+    'appointment:' || new.id || ':' || v_kind || ':' || new.assigned_user_id || ':' || (extract(epoch from clock_timestamp()) * 1000000)::bigint);
+  return null;
+end;
+$$;
+revoke execute on function private.appointment_alerts() from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- grants
 

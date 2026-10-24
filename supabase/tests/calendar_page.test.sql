@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(47);
+select plan(50);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -162,6 +162,12 @@ select lives_ok($$select appointment_status_set((select b1 from fx), 'booked')$$
 reset role;
 select is((select row(status, cancel_reason)::text from appointments where id = (select b1 from fx)), row('booked', null)::text,
   'booked, its cancel reason gone');
+select is(pg_temp.events('appointment.booked', (select b1 from fx)), 2::bigint,
+  'set on again, it emits appointment.booked again, so its reminders follow (fix round 1, EN386 (2))');
+select is((select count(*) from activities where contact_id = (select ka from fx) and body ->> 'text' = 'Appointment "Visit" booked again'), 1::bigint,
+  'and its timeline says so');
+select is((select count(*) from notifications where user_id = '44444444-4444-4444-4444-444444444444' and text like 'Appointment booked again: Visit, Kim Avery, %'),
+  1::bigint, 'and its person is told');
 
 -- staff: their own calendar's appointments, and those with no calendar and no person (made before calendars)
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Old', pg_temp.at(mon, '09:00'), pg_temp.at(mon, '09:30') from fx;
