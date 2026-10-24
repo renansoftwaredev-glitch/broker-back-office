@@ -330,7 +330,8 @@ async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: 
       used = "email";
       sent = await send("email");
     }
-    if (!sent.ok) console.error("booking page: the confirmation link did not go", { code: sent.code, clientId: view.clientId });
+    // fix round 2 (n4): a lost outcome (SEND_UNKNOWN) may have gone
+    if (!sent.ok) console.error(`booking page: the confirmation link ${sent.code === "SEND_UNKNOWN" ? "may not have been sent" : "did not go"}`, { code: sent.code, clientId: view.clientId });
     const { error } = await db.rpc("booking_confirm_sent", {
       p_appointment_id: appointmentId,
       p_channel: (sent.ok ? used : null) as string,

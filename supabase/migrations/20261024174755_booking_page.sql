@@ -602,7 +602,9 @@ begin
   select * into a from public.appointments x where x.client_id = p_client_id and x.id = p_appointment_id;
   insert into public.activities (client_id, contact_id, type, body)
   values (p_client_id, a.contact_id, 'system',
-          jsonb_build_object('text', format('The link to confirm the booking "%s" could not be sent. Confirm it with the customer.', a.title)));
+          jsonb_build_object('text', format('The link to confirm the booking "%s" %s. Confirm it with the customer.', a.title,
+                                            -- fix round 2 (n4): a send whose outcome was lost may have gone
+                                            case when p_code = 'SEND_UNKNOWN' then 'may not have been sent' else 'could not be sent' end)));
 end;
 $$;
 revoke execute on function public.booking_confirm_sent(bigint, bigint, text, text) from public, anon, authenticated, service_role;

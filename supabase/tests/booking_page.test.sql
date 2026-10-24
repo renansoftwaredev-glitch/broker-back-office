@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(98);
+select plan(99);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -401,6 +401,13 @@ select is((select array_agg(row(sent_via, send_code)::text order by appointment_
 select is((select count(*) from activities a join appointments x on x.contact_id = a.contact_id
            where x.starts_at = pg_temp.at(10, 1) and a.body ->> 'text' like 'The link to confirm the booking%could not be sent. Confirm it with the customer.'), 1::bigint,
   'm3: one line on the timeline for the link that did not go');
+-- fix round 2 (n4, EN401): a link that may have gone (SEND_UNKNOWN) is not said to have failed
+set local role service_role;
+select booking_confirm_sent((select a from fx), (select id from appointments where starts_at = pg_temp.at(12, 2)), null, 'SEND_UNKNOWN');
+reset role;
+select is((select a.body ->> 'text' from activities a join appointments x on x.contact_id = a.contact_id
+           where x.starts_at = pg_temp.at(12, 2) and a.body ->> 'text' like 'The link to confirm%'),
+  'The link to confirm the booking "cal" may not have been sent. Confirm it with the customer.', 'n4: SEND_UNKNOWN reads "may not have been sent"');
 select ok(not has_function_privilege('authenticated', 'public.booking_confirm_sent(bigint, bigint, text, text)', 'execute')
           and has_function_privilege('service_role', 'public.booking_confirm_sent(bigint, bigint, text, text)', 'execute'), 'm3: the service role''s only');
 
