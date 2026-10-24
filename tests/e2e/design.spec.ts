@@ -441,7 +441,7 @@ test.describe.serial("design pass", () => {
       await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", /.*/);
-    for (const [group, count] of [["Customers", 4], ["Automate", 2], ["Get paid", 2], ["Settings and agency", 2]] as const)
+    for (const [group, count] of [["Customers", 5], ["Automate", 2], ["Get paid", 2], ["Settings and agency", 2]] as const)
       await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveCount(count);
     await page.goto("/hq"); // the member is an owner, so Plans and prices, Team, Audit log, State rules, Site opt-outs and Incidents are there
     await expect(nav.getByRole("list", { name: "Agency", exact: true }).getByRole("link")).toHaveCount(3);

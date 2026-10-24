@@ -314,14 +314,23 @@ test.describe.serial("calendar page", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
     await open(page, `${base()}?view=week&date=${ids.d1}`);
-    // one tab stop in the grid; the arrows move between times and days
+    // one tab stop in the grid; the arrows move between times (up, down) and days (left or right: the next day may be in the next week)
     await appointment(page, "Kim Booker").focus();
     await page.keyboard.press("ArrowUp");
-    await expect(page.locator(":focus")).toHaveAccessibleName(/^Book .* at 2:00 PM|^Otto Ownercal, /);
-    await page.keyboard.press("ArrowRight");
-    await expect(page.locator(":focus")).toHaveAccessibleName(new RegExp(`^Book |, `));
-    await page.keyboard.press("Enter"); // a free time books, an appointment opens
+    const focused = page.locator(":focus");
+    await expect(focused).toHaveAccessibleName(new RegExp(`^Book ${longDay(ids.d1)} at 2:00 PM: `)); // Otto's 1:00 ends at 2:00
+    await expect(focused).toHaveAttribute("tabindex", "0"); // the grid's one tab stop moved with it
+    await page.keyboard.press("ArrowDown");
+    await expect(focused).toHaveAccessibleName(/^Kim Booker, /);
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter"); // a free time opens Book at its time
+    await expect(bookDialog(page).getByRole("radio", { name: "2:00 PM", exact: true })).toBeChecked();
     await page.keyboard.press("Escape");
+    await expect(bookDialog(page)).toBeHidden();
+    await expect(focused).toHaveAccessibleName(new RegExp(`^Book ${longDay(ids.d1)} at 2:00 PM: `)); // focus is back on it
+    const from = await focused.getAttribute("data-col");
+    await page.keyboard.press(from === "6" ? "ArrowLeft" : "ArrowRight");
+    expect(await focused.getAttribute("data-col")).not.toBe(from);
 
     await main(page).getByRole("button", { name: "Book appointment" }).focus();
     await page.keyboard.press("Enter");
