@@ -6,7 +6,8 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-export type SitePage = { status: number; headers?: Record<string, string>; body?: string };
+// `hang`: the address never answers, so the reader's own timeout ends the request (re-review 1 R1)
+export type SitePage = { status: number; headers?: Record<string, string>; body?: string; hang?: boolean };
 export type SiteMock = {
   url: string;
   pages: Map<string, SitePage>;
@@ -32,6 +33,7 @@ export async function startSiteMock({ port = 0 }: { port?: number } = {}): Promi
       response.writeHead(404, { "content-type": "text/plain" }).end("not found");
       return;
     }
+    if (page.hang) return;
     response.writeHead(page.status, page.headers ?? {}).end(page.body ?? "");
   });
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
@@ -40,6 +42,9 @@ export async function startSiteMock({ port = 0 }: { port?: number } = {}): Promi
     pages,
     asked,
     html: (address, body, headers = {}) => void pages.set(address, { status: 200, headers: { "content-type": "text/html; charset=utf-8", ...headers }, body }),
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections(); // a request left hanging would keep close() waiting
+    }),
   };
 }
