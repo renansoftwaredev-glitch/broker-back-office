@@ -7,7 +7,7 @@ import { ContactPicker, type PickedContact } from "@/components/contact-picker";
 import { FormError, SelectField, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { bookAppointment, calendarSlots, moveAppointment } from "@/lib/actions/calendars";
-import { anywayQuestion, BOARD_WORDS, type BookCalendar, clock, dayLong, localSpot } from "@/lib/calendars/board";
+import { anywayQuestion, BOARD_WORDS, type BookCalendar, clock, dayLong, localSpot, zoneName } from "@/lib/calendars/board";
 import { addDays, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
 import { cn } from "cn";
 import { Modal, openModal } from "./shared";
@@ -40,6 +40,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const anywayButton = useRef<HTMLButtonElement>(null);
   const today = localDate(new Date(), timeZone);
+  const zone = zoneName(timeZone, "longGeneric"); // fix round 1 (M1): whose time the free times and Another time are in
   const [calendarId, setCalendarId] = useState(move?.calendarId ?? preset?.calendarId ?? calendars[0]?.id ?? 0);
   const cal = calendars.find((c) => c.id === calendarId);
   const [serviceId, setServiceId] = useState<number | null>(move?.serviceId ?? cal?.services[0]?.id ?? null);
@@ -206,7 +207,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
         </div>
 
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-sm font-medium">{`Free times on ${dayLong(day)}`}</legend>
+          <legend className="mb-2 text-sm font-medium">{`Free times on ${dayLong(day)} (${zone})`}</legend>
           <p aria-live="polite" className="meta empty:hidden">
             {slots === null ? "Finding free times…" : slots.length === 0 ? `No free times: ${reason}.` : ""}
           </p>
@@ -220,7 +221,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
           {chosen === "other" && (
             <div className="flex max-w-56 flex-col gap-1.5">
               <label htmlFor="book-time" className="text-sm font-medium">
-                Time
+                {`Time (${zone})`}
               </label>
               <input
                 id="book-time"
