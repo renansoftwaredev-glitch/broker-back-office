@@ -139,6 +139,13 @@ export function lanes<T extends { startMin: number; endMin: number }>(items: T[]
   return out;
 }
 
+// A block is drawn at least 24 px tall, plus the 2 px between blocks: 33 minutes at 48 px an hour (fix round 1, M4).
+const MIN_DRAWN_MIN = 33;
+/** Blocks with the end they are drawn to (a short one is drawn past its end), so overlaps and free times go by what is on screen
+ *  (fix round 2, m2: no block under another, no free time over a short block). */
+export const drawn = <T extends { startMin: number; endMin: number }>(blocks: T[]): T[] =>
+  blocks.map((b) => ({ ...b, endMin: Math.max(b.endMin, b.startMin + MIN_DRAWN_MIN) }));
+
 export type FreeSlot = { day: string; min: number; startsAt: string; calendarId: number; member: string };
 export type FreeCell = { day: string; min: number; startsAt: string; options: { calendarId: number; member: string }[] };
 const CELL = 30; // minutes: a free time's cell is half an hour tall (24 px at 48 px an hour: the WCAG 2.2 target size)

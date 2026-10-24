@@ -5,6 +5,7 @@ import {
   appointmentName,
   chunk,
   countWords,
+  drawn,
   freeLabel,
   freeName,
   BOARD_WORDS,
@@ -69,6 +70,14 @@ describe("calendar board", () => {
       { id: 4, startMin: 700, endMin: 760 },
     ]);
     expect(placed.map((p) => [p.id, p.lane, p.lanes])).toEqual([[2, 0, 2], [1, 1, 2], [3, 1, 2], [4, 0, 1]]);
+  });
+
+  it("lays out and keeps free times off a short appointment by the size it is drawn, 24 px at least (fix round 2, m2)", () => {
+    const short = [{ id: 1, startMin: 540, endMin: 555 }, { id: 2, startMin: 555, endMin: 570 }]; // 9:00-9:15 and 9:15-9:30
+    expect(drawn(short).map((b) => b.endMin)).toEqual([573, 588]); // each drawn 33 minutes: its 24 px and the 2 px between blocks
+    expect(lanes(drawn(short)).map((b) => [b.id, b.lane, b.lanes])).toEqual([[1, 0, 2], [2, 1, 2]]); // side by side, neither hidden
+    const slot = (min: number) => ({ day: "2026-10-23", min, startsAt: `t${min}`, calendarId: 2, member: "dana" });
+    expect(freeCells([slot(570), slot(600)], drawn([{ day: "2026-10-23", startMin: 540, endMin: 555 }])).map((c) => c.min)).toEqual([600]); // 9:30 is under the block
   });
 
   it("makes one half-hour cell per free time, with every calendar free then, and none under an appointment", () => {

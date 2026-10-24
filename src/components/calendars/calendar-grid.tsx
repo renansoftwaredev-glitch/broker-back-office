@@ -12,6 +12,7 @@ import {
   clock,
   dayLong,
   dayShort,
+  drawn,
   type FreeCell,
   freeLabel,
   freeName,
@@ -127,7 +128,7 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
         </div>
         {days.map((d, i) => {
           const off = offHours(hours, weekday(d), span.start * 60, span.end * 60);
-          const placed = lanes(appointments.filter((a) => a.day === d));
+          const placed = lanes(drawn(appointments.filter((a) => a.day === d))); // by the size each is drawn (m2)
           return (
             <section
               key={d}

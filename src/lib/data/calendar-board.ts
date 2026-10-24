@@ -5,6 +5,7 @@ import {
   bookedWords,
   chunk,
   dayLong,
+  drawn,
   type FreeCell,
   freeCells,
   type FreeSlot,
@@ -206,7 +207,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       } else if (s.reason && s.reason !== "Past") reasons.set(s.day, [...(reasons.get(s.day) ?? []), { name: r.name, reason: s.reason }]);
     }
   }
-  const cells: FreeCell[] = freeCells(slots, board.map((a) => ({ day: a.day, startMin: a.startMin, endMin: a.endMin })));
+  const cells: FreeCell[] = freeCells(slots, drawn(board.map((a) => ({ day: a.day, startMin: a.startMin, endMin: a.endMin })))); // as drawn (m2)
   // a day of the month with no free time on any shown calendar says why (the slot engine's reasons), from today on
   const emptyDays: Record<string, string> = {};
   for (const [day, list] of reasons) {
