@@ -147,7 +147,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
       cell: (entry) => {
         const { words, href: to } = about(entry);
         // Settings-area rows only: a team row's before and after hold ids, which the Who and About columns already name.
-        const changes = SETTINGS_ACTION.test(entry.action) ? auditDiff(entry.before, entry.after) : [];
+        const changes = SETTINGS_ACTION.test(entry.action) ? auditDiff(entry.before, entry.after, who) : [];
         return (
           <div className="flex flex-col gap-0.5">
             {to ? <AppLink href={to}>{words}</AppLink> : <span className="text-muted-foreground">{words}</span>}

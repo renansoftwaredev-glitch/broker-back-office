@@ -189,6 +189,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK010: "This was not found. Refresh the page.",
   BK011: "A calendar books on this schedule. Choose another schedule for it first.",
   BK012: "Choose a schedule of this person or of the business.",
+  // Task R5a-2 fix round 1 (I1): schedule_save does not give a schedule to a person while a calendar books someone else on it
+  BK013: "A calendar books someone else on this schedule. Give them another schedule on that calendar first, or keep whose hours these are.",
   // Audit Task 1: the healthcare guard on clients (private.refuse_healthcare_pack): a hipaa pack waits for the healthcare cell
   BA006: "This pack needs the healthcare setup first.",
 };

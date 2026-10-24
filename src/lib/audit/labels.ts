@@ -166,7 +166,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "plan.addon_removed": "Removed an add-on",
   "plan.ai_tier_set": "Changed the AI add-on",
   "plan.internal_set": "Changed the own-account setting",
-  // Settings → Calendars (Task R5a-2): calendar_members_set (the people by email) and calendar_archive (the calendar's name)
+  // Settings → Calendars (Task R5a-2): calendar_members_set (the people by user id, named on the Audit log page) and calendar_archive (the calendar's name)
   "settings.calendar_members.update": "Changed who takes a calendar's bookings",
   "calendar.turned_off": "Turned a calendar off",
   "calendar.turned_on": "Turned a calendar on",

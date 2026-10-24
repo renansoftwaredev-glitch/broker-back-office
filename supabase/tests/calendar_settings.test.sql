@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(48);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -106,9 +106,10 @@ select is((select count(*) from log where action like 'settings.calendars.%'), 1
 select lives_ok($$select calendar_members_set((select cal from fx), jsonb_build_array(
                     jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', (select sched from fx)),
                     jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'schedule_id', (select sched from fx))))$$, 'two people take its bookings');
-select is((select row(action, object_type, object_id, before ->> 'people', after ->> 'people', after ->> 'name')::text from log where action = 'settings.calendar_members.update'),
-  row('settings.calendar_members.update', 'calendars', (select cal from fx)::text, '', 'sam@example.com, tia@example.com', 'Diagnostic visit')::text,
-  'who takes a calendar''s bookings is in the audit log, by email, with the calendar''s name');
+select is((select row(action, object_type, object_id, before -> 'people', after -> 'people', after ->> 'name')::text from log where action = 'settings.calendar_members.update'),
+  row('settings.calendar_members.update', 'calendars', (select cal from fx)::text, '[]'::jsonb,
+      '["44444444-4444-4444-4444-444444444444", "55555555-5555-5555-5555-555555555555"]'::jsonb, 'Diagnostic visit')::text,
+  'who takes a calendar''s bookings is in the audit log, by user id (never an email; fix round 1, m2), with the calendar''s name');
 select lives_ok($$select calendar_members_set((select cal from fx), jsonb_build_array(
                     jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'schedule_id', (select sched from fx)),
                     jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', (select sched from fx))))$$, 'the same people again');
@@ -165,6 +166,47 @@ select lives_ok($$select schedule_delete((select sched from fx))$$, 'and a sched
 reset role;
 select is((select array_agg(action order by action) from log where action in ('settings.services.delete', 'settings.availability_schedules.delete')),
   array['settings.availability_schedules.delete', 'settings.services.delete'], 'are in the audit log');
+
+-- ---------------------------------------------------------------- fix round 1 (review m1, I1)
+
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+-- m1: a calendar's address, phone number or meeting link is a contact value, never in the audit log
+update fx set cal = calendar_save((select a from fx), null,
+  '{"name": "Team visit", "slug": "team-visit", "type": "round_robin", "duration_min": 30, "location_kind": "video", "location_text": "https://meet.example.com/j/123?pwd=4567"}');
+select is((select array_agg(after ? 'location_text') from log where action = 'settings.calendars.insert' and object_id = (select cal from fx)::text),
+  array[false], 'a new calendar is in the audit log without its meeting link');
+select lives_ok($$select calendar_save((select a from fx), (select cal from fx),
+  '{"name": "Team visit", "slug": "team-visit", "type": "round_robin", "duration_min": 30, "location_kind": "phone", "location_text": "+1 312 555 0100"}')$$,
+  'changing where it happens');
+select is((select array_agg(before ? 'location_text' or after ? 'location_text') from log where action = 'settings.calendars.update' and object_id = (select cal from fx)::text),
+  array[false], 'is in the audit log without the address, number or link, before or after');
+
+-- I1: a schedule is not given to a person while a calendar books someone else on it
+update fx set sched = schedule_save((select a from fx), null, '{"name": "Team hours", "timezone": "America/Chicago", "rules": [{"weekday": 1, "opens": "09:00", "closes": "17:00"}]}');
+select lives_ok($$select calendar_members_set((select cal from fx), jsonb_build_array(
+                    jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', (select sched from fx)),
+                    jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'schedule_id', (select sched_s from fx))))$$,
+  'Tia books on the business''s hours, Sam on his own');
+select throws_ok($$select schedule_save((select a from fx), (select sched from fx),
+  '{"name": "Team hours", "timezone": "America/Chicago", "owner_user_id": "44444444-4444-4444-4444-444444444444", "rules": []}')$$,
+  'BK013', null, 'an owner does not give the business''s hours Tia books on to Sam');
+select throws_ok($$select schedule_save((select a from fx), (select sched_s from fx),
+  '{"name": "Sam''s week", "timezone": "America/Chicago", "owner_user_id": "55555555-5555-5555-5555-555555555555", "rules": []}')$$,
+  'BK013', null, 'nor Sam''s hours, which he books on, to Tia');
+select lives_ok($$select schedule_save((select a from fx), (select sched_s from fx), '{"name": "Sam''s week", "timezone": "America/Chicago", "rules": []}')$$,
+  'Sam''s hours can become the business''s (anyone books on those)');
+select lives_ok($$select schedule_save((select a from fx), (select sched_s from fx),
+  '{"name": "Sam''s week", "timezone": "America/Chicago", "owner_user_id": "44444444-4444-4444-4444-444444444444", "rules": []}')$$,
+  'and his again, as only he books on them');
+reset role;
+-- a member left on someone else's hours from before this rule (written here as the superuser) does not stop a save that keeps the owner
+update calendar_members set schedule_id = (select sched_s from fx) where calendar_id = (select cal from fx) and user_id = '55555555-5555-5555-5555-555555555555';
+set local role authenticated;
+select lives_ok($$select schedule_save((select a from fx), (select sched_s from fx),
+  '{"name": "Sam''s week", "timezone": "America/Chicago", "owner_user_id": "44444444-4444-4444-4444-444444444444", "rules": [{"weekday": 2, "opens": "08:00", "closes": "12:00"}]}')$$,
+  'a save that keeps the owner still works');
+reset role;
 
 select * from finish();
 rollback;

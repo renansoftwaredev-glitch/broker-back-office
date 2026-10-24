@@ -119,6 +119,11 @@ test("saveSchedule refuses hours that overlap, close before they open or pass 3 
   });
   fake.fail("rpc.schedule_delete", failure("BK011"));
   expect(await deleteSchedule({ id: 3 })).toEqual({ ok: false, error: CODE_MESSAGES.BK011 });
+  // fix round 1 (I1): a schedule is not given to a person while a calendar books someone else on it, said in words
+  fake.fail("rpc.schedule_save", failure("BK013"));
+  expect(await saveSchedule({ ...base, id: 3, rules: [] })).toEqual({
+    ok: false, error: "A calendar books someone else on this schedule. Give them another schedule on that calendar first, or keep whose hours these are.",
+  });
 });
 
 test("saveOverride: a closed date sends no hours; open hours are needed otherwise; every 2 weeks keeps the first date's weekday", async () => {

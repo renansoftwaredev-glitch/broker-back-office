@@ -21,3 +21,12 @@ test("auditDiff shows an added or removed row field by field, a missing or null 
   expect(auditDiff({ name: "Old" }, null)).toEqual([{ field: "name", from: "Old", to: "" }]);
   expect(auditDiff({ name: "Same" }, { name: "Same" })).toEqual([]);
 });
+
+test("a calendar's people are stored by user id and named by `person` (Task R5a-2 fix round 1, m2); other lists stay JSON", () => {
+  const person = (id: string) => ({ u1: "dana@example.com", u2: "sam@example.com" })[id] ?? "Former member";
+  expect(auditDiff({ name: "Visit", people: [] }, { name: "Visit", people: ["u1", "u2", "u3"] }, person)).toEqual([
+    { field: "people", from: "", to: "dana@example.com, sam@example.com, Former member" },
+  ]);
+  expect(auditDiff({ options: ["u1"] }, { options: ["u2"] }, person)).toEqual([{ field: "options", from: '["u1"]', to: '["u2"]' }]);
+  expect(auditDiff({ people: "a@example.com" }, { people: ["u1"] })).toEqual([{ field: "people", from: "a@example.com", to: '["u1"]' }]); // no names given
+});
