@@ -5,6 +5,7 @@ import { afterAll, expect, test } from "vitest";
 import { loadAllPacks } from "@/lib/packs/load";
 import { evidenceProblem, MANAGED_STACK_DOC } from "@/lib/proposals/module-evidence";
 import { isLive, MODULE_KEYS, MODULES, moduleStatusText, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleEntry } from "@/lib/proposals/modules";
+import { live as registryWith } from "../../fixtures/proposal";
 
 test("every key a pack uses is a module key, and the keys no pack uses are the plan-only ones", () => {
   const used = new Set(loadAllPacks().flatMap((p) => Object.values(p.extensions.modules as Record<string, string[]>).flat()));
@@ -20,7 +21,7 @@ test("the FR79 keys are planned and GoHighLevel-included", () => {
 
 test("automations is core and comes right after crm; white-label is a planned extra at the end", () => {
   expect(MODULE_KEYS.slice(0, 2)).toEqual(["crm", "automations"]);
-  expect(MODULES.automations).toEqual({ name: "Workflows and automations", roadmap: "the automation engine", status: "planned", delivered_on: null, evidence: null, ghl: "included" });
+  expect(MODULES.automations).toEqual({ name: "Workflows and automations", roadmap: "the automation engine", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx", ghl: "included" });
   expect(MODULE_KEYS.at(-1)).toBe("white_label");
   expect(MODULES.white_label).toEqual({ name: "White-label: your brand and web address in the app", roadmap: "white-label per client", status: "planned", delivered_on: null, evidence: null, ghl: "extra" });
 });
@@ -37,9 +38,12 @@ test("the lender hub is live once lender matching ships (Funding Task 25), deliv
   expect(moduleStatusText(MODULES.lender_hub)).toBe("Live");
 });
 
-test("only crm, the calendar (Task R5a-3: the Calendar page and Book from the record) and the lender hub are live, delivered by Trifecta", () => {
-  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "calendar", "lender_hub"]);
-  expect(MODULES.crm.delivered_on).toBe("trifecta");
+// Ruling EN366 (Audit Task 0): Workflows (the engine), the Conversations inbox and Payments (invoices, payment links, subscriptions) are built.
+test("crm, workflows, the inbox, the calendar (Task R5a-3), billing and the lender hub are live, delivered by Trifecta", () => {
+  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "automations", "inbox", "calendar", "billing", "lender_hub"]);
+  for (const key of MODULE_KEYS.filter((k) => MODULES[k].status === "live")) expect(MODULES[key].delivered_on, key).toBe("trifecta");
+  expect(MODULES.inbox).toEqual({ name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/conversations/page.tsx", ghl: "included" });
+  expect(MODULES.billing).toEqual({ name: "Memberships and billing", roadmap: "memberships and billing", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/invoices/page.tsx", ghl: "included" });
   expect(MODULES.calendar).toEqual({ name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" });
 });
 
@@ -47,7 +51,7 @@ test("the registry, its key list and the text-back matcher are frozen", () => {
   expect(Object.isFrozen(MODULES)).toBe(true);
   for (const key of MODULE_KEYS) expect(Object.isFrozen(MODULES[key]), key).toBe(true);
   expect(() => Object.assign(MODULES.crm, { status: "planned" })).toThrow(TypeError);
-  expect(() => Object.assign(MODULES.inbox, { status: "live" })).toThrow(TypeError);
+  expect(() => Object.assign(MODULES.ai_agents, { status: "live" })).toThrow(TypeError);
   expect(() => Object.assign(MODULES, { inbox: MODULES.crm })).toThrow(TypeError);
   expect(Object.isFrozen(MODULE_KEYS)).toBe(true);
   expect(() => (MODULE_KEYS as unknown as string[]).push("extra")).toThrow(TypeError);
@@ -79,13 +83,15 @@ afterAll(() => {
   for (const dir of [root, bareRoot, fencedRoot]) rmSync(dir, { recursive: true, force: true });
 });
 
-const live = (delivered_on: ModuleEntry["delivered_on"], evidence: string | null): ModuleEntry => ({ ...MODULES.inbox, status: "live", delivered_on, evidence });
+// A registry entry fixture: these rules hold whatever the real registry says today (a module going live changes no test here).
+const PLANNED: ModuleEntry = { name: "Test module", roadmap: "the test module", status: "planned", delivered_on: null, evidence: null, ghl: "included" };
+const live = (delivered_on: ModuleEntry["delivered_on"], evidence: string | null): ModuleEntry => ({ ...PLANNED, status: "live", delivered_on, evidence });
 const problem = (entry: ModuleEntry, at = root) => evidenceProblem(entry, at);
 
 test("evidenceProblem: a planned entry has no delivered_on and no evidence", () => {
-  expect(problem(MODULES.inbox)).toBeNull();
-  expect(problem({ ...MODULES.inbox, evidence: "src/lib/thing.ts" })).toMatch(/planned/);
-  expect(problem({ ...MODULES.inbox, delivered_on: "trifecta" })).toMatch(/planned/);
+  expect(problem(PLANNED)).toBeNull();
+  expect(problem({ ...PLANNED, evidence: "src/lib/thing.ts" })).toMatch(/planned/);
+  expect(problem({ ...PLANNED, delivered_on: "trifecta" })).toMatch(/planned/);
 });
 
 test("evidenceProblem: a live entry says who delivers it and has evidence, and a missing one is a message, not a TypeError", () => {
@@ -96,7 +102,7 @@ test("evidenceProblem: a live entry says who delivers it and has evidence, and a
 });
 
 test("evidenceProblem: an unknown delivered_on or status is a problem", () => {
-  const odd = (patch: object) => ({ ...MODULES.crm, ...patch }) as unknown as ModuleEntry;
+  const odd = (patch: object) => ({ ...live("trifecta", "src/lib/thing.ts"), ...patch }) as unknown as ModuleEntry;
   expect(problem(odd({ delivered_on: "carrier pigeon" }))).toMatch(/delivered_on must be/);
   expect(problem(odd({ delivered_on: "" }))).toMatch(/delivered_on must be/);
   expect(problem(odd({ delivered_on: undefined }))).toMatch(/delivered_on must be/);
@@ -183,9 +189,9 @@ test("no registry name or roadmap string mentions text-back", () => {
 });
 
 test("status words", () => {
-  expect(moduleStatusText(MODULES.crm)).toBe("Live");
-  expect(moduleStatusText({ ...MODULES.inbox, status: "live", delivered_on: "managed_stack" })).toBe("Live (managed stack)");
-  expect(moduleStatusText(MODULES.ai_agents)).toBe("Coming with the AI receptionist");
+  expect(moduleStatusText(live("trifecta", "src/x"))).toBe("Live");
+  expect(moduleStatusText(live("managed_stack", "src/x"))).toBe("Live (managed stack)");
+  expect(moduleStatusText(PLANNED)).toBe("Coming with the test module");
 });
 
 // Roadmap numbers and phase labels such as "(F)" are internal; the names reach prospects (status text) and clients (the offer form's hints).
@@ -194,8 +200,9 @@ test("no registry name or roadmap string carries an internal roadmap number or p
 });
 
 test("isLive needs at least one key and every key live", () => {
-  expect(isLive(MODULES, ["crm"])).toBe(true);
-  expect(isLive(MODULES, ["crm", "inbox"])).toBe(false);
-  expect(isLive(MODULES, ["inbox"])).toBe(false);
-  expect(isLive(MODULES, [])).toBe(false);
+  const registry = registryWith("crm");
+  expect(isLive(registry, ["crm"])).toBe(true);
+  expect(isLive(registry, ["crm", "inbox"])).toBe(false);
+  expect(isLive(registry, ["inbox"])).toBe(false);
+  expect(isLive(registry, [])).toBe(false);
 });

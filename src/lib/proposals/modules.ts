@@ -27,10 +27,10 @@ export type ModuleRegistry = Readonly<Record<ModuleKey, ModuleEntry>>;
 const registry: Record<ModuleKey, ModuleEntry> = {
   // Core. GR §6 "CRM and pipelines", "unlimited contacts and unlimited users".
   crm: { name: "CRM and pipelines", roadmap: "the core CRM", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/pipelines/page.tsx", ghl: "included" },
-  // Core. GR §6 "workflow automation"; FR62. The engine's pull request makes it live.
-  automations: { name: "Workflows and automations", roadmap: "the automation engine", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
-  // GR §6 "unified conversations"; FR66.
-  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // Core. GR §6 "workflow automation"; FR62. Live with the automation engine's Workflows page (Ruling EN366).
+  automations: { name: "Workflows and automations", roadmap: "the automation engine", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/workflows/(list)/page.tsx", ghl: "included" },
+  // GR §6 "unified conversations"; FR66. Live with the Conversations inbox (Task R4a-1; Ruling EN366).
+  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/conversations/page.tsx", ghl: "included" },
   // GR §7 AI Employee: Voice and Conversation AI.
   ai_agents: { name: "AI receptionist", roadmap: "the AI receptionist", status: "planned", delivered_on: null, evidence: null, ghl: "ai" },
   // GR §6 "reputation management"; reminders and follow-up run on "workflow automation".
@@ -41,8 +41,8 @@ const registry: Record<ModuleKey, ModuleEntry> = {
   website_forms: { name: "Website and intake forms", roadmap: "website and intake forms", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // GR §6 "booking calendars". Live with the Calendar page and Book from the record (Task R5a-3).
   calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" },
-  // GR §6 "payments and invoicing"; FR66.
-  billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "payments and invoicing"; FR66. Live with invoices, payment links and subscriptions (Ruling EN366).
+  billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/invoices/page.tsx", ghl: "included" },
   // GR §6 "API access" [A: the module is wider than API access].
   integrations: { name: "Connections to your other tools", roadmap: "vendor integrations", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // FR79 (FR67 overrides its Q1): GoHighLevel includes these for every account, so every plan includes them when they ship. Names [A], R3.

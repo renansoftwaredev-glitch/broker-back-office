@@ -224,7 +224,7 @@ test("guarantee metrics and plan lines on planned modules are left out", () => {
   expect(c!.guarantee!.refund).toMatch(/^If we miss it in a calendar month/);
   expect(c!.options!.a.groups.flatMap((g) => g.lines.map((l) => l.title))).toEqual(["Every lead in one place"]);
   expect(warnings).toContain('Option A line "Estimate follow-up" is hidden until Reminders, follow-up and review campaigns is live.');
-  expect(content({ modules: MODULES }).guarantee).toMatchObject({ metrics: [], refund: null, not_promised: NOT_PROMISED });
+  expect(content({ modules: live("crm") }).guarantee).toMatchObject({ metrics: [], refund: null, not_promised: NOT_PROMISED }); // neither the AI receptionist nor the inbox live
 });
 
 test("options: grouped priced lines with subtotals, the 12-month price, and live within the onboarding days of signing (PG17)", () => {
