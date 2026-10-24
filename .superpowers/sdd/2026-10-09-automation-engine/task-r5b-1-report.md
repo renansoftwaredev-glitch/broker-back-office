@@ -246,3 +246,21 @@ Each fix's test was seen failing without the fix: the fix was reverted on disk o
 - m1: the stripped-permission state shows on Settings as "Reconnect Google to block busy times", with its Reconnect button, as before. Health and the email now say Google busy times stopped.
 - m1: the shared `calendarError` is unchanged. The review's suggestion to map `dailyLimitExceeded` there would change the existing "Create a calendar event" step and the Calendar poll; that was kept out of this round.
 - m2: a calendar booking 365 days ahead costs 6 freeBusy requests (and 6 events.list reads for the connected account) every 5 minutes.
+
+## Fix round 2 (task-r5b-1-re-review-1.md; Ruling EN394)
+
+`20261024120147_google_busy.sql` was edited in place again, with functions re-created from their newest bodies and grants restated. It was
+re-applied locally (in pieces while building, then by the merge gate's `db reset --local`, `seed:packs` and `demo:seed`). Hashes below are
+after the rebase onto origin feat c0763c79 (see merge-r5b-1-report.md); before the rebase they were 36d92384 and 6e436d95.
+
+| Commit | Fix | What, and the test that failed first |
+|---|---|---|
+| d5c0b15d | R1 | `engine_busy_people` and the `engine_busy_save` guard both require `p_client_id in (select private.client_ids_of(<person>))`, so someone who no longer reaches the client is neither asked about nor saved, and the next poll cannot bring back what m4's trigger deleted. pgTAP, 4 tests: a person taken off the client (their own hours left there on purpose) drops out of `engine_busy_people`, an answer for them saves 0, and nothing of theirs is kept. The last 3 failed on the round-1 bodies. |
+| 53ae7c7c | R2 | (a) `private.google_busy_broken` keeps the problem open when things get worse: an invalid connection counts when it has the busy scope **or** has busy times saved, so a permission taken away and then a revoked token stay one open problem (pgTAP; failed on the round-1 body). (b) `clients.calendar_google_busy` (default on), shown as the **"Block busy times from Google"** checkbox in Settings → Calendars → Preferences, with a hint. When off: `google_busy_on` is false (busy times count for nothing), `engine_busy_people` is empty (no reads), and `google_busy_broken` raises nothing (no Health problem, no email). Settings says "Busy times from Google are off for this business, so booking times come from each person's hours in the app only." with a link to Preferences for owners and admins, and each person reads "Google busy times: off". A reconnect where busy times were asked for but not granted turns the switch off (`storeGoogleConnection` calls the new service-role `engine_busy_switch_off`). pgTAP: 12 more (the switch off and its once, slots, people, Health, email, an owner turns it on, the problem returns, grants). Unit: words and `busyOf` (failed on the old code) and the action writing `calendar_google_busy` only when sent (failed). Int: the same account reconnecting without busy times turns the switch off; then no freeBusy request and no Health problem (failed on the old callback). e2e: the owner unticks and saves, Settings and the people step say off, and ticks again. |
+
+Runs: pgTAP `google_busy` **85/85**, with rls, schema, access, calendar_settings and client_trash green. Unit busy and actions **22/22**. Int
+google-busy **12/12**. typecheck and lint clean. The whole gate is in merge-r5b-1-report.md. That gate's first whole e2e found that this
+task's e2e setup ("connected before busy times") now turns the switch off; the spec was fixed in 805c3368 (test-only), then the file passed
+3/3 and the whole e2e 458/458. Pushed: feat 805c3368.
+
+Carries (EN394): C192, the Google polling cost; C193, staff unassigned from a client still on its calendars (R5a).
