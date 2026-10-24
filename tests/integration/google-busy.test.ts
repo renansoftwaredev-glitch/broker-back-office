@@ -172,7 +172,7 @@ test("fix round 1, m2: a calendar that books 100 days ahead is read to day 101, 
   const start = hourAhead(80);
   calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
   await poll(clientId);
-  const windows = (calendar.freeBusyQueries as { timeMin: string; timeMax: string }[]).map((q) => [Date.parse(q.timeMin), Date.parse(q.timeMax)]);
+  const windows = (calendar.freeBusyQueries as { timeMin: string; timeMax: string }[]).map((q) => [Date.parse(q.timeMin), Date.parse(q.timeMax)] as const);
   expect(windows).toHaveLength(2);
   expect(windows[0]![1] - windows[0]![0]).toBe(62 * DAY);
   expect(windows[1]![0]).toBe(windows[0]![1]); // back to back
