@@ -16,6 +16,7 @@ import { TIME_OF_DAY } from "@/lib/automation/definition";
 import { kickEngine } from "@/lib/automation/kick";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { describeFilter } from "@/lib/packs/describe";
+import { isRecord } from "@/lib/record";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -740,12 +741,19 @@ const LABEL_MAX = 100; // signing_bulk_sends.selection_label
 
 // Picked contacts, a saved list, or everyone who matches contact conditions (the contact list's own rules). It travels in the request
 // body only, never in an address.
-const bulkSelection = z.union([
+const bulkShapes = z.union([
   z.strictObject({ segment_id: recordId("Choose a saved list") }),
   z.strictObject({ filter: segmentFilterSchema }),
   z.strictObject({ ids: z.array(recordId("Choose a contact")).min(1, "Pick at least one contact").max(BULK_MAX, message("SG017")) }),
 ]);
-export type BulkSendSelection = z.input<typeof bulkSelection>;
+// The ids cap is checked first, on the length alone, under selection.ids (the form's key): zod 4.6.7 (GHSA-mrhx-c7xc-m3w5) stops an
+// over-long array before its items, and a plain union whose options all stop says only "Invalid input" (EN385). The union never reads
+// more than BULK_MAX ids.
+const bulkSelection = z
+  .unknown()
+  .refine((value) => !(isRecord(value) && Array.isArray(value.ids) && value.ids.length > BULK_MAX), { message: message("SG017"), path: ["ids"] })
+  .pipe(bulkShapes);
+export type BulkSendSelection = z.input<typeof bulkShapes>;
 // a workflow's sending hours (Task 81): weekdays 0 (Sunday) to 6, from start up to end, in each contact's zone
 const sendWindow = z
   .strictObject({
