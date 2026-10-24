@@ -1,0 +1,229 @@
+// Google busy times for booking (Task R5b-1; spec R5 amendment 1, EN368; GHL-PARITY D20). The client's one Google connection asks Google
+// which times are busy for each person who takes bookings, as Google documents it (developers.google.com/workspace/calendar/api/v3/
+// reference/freebusy/query and .../events/list, read 2026-10-24):
+//  * Everyone through freeBusy.query (the busy scope: availability only), by their address in the app, which is their primary calendar's
+//    id: the connected account's own calendar, or a colleague's that the account may see (a Google Workspace shares free/busy inside the
+//    company by default). A calendar Google answers with an error for (notFound: it cannot see it) is "not seen": nothing blocks.
+//  * The connected account's own calendar holds the events this app adds for appointments (calendar.create_event, EN105 ids), and free/busy
+//    cannot tell them apart: that person is read event by event instead (events.list with calendar.events, which adding them needs), times
+//    and status only, never a title, guest or description, and the app's own events are left out (their appointments hold that time).
+// Busy or free is all that is kept (engine_busy_save). Nothing of a token, an event or an address goes into an error or a log.
+import "server-only";
+import { DbError, ProviderError } from "@/lib/automation/errors";
+import { providerFetch } from "@/lib/connectors/http";
+import type { Json } from "@/lib/database.types";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+import { wallClockToIso } from "@/lib/time";
+import { calendarError, ownEvent } from "./calendar";
+import { googleAccessToken, googleUrl } from "./oauth";
+import { GOOGLE_SCOPES } from "./spec";
+
+const CALENDAR = "https://www.googleapis.com";
+const FREE_BUSY = "/calendar/v3/freeBusy";
+const EVENTS = "/calendar/v3/calendars/primary/events";
+const MAX_CALENDARS = 50; // Google's calendarExpansionMax
+const MAX_PAGES = 10; // events.list pages of 250 per read: 2,500 events in the window
+const DAY_MS = 86_400_000;
+/** How long a booking waits for Google before it books on the busy times it already has [A]. */
+export const BOOKING_WAIT_MS = 4_000;
+
+export type BusyRange = { s: string; e: string };
+export type BusyAnswer = { user_id: string; seen: boolean; busy: BusyRange[] };
+type Person = { user_id: string; email: string };
+type Connection = { client_id: number; status: string; scopes: string[] | null; account_ref: string | null };
+
+/** Busy times count for this connection: connected, with the busy scope. */
+export const busyAllowed = (connection: { status: string; scopes: string[] | null } | null): boolean =>
+  connection?.status === "connected" && (connection.scopes ?? []).includes(GOOGLE_SCOPES.busy);
+
+// freeBusy and events.list errors by their reason: calendar's own (rate limits, quota), and a token without the busy scope
+// (403 insufficientPermissions), which takes the busy scope away and nothing else (carry 8b).
+type ErrorBody = { error?: { errors?: { reason?: unknown }[] } };
+function busyError(status: number, body: unknown): string | null {
+  const reason = (typeof body === "object" && body !== null ? (body as ErrorBody).error?.errors?.[0]?.reason : undefined) ?? null;
+  if (status === 403 && reason === "insufficientPermissions") return "BUSY_SCOPE_MISSING";
+  const code = calendarError(status, body);
+  return code === "CALENDAR_RATE_LIMIT" || code === "CALENDAR_QUOTA_EXCEEDED" ? code : null;
+}
+// being told to slow down is a 429 to the engine, whatever status Google used (never "auth")
+function asSlowDown(error: unknown): never {
+  if (error instanceof ProviderError && error.code === "CALENDAR_RATE_LIMIT") throw new ProviderError(error.code, 429, error.reached, error.retryAfterMs);
+  throw error;
+}
+
+// A failure as a code for the log (as the engine's failureCode, without importing the engine into a server action)
+const codeOf = (error: unknown): string =>
+  error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "UNKNOWN"}` : "UNEXPECTED";
+
+const instant = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
+const range = (start: number, end: number): BusyRange[] => (start < end ? [{ s: new Date(start).toISOString(), e: new Date(end).toISOString() }] : []);
+
+/**
+ * freeBusy.query's answer for these calendar ids: each id's busy ranges, or null when Google gave an error for it (it cannot see that
+ * calendar) or no entry at all. A range whose times do not read, or that ends before it starts, is left out.
+ */
+export function readFreeBusy(body: unknown, ids: readonly string[]): Map<string, BusyRange[] | null> {
+  const calendars = (typeof body === "object" && body !== null ? (body as { calendars?: unknown }).calendars : null) ?? {};
+  const byKey = new Map(Object.entries(typeof calendars === "object" && calendars !== null ? calendars : {}).map(([key, value]) => [key.toLowerCase(), value]));
+  const found = new Map<string, BusyRange[] | null>();
+  for (const id of ids) {
+    const entry = byKey.get(id.toLowerCase()) as { errors?: unknown; busy?: unknown } | undefined;
+    if (!entry || typeof entry !== "object" || (Array.isArray(entry.errors) && entry.errors.length > 0) || !Array.isArray(entry.busy)) {
+      found.set(id, null);
+      continue;
+    }
+    found.set(id, (entry.busy as { start?: unknown; end?: unknown }[]).flatMap((b) => (b && typeof b === "object" ? range(instant(b.start), instant(b.end)) : [])));
+  }
+  return found;
+}
+
+type GoogleEvent = {
+  id?: unknown;
+  status?: unknown;
+  transparency?: unknown;
+  start?: { dateTime?: unknown; date?: unknown };
+  end?: { dateTime?: unknown; date?: unknown };
+  attendees?: { self?: unknown; responseStatus?: unknown }[];
+};
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+// an all-day event's date, as the instant its day starts in the calendar's zone (null when either does not read)
+function dayStart(date: unknown, timeZone: string): number {
+  if (typeof date !== "string" || !DATE.test(date)) return Number.NaN;
+  try {
+    return instant(wallClockToIso(`${date}T00:00`, timeZone));
+  } catch {
+    return Number.NaN; // a zone the runtime does not know
+  }
+}
+
+/**
+ * The busy ranges of the connected account's own events (events.list items), as free/busy would count them: an event that is not
+ * cancelled, not shown as free ("transparent") and not declined by the account; an all-day one from its first day to its end date in the
+ * calendar's zone. The events this app added for client `clientId`'s appointments are left out: the appointment holds its own time, and
+ * one moved or cancelled here must not keep blocking its old time.
+ */
+export function eventBusy(items: readonly unknown[], clientId: number, timeZone: string): BusyRange[] {
+  return items.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const e = item as GoogleEvent;
+    if (e.status === "cancelled" || e.transparency === "transparent" || ownEvent(e.id, clientId)) return [];
+    if (Array.isArray(e.attendees) && e.attendees.some((a) => a && a.self === true && a.responseStatus === "declined")) return [];
+    if (typeof e.start?.dateTime === "string") return range(instant(e.start.dateTime), instant(e.end?.dateTime));
+    return range(dayStart(e.start?.date, timeZone), dayStart(e.end?.date, timeZone));
+  });
+}
+
+type Headers = { authorization: string; accept: string };
+const zoneOf = (body: Record<string, unknown>): string => (typeof body.timeZone === "string" && body.timeZone !== "" ? body.timeZone : "UTC");
+
+async function freeBusy(headers: Headers, ids: string[], from: number, to: number, deadline: number): Promise<Map<string, BusyRange[] | null>> {
+  const body = { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), items: ids.map((id) => ({ id })) };
+  const response = await providerFetch(
+    "busy",
+    googleUrl(CALENDAR, FREE_BUSY),
+    { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) },
+    { mapError: busyError, deadline },
+  ).catch(asSlowDown);
+  return readFreeBusy(await response.json().catch(() => null), ids);
+}
+
+// The account's own events in the window, page by page (each instance of a repeating event on its own), fields limited to times and status.
+async function ownBusy(headers: Headers, clientId: number, from: number, to: number, deadline: number): Promise<BusyRange[]> {
+  const busy: BusyRange[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const query = new URLSearchParams({
+      timeMin: new Date(from).toISOString(),
+      timeMax: new Date(to).toISOString(),
+      singleEvents: "true",
+      maxResults: "250",
+      fields: "items(id,status,transparency,start,end,attendees(self,responseStatus)),nextPageToken,timeZone",
+    });
+    if (pageToken) query.set("pageToken", pageToken);
+    const response = await providerFetch("busy", googleUrl(CALENDAR, `${EVENTS}?${query}`), { method: "GET", headers }, { mapError: busyError, deadline }).catch(asSlowDown);
+    const body = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    if (!Array.isArray(body.items ?? [])) throw new ProviderError("BUSY_ANSWER_INVALID", null, true, null);
+    busy.push(...eventBusy((body.items as unknown[] | undefined) ?? [], clientId, zoneOf(body)));
+    pageToken = typeof body.nextPageToken === "string" && body.nextPageToken !== "" ? body.nextPageToken : undefined;
+    if (!pageToken) return busy;
+  }
+  // ponytail: a calendar with more than 2,500 events in the window keeps what the first pages hold; the rest is read on no later poll
+  return busy;
+}
+
+/** What Google says is busy for these people from `from` to `to` (epoch ms), by the rules at the top of this file. Throws ProviderError. */
+export async function fetchBusy(db: ScopedDb, connection: Connection, people: readonly Person[], from: number, to: number, deadline: number): Promise<BusyAnswer[]> {
+  const headers = { authorization: `Bearer ${await googleAccessToken(db)}`, accept: "application/json" };
+  const account = connection.account_ref?.trim().toLowerCase() || null;
+  const eventByEvent = account !== null && (connection.scopes ?? []).includes(GOOGLE_SCOPES.calendar);
+  const answers: BusyAnswer[] = [];
+  const rest: Person[] = [];
+  for (const person of people) {
+    if (eventByEvent && person.email === account) answers.push({ user_id: person.user_id, seen: true, busy: await ownBusy(headers, connection.client_id, from, to, deadline) });
+    else rest.push(person);
+  }
+  for (let i = 0; i < rest.length; i += MAX_CALENDARS) {
+    const chunk = rest.slice(i, i + MAX_CALENDARS);
+    const found = await freeBusy(headers, chunk.map((p) => p.email), from, to, deadline);
+    for (const person of chunk) {
+      const busy = found.get(person.email) ?? null;
+      answers.push({ user_id: person.user_id, seen: busy !== null, busy: busy ?? [] });
+    }
+  }
+  return answers;
+}
+
+type BusyPeople = { user_id: string; email: string; days: number }[];
+async function people(db: ScopedDb, calendarId?: number): Promise<BusyPeople> {
+  const { data, error } = await db.rpc("engine_busy_people", calendarId === undefined ? {} : { p_calendar: calendarId });
+  if (error) throw new DbError("read who takes bookings", error.code);
+  return (data ?? []) as BusyPeople;
+}
+async function save(db: ScopedDb, from: number, to: number, answers: BusyAnswer[]): Promise<void> {
+  const { error } = await db.rpc("engine_busy_save", { p_from: new Date(from).toISOString(), p_to: new Date(to).toISOString(), p_people: answers as unknown as Json });
+  if (error) throw new DbError("save the busy times", error.code);
+}
+
+/**
+ * The poll's part (polls.ts, every 5 minutes with the Google poll): everyone's busy times from now for the days the slot engine can show.
+ * Nothing while busy times do not count for the connection (no busy scope), or nobody takes bookings.
+ */
+export async function refreshBusy(db: ScopedDb, connection: Connection, deadline: number): Promise<void> {
+  if (!busyAllowed(connection)) return;
+  const who = await people(db);
+  if (who.length === 0) return;
+  const from = Date.now();
+  await save(db, from, from + who[0]!.days * DAY_MS, await fetchBusy(db, connection, who, from, from + who[0]!.days * DAY_MS, deadline));
+}
+
+/**
+ * Just before a booking of calendar `calendarId` at `startsAt` (the Book dialog, and the booking page in R5b-2): the day around it read
+ * again for the calendar's people, so a time that became busy in Google a minute ago is not booked. When Google cannot be reached, or
+ * takes longer than BOOKING_WAIT_MS, the booking goes ahead on the busy times already saved and the booker is told nothing; the log says
+ * so (codes and ids only). Never throws. `clientId`: the calendar's client, read through the member's own session (or the booking page's
+ * check) before this is called: the service role is used for that client only.
+ */
+export async function busyBeforeBooking(clientId: number, calendarId: number, startsAt: string): Promise<void> {
+  const at = Date.parse(startsAt);
+  if (!Number.isFinite(at)) return;
+  const db = scopedDb(createAdminSupabase(), clientId);
+  const deadline = Date.now() + BOOKING_WAIT_MS;
+  const work = (async () => {
+    const { data, error } = await db.select("connections", "client_id, status, scopes, account_ref").eq("provider", "google").maybeSingle();
+    if (error) throw new DbError("read the Google connection", error.code);
+    const connection = data as Connection | null;
+    if (!connection || !busyAllowed(connection)) return;
+    const who = await people(db, calendarId);
+    if (who.length === 0) return;
+    await save(db, at - DAY_MS, at + DAY_MS, await fetchBusy(db, connection, who, at - DAY_MS, at + DAY_MS, deadline));
+  })().then(
+    () => null,
+    (error: unknown) => codeOf(error),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<string>((resolve) => (timer = setTimeout(() => resolve("GOOGLE_BUSY_SLOW"), BOOKING_WAIT_MS)));
+  const code = await Promise.race([work, slow]);
+  clearTimeout(timer);
+  if (code) console.error("google busy: booked on the busy times already saved", { code, clientId, calendarId });
+}

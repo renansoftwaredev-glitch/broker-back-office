@@ -31,6 +31,8 @@ const MAX_PAGES = 40; // a hard bound per poll, whatever the deadline: 10,000 ev
 /** The id of the event this app adds for an appointment (EN105): base32hex (a-v, 0-9), 5 to 1024 characters, from the ids alone. */
 export const eventId = (clientId: number, appointmentId: number): string => `trc${clientId}a${appointmentId}`;
 const OURS = /^trc([1-9][0-9]{0,17})a([1-9][0-9]{0,17})$/;
+/** Whether `id` is the event this app added for an appointment of client `clientId` (Task R5b-1: its busy time is the appointment's own). */
+export const ownEvent = (id: unknown, clientId: number): boolean => typeof id === "string" && OURS.exec(id)?.[1] === String(clientId);
 
 type Cursor = { s?: string; p?: string };
 /** The poll's cursor (connections.poll_cursor): Google's sync token (s) and the page it got to (p). Anything else starts a full sync. */

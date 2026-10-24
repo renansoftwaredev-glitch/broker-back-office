@@ -4,6 +4,7 @@
 // daily account check, Task 70 GoHighLevel's inbound texts, Task 31 the Business Profile's (inside Google's, below), Task 48 Calendly's daily webhook check, Task 92-4 Authorize.net's daily check (missed payments and the webhook). Not "server-only": run.ts imports it, and the route and the integration tests import run.ts.
 import { calendlyWebhookPoll } from "@/lib/connectors/calendly/client";
 import { ghlSmsInboundPoll } from "@/lib/connectors/ghl-sms/inbound";
+import { refreshBusy } from "@/lib/connectors/google/busy";
 import { googleCalendarPoll } from "@/lib/connectors/google/calendar";
 import { pollReviews } from "@/lib/connectors/google/gbp";
 import { twilioAccountPoll } from "@/lib/connectors/twilio/account";
@@ -30,7 +31,8 @@ export type PollSpec = {
 // Profile part (Task 31: each chosen location every 30 minutes, with a cursor of its own in review_locations). One part's failure does not
 // stop the other. Calendar's failure is the poll's. A reviews failure in the database costs Calendar nothing (fix round 1, M4): it is logged
 // by code and the next poll tries the due locations again; one that is the connection's (a token or permission Google stopped) is the
-// poll's, so the connection is marked.
+// poll's, so the connection is marked. Task R5b-1: then the busy times of the client's people (busy.ts), by the same rules as reviews: a
+// database failure is logged by code, anything else is the poll's (a stopped token or the busy permission marks the connection).
 export const googlePoll: PollSpec = {
   provider: "google",
   everyMs: googleCalendarPoll.everyMs,
@@ -48,6 +50,13 @@ export const googlePoll: PollSpec = {
     } catch (error) {
       if (error instanceof DbError) {
         console.error("engine: the reviews part of a Google poll failed", { code: `DB_${error.code ?? "unknown"}`, connectionId: ctx.connection.id, clientId: ctx.connection.client_id });
+      } else failure ??= { error };
+    }
+    try {
+      await refreshBusy(ctx.db, ctx.connection, ctx.deadline);
+    } catch (error) {
+      if (error instanceof DbError) {
+        console.error("engine: the busy times part of a Google poll failed", { code: `DB_${error.code ?? "unknown"}`, connectionId: ctx.connection.id, clientId: ctx.connection.client_id });
       } else failure ??= { error };
     }
     if (failure) throw failure.error;

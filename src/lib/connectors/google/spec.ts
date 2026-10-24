@@ -7,21 +7,28 @@ import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "
 
 // Google's own scope addresses (Gmail: Sensitive, verify row 1; calendar.events and business.manage: their class is read in the Cloud
 // Console's Data access picker, verify rows 2 and 3a). The app asks for them by key.
+// Task R5b-1 (busy): "See the availability on Google calendars you have access to", availability only, never an event's details
+// (developers.google.com/workspace/calendar/api/auth, read 2026-10-24). freeBusy.query takes it (.../v3/reference/freebusy/query, read the
+// same day); calendar.freebusy ("View your availability in your calendars") covers the account's own calendars only, so it could not
+// block a colleague whose calendar the connected account sees, and calendar.readonly would read every event's details.
 export const GOOGLE_SCOPES = {
   gmail: "https://www.googleapis.com/auth/gmail.send",
   calendar: "https://www.googleapis.com/auth/calendar.events",
   gbp: "https://www.googleapis.com/auth/business.manage",
+  busy: "https://www.googleapis.com/auth/calendar.events.freebusy",
 } as const;
 export type GoogleScopeKey = keyof typeof GOOGLE_SCOPES;
 export const GOOGLE_SCOPE_KEYS = Object.keys(GOOGLE_SCOPES) as GoogleScopeKey[];
-// What "Connect Google" on the card asks for: email and calendar. The Business Profile is asked for by Task 31, in its own place.
-export const GOOGLE_CONNECT_SCOPES: GoogleScopeKey[] = ["gmail", "calendar"];
+// What "Connect Google" on the card asks for: email, calendar and busy times (Task R5b-1). The Business Profile is asked for by Task 31, in
+// its own place.
+export const GOOGLE_CONNECT_SCOPES: GoogleScopeKey[] = ["gmail", "calendar", "busy"];
 
 // What each scope lets the app do, in the words of the card's "Allowed:" line.
 const USES: Record<string, string> = {
   [GOOGLE_SCOPES.gmail]: "send email from Gmail",
   [GOOGLE_SCOPES.calendar]: "add events to Google Calendar",
   [GOOGLE_SCOPES.gbp]: "manage the Business Profile",
+  [GOOGLE_SCOPES.busy]: "keep busy times in Google Calendar out of booking times",
 };
 
 /** The scope addresses of ours among those Google granted, in our order (Google may grant fewer than asked, or add older ones). */
@@ -49,7 +56,7 @@ export function notAllowedLine(scopes: readonly string[]): string | null {
 export const googleCard: ConnectorCard = {
   key: "google",
   label: "Google",
-  does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.",
+  does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite. Times that are busy in Google Calendar are left out of booking times; only busy or free is read, never what an event is.",
   outsideWait: null,
   billedBy: "Google does not charge for this.",
   // Task 26 (EN28 16): the saved refresh token is deleted here and revoked at Google (Task 20's carry); the person's Google account still
@@ -73,6 +80,9 @@ export const INVALID_WORDS: Readonly<Record<string, string>> = {
   // Business Profile (Task 31): Google refused the access token for it; connected without "manage the Business Profile"
   GBP_HTTP_401: "Connect Business Profile again to bring in reviews.",
   GBP_SCOPE_MISSING: "Connect Business Profile again to bring in reviews.",
+  // busy times (Task R5b-1): Google refused the access token for them; connected without "keep busy times ... out of booking times"
+  BUSY_HTTP_401: "Connect Google again and allow keeping busy times in Google Calendar out of booking times.",
+  BUSY_SCOPE_MISSING: "Connect Google again and allow keeping busy times in Google Calendar out of booking times.",
 };
 
 // Carry 8b (Task 21 review M5): a failure that takes away one permission (Gmail's or Calendar's) is that permission's, not the connection's.
@@ -86,6 +96,8 @@ export const SCOPE_FAILURES: Readonly<Record<string, string>> = {
   CALENDAR_HTTP_401: GOOGLE_SCOPES.calendar,
   GBP_SCOPE_MISSING: GOOGLE_SCOPES.gbp,
   GBP_HTTP_401: GOOGLE_SCOPES.gbp,
+  BUSY_SCOPE_MISSING: GOOGLE_SCOPES.busy,
+  BUSY_HTTP_401: GOOGLE_SCOPES.busy,
 };
 
 // Google's own steps (Task 31 adds the Business Profile's). Gmail sends through the core "Send an email" step; the appointment triggers are core

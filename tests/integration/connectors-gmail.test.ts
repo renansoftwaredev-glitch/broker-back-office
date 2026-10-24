@@ -400,7 +400,9 @@ test("a revoked Google token marks the connection invalid and holds the step", a
   await tick();
   expect(await connectionOf(c)).toMatchObject({ status: "connected", last_error_code: "GMAIL_SCOPE_MISSING" });
   expect((await runOf(workflowId)).error_code).toBe("CONNECTION_INVALID");
-  const scopeCard = renderToStaticMarkup(ConnectionsPanel({ facts: { connections: [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/calendar.events"] }], endpoints: [] }, clientId: c, admin: false }));
+  const scopeCard = renderToStaticMarkup(
+    ConnectionsPanel({ facts: { connections: [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.events.freebusy"] }], endpoints: [] }, clientId: c, admin: false }),
+  );
   expect(scopeCard).toContain("Not allowed: send email from Gmail. Connect Google again to allow it.");
   expect(gmail.sent).toEqual([]);
 });

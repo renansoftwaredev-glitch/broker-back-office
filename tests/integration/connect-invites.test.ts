@@ -149,7 +149,7 @@ test("the invite flow stores the refresh token for the invite's client and marks
     client_id: GOOGLE_ID,
     redirect_uri: `${APP}/c/callback/google`,
     response_type: "code",
-    scope: `${GOOGLE_SCOPES.gmail} ${GOOGLE_SCOPES.calendar} openid email`, // what the card's own Connect asks for (review I2)
+    scope: `${GOOGLE_SCOPES.gmail} ${GOOGLE_SCOPES.calendar} ${GOOGLE_SCOPES.busy} openid email`, // what the card's own Connect asks for (review I2; busy times: Task R5b-1)
     access_type: "offline",
     prompt: "consent",
   });
@@ -162,7 +162,7 @@ test("the invite flow stores the refresh token for the invite's client and marks
   expect(await connectionOf(c)).toEqual({
     status: "connected",
     account_ref: google.accountEmail,
-    scopes: [GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar],
+    scopes: [GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar, GOOGLE_SCOPES.busy],
     connected_by: null, // no member connected it: the client did, through the invite
     vault_secret_name: `conn_google_${c}`,
   });

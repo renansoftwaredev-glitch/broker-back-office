@@ -204,6 +204,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK021: "That visit has not ended yet. Record it once it is over, or book a time ahead.",
   // Task R5a-3 fix round 1 (M6): a change to an appointment that is neither the member's nor on a calendar they are on
   BK022: "Only its person, people on its calendar, and owners and admins can change this appointment.",
+  // Task R5b-1: a member's booking of a time busy in the person's Google Calendar (never booked anyway)
+  BK023: "That time is busy in Google Calendar. Pick another time.",
   // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
   BA001: "Audits run in the agency's own account.",
   BA002: "This site asked not to be read.",

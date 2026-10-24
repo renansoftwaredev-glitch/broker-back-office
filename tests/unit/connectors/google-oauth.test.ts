@@ -88,11 +88,12 @@ test("the auth URL asks for offline access, consent, the chosen scopes (with ope
   expect(url.toString()).not.toContain(CLIENT_SECRET);
 });
 
-test("the three scopes are Google's own addresses for sending mail, calendar events and the Business Profile", () => {
+test("the scopes are Google's own addresses for sending mail, calendar events, the Business Profile and busy times (Task R5b-1)", () => {
   expect(GOOGLE_SCOPES).toEqual({
     gmail: "https://www.googleapis.com/auth/gmail.send",
     calendar: "https://www.googleapis.com/auth/calendar.events",
     gbp: "https://www.googleapis.com/auth/business.manage",
+    busy: "https://www.googleapis.com/auth/calendar.events.freebusy",
   });
 });
 

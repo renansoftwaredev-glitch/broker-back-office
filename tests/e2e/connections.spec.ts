@@ -292,16 +292,16 @@ test.describe.serial("connections", () => {
       await hydrated(page);
       await expect(page.getByRole("status").filter({ hasText: "Google connected." })).toBeVisible();
       await expect(card).toContainText("Connected");
-      await expect(card).toContainText("Allowed: send email from Gmail, add events to Google Calendar.");
+      await expect(card).toContainText("Allowed: send email from Gmail, add events to Google Calendar, keep busy times in Google Calendar out of booking times.");
       await openConnection(card); // Manage (Task 98-4e)
       await expect(card.getByRole("button", { name: "Connect Google again", exact: true })).toBeVisible();
-      // Google was asked for offline access, the consent screen, both scopes and the state, and the code was sent back once
+      // Google was asked for offline access, the consent screen, the three scopes (busy times: Task R5b-1) and the state, and the code was sent back once
       expect(google.authorizations).toHaveLength(1);
       expect(google.authorizations[0]).toMatchObject({
         access_type: "offline",
         prompt: "consent",
         include_granted_scopes: "true",
-        scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events openid email",
+        scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy openid email",
         redirect_uri: `${APP_URL}/api/oauth/google/callback`,
       });
       expect(google.tokenRequests.map((r) => r.grant_type)).toEqual(["authorization_code"]);
@@ -378,7 +378,7 @@ test.describe.serial("connections", () => {
     // the Google card in words (connected by the owner above), with no Connect button for staff
     const google = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
     await expect(google).toContainText("Connected");
-    await expect(google).toContainText("Allowed: send email from Gmail, add events to Google Calendar.");
+    await expect(google).toContainText("Allowed: send email from Gmail, add events to Google Calendar, keep busy times in Google Calendar out of booking times.");
     await expect(changeButtons(page.getByRole("list", { name: "Connections" }))).toHaveCount(0); // only "Details for …", to read
     await expect(page.getByRole("region", { name: "Website form", exact: true })).toContainText("On");
     // an outbound address is a credential (EN59): staff see its host, never the address

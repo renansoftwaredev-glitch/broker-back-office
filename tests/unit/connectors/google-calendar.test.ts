@@ -105,9 +105,11 @@ test("a Gmail or Calendar permission failure takes away that permission only (ca
 });
 
 test("a connected Google card says what it is not allowed to do, and how to allow it", () => {
-  expect(notAllowedLine([GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar])).toBeNull();
-  expect(notAllowedLine([GOOGLE_SCOPES.calendar])).toBe("Not allowed: send email from Gmail. Connect Google again to allow it.");
-  expect(notAllowedLine([])).toBe("Not allowed: send email from Gmail, add events to Google Calendar. Connect Google again to allow them.");
+  expect(notAllowedLine([GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar, GOOGLE_SCOPES.busy])).toBeNull();
+  expect(notAllowedLine([GOOGLE_SCOPES.calendar, GOOGLE_SCOPES.busy])).toBe("Not allowed: send email from Gmail. Connect Google again to allow it.");
+  // Task R5b-1: a connection made before busy times reads what a reconnect adds
+  expect(notAllowedLine([GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar])).toBe("Not allowed: keep busy times in Google Calendar out of booking times. Connect Google again to allow it.");
+  expect(notAllowedLine([])).toBe("Not allowed: send email from Gmail, add events to Google Calendar, keep busy times in Google Calendar out of booking times. Connect Google again to allow them.");
 });
 
 // Review M3: a full sync reads the whole calendar, years back; a visit that is already over is not brought in as booked.

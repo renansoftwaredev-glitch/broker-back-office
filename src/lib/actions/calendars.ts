@@ -6,6 +6,7 @@
 // with a code (BK..., CR007), shown in words (CODE_MESSAGES). Lists are read through row-level security.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import type { Json } from "@/lib/database.types";
 import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
 import type { ActionResult } from "./result";
@@ -393,6 +394,13 @@ const bookSchema = z
   })
   .refine((b) => !b.contactId !== !b.newContact, { error: "Choose a contact, or enter a new one", path: ["contactId"] });
 
+// Task R5b-1: the person's Google busy times for that day read again just before the booking (busy.ts; it never fails the booking). The
+// calendar is read through the member's own session first, so the service role is used only for a client the member reaches.
+async function freshBusy(supabase: Awaited<ReturnType<typeof begin>>["supabase"], calendarId: number, startsAt: string) {
+  const { data: calendar } = await supabase.from("calendars").select("client_id").eq("id", calendarId).maybeSingle();
+  if (calendar) await busyBeforeBooking(calendar.client_id, calendarId, startsAt);
+}
+
 // Task R5a-3 (EN373): why a time is not offered, which a member may confirm. A taken time (BK001) or one that has passed (BK020) never is.
 const ASK_ANYWAY = new Set(["BK014", "BK015", "BK016", "BK017", "BK018"]);
 
@@ -403,6 +411,7 @@ const ASK_ANYWAY = new Set(["BK014", "BK015", "BK016", "BK017", "BK018"]);
 export async function bookAppointment(input: z.input<typeof bookSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(bookSchema, input);
+    await freshBusy(supabase, data.calendarId, data.startsAt);
     const { data: id, error } = await supabase.rpc("appointment_book", {
       p_calendar: data.calendarId,
       p_starts_at: data.startsAt,
@@ -428,6 +437,8 @@ const moveSchema = z.object({ id: recordId(), startsAt: instant });
 export async function moveAppointment(input: z.input<typeof moveSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(moveSchema, input);
+    const { data: appointment } = await supabase.from("appointments").select("calendar_id").eq("id", data.id).maybeSingle();
+    if (appointment?.calendar_id) await freshBusy(supabase, appointment.calendar_id, data.startsAt);
     const { error } = await supabase.rpc("appointment_move", { p_id: data.id, p_starts_at: data.startsAt });
     if (error) throw dbFailure(error, "move the appointment");
     return done(true as const);

@@ -217,6 +217,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await drainScheduled(admin, { providers, deadline, log }); // Send later (Task R4a-2)
   if (Date.now() < deadline) await drainAiReplies(admin, { providers, deadline, log }); // Auto-pilot and auto-suggest (Task R4c-2)
   if (alertEmails) await alerts(alertEmails);
+  if (alertEmails && Date.now() < deadline) await busyAlerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
   return totals;
 
@@ -420,6 +421,41 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         for (const to of addresses) await sender.send({ clientId: alert.alert_client_id, to, subject, body });
       } catch (error) {
         log.error("engine: an alert was not sent", { code: failureCode(error), ...ids });
+      }
+    }
+  }
+  // Task R5b-1: one email a day [A] to a client's owners when its Google connection stopped while its busy times kept booking times free
+  // of them (engine_busy_alerts_due; Agency HQ's Health shows the same problem), through the email account of the agency's alert client,
+  // as the alert above. Claimed before it goes (engine_busy_alert_sent), so two ticks send it once; no sender or no address: claimed and
+  // skipped. It names the client and links to its Connections page; codes and ids in the log.
+  async function busyAlerts(emailsOf: (userIds: string[]) => Promise<string[]>) {
+    let due: { client_id: number; alert_client_id: number; owners: string[] }[];
+    try {
+      due = await rows(admin.rpc("engine_busy_alerts_due"), "read the busy time alerts");
+    } catch (error) {
+      return log.error("engine: busy time alerts could not be read", { code: failureCode(error) });
+    }
+    for (const alert of due) {
+      if (Date.now() >= deadline) break; // the next tick takes the rest
+      const ids = { clientId: alert.client_id, alertClientId: alert.alert_client_id };
+      try {
+        const sending = scopedDb(admin, alert.alert_client_id);
+        const from = await once(clients, alert.alert_client_id, () => readClient(admin, sending, alert.alert_client_id));
+        const sender = from.demo ? null : (providers.email ?? emailSenderFor(sending, from.settings));
+        const addresses = sender ? await emailsOf(alert.owners ?? []) : [];
+        const db = scopedDb(admin, alert.client_id);
+        const marked = await db.rpc("engine_busy_alert_sent", {});
+        if (marked.error) throw dbError("record the busy time alert", marked.error);
+        if (marked.data !== true || !sender || addresses.length === 0) continue; // another tick has it, or skipped (claimed all the same)
+        const client = await once(clients, alert.client_id, () => readClient(admin, db, alert.client_id));
+        const link = appUrl(`/clients/${alert.client_id}/settings/connections`);
+        const subject = `Google Calendar needs connecting again for ${client.name}`;
+        const body =
+          `Google stopped the connection for ${client.name}, so times that are busy in Google Calendar are no longer kept out of its booking ` +
+          `times. Until Google is connected again, booking times come from each person's hours in the app only.\n\nConnect Google again: ${link}\n`;
+        for (const to of addresses) await sender.send({ clientId: alert.alert_client_id, to, subject, body });
+      } catch (error) {
+        log.error("engine: a busy time alert was not sent", { code: failureCode(error), ...ids });
       }
     }
   }

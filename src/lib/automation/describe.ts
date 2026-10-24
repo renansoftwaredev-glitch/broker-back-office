@@ -291,6 +291,9 @@ export const REASON_TEXT: Record<string, string> = {
   CALENDAR_ANSWER_INVALID: "Google Calendar's answer could not be read",
   CALENDAR_NETWORK: "it is not known whether Google Calendar added the event, so it is not added again",
   CALENDAR_TIMEOUT: "Google Calendar did not answer in time",
+  // Google busy times (Task R5b-1): the poll's part, as its connection's last error
+  BUSY_SCOPE_MISSING: "Google was connected without permission to see busy times: connect Google again and allow it",
+  BUSY_ANSWER_INVALID: "Google Calendar's busy times could not be read",
   // Google Business Profile reviews (Task 31)
   REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page), so nothing was posted",
   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",

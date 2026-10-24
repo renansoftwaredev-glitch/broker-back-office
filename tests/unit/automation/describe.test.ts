@@ -160,6 +160,8 @@ const NOT_REASONS: Record<string, string> = {
   BA006: "a client put on a pack that needs the healthcare setup",
   // audit Task 4: createSafePage's refusal of a page whose certificate the handshake refused; the audit's reader reads it, never a run
   PAGE_CERTIFICATE: "a page whose security certificate is not valid",
+  // Task R5b-1: a booking that stopped waiting for Google's busy times; logged by code, never a run's reason
+  GOOGLE_BUSY_SLOW: "a booking made on the busy times already saved because Google was slow",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);

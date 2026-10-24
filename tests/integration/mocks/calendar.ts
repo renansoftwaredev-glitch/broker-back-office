@@ -8,6 +8,10 @@
 //                                                     other forbidden parameters is 400 (rows 4-6)
 //   POST /calendar/v3/calendars/primary/events        insert, with the client's own id; an id already used is 409 (row 29)
 //   GET  /calendar/v3/calendars/primary/events/{id}   one event, else 404
+//   GET  /calendar/v3/calendars/primary/events?timeMin=…&timeMax=…   (Task R5b-1) the events that overlap the window, with the
+//                                                     calendar's timeZone, paged like a full sync
+//   POST /calendar/v3/freeBusy                        (Task R5b-1, .../v3/reference/freebusy/query, read 2026-10-24) each asked calendar's
+//                                                     busy ranges inside [timeMin, timeMax), or errors [notFound] for one it cannot see
 // A deleted event keeps only its id and status "cancelled" (row 3b). An access token the token endpoint never gave is 401. Anything else is
 // the Google mock's 404. Port 0, GOOGLE_BASE_URL set until closed.
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -16,6 +20,7 @@ import { type GoogleMock, startGoogleMock } from "./google";
 type Event = Record<string, unknown> & { id: string };
 const FORBIDDEN_WITH_SYNC = ["iCalUID", "orderBy", "privateExtendedProperty", "q", "sharedExtendedProperty", "timeMin", "timeMax", "updatedMin"];
 const PATH = "/calendar/v3/calendars/primary/events";
+const FREE_BUSY = "/calendar/v3/freeBusy";
 
 export type CalendarMock = GoogleMock & {
   /** The calendar's events by id, as Google holds them now. */
@@ -34,6 +39,14 @@ export type CalendarMock = GoogleMock & {
   failNext: { status: number; body: unknown }[];
   /** An event someone adds or changes in Google Calendar (a new booking, a move). */
   put(event: Event): void;
+  /** Task R5b-1: the busy ranges Google holds per calendar id (an address); an id not here is a calendar it cannot see (notFound). */
+  busy: Map<string, { start: string; end: string }[]>;
+  /** Every freeBusy request's body, in order. */
+  freeBusyQueries: Record<string, unknown>[];
+  /** The next answers to a freeBusy request, instead of the real one, in order. */
+  freeBusyFail: { status: number; body: unknown }[];
+  /** The calendar's own time zone (events.list's timeZone). */
+  timeZone: string;
   /** Someone deletes an event in Google Calendar: only its id and status remain. */
   remove(id: string): void;
   /** Every sync token stops working (Google's "token expiration or changes in related ACLs"). */
@@ -51,7 +64,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
   let serial = 0;
 
   const route = async (request: IncomingMessage, response: ServerResponse, path: string): Promise<boolean> => {
-    if (!path.startsWith(PATH)) return false;
+    if (!path.startsWith(PATH) && path !== FREE_BUSY) return false;
     const mock = holder.mock!;
     const json = (status: number, body: unknown) => {
       response.writeHead(status, { "content-type": "application/json; charset=UTF-8" });
@@ -68,6 +81,30 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
     }
     const url = new URL(request.url ?? "/", "http://mock.invalid");
     const query = Object.fromEntries(url.searchParams);
+
+    if (request.method === "POST" && path === FREE_BUSY) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { timeMin?: string; timeMax?: string; items?: { id?: string }[] };
+      mock.freeBusyQueries.push(body);
+      const fail = mock.freeBusyFail.shift();
+      if (fail) return answer(fail.status, fail.body);
+      const from = Date.parse(body.timeMin ?? "");
+      const to = Date.parse(body.timeMax ?? "");
+      if (!(from < to)) return answer(400, error(400, "timeRangeEmpty", "The specified time range is empty."));
+      const calendars: Record<string, unknown> = {};
+      for (const { id = "" } of body.items ?? []) {
+        const held = mock.busy.get(id);
+        calendars[id] = held
+          ? {
+              busy: held
+                .filter((b) => Date.parse(b.start) < to && Date.parse(b.end) > from)
+                .map((b) => ({ start: new Date(Math.max(Date.parse(b.start), from)).toISOString(), end: new Date(Math.min(Date.parse(b.end), to)).toISOString() })),
+            }
+          : { errors: [{ domain: "global", reason: "notFound" }], busy: [] };
+      }
+      return answer(200, { kind: "calendar#freeBusy", timeMin: body.timeMin, timeMax: body.timeMax, calendars });
+    }
 
     if (request.method === "GET" && path === PATH) {
       mock.lists.push(query);
@@ -89,12 +126,20 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
           if (at === undefined) return answer(410, error(410, "fullSyncRequired", "Sync token is no longer valid, a full sync is required."));
           since = at;
         }
-        const ids = [...mock.events.keys()].filter((id) => (changedAt.get(id) ?? 0) > since);
+        // a window (Task R5b-1): the events that overlap it, deleted ones left out (showDeleted is false by default)
+        const from = Date.parse(query.timeMin ?? "");
+        const to = Date.parse(query.timeMax ?? "");
+        const inWindow = (event: Event) => {
+          const start = event.start as { dateTime?: string; date?: string } | undefined;
+          const end = event.end as { dateTime?: string; date?: string } | undefined;
+          return event.status !== "cancelled" && Date.parse(start?.dateTime ?? start?.date ?? "") < to && Date.parse(end?.dateTime ?? end?.date ?? "") > from - 86_400_000;
+        };
+        const ids = [...mock.events.keys()].filter((id) => (changedAt.get(id) ?? 0) > since && (query.timeMin === undefined || inWindow(mock.events.get(id)!)));
         page = { ids, offset: 0, sync: version };
       }
       const size = Math.min(Number(query.maxResults ?? 250) || 250, mock.pageSize);
       const items = page.ids.slice(page.offset, page.offset + size).map((id) => mock.events.get(id)!);
-      const body: Record<string, unknown> = { kind: "calendar#events", items };
+      const body: Record<string, unknown> = { kind: "calendar#events", timeZone: mock.timeZone, items };
       if (page.offset + size < page.ids.length) {
         const next = `page-${++serial}`;
         pages.set(next, { ...page, offset: page.offset + size });
@@ -148,6 +193,10 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
     listDelayMs: 0,
     loseNextInsert: false,
     failNext: [] as { status: number; body: unknown }[],
+    busy: new Map<string, { start: string; end: string }[]>(),
+    freeBusyQueries: [] as Record<string, unknown>[],
+    freeBusyFail: [] as { status: number; body: unknown }[],
+    timeZone: "America/Chicago",
     put(event: Event) {
       holder.mock!.events.set(event.id, event);
       changedAt.set(event.id, ++version);
