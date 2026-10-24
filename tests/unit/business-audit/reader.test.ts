@@ -201,6 +201,8 @@ test.each([
   // Batch A re-review Minor A: the platforms' short and alternate domains, and every Google host but a business's own Google Site
   "https://instagr.am/lumenspa", "https://ig.me/m/lumenspa", "https://fb.watch/abc123/", "https://m.me/lumenspa", "https://www.messenger.com/t/lumenspa",
   "https://m.google.com/", "https://share.google/abc123", "https://business.google.com/", "https://www.google.com.au/maps",
+  // Batch B fix round 1, M11: Google's own short domain, and YouTube (a Google platform) with its short domain
+  "https://goo.gle/abc123", "https://www.youtube.com/@lumenspa", "https://m.youtube.com/watch", "https://youtu.be/abc123",
 ])("a platform page is refused before any request: %s", async (url) => {
   const { reader, spies } = setup({});
   expect(await reader.page(url)).toMatchObject({ code: "READER_PLATFORM_REFUSED", status: 0, html: null });
@@ -209,7 +211,7 @@ test.each([
 });
 
 test("a business's own site on a platform-like name is read, and a robots.txt that redirects to a platform closes the site unread", async () => {
-  for (const url of ["https://sites.google.com/view/lumen", "https://notfacebook.com/", "https://lumen-yelp.example/"]) {
+  for (const url of ["https://sites.google.com/view/lumen", "https://notfacebook.com/", "https://lumen-yelp.example/", "https://notyoutube.com/", "https://goo.gle.example/"]) {
     expect((await setup({ [url]: { status: 200, body: "<p>ok</p>" } }).reader.page(url)).code, url).toBeNull();
   }
   const { reader, calls } = setup({ "https://lumen.example/robots.txt": { status: 301, headers: { location: "https://www.facebook.com/robots.txt" } } });

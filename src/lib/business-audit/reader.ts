@@ -72,10 +72,11 @@ const codeOf = (error: unknown): ReaderCode => (error instanceof ProviderError ?
 
 // Spec §2 Out and §3 rule 4: the reader never reads a third-party platform's pages (their data comes from official APIs or a person).
 // Whole labels: facebook.com and m.facebook.com, never notfacebook.com. The platforms' short and alternate domains too (Facebook's fb.com,
-// fb.me, fb.watch, m.me and messenger.com; Instagram's instagr.am and ig.me; Google's goo.gl, g.page, g.co and any host under its own .google
-// domain, such as share.google). Yelp under any country domain. Every google.<country> host but sites.google.<country>, where a business's
-// own site lives.
-const PLATFORM_HOSTS = ["facebook.com", "fb.com", "fb.me", "fb.watch", "m.me", "messenger.com", "instagram.com", "instagr.am", "ig.me", "tiktok.com", "goo.gl", "g.page", "g.co"];
+// fb.me, fb.watch, m.me and messenger.com; Instagram's instagr.am and ig.me; Google's goo.gl, goo.gle, g.page, g.co and any host under its
+// own .google domain, such as share.google; YouTube, a Google platform, and its youtu.be). Yelp under any country domain. Every
+// google.<country> host but sites.google.<country>, where a business's own site lives.
+const PLATFORM_HOSTS = ["facebook.com", "fb.com", "fb.me", "fb.watch", "m.me", "messenger.com", "instagram.com", "instagr.am", "ig.me", "tiktok.com", "goo.gl",
+  "goo.gle", "g.page", "g.co", "youtube.com", "youtu.be"];
 export const isPlatformHost = (hostname: string): boolean => {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   return PLATFORM_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
