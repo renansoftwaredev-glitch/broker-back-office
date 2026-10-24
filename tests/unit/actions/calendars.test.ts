@@ -269,6 +269,9 @@ test("reorderServices saves each service whose place changed, with all its field
   expect(refresh).toHaveBeenCalledOnce();
   expect(await reorderServices({ clientId: 7, ids: [2, 9] })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
   expect(fake.all("rpc.service_save")).toHaveLength(2);
+  // fix round 1 (m7): only the whole list, each service once, is put in order; a part of it would give two services one place
+  for (const ids of [[2, 1], [2, 1, 1], [3, 2, 1, 9]]) expect(await reorderServices({ clientId: 7, ids })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
+  expect(fake.all("rpc.service_save")).toHaveLength(2);
 });
 
 // Task R5a-2 fix round 1 (m3): Duplicate makes the copy with its people, or no copy

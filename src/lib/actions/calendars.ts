@@ -223,7 +223,8 @@ export async function saveService(input: z.input<typeof serviceSchema>): Promise
 
 const reorderSchema = z.object({ clientId: recordId(), ids: z.array(recordId()).min(1).max(1000) });
 
-/** Puts the client's services in this order (Task R5a-2: Move up and Move down): each one whose place changed is saved with its new sort. */
+/** Puts the client's services in this order (Task R5a-2: Move up and Move down): each one whose place changed is saved with its new sort.
+ * `ids` lists every service of the client once; anything else (a stale or foreign list) reads as not found. */
 // ponytail: one save per moved service, not one transaction; a failure halfway leaves the order part-way (the next move fixes it).
 export async function reorderServices(input: z.input<typeof reorderSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
@@ -231,7 +232,8 @@ export async function reorderServices(input: z.input<typeof reorderSchema>): Pro
     const read = await supabase.from("services").select("id, name, description, duration_min, price_cents, deposit_percent_bp, active, sort").eq("client_id", data.clientId);
     if (read.error) throw dbFailure(read.error, "load the services");
     const services = new Map((read.data ?? []).map((s) => [s.id, s]));
-    if (data.ids.some((id) => !services.has(id))) throw fail(CODE_MESSAGES.BK010!);
+    // the whole list, each service once (fix round 1, m7): a part of it would give a left-out service the same place as a listed one
+    if (data.ids.length !== services.size || new Set(data.ids).size !== data.ids.length || data.ids.some((id) => !services.has(id))) throw fail(CODE_MESSAGES.BK010!);
     for (const [sort, id] of data.ids.entries()) {
       const s = services.get(id)!;
       if (s.sort === sort) continue;
