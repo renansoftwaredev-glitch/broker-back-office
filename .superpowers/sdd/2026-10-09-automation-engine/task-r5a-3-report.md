@@ -292,3 +292,21 @@ book-anyway (the zone), contact-appointments (Record a past visit), list (count 
 - The report's earlier "24 px" claim for free cells was wrong (they were 22 px); they are now 24 px, and blocks at least 24 px.
 - Members can no longer write `appointments` at all: the policies left are `appointments_select` only.
 - A recorded visit is the recorder's own; an owner who records one for a colleague records it as theirs (the UI offers no person).
+
+## Fix round 2 (task-r5a-3-re-review-1.md; Ruling EN388)
+
+`20261024031503_calendar_page.sql` edited in place again (unpushed; EN388); functions re-created from their newest bodies, grants restated;
+re-applied with `db reset --local`, `seed:packs`, `demo:seed`. Hashes are after the rebase onto origin feat bab3d9d2 (merge-r5a-3-report.md).
+
+| Commit | Fix | What, and the test that failed first |
+|---|---|---|
+| 628b2120 | m1, m4 | **m1:** `appointment_record` and `recordVisit`'s zod refuse a visit whose start plus length is after now (BK021, new words "That visit has not ended yet. Record it once it is over, or book a time ahead."). pgTAP: started 10 minutes ago, 720 minutes → BK021 (failed first); unit: the zod error for a visit still going on (failed first). **m4:** the revival's `appointment.booked` carries `match.again = true` (triggers with no params still match); `private.apply_scoring`, re-created from 20261015084337 with one check added, scores nothing for it; set on again as confirmed writes one line, "Appointment "<title>" booked again and confirmed". pgTAP: the event is marked (failed first, 0), lead scoring counts the booking once (failed first, 2), one line for that change (failed first: two lines). Both live in the same migration and test file, so one commit |
+| d531403c | m2 | `drawn()` gives a short block the end it is drawn to (33 minutes: its 24 px and the 2 px gap); `lanes()` in the grid and `freeCells()` in the loader use it. Unit: two back-to-back 15-minute blocks sit in two lanes, and the free cell at 9:30 under a 9:00 15-minute block is dropped (failed first: `drawn` missing) |
+| 98fd1a2a, 97ecfdfe | m3 | Closing the panel focuses the first visible of: the opener (not when the panel was on a cancelled appointment, whose row is leaving), the grid's tab stop, the range's heading (`id="calendar-range"`, `tabIndex -1`). calendar.spec at 390: open Kim's 7 PM, Cancel, focus on its name, Back, focus on the range heading. With the round-1 fallback it failed (focus on nothing); with only the first change it failed too (the cancelled row was still on screen until the page was read again, so focus went there); passes with both |
+| 97ecfdfe | found while testing | The keyboard test once saw Book appointment not open when pressed right after Escape closed a Book dialog: the closed dialog component was reused (it opens itself as it mounts) because the new opening came before the old dialog's close event. The board now keys each opening (`opened`), and a dialog's close clears only itself. calendar.spec then 9 / 9 |
+
+Runs: pgTAP calendar_page 68 / 68 and lead_scoring, appointments, calendars, appointment_book green; unit appointments 5 / 5, board 16 / 16;
+calendar.spec 9 / 9 (under the merge lock); the full gate is in merge-r5a-3-report.md.
+
+Screenshots: retaken after the rebase (appointment-1440, book-anyway-1440, record-visit-1440 and week-1440 changed), left uncommitted for the
+controller, as asked. The merge gate (all green, pushed at 97ecfdfe) is in merge-r5a-3-report.md.
