@@ -106,7 +106,9 @@ export type AuditValue = { value: number; unit: "score" | "ms" | "ratio" | "coun
 export type DraftEvidence =
   | { kind: "page"; url: string; quote?: string; captured_at: string }
   | { kind: "pages_read"; pages: string[]; captured_at: string }
-  | { kind: "api"; service: string; url: string; fields: string[]; captured_at: string };
+  | { kind: "api"; service: string; url: string; fields: string[]; captured_at: string }
+  // an assistant's answer (Task 11), internal only: the question, an excerpt and the pages it cited
+  | { kind: "quote"; question: string; excerpt: string; cited: string[]; captured_at: string };
 // `tool` only on tool_seen: the tool's name stays here, out of the sentence (the claims check refuses some tool names, spec Decision 3).
 export type DraftFinding = {
   check_key: CheckKey;

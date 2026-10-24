@@ -18,6 +18,9 @@ const REASONS: Record<string, string> = {
   LIVE: "Read from Google each time it is shown",
   DEMO: "Demo prospects call no outside service",
   NOT_SET_UP: "Not set up yet",
+  NO_QUESTIONS: "The general checks have no questions to ask; choose an industry",
+  NO_CITY: "No city was given for the questions",
+  AI_CAP_REACHED: "This month's AI spending limit for the account is reached",
   OPTED_OUT: "The site is on the opt-out list",
   ROBOTS_DISALLOWED: "The site asks automated readers not to read this page",
   ROBOTS_UNREADABLE: "The site's rules for automated readers could not be read",
@@ -39,6 +42,7 @@ export function reasonWords(code: string | null): string | null {
   const http = /^READER_HTTP_(\d{3})$/.exec(code);
   if (http) return `The site answered with an error (${http[1]})`;
   if (code.startsWith("SPEED_")) return code === "SPEED_HTTP_429" ? "Google's speed test was busy" : "Google's speed test did not answer";
+  if (code.startsWith("AI_")) return code === "AI_HTTP_429" || code === "AI_HTTP_529" ? "The answer service was busy" : "The answer service did not answer";
   return "Something went wrong";
 }
 

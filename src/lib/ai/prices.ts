@@ -9,6 +9,10 @@ export const AI_PRICES_MICROCENTS_PER_TOKEN: Readonly<Record<string, { input: nu
   "claude-fable-5-1": { input: 1_000, output: 5_000 },
 };
 
+// Anthropic's web search tool: $10 per 1,000 searches, plus the tokens (the pricing page, read for the audit plan refresh 2026-10-22, V16):
+// one cent a search. Audit Task 11's assistant-answer sample counts usage.server_tool_use.web_search_requests at this price.
+export const WEB_SEARCH_MICROCENTS = 1_000_000;
+
 // A model missing from the table (a server-side fallback may answer with another model) is counted at the dearest row, so the monthly
 // cap is never under-counted.
 const DEAREST = Object.values(AI_PRICES_MICROCENTS_PER_TOKEN).reduce((a, b) => (b.output > a.output ? b : a));

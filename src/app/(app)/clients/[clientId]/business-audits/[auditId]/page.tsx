@@ -35,6 +35,21 @@ function Evidence({ item, zone, clientId }: { item: AuditEvidence; zone: string;
   }
   if (item.kind === "page") return <p className="[overflow-wrap:anywhere]">{`The page ${item.url ? shortUrl(item.url) : ""}, read ${at}`}{item.quote ? `: “${item.quote}”` : ""}</p>;
   if (item.kind === "api") return <p>{`${item.note ?? "A service"}, run ${at}`}</p>;
+  // the assistant-answer sample (Task 11): internal only, with the pages the answer cited (Anthropic's web search terms ask for them)
+  if (item.kind === "quote") {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <p className="font-medium text-foreground">Answer details (internal), {at}</p>
+        <p className="[overflow-wrap:anywhere]">Asked: {item.note}</p>
+        {item.quote && <p className="[overflow-wrap:anywhere]">{`The answer began: “${item.quote}”`}</p>}
+        {item.pages.length > 0 && (
+          <ul className="list-disc pl-5" aria-label="Pages the answer cited">
+            {item.pages.map((p) => <li key={p} className="[overflow-wrap:anywhere]"><a href={p} target="_blank" rel="noreferrer" className="underline underline-offset-2">{shortUrl(p)}</a></li>)}
+          </ul>
+        )}
+      </div>
+    );
+  }
   if (item.kind === "screenshot") return <p>{`A mobile screenshot from ${item.note ?? "the speed test"}, taken ${at}`} <ViewScreenshot clientId={clientId} evidenceId={item.id} /></p>;
   return (
     <p className="[overflow-wrap:anywhere]">

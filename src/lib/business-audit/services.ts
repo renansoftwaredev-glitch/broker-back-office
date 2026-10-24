@@ -1,15 +1,22 @@
-// The outside services an audit run uses (Audit Task 7; plan refresh G6): the reader, and Google's speed test when AUDIT_GOOGLE_API_KEY is
-// set (a server-only Vercel variable; with none the speed check is skipped as NOT_SET_UP). Tasks 9 and 11 add Places and the answer check.
+// The outside services an audit run uses (Audit Tasks 7 and 11; plan refresh G6): the reader, Google's speed test when AUDIT_GOOGLE_API_KEY is
+// set (a server-only Vercel variable; with none the speed check is skipped as NOT_SET_UP), and the assistant-answer sample on Trifecta's
+// ANTHROPIC_API_KEY (with none it is skipped the same way). Google's live listing data is read by the pages, not the worker (google.ts).
 // Tests and the e2e run point the reader at a site mock with AUDIT_SITE_BASE_URL (refused in production, like every test override): each
 // request then goes to <mock>/__site?url=<address>, with the headers the reader would have sent; nothing reaches a real site.
 import "server-only";
 import http from "node:http";
 import type https from "node:https";
 import { testBase } from "@/lib/connectors/test-override";
+import type { AnswerFacts } from "./answer-rules";
+import { type AnswerInput, answerClient, runAnswerCheck } from "./answers";
 import { createReader, type Reader } from "./reader";
 import { runSpeedTest, type SpeedFacts } from "./speed";
 
-export type AuditServices = { reader: Reader; speed: ((url: string) => Promise<SpeedFacts>) | null };
+export type AuditServices = {
+  reader: Reader;
+  speed: ((url: string) => Promise<SpeedFacts>) | null;
+  answers: ((input: AnswerInput) => Promise<AnswerFacts>) | null;
+};
 
 function testReader(base: string): Reader {
   const viaMock = ((options: https.RequestOptions, callback: (response: http.IncomingMessage) => void) => {
@@ -25,5 +32,15 @@ function testReader(base: string): Reader {
 export function auditServices(): AuditServices {
   const base = testBase("AUDIT_SITE_BASE_URL"); // refused in production (Task 89)
   const key = process.env.AUDIT_GOOGLE_API_KEY?.trim();
-  return { reader: base ? testReader(base) : createReader(), speed: key ? (url) => runSpeedTest(url, key) : null };
+  let claude: ReturnType<typeof answerClient> = null;
+  try {
+    claude = answerClient();
+  } catch {
+    claude = null; // a test override left on in production: refused and logged by testBase; the check reads "not set up"
+  }
+  return {
+    reader: base ? testReader(base) : createReader(),
+    speed: key ? (url) => runSpeedTest(url, key) : null,
+    answers: claude ? (input) => runAnswerCheck(input, claude) : null,
+  };
 }

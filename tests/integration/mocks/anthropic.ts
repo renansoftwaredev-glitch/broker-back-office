@@ -6,7 +6,16 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-export type AnthropicMock = { url: string; answer: Record<string, string>; requests: { model: string }[]; bodies: string[]; close(): Promise<void> };
+// `reply` (Audit Task 11): when set, it answers a request instead (its body and status), so a test can return web search usage and
+// citations, or refuse a model; null falls through to the default answer.
+export type AnthropicMock = {
+  url: string;
+  answer: Record<string, string>;
+  requests: { model: string }[];
+  bodies: string[];
+  reply: ((body: Record<string, unknown>) => { status: number; body: unknown } | null) | null;
+  close(): Promise<void>;
+};
 
 export async function startAnthropicMock({ port = 0, keepBodies = false }: { port?: number; keepBodies?: boolean } = {}): Promise<AnthropicMock> {
   const holder: { server?: Server } = {};
@@ -15,6 +24,7 @@ export async function startAnthropicMock({ port = 0, keepBodies = false }: { por
     answer: { wanted: "A visit for the upstairs AC, which blows warm air.", agreed: "A visit on Thursday between 8 and 10 am.", next_step: "Text the booking." },
     requests: [],
     bodies: [],
+    reply: null,
     close: () => new Promise((resolve, reject) => holder.server!.close((error) => (error ? reject(error) : resolve()))),
   };
   holder.server = createServer(async (request, response) => {
@@ -28,6 +38,11 @@ export async function startAnthropicMock({ port = 0, keepBodies = false }: { por
     const body = JSON.parse(raw) as { model: string };
     mock.requests.push({ model: body.model });
     if (keepBodies) mock.bodies.push(raw);
+    const own = mock.reply?.(body as Record<string, unknown>) ?? null;
+    if (own) {
+      response.writeHead(own.status, { "content-type": "application/json" });
+      return void response.end(JSON.stringify(own.body));
+    }
     response.writeHead(200, { "content-type": "application/json" });
     response.end(
       JSON.stringify({

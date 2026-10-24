@@ -59,6 +59,7 @@ afterAll(async () => {
 beforeEach(async () => {
   vi.stubEnv("AUDIT_SITE_BASE_URL", site.url);
   vi.stubEnv("WORKER_SECRET", SECRET);
+  vi.stubEnv("ANTHROPIC_API_KEY", ""); // the answer sample has its own test (audit-answers.test.ts); here it reads "not set up"
   // checks another run left queued would take the claim: set them aside (local database only)
   ok(await admin.from("business_audit_checks").update({ status: "skipped", reason_code: "TEST_SET_ASIDE", locked_until: null }).in("status", ["queued", "running"]).select("id"), "set aside");
 });
@@ -168,10 +169,10 @@ test("a robots.txt that answers 503 gets no page fetch and no speed call, and sa
 
 test("an internal address is refused before connecting: the checks fail with READER_ADDRESS_REFUSED, after one more try", { timeout: 60_000 }, async () => {
   const id = await audit("https://127.0.0.1/");
-  const services = { reader: createReader(), speed: null };
+  const services = { reader: createReader(), speed: null, answers: null };
   await runAuditWorker({ admin, services });
   expect((await checks(id)).booking).toBe("queued:READER_ADDRESS_REFUSED");
-  await runAuditWorker({ admin, services: { reader: createReader(), speed: null } });
+  await runAuditWorker({ admin, services: { reader: createReader(), speed: null, answers: null } });
   const states = await checks(id);
   for (const key of ["search", "booking", "tools", "offers", "basics", "industry", "social"]) expect(states[key], key).toBe("failed:READER_ADDRESS_REFUSED");
   expect(states.speed).toBe("skipped:NOT_SET_UP");

@@ -16,6 +16,8 @@ import { dayWords } from "@/lib/format";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
+import { answerFindings, faqFinding } from "./answer-rules";
+import { AnswerError } from "./answers";
 import { type DraftEvidence, type DraftFinding, draft } from "./checks";
 import { detect } from "./fingerprints";
 import { INDUSTRY_AUDITS } from "./industries";
@@ -32,6 +34,8 @@ import { speedFindings } from "./speed";
 type Admin = SupabaseClient<Database>;
 type Claimed = Database["public"]["Functions"]["business_audit_claim"]["Returns"][number];
 
+// A failed sample's spend is priced before its model is known for sure: the dearer of the two the sample uses, so the cap is never under-counted.
+const AI_MODEL_UNKNOWN = "claude-sonnet-5-5";
 export const SITE_CHECKS = ["search", "booking", "tools", "offers", "basics", "industry", "social"] as const;
 export const SLOW_CHECKS = ["speed", "answers"] as const;
 // [A] refresh §T7: the route works 90 s of its 120. A request starts no later than the budget less 10 s (a request takes at most
@@ -52,6 +56,7 @@ type Outcome = {
   result?: Record<string, Json>;
   findings?: DraftFinding[];
   evidence?: Saved[]; // evidence no finding names (a screenshot)
+  cost?: number; // microcents this check spent (the answer sample)
 };
 
 // Puts a file in the audit-evidence bucket; false when Storage refused it.
@@ -107,6 +112,7 @@ function toRows(findings: DraftFinding[], shas: Map<string, string>, extra: Save
   const saved = (e: DraftEvidence): Saved => {
     if (e.kind === "page") return { kind: "page", url: e.url, captured_at: e.captured_at, ...(e.quote ? { quote: e.quote } : {}), ...(shas.has(e.url) ? { sha256: shas.get(e.url) } : {}) };
     if (e.kind === "pages_read") return { kind: "pages_read", pages: e.pages, captured_at: e.captured_at };
+    if (e.kind === "quote") return { kind: "quote", ...(e.cited[0] ? { url: e.cited[0] } : {}), pages: e.cited, quote: e.excerpt, note: e.question.slice(0, 300), captured_at: e.captured_at };
     return { kind: "api", url: e.url, fields: e.fields, captured_at: e.captured_at, note: e.service };
   };
   const rows = findings.map((f) => ({
@@ -164,8 +170,55 @@ async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Pro
 
 // ---------------------------------------------------------------- the slow checks
 
-async function runSlow(check: Claimed, services: AuditServices, notAfter: number, store: Store): Promise<Outcome> {
-  if (check.check_key !== "speed") return skipped("NOT_SET_UP"); // the answer check comes with Task 11
+// The assistant-answer sample (Task 11; spec §5.3): the industry's questions for the audit's city, gated on Trifecta's own account's monthly AI
+// cap only (refresh §T11: an own account has no AI tier); its cost goes to that account's AI usage (ai_usage_add) and to the check.
+// The FAQ finding reads the home page the reader may read.
+async function runAnswers(check: Claimed, services: AuditServices, notAfter: number, db: ScopedDb): Promise<Outcome> {
+  if (!services.answers) return skipped("NOT_SET_UP");
+  const block = INDUSTRY_AUDITS[check.pack_key ?? ""];
+  if (!block) return skipped("NO_QUESTIONS");
+  const { data: audit, error } = await db.select("business_audits", "city, companies!business_audits_client_id_company_id_fkey(name, domain)").eq("id", check.audit_id).maybeSingle();
+  if (error) return failed(`DB_${error.code ?? "UNKNOWN"}`);
+  const row = audit as { city: string | null; companies: { name: string; domain: string | null } | null } | null;
+  const [city, region] = (row?.city ?? "").split(",").map((part) => part.trim());
+  if (!city) return skipped("NO_CITY");
+  const facts = await db.rpc("ai_step_facts", {});
+  if (facts.error) return failed(`DB_${facts.error.code ?? "UNKNOWN"}`);
+  const cap = facts.data as { used_microcents?: number; cap_cents?: number } | null;
+  if ((cap?.used_microcents ?? 0) >= (cap?.cap_cents ?? 0) * 1_000_000) return skipped("AI_CAP_REACHED");
+
+  const spend = async (model: string, cost: number) => {
+    if (cost <= 0) return;
+    const added = await db.rpc("ai_usage_add", { p_model: model, p_cost: cost });
+    if (added.error) console.error("audit answer cost not counted", { audit: check.audit_id, code: added.error.code });
+  };
+  const domain = row?.companies?.domain ?? new URL(check.url).hostname.replace(/^www\./, "");
+  let sample;
+  try {
+    sample = await services.answers({
+      name: row?.companies?.name ?? domain, domain, city, region: region || null, timezone: null, questions: block.questions.map((q) => q.replaceAll("{city}", city)),
+    });
+  } catch (error) {
+    if (error instanceof AnswerError) {
+      await spend(AI_MODEL_UNKNOWN, error.costMicrocents);
+      return { ...failed(error.code), cost: error.costMicrocents };
+    }
+    throw error;
+  }
+  await spend(sample.model, sample.cost_microcents);
+  const home = await services.reader.page(check.url, notAfter);
+  const findings = [
+    ...answerFindings(sample, { category: block.search_term, city, zone: "UTC" }),
+    ...(home.html ? faqFinding(parsePage(home.final_url, home.html), home.fetched_at) : []),
+  ];
+  return {
+    status: "done", reason: null, findings, cost: sample.cost_microcents,
+    result: { model: sample.model, searches: sample.searches, named: sample.items.map((i) => i.named), questions: sample.items.length },
+  };
+}
+
+async function runSlow(check: Claimed, services: AuditServices, notAfter: number, store: Store, db: ScopedDb): Promise<Outcome> {
+  if (check.check_key === "answers") return runAnswers(check, services, notAfter, db);
   if (!services.speed) return skipped("NOT_SET_UP");
   // never ask Google to load a page our reader would not read: robots.txt closes it (spec §3 rule 4), or the reader refuses it, such as a
   // home page that sends readers to another site (review M3). The same rules as the site checks: closed is skipped, anything else failed.
@@ -188,7 +241,7 @@ async function save(db: ScopedDb, check: Claimed, outcome: Outcome & { shas?: Ma
   const { evidence, findings } = toRows(outcome.findings ?? [], outcome.shas ?? new Map(), outcome.evidence);
   const { error } = await db.rpc("business_audit_check_save", {
     p_check_id: check.id, p_lock: check.locked_until, p_status: outcome.status, p_reason_code: outcome.reason as string, p_result: (outcome.result ?? {}) as Json,
-    p_cost_microcents: 0, p_evidence: evidence as unknown as Json, p_findings: findings as unknown as Json,
+    p_cost_microcents: outcome.cost ?? 0, p_evidence: evidence as unknown as Json, p_findings: findings as unknown as Json,
   });
   if (error) console.error("audit check not saved", { audit: check.audit_id, check: check.check_key, code: error.code });
   return !error;
@@ -222,7 +275,7 @@ export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_
     }),
     ...slowOnes.map(async (c): Promise<[Claimed, Outcome][]> => {
       try {
-        return [[c, await runSlow(c, services, notAfter, store)]];
+        return [[c, await runSlow(c, services, notAfter, store, scopedDb(admin, c.client_id))]];
       } catch (error) {
         return [[c, failed(codeOf(error))]];
       }
