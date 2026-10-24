@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight, Globe, Plus, Settings } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FilterForm } from "@/components/filter-form";
 import { PageHeader } from "@/components/page-header";
 import { SelectField, TextField } from "@/components/text-field";
@@ -36,6 +36,16 @@ export type BoardProps = {
 export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort, params, title, nowIso, nowMin, data }: BoardProps) {
   const base = `/clients/${clientId}/calendar`;
   const [selected, setSelected] = useState<number | null>(null);
+  // the panel opens with focus on its name; closed, focus goes back to what opened it (the appointment on the grid, the agenda or the list)
+  const opener = useRef<HTMLElement | null>(null);
+  const openAppointment = (id: number) => {
+    opener.current = document.activeElement as HTMLElement | null;
+    setSelected(id);
+  };
+  const closePanel = () => {
+    setSelected(null);
+    requestAnimationFrame(() => opener.current?.isConnected && opener.current.focus());
+  };
   const [book, setBook] = useState<{ preset?: { calendarId?: number; startsAt?: string }; move?: MoveTarget } | null>(null);
   const [said, setSaid] = useState("");
   const href = (p: Partial<BoardParams>) => boardHref(base, { ...params, ...p });
@@ -130,11 +140,11 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
           )}
 
           {view === "list" ? (
-            <List appointments={data.appointments} onOpen={setSelected} />
+            <List appointments={data.appointments} onOpen={openAppointment} />
           ) : view === "month" ? (
             <>
               <MonthGrid days={data.days} month={params.date.slice(0, 7)} today={data.today} appointments={shown} emptyDays={data.emptyDays} dayHref={(d) => href({ view: "day", date: d })} timeZone={timeZone} />
-              <Agenda days={data.days.filter((d) => d.startsWith(params.date.slice(0, 7)))} today={data.today} appointments={shown} hours={data.hours} nowIso={nowIso} timeZone={timeZone} foldLabel={BOARD_WORDS.earlierMonth} onOpen={setSelected} selected={selected} everyDay={false} />
+              <Agenda days={data.days.filter((d) => d.startsWith(params.date.slice(0, 7)))} today={data.today} appointments={shown} hours={data.hours} nowIso={nowIso} timeZone={timeZone} foldLabel={BOARD_WORDS.earlierMonth} onOpen={openAppointment} selected={selected} everyDay={false} />
             </>
           ) : (
             <>
@@ -151,10 +161,10 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
                 who={who}
                 dayWords={data.dayWords}
                 selected={selected}
-                onOpen={setSelected}
+                onOpen={openAppointment}
                 onBook={fromCell}
               />
-              <Agenda days={data.days} today={data.today} appointments={shown} hours={data.hours} nowIso={nowIso} timeZone={timeZone} foldLabel={BOARD_WORDS.earlierWeek} onOpen={setSelected} selected={selected} everyDay />
+              <Agenda days={data.days} today={data.today} appointments={shown} hours={data.hours} nowIso={nowIso} timeZone={timeZone} foldLabel={BOARD_WORDS.earlierWeek} onOpen={openAppointment} selected={selected} everyDay />
             </>
           )}
         </section>
@@ -164,7 +174,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
             a={open}
             clientId={clientId}
             zoneWords={zoneWords}
-            onClose={() => setSelected(null)}
+            onClose={closePanel}
             onMove={() => open.calendar && open.person && setBook({ move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt } })}
             say={say}
           />

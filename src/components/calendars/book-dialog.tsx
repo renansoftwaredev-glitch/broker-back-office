@@ -100,13 +100,13 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   const email = (userId: string) => cal?.members.find((m) => m.userId === userId)?.email ?? "";
   const when = chosen === "other" ? (other ? wallClockToIso(`${day}T${other}`, timeZone) : null) : slot?.startsAt;
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>, anyway = false) {
-    event.preventDefault();
+  // `anyway`: the "Book anyway" button only (a button of its own, never the form's Enter: EN373 wants the explicit confirm)
+  async function send(form: HTMLFormElement, anyway: boolean) {
     if (busy || !cal) return;
     setError(null);
     if (!anyway) setAsk(null);
     if (!when) return setError(chosen === "other" ? "Enter the time." : "Choose a time.");
-    const data = new FormData(event.currentTarget);
+    const data = new FormData(form);
     const text = (field: string) => String(data.get(field) ?? "").trim();
     const typed = [text("nc-first_name"), text("nc-last_name")].filter(Boolean).join(" ");
     const who = move
@@ -149,7 +149,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
       <form
         method="post"
         noValidate
-        onSubmit={(e) => onSubmit(e, (e.nativeEvent as SubmitEvent).submitter?.dataset.anyway === "yes")}
+        onSubmit={(e: FormEvent<HTMLFormElement>) => (e.preventDefault(), void send(e.currentTarget, false))}
         className="flex flex-col gap-4 px-5 pb-5 max-md:px-4"
       >
         {!move && (
@@ -254,7 +254,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
           <div role="alert" className="flex flex-col gap-2 rounded-md border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm">
             <p className="font-medium">{ask}</p>
             <div className="flex flex-wrap gap-2">
-              <Button ref={anywayButton} type="submit" size="sm" data-anyway="yes" disabled={busy}>
+              <Button ref={anywayButton} type="button" size="sm" disabled={busy} onClick={(e) => void send(e.currentTarget.form!, true)}>
                 Book anyway
               </Button>
               <Button type="button" size="sm" variant="outline" onClick={() => setAsk(null)}>

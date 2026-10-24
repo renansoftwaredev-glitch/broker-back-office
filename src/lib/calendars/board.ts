@@ -97,8 +97,8 @@ export function localSpot(iso: string, timeZone: string): { day: string; min: nu
 }
 
 const CLOCK = (timeZone: string) => new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
-/** "8:00 AM" */
-export const clock = (iso: string, timeZone: string) => CLOCK(timeZone).format(new Date(iso));
+/** "8:00 AM" (a plain space before AM: some ICU versions put a narrow no-break space there, and server and browser must agree) */
+export const clock = (iso: string, timeZone: string) => CLOCK(timeZone).format(new Date(iso)).replaceAll(String.fromCharCode(0x202f), " ");
 /** "8:00 to 9:00 AM", or "11:30 AM to 12:15 PM" across noon. */
 export function timeRange(startIso: string, endIso: string, timeZone: string): string {
   const [a, b] = [clock(startIso, timeZone), clock(endIso, timeZone)];
