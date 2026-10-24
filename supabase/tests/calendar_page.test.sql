@@ -176,9 +176,9 @@ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","a
 set local role authenticated;
 select lives_ok($$select appointment_status_set((select b2 from fx), 'completed')$$, 'staff change their own calendar''s appointment');
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
-select throws_ok($$select appointment_status_set((select b2 from fx), 'no_show')$$, 'CR007', null, 'staff on no calendar cannot change another person''s');
-select throws_ok($$select appointment_move((select b1 from fx), pg_temp.at((select mon from fx), '13:00'))$$, 'CR007', null, 'nor move one');
-select throws_ok($$select appointment_cancel((select b1 from fx))$$, 'CR007', null, 'nor cancel one');
+select throws_ok($$select appointment_status_set((select b2 from fx), 'no_show')$$, 'BK022', null, 'staff on no calendar cannot change another person''s (BK022, fix round 1 M6)');
+select throws_ok($$select appointment_move((select b1 from fx), pg_temp.at((select mon from fx), '13:00'))$$, 'BK022', null, 'nor move one');
+select throws_ok($$select appointment_cancel((select b1 from fx))$$, 'BK022', null, 'nor cancel one');
 select throws_ok($$delete from appointments where id = (select b1 from fx)$$, '42501', null, 'nor delete one directly (review I1)');
 select lives_ok($$select appointment_status_set((select old from fx), 'completed')$$, 'an appointment with no calendar and no person is anyone''s on the client');
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
@@ -190,7 +190,7 @@ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","a
 select lives_ok($$select appointment_notes_set((select b2 from fx), '  Side gate; dog in the yard.  ')$$, 'staff note their own calendar''s appointment');
 select throws_ok($$select appointment_notes_set((select b2 from fx), 'card 4111 1111 1111 1111')$$, 'CR020', null, 'notes pass the sensitive-number guard');
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
-select throws_ok($$select appointment_notes_set((select b2 from fx), 'x')$$, 'CR007', null, 'not another person''s');
+select throws_ok($$select appointment_notes_set((select b2 from fx), 'x')$$, 'BK022', null, 'not another person''s');
 reset role;
 select is((select notes from appointments where id = (select b2 from fx)), 'Side gate; dog in the yard.', 'the note is saved, trimmed');
 

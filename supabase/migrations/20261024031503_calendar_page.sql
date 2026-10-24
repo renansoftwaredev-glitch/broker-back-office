@@ -5,7 +5,8 @@
 --     text replies, the engine) keeps its table grants: each of those writes only cancels or confirms a booked or confirmed appointment
 --     (never a revival), so none needs the check.
 --  2. Staff (not owners or admins) book only on calendars they are on, and change only appointments of those calendars, their own, and
---     those with no calendar and no person (made before calendars); CR007 otherwise. Owners and admins reach every calendar of the client.
+--     those with no calendar and no person (made before calendars); CR007 (booking) or BK022 (a change) otherwise. Owners and admins
+--     reach every calendar of the client.
 --  3. EN373 "Book anyway": appointment_book takes p_anyway. A member's time that the calendar does not offer is named, with its own code:
 --     outside the person's hours (BK014), a closed day (BK015), sooner than the notice (BK016), further ahead than the calendar books
 --     (BK017), a day at its cap (BK018). With p_anyway the member books it all the same. A time that overlaps another appointment of the
@@ -111,7 +112,7 @@ $$;
 revoke execute on function private.calendar_rule_broken(public.calendars, uuid, timestamptz, interval) from public, anon, authenticated, service_role;
 
 -- Whether the caller may change appointment v: the service role, an owner or admin of its client, its person, someone on its calendar,
--- or anyone on the client for one with no calendar and no person (made before calendars). Staff otherwise not (CR007).
+-- or anyone on the client for one with no calendar and no person (made before calendars). Staff otherwise not (BK022).
 create function private.appointment_may_change(v public.appointments) returns boolean
 language sql stable security definer set search_path = ''
 as $$
@@ -125,7 +126,7 @@ $$;
 revoke execute on function private.appointment_may_change(public.appointments) from public, anon, authenticated, service_role;
 
 -- An appointment of a client the caller reaches (members) or of any client (the service role), locked for the change; BK006 for any other,
--- the same as one that does not exist; CR007 when staff may not change it (appointment_may_change).
+-- the same as one that does not exist; BK022 when staff may not change it (appointment_may_change).
 create function private.appointment_for_member(p_id bigint) returns public.appointments
 language plpgsql security definer set search_path = ''
 as $$
@@ -137,7 +138,7 @@ begin
     raise exception 'appointment not found' using errcode = 'BK006';
   end if;
   if not private.appointment_may_change(v) then
-    raise exception 'Only owners and admins can do this.' using errcode = 'CR007';
+    raise exception 'not an appointment this member may change' using errcode = 'BK022'; -- fix round 1 (M6): its own words, not CR007's
   end if;
   return v;
 end;

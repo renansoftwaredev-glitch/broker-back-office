@@ -37,8 +37,11 @@ test("cancelled goes through appointment_cancel", async () => {
 });
 
 test("a revival over a rebooked time, another's appointment and a gone one come back in words", async () => {
-  for (const code of ["BK019", "CR007", "BK006"]) {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const code of ["BK019", "BK022", "BK006"]) {
     fake.fail("rpc.appointment_status_set", failure(code));
     expect(await markAppointment({ id: 9, status: "booked" })).toEqual({ ok: false, error: CODE_MESSAGES[code] });
   }
+  // fix round 1 (M6): its own words, not "Only owners and admins can do this."
+  expect(CODE_MESSAGES.BK022).toBe("Only its person, people on its calendar, and owners and admins can change this appointment.");
 });
