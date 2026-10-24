@@ -8,7 +8,9 @@ import { appUrl } from "@/lib/app-url";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import { normalizePhone } from "@/lib/contacts/phone";
+import { findSensitive } from "@/lib/funding/sensitive";
 import type { Json } from "@/lib/database.types";
+import { fold } from "@/lib/proposals/modules";
 import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { isRecord } from "@/lib/record";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -170,6 +172,10 @@ async function caller(): Promise<{ sameOrigin: boolean; ip: string; userAgent: s
   };
 }
 
+// Fix round 1 (I1): a card or SSN shape in a typed field (read folded, as messages are: other scripts' digits, dashes, hidden characters),
+// refused before anything is matched or counted, so the answer is the same whoever the booker is
+const holdsSensitive = (texts: string[]) => texts.some((t) => findSensitive(fold(t)) !== null);
+
 const consentSha = (words: { title: string; detail: string }) => createHash("sha256").update(consentText(words), "utf8").digest("hex");
 
 // ---------------------------------------------------------------- booking
@@ -228,6 +234,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   const booked: BookAnswer = { ok: true, booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email" } };
   // a filled hidden field (a bot) gets the booked answer, and nothing is stored or counted
   if (input.website !== "") return booked;
+  if (holdsSensitive([input.name, input.email, input.address, input.notes, ...Object.values(input.answers).flat()])) return refused(BOOKING_WORDS.sensitive);
   if (!stampOk(input.stamp, view.calendarId)) return refused(BOOKING_WORDS.stale);
   const fieldErrors: Record<string, string> = {};
   if (view.locationKind === "customer_address" && input.address === "") fieldErrors.address = "Enter the address for the visit";
@@ -337,6 +344,7 @@ export async function leadOnPage(raw: unknown): Promise<void> {
   const parsed = leadSchema.safeParse(raw);
   if (!request.sameOrigin || !parsed.success || parsed.data.website !== "") return;
   const input = parsed.data;
+  if (holdsSensitive([input.name, input.email])) return; // fix round 1 (I1): never kept
   const phone = input.phone ? normalizePhone(input.phone) : null;
   const email = input.email && z.email().safeParse(input.email).success ? input.email : null;
   if (!phone && !email) return;

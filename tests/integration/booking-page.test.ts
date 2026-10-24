@@ -216,6 +216,22 @@ test("a partial lead: a marked contact with a task and no event or message; book
   expect(ok(await admin.from("contacts").select("id").eq("client_id", quiet.clientId), "no lead")).toEqual([]);
 });
 
+// Fix round 1 (I1): a card or SSN shape typed in is refused the same way for a booker who matches a contact and one who does not, before
+// anything is matched or counted; nothing of it is kept, and a partial lead with one saves nothing.
+test("a card number typed in: the same refusal for a known and a new booker, nothing kept, nothing counted", { timeout: 60_000 }, async () => {
+  const page = await bookingPage("Page sensitive");
+  ok(await admin.from("contacts").insert({ client_id: page.clientId, first_name: "Pat", phone: "+17735550210", email: "pat@example.test" }).select("id"), "make Pat");
+  const card = "4111 1111 1111 1111";
+  const known = await bookOnPage(booker(page, hourAhead(3), { name: `Pat ${card}`, phone: "(773) 555-0210", email: "pat@example.test" }));
+  const fresh = await bookOnPage(booker(page, hourAhead(3), { name: `Nia ${card}`, phone: "(773) 555-0211", email: "nia@example.test" }));
+  const notes = await bookOnPage(booker(page, hourAhead(3), { name: "Nia Moss", phone: "(773) 555-0211", email: "nia@example.test" }, { notes: "SSN 123-45-6789" }));
+  for (const answer of [known, fresh, notes]) expect(answer).toEqual({ ok: false, error: BOOKING_WORDS.sensitive });
+  await leadOnPage({ ...page.link, stamp: stampFor(page.calendarId), name: `Lou ${card}`, phone: "(773) 555-0212" });
+  expect(ok(await admin.from("contacts").select("first_name").eq("client_id", page.clientId), "the contacts")).toEqual([{ first_name: "Pat" }]);
+  expect(await appointments(page.clientId)).toEqual([]);
+  expect(hits(page.calendarId)).toBe(0);
+});
+
 test("a filled honeypot gets the booked answer and nothing is kept; a page sent back too soon, a forged stamp or another site's post is refused", { timeout: 60_000 }, async () => {
   const page = await bookingPage("Page spam");
   const start = hourAhead(3);
