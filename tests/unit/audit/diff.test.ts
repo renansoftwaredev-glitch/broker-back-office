@@ -30,3 +30,9 @@ test("a calendar's people are stored by user id and named by `person` (Task R5a-
   expect(auditDiff({ options: ["u1"] }, { options: ["u2"] }, person)).toEqual([{ field: "options", from: '["u1"]', to: '["u2"]' }]);
   expect(auditDiff({ people: "a@example.com" }, { people: ["u1"] })).toEqual([{ field: "people", from: "a@example.com", to: '["u1"]' }]); // no names given
 });
+
+test("a calendar's owner is named by `person` too (Task R5a-2 fix round 2); none (a team calendar) stays empty", () => {
+  const person = (id: string) => ({ u1: "dana@example.com" })[id] ?? "Former member";
+  expect(auditDiff({ owner_user_id: null }, { owner_user_id: "u1" }, person)).toEqual([{ field: "owner_user_id", from: "", to: "dana@example.com" }]);
+  expect(auditDiff({ owner_user_id: "u1" }, { owner_user_id: "u9" }, person)).toEqual([{ field: "owner_user_id", from: "dana@example.com", to: "Former member" }]);
+});
