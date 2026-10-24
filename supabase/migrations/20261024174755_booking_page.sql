@@ -57,14 +57,18 @@ alter table public.clients
   add constraint clients_booking_slug_key unique (booking_slug);
 
 -- A client's part of the link, made by the server only (fix round 1, m6). Security definer: whoever makes the client (a member, through
--- row-level security) must see every client's slug to pick a free one; it reads slugs only. Made from the name under a lock per name, so
--- two clients of one name made at once wait for each other and the second gets "-<id>": no conflict reaches anyone. A member's own value
--- (on insert or update) is never used; the service role's (tests, a later rename tool) is.
+-- row-level security) must see every client's slug to pick a free one; it reads slugs only. Made from the name, else "<name>-<id>", else
+-- "<name>-<id>-<n>" (fix round 2, n2: the fallback is checked too), under one lock for every new link part, so two clients made at once
+-- wait for each other and no conflict reaches anyone. A member's own value (on insert or update) is never used; the service role's (tests,
+-- a later rename tool) is.
+-- ponytail: one lock for all client inserts (a few ms each, and clients are made rarely); a lock per name if that ever matters.
 create function private.client_booking_slug() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v text;
+  v_base text;
+  v_n int := 0;
   v_member boolean := coalesce(current_setting('role', true), '') in ('authenticated', 'anon');
 begin
   if tg_op = 'UPDATE' then
@@ -74,11 +78,13 @@ begin
     return new;
   end if;
   if v_member or coalesce(new.booking_slug, '') = '' then
-    v := private.booking_slug_of(new.name);
-    perform pg_advisory_xact_lock(hashtextextended('client_booking_slug:' || v, 0));
-    if v in ('t', 'confirm') or exists (select 1 from public.clients c where c.booking_slug = v) then
-      v := left(v, 40) || '-' || new.id;
-    end if;
+    v_base := private.booking_slug_of(new.name);
+    perform pg_advisory_xact_lock(hashtextextended('client_booking_slug', 0));
+    v := v_base;
+    while v in ('t', 'confirm') or exists (select 1 from public.clients c where c.booking_slug = v) loop
+      v_n := v_n + 1;
+      v := left(v_base, 30) || '-' || new.id || case when v_n > 1 then '-' || v_n else '' end;
+    end loop;
     new.booking_slug := v;
   end if;
   return new;

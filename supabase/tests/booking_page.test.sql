@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(96);
+select plan(98);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -440,6 +440,14 @@ insert into clients (agency_id, name, booking_slug) select id, 'Chosen Name', 't
 update clients set booking_slug = 'a' where name = 'Chosen Name';
 reset role;
 select is((select booking_slug from clients where name = 'Chosen Name'), 'chosen-name', 'm6: the server makes a member''s client''s link part, and keeps it');
+-- fix round 2 (n2, EN401): the fallback "-<id>" is checked too: a client already holding it (its name ended in that number) leaves the next
+-- client of the base name another free one, never a 23505
+insert into clients (agency_id, name) select id, 'Zed Base' from agencies where name = 'agency-1';
+insert into clients (agency_id, name) select id, 'Zed Base Holder' from agencies where name = 'agency-1';
+update clients set booking_slug = 'zed-base-' || (currval('public.clients_id_seq') + 1) where name = 'Zed Base Holder'; -- the next client's id
+select lives_ok($$insert into clients (agency_id, name) select id, 'Zed Base' from agencies where name = 'agency-1'$$, 'n2: a third client of the name is made');
+select ok((select bool_and(booking_slug ~ '^zed-base(-[0-9]+)*$') and count(distinct booking_slug) = 3 from clients where name like 'Zed Base%'),
+  'n2: three different link parts');
 
 -- m7: a lead whose booker booked on an older contact (matched by email) loses its mark and its task; one that never books, after 30 days
 set local engine.bulk = on;
