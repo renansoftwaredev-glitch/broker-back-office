@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(72);
+select plan(73);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -310,6 +310,12 @@ select is(booking_confirm_view(sha256('token-flo'::bytea)) ->> 'state', 'expired
 select is(booking_confirm_use(sha256('token-flo'::bytea)), false, 'and it confirms nothing');
 reset role;
 select is((select status from appointments where starts_at = pg_temp.at(10, 1)), 'booked', 'that appointment stays unconfirmed');
+-- the team confirmed it first (the Calendar's Status): its link says it is confirmed
+update appointments set status = 'confirmed' where starts_at = pg_temp.at(10, 1);
+update private.booking_confirms set expires_at = now() + interval '1 day' where token_hash = sha256('token-flo'::bytea);
+set local role service_role;
+select is(booking_confirm_view(sha256('token-flo'::bytea)) ->> 'state', 'done', 'a booking the team confirmed first reads confirmed on its link');
+reset role;
 
 -- ---------------------------------------------------------------- 2b. Settings saves the switches and questions
 
