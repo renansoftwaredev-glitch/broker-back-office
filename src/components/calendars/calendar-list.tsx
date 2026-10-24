@@ -10,7 +10,7 @@ import { Chip } from "@/components/ui/chip";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { RowMenu } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
-import { archiveCalendar, deleteCalendar, saveCalendar, setCalendarMembers } from "@/lib/actions/calendars";
+import { archiveCalendar, deleteCalendar, duplicateCalendar } from "@/lib/actions/calendars";
 import { CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, type LocationKind, typeLabel, uniqueSlug } from "@/lib/calendars/words";
 import { CalendarWizard, type WizardData } from "./calendar-wizard";
 import { CalendarsHead, CalendarTabs, type CalendarRow, ConfirmDelete, emailOf, openModal, Panel, Swatch } from "./shared";
@@ -73,17 +73,19 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
   async function duplicate(c: CalendarRow) {
     setSaid("");
     const name = `${c.name.slice(0, 73)} (copy)`;
+    // the copy and its people together, or no copy (fix round 1, m3)
     const made = await submit(() =>
-      saveCalendar({
-        clientId: data.clientId, name, slug: uniqueSlug(c.slug, calendars.map((k) => k.slug)), type: c.type as CalendarType, ownerUserId: c.owner_user_id,
-        description: c.description ?? "", serviceId: c.service_id, durationMin: c.duration_min, slotIntervalMin: c.slot_interval_min, bufferBeforeMin: c.buffer_before_min,
-        bufferAfterMin: c.buffer_after_min, minNoticeMin: c.min_notice_min, maxDaysAhead: c.max_days_ahead, dailyCap: c.daily_cap,
-        locationKind: c.location_kind as LocationKind, locationText: c.location_text ?? "", active: false, color: c.color as CalendarColor,
+      duplicateCalendar({
+        calendar: {
+          clientId: data.clientId, name, slug: uniqueSlug(c.slug, calendars.map((k) => k.slug)), type: c.type as CalendarType, ownerUserId: c.owner_user_id,
+          description: c.description ?? "", serviceId: c.service_id, durationMin: c.duration_min, slotIntervalMin: c.slot_interval_min, bufferBeforeMin: c.buffer_before_min,
+          bufferAfterMin: c.buffer_after_min, minNoticeMin: c.min_notice_min, maxDaysAhead: c.max_days_ahead, dailyCap: c.daily_cap,
+          locationKind: c.location_kind as LocationKind, locationText: c.location_text ?? "", active: false, color: c.color as CalendarColor,
+        },
+        members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })),
       }),
     );
     if (!made) return;
-    if (c.members.length > 0 && !(await submit(() => setCalendarMembers({ calendarId: made.id, members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })) }))))
-      return;
     setSaid(`Made ${name}. It is off until you turn it on.`);
   }
 

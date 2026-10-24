@@ -52,22 +52,23 @@ const calendarSchema = z
   })
   .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
 
+// A calendar's settings by their column names (calendar_save).
+const calendarRow = (data: z.output<typeof calendarSchema>) => ({
+  name: data.name, slug: data.slug, type: data.type, owner_user_id: data.ownerUserId ?? null, description: data.description ?? null,
+  service_id: data.serviceId ?? null, duration_min: data.durationMin, slot_interval_min: data.slotIntervalMin,
+  buffer_before_min: data.bufferBeforeMin, buffer_after_min: data.bufferAfterMin, min_notice_min: data.minNoticeMin,
+  max_days_ahead: data.maxDaysAhead, daily_cap: data.dailyCap ?? null, location_kind: data.locationKind,
+  location_text: data.locationText ?? null, active: data.active, color: data.color,
+});
+const calendarSaveFailure = (error: { code?: string; message?: string }) =>
+  error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
+
 /** Creates a calendar (no id) or saves its settings. Returns its id. */
 export async function saveCalendar(input: z.input<typeof calendarSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(calendarSchema, input);
-    const { data: id, error } = await supabase.rpc("calendar_save", {
-      p_client_id: data.clientId,
-      p_id: idOrNew(data.id),
-      p_calendar: {
-        name: data.name, slug: data.slug, type: data.type, owner_user_id: data.ownerUserId ?? null, description: data.description ?? null,
-        service_id: data.serviceId ?? null, duration_min: data.durationMin, slot_interval_min: data.slotIntervalMin,
-        buffer_before_min: data.bufferBeforeMin, buffer_after_min: data.bufferAfterMin, min_notice_min: data.minNoticeMin,
-        max_days_ahead: data.maxDaysAhead, daily_cap: data.dailyCap ?? null, location_kind: data.locationKind,
-        location_text: data.locationText ?? null, active: data.active, color: data.color,
-      },
-    });
-    if (error) throw error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
+    const { data: id, error } = await supabase.rpc("calendar_save", { p_client_id: data.clientId, p_id: idOrNew(data.id), p_calendar: calendarRow(data) });
+    if (error) throw calendarSaveFailure(error);
     return done({ id: id as number });
   });
 }
@@ -126,14 +127,40 @@ const membersSchema = z.object({
     .refine((m) => new Set(m.map((x) => x.userId)).size === m.length, "List each person once"),
 });
 
+const memberRows = (members: z.output<typeof membersSchema>["members"]) =>
+  members.map((m) => ({ user_id: m.userId, schedule_id: m.scheduleId, priority: m.priority, daily_max: m.dailyMax ?? null }));
+
 /** Replaces who takes the calendar's bookings, each on a schedule of their own or of the business. */
 export async function setCalendarMembers(input: z.input<typeof membersSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(membersSchema, input);
-    const members = data.members.map((m) => ({ user_id: m.userId, schedule_id: m.scheduleId, priority: m.priority, daily_max: m.dailyMax ?? null }));
-    const { error } = await supabase.rpc("calendar_members_set", { p_calendar: data.calendarId, p_members: members });
+    const { error } = await supabase.rpc("calendar_members_set", { p_calendar: data.calendarId, p_members: memberRows(data.members) });
     if (error) throw dbFailure(error, "save who takes bookings");
     return done(true as const);
+  });
+}
+
+const duplicateSchema = z.object({ calendar: calendarSchema, members: membersSchema.shape.members });
+
+/**
+ * Duplicate in a calendar's ⋮ (Task R5a-2 fix round 1, m3): makes the copy (a new calendar), then gives it the same people. When the people
+ * fail, the copy is deleted again, so no copy is left that nobody takes bookings on. Returns the copy's id.
+ */
+// ponytail: a clean-up, not one transaction; if the delete fails too, the copy stays (it starts off, so nothing is booked on it).
+export async function duplicateCalendar(input: z.input<typeof duplicateSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(duplicateSchema, input);
+    const { data: made, error } = await supabase.rpc("calendar_save", { p_client_id: data.calendar.clientId, p_id: idOrNew(null), p_calendar: calendarRow(data.calendar) });
+    if (error) throw calendarSaveFailure(error);
+    const id = made as number;
+    if (data.members.length > 0) {
+      const { error: people } = await supabase.rpc("calendar_members_set", { p_calendar: id, p_members: memberRows(data.members) });
+      if (people) {
+        await supabase.rpc("calendar_delete", { p_id: id });
+        throw dbFailure(people, "copy who takes bookings");
+      }
+    }
+    return done({ id });
   });
 }
 

@@ -18,6 +18,7 @@ import {
   deleteOverride,
   deleteSchedule,
   deleteService,
+  duplicateCalendar,
   listCalendars,
   moveAppointment,
   reorderServices,
@@ -268,4 +269,32 @@ test("reorderServices saves each service whose place changed, with all its field
   expect(refresh).toHaveBeenCalledOnce();
   expect(await reorderServices({ clientId: 7, ids: [2, 9] })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
   expect(fake.all("rpc.service_save")).toHaveLength(2);
+});
+
+// Task R5a-2 fix round 1 (m3): Duplicate makes the copy with its people, or no copy
+test("duplicateCalendar makes the copy, then gives it the same people; a copy whose people fail is deleted again", async () => {
+  fake.ok("rpc.calendar_save", 41);
+  fake.ok("rpc.calendar_members_set", null);
+  const members = [{ userId: SAM, scheduleId: 3, priority: 2, dailyMax: 4 }];
+  expect(await duplicateCalendar({ calendar: { ...calendar, name: "Diagnostic visit (copy)", slug: "diagnostic-visit-2", active: false }, members })).toEqual({ ok: true, data: { id: 41 } });
+  expect(fake.one("rpc.calendar_save").payload).toMatchObject({ p_client_id: 7, p_id: null, p_calendar: { name: "Diagnostic visit (copy)", slug: "diagnostic-visit-2", active: false } });
+  expect(fake.one("rpc.calendar_members_set").payload).toEqual({ p_calendar: 41, p_members: [{ user_id: SAM, schedule_id: 3, priority: 2, daily_max: 4 }] });
+  expect(fake.all("rpc.calendar_delete")).toHaveLength(0);
+  expect(refresh).toHaveBeenCalledOnce();
+
+  fake.reset();
+  refresh.mockClear();
+  fake.ok("rpc.calendar_save", 42);
+  fake.fail("rpc.calendar_members_set", failure("BK012"));
+  fake.ok("rpc.calendar_delete", null);
+  expect(await duplicateCalendar({ calendar: { ...calendar, slug: "diagnostic-visit-3" }, members })).toEqual({ ok: false, error: CODE_MESSAGES.BK012 });
+  expect(fake.one("rpc.calendar_delete").payload).toEqual({ p_id: 42 });
+  expect(refresh).not.toHaveBeenCalled();
+
+  fake.reset();
+  fake.ok("rpc.calendar_save", 43);
+  expect(await duplicateCalendar({ calendar, members: [] })).toEqual({ ok: true, data: { id: 43 } });
+  expect(fake.all("rpc.calendar_members_set")).toHaveLength(0);
+  fake.fail("rpc.calendar_save", failure("23505"));
+  expect(await duplicateCalendar({ calendar, members })).toEqual({ ok: false, error: "That link name is already used by another calendar of this business." });
 });
