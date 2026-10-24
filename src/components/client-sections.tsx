@@ -2,7 +2,7 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSelectedLayoutSegment } from "next/navigation";
 import type { SettingsGroup } from "@/lib/nav";
 
 const slug = (words: string) => words.toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -48,4 +48,13 @@ export function SettingsNav({ clientId, groups }: { clientId: number; groups: Se
       </nav>
     </>
   );
+}
+
+// Staff's line under the Settings header: they read these settings without changing them. Not on My availability and My calls, which are
+// each person's own and which staff change (Task R5a-2 fix round 1, m6).
+const OWN_PAGES = new Set(["my-availability", "my-calls"]);
+export function StaffSettingsNote() {
+  const page = useSelectedLayoutSegment();
+  if (page && OWN_PAGES.has(page)) return null;
+  return <p className="meta">You can view these settings and start or cancel a GoHighLevel sync. Only owners and admins can change them.</p>;
 }
