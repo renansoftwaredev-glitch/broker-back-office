@@ -272,7 +272,10 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   if (error) return failed(error.code);
   const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null } | null;
   // the confirmation link (Confirm new bookers) goes after the answer, so no booker waits on it or can time it
-  if (made?.confirm && made.contact_id) after(() => sendConfirm(admin, view, made.contact_id!, made.confirm!, confirm.token, input.startsAt, input.timeZone));
+  if (made?.confirm && made.contact_id && made.appointment_id) {
+    const link = { contactId: made.contact_id, appointmentId: made.appointment_id, channel: made.confirm, token: confirm.token };
+    after(() => sendConfirm(admin, view, link, input.startsAt, input.timeZone));
+  }
   return booked;
 }
 
@@ -294,10 +297,12 @@ async function nextTimes(view: BookingView, taken: string, zone: string): Promis
 }
 
 // The confirmation link, through the send gate and quiet hours like any message (sendOneOff): by text when the booker ticked the reminders
-// box (the gate needs that consent), else by email; a text the gate holds or refuses goes by email instead. The link is masked in the
-// stored copy (EN14). Never throws.
-async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: BookingView, contactId: number, channel: "sms" | "email", token: string,
-                           startsAt: string, zone: string): Promise<void> {
+// box (the gate needs that consent), else by email. Fix round 1 (m3): a text goes by email instead only when the gate offers it (emailInstead,
+// as other callers), never after a text that may have gone (SEND_UNKNOWN); whether the link went, and how, is recorded (booking_confirm_sent:
+// one that did not go leaves a line on the contact's timeline). The link is masked in the stored copy (EN14). Never throws.
+type ConfirmLink = { contactId: number; appointmentId: number; channel: "sms" | "email"; token: string };
+async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: BookingView, link: ConfirmLink, startsAt: string, zone: string): Promise<void> {
+  const { contactId, appointmentId, channel, token } = link;
   try {
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== view.clientId) return;
@@ -319,9 +324,19 @@ async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: 
         contentClass: "appointment",
         sendAnyway: false,
       });
+    let used = channel;
     let sent = await send(channel);
-    if (!sent.ok && channel === "sms") sent = await send("email");
+    if (!sent.ok && channel === "sms" && sent.emailInstead) {
+      used = "email";
+      sent = await send("email");
+    }
     if (!sent.ok) console.error("booking page: the confirmation link did not go", { code: sent.code, clientId: view.clientId });
+    const { error } = await db.rpc("booking_confirm_sent", {
+      p_appointment_id: appointmentId,
+      p_channel: (sent.ok ? used : null) as string,
+      p_code: (sent.ok ? null : sent.code.slice(0, 64)) as string,
+    });
+    if (error) console.error("booking page: whether the confirmation link went was not recorded", { code: error.code, clientId: view.clientId });
   } catch (error) {
     console.error("booking page: the confirmation link did not go", { code: (error as { code?: string })?.code ?? "UNEXPECTED", clientId: view.clientId });
   }
