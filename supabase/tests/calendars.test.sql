@@ -167,9 +167,9 @@ select throws_ok($$update appointments set assigned_user_id = '44444444-4444-444
 select throws_ok($$update appointments set booked_via = 'booking_page' where title = 'By hand'$$, '42501', null, 'nor how it was booked');
 select throws_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id) select a, ka, 'x', now(), now() + interval '1 hour', cal_s from fx$$,
   '42501', null, 'nor book on a calendar by insert');
-select lives_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Form', now() + interval '2 days', now() + interval '2 days 1 hour' from fx$$,
-  'the Book an appointment form''s insert still works');
-select lives_ok($$select appointment_status_set((select id from appointments where title = 'Form'), 'confirmed')$$, 'and marking how it went (through appointment_status_set, R5a-3)');
+select throws_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Form', now() + interval '2 days', now() + interval '2 days 1 hour' from fx$$,
+  '42501', null, 'nor insert one at all: the old form is gone (R5a-3 fix round 1, EN386 (4))');
+select lives_ok($$select appointment_status_set((select id from appointments where title = 'By hand'), 'confirmed')$$, 'marking how it went goes through appointment_status_set (R5a-3)');
 reset role;
 select throws_ok($$update appointments set notes = 'card 4111 1111 1111 1111' where title = 'By hand'$$,
   'CR020', null, 'notes pass the sensitive-number guard');

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(47);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -74,6 +74,8 @@ $$;
 select ok(not has_column_privilege('authenticated', 'public.appointments', 'status', 'UPDATE'), 'members have no UPDATE grant on appointments.status');
 select ok(not has_table_privilege('authenticated', 'public.appointments', 'UPDATE'), 'nor on any other column of appointments');
 select ok(not has_table_privilege('authenticated', 'public.appointments', 'DELETE'), 'nor a DELETE grant (fix round 1, review I1)');
+select ok(not has_table_privilege('authenticated', 'public.appointments', 'INSERT') and not has_column_privilege('authenticated', 'public.appointments', 'title', 'INSERT'),
+  'nor an INSERT grant, on the table or a column (fix round 1, EN386 (4))');
 
 -- ---------------------------------------------------------------- booking: staff on their own calendars, Book anyway (EN373)
 
@@ -137,6 +139,8 @@ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","a
 set local role authenticated;
 select throws_ok($$update appointments set status = 'cancelled' where id = (select b1 from fx)$$, '42501', null, 'a member cannot set a status directly');
 select throws_ok($$delete from appointments where id = (select b1 from fx)$$, '42501', null, 'nor delete an appointment, owner or not (review I1)');
+select throws_ok($$insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, ka, 'Visit', now() + interval '1 day', now() + interval '25 hours' from fx$$,
+  '42501', null, 'nor insert one: a booking goes through appointment_book (EN386 (4))');
 select lives_ok($$select appointment_status_set((select b1 from fx), 'confirmed')$$, 'through the function they can');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'cancelled')$$, '22023', null, 'cancelling is appointment_cancel''s (it takes a reason)');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'done')$$, '22023', null, 'only the known statuses');

@@ -11,7 +11,7 @@
 --     (BK017), a day at its cap (BK018). With p_anyway the member books it all the same. A time that overlaps another appointment of the
 --     person is never booked (BK001 SLOT_TAKEN), nor a time that has passed (BK020). A time inside the hours between the calendar's start
 --     times is booked as it is. The service role (the booking page, R5b) never books anyway and gets no reasons: only free starts, BK001.
---  4. Fix round 1 (Ruling EN387): members no longer delete appointments directly (review I1).
+--  4. Fix round 1 (Ruling EN387): members no longer delete or insert appointments directly (review I1, EN386 (4)); they only read them.
 -- appointment_book is re-created from its newest body (20261022200537_calendars.sql) with one parameter more, so the old one is dropped
 -- first (no overload); private.appointment_for_change likewise (same signature). Grants restated.
 
@@ -23,6 +23,12 @@ revoke update (status) on public.appointments from authenticated;
 -- foreign key's cascade runs as the table's owner).
 revoke delete on public.appointments from authenticated;
 drop policy appointments_delete on public.appointments;
+-- Fix round 1, Ruling EN386 (4): nor insert one (R5a-1 left the old form's columns; the form is gone, and a direct insert skipped every
+-- check). Revoking the table privilege takes its column grants with it. Members now only read appointments: every write goes through
+-- appointment_book, _move, _cancel, _status_set, _notes_set and _record, so the insert and update policies go too.
+revoke insert on public.appointments from authenticated;
+drop policy appointments_insert on public.appointments;
+drop policy appointments_update on public.appointments;
 
 -- ---------------------------------------------------------------- helpers
 

@@ -567,12 +567,12 @@ select is(
                                  'scheduled_messages', 'conversation_notes', 'client_business_hours', 'client_ai_replies', 'conversation_suggestions',
                                  'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members',
                                  'business_audits', 'business_audit_checks', 'business_audit_evidence', 'business_audit_findings', 'business_audit_tests',
-                                 'business_audit_observations', 'business_audit_optouts') then 'SELECT'
+                                 'business_audit_observations', 'business_audit_optouts',
+                                 'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
-                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons',
-                                 'appointments') -- R5a-3 fix round 1 (I1): no member deletes an appointment
+                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')
                 then 'INSERT,SELECT,UPDATE'
               when c.relname in ('tradeline_reports', 'conversation_stars') then 'DELETE,INSERT,SELECT'
               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'

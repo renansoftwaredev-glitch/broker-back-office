@@ -86,13 +86,15 @@ select is((select status || '/' || source from appointments where external_id = 
 
 -- ---------------------------------------------------------------- members: owner, staff, outsider
 
+-- members book through appointment_book (R5a-1); this one is written as the old form wrote it, by the superuser here (R5a-3 fix round 1)
+with x as (insert into appointments (client_id, contact_id, opportunity_id, title, starts_at, ends_at)
+           select a, ka, deal, 'Estimate', pg_temp.at(24), pg_temp.at(25) from fx returning id)
+update fx set ap = (select id from x);
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
-select lives_ok(
-  $$with x as (insert into appointments (client_id, contact_id, opportunity_id, title, starts_at, ends_at)
-               select a, ka, deal, 'Estimate', pg_temp.at(24), pg_temp.at(25) from fx returning id)
-    update fx set ap = (select id from x)$$,
-  'staff of A book an appointment on A');
+select throws_ok(
+  $$insert into appointments (client_id, contact_id, opportunity_id, title, starts_at, ends_at) select a, ka, deal, 'Estimate', pg_temp.at(24), pg_temp.at(25) from fx$$,
+  '42501', null, 'staff of A do not insert an appointment directly (R5a-3 fix round 1, EN386 (4))');
 select is((select count(*) from appointments), 2::bigint, 'staff of A see A''s appointments');
 select lives_ok($$select appointment_status_set((select ap from fx), 'confirmed')$$, 'staff of A change one (through appointment_status_set, R5a-3)');
 select throws_ok(
