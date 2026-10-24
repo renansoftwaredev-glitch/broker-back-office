@@ -287,3 +287,22 @@ the honeypot is off screen, and the zone control looks the same until it is open
   checked as E.164 only: a 15-digit number is a phone number there.
 
 Status: **DONE**. 6 commits on 07271f74, unpushed: 3531cc1b, 191ff875, 03ed15eb, 446c737c, 836b39d3, 0c5a8bec.
+
+## Fix round 2 (task-r5b-2-re-review-1.md; Ruling EN401) — Part A only; Part B (Merge R5b-2) not started
+
+`20261024174755_booking_page.sql` edited in place again (unpushed); each function re-applied locally from the file (not yet by a full
+`db reset`). Commits, each with a test seen failing first:
+
+| Commit | Fix | Test (failing first) |
+|---|---|---|
+| d30a6f1a | RI1: the m7 clean-ups (booking-time clear of other lead contacts and their tasks; health_check's 30-day clear) run under `engine.bulk` (saved and restored), which `engine_emit` honours | pgTAP: no `automation_events` row for either lead (had 4) |
+| feb193e8 | n1: a ticked box is judged against its own purpose's newest row; the m4 test's STOP now revokes both sms purposes, as a real STOP does | pgTAP: a marketing-only revoke, then the reminders box → `granted` (had `revoked`) |
+| e700ea89 | n2: one lock for every new link part; the fallback `<name>-<id>` is checked too, then `-<n>`; base cut to 30 characters so a suffix fits 60 | pgTAP: a client already holding the next id's fallback; the third client of the name died with 23505 before |
+| 88b11e55 | n4: SEND_UNKNOWN reads "may not have been sent" on the timeline and in the log | pgTAP (had "could not be sent") |
+| (last commit) | n3: "change" takes focus as soon as the zone panel closes (requestAnimationFrame), before the new times load | booking-page.spec holds the RSC request 3 s and expects focus on "change" within 1 s. **Not yet run**: lane 2 ("merge Audit C") holds the e2e lock since 17:10 |
+
+Runs so far: pgTAP booking_page 99/99 (local functions re-applied); unit booking, guard, redact 34/34; int booking-page 10/10; eslint and
+tsc clean on the changed files. Not run: the e2e (lock), a db reset with the final file, the full gate.
+
+Part B (Merge R5b-2) not started: origin feat is still 86175a56 (this branch's base) while lane 2's Merge Audit C gate runs; rebasing now
+would be overtaken when it pushes. Nothing pushed.
