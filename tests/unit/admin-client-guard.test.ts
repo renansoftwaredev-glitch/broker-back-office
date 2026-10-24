@@ -110,6 +110,10 @@ const ALLOWED = [
   // audit-evidence bucket (no storage policy, the vault's pattern) and write the person checks' findings through scopedDb, each only after
   // the member's own session read the audit or its evidence through row-level security; pinned in AUDIT_ACTION_DIRECT_CALLS
   "src/lib/actions/business-audits.ts",
+  // Task R5b-2: the public booking page has no user, like /c/; one file reaches the service role (the pages and the actions call it), and
+  // only through the booking definers, which take the link's parts or the calendar the page resolved and decide everything; pinned in
+  // BOOKING_DIRECT_CALLS, with the order of a booking
+  "src/lib/booking/server.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -441,5 +445,34 @@ test("the ruling 53 scan catches what it must", () => {
     [`const sr = createAdminSupabase();`, "x.ts: createAdminSupabase() in VariableDeclaration"],
   ]) {
     expect(uses(code!), code).toEqual([use]);
+  }
+});
+
+// Task R5b-2: the booking page's service-role uses, pinned as the engine's are, and the order of a booking (EN368 #2, R5b-1's concern): the
+// try is counted per IP in the database first, then Google's busy times are read again (a request), then appointment_book re-checks the slot.
+const BOOKING_DIRECT_CALLS = [
+  "src/lib/booking/server.ts: handed to readRecipient", // the booking's contact for its confirmation link, checked against its client
+  "src/lib/booking/server.ts: handed to sendConfirm", // the confirmation link, after the answer (readRecipient, then sendOneOff through scopedDb)
+  "src/lib/booking/server.ts: rpc booking_confirm_use",
+  "src/lib/booking/server.ts: rpc booking_confirm_view",
+  "src/lib/booking/server.ts: rpc booking_page_book",
+  "src/lib/booking/server.ts: rpc booking_page_lead",
+  "src/lib/booking/server.ts: rpc booking_page_take",
+  "src/lib/booking/server.ts: rpc booking_page_view",
+  "src/lib/booking/server.ts: rpc calendar_slots_service",
+];
+
+test("the booking page calls the service-role client only for its definers, and counts a try before Google and the booking", () => {
+  const file = "src/lib/booking/server.ts";
+  const text = readFileSync(file, "utf8");
+  expect(serviceRoleUses(file, text).sort()).toEqual(BOOKING_DIRECT_CALLS);
+  const book = text.slice(text.indexOf("export async function bookOnPage"));
+  const [take, busy, booking] = ["rpc(\"booking_page_take\"", "busyBeforeBooking(", "rpc(\"booking_page_book\""].map((call) => book.indexOf(call)) as [number, number, number];
+  expect(take).toBeGreaterThan(-1);
+  expect(busy).toBeGreaterThan(take);
+  expect(booking).toBeGreaterThan(busy);
+  // the pages, the actions and the components never hold the service role themselves
+  for (const other of globSync("src/{app/(public)/b,components/booking}/**/*.tsx").concat(["src/lib/booking/actions.ts", "src/lib/booking/words.ts"])) {
+    expect(SERVICE_ROLE.test(readFileSync(other, "utf8")), other).toBe(false);
   }
 });

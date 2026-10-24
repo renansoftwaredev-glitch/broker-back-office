@@ -26,6 +26,8 @@ test.each([
   "/d-x",
   "/sx",
   "/cx", // only /c/ itself skips the proxy (Task 69)
+  "/bx", // only /b/ itself skips the proxy (Task R5b-2)
+  "/billing",
   "/c-x",
   "/ix",
   "/invoices",
@@ -91,6 +93,9 @@ test.each([
   "/c/tok/start",
   "/c/callback/google",
   "/c/callback/stripe",
+  "/b/northside/diagnostic-visit", // the public booking page, its posts and the confirmation link: no session (Task R5b-2)
+  "/b/confirm/tok",
+  "/b",
   // an /api address with no route (Task 92-13, C137): the catch-all answers 404 JSON, never a redirect to /login
   "/api/nope",
   "/api/hooks/stripe-old-path-that-does-not-exist",

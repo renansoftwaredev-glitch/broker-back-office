@@ -61,7 +61,9 @@ const SIGNING_DOCUMENT = [
   { key: "X-Content-Type-Options", value: "nosniff" },
 ];
 
-test("the /p/, /d/, /s/, /i/, /e/, /partners/ and /c/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
+const BOOKING = [...PRIVATE.filter((h) => h.key !== "X-Robots-Tag" && h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }];
+
+test("the /p/, /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
     { source: "/:path*", headers: APP }, // first: a later rule's header of the same name wins (the link rules below)
     { source: "/p/:token", headers: PRIVATE },
@@ -74,6 +76,10 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/ and /c/ routes send the privacy an
     // the partner portal (Task 94a): same-origin, so its form posts keep their Origin header (no-referrer sends "Origin: null")
     { source: "/partners/:path*", headers: [...PRIVATE.filter((h) => h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }] },
     { source: "/c/:path*", headers: PRIVATE }, // the connect invite link, its start, callbacks and result (Task 69)
+    // the booking pages (Task R5b-2): no X-Robots-Tag (the calendar's own robots meta: noindex unless it lets search engines list it), and
+    // same-origin, as the partner pages; the confirmation link is never indexed
+    { source: "/b/:path*", headers: BOOKING },
+    { source: "/b/confirm/:token", headers: [...BOOKING, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
   ]);
   expect(nextConfig.poweredByHeader).toBe(false);
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token

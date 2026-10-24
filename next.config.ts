@@ -72,6 +72,12 @@ const SIGNING_DOCUMENT = [
 // address (a sign-in link's token is in the path).
 const PARTNER_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }];
 
+// The public booking pages (/b/<client>/<calendar> and the confirmation link /b/confirm/<token>, Task R5b-2): a private link's headers but
+// two. No X-Robots-Tag: a calendar may let search engines list its page (its own robots meta, noindex by default; a page that is not
+// available never is); the confirmation link keeps it. And same-origin, as the partner pages, so a form post keeps its Origin header.
+// R5b-3's embed code changes frame-ancestors for /b/ only.
+const BOOKING_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "X-Robots-Tag" && h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }];
+
 const nextConfig: NextConfig = {
   // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
   // (/s/<token>) with its routes, the invoice link (/i/<token>, Task 34a) and the estimate link (/e/<token>, Task 36). APP comes first: a later
@@ -88,6 +94,8 @@ const nextConfig: NextConfig = {
       { source: "/e/:path*", headers: PRIVATE_LINK }, // the customer's estimate and its answer route (Task 36)
       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
       { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
+      { source: "/b/:path*", headers: BOOKING_PAGES }, // the public booking page and its posts (Task R5b-2)
+      { source: "/b/confirm/:token", headers: [...BOOKING_PAGES, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
     ];
   },
   // No "X-Powered-By: Next.js": a client's page says nothing about how it is built (spec §7).

@@ -1,0 +1,377 @@
+import "server-only";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { headers } from "next/headers";
+import { after } from "next/server";
+import { cache } from "react";
+import { z } from "zod";
+import { appUrl } from "@/lib/app-url";
+import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
+import { busyBeforeBooking } from "@/lib/connectors/google/busy";
+import { normalizePhone } from "@/lib/contacts/phone";
+import type { Json } from "@/lib/database.types";
+import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
+import { isRecord } from "@/lib/record";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { type BookAnswer, type BookingQuestion, BOOKING_WORDS, consentText, consentWords, isMonth, isZone, monthSpan, stepMonth, todayIn, whenWords, zoneTitle } from "./words";
+
+// Task R5b-2 (spec R5b; Rulings EN368 amendments 2 and 4, EN389, EN391): the public booking page's server side. Visitors have no session;
+// every read and write goes through a service-role definer that takes the link's parts or a calendar the page resolved and decides for
+// itself (booking_page_view, _take, _lead, _book, calendar_slots_service, booking_confirm_view, _use). The order of a booking is pinned in
+// tests/unit/admin-client-guard.test.ts: counted per IP in the database first, then Google's busy times (a request), then the booking,
+// which re-checks the slot. Nothing here logs an address, a name, an IP or a token; a failure is logged by its code.
+
+export const MIN_FILL_MS = 3_000; // [A] from the page's load to a booking (EN368 #2)
+const MAX_FILL_MS = 12 * 3_600_000; // [A] a page left open longer is loaded again first
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export type BookingView = {
+  calendarId: number;
+  clientId: number;
+  business: string;
+  timezone: string;
+  statusOnly: boolean;
+  logoUrl: string | null;
+  phone: string | null;
+  name: string;
+  description: string | null;
+  durationMin: number;
+  priceCents: number | null;
+  locationKind: string;
+  locationText: string | null;
+  maxDaysAhead: number;
+  searchListed: boolean;
+  startedLeads: boolean;
+  confirmNewBookers: boolean;
+  questions: BookingQuestion[];
+};
+
+const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
+const whole = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
+
+export function parseView(v: unknown): BookingView | null {
+  if (!isRecord(v) || whole(v.calendar_id) === null || whole(v.client_id) === null || !text(v.business) || !text(v.name)) return null;
+  return {
+    calendarId: v.calendar_id as number,
+    clientId: v.client_id as number,
+    business: v.business as string,
+    timezone: text(v.timezone) ?? "UTC",
+    statusOnly: v.status_only === true,
+    logoUrl: text(v.logo_url),
+    phone: text(v.phone),
+    name: v.name as string,
+    description: text(v.description),
+    durationMin: whole(v.duration_min) ?? 30,
+    priceCents: whole(v.price_cents),
+    locationKind: text(v.location_kind) ?? "in_person",
+    locationText: text(v.location_text),
+    maxDaysAhead: whole(v.max_days_ahead) ?? 60,
+    searchListed: v.search_listed === true,
+    startedLeads: v.started_leads === true,
+    confirmNewBookers: v.confirm_new_bookers === true,
+    questions: (Array.isArray(v.questions) ? v.questions : []).flatMap((q) =>
+      isRecord(q) && text(q.key) && text(q.label) && text(q.type)
+        ? [{ key: q.key as string, label: q.label as string, type: q.type as string, options: Array.isArray(q.options) ? q.options.filter((o): o is string => typeof o === "string") : [] }]
+        : [],
+    ),
+  };
+}
+
+/** The calendar a link books, or null for anything else (the same "not available" page). */
+export const bookingView = cache(async (client: string, calendar: string): Promise<BookingView | null> => {
+  if (!SLUG.test(client) || !SLUG.test(calendar) || client.length > 60 || calendar.length > 60) return null;
+  const admin = createAdminSupabase();
+  const { data, error } = await admin.rpc("booking_page_view", { p_client: client, p_calendar: calendar });
+  if (error) throw Object.assign(new Error("Could not read the booking page"), { code: error.code });
+  return parseView(data);
+});
+
+export type MonthTimes = { days: Record<string, string[]>; reasons: Record<string, string> };
+
+/** The calendar's free starts from `from` to `to` (at most 62 days, the engine's bound), by the visitor's days, and why a day has none. */
+export async function freeTimes(view: BookingView, from: string, to: string, zone: string): Promise<MonthTimes> {
+  const admin = createAdminSupabase();
+  const { data, error } = await admin.rpc("calendar_slots_service", { p_calendar: view.calendarId, p_from: from, p_to: to, p_tz: zone });
+  if (error) throw Object.assign(new Error("Could not read the free times"), { code: error.code });
+  const days: Record<string, string[]> = {};
+  const reasons: Record<string, string> = {};
+  for (const row of data ?? []) {
+    if (row.starts_at) (days[row.day] ??= []).push(new Date(row.starts_at).toISOString());
+    else if (row.reason) reasons[row.day] = row.reason;
+  }
+  return { days, reasons };
+}
+
+export type PageMonth = { month: string; prevMonth: string | null; nextMonth: string | null; today: string; times: MonthTimes };
+
+/** The month the page shows in `zone` (asked, else this one, or the next when this one has no times left), its free times from now to the
+ *  calendar's last bookable day, and which months the arrows go to. */
+export async function pageMonth(view: BookingView, zone: string, wanted: string | undefined): Promise<PageMonth> {
+  const now = Date.now();
+  const today = todayIn(zone, new Date(now));
+  const thisMonth = today.slice(0, 7);
+  const lastDay = now + (view.maxDaysAhead + 1) * 86_400_000;
+  const lastMonth = todayIn(zone, new Date(lastDay)).slice(0, 7);
+  let month = isMonth(wanted) && wanted >= thisMonth && wanted <= lastMonth ? wanted : thisMonth;
+  const read = async (m: string): Promise<MonthTimes> => {
+    const span = monthSpan(m, zone);
+    const from = Math.max(Date.parse(span.from), now);
+    const to = Math.min(Date.parse(span.to), lastDay);
+    return from < to ? freeTimes(view, new Date(from).toISOString(), new Date(to).toISOString(), zone) : { days: {}, reasons: {} };
+  };
+  let times = await read(month);
+  if (!isMonth(wanted) && Object.keys(times.days).length === 0 && month < lastMonth) {
+    const next = await read(stepMonth(month, 1));
+    if (Object.keys(next.days).length > 0) [month, times] = [stepMonth(month, 1), next];
+  }
+  return { month, prevMonth: month > thisMonth ? stepMonth(month, -1) : null, nextMonth: month < lastMonth ? stepMonth(month, 1) : null, today, times };
+}
+
+// ---------------------------------------------------------------- the load stamp (EN368 #2: at least 3 s from load to booking)
+
+// "<loaded at, ms>.<HMAC>" under LINK_TOKEN_SECRET (32 bytes or more, as links.ts), with its own label so a stamp is never a link token.
+const secret = () => {
+  const s = process.env.LINK_TOKEN_SECRET;
+  return s !== undefined && Buffer.byteLength(s, "utf8") >= 32 ? s : null;
+};
+const mac = (key: string, calendarId: number, at: number) => createHmac("sha256", key).update(`booking-load|${calendarId}|${at}`).digest("base64url");
+
+/** The page's signed load time; null without a secret (the page then takes no booking). */
+export function loadStamp(calendarId: number, now = Date.now()): string | null {
+  const key = secret();
+  return key ? `${now}.${mac(key, calendarId, now)}` : null;
+}
+
+/** How long ago this calendar's page was loaded, from its stamp; null for a stamp that is not genuine. */
+export function stampAge(stamp: unknown, calendarId: number, now = Date.now()): number | null {
+  const key = secret();
+  const match = typeof stamp === "string" ? /^(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(stamp) : null;
+  if (!key || !match) return null;
+  const at = Number(match[1]);
+  const [expected, given] = [Buffer.from(mac(key, calendarId, at)), Buffer.from(match[2]!)];
+  return expected.length === given.length && timingSafeEqual(expected, given) ? now - at : null;
+}
+
+const stampOk = (stamp: unknown, calendarId: number) => {
+  const age = stampAge(stamp, calendarId);
+  return age !== null && age >= MIN_FILL_MS && age <= MAX_FILL_MS;
+};
+
+// ---------------------------------------------------------------- the request
+
+/** Whether the post came from the app's own pages, and the caller's IP (the platform's first x-forwarded-for entry) and user agent. */
+async function caller(): Promise<{ sameOrigin: boolean; ip: string; userAgent: string }> {
+  const h = await headers();
+  return {
+    sameOrigin: h.get("origin") === new URL(appUrl("/")).origin,
+    ip: h.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 100) || "unknown",
+    userAgent: h.get("user-agent")?.slice(0, 500) ?? "",
+  };
+}
+
+const consentSha = (words: { title: string; detail: string }) => createHash("sha256").update(consentText(words), "utf8").digest("hex");
+
+// ---------------------------------------------------------------- booking
+
+const link = { client: z.string().max(60).regex(SLUG), calendar: z.string().max(60).regex(SLUG) };
+const answer = z.union([z.string().trim().max(200), z.array(z.string().max(200)).max(20)]);
+export const bookSchema = z.object({
+  ...link,
+  startsAt: z.iso.datetime({ offset: true, error: "Choose a time" }),
+  timeZone: z.string().refine(isZone, "Choose a time zone"),
+  name: z.string().trim().min(1, "Enter your name").max(200, "Use 200 characters or fewer"),
+  phone: z.string().trim().max(40).transform((v, ctx) => normalizePhone(v) ?? (ctx.addIssue({ code: "custom", message: "Enter a mobile number we can reach" }), z.NEVER)),
+  email: z.string().trim().max(254).pipe(z.email("Enter an email address")),
+  address: z.string().trim().max(300, "Use 300 characters or fewer").default(""),
+  answers: z.record(z.string().max(60), answer).default({}),
+  notes: z.string().trim().max(1000, "Use 1,000 characters or fewer").default(""),
+  reminders: z.boolean().default(false),
+  offers: z.boolean().default(false),
+  stamp: z.string().max(100),
+  website: z.string().max(200).default(""), // the honeypot: people never see it
+});
+export type BookInput = z.input<typeof bookSchema>;
+
+const refused = (error: string, extra: Partial<Extract<BookAnswer, { ok: false }>> = {}): BookAnswer => ({ ok: false, error, ...extra });
+
+// The answers to the calendar's questions as note lines ("Equipment type: AC"); a choice must be one of its options. Unknown keys are dropped.
+export function answerLines(questions: BookingView["questions"], answers: Record<string, string | string[]>): { lines: string[]; errors: Record<string, string> } {
+  const lines: string[] = [];
+  const errors: Record<string, string> = {};
+  for (const q of questions) {
+    const given = answers[q.key];
+    const values = (Array.isArray(given) ? given : [given ?? ""]).map((v) => v.trim()).filter(Boolean);
+    if (values.length === 0) continue;
+    if ((q.type === "dropdown" || q.type === "multi-select") && values.some((v) => !q.options.includes(v))) errors[`answers.${q.key}`] = "Choose one of the options";
+    else if ((q.type === "number" || q.type === "money") && !/^\d{1,12}(\.\d{1,2})?$/.test(values[0]!)) errors[`answers.${q.key}`] = "Enter a number";
+    else if (q.type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(values[0]!)) errors[`answers.${q.key}`] = "Choose a date";
+    else lines.push(`${q.label}: ${(q.type === "multi-select" ? values : values.slice(0, 1)).join(", ")}`);
+  }
+  return { lines, errors };
+}
+
+/** The page's booking. The same answer whoever the booker is (unknown, matched or new): only their chosen time and reminders. */
+export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
+  const request = await caller();
+  if (!request.sameOrigin) return refused(BOOKING_WORDS.failed);
+  const parsed = bookSchema.safeParse(raw);
+  if (!parsed.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] ??= issue.message;
+    return refused(BOOKING_WORDS.checkFields, { fieldErrors });
+  }
+  const input = parsed.data;
+  const view = await bookingView(input.client, input.calendar);
+  if (!view) return refused(BOOKING_WORDS.unavailable, { gone: true });
+  const endsAt = new Date(Date.parse(input.startsAt) + view.durationMin * 60_000).toISOString();
+  const booked: BookAnswer = { ok: true, booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email" } };
+  // a filled hidden field (a bot) gets the booked answer, and nothing is stored or counted
+  if (input.website !== "") return booked;
+  if (!stampOk(input.stamp, view.calendarId)) return refused(BOOKING_WORDS.stale);
+  const fieldErrors: Record<string, string> = {};
+  if (view.locationKind === "customer_address" && input.address === "") fieldErrors.address = "Enter the address for the visit";
+  const answers = answerLines(view.questions, input.answers);
+  Object.assign(fieldErrors, answers.errors);
+  if (Object.keys(fieldErrors).length > 0) return refused(BOOKING_WORDS.checkFields, { fieldErrors });
+
+  const admin = createAdminSupabase();
+  // 1. counted per IP and per calendar in the database, before anything costs a request
+  const { data: limit, error: takeError } = await admin.rpc("booking_page_take", { p_calendar: view.calendarId, p_ip: request.ip });
+  if (takeError) return failed(takeError.code);
+  if (limit === "ip") return refused(BOOKING_WORDS.tooMany);
+  if (limit === "calendar") return refused(BOOKING_WORDS.full);
+  // 2. the person's Google busy times for that day, read again (one request; nothing at all when the business turned busy times off)
+  await busyBeforeBooking(scopedDb(admin, view.clientId), view.clientId, view.calendarId, input.startsAt);
+  // 3. the booking: appointment_book re-checks the slot under the person's lock and matches the booker inside the client only
+  const words = consentWords(view.business, view.statusOnly);
+  const notes = [...answers.lines, ...(input.notes ? [`${BOOKING_WORDS.notes} ${input.notes}`] : [])].join("\n");
+  const confirm = newLinkToken();
+  const { data, error } = await admin.rpc("booking_page_book", {
+    p_calendar: view.calendarId,
+    p_starts_at: input.startsAt,
+    p_booker: {
+      name: input.name, phone: input.phone, email: input.email, address: input.address, notes, reminders: input.reminders, offers: input.offers,
+      reminders_sha256: consentSha(words.reminders), offers_sha256: consentSha(words.offers),
+    },
+    p_timezone: input.timeZone,
+    p_evidence: { ip: request.ip, user_agent: request.userAgent },
+    p_confirm_hash: confirm.hash,
+  });
+  if (error?.code === "BK001") return refused(BOOKING_WORDS.takenTitle, { taken: await nextTimes(view, input.startsAt, input.timeZone) });
+  if (error?.code === "BK024") return refused(BOOKING_WORDS.full);
+  if (error?.code === "BK002") return refused(BOOKING_WORDS.unavailable, { gone: true });
+  if (error?.code === "CR020") return refused(BOOKING_WORDS.sensitive);
+  if (error) return failed(error.code);
+  const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null } | null;
+  // the confirmation link (Confirm new bookers) goes after the answer, so no booker waits on it or can time it
+  if (made?.confirm && made.contact_id) after(() => sendConfirm(admin, view, made.contact_id!, made.confirm!, confirm.token, input.startsAt, input.timeZone));
+  return booked;
+}
+
+const failed = (code: string | undefined): BookAnswer => {
+  console.error("booking page: the booking failed", { code });
+  return refused(BOOKING_WORDS.failed);
+};
+
+/** The next free starts after a taken one, up to 6, within 14 days. */
+async function nextTimes(view: BookingView, taken: string, zone: string): Promise<string[]> {
+  const from = new Date(Date.parse(taken) + 60_000).toISOString();
+  const to = new Date(Date.parse(taken) + 14 * 86_400_000).toISOString();
+  try {
+    const { days } = await freeTimes(view, from, to, zone);
+    return Object.values(days).flat().sort().slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
+// The confirmation link, through the send gate and quiet hours like any message (sendOneOff): by text when the booker ticked the reminders
+// box (the gate needs that consent), else by email; a text the gate holds or refuses goes by email instead. The link is masked in the
+// stored copy (EN14). Never throws.
+async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: BookingView, contactId: number, channel: "sms" | "email", token: string,
+                           startsAt: string, zone: string): Promise<void> {
+  try {
+    const to = await readRecipient(admin, contactId);
+    if (!to || to.clientId !== view.clientId) return;
+    const db = scopedDb(admin, view.clientId);
+    const when = `${whenWords(startsAt, zone)} (${zoneTitle(zone)})`;
+    const values = { link: appUrl(`/b/confirm/${token}`) };
+    const masked = { link: "[confirmation link]" };
+    const send = (ch: "sms" | "email") =>
+      sendOneOff(db, to, {
+        channel: ch,
+        subject: "Please confirm your booking with {{business.name}}",
+        body: ch === "sms"
+          ? `{{business.name}}: please confirm your booking for ${when}: {{event.link}}`
+          : `Hello,\n\nPlease confirm your booking for ${view.name}, ${when}.\n\nConfirm it here: {{event.link}}\n\nIf you did not book this, you can ignore this email.\n\n{{business.name}}`,
+        requestId: randomUUID(),
+        userId: null,
+        values,
+        masked,
+        contentClass: "appointment",
+        sendAnyway: false,
+      });
+    let sent = await send(channel);
+    if (!sent.ok && channel === "sms") sent = await send("email");
+    if (!sent.ok) console.error("booking page: the confirmation link did not go", { code: sent.code, clientId: view.clientId });
+  } catch (error) {
+    console.error("booking page: the confirmation link did not go", { code: (error as { code?: string })?.code ?? "UNEXPECTED", clientId: view.clientId });
+  }
+}
+
+// ---------------------------------------------------------------- the partial lead (D14 Better)
+
+export const leadSchema = z.object({
+  ...link,
+  stamp: z.string().max(100),
+  website: z.string().max(200).default(""),
+  name: z.string().trim().max(200).default(""),
+  phone: z.string().trim().max(40).default(""),
+  email: z.string().trim().max(254).default(""),
+});
+
+/** Saves a "Started a booking" lead once a valid phone or email was typed; answers nothing, whatever happened. */
+export async function leadOnPage(raw: unknown): Promise<void> {
+  const request = await caller();
+  const parsed = leadSchema.safeParse(raw);
+  if (!request.sameOrigin || !parsed.success || parsed.data.website !== "") return;
+  const input = parsed.data;
+  const phone = input.phone ? normalizePhone(input.phone) : null;
+  const email = input.email && z.email().safeParse(input.email).success ? input.email : null;
+  if (!phone && !email) return;
+  const view = await bookingView(input.client, input.calendar);
+  if (!view?.startedLeads || !stampOk(input.stamp, view.calendarId)) return;
+  const admin = createAdminSupabase();
+  const { error } = await admin.rpc("booking_page_lead", { p_calendar: view.calendarId, p_lead: { name: input.name, phone, email } as Json, p_ip: request.ip });
+  if (error) console.error("booking page: the started booking was not saved", { code: error.code });
+}
+
+// ---------------------------------------------------------------- the confirmation link (/b/confirm/<token>)
+
+export type ConfirmView = { state: "open" | "done" | "expired"; business: string; phone: string | null; title: string; startsAt: string; endsAt: string; timeZone: string };
+
+/** The link's booking, or null for a token nobody holds. */
+export async function confirmView(token: string): Promise<ConfirmView | null> {
+  if (!isLinkToken(token)) return null;
+  const admin = createAdminSupabase();
+  const { data, error } = await admin.rpc("booking_confirm_view", { p_hash: tokenHash(token) });
+  if (error) throw Object.assign(new Error("Could not read the confirmation link"), { code: error.code });
+  if (!isRecord(data) || !text(data.business) || !text(data.starts_at) || !text(data.ends_at)) return null;
+  const state = data.state === "open" || data.state === "done" ? data.state : "expired";
+  return {
+    state, business: data.business as string, phone: text(data.phone), title: text(data.title) ?? "", startsAt: data.starts_at as string,
+    endsAt: data.ends_at as string, timeZone: isZone(data.timezone) ? data.timezone : "UTC",
+  };
+}
+
+/** The link's button: true once the booking is confirmed. */
+export async function confirmUse(token: string): Promise<boolean> {
+  if (!isLinkToken(token) || !(await caller()).sameOrigin) return false;
+  const admin = createAdminSupabase();
+  const { data, error } = await admin.rpc("booking_confirm_use", { p_hash: tokenHash(token) });
+  if (error) {
+    console.error("booking page: the confirmation failed", { code: error.code });
+    return false;
+  }
+  return data === true;
+}

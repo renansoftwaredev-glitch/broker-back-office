@@ -1,0 +1,540 @@
+"use client";
+
+import { CalendarDays, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Globe, Info, LockKeyhole, Mail, MapPin, Phone, Receipt } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { bookTime, startedBooking } from "@/lib/booking/actions";
+import {
+  type BookAnswer, type BookingQuestion, BOOKING_WORDS, type ConsentWords, dayName, groupTimes, isZone, minutesWords, MONTH_TITLE, monthWeeks, placeWords,
+  priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
+} from "@/lib/booking/words";
+import { clock, dayLong } from "@/lib/calendars/board";
+import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
+import { addDays } from "@/lib/time";
+import { cn } from "cn";
+
+// The public booking page's three steps (Task R5b-2, the approved mockup): 1 pick a day (a month of buttons, arrow keys move between days)
+// and a time in the visitor's zone; 2 the details, the calendar's questions and the two unticked consent boxes; 3 "You're booked". One step
+// shows at a time, its heading takes focus, and a status line says what changed. A valid phone or email, once its field is left, saves a
+// "Started a booking" lead (debounced, when the calendar keeps them). The page never shows or fills in anything about a known contact.
+
+type Service = {
+  name: string; description: string | null; durationMin: number; priceCents: number | null; locationKind: string; locationText: string | null;
+  business: string; phone: string | null; questions: BookingQuestion[]; startedLeads: boolean; confirmNewBookers: boolean;
+};
+type Props = {
+  link: { client: string; calendar: string };
+  service: Service;
+  month: string;
+  prevMonth: string | null;
+  nextMonth: string | null;
+  zone: string;
+  zoneAsked: boolean;
+  times: { days: Record<string, string[]>; reasons: Record<string, string> };
+  today: string;
+  stamp: string;
+  consent: ConsentWords;
+};
+type Step = "pick" | "details" | "booked";
+type Booked = Extract<BookAnswer, { ok: true }>["booked"];
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const input = "h-11 w-full rounded-md border border-input bg-card px-3 text-base placeholder:text-muted-foreground aria-invalid:border-destructive";
+
+export function BookingFlow(props: Props) {
+  // a new month or zone is a new page of times: nothing chosen carries over
+  return <Flow key={`${props.month}|${props.zone}`} {...props} />;
+}
+
+function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, times, today, stamp, consent }: Props) {
+  const router = useRouter();
+  const openDays = useMemo(() => Object.keys(times.days).sort(), [times.days]);
+  const [step, setStep] = useState<Step>("pick");
+  const [day, setDay] = useState<string | null>(openDays[0] ?? null);
+  const [focusDay, setFocusDay] = useState<string>(openDays[0] ?? `${month}-01`);
+  const [slot, setSlot] = useState<string | null>(null);
+  const [taken, setTaken] = useState<string[] | null>(null);
+  const [said, setSaid] = useState("");
+  const [zoneOpen, setZoneOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", notes: "", reminders: false, offers: false, website: "" });
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const [booked, setBooked] = useState<Booked | null>(null);
+  const [pending, start] = useTransition();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const grid = useRef<HTMLTableElement>(null);
+  const leadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const leadSent = useRef("");
+  const moved = useRef(false);
+
+  const go = (params: { month?: string; tz?: string }, replace = false) => {
+    const q = new URLSearchParams({ month: params.month ?? month, tz: params.tz ?? zone });
+    (replace ? router.replace : router.push)(`?${q}`, { scroll: false });
+  };
+  // the visitor's own zone, once, when the address names none
+  useEffect(() => {
+    if (zoneAsked) return;
+    const mine = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (isZone(mine) && mine !== zone) go({ tz: mine }, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // a new step's heading takes focus (not on the first load)
+  useEffect(() => {
+    if (moved.current) heading.current?.focus();
+    moved.current = true;
+  }, [step]);
+  useEffect(() => () => clearTimeout(leadTimer.current), []);
+
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const choose = (start: string) => {
+    setSlot(start);
+    setTaken(null);
+    setProblem(null);
+    setStep("details");
+    setSaid(`${whenWords(start, zone)} chosen. ${BOOKING_WORDS.details}.`);
+  };
+
+  // ------------------------------------------------------------ the month's keys (WAI-ARIA date grid)
+  const inMonth = (d: string) => d.slice(0, 7) === month;
+  function onGridKey(e: KeyboardEvent<HTMLButtonElement>, d: string) {
+    const weekday = new Date(`${d}T12:00:00Z`).getUTCDay();
+    const to = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekday, End: 6 - weekday }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = addDays(d, to);
+    if (!inMonth(next)) return;
+    setFocusDay(next);
+    grid.current?.querySelector<HTMLButtonElement>(`[data-day="${next}"]`)?.focus();
+  }
+  const pickDay = (d: string) => {
+    if (!times.days[d]) return;
+    setDay(d);
+    setFocusDay(d);
+    setSaid(`${dayLong(d)}: ${times.days[d]!.length} open times.`);
+  };
+
+  // ------------------------------------------------------------ the partial lead
+  function leftContactField() {
+    if (!service.startedLeads) return;
+    const phone = normalizePhone(form.phone) ?? "";
+    const email = EMAIL.test(form.email.trim()) ? form.email.trim() : "";
+    if (!phone && !email) return;
+    const key = `${form.name.trim()}|${phone}|${email}`;
+    if (key === leadSent.current) return;
+    clearTimeout(leadTimer.current);
+    leadTimer.current = setTimeout(() => {
+      leadSent.current = key;
+      void startedBooking({ ...link, stamp, website: form.website, name: form.name.trim(), phone, email }).catch(() => undefined);
+    }, 800);
+  }
+
+  // ------------------------------------------------------------ booking
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!slot || pending) return;
+    clearTimeout(leadTimer.current);
+    setProblem(null);
+    start(async () => {
+      let answer: BookAnswer;
+      try {
+        answer = await bookTime({ ...link, startsAt: slot, timeZone: zone, ...form, answers, stamp });
+      } catch {
+        answer = { ok: false, error: BOOKING_WORDS.failed };
+      }
+      if (answer.ok) {
+        setBooked(answer.booked);
+        setStep("booked");
+        setSaid(BOOKING_WORDS.booked);
+        return;
+      }
+      if (answer.taken) {
+        setTaken(answer.taken);
+        setSlot(null);
+        setStep("pick");
+        setSaid(answer.taken.length > 0 ? BOOKING_WORDS.takenTitle : BOOKING_WORDS.takenNone);
+        return;
+      }
+      if (answer.gone) return router.refresh();
+      if (answer.error === BOOKING_WORDS.stale) router.refresh(); // a new load stamp for the next press
+      setErrors(answer.fieldErrors ?? {});
+      setProblem(answer.error);
+    });
+  }
+
+  const facts = [
+    { icon: Clock, text: minutesWords(service.durationMin) },
+    ...(priceWords(service.priceCents) ? [{ icon: Receipt, text: priceWords(service.priceCents)! }] : []),
+    { icon: MapPin, text: placeWords(service.locationKind, service.locationText) },
+  ];
+  const zones = useMemo(() => (zoneOpen ? [...ZONES].map((z) => ({ z, label: zoneLabel(z) })).sort((a, b) => a.label.localeCompare(b.label)) : []), [zoneOpen]);
+  const shown = day ? (times.days[day] ?? []) : [];
+  const err = (key: string) => errors[key] ?? null;
+  const described = (key: string, hint?: string) => [errors[key] ? `${key}-error` : null, hint].filter(Boolean).join(" ") || undefined;
+
+  return (
+    <main className="mx-auto flex w-full max-w-[32rem] flex-1 flex-col gap-6 px-4 py-8 max-md:py-4">
+      <p role="status" aria-live="polite" className="sr-only">{said}</p>
+      <section aria-labelledby="step-title" className="card flex min-w-0 flex-col gap-5 p-6 max-md:px-4 max-md:py-5">
+        <Progress step={step} />
+
+        {step === "pick" && (
+          <>
+            <div>
+              <h1 className="font-heading text-[1.75rem] leading-[2.125rem] font-medium tracking-[-0.012em] max-md:text-2xl max-md:leading-[1.875rem]">{service.name}</h1>
+              <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+                {facts.map((f) => (
+                  <li key={f.text} className="inline-flex items-center gap-1.5 font-medium">
+                    <f.icon aria-hidden="true" className="size-4 text-muted-foreground" />
+                    {f.text}
+                  </li>
+                ))}
+              </ul>
+              {service.description && <p className="mt-2.5 max-w-[60ch] text-muted-foreground">{service.description}</p>}
+            </div>
+            <hr />
+            <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.1875rem] leading-6 font-semibold outline-none">{BOOKING_WORDS.pick}</h2>
+            {taken && (
+              <div role="alert" className="flex flex-col gap-3 rounded-lg border border-warning/30 bg-warning-soft p-3.5">
+                <p className="font-medium text-warning">{taken.length > 0 ? BOOKING_WORDS.takenTitle : BOOKING_WORDS.takenNone}</p>
+                {taken.length > 0 && (
+                  <div className="grid grid-cols-2 gap-2 max-[360px]:grid-cols-1">
+                    {taken.map((s) => (
+                      <button key={s} type="button" onClick={() => choose(s)} className="min-h-11 rounded-md border border-input bg-card px-2 text-sm font-semibold text-primary tabular-nums hover:border-primary">
+                        {whenWords(s, zone).replace(/^(\w+), /, "$1 ")}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <h3 id="month-title" className="font-semibold">{MONTH_TITLE(month)}</h3>
+                <div className="flex gap-1">
+                  <Button variant="ghost" size="icon" aria-label="Previous month" disabled={!prevMonth} onClick={() => prevMonth && go({ month: prevMonth })}>
+                    <ChevronLeft aria-hidden="true" className="size-4" />
+                  </Button>
+                  <Button variant="ghost" size="icon" aria-label="Next month" disabled={!nextMonth} onClick={() => nextMonth && go({ month: nextMonth })}>
+                    <ChevronRight aria-hidden="true" className="size-4" />
+                  </Button>
+                </div>
+              </div>
+              <table ref={grid} role="grid" aria-labelledby="month-title" className="w-full table-fixed border-collapse">
+                <thead>
+                  <tr>
+                    {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d, i) => (
+                      <th key={d} scope="col" abbr={["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][i]} className="pt-1 pb-1.5 text-center text-xs font-medium text-muted-foreground">
+                        {d}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {monthWeeks(month).map((week, w) => (
+                    <tr key={w}>
+                      {week.map((d, i) => {
+                        if (!d) return <td key={i} />;
+                        const open = !!times.days[d];
+                        const selected = d === day;
+                        return (
+                          <td key={d} className="py-0.5 text-center" aria-selected={selected || undefined}>
+                            <button
+                              type="button"
+                              data-day={d}
+                              tabIndex={d === focusDay ? 0 : -1}
+                              aria-disabled={!open || undefined}
+                              aria-label={dayName(d, { open, today: d === today, selected, reason: times.reasons[d] ?? (d < today ? "past" : undefined) })}
+                              onKeyDown={(e) => onGridKey(e, d)}
+                              onFocus={() => setFocusDay(d)}
+                              onClick={() => pickDay(d)}
+                              className={cn(
+                                "relative inline-flex size-10 max-w-full items-center justify-center rounded-full text-sm tabular-nums",
+                                open ? "bg-[oklch(0.94_0.024_255)] font-semibold text-primary hover:bg-[oklch(0.9_0.04_255)]" : "cursor-default text-muted-foreground",
+                                selected && "bg-primary text-primary-foreground hover:bg-primary",
+                                d === today && "after:absolute after:bottom-[0.3125rem] after:left-1/2 after:size-1 after:-translate-x-1/2 after:rounded-full after:bg-current",
+                              )}
+                            >
+                              {Number(d.slice(8))}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="meta mt-2 flex items-start gap-2">
+                <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span>{openDays.length > 0 ? BOOKING_WORDS.shaded : nextMonth ? BOOKING_WORDS.noTimes : BOOKING_WORDS.noTimesAtAll}</span>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border bg-surface-2 px-3 py-2.5 text-sm">
+              <Globe aria-hidden="true" className="size-4 text-muted-foreground" />
+              <span>
+                {BOOKING_WORDS.timesIn} <b>{zoneTitle(zone)}</b>
+              </span>
+              {!zoneOpen && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button type="button" className="min-h-6 rounded px-0.5 font-medium underline underline-offset-4" aria-label={`Change the time zone, now ${zoneTitle(zone)}`} onClick={() => setZoneOpen(true)}>
+                    {BOOKING_WORDS.changeZone}
+                  </button>
+                </>
+              )}
+              {zoneOpen && (
+                <label className="flex w-full min-w-0 flex-col gap-1.5 pt-1">
+                  <span className="font-medium">{BOOKING_WORDS.zoneLabel}</span>
+                  <select className={cn(input, "h-10 text-sm")} value={zone} autoFocus onChange={(e) => isZone(e.target.value) && go({ tz: e.target.value })}>
+                    {!zones.some((z) => z.z === zone) && <option value={zone}>{zoneLabel(zone)}</option>}
+                    {zones.map((z) => (
+                      <option key={z.z} value={z.z}>{z.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {day && (
+              <div>
+                <div className="mb-3 flex items-baseline justify-between gap-2">
+                  <h3 className="font-heading text-[1.0625rem] leading-6 font-semibold">{dayLong(day)}</h3>
+                  <span className="meta">{`${shown.length} open time${shown.length === 1 ? "" : "s"}`}</span>
+                </div>
+                {groupTimes(shown, zone).map((g) => (
+                  <div key={g.label} role="group" aria-labelledby={`times-${g.label}`} className="mt-3.5 first:mt-0">
+                    <p id={`times-${g.label}`} className="mb-1.5 text-xs font-semibold text-muted-foreground">{g.label}</p>
+                    <div className="grid grid-cols-3 gap-2 max-[360px]:grid-cols-2">
+                      {g.starts.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          aria-pressed={s === slot}
+                          onClick={() => setSlot(s)}
+                          className="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-input bg-card text-sm font-semibold text-primary tabular-nums hover:border-primary hover:bg-surface-2 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                        >
+                          {s === slot && <Check aria-hidden="true" className="size-3.5" />}
+                          {clock(s, zone)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Button size="lg" className="h-12 w-full text-base font-semibold" disabled={!slot} onClick={() => slot && choose(slot)}>
+              {slot ? `Continue with ${clock(slot, zone)}` : "Choose a time"}
+              <ChevronRight aria-hidden="true" className="size-4" />
+            </Button>
+          </>
+        )}
+
+        {step === "details" && slot && (
+          <>
+            <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border bg-surface-2 p-3">
+              <span className="flex size-10 items-center justify-center rounded-lg border bg-card">
+                <CalendarDays aria-hidden="true" className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <b className="block font-semibold tabular-nums">{whenWords(slot, zone)}</b>
+                <span className="meta block">{`${service.name} · ${minutesWords(service.durationMin)} · ${zoneTitle(zone)}`}</span>
+              </div>
+              <button type="button" className="min-h-6 rounded px-0.5 font-medium underline underline-offset-4" aria-label="Change the day or time" onClick={() => setStep("pick")}>
+                {BOOKING_WORDS.change}
+              </button>
+            </div>
+            <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.1875rem] leading-6 font-semibold outline-none">{BOOKING_WORDS.details}</h2>
+            <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-4">
+              <Field id="name" label={BOOKING_WORDS.name} error={err("name")}>
+                <input id="name" className={input} autoComplete="name" required value={form.name} aria-invalid={!!err("name") || undefined} aria-describedby={described("name")} onChange={(e) => set({ name: e.target.value })} onBlur={leftContactField} />
+              </Field>
+              <Field id="phone" label={BOOKING_WORDS.phone} error={err("phone")}>
+                <input id="phone" type="tel" className={cn(input, "tabular-nums")} autoComplete="tel" required value={form.phone} aria-invalid={!!err("phone") || undefined} aria-describedby={described("phone")} onChange={(e) => set({ phone: e.target.value })} onBlur={leftContactField} />
+              </Field>
+              <Field id="email" label={BOOKING_WORDS.email} error={err("email")}>
+                <input id="email" type="email" className={input} autoComplete="email" required value={form.email} aria-invalid={!!err("email") || undefined} aria-describedby={described("email")} onChange={(e) => set({ email: e.target.value })} onBlur={leftContactField} />
+              </Field>
+              {service.locationKind === "customer_address" && (
+                <Field id="address" label={BOOKING_WORDS.address} error={err("address")}>
+                  <input id="address" className={input} autoComplete="street-address" required value={form.address} aria-invalid={!!err("address") || undefined} aria-describedby={described("address")} onChange={(e) => set({ address: e.target.value })} />
+                </Field>
+              )}
+              {service.questions.map((q) => (
+                <QuestionField key={q.key} q={q} value={answers[q.key]} error={err(`answers.${q.key}`)} onChange={(v) => setAnswers((a) => ({ ...a, [q.key]: v }))} />
+              ))}
+              <Field id="notes" label={BOOKING_WORDS.notes} optional error={err("notes")}>
+                <textarea id="notes" className={cn(input, "h-auto min-h-[5.5rem] py-2.5 leading-[1.375rem]")} value={form.notes} aria-invalid={!!err("notes") || undefined} aria-describedby={described("notes")} onChange={(e) => set({ notes: e.target.value })} />
+              </Field>
+              {/* the honeypot: hidden from people and from assistive tech; a bot that fills it gets the booked answer and nothing is kept */}
+              <div aria-hidden="true" className="absolute -left-[10000px] h-px w-px overflow-hidden">
+                <label htmlFor="website">Website</label>
+                <input id="website" name="website" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set({ website: e.target.value })} />
+              </div>
+              <fieldset className="flex flex-col gap-2" aria-describedby="consent-note">
+                <legend className="mb-0.5 text-sm font-semibold">
+                  {BOOKING_WORDS.consentLegend} <span className="font-normal text-muted-foreground">{BOOKING_WORDS.consentOptional}</span>
+                </legend>
+                <Tick id="reminders" checked={form.reminders} onChange={(v) => set({ reminders: v })} words={consent.reminders} />
+                <Tick id="offers" checked={form.offers} onChange={(v) => set({ offers: v })} words={consent.offers} />
+                <p id="consent-note" className="mt-0.5 flex items-start gap-2 text-[0.8125rem] leading-5 text-muted-foreground">
+                  <Mail aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                  {consent.note}
+                </p>
+              </fieldset>
+              {problem && (
+                <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2.5 text-sm text-destructive">
+                  {problem}
+                </p>
+              )}
+              <Button type="submit" size="lg" className="h-12 w-full text-base font-semibold" disabled={pending}>
+                {pending ? BOOKING_WORDS.booking : BOOKING_WORDS.book}
+              </Button>
+              <p className="flex items-start justify-center gap-2 text-[0.8125rem] leading-5 text-muted-foreground">
+                <LockKeyhole aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                {BOOKING_WORDS.fine(service.business)}
+              </p>
+            </form>
+          </>
+        )}
+
+        {step === "booked" && booked && (
+          <>
+            <span className="flex size-12 items-center justify-center rounded-full bg-success-soft text-success">
+              <CircleCheck aria-hidden="true" className="size-6" />
+            </span>
+            <div>
+              <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.625rem] leading-8 font-medium tracking-[-0.012em] outline-none">{BOOKING_WORDS.booked}</h2>
+              <p className="mt-1.5 text-muted-foreground">{BOOKING_WORDS.bookedHas(service.business)}</p>
+            </div>
+            <dl className="flex flex-col rounded-lg border">
+              <Row term={BOOKING_WORDS.whenLabel}>
+                {dayLong(new Intl.DateTimeFormat("en-CA", { timeZone: booked.timeZone }).format(new Date(booked.startsAt)))}
+                <br />
+                {spanTimes(booked.startsAt, booked.endsAt, booked.timeZone)}
+                <span className="meta block font-normal">{zoneTitle(booked.timeZone)}</span>
+              </Row>
+              <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceWords(service.priceCents)?.split(",")[0]].filter(Boolean).join(", ")}</Row>
+              <Row term={BOOKING_WORDS.whereLabel}>{service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}</Row>
+              <Row term={BOOKING_WORDS.remindersLabel}>{booked.reminders === "text" ? BOOKING_WORDS.remindersText : BOOKING_WORDS.remindersEmail}</Row>
+            </dl>
+            {service.confirmNewBookers && <p className="flex items-start gap-2 rounded-lg bg-info-soft p-3.5 text-sm leading-[1.375rem] text-info"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{BOOKING_WORDS.confirmMaybe}</p>}
+            {service.phone && (
+              <a href={`tel:${service.phone}`} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 w-full")}>
+                <Phone aria-hidden="true" className="size-4" />
+                {`${BOOKING_WORDS.call} ${formatPhone(service.phone)}`}
+              </a>
+            )}
+          </>
+        )}
+      </section>
+      <footer className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground">
+        <span>{service.business}</span>
+        {service.phone && <a href={`tel:${service.phone}`} className="underline underline-offset-[3px]">{formatPhone(service.phone)}</a>}
+      </footer>
+    </main>
+  );
+}
+
+function Progress({ step }: { step: Step }) {
+  const n = step === "pick" ? 1 : step === "details" ? 2 : 3;
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="meta font-medium">{`Step ${n} of 3`}</span>
+      <span aria-hidden="true" className="flex gap-1">
+        {[1, 2, 3].map((i) => (
+          <i key={i} className={cn("h-1 w-7 rounded-sm", i <= n ? "bg-primary" : "bg-border")} />
+        ))}
+      </span>
+    </div>
+  );
+}
+
+function Field({ id, label, optional = false, error, children }: { id: string; label: string; optional?: boolean; error: string | null; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label} {optional && <span className="font-normal text-muted-foreground">{BOOKING_WORDS.optional}</span>}
+      </label>
+      {children}
+      {error && (
+        <p id={`${id}-error`} className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Tick({ id, checked, onChange, words }: { id: string; checked: boolean; onChange: (v: boolean) => void; words: { title: string; detail: string } }) {
+  return (
+    <label htmlFor={id} className="grid cursor-pointer grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-3 rounded-lg border bg-card p-3.5 hover:border-input has-checked:border-primary has-checked:bg-surface-2 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
+      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 size-5 accent-primary focus-visible:outline-none" />
+      <span>
+        <b className="block text-[0.9375rem] font-semibold">{words.title}</b>
+        <span className="meta mt-0.5 block">{words.detail}</span>
+      </span>
+    </label>
+  );
+}
+
+function QuestionField({ q, value, error, onChange }: { q: BookingQuestion; value: string | string[] | undefined; error: string | null; onChange: (v: string | string[]) => void }) {
+  const id = `q-${q.key}`;
+  const a11y = { "aria-invalid": !!error || undefined, "aria-describedby": error ? `${id}-error` : undefined };
+  if (q.type === "multi-select") {
+    const chosen = Array.isArray(value) ? value : [];
+    return (
+      <fieldset className="flex flex-col gap-2" {...a11y}>
+        <legend className="mb-0.5 text-sm font-medium">
+          {q.label} <span className="font-normal text-muted-foreground">{BOOKING_WORDS.optional}</span>
+        </legend>
+        <div className="flex flex-wrap gap-2">
+          {q.options.map((o) => (
+            <label key={o} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3 has-checked:border-primary has-checked:bg-surface-2">
+              <input type="checkbox" className="size-4 accent-primary" checked={chosen.includes(o)} onChange={(e) => onChange(e.target.checked ? [...chosen, o] : chosen.filter((x) => x !== o))} />
+              {o}
+            </label>
+          ))}
+        </div>
+        {error && <p id={`${id}-error`} className="text-sm text-destructive">{error}</p>}
+      </fieldset>
+    );
+  }
+  const text = typeof value === "string" ? value : "";
+  return (
+    <Field id={id} label={q.label} optional error={error}>
+      {q.type === "dropdown" ? (
+        <select id={id} className={input} value={text} onChange={(e) => onChange(e.target.value)} {...a11y}>
+          <option value="">Choose one</option>
+          {q.options.map((o) => (
+            <option key={o} value={o}>{o}</option>
+          ))}
+        </select>
+      ) : q.type === "boolean" ? (
+        <select id={id} className={input} value={text} onChange={(e) => onChange(e.target.value)} {...a11y}>
+          <option value="">Choose one</option>
+          <option value="Yes">Yes</option>
+          <option value="No">No</option>
+        </select>
+      ) : (
+        <input
+          id={id}
+          className={input}
+          type={q.type === "date" ? "date" : "text"}
+          inputMode={q.type === "number" || q.type === "money" ? "decimal" : undefined}
+          maxLength={200}
+          value={text}
+          onChange={(e) => onChange(e.target.value)}
+          {...a11y}
+        />
+      )}
+    </Field>
+  );
+}
+
+function Row({ term, children }: { term: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 border-t px-3.5 py-3 first:border-t-0">
+      <dt className="text-sm text-muted-foreground">{term}</dt>
+      <dd className="font-medium tabular-nums [overflow-wrap:anywhere]">{children}</dd>
+    </div>
+  );
+}
