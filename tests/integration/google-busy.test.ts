@@ -250,6 +250,19 @@ test("a booking reads the day again: a time busy in Google a minute ago is refus
   expect(logged).toEqual([]);
 });
 
+test("fix round 1, m6: only someone who may book the calendar makes Google answer before a booking", async () => {
+  const { clientId, ownerCalendar, staffCalendar, ana } = await busyClient("Busy who");
+  await poll(clientId);
+  const start = hourAhead(5);
+  calendar.freeBusyQueries.length = 0;
+  // staff are not on the owner's calendar: refused by the database, and Google is never asked
+  expect(await as(staff, () => bookAppointment({ calendarId: ownerCalendar, startsAt: iso(start), contactId: ana }))).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(calendar.freeBusyQueries).toEqual([]);
+  // on their own calendar they are: the day is read again first
+  must(await as(staff, () => bookAppointment({ calendarId: staffCalendar, startsAt: iso(start), contactId: ana })));
+  expect((calendar.freeBusyQueries as { items: { id: string }[] }[]).map((q) => q.items)).toEqual([[{ id: staffEmail }]]);
+});
+
 test("Google down at booking: it books on the busy times already saved, and the booker is told nothing", async () => {
   const { clientId, ownerCalendar, ana } = await busyClient("Busy down");
   const start = hourAhead(6);

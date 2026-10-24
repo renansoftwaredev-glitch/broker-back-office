@@ -397,10 +397,18 @@ const bookSchema = z
   .refine((b) => !b.contactId !== !b.newContact, { error: "Choose a contact, or enter a new one", path: ["contactId"] });
 
 // Task R5b-1: the person's Google busy times for that day read again just before the booking (busy.ts; it never fails the booking). The
-// calendar is read through the member's own session first, so the service role is used only for a client the member reaches.
-async function freshBusy(supabase: Awaited<ReturnType<typeof begin>>["supabase"], calendarId: number, startsAt: string) {
+// calendar is read through the member's own session first, so the service role is used only for a client the member reaches; fix round 1,
+// m6: and only for someone who may book on it (an owner or admin of the client, or a person on the calendar, as appointment_book's own
+// check), so nobody else makes the client's Google account answer.
+async function freshBusy(supabase: Awaited<ReturnType<typeof begin>>["supabase"], userId: string, calendarId: number, startsAt: string) {
   const { data: calendar } = await supabase.from("calendars").select("client_id").eq("id", calendarId).maybeSingle();
-  if (calendar) await busyBeforeBooking(scopedDb(createAdminSupabase(), calendar.client_id), calendar.client_id, calendarId, startsAt);
+  if (!calendar) return;
+  const [{ data: powers }, { data: onIt }] = await Promise.all([
+    supabase.rpc("client_powers", { p_client_id: calendar.client_id }),
+    supabase.from("calendar_members").select("user_id").eq("calendar_id", calendarId).eq("user_id", userId).limit(1),
+  ]);
+  if (!powers?.[0]?.admin && (onIt ?? []).length === 0) return;
+  await busyBeforeBooking(scopedDb(createAdminSupabase(), calendar.client_id), calendar.client_id, calendarId, startsAt);
 }
 
 // Task R5a-3 (EN373): why a time is not offered, which a member may confirm. A taken time (BK001) or one that has passed (BK020) never is.
@@ -412,8 +420,8 @@ const ASK_ANYWAY = new Set(["BK014", "BK015", "BK016", "BK017", "BK018"]);
  */
 export async function bookAppointment(input: z.input<typeof bookSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(bookSchema, input);
-    await freshBusy(supabase, data.calendarId, data.startsAt);
+    const { data, supabase, userId } = await begin(bookSchema, input);
+    await freshBusy(supabase, userId, data.calendarId, data.startsAt);
     const { data: id, error } = await supabase.rpc("appointment_book", {
       p_calendar: data.calendarId,
       p_starts_at: data.startsAt,
@@ -438,9 +446,9 @@ const moveSchema = z.object({ id: recordId(), startsAt: instant });
 /** Moves an appointment to a free start, keeping its length and its person (workflow waits on its start move with it). */
 export async function moveAppointment(input: z.input<typeof moveSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(moveSchema, input);
+    const { data, supabase, userId } = await begin(moveSchema, input);
     const { data: appointment } = await supabase.from("appointments").select("calendar_id").eq("id", data.id).maybeSingle();
-    if (appointment?.calendar_id) await freshBusy(supabase, appointment.calendar_id, data.startsAt);
+    if (appointment?.calendar_id) await freshBusy(supabase, userId, appointment.calendar_id, data.startsAt);
     const { error } = await supabase.rpc("appointment_move", { p_id: data.id, p_starts_at: data.startsAt });
     if (error) throw dbFailure(error, "move the appointment");
     return done(true as const);
