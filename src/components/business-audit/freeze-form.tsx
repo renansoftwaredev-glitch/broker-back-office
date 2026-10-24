@@ -23,8 +23,13 @@ export function FreezeForm({ clientId, auditId, gains, show, evidencePage, block
   const path = usePathname();
   const { formRef, busy, error, submit } = useSubmit();
   const [frozen, setFrozen] = useState(false);
+  // the boxes answer at once; the preview follows when the page has read the new address
+  const [picked, setPicked] = useState(show);
+  const [evidence, setEvidence] = useState(evidencePage);
 
   function choose(nextShow: string[], nextEvidence: boolean) {
+    setPicked(nextShow);
+    setEvidence(nextEvidence);
     const params = new URLSearchParams();
     if (nextShow.length > 0) params.set("show", nextShow.join(","));
     if (nextEvidence) params.set("evidence", "1");
@@ -33,7 +38,7 @@ export function FreezeForm({ clientId, auditId, gains, show, evidencePage, block
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const done = await submit(() => freezeAuditReport({ clientId, auditId, showEstimates: Object.fromEntries(show.map((k) => [k, true])), includeEvidencePage: evidencePage }));
+    const done = await submit(() => freezeAuditReport({ clientId, auditId, showEstimates: Object.fromEntries(picked.map((k) => [k, true])), includeEvidencePage: evidence }));
     if (done) {
       setFrozen(true);
       router.refresh();
@@ -47,15 +52,15 @@ export function FreezeForm({ clientId, auditId, gains, show, evidencePage, block
           <legend className="mb-1 text-sm font-medium">Gains that rest on an assumption (shown only if you tick them, labelled Assumption)</legend>
           {gains.map((g) => (
             <label key={g.key} className="flex min-h-6 items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4" checked={show.includes(g.key)}
-                onChange={(e) => choose(e.target.checked ? [...show, g.key] : show.filter((k) => k !== g.key), evidencePage)} />
+              <input type="checkbox" className="size-4" checked={picked.includes(g.key)}
+                onChange={(e) => choose(e.target.checked ? [...picked, g.key] : picked.filter((k) => k !== g.key), evidence)} />
               {`Show "${g.need}"`}
             </label>
           ))}
         </fieldset>
       )}
       <label className="flex min-h-6 items-center gap-2 text-sm">
-        <input type="checkbox" className="size-4" checked={evidencePage} onChange={(e) => choose(show, e.target.checked)} />
+        <input type="checkbox" className="size-4" checked={evidence} onChange={(e) => choose(picked, e.target.checked)} />
         Include the evidence page (the gaps past the first 6, on a second page)
       </label>
       <FormError id="freeze-error" message={error} />

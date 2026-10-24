@@ -1,6 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
+import { claimProblems } from "@/lib/funding/claims";
+import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
+import { MARKER, type PlacesMock, startPlacesMock } from "../integration/mocks/places";
 import { type SiteMock, startSiteMock } from "../integration/mocks/site";
-import { AUDIT_SITE_MOCK_PORT } from "./app-url";
+import { ANTHROPIC_MOCK_PORT, AUDIT_SITE_MOCK_PORT, PLACES_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, menuAction } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, putOnPlan } from "./users";
 
@@ -10,6 +13,10 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // the kick after the start and the worker route fill the checks and findings, a finding is dismissed with its reason, staff assigned see
 // the audit while staff not assigned get a 404, an opted-out site is refused, the owner deletes the audit, and New audit from a deal names
 // the deal and fills in its business's website.
+// Batch C (Tasks 9, 10, 11, 13): from a deal, the place step finds the business on Google (the Places mock, PLACES_MOCK_PORT) and keeps only its
+// id; the live Google panel reads on a click only; the answer sample runs on the Claude stand-in (ANTHROPIC_MOCK_PORT); staff log a missed
+// call with a screenshot and a reviews check; the owner reviews, shows an assumption gain and freezes; the printed report is one Letter page
+// with no AI or tool word and Google's attribution; the deal page shows the Audit section.
 const ownerEmail = "e2e-audits-owner@example.com";
 const staffEmail = "e2e-audits-staff@example.com";
 const otherEmail = "e2e-audits-other@example.com";
@@ -22,7 +29,15 @@ let staff: Credentials;
 let other: Credentials;
 let clientId = 0;
 let site: SiteMock;
+let places: PlacesMock;
+let claude: AnthropicMock;
 let auditPath = "";
+const GLOW = "https://glow-e2e.example/";
+const GLOW_BOOKING = "We did not find a way to book online on the 1 page we read";
+let glowPath = "";
+let glowDeal = 0;
+// a 1 x 1 PNG, a person's screenshot of their phone's call log
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -49,12 +64,25 @@ test.describe.serial("audits", () => {
     site.html(SITE, `<html><head><title>Lumen Aesthetics</title><meta name="description" content="Med spa in Austin"></head><body><h1>Lumen</h1><p>${text}</p><p>Call 512-555-0100</p></body></html>`);
     site.pages.set("http://lumen-e2e.example/robots.txt", { status: 301, headers: { location: `${SITE}robots.txt` } });
     site.pages.set("http://lumen-e2e.example/", { status: 301, headers: { location: SITE } });
+    site.pages.set(`${GLOW}robots.txt`, { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: *\nAllow: /\n" });
+    site.html(GLOW, `<html><head><title>Glow Med Spa</title></head><body><h1>Glow Med Spa</h1><p>${text}</p><p><a href="tel:+15125550100">512-555-0100</a></p></body></html>`);
+    site.pages.set("http://glow-e2e.example/", { status: 301, headers: { location: GLOW } });
+    places = await startPlacesMock({ port: PLACES_MOCK_PORT });
+    claude = await startAnthropicMock({ port: ANTHROPIC_MOCK_PORT });
+    // the answer sample: an answer that names other spas, with a cited page and two searches
+    claude.reply = (body) => ({ status: 200, body: {
+      id: "msg_e2e", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn", stop_sequence: null,
+      usage: { input_tokens: 900, output_tokens: 60, server_tool_use: { web_search_requests: 2, web_fetch_requests: 0 } },
+      content: [{ type: "text", text: "Radiance Clinic offers this.", citations: [{ type: "web_search_result_location", url: "https://directory-e2e.example/spas", title: "Spas", cited_text: "Radiance", encrypted_index: "x" }] }],
+    } });
   });
   test.afterAll(async () => {
     localQuery(`delete from public.business_audit_optouts where domain = '${OPTED_OUT}' returning id`);
     await deleteClientsNamed(CLIENT);
     for (const email of [otherEmail, staffEmail, ownerEmail]) await deleteUserByEmail(email);
     await site?.close();
+    await places?.close();
+    await claude?.close();
   });
 
   test("the owner starts an audit from a website; the worker fills the checks and the findings, each with its proof", async ({ page, request }) => {
@@ -191,6 +219,153 @@ test.describe.serial("audits", () => {
     await expect(page.getByText("For the deal Harbor deal, business Harbor Plumbing.")).toBeVisible();
     await expect(page.getByLabel("Website (required)")).toHaveValue("https://harbor-e2e.example");
     await expect(page.getByLabel("Business name")).toHaveCount(0); // the deal's company is the business
+    await axe(page);
+  });
+
+  test("New audit from a deal finds the place on Google and keeps only its id; the live panel reads Google on a click only, with attribution", async ({ page, request }) => {
+    test.setTimeout(150_000);
+    const [deal] = localQuery<{ id: number }>(`
+      with p as (insert into public.pipelines (client_id, key, name) values (${clientId}, 'e2e-audit-c', 'E2E audit C deals') returning id, client_id),
+           s as (insert into public.pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from p returning id, pipeline_id, client_id),
+           co as (insert into public.companies (client_id, name, domain) values (${clientId}, 'Glow Med Spa', 'glow-e2e.example') returning id)
+      insert into public.opportunities (client_id, pipeline_id, stage_id, company_id, name)
+      select s.client_id, s.pipeline_id, s.id, co.id, 'Glow deal' from s, co returning id`);
+    glowDeal = deal!.id;
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/business-audits/new?deal=${glowDeal}`);
+    await page.getByLabel("City").fill("Austin, TX");
+    await page.getByLabel("Industry").selectOption({ label: "Med spa" });
+    await page.getByRole("button", { name: "Find on Google" }).click();
+    await expect(page.getByText("Google listed 1 match. Choose the business's own listing.")).toBeVisible();
+    await expect(page.getByText("Listings from Google Maps")).toBeVisible(); // Google's attribution where its data shows
+    await axe(page);
+    await page.getByRole("radio", { name: new RegExp(MARKER.name) }).check();
+    await page.getByRole("button", { name: "Start audit" }).click();
+    await expect(page).toHaveURL(/\/business-audits\/\d+$/, { timeout: 20_000 });
+    glowPath = new URL(page.url()).pathname;
+    const auditId = Number(glowPath.split("/").pop());
+    // only the place's id is kept, with the city the person typed
+    expect(localQuery<{ place_id: string; city: string }>(`select place_id, city from public.business_audits where id = ${auditId}`)).toEqual([{ place_id: "ChIJ_marker_1", city: "Austin, TX" }]);
+    expect(places.requests.map((r) => r.path)).toEqual(["/v1/places:searchText"]);
+
+    // the worker runs the rest; the answer sample asks the Claude stand-in (the city is set)
+    const checks = page.getByRole("region", { name: "Checks" });
+    await expect(async () => {
+      const worker = await request.post("/api/audit-worker", { headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } });
+      expect(worker.status()).toBe(200);
+      await page.reload();
+      await expect(checks.getByRole("listitem").filter({ hasText: "Assistant answers" })).toContainText("Done", { timeout: 1_000 });
+      await expect(checks.getByRole("listitem").filter({ hasText: "Online booking and after-hours" })).toContainText("Done", { timeout: 1_000 });
+    }).toPass({ timeout: 90_000, intervals: [1_000, 2_000, 3_000] });
+    await hydrated(page);
+    expect(claude.requests.length).toBe(3);
+    const answers = page.getByRole("region", { name: "Assistant answers" }).getByRole("article").filter({ hasText: "your business was not named in the answers" });
+    await answers.getByText("Proof").click();
+    await expect(answers.getByText(/^Answer details \(internal\)/).first()).toBeVisible(); // the cited pages stay on the internal page
+    await expect(answers.getByRole("link", { name: "directory-e2e.example/spas" }).first()).toBeVisible();
+
+    // rendering the page asked Google nothing; Show Google data asks it, and a reload does not ask again
+    expect(places.requests).toHaveLength(1);
+    const google = page.getByRole("region", { name: "On Google Maps now", exact: true });
+    await google.getByRole("button", { name: "Show Google data" }).click();
+    await expect(google).toContainText(MARKER.name);
+    await expect(google).toContainText(/Google Maps · Google data shown live on/);
+    await expect(google.getByRole("link", { name: /Open the listing/ })).toHaveAttribute("href", /^https:\/\//);
+    expect(places.requests.map((r) => r.path)).toEqual(["/v1/places:searchText", "/v1/places/ChIJ_marker_1", "/v1/places:searchText"]);
+    await axe(page);
+    await page.reload();
+    await hydrated(page);
+    expect(places.requests).toHaveLength(3);
+    // no Places value was written: the listing's marker name is nowhere in the audit's rows
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.business_audit_findings where audit_id = ${auditId} and sentence like '%MARKER%'`)).toEqual([{ n: 0 }]);
+  });
+
+  test("staff log a missed call with a screenshot and a reviews check; the gaps appear with the person's evidence and the call-back task exists", async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginWithMfa(page, staff);
+    await open(page, glowPath);
+    const people = page.getByRole("region", { name: "Person checks" });
+    const call = people.getByRole("region", { name: "Test call" });
+    await expect(call).toContainText("Call from an ordinary phone, not the app's Call button.");
+    await expect(call).toContainText('If a person answers, ask: "Do you have consult openings this week?"');
+    await expect(call.getByLabel("Number called")).toHaveValue("+15125550100"); // the site's own number
+    await call.getByLabel("Outside the business's hours?").selectOption({ label: "No, during its hours" });
+    await call.getByLabel("What happened").selectOption({ label: "Rang out" });
+    await call.getByLabel("Screenshot (optional)").setInputFiles({ name: "call-log.png", mimeType: "image/png", buffer: PNG });
+    await call.getByRole("button", { name: "Log the test call" }).click();
+    await expect(call.getByText("The test call is logged.")).toBeVisible({ timeout: 20_000 });
+    const response = page.getByRole("region", { name: "Test call and text" }).getByRole("article").filter({ hasText: /^Our call on .+ rang out\./ });
+    await expect(response).toBeVisible();
+    await response.getByText("Proof").click();
+    await expect(response.getByRole("button", { name: "View screenshot" })).toBeVisible();
+    const auditId = Number(glowPath.split("/").pop());
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.business_audit_evidence where audit_id = ${auditId} and storage_path like '${clientId}/${auditId}/%.png'`)).toEqual([{ n: 1 }]);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.tasks where client_id = ${clientId} and title = 'Audit: check for a call back (Glow Med Spa)'`)).toEqual([{ n: 1 }]);
+
+    const reviews = people.getByRole("region", { name: "Google reviews" });
+    await expect(reviews.getByRole("link", { name: /Open the Google listing/ })).toHaveAttribute("href", /query_place_id=ChIJ_marker_1/);
+    await reviews.getByLabel("Number of reviews").fill("40");
+    await reviews.getByLabel("Owner replies among the 10 newest reviews").fill("3");
+    await reviews.getByRole("button", { name: "Save the reviews check" }).click();
+    await expect(reviews.getByText("Saved. The findings are updated.")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("region", { name: "Reviews", exact: true })).toContainText("3 of your 10 newest reviews have a reply");
+    await axe(page);
+  });
+
+  test("review: dismiss one gap, show one assumption gain, freeze; the deal timeline says Audit reviewed", async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginWithMfa(page, owner);
+    await open(page, glowPath);
+    const found = page.getByRole("region", { name: "What we found" });
+    await found.getByRole("button", { name: `Dismiss: ${GLOW_BOOKING}` }).click();
+    await page.getByLabel("Why is this wrong?").fill("They book by phone on purpose");
+    await found.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(found.getByText("Dismissed (1)")).toBeVisible();
+    const review = page.getByRole("region", { name: "Review and freeze the report" });
+    await expect(review.getByRole("heading", { name: /^Business check: Glow Med Spa/ })).toBeVisible();
+    await expect(review).not.toContainText("a month at stake"); // the assumption-based gain stays hidden until shown
+    await review.getByLabel('Show "Inquiries and booking requests that wait for a reply"').check();
+    await expect(page).toHaveURL(/show=faster_lead_response/);
+    await expect(review).toContainText("Assumption.");
+    await expect(review).toContainText("a month at stake (estimate). Not a promise.");
+    await axe(page);
+    await review.getByRole("button", { name: "Freeze report" }).click();
+    await expect(page.getByText(/^Reviewed .+\. The report is frozen\.$/)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("link", { name: "Open the printed report" })).toBeVisible();
+    await open(page, `/clients/${clientId}/opportunities/${glowDeal}`);
+    await expect(page.getByText(/Audit reviewed: \d+ gaps? found/)).toBeVisible();
+  });
+
+  test("the printed report: one Letter page, no dismissed gap, no AI or tool word, Google's attribution, axe, and nothing sideways at 390 px", async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginWithMfa(page, owner);
+    await open(page, `${glowPath}/report`);
+    const report = page.getByRole("article");
+    await expect(page.getByRole("heading", { level: 1, name: "Business check: Glow Med Spa" })).toBeVisible();
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(report).not.toContainText(GLOW_BOOKING); // dismissed before the freeze
+    await expect(report).toContainText(/Our call on .+ rang out\./);
+    await expect(report).toContainText(/Google Maps · Google data shown live on/);
+    expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
+    await expect(page.getByRole("button", { name: "Download PDF" })).toBeVisible();
+    await axe(page);
+    const pdf = await page.pdf({ format: "Letter", preferCSSPageSize: true, printBackground: true });
+    expect((pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length).toBe(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await hydrated(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await axe(page);
+  });
+
+  test("the deal page shows the Audit section with Open, Print report and Run again", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/opportunities/${glowDeal}`);
+    const section = page.getByRole("region", { name: "Audit", exact: true });
+    await expect(section).toContainText(/Reviewed .+: \d+ gaps?\./);
+    await expect(section.getByRole("link", { name: "Print report" })).toHaveAttribute("href", `${glowPath}/report`);
+    await expect(section.getByRole("link", { name: "Open the audit" })).toHaveAttribute("href", glowPath);
+    await expect(section.getByRole("link", { name: "Run again" })).toHaveAttribute("href", `/clients/${clientId}/business-audits/new?deal=${glowDeal}`);
     await axe(page);
   });
 });
