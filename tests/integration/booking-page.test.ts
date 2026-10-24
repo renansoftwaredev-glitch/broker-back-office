@@ -236,7 +236,7 @@ test("a filled honeypot gets the booked answer and nothing is kept; a page sent 
   const page = await bookingPage("Page spam");
   const start = hourAhead(3);
   const who = { name: "Bot Person", phone: "(773) 555-0180", email: "bot@example.test" };
-  expect(await bookOnPage(booker(page, start, who, { website: "https://spam.example" }))).toMatchObject({ ok: true });
+  expect(await bookOnPage(booker(page, start, who, { trap: "https://spam.example" }))).toMatchObject({ ok: true });
   expect(await bookOnPage(booker(page, start, who, { stamp: stampFor(page.calendarId, 1_000) }))).toEqual({ ok: false, error: BOOKING_WORDS.stale });
   expect(await bookOnPage(booker(page, start, who, { stamp: `${Date.now() - 10_000}.${"A".repeat(43)}` }))).toEqual({ ok: false, error: BOOKING_WORDS.stale });
   state.headers = { ...state.headers, origin: "https://elsewhere.example" };

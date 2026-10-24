@@ -41,12 +41,9 @@ type Booked = Extract<BookAnswer, { ok: true }>["booked"];
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const input = "h-11 w-full rounded-md border border-input bg-card px-3 text-base placeholder:text-muted-foreground aria-invalid:border-destructive";
 
-export function BookingFlow(props: Props) {
-  // a new month or zone is a new page of times: nothing chosen carries over
-  return <Flow key={`${props.month}|${props.zone}`} {...props} />;
-}
-
-function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, times, today, stamp, consent }: Props) {
+// Fix round 1 (I2): a new month or zone is new props, never a re-mount, so keyboard focus stays where it was: on the month arrow used, or on
+// "change" once the zone chosen is applied (with its button or Enter, never on each arrow key a closed select passes through).
+export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, times, today, stamp, consent }: Props) {
   const router = useRouter();
   const openDays = useMemo(() => Object.keys(times.days).sort(), [times.days]);
   const [step, setStep] = useState<Step>("pick");
@@ -57,7 +54,19 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
   const [gone, setGone] = useState<string[]>([]); // times found taken since the page loaded: no longer offered
   const [said, setSaid] = useState("");
   const [zoneOpen, setZoneOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", notes: "", reminders: false, offers: false, website: "" });
+  const [zoneChoice, setZoneChoice] = useState(zone);
+  // a new month or zone is a new page of times: no day, time or taken-times notice carries over (state set from the new props, React's
+  // "adjusting state when a prop changes")
+  const [shownKey, setShownKey] = useState(`${month}|${zone}`);
+  if (shownKey !== `${month}|${zone}`) {
+    setShownKey(`${month}|${zone}`);
+    setDay(openDays[0] ?? null);
+    setFocusDay(openDays[0] ?? `${month}-01`);
+    setSlot(null);
+    setTaken(null);
+    setZoneChoice(zone);
+  }
+  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", notes: "", reminders: false, offers: false, trap: "" });
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -68,6 +77,11 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
   const leadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const leadSent = useRef("");
   const shownStep = useRef<Step>("pick");
+  const focusAfter = useRef<"zone" | "prev" | "next" | null>(null);
+  const prevButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  const monthTitle = useRef<HTMLHeadingElement>(null);
 
   const go = (params: { month?: string; tz?: string }, replace = false) => {
     const q = new URLSearchParams({ month: params.month ?? month, tz: params.tz ?? zone });
@@ -86,6 +100,28 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
     shownStep.current = step;
   }, [step]);
   useEffect(() => () => clearTimeout(leadTimer.current), []);
+  // the new month or zone has come: focus back on the control used (the other arrow, or the month's title, when that one is now off)
+  useEffect(() => {
+    const target = focusAfter.current;
+    focusAfter.current = null;
+    if (target === "zone") changeButton.current?.focus();
+    else if (target) [target === "prev" ? prevButton.current : nextButton.current, target === "prev" ? nextButton.current : prevButton.current, monthTitle.current].find((el) => el && !(el as HTMLButtonElement).disabled)?.focus();
+  }, [month, zone]);
+  const toMonth = (to: string | null, which: "prev" | "next") => {
+    if (!to) return;
+    focusAfter.current = which;
+    go({ month: to });
+  };
+  const applyZone = () => {
+    setZoneOpen(false);
+    if (!isZone(zoneChoice) || zoneChoice === zone) {
+      requestAnimationFrame(() => changeButton.current?.focus());
+      return;
+    }
+    focusAfter.current = "zone";
+    setSaid(`Times shown in ${zoneTitle(zoneChoice)}.`);
+    go({ tz: zoneChoice });
+  };
 
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const choose = (start: string) => {
@@ -126,7 +162,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
     clearTimeout(leadTimer.current);
     leadTimer.current = setTimeout(() => {
       leadSent.current = key;
-      void startedBooking({ ...link, stamp, website: form.website, name: form.name.trim(), phone, email }).catch(() => undefined);
+      void startedBooking({ ...link, stamp, trap: form.trap, name: form.name.trim(), phone, email }).catch(() => undefined);
     }, 800);
   }
 
@@ -212,12 +248,12 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
             )}
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <h3 id="month-title" className="font-semibold">{MONTH_TITLE(month)}</h3>
+                <h3 id="month-title" ref={monthTitle} tabIndex={-1} className="font-semibold outline-none">{MONTH_TITLE(month)}</h3>
                 <div className="flex gap-1">
-                  <Button variant="ghost" size="icon" aria-label="Previous month" disabled={!prevMonth} onClick={() => prevMonth && go({ month: prevMonth })}>
+                  <Button ref={prevButton} variant="ghost" size="icon" aria-label="Previous month" disabled={!prevMonth} onClick={() => toMonth(prevMonth, "prev")}>
                     <ChevronLeft aria-hidden="true" className="size-4" />
                   </Button>
-                  <Button variant="ghost" size="icon" aria-label="Next month" disabled={!nextMonth} onClick={() => nextMonth && go({ month: nextMonth })}>
+                  <Button ref={nextButton} variant="ghost" size="icon" aria-label="Next month" disabled={!nextMonth} onClick={() => toMonth(nextMonth, "next")}>
                     <ChevronRight aria-hidden="true" className="size-4" />
                   </Button>
                 </div>
@@ -279,21 +315,37 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
               {!zoneOpen && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <button type="button" className="min-h-6 rounded px-0.5 font-medium underline underline-offset-4" aria-label={`Change the time zone, now ${zoneTitle(zone)}`} onClick={() => setZoneOpen(true)}>
+                  <button ref={changeButton} type="button" className="min-h-6 rounded px-0.5 font-medium underline underline-offset-4" aria-label={`Change the time zone, now ${zoneTitle(zone)}`} onClick={() => setZoneOpen(true)}>
                     {BOOKING_WORDS.changeZone}
                   </button>
                 </>
               )}
               {zoneOpen && (
-                <label className="flex w-full min-w-0 flex-col gap-1.5 pt-1">
-                  <span className="font-medium">{BOOKING_WORDS.zoneLabel}</span>
-                  <select className={cn(input, "h-10 text-sm")} value={zone} autoFocus onChange={(e) => isZone(e.target.value) && go({ tz: e.target.value })}>
-                    {!zones.some((z) => z.z === zone) && <option value={zone}>{zoneLabel(zone)}</option>}
-                    {zones.map((z) => (
-                      <option key={z.z} value={z.z}>{z.label}</option>
-                    ))}
-                  </select>
-                </label>
+                <div className="flex w-full min-w-0 flex-wrap items-end gap-2 pt-1">
+                  <label className="flex min-w-0 flex-1 basis-56 flex-col gap-1.5">
+                    <span className="font-medium">{BOOKING_WORDS.zoneLabel}</span>
+                    <select
+                      className={cn(input, "h-10 text-sm")}
+                      value={zoneChoice}
+                      autoFocus
+                      onChange={(e) => setZoneChoice(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          applyZone();
+                        }
+                      }}
+                    >
+                      {!zones.some((z) => z.z === zone) && <option value={zone}>{zoneLabel(zone)}</option>}
+                      {zones.map((z) => (
+                        <option key={z.z} value={z.z}>{z.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button type="button" variant="outline" className="h-10" onClick={applyZone}>
+                    {BOOKING_WORDS.showTimes}
+                  </Button>
+                </div>
               )}
             </div>
             {day && (
@@ -366,10 +418,11 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
               <Field id="notes" label={BOOKING_WORDS.notes} optional error={err("notes")}>
                 <textarea id="notes" className={cn(input, "h-auto min-h-[5.5rem] py-2.5 leading-[1.375rem]")} value={form.notes} aria-invalid={!!err("notes") || undefined} aria-describedby={described("notes")} onChange={(e) => set({ notes: e.target.value })} />
               </Field>
-              {/* the honeypot: hidden from people and from assistive tech; a bot that fills it gets the booked answer and nothing is kept */}
+              {/* the honeypot: hidden from people and from assistive tech, out of the tab order, and named so that no browser or password
+                  manager fills it (fix round 1, m8); a bot that fills it gets the booked answer and nothing is kept */}
               <div aria-hidden="true" className="absolute -left-[10000px] h-px w-px overflow-hidden">
-                <label htmlFor="website">Website</label>
-                <input id="website" name="website" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set({ website: e.target.value })} />
+                <label htmlFor="bk-leave-empty">Leave this field empty</label>
+                <input id="bk-leave-empty" name="bk-leave-empty" type="text" tabIndex={-1} autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other" value={form.trap} onChange={(e) => set({ trap: e.target.value })} />
               </div>
               <fieldset className="flex flex-col gap-2" aria-describedby="consent-note">
                 <legend className="mb-0.5 text-sm font-semibold">

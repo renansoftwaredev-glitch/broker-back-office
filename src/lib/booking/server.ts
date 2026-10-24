@@ -195,7 +195,7 @@ export const bookSchema = z.object({
   reminders: z.boolean().default(false),
   offers: z.boolean().default(false),
   stamp: z.string().max(100),
-  website: z.string().max(200).default(""), // the honeypot: people never see it
+  trap: z.string().max(200).default(""), // the honeypot: people never see it, and nothing fills it for them (fix round 1, m8)
 });
 export type BookInput = z.input<typeof bookSchema>;
 
@@ -233,7 +233,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   const endsAt = new Date(Date.parse(input.startsAt) + view.durationMin * 60_000).toISOString();
   const booked: BookAnswer = { ok: true, booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email" } };
   // a filled hidden field (a bot) gets the booked answer, and nothing is stored or counted
-  if (input.website !== "") return booked;
+  if (input.trap !== "") return booked;
   if (holdsSensitive([input.name, input.email, input.address, input.notes, ...Object.values(input.answers).flat()])) return refused(BOOKING_WORDS.sensitive);
   if (!stampOk(input.stamp, view.calendarId)) return refused(BOOKING_WORDS.stale);
   const fieldErrors: Record<string, string> = {};
@@ -347,7 +347,7 @@ async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: 
 export const leadSchema = z.object({
   ...link,
   stamp: z.string().max(100),
-  website: z.string().max(200).default(""),
+  trap: z.string().max(200).default(""),
   name: z.string().trim().max(200).default(""),
   phone: z.string().trim().max(40).default(""),
   email: z.string().trim().max(254).default(""),
@@ -357,7 +357,7 @@ export const leadSchema = z.object({
 export async function leadOnPage(raw: unknown): Promise<void> {
   const request = await caller();
   const parsed = leadSchema.safeParse(raw);
-  if (!request.sameOrigin || !parsed.success || parsed.data.website !== "") return;
+  if (!request.sameOrigin || !parsed.success || parsed.data.trap !== "") return;
   const input = parsed.data;
   if (holdsSensitive([input.name, input.email])) return; // fix round 1 (I1): never kept
   const phone = input.phone ? normalizePhone(input.phone) : null;

@@ -15,6 +15,7 @@ export const BOOKING_WORDS = {
   timesIn: "Times shown in",
   changeZone: "change",
   zoneLabel: "Time zone",
+  showTimes: "Show times",
   change: "Change",
   name: "Full name",
   phone: "Mobile phone",

@@ -54,13 +54,13 @@ async function fillDetails(page: Page, who: { name: string; phone: string; email
   await page.getByLabel("Email", { exact: true }).fill(who.email);
   await page.getByLabel("Address for the visit").fill("2930 W Fenmore St, Chicago");
 }
-// presses Tab until the focused element matches, at most `max` times
-async function tabTo(page: Page, matches: (el: { tag: string; text: string; day: string | null; id: string }) => boolean, max = 60) {
+// presses Tab (or `key`) until the focused element matches, at most `max` times
+async function tabTo(page: Page, matches: (el: { tag: string; text: string; day: string | null; id: string; label: string }) => boolean, max = 60, key = "Tab") {
   for (let i = 0; i < max; i++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
     const el = await page.evaluate(() => {
       const a = document.activeElement as HTMLElement | null;
-      return { tag: a?.tagName ?? "", text: (a?.innerText ?? "").trim(), day: a?.getAttribute("data-day") ?? null, id: a?.id ?? "" };
+      return { tag: a?.tagName ?? "", text: (a?.innerText ?? "").trim(), day: a?.getAttribute("data-day") ?? null, id: a?.id ?? "", label: a?.getAttribute("aria-label") ?? "" };
     });
     if (matches(el)) return;
   }
@@ -102,7 +102,7 @@ test.describe.serial("the public booking page", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diagnostic visit");
     await expect(page.getByText("$89, nothing to pay now")).toBeVisible();
     await expect(page.getByText("At your address")).toBeVisible();
-    await expect(page.getByText("Times shown in Eastern Time")).toBeVisible();
+    await expect(page.getByText("Times shown in Eastern Time", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Call E2E Booking page, (312) 555-0100" })).toBeVisible();
     await axe(page);
     await plainWords(page);
@@ -111,14 +111,47 @@ test.describe.serial("the public booking page", () => {
     await wholeDay(page).click();
     await expect(page.getByRole("group", { name: "Morning" }).getByRole("button").first()).toHaveText("9:00 AM");
 
-    // the zone changed by hand: Chicago's own clock
+    // the zone changed by hand: Chicago's own clock, applied with Show times
     await page.getByRole("button", { name: "Change the time zone, now Eastern Time" }).click();
     await page.getByLabel("Time zone").selectOption("America/Chicago");
+    await expect(page).toHaveURL(/tz=America%2FNew_York/); // choosing is not applying (WCAG 3.2.2)
+    await page.getByRole("button", { name: "Show times" }).click();
     await expect(page).toHaveURL(/tz=America%2FChicago/);
-    await expect(page.getByText("Times shown in Central Time")).toBeVisible();
+    await expect(page.getByText("Times shown in Central Time", { exact: true })).toBeVisible();
     await hydrated(page);
     await wholeDay(page).click();
     await expect(page.getByRole("group", { name: "Morning" }).getByRole("button").first()).toHaveText("8:00 AM");
+
+    // fix round 1 (I2), the keyboard only: "change", two arrow keys through the zones (each a change event on Windows: nothing moves yet),
+    // Show times; focus comes back to "change" and the zone is the new one. Then Next month and Previous month: focus stays on the arrow.
+    await page.goto(`${link}?tz=America%2FNew_York`);
+    await hydrated(page);
+    await tabTo(page, (el) => el.text === "change");
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Time zone")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByLabel("Time zone")).toBeFocused();
+    await expect(page).toHaveURL(/tz=America%2FNew_York/);
+    const chosen = await page.getByLabel("Time zone").inputValue();
+    expect(chosen).not.toBe("America/New_York");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Show times" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`tz=${encodeURIComponent(chosen)}`));
+    await expect(page.getByRole("button", { name: /^Change the time zone, now / })).toBeFocused();
+    const shown = await page.getByRole("heading", { level: 3 }).first().innerText();
+    const focusedArrow = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+    await tabTo(page, (el) => el.label === "Next month", 10, "Shift+Tab"); // back past the month's day
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 3 }).first()).not.toHaveText(shown);
+    await expect.poll(focusedArrow).toMatch(/^(Next|Previous) month$/); // the arrow used, or the other when Next is now off
+    const previous = page.getByRole("button", { name: "Previous month" });
+    if (!(await previous.evaluate((el) => el === document.activeElement))) await page.keyboard.press("Shift+Tab"); // Next is still on
+    await expect(previous).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 3 }).first()).toHaveText(shown);
+    await expect.poll(focusedArrow).toMatch(/^(Next|Previous) month$/); // the arrow used, or the other when Next is now off
 
     // the keyboard only: Tab to the month's day, a week down with the arrow (when that day is in the month), Enter, Tab to its first time,
     // Enter, then Continue
@@ -139,6 +172,12 @@ test.describe.serial("the public booking page", () => {
     await tabTo(page, (el) => el.text.startsWith("Continue with"));
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "Your details" })).toBeFocused();
+    // fix round 1 (m8): the honeypot is hidden from assistive tech, out of the tab order, and named so that nothing fills it
+    const trap = page.locator("#bk-leave-empty");
+    await expect(trap).toHaveAttribute("tabindex", "-1");
+    await expect(trap).toHaveAttribute("autocomplete", "off");
+    expect(await trap.evaluate((el) => el.closest('[aria-hidden="true"]') !== null)).toBe(true);
+    expect(await trap.getAttribute("name")).not.toMatch(/web|url|site|name|mail|phone|address/i);
     await axe(page);
     await plainWords(page);
     await at375(page, "the details");
