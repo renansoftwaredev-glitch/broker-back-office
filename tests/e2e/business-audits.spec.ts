@@ -65,7 +65,8 @@ test.describe.serial("audits", () => {
     site.pages.set("http://lumen-e2e.example/robots.txt", { status: 301, headers: { location: `${SITE}robots.txt` } });
     site.pages.set("http://lumen-e2e.example/", { status: 301, headers: { location: SITE } });
     site.pages.set(`${GLOW}robots.txt`, { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: *\nAllow: /\n" });
-    site.html(GLOW, `<html><head><title>Glow Med Spa</title></head><body><h1>Glow Med Spa</h1><p>${text}</p><p><a href="tel:+15125550100">512-555-0100</a></p></body></html>`);
+    // fix round 1, M11: a priced tool's script (HubSpot's), so the save table has a row on the printed report and at 390 px
+    site.html(GLOW, `<html><head><title>Glow Med Spa</title><script src="https://js.hs-scripts.com/123.js"></script></head><body><h1>Glow Med Spa</h1><p>${text}</p><p><a href="tel:+15125550100">512-555-0100</a></p></body></html>`);
     site.pages.set("http://glow-e2e.example/", { status: 301, headers: { location: GLOW } });
     places = await startPlacesMock({ port: PLACES_MOCK_PORT });
     claude = await startAnthropicMock({ port: ANTHROPIC_MOCK_PORT });
@@ -327,7 +328,8 @@ test.describe.serial("audits", () => {
     await review.getByLabel('Show "Inquiries and booking requests that wait for a reply"').check();
     await expect(page).toHaveURL(/show=faster_lead_response/);
     await expect(review).toContainText("Assumption.");
-    await expect(review).toContainText("a month at stake (estimate). Not a promise.");
+    await expect(review).toContainText("a month at stake (estimate, assumption). Not a promise."); // fix round 1, I3: the headline says so
+    await expect(review).toContainText(/Inquiries and booking requests that wait for a reply: .+ \[\d+\] Assumption\./); // and the gain cites its figure
     await axe(page);
     await review.getByRole("button", { name: "Freeze report" }).click();
     await expect(page.getByText(/^Reviewed .+\. The report is frozen\.$/)).toBeVisible({ timeout: 20_000 });
@@ -346,6 +348,10 @@ test.describe.serial("audits", () => {
     await expect(report).not.toContainText(GLOW_BOOKING); // dismissed before the freeze
     await expect(report).toContainText(/Our call on .+ rang out\./);
     await expect(report).toContainText(/Google Maps · Google data shown live on/);
+    // the save table has its row, with the price's unit and label (fix round 1, I2 and M11)
+    const tools = report.getByRole("region", { name: "Tools and prices" });
+    await expect(tools.getByRole("row", { name: /HubSpot/ })).toContainText(/per seat/);
+    await expect(tools.getByRole("row", { name: /HubSpot/ })).toContainText("Not counted: price not verified");
     expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
     await expect(page.getByRole("button", { name: "Download PDF" })).toBeVisible();
     await axe(page);
@@ -355,7 +361,13 @@ test.describe.serial("audits", () => {
     await page.reload();
     await hydrated(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await axe(page);
+    await expect(page.getByRole("region", { name: "Tools and prices" }).getByRole("row", { name: /HubSpot/ })).toBeVisible();
+    await axe(page); // with the save table's rows at 390 px (M11)
+
+    // fix round 1, M12: the printed report is a 404 to staff not assigned to the account
+    await page.context().clearCookies();
+    await loginWithMfa(page, other);
+    expect((await page.goto(`${glowPath}/report`))?.status()).toBe(404);
   });
 
   test("the deal page shows the Audit section with Open, Print report and Run again", async ({ page }) => {
