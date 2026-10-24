@@ -132,7 +132,8 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
       title={editing ? `Edit ${calendar.name}` : CALENDAR_WORDS.newCalendar}
       sub={
         <>
-          <p>{`Step ${at} of ${steps} · ${STEP_WORDS[step]}`}</p>
+          {/* announced when Next or a refusal changes the step, as focus stays on the button (fix round 1, m4) */}
+          <p aria-live="polite">{`Step ${at} of ${steps} · ${STEP_WORDS[step]}`}</p>
           <div aria-hidden="true" className="mt-2.5 flex w-40 gap-1">
             {Array.from({ length: steps }, (_, i) => (
               <i key={i} className={cn("h-1 flex-1 rounded-sm", i < at ? "bg-primary" : "bg-border")} />
