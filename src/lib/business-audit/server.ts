@@ -26,7 +26,7 @@ import { PARTIAL_CODES, type Reader } from "./reader";
 import { isAllowed } from "./robots";
 import { type AuditServices, auditServices } from "./services";
 import { findWords } from "./signals";
-import { siteFindings } from "./site-rules";
+import { siteFindings, socialProfiles } from "./site-rules";
 import { speedFindings } from "./speed";
 
 type Admin = SupabaseClient<Database>;
@@ -155,7 +155,8 @@ async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Pro
     const mine = findings.filter((f) => f.check_key === c.check_key);
     // social: the profiles a site links to wait on a person for their newest posts (Task 10); no link is the information finding
     const status = c.check_key === "social" && !mine.some((f) => f.key === "no_social_links") ? "person" : "done";
-    const result: Record<string, Json> = c.check_key === "search" ? { read: site.read, phones } : c.check_key === "booking" ? { texting } : {};
+    const result: Record<string, Json> = c.check_key === "search" ? { read: site.read, phones } : c.check_key === "booking" ? { texting }
+      : c.check_key === "social" ? { profiles: socialProfiles(site.pages) } : {};
     out.set(c.id, { status, reason: null, findings: mine, result, shas: site.shas });
   }
   return out;

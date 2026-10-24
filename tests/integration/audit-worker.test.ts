@@ -87,6 +87,9 @@ test("the worker runs every automated check of an audit, reads the site once, an
   ]);
   expect(new Set(site.asked.map((a) => a.agent.split(" ")[0]))).toEqual(new Set(["TrifectaAuditBot/1.0"]));
   expect(speed).toHaveBeenCalledExactlyOnceWith("https://lumen.example/");
+  // the profiles the site links to, for the person's newest-post check (Audit Task 10)
+  expect(ok(await admin.from("business_audit_checks").select("result").eq("audit_id", id).eq("check_key", "social").single(), "read social").result)
+    .toEqual({ profiles: [{ network: "instagram", url: "https://www.instagram.com/lumen" }] });
   // the site's published number (its tel: link), for the Google listing's phone match and the test call (Audit Tasks 9 and 10)
   expect(ok(await admin.from("business_audit_checks").select("result").eq("audit_id", id).eq("check_key", "search").single(), "read search").result).toMatchObject({ phones: ["+15125550100"] });
 

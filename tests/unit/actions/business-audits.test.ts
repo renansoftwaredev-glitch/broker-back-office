@@ -12,15 +12,24 @@ const kick = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/business-audit/server", () => ({ kickAuditWorker: kick }));
 const google = vi.hoisted(() => ({ findPlaces: vi.fn(), liveGoogle: vi.fn() }));
 vi.mock("@/lib/business-audit/google", () => google);
+const admin = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 
-import { deleteBusinessAudit, dismissAuditFinding, findBusinessPlaces, setSiteOptOut, showGoogleData, startBusinessAudit } from "@/lib/actions/business-audits";
+import {
+  deleteBusinessAudit, dismissAuditFinding, findBusinessPlaces, followUpAuditTest, logAuditTest, recordAuditObservation, setSiteOptOut, showGoogleData,
+  startBusinessAudit,
+} from "@/lib/actions/business-audits";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { failure, fake } from "./fake-supabase";
+import { FakeSupabase, failure, fake } from "./fake-supabase";
+
+const service = new FakeSupabase();
 
 const start = { clientId: 7, url: " Lumen.example ", companyId: null, companyName: " Lumen Aesthetics ", opportunityId: 12, packKey: "med-spa", placeId: null };
 
 beforeEach(() => {
   fake.reset();
+  service.reset();
+  admin.client = service.client();
   refresh.mockClear();
   kick.mockClear();
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -90,6 +99,63 @@ test("Show Google data never calls Google for a demo agency", async () => {
   fake.user = { id: "user-demo" };
   expect(await showGoogleData({ clientId: 7, auditId: 41 })).toEqual({ ok: true, data: { state: "demo" } });
   expect(google.liveGoogle).not.toHaveBeenCalled();
+});
+
+// Audit Task 10 (carry C186): a person's test or observation goes in with the member's session; its check's findings are rebuilt on the
+// server from the stored rows and written with the service role for that client. The browser never sends a finding.
+const missedCall = { id: 5, channel: "call", placed_at: "2026-10-06T19:14:00Z", outside_hours: false, outcome: "rang_out", answer_seconds: null, reply_at: null, checked_until: null, evidence_id: 31 };
+const logged = { clientId: 7, auditId: 41, channel: "call" as const, toNumber: "(512) 555-0100", placedAt: "2026-10-06T19:14:00Z", outcome: "rang_out" as const, note: " Rang 8 times " };
+
+test("a test call is logged with the member's session, then its findings are rebuilt from the stored tests and written by the server", async () => {
+  fake.ok("rpc.business_audit_test_log", 5);
+  fake.ok("business_audit_tests.select", [missedCall]);
+  fake.ok("business_audit_observations.select", []);
+  fake.ok("clients.select", { timezone: "America/Chicago" });
+  service.ok("rpc.business_audit_findings_replace", null);
+  expect(await logAuditTest(logged)).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.business_audit_test_log").payload).toMatchObject({ p_client_id: 7, p_audit_id: 41, p_to_number: "+15125550100", p_outcome: "rang_out", p_note: "Rang 8 times", p_storage_path: null });
+  const writes = service.all("rpc.business_audit_findings_replace").map((c) => c.payload as { p_client_id: number; p_check_key: string; p_findings: { key: string; sentence: string; evidence_ids: number[] }[] });
+  expect(writes.map((w) => [w.p_client_id, w.p_check_key])).toEqual([[7, "response"], [7, "ads"]]);
+  expect(writes[0]!.p_findings).toMatchObject([{ key: "call_not_answered", sentence: "Our call on Tue Oct 6 at 2:14 PM rang out.", evidence_ids: [31] }]);
+  expect(writes[1]!.p_findings).toEqual([]);
+  // nothing the member could send reaches the findings: the payload has no finding at all
+  expect(Object.keys(fake.one("rpc.business_audit_test_log").payload as object)).not.toContain("p_findings");
+});
+
+test("a test with no number, a time that is not one, or another audit's screenshot is refused before any call", async () => {
+  expect(await logAuditTest({ ...logged, toNumber: "" })).toMatchObject({ ok: false, fieldErrors: { toNumber: "Enter the number you called or texted" } });
+  expect(await logAuditTest({ ...logged, placedAt: "" })).toMatchObject({ ok: false, fieldErrors: { placedAt: "Enter a date and time" } });
+  expect(await logAuditTest({ ...logged, storagePath: "7/99/0f8e7d6c-5b4a-4321-8fed-cba987654321.png" })).toMatchObject({ ok: false, fieldErrors: { storagePath: "The screenshot is not this audit's" } });
+  expect(fake.calls).toEqual([]);
+  expect(service.calls).toEqual([]);
+});
+
+test("an observation keeps each field typed by hand, then its check's findings are rebuilt; a field of another check is refused", async () => {
+  fake.ok("rpc.business_audit_observe", 1);
+  fake.ok("business_audit_tests.select", []);
+  fake.ok("business_audit_observations.select", [
+    { check_key: "reviews", field: "replies_in_newest_10", value: 3, seen_at: "2026-10-10T15:00:00Z", evidence_id: 40 },
+    { check_key: "reviews", field: "review_count", value: 40, seen_at: "2026-10-10T15:00:00Z", evidence_id: 41 },
+  ]);
+  fake.ok("clients.select", { timezone: "America/Chicago" });
+  service.ok("rpc.business_audit_findings_replace", null);
+  const seen = { clientId: 7, auditId: 41, check: "reviews" as const, seenAt: "2026-10-10T15:00:00Z" };
+  expect(await recordAuditObservation({ ...seen, values: { rating: "4.64", review_count: "40", replies_in_newest_10: "3", newest_review_on: "" } })).toEqual({ ok: true, data: true });
+  expect(fake.all("rpc.business_audit_observe").map((c) => [(c.payload as { p_field: string }).p_field, (c.payload as { p_value: unknown }).p_value]))
+    .toEqual([["rating", 4.6], ["review_count", 40], ["replies_in_newest_10", 3]]);
+  expect(service.one("rpc.business_audit_findings_replace").payload).toMatchObject({ p_check_key: "reviews", p_findings: [{ key: "reviews_unreplied", evidence_ids: [40] }] });
+  fake.reset();
+  expect(await recordAuditObservation({ ...seen, values: { meta_active_ads: "3" } })).toMatchObject({ ok: false, fieldErrors: { "values.meta_active_ads": "Not a field of this check" } });
+  expect(await recordAuditObservation({ ...seen, values: { replies_in_newest_10: "11" } })).toMatchObject({ ok: false, fieldErrors: { "values.replies_in_newest_10": "Use 0 to 10" } });
+  expect(await recordAuditObservation({ ...seen, values: { rating: "" } })).toMatchObject({ ok: false, fieldErrors: { values: "Fill in at least one field" } });
+  expect(fake.calls).toEqual([]);
+});
+
+test("a missed call's follow-up needs a time or 'no one yet', and a BA007 refusal reads in words", async () => {
+  expect(await followUpAuditTest({ clientId: 7, auditId: 41, testId: 5 })).toMatchObject({ ok: false, fieldErrors: { replyAt: "Enter when they answered, or that no one has yet" } });
+  fake.fail("rpc.business_audit_test_follow_up", failure("BA007"));
+  expect(await followUpAuditTest({ clientId: 7, auditId: 41, testId: 5, checkedUntil: "2026-10-08T20:00:00Z" })).toEqual({ ok: false, error: CODE_MESSAGES.BA007 });
+  expect(service.calls).toEqual([]);
 });
 
 test.each(["", "ftp://lumen.example/", "https://lumen.example:8443/", "https://user:pw@lumen.example/", "https://localhost/", "not a site"])(

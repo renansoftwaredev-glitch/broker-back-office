@@ -37,6 +37,18 @@ const TOOL_WORDS: Record<Fingerprint["kind"], string> = {
 };
 
 const hostOf = (href: string) => (URL.canParse(href) ? new URL(href).hostname.toLowerCase() : "");
+
+/** The social profiles the pages link to, one per network (the first link), for the person's newest-post check (spec §5.9, Task 10). */
+export function socialProfiles(pages: ParsedPage[]): { network: string; url: string }[] {
+  const out = new Map<string, string>();
+  for (const link of pages.flatMap((p) => p.links)) {
+    const host = hostOf(link.href);
+    const site = SOCIAL.find((s) => host === s || host.endsWith(`.${s}`));
+    const network = site?.split(".")[0];
+    if (network && !out.has(network) && link.href.startsWith("https://") && link.href.length <= 300) out.set(network, link.href);
+  }
+  return [...out].map(([network, url]) => ({ network, url }));
+}
 const pathOf = (href: string) => (URL.canParse(href) ? new URL(href).pathname : "");
 const isBooking = (link: { href: string; text: string }) => BOOKING.test(link.text) || BOOKING.test(pathOf(link.href).replace(/[/_-]+/g, " "));
 

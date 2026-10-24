@@ -3776,6 +3776,9 @@ isOneToOne: false
 "business_audit_start":
 { Args: { "p_city": string,"p_client_id": number,"p_company_id": number,"p_company_name": string,"p_not_on_google": boolean,"p_opportunity_id": number,"p_pack_key": string,"p_place_id": string,"p_url": string }; Returns: number
                            },
+"business_audit_test_follow_up":
+{ Args: { "p_audit_id": number,"p_checked_until": string,"p_client_id": number,"p_reply_at": string,"p_test_id": number }; Returns: undefined
+                           },
 "business_audit_test_log":
 { Args: { "p_answer_seconds": number,"p_audit_id": number,"p_channel": string,"p_client_id": number,"p_note": string,"p_outcome": string,"p_outside_hours": boolean,"p_placed_at": string,"p_reply_at": string,"p_storage_path": string,"p_to_number": string }; Returns: number
                            },

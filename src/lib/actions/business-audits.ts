@@ -1,17 +1,25 @@
 "use server";
 
-// Audit Tasks 3, 8 and 9 (audit spec §4, §7, §13): start an audit, find the business on Google, show Google's live data, dismiss a finding,
-// delete an audit, and the agency's site opt-out list. Thin: zod first, then the member's own session calls the definer functions, which
-// check the member again and answer with a code (BA001-BA007, CR007), shown in words (CODE_MESSAGES). The person checks' forms (Task 10) add
-// theirs here.
+// Audit Tasks 3, 8, 9 and 10 (audit spec §4, §5.5-§5.9, §7, §13): start an audit, find the business on Google, show Google's live data, the
+// person checks (a test call or text, its follow-up, an observation, a screenshot), dismiss a finding, delete an audit, and the agency's site
+// opt-out list. Thin: zod first, then the member's own session calls the definer functions, which check the member again and answer with a
+// code (BA001-BA007, CR007), shown in words (CODE_MESSAGES).
+// The service role (Ruling EN367, refresh §T10; pinned in tests/unit/admin-client-guard.test.ts) is used here only after the member's own
+// session has read the audit through row-level security: to sign a screenshot's upload or download in the private audit-evidence bucket,
+// and to write a person check's findings, rebuilt here from the stored rows (carry C186: no member sends a finding sentence).
+import { randomUUID } from "node:crypto";
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { type ObservationRow, OBSERVATION_FIELDS, type PersonCheck, personFindings, SOCIAL_NETWORKS, socialField, type TestRow } from "@/lib/business-audit/people";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import type { Json } from "@/lib/database.types";
 import { findPlaces, type LiveGoogle, liveGoogle, type PlaceCandidate } from "@/lib/business-audit/google";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { normaliseAuditUrl } from "@/lib/business-audit/parse";
 import { kickAuditWorker } from "@/lib/business-audit/server";
 import { perMinute } from "@/lib/rate-limit";
-import { attempt, begin, blankText, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
+import { attempt, begin, blankText, dbFailure, fail, phone, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const done = <T>(data: T): ActionResult<T> => {
@@ -120,6 +128,187 @@ export async function showGoogleData(input: z.input<typeof showSchema>): Promise
     const live = await liveGoogle(supabase, data.clientId, data.auditId);
     if (live.state === "error") console.error("audit live data failed", { audit: data.auditId, code: live.code });
     return { ok: true, data: live };
+  });
+}
+
+// ---------------------------------------------------------------- person checks (Task 10)
+
+const at = z.iso.datetime({ offset: true, error: "Enter a date and time" });
+const EVIDENCE_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" } as const;
+// a screenshot of this audit's own folder, as beginEvidenceUpload names it (the table's check says the same)
+const evidencePath = (clientId: number, auditId: number, path: string | null | undefined) =>
+  !path || new RegExp(`^${clientId}/${auditId}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(png|jpg|webp)$`).test(path);
+
+// The audit as the member's session reads it (row-level security), still open to people (running or in review).
+async function openAudit(supabase: Supabase, clientId: number, auditId: number) {
+  const { data, error } = await supabase.from("business_audits").select("id, status").eq("client_id", clientId).eq("id", auditId).maybeSingle();
+  if (error) throw dbFailure(error, "load the audit");
+  if (!data) throw fail("Audit not found.");
+  if (data.status !== "running" && data.status !== "review") throw fail("This audit is reviewed; start a new one.");
+}
+
+// A person check's findings, rebuilt from the rows the member's session reads, then written with the service role for this client only
+// (business_audit_findings_replace is the service role's). The browser never sends a finding.
+async function rebuild(supabase: Supabase, clientId: number, auditId: number, checks: PersonCheck[]) {
+  const [tests, observations, client] = await Promise.all([
+    supabase.from("business_audit_tests").select("id, channel, placed_at, outside_hours, outcome, answer_seconds, reply_at, checked_until, evidence_id").eq("client_id", clientId).eq("audit_id", auditId),
+    supabase.from("business_audit_observations").select("check_key, field, value, seen_at, evidence_id").eq("client_id", clientId).eq("audit_id", auditId),
+    supabase.from("clients").select("timezone").eq("id", clientId).maybeSingle(),
+  ]);
+  for (const read of [tests, observations, client]) if (read.error) throw dbFailure(read.error, "load the person checks");
+  const rows = { tests: (tests.data ?? []) as TestRow[], observations: (observations.data ?? []) as ObservationRow[] };
+  const zone = client.data?.timezone || "UTC";
+  const db = scopedDb(createAdminSupabase(), clientId);
+  for (const check of checks) {
+    const findings = personFindings(check, rows, new Date(), zone);
+    const { error } = await db.rpc("business_audit_findings_replace", { p_audit_id: auditId, p_check_key: check, p_findings: findings as unknown as Json });
+    if (error) throw dbFailure(error, "save the findings");
+  }
+}
+
+const OUTCOMES = ["answered_live", "voicemail", "rang_out", "busy", "phone_menu", "not_textable", "not_delivered", "replied", "auto_reply", "no_reply", "waiting"] as const;
+const testSchema = z
+  .object({
+    clientId: recordId(),
+    auditId: recordId(),
+    channel: z.enum(["call", "text"]),
+    toNumber: phone,
+    placedAt: at,
+    outsideHours: z.boolean().nullish(),
+    outcome: z.enum(OUTCOMES, { error: "Choose what happened" }),
+    answerSeconds: z.int({ error: "Enter whole seconds" }).min(0, "Use 0 or more").max(600, "Use 600 seconds or fewer").nullish(),
+    replyAt: at.nullish(),
+    note: blankText(300).nullish(),
+    storagePath: z.string().max(200).nullish(),
+  })
+  .refine((t) => t.toNumber, { error: "Enter the number you called or texted", path: ["toNumber"] })
+  .refine((t) => evidencePath(t.clientId, t.auditId, t.storagePath), { error: "The screenshot is not this audit's", path: ["storagePath"] });
+
+/** Logs a person's test call or text (from an ordinary phone), then rebuilds that check's findings from the stored tests. */
+export async function logAuditTest(input: z.input<typeof testSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(testSchema, input);
+    const { error } = await supabase.rpc("business_audit_test_log", {
+      p_client_id: data.clientId, p_audit_id: data.auditId, p_channel: data.channel, p_to_number: data.toNumber!, p_placed_at: data.placedAt,
+      p_outside_hours: orNull(data.outsideHours), p_outcome: data.outcome, p_answer_seconds: orNull(data.answerSeconds), p_reply_at: orNull(data.replyAt),
+      p_note: orNull(data.note), p_storage_path: orNull(data.storagePath),
+    });
+    if (error) throw dbFailure(error, "log the test");
+    await rebuild(supabase, data.clientId, data.auditId, ["response", "ads"]); // ads: its side-by-side sentence names a missed call
+    return done(true as const);
+  });
+}
+
+const followSchema = z
+  .object({ clientId: recordId(), auditId: recordId(), testId: recordId(), replyAt: at.nullish(), checkedUntil: at.nullish() })
+  .refine((f) => f.replyAt || f.checkedUntil, { error: "Enter when they answered, or that no one has yet", path: ["replyAt"] });
+
+/** A missed call's call back or a text's first reply, or how long a person has looked for one; then the findings again. */
+export async function followUpAuditTest(input: z.input<typeof followSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(followSchema, input);
+    const { error } = await supabase.rpc("business_audit_test_follow_up", {
+      p_client_id: data.clientId, p_audit_id: data.auditId, p_test_id: data.testId, p_reply_at: orNull(data.replyAt), p_checked_until: orNull(data.checkedUntil),
+    });
+    if (error) throw dbFailure(error, "save the follow-up");
+    await rebuild(supabase, data.clientId, data.auditId, ["response", "ads"]);
+    return done(true as const);
+  });
+}
+
+// A field's value as a person types it: a count, a rating (0 to 5, one decimal) or a calendar date.
+const fieldValue = (type: "number" | "date" | "count_of_10", field: string) =>
+  type === "date"
+    ? z.iso.date({ error: "Enter a date" })
+    : field === "rating"
+      ? z.coerce.number({ error: "Enter a number" }).min(0, "Use 0 to 5").max(5, "Use 0 to 5").transform((n) => Math.round(n * 10) / 10)
+      : z.coerce.number({ error: "Enter a whole number" }).int("Enter a whole number").min(0, "Use 0 or more")
+          .max(type === "count_of_10" ? 10 : 1_000_000, type === "count_of_10" ? "Use 0 to 10" : "Use a smaller number");
+const FIELD_TYPES = new Map<string, { check: "reviews" | "ads" | "social"; type: "number" | "date" | "count_of_10" }>([
+  ...OBSERVATION_FIELDS.reviews.map((f) => [f.field, { check: "reviews" as const, type: f.type }] as const),
+  ...OBSERVATION_FIELDS.ads.map((f) => [f.field, { check: "ads" as const, type: f.type }] as const),
+  ...(Object.keys(SOCIAL_NETWORKS) as (keyof typeof SOCIAL_NETWORKS)[]).map((n) => [socialField(n).field, { check: "social" as const, type: "date" as const }] as const),
+]);
+const observeSchema = z
+  .object({
+    clientId: recordId(),
+    auditId: recordId(),
+    check: z.enum(["reviews", "ads", "social"]),
+    values: z.record(z.string().max(60), z.string().trim().max(20)),
+    seenAt: at,
+    note: blankText(300).nullish(),
+    storagePath: z.string().max(200).nullish(),
+  })
+  .transform((o, ctx) => {
+    const values: Record<string, number | string> = {};
+    for (const [field, raw] of Object.entries(o.values)) {
+      const known = FIELD_TYPES.get(field);
+      if (!known || known.check !== o.check) {
+        ctx.issues.push({ code: "custom", message: "Not a field of this check", path: ["values", field], input: field });
+        continue;
+      }
+      if (raw === "") continue; // left blank: not seen
+      const parsed = fieldValue(known.type, field).safeParse(raw);
+      if (!parsed.success) ctx.issues.push({ code: "custom", message: parsed.error.issues[0]!.message, path: ["values", field], input: raw });
+      else values[field] = parsed.data;
+    }
+    if (Object.keys(values).length === 0) ctx.issues.push({ code: "custom", message: "Fill in at least one field", path: ["values"], input: o.values });
+    if (!evidencePath(o.clientId, o.auditId, o.storagePath)) ctx.issues.push({ code: "custom", message: "The screenshot is not this audit's", path: ["storagePath"], input: o.storagePath });
+    return { ...o, values };
+  });
+
+/** Keeps what a person saw on the public listing, the ad libraries or a profile (typed by hand), then rebuilds that check's findings. */
+export async function recordAuditObservation(input: z.input<typeof observeSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(observeSchema, input);
+    for (const [field, value] of Object.entries(data.values)) {
+      const { error } = await supabase.rpc("business_audit_observe", {
+        p_client_id: data.clientId, p_audit_id: data.auditId, p_check_key: data.check, p_field: field, p_value: value, p_seen_at: data.seenAt,
+        p_note: orNull(data.note), p_storage_path: orNull(data.storagePath),
+      });
+      if (error) throw dbFailure(error, "save what you saw");
+    }
+    await rebuild(supabase, data.clientId, data.auditId, [data.check]);
+    return done(true as const);
+  });
+}
+
+const uploadSchema = z.object({
+  clientId: recordId(),
+  auditId: recordId(),
+  mime: z.enum(Object.keys(EVIDENCE_TYPES) as [keyof typeof EVIDENCE_TYPES], { error: "Choose a PNG, JPEG or WebP image" }),
+});
+
+/** A signed upload for a person's screenshot into this audit's own folder of the private bucket (a Server Action body caps at 1 MB). */
+export async function beginEvidenceUpload(input: z.input<typeof uploadSchema>): Promise<ActionResult<{ path: string; token: string }>> {
+  return attempt<{ path: string; token: string }>(async () => {
+    const { data, supabase } = await begin(uploadSchema, input);
+    await openAudit(supabase, data.clientId, data.auditId); // row-level security first
+    const path = `${data.clientId}/${data.auditId}/${randomUUID()}.${EVIDENCE_TYPES[data.mime]}`;
+    const admin = createAdminSupabase();
+    const signed = await admin.storage.from("audit-evidence").createSignedUploadUrl(path);
+    if (signed.error) {
+      console.error("audit evidence upload not signed", { audit: data.auditId });
+      throw fail("Could not reach the file store. Please try again.");
+    }
+    return { ok: true, data: { path: signed.data.path, token: signed.data.token } };
+  });
+}
+
+const fileSchema = z.object({ clientId: recordId(), evidenceId: recordId() });
+const EVIDENCE_URL_SECONDS = 60; // [A] long enough to open it, as the vault's
+
+/** A one-minute address of a screenshot the member reaches (row-level security reads its evidence row first). */
+export async function evidenceFileUrl(input: z.input<typeof fileSchema>): Promise<ActionResult<{ url: string }>> {
+  return attempt<{ url: string }>(async () => {
+    const { data, supabase } = await begin(fileSchema, input);
+    const { data: row, error } = await supabase.from("business_audit_evidence").select("storage_path").eq("client_id", data.clientId).eq("id", data.evidenceId).maybeSingle();
+    if (error) throw dbFailure(error, "load the evidence");
+    if (!row?.storage_path) throw fail("This evidence has no file.");
+    const admin = createAdminSupabase();
+    const signed = await admin.storage.from("audit-evidence").createSignedUrl(row.storage_path, EVIDENCE_URL_SECONDS);
+    if (signed.error) throw fail("Could not reach the file store. Please try again.");
+    return { ok: true, data: { url: signed.data.signedUrl } };
   });
 }
 

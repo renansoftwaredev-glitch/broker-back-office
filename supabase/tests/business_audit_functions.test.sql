@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(56);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -49,11 +49,11 @@ select
   (select id from companies where name = 'Lumen Aesthetics') as co,
   (select o.id from opportunities o join clients k on k.id = o.client_id where k.name = 'A') as deal,
   (select o.id from opportunities o join clients k on k.id = o.client_id where k.name = 'B') as deal_b;
-grant select on fx to authenticated;
+grant select on fx to authenticated, service_role;
 create temp table started (id bigint);
 create temp table second_start (id bigint);
 create temp table demo_start (id bigint);
-grant all on started, second_start, demo_start to authenticated;
+grant all on started, second_start, demo_start to authenticated, service_role;
 create function pg_temp.as_user(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
 $$;
@@ -134,6 +134,11 @@ select is((select count(*) from tasks where title = 'Audit: check for a call bac
            and assignee_user_id = '77777777-7777-7777-7777-777777777777'), 1::bigint, 'a missed call creates the call-back check due 48 hours after it');
 select is((select array[kind, note, recorded_by::text] from business_audit_evidence where audit_id = (select id from started) and check_key = 'response'),
   array['person', 'Rang 8 times', '77777777-7777-7777-7777-777777777777'], 'the test is kept with a person''s evidence');
+-- carry C186 (Audit Task 10): no member stores a finding sentence; the server writes the person checks' findings with the service role
+select throws_ok($$select business_audit_findings_replace((select a from fx), (select id from started), 'response', '[]')$$, '42501', null,
+  'a member cannot call business_audit_findings_replace (C186)');
+reset role;
+set local role service_role;
 select throws_ok($$select business_audit_findings_replace((select a from fx), (select id from started), 'speed', '[]')$$, '22023', null,
   'people cannot replace automated findings');
 select lives_ok($$select business_audit_findings_replace((select a from fx), (select id from started), 'response', jsonb_build_array(jsonb_build_object(
@@ -143,6 +148,16 @@ select lives_ok($$select business_audit_findings_replace((select a from fx), (se
 select is((select status from business_audit_checks where audit_id = (select id from started) and check_key = 'response'), 'done', 'and the check is done once a test is logged');
 select throws_ok($$select business_audit_findings_replace((select a from fx), (select id from started), 'ads', '[{"key": "no_ads_seen", "kind": "lack", "severity": 2, "sentence": "x", "values": [], "evidence_ids": [], "measured_at": "2026-10-22T00:00:00Z"}]')$$,
   'BA005', 'Every gap needs its evidence.', 'a person''s lack without evidence is refused');
+reset role;
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+set local role authenticated;
+-- a missed call's follow-up: no call back by a time, or the time it came (BA007: never before the test, never in the future)
+select throws_ok($$select business_audit_test_follow_up((select a from fx), (select id from started), (select id from business_audit_tests where audit_id = (select id from started)),
+  null, now() + interval '1 hour')$$, 'BA007', null, 'a follow-up in the future is refused');
+select lives_ok($$select business_audit_test_follow_up((select a from fx), (select id from started), (select id from business_audit_tests where audit_id = (select id from started)),
+  null, now())$$, 'a person records that no one called back yet');
+select is((select checked_until is not null and reply_at is null from business_audit_tests where audit_id = (select id from started)), true,
+  'the test keeps how long the person looked');
 select throws_ok($$select business_audit_observe((select a from fx), (select id from started), 'reviews', 'rating', '4.6', now() + interval '1 hour', null, null)$$,
   'BA007', null, 'an observation in the future is refused');
 select lives_ok($$select business_audit_observe((select a from fx), (select id from started), 'reviews', 'rating', '4.6', now(), null, null)$$, 'an observation is kept');
@@ -206,7 +221,7 @@ reset role;
 
 -- every new public function: members call it, anon never
 select is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'business_audit%'
-           and p.proname not in ('business_audit_claim', 'business_audit_check_save')
+           and p.proname not in ('business_audit_claim', 'business_audit_check_save', 'business_audit_findings_replace')
            and (has_function_privilege('anon', p.oid, 'execute') or not has_function_privilege('authenticated', p.oid, 'execute')
                 or not p.prosecdef or not p.proconfig @> array['search_path=""'])), 0::bigint,
   'the people functions are definers with an empty search path, for members only');

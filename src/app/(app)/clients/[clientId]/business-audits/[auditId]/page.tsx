@@ -2,10 +2,13 @@ import { CircleAlert, CircleCheck, CircleSlash, Clock, FileText, LoaderCircle, t
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { AuditRefresh, DeleteAudit, DismissFinding, ReopenFinding } from "@/components/business-audit/audit-controls";
+import { ViewScreenshot } from "@/components/business-audit/evidence-upload";
 import { LiveGooglePanel } from "@/components/business-audit/live-google-panel";
+import { PersonChecks } from "@/components/business-audit/person-checks";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
 import { auditClient } from "@/lib/business-audit/gate";
+import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { type AuditEvidence, type AuditFinding, getAudit } from "@/lib/business-audit/load";
 import { CHECK_STATUS, type CheckStatus, FINDING_KIND } from "@/lib/business-audit/words";
 import { getClientPowers, parseId } from "@/lib/data/load";
@@ -20,7 +23,7 @@ const STATUS_ICONS: Record<CheckStatus, LucideIcon> = { queued: Clock, running: 
 // An address as people read it: the host and its path, with no scheme and no lone "/".
 const shortUrl = (url: string) => (URL.canParse(url) ? `${new URL(url).host}${new URL(url).pathname === "/" ? "" : new URL(url).pathname}` : url);
 
-function Evidence({ item, zone }: { item: AuditEvidence; zone: string }) {
+function Evidence({ item, zone, clientId }: { item: AuditEvidence; zone: string; clientId: number }) {
   const at = formatDateTime(item.capturedAt, zone);
   if (item.kind === "pages_read") {
     return item.pages.length === 0 ? <p>No page was read in full ({at}).</p> : (
@@ -32,8 +35,12 @@ function Evidence({ item, zone }: { item: AuditEvidence; zone: string }) {
   }
   if (item.kind === "page") return <p className="[overflow-wrap:anywhere]">{`The page ${item.url ? shortUrl(item.url) : ""}, read ${at}`}{item.quote ? `: “${item.quote}”` : ""}</p>;
   if (item.kind === "api") return <p>{`${item.note ?? "A service"}, run ${at}`}</p>;
-  if (item.kind === "screenshot") return <p>{`A mobile screenshot from ${item.note ?? "the speed test"}, taken ${at}`}</p>;
-  return <p className="[overflow-wrap:anywhere]">{`${item.note ?? "Noted by a person"} (${at})`}</p>;
+  if (item.kind === "screenshot") return <p>{`A mobile screenshot from ${item.note ?? "the speed test"}, taken ${at}`} <ViewScreenshot clientId={clientId} evidenceId={item.id} /></p>;
+  return (
+    <p className="[overflow-wrap:anywhere]">
+      {`${item.note ?? "Noted by a person"} (${at})`}{item.file && <> <ViewScreenshot clientId={clientId} evidenceId={item.id} /></>}
+    </p>
+  );
 }
 
 function Finding({ finding, clientId, zone, frozen }: { finding: AuditFinding; clientId: number; zone: string; frozen: boolean }) {
@@ -46,7 +53,7 @@ function Finding({ finding, clientId, zone, frozen }: { finding: AuditFinding; c
       {finding.evidence.length > 0 && (
         <details className="text-[0.8125rem] text-muted-foreground">
           <summary className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-foreground"><FileText aria-hidden="true" className="size-3.5" />Proof</summary>
-          <div className="mt-1 flex flex-col gap-1">{finding.evidence.map((e) => <Evidence key={e.id} item={e} zone={zone} />)}</div>
+          <div className="mt-1 flex flex-col gap-1">{finding.evidence.map((e) => <Evidence key={e.id} item={e} zone={zone} clientId={clientId} />)}</div>
         </details>
       )}
       {!frozen && <DismissFinding clientId={clientId} findingId={finding.id} sentence={finding.sentence} />}
@@ -100,6 +107,7 @@ export default async function AuditPage({ params }: PageProps<"/clients/[clientI
       </p>
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="flex min-w-0 flex-col gap-6">
         <section aria-labelledby="found-title" className="card flex min-w-0 flex-col gap-4 p-5">
           <h2 id="found-title" className="section-title">What we found</h2>
           {audit.parts.length === 0 && <p className="meta">{waiting ? "Nothing yet. Findings show here as the checks finish." : "No open finding."}</p>}
@@ -124,6 +132,8 @@ export default async function AuditPage({ params }: PageProps<"/clients/[clientI
             </details>
           )}
         </section>
+        {!frozen && <PersonChecks audit={audit} clientId={clientId} zone={zone} question={INDUSTRY_AUDITS[audit.packKey ?? ""]?.test_question ?? null} />}
+        </div>
 
         <div className="flex min-w-0 flex-col gap-6">
         <section aria-labelledby="checks-title" className="card flex min-w-0 flex-col gap-3 p-5">

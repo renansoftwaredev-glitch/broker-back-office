@@ -32,3 +32,11 @@ export const AUDIT_MONTHLY_CAP = 200;
 // and a missed test call is checked for a call back 48 hours later (OB's example). Both in business_audit_start and _test_log.
 export const AFTER_HOURS_CALL_LOCAL = "19:30";
 export const CALLBACK_WINDOW_HOURS = 48;
+
+// [A] spec §5.5, §5.6, §5.9 (Audit Task 10): a text's first reply after an hour is slow; fewer than half of the 10 newest reviews with an
+// owner reply is a gap; a newest review older than 90 days, or a linked profile with no post in 30 days, is stale. Each reads in the
+// report as what was seen, never as a rate.
+export const TEXT_SLOW_MINUTES = 60;
+export const REVIEWS_REPLY_SHARE_MIN = 0.5;
+export const REVIEWS_STALE_DAYS = 90;
+export const SOCIAL_INACTIVE_DAYS = 30;
