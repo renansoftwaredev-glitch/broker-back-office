@@ -9,7 +9,7 @@ describe("clientMenu", () => {
   it("holds only the client's jobs, grouped by job, in the order of the day", () => {
     const groups = clientMenu(7, { funding: false });
     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Automate", "Get paid"]);
-    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Conversations", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
+    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
     expect(clientFooter(7).map((i) => i.label)).toEqual(["Settings", "Agency HQ"]);
   });
   it("adds the funding group on a funding client, its hub items gated by the plan", () => {
@@ -29,7 +29,7 @@ describe("clientMenu", () => {
   });
   it("shows Audits under Customers after Deals only in the agency's own ai-agency account (Audit Task 8)", () => {
     const customers = clientMenu(7, { funding: false, audits: true })[1]!;
-    expect(customers.items.map((i) => i.label)).toEqual(["Contacts", "Deals", "Audits", "Conversations", "Reviews"]);
+    expect(customers.items.map((i) => i.label)).toEqual(["Contacts", "Deals", "Audits", "Calendar", "Conversations", "Reviews"]);
     expect(customers.items[2]).toMatchObject({ href: "/clients/7/business-audits", below: true });
     expect(labels(clientMenu(7, { funding: false }))).not.toContain("Audits");
     expect(hasAudits("ai-agency", { all: true, modules: [] })).toBe(true);
@@ -37,6 +37,12 @@ describe("clientMenu", () => {
     expect(hasAudits("hvac", { all: true, modules: [] })).toBe(false);
     expect(hasAudits("ai-agency", undefined)).toBe(false);
   });
+  it("shows Calendar under Customers, before Conversations, on the calendar module (Task R5a-3)", () => {
+    const customers = clientMenu(7, { funding: false })[1]!.items;
+    expect(customers.find((i) => i.label === "Calendar")).toMatchObject({ href: "/clients/7/calendar", module: "calendar" });
+    expect(customers.map((i) => i.label).indexOf("Calendar")).toBe(customers.map((i) => i.label).indexOf("Conversations") - 1);
+  });
+
   it("shows Conversations under Customers with its unread count, on the inbox module (Task R4a-1)", () => {
     const conversations = clientMenu(7, { funding: false })[1]!.items.find((i) => i.label === "Conversations");
     expect(conversations).toMatchObject({ href: "/clients/7/conversations", count: "unread", module: "inbox" });

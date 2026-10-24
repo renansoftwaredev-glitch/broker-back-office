@@ -1,5 +1,5 @@
 import {
-  Ban, BadgeCheck, Building2, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
+  Ban, BadgeCheck, Building2, CalendarDays, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -62,6 +62,8 @@ export function clientMenu(clientId: number, { funding, audits = false }: { fund
         { href: `${base}/pipelines`, label: "Deals", icon: SquareKanban, below: true, also: [`${base}/opportunities`] },
         // a prospect's website, listing and phone answers checked before a sales call (Audit Task 8): Trifecta's own account only
         ...(audits ? [{ href: `${base}/business-audits`, label: "Audits", icon: ScanSearch, below: true }] : []),
+        // the Calendar (Task R5a-3): a core module (EN368 #5), so every client has it
+        { href: `${base}/calendar`, label: "Calendar", icon: CalendarDays, module: "calendar" },
         // the inbox (Task R4a-1): its count is the client's unread conversations; a core module (Ruling EN260), so every client has it
         { href: `${base}/conversations`, label: "Conversations", icon: MessageSquareText, module: "inbox", count: "unread" },
         { href: `${base}/reviews`, label: "Reviews", icon: Star, below: true },
