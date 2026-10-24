@@ -134,3 +134,54 @@ It was seen failing with the page mutated to ignore `?deal=`.
 6. **M1 leaves some things running.** It skips only due checks of the claimed keys, at claim time. A read already in flight finishes, and an opted-out audit's person tasks stay open.
 7. **The M7 test's time zone is picked at run time.** It chooses an `Etc/GMT…` zone where it is already 19:31–23:58, so the test is deterministic whatever the clock (fixed offsets, no daylight saving).
 8. **The new migrations are dated `20261024…`.** That is the CLI's UTC stamp. They sort after feat's newest and after R5a-2's `20261023021619`.
+
+## Round 2 (re-review 1 minors R1 and R2)
+
+**Status:** DONE. Pushed `origin/feat/lane2-audit-b` 35ccb8d2..**25b0b5ab** (fast-forward). No Playwright and no full suite were run: lane 1 holds `e2e.lock` for its gate.
+
+| Hash | Fix | Subject (short) |
+|---|---|---|
+| 56df5b7e | R1 | test: the I1 int test no longer races the claim |
+| 25b0b5ab | R2 | concurrent claims cannot deadlock: every check update picks its rows with skip locked; audits settle in id order |
+
+**R1 (`tests/integration/audit-worker.test.ts`, `tests/integration/mocks/site.ts`).**
+- The site mock gains `hang: true`: an address that never answers. `close()` now also calls `closeAllConnections()`, so a hanging request cannot hold it.
+- The I1 test no longer uses a short budget. It runs the full default budget, the http robots.txt answers 404 (open), and the plain address `http://lumen.example/` hangs until the reader's own 10 s timeout. The probe is then `READER_TIMEOUT`, which means unknown.
+- The test asserts:
+  - all four requests were asked;
+  - `basics` is done;
+  - there is no `no_https_redirect` finding.
+- Nothing depends on how fast the claim runs. The test takes about 13 s.
+- **Seen failing with the I1 fix reverted:** with the probe line set back to `protocol === "https:"`, `no_https_redirect` is present (1 failed). The line was restored afterwards.
+
+**R2 (migration `20261024013922_business_audit_claim_skip_locked`).**
+- `business_audit_claim` is re-created from its newest body (`20261024010840`). It is still `security definer` with `search_path=''`, keeps the same signature (no overload), and restates the revoke from public, anon and authenticated and the grant to service_role.
+- The opted-out step now picks its rows in a CTE, `order by k.id for update of k skip locked`, and then updates by id. This is the same lock order as the due-checks step below it.
+- **Beyond the brief:** the lost-check (`CHECK_LOST`) sweep had the same unlocked `update`, and it races the same way when two claims run at once. It gets the same pattern.
+- The audits touched by those two steps are collected and settled once, `order by a.id`. Before, they settled per row in two separate loops, which could lock audit rows in two orders.
+- A row the other claim holds is left to that claim, or to the next run. Each check is still changed by one claim only.
+- **Test:** a pgTAP pin in `business_audit_worker.test.sql`, now 31 tests. In `pg_get_functiondef` of the claim:
+  - `update public.business_audit_checks k` appears 3 times;
+  - `order by k.id for update of k skip locked` appears 3 times;
+  - the id-ordered settle loop appears once.
+- **Seen failing first:** against the round 1 body it read have `{3,1,0}`, want `{3,3,1}`.
+- The behavioural tests for lost, opted out, claimed and settle-to-review still pass on the new body.
+
+**Tests (focused):**
+
+| Suite | Result |
+|---|---|
+| pgTAP: `business_audit_worker` (31), `business_audit_functions` (52), `business_audits` (27) | **110/110 PASS** |
+| pgTAP guards: `schema`, `access`, `rls` | **150/150 PASS** |
+| Int: `tests/integration/audit-worker.test.ts` | **10/10 passed** (run after each fix) |
+| tsc `--noEmit` | 0 errors |
+| eslint on the two R1 files | 0 problems |
+| gen:types | no diff |
+
+**Newest body now:**
+- `business_audit_claim`: `20261024013922`;
+- `business_audit_start` and `business_audit_delete`: unchanged, `20261024011745`.
+
+**Not done:**
+- R3 (other start pages declare `maxDuration = 120`) is a carry. No such page exists yet.
+- The skip-locked claim was pinned, not run as a two-session test: the int helpers have no direct Postgres client (only the CLI), so I did not build one.
