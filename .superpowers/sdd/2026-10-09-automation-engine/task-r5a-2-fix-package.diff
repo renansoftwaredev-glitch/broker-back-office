@@ -1,0 +1,868 @@
+diff --git a/src/app/(app)/agency/audit/page.tsx b/src/app/(app)/agency/audit/page.tsx
+index 068d6d59..21ef926d 100644
+--- a/src/app/(app)/agency/audit/page.tsx
++++ b/src/app/(app)/agency/audit/page.tsx
+@@ -147,7 +147,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
+       cell: (entry) => {
+         const { words, href: to } = about(entry);
+         // Settings-area rows only: a team row's before and after hold ids, which the Who and About columns already name.
+-        const changes = SETTINGS_ACTION.test(entry.action) ? auditDiff(entry.before, entry.after) : [];
++        const changes = SETTINGS_ACTION.test(entry.action) ? auditDiff(entry.before, entry.after, who) : [];
+         return (
+           <div className="flex flex-col gap-0.5">
+             {to ? <AppLink href={to}>{words}</AppLink> : <span className="text-muted-foreground">{words}</span>}
+diff --git a/src/app/(app)/clients/[clientId]/settings/layout.tsx b/src/app/(app)/clients/[clientId]/settings/layout.tsx
+index 9510b9b4..265b6bac 100644
+--- a/src/app/(app)/clients/[clientId]/settings/layout.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/layout.tsx
+@@ -1,4 +1,4 @@
+-import { SettingsNav } from "@/components/client-sections";
++import { SettingsNav, StaffSettingsNote } from "@/components/client-sections";
+ import { PageHeader } from "@/components/page-header";
+ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+ import { settingsFor } from "@/lib/nav";
+@@ -14,7 +14,7 @@ export default async function SettingsLayout({ children, params }: LayoutProps<"
+     <div className="flex flex-col gap-6">
+       <PageHeader title="Settings" intro="How this business is set up: details, connections, team and plan." />
+       {/* Sync stays usable by staff (spec §8.1). */}
+-      {!admin && <p className="meta">You can view these settings and start or cancel a GoHighLevel sync. Only owners and admins can change them.</p>}
++      {!admin && <StaffSettingsNote />}
+       <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-10">
+         <SettingsNav clientId={clientId} groups={settingsFor({ admin, packKey: client.pack_key })} />
+         <div className="flex min-w-0 flex-1 flex-col gap-6">{children}</div>
+diff --git a/src/components/calendars/calendar-list.tsx b/src/components/calendars/calendar-list.tsx
+index f1c87cf4..2b5ed979 100644
+--- a/src/components/calendars/calendar-list.tsx
++++ b/src/components/calendars/calendar-list.tsx
+@@ -10,7 +10,7 @@ import { Chip } from "@/components/ui/chip";
+ import { type DataColumn, DataList } from "@/components/ui/data-list";
+ import { RowMenu } from "@/components/ui/row-menu";
+ import { useSubmit } from "@/components/use-submit";
+-import { archiveCalendar, deleteCalendar, saveCalendar, setCalendarMembers } from "@/lib/actions/calendars";
++import { archiveCalendar, deleteCalendar, duplicateCalendar } from "@/lib/actions/calendars";
+ import { CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, type LocationKind, typeLabel, uniqueSlug } from "@/lib/calendars/words";
+ import { CalendarWizard, type WizardData } from "./calendar-wizard";
+ import { CalendarsHead, CalendarTabs, type CalendarRow, ConfirmDelete, emailOf, openModal, Panel, Swatch } from "./shared";
+@@ -73,17 +73,19 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
+   async function duplicate(c: CalendarRow) {
+     setSaid("");
+     const name = `${c.name.slice(0, 73)} (copy)`;
++    // the copy and its people together, or no copy (fix round 1, m3)
+     const made = await submit(() =>
+-      saveCalendar({
+-        clientId: data.clientId, name, slug: uniqueSlug(c.slug, calendars.map((k) => k.slug)), type: c.type as CalendarType, ownerUserId: c.owner_user_id,
+-        description: c.description ?? "", serviceId: c.service_id, durationMin: c.duration_min, slotIntervalMin: c.slot_interval_min, bufferBeforeMin: c.buffer_before_min,
+-        bufferAfterMin: c.buffer_after_min, minNoticeMin: c.min_notice_min, maxDaysAhead: c.max_days_ahead, dailyCap: c.daily_cap,
+-        locationKind: c.location_kind as LocationKind, locationText: c.location_text ?? "", active: false, color: c.color as CalendarColor,
++      duplicateCalendar({
++        calendar: {
++          clientId: data.clientId, name, slug: uniqueSlug(c.slug, calendars.map((k) => k.slug)), type: c.type as CalendarType, ownerUserId: c.owner_user_id,
++          description: c.description ?? "", serviceId: c.service_id, durationMin: c.duration_min, slotIntervalMin: c.slot_interval_min, bufferBeforeMin: c.buffer_before_min,
++          bufferAfterMin: c.buffer_after_min, minNoticeMin: c.min_notice_min, maxDaysAhead: c.max_days_ahead, dailyCap: c.daily_cap,
++          locationKind: c.location_kind as LocationKind, locationText: c.location_text ?? "", active: false, color: c.color as CalendarColor,
++        },
++        members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })),
+       }),
+     );
+     if (!made) return;
+-    if (c.members.length > 0 && !(await submit(() => setCalendarMembers({ calendarId: made.id, members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })) }))))
+-      return;
+     setSaid(`Made ${name}. It is off until you turn it on.`);
+   }
+ 
+@@ -177,9 +179,9 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
+               <Search aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+               <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={CALENDAR_WORDS.search} aria-label={CALENDAR_WORDS.search} className="h-9 w-full rounded-md border border-input bg-card pr-3 pl-8 text-sm placeholder:text-muted-foreground" />
+             </div>
+-            <Filter label="Status" value={status} onChange={setStatus} options={[["active", "Active"], ["off", "Off"]]} />
+-            <Filter label="Type" value={type} onChange={setType} options={CALENDAR_TYPES.map((t) => [t.key, t.label])} />
+-            <Filter label="Owner" value={owner} onChange={setOwner} options={owners.map((m) => [m.userId, m.email])} />
++            <Filter label="Status" all="All statuses" value={status} onChange={setStatus} options={[["active", "Active"], ["off", "Off"]]} />
++            <Filter label="Type" all="All types" value={type} onChange={setType} options={CALENDAR_TYPES.map((t) => [t.key, t.label])} />
++            <Filter label="Owner" all="Anyone" value={owner} onChange={setOwner} options={owners.map((m) => [m.userId, m.email])} />
+           </div>
+           {shown.length === 0 ? (
+             <p className="px-4 py-8 text-center text-sm text-muted-foreground">{CALENDAR_WORDS.noMatch}</p>
+@@ -226,10 +228,12 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
+   );
+ }
+ 
+-function Filter({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: (readonly [string, string])[] }) {
++// Named by `label`; the empty choice says it shows them all (`all`), so it is never read as "Status, Status" (fix round 1, m5). Two to a
++// row on a phone, where "All statuses" would not fit three to a row.
++function Filter({ label, all, value, onChange, options }: { label: string; all: string; value: string; onChange: (value: string) => void; options: (readonly [string, string])[] }) {
+   return (
+-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 w-auto min-w-33 rounded-md border border-input bg-card px-3 text-sm max-md:min-w-0 max-md:flex-1">
+-      <option value="">{label}</option>
++    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 w-auto min-w-33 rounded-md border border-input bg-card px-3 text-sm max-md:min-w-0 max-md:flex-[1_1_calc(50%-0.25rem)]">
++      <option value="">{all}</option>
+       {options.map(([key, words]) => (
+         <option key={key} value={key}>{words}</option>
+       ))}
+diff --git a/src/components/calendars/calendar-wizard.tsx b/src/components/calendars/calendar-wizard.tsx
+index b027aa8d..f0fbcc2c 100644
+--- a/src/components/calendars/calendar-wizard.tsx
++++ b/src/components/calendars/calendar-wizard.tsx
+@@ -132,7 +132,8 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
+       title={editing ? `Edit ${calendar.name}` : CALENDAR_WORDS.newCalendar}
+       sub={
+         <>
+-          <p>{`Step ${at} of ${steps} · ${STEP_WORDS[step]}`}</p>
++          {/* announced when Next or a refusal changes the step, as focus stays on the button (fix round 1, m4) */}
++          <p aria-live="polite">{`Step ${at} of ${steps} · ${STEP_WORDS[step]}`}</p>
+           <div aria-hidden="true" className="mt-2.5 flex w-40 gap-1">
+             {Array.from({ length: steps }, (_, i) => (
+               <i key={i} className={cn("h-1 flex-1 rounded-sm", i < at ? "bg-primary" : "bg-border")} />
+diff --git a/src/components/calendars/schedules.tsx b/src/components/calendars/schedules.tsx
+index 35fe869b..bd02d7d0 100644
+--- a/src/components/calendars/schedules.tsx
++++ b/src/components/calendars/schedules.tsx
+@@ -142,7 +142,9 @@ export function Schedules({ clientId, schedules, calendars, team, businessHours,
+   );
+ }
+ 
+-function ScheduleDialog({ dialog, clientId, schedule, team, me, start, defaultZone, timeZones, onClose, onDone }: {
++// "Whose hours" is chosen when the schedule is made only: a calendar may book its person on it, so the database refuses to give it to
++// someone else then (BK013, fix round 1, I1).
++export function ScheduleDialog({ dialog, clientId, schedule, team, me, start, defaultZone, timeZones, onClose, onDone }: {
+   dialog: RefObject<HTMLDialogElement | null>; clientId: number; schedule: ScheduleRow | null; team: Team; me: SchedulesProps["me"]; start: HoursRow[]; defaultZone: string;
+   timeZones: string[]; onClose: () => void; onDone: (message: string) => void;
+ }) {
+@@ -166,7 +168,7 @@ function ScheduleDialog({ dialog, clientId, schedule, team, me, start, defaultZo
+       <form ref={formRef} noValidate onSubmit={onSubmit} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
+         <div className="grid gap-4 sm:grid-cols-2">
+           <TextField label="Name" id="sch-name" autoComplete="off" maxLength={80} value={name} error={err("name")} onChange={(e) => setName(e.target.value)} />
+-          {!me && (
++          {!me && !schedule && (
+             <SelectField label="Whose hours" id="sch-owner" value={owner} error={err("ownerUserId")} onChange={(e) => setOwner(e.target.value)}>
+               <option value="">The business</option>
+               {team.map((m) => (
+diff --git a/src/components/client-sections.tsx b/src/components/client-sections.tsx
+index cca9579e..baf5b0a8 100644
+--- a/src/components/client-sections.tsx
++++ b/src/components/client-sections.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { ArrowLeft } from "lucide-react";
+ import Link from "next/link";
+-import { usePathname } from "next/navigation";
++import { usePathname, useSelectedLayoutSegment } from "next/navigation";
+ import type { SettingsGroup } from "@/lib/nav";
+ 
+ const slug = (words: string) => words.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+@@ -49,3 +49,12 @@ export function SettingsNav({ clientId, groups }: { clientId: number; groups: Se
+     </>
+   );
+ }
++
++// Staff's line under the Settings header: they read these settings without changing them. Not on My availability and My calls, which are
++// each person's own and which staff change (Task R5a-2 fix round 1, m6).
++const OWN_PAGES = new Set(["my-availability", "my-calls"]);
++export function StaffSettingsNote() {
++  const page = useSelectedLayoutSegment();
++  if (page && OWN_PAGES.has(page)) return null;
++  return <p className="meta">You can view these settings and start or cancel a GoHighLevel sync. Only owners and admins can change them.</p>;
++}
+diff --git a/src/lib/actions/calendars.ts b/src/lib/actions/calendars.ts
+index a4045e19..f2283c6d 100644
+--- a/src/lib/actions/calendars.ts
++++ b/src/lib/actions/calendars.ts
+@@ -52,22 +52,23 @@ const calendarSchema = z
+   })
+   .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
+ 
++// A calendar's settings by their column names (calendar_save).
++const calendarRow = (data: z.output<typeof calendarSchema>) => ({
++  name: data.name, slug: data.slug, type: data.type, owner_user_id: data.ownerUserId ?? null, description: data.description ?? null,
++  service_id: data.serviceId ?? null, duration_min: data.durationMin, slot_interval_min: data.slotIntervalMin,
++  buffer_before_min: data.bufferBeforeMin, buffer_after_min: data.bufferAfterMin, min_notice_min: data.minNoticeMin,
++  max_days_ahead: data.maxDaysAhead, daily_cap: data.dailyCap ?? null, location_kind: data.locationKind,
++  location_text: data.locationText ?? null, active: data.active, color: data.color,
++});
++const calendarSaveFailure = (error: { code?: string; message?: string }) =>
++  error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
++
+ /** Creates a calendar (no id) or saves its settings. Returns its id. */
+ export async function saveCalendar(input: z.input<typeof calendarSchema>): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(calendarSchema, input);
+-    const { data: id, error } = await supabase.rpc("calendar_save", {
+-      p_client_id: data.clientId,
+-      p_id: idOrNew(data.id),
+-      p_calendar: {
+-        name: data.name, slug: data.slug, type: data.type, owner_user_id: data.ownerUserId ?? null, description: data.description ?? null,
+-        service_id: data.serviceId ?? null, duration_min: data.durationMin, slot_interval_min: data.slotIntervalMin,
+-        buffer_before_min: data.bufferBeforeMin, buffer_after_min: data.bufferAfterMin, min_notice_min: data.minNoticeMin,
+-        max_days_ahead: data.maxDaysAhead, daily_cap: data.dailyCap ?? null, location_kind: data.locationKind,
+-        location_text: data.locationText ?? null, active: data.active, color: data.color,
+-      },
+-    });
+-    if (error) throw error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
++    const { data: id, error } = await supabase.rpc("calendar_save", { p_client_id: data.clientId, p_id: idOrNew(data.id), p_calendar: calendarRow(data) });
++    if (error) throw calendarSaveFailure(error);
+     return done({ id: id as number });
+   });
+ }
+@@ -126,17 +127,43 @@ const membersSchema = z.object({
+     .refine((m) => new Set(m.map((x) => x.userId)).size === m.length, "List each person once"),
+ });
+ 
++const memberRows = (members: z.output<typeof membersSchema>["members"]) =>
++  members.map((m) => ({ user_id: m.userId, schedule_id: m.scheduleId, priority: m.priority, daily_max: m.dailyMax ?? null }));
++
+ /** Replaces who takes the calendar's bookings, each on a schedule of their own or of the business. */
+ export async function setCalendarMembers(input: z.input<typeof membersSchema>): Promise<ActionResult<true>> {
+   return attempt(async () => {
+     const { data, supabase } = await begin(membersSchema, input);
+-    const members = data.members.map((m) => ({ user_id: m.userId, schedule_id: m.scheduleId, priority: m.priority, daily_max: m.dailyMax ?? null }));
+-    const { error } = await supabase.rpc("calendar_members_set", { p_calendar: data.calendarId, p_members: members });
++    const { error } = await supabase.rpc("calendar_members_set", { p_calendar: data.calendarId, p_members: memberRows(data.members) });
+     if (error) throw dbFailure(error, "save who takes bookings");
+     return done(true as const);
+   });
+ }
+ 
++const duplicateSchema = z.object({ calendar: calendarSchema, members: membersSchema.shape.members });
++
++/**
++ * Duplicate in a calendar's ⋮ (Task R5a-2 fix round 1, m3): makes the copy (a new calendar), then gives it the same people. When the people
++ * fail, the copy is deleted again, so no copy is left that nobody takes bookings on. Returns the copy's id.
++ */
++// ponytail: a clean-up, not one transaction; if the delete fails too, the copy stays (it starts off, so nothing is booked on it).
++export async function duplicateCalendar(input: z.input<typeof duplicateSchema>): Promise<ActionResult<{ id: number }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(duplicateSchema, input);
++    const { data: made, error } = await supabase.rpc("calendar_save", { p_client_id: data.calendar.clientId, p_id: idOrNew(null), p_calendar: calendarRow(data.calendar) });
++    if (error) throw calendarSaveFailure(error);
++    const id = made as number;
++    if (data.members.length > 0) {
++      const { error: people } = await supabase.rpc("calendar_members_set", { p_calendar: id, p_members: memberRows(data.members) });
++      if (people) {
++        await supabase.rpc("calendar_delete", { p_id: id });
++        throw dbFailure(people, "copy who takes bookings");
++      }
++    }
++    return done({ id });
++  });
++}
++
+ const clientOnly = z.object({ clientId: recordId() });
+ 
+ /** The client's calendars (with their members), services and schedules (with their hours and overrides), as the member may read them. */
+@@ -196,7 +223,8 @@ export async function saveService(input: z.input<typeof serviceSchema>): Promise
+ 
+ const reorderSchema = z.object({ clientId: recordId(), ids: z.array(recordId()).min(1).max(1000) });
+ 
+-/** Puts the client's services in this order (Task R5a-2: Move up and Move down): each one whose place changed is saved with its new sort. */
++/** Puts the client's services in this order (Task R5a-2: Move up and Move down): each one whose place changed is saved with its new sort.
++ * `ids` lists every service of the client once; anything else (a stale or foreign list) reads as not found. */
+ // ponytail: one save per moved service, not one transaction; a failure halfway leaves the order part-way (the next move fixes it).
+ export async function reorderServices(input: z.input<typeof reorderSchema>): Promise<ActionResult<true>> {
+   return attempt(async () => {
+@@ -204,7 +232,8 @@ export async function reorderServices(input: z.input<typeof reorderSchema>): Pro
+     const read = await supabase.from("services").select("id, name, description, duration_min, price_cents, deposit_percent_bp, active, sort").eq("client_id", data.clientId);
+     if (read.error) throw dbFailure(read.error, "load the services");
+     const services = new Map((read.data ?? []).map((s) => [s.id, s]));
+-    if (data.ids.some((id) => !services.has(id))) throw fail(CODE_MESSAGES.BK010!);
++    // the whole list, each service once (fix round 1, m7): a part of it would give a left-out service the same place as a listed one
++    if (data.ids.length !== services.size || new Set(data.ids).size !== data.ids.length || data.ids.some((id) => !services.has(id))) throw fail(CODE_MESSAGES.BK010!);
+     for (const [sort, id] of data.ids.entries()) {
+       const s = services.get(id)!;
+       if (s.sort === sort) continue;
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index 478cc8df..206166b0 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -189,6 +189,8 @@ export const CODE_MESSAGES: Record<string, string> = {
+   BK010: "This was not found. Refresh the page.",
+   BK011: "A calendar books on this schedule. Choose another schedule for it first.",
+   BK012: "Choose a schedule of this person or of the business.",
++  // Task R5a-2 fix round 1 (I1): schedule_save does not give a schedule to a person while a calendar books someone else on it
++  BK013: "A calendar books someone else on this schedule. Give them another schedule on that calendar first, or keep whose hours these are.",
+ };
+ 
+ // Plain messages only: the database error text is never passed on to the user.
+diff --git a/src/lib/audit/diff.ts b/src/lib/audit/diff.ts
+index c37fad65..0bc5a0fa 100644
+--- a/src/lib/audit/diff.ts
++++ b/src/lib/audit/diff.ts
+@@ -8,11 +8,17 @@ const fields = (value: Json | null): Record<string, Field> => (value !== null &&
+ const text = (value: Field): string => (value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value));
+ 
+ // What an audit row changed, field by field, as text: every field of `before` or `after` whose value differs. A row that was added or
+-// deleted (one side null) lists each of its fields. Values are compared as JSON, so null and "" stay different.
+-export function auditDiff(before: Json | null, after: Json | null): { field: string; from: string; to: string }[] {
++// deleted (one side null) lists each of its fields. Values are compared as JSON, so null and "" stay different. `person` names a user id:
++// a calendar's `people` (Task R5a-2 fix round 1, m2) and its `owner_user_id` (fix round 2) are stored as user ids and shown by it.
++export function auditDiff(before: Json | null, after: Json | null, person?: (userId: string) => string): { field: string; from: string; to: string }[] {
+   const from = fields(before);
+   const to = fields(after);
++  const shown = (field: string, value: Field) =>
++    !person ? text(value)
++    : field === "people" && Array.isArray(value) ? value.map((id) => person(String(id))).join(", ")
++    : field === "owner_user_id" && typeof value === "string" ? person(value)
++    : text(value);
+   return [...new Set([...Object.keys(from), ...Object.keys(to)])]
+     .filter((field) => !IGNORED.has(field) && JSON.stringify(from[field] ?? null) !== JSON.stringify(to[field] ?? null))
+-    .map((field) => ({ field, from: text(from[field]), to: text(to[field]) }));
++    .map((field) => ({ field, from: shown(field, from[field]), to: shown(field, to[field]) }));
+ }
+diff --git a/src/lib/audit/labels.ts b/src/lib/audit/labels.ts
+index 70fb20e2..0b90fc7e 100644
+--- a/src/lib/audit/labels.ts
++++ b/src/lib/audit/labels.ts
+@@ -166,7 +166,7 @@ export const AUDIT_LABELS: Record<string, string> = {
+   "plan.addon_removed": "Removed an add-on",
+   "plan.ai_tier_set": "Changed the AI add-on",
+   "plan.internal_set": "Changed the own-account setting",
+-  // Settings → Calendars (Task R5a-2): calendar_members_set (the people by email) and calendar_archive (the calendar's name)
++  // Settings → Calendars (Task R5a-2): calendar_members_set (the people by user id, named on the Audit log page) and calendar_archive (the calendar's name)
+   "settings.calendar_members.update": "Changed who takes a calendar's bookings",
+   "calendar.turned_off": "Turned a calendar off",
+   "calendar.turned_on": "Turned a calendar on",
+diff --git a/supabase/migrations/20261024010036_calendar_settings_fix.sql b/supabase/migrations/20261024010036_calendar_settings_fix.sql
+new file mode 100644
+index 00000000..91fce6c0
+--- /dev/null
++++ b/supabase/migrations/20261024010036_calendar_settings_fix.sql
+@@ -0,0 +1,199 @@
++-- Task R5a-2 fix round 1 (review I1, m1, m2; Ruling EN378). A new migration: 20261023021619_calendar_settings.sql is not edited.
++--  I1. schedule_save (newest body: 20261023021619_calendar_settings.sql, same signature, grants restated, no overload) refuses to give a
++--      schedule to a person while a calendar books someone else on it (BK013). calendar_members_set already refuses a member on another
++--      person's schedule (BK012); without this, changing "Whose hours" moved those members onto the new person's hours, and the next save
++--      of their calendar failed. Giving it to the business stays allowed (anyone may book on the business's hours), as does a save that
++--      keeps the owner.
++--      Fix round 2 (EN380; this file edited in place while unpushed and on no shared database): the race between the two is closed.
++--      calendar_members_set (newest body: 20261023021619_calendar_settings.sql, same signature, grants restated, no overload) holds each
++--      schedule it names (for share) from before its BK012 check to its end, and schedule_save holds the schedule (for update) from before
++--      its BK013 check; whichever runs second waits, then sees the other's change. (The foreign key's own lock on an inserted member is
++--      taken only at the insert, after BK012 was checked against the old owner.)
++--  m1. private.audit_settings (newest body: 20261022144221_call_abroad.sql, revoke and comment restated) also drops location_text: a
++--      calendar's address, phone number or meeting link (which may carry a passcode) is a contact value, as a location's address and phone.
++--  m2. private.calendar_people_audit_row (newest body: 20261023021619_calendar_settings.sql) lists the people by user id, in order, as the
++--      team's audit rows do; the Audit log page names them from the agency's members (a removed member reads "Former member").
++
++-- ---------------------------------------------------------------- I1
++
++-- As in 20261023021619_calendar_settings.sql, except: a change of owner to a person is refused (BK013) while a calendar books someone
++-- else on this schedule. The schedule is held (for update, as before) from before that check, so calendar_members_set, which holds it
++-- for share, cannot put someone on it in between.
++create or replace function public.schedule_save(p_client_id bigint, p_id bigint, p_schedule jsonb) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_owner uuid;
++  v_old public.availability_schedules;
++  v_tz text := p_schedule ->> 'timezone';
++  v_id bigint;
++  v_rule jsonb;
++  v_before jsonb;
++begin
++  perform private.require_client_access(p_client_id);
++  if jsonb_typeof(p_schedule) is distinct from 'object' or jsonb_typeof(p_schedule -> 'rules') is distinct from 'array'
++     or jsonb_array_length(p_schedule -> 'rules') > 21 then
++    raise exception 'a schedule is an object with up to 21 ranges' using errcode = '22023';
++  end if;
++  v_owner := (p_schedule ->> 'owner_user_id')::uuid;
++  if p_id is not null then
++    select * into v_old from public.availability_schedules s where s.client_id = p_client_id and s.id = p_id for update;
++    if not found then
++      raise exception 'schedule not found' using errcode = 'BK010';
++    end if;
++    perform private.calendar_may_edit(p_client_id, v_old.owner_user_id);
++  end if;
++  perform private.calendar_may_edit(p_client_id, v_owner);
++  if p_id is not null and v_owner is not null and v_old.owner_user_id is distinct from v_owner
++     and exists (select 1 from public.calendar_members m where m.schedule_id = p_id and m.user_id <> v_owner) then
++    raise exception 'a calendar books someone else on this schedule' using errcode = 'BK013';
++  end if;
++  if v_tz is null or not exists (select 1 from pg_catalog.pg_timezone_names z where z.name = v_tz) then
++    raise exception 'choose a time zone' using errcode = '22023';
++  end if;
++  for v_rule in select x from jsonb_array_elements(p_schedule -> 'rules') x loop
++    if jsonb_typeof(v_rule) <> 'object' or (v_rule ->> 'weekday') !~ '^[0-6]$'
++       or coalesce(v_rule ->> 'opens', '') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
++       or coalesce(v_rule ->> 'closes', '') !~ '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
++       or (v_rule ->> 'closes')::time <= (v_rule ->> 'opens')::time then
++      raise exception 'a range needs a day and an opening before its closing' using errcode = 'BK009';
++    end if;
++  end loop;
++  if exists (select 1 from jsonb_array_elements(p_schedule -> 'rules') with ordinality a (v, n),
++                           jsonb_array_elements(p_schedule -> 'rules') with ordinality b (v, n)
++             where a.n <> b.n and a.v ->> 'weekday' = b.v ->> 'weekday'
++               and (b.v ->> 'opens')::time < (a.v ->> 'closes')::time and (a.v ->> 'opens')::time < (b.v ->> 'closes')::time)
++     or exists (select 1 from jsonb_array_elements(p_schedule -> 'rules') a group by a ->> 'weekday' having count(*) > 3) then
++    raise exception 'ranges of one day overlap' using errcode = 'BK009';
++  end if;
++  if p_id is null then
++    insert into public.availability_schedules (client_id, owner_user_id, name, timezone)
++    values (p_client_id, v_owner, p_schedule ->> 'name', v_tz)
++    returning id into v_id;
++  else
++    v_before := private.schedule_audit_row(p_id);
++    update public.availability_schedules s set owner_user_id = v_owner, name = p_schedule ->> 'name', timezone = v_tz
++    where s.id = p_id returning s.id into v_id;
++    delete from public.availability_rules r where r.schedule_id = p_id;
++  end if;
++  insert into public.availability_rules (client_id, schedule_id, weekday, opens, closes)
++  select p_client_id, v_id, (e ->> 'weekday')::smallint, (e ->> 'opens')::time, (e ->> 'closes')::time
++  from jsonb_array_elements(p_schedule -> 'rules') e;
++  perform private.calendar_audit(p_client_id, 'settings.availability_schedules.' || case when p_id is null then 'insert' else 'update' end,
++                                 'availability_schedules', v_id, v_before, private.schedule_audit_row(v_id));
++  return v_id;
++end;
++$$;
++revoke execute on function public.schedule_save(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
++grant execute on function public.schedule_save(bigint, bigint, jsonb) to authenticated;
++
++-- As in 20261023021619_calendar_settings.sql, except (fix round 2, EN380): the schedules named are held (for share, in id order) from
++-- before the BK012 check to the end, so schedule_save cannot give one to someone else between the check and the insert.
++create or replace function public.calendar_members_set(p_calendar bigint, p_members jsonb) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v public.calendars;
++  v_before jsonb;
++begin
++  select * into v from public.calendars k where k.id = p_calendar for update;
++  if not found or not private.has_client_access(v.client_id) then
++    raise exception 'calendar not found' using errcode = 'BK002';
++  end if;
++  perform private.calendar_may_edit(v.client_id, case when v.type = 'personal' then v.owner_user_id end);
++  if jsonb_typeof(p_members) is distinct from 'array' or jsonb_array_length(p_members) > 50
++     or exists (select 1 from jsonb_array_elements(p_members) e where jsonb_typeof(e) <> 'object') then
++    raise exception 'members are a list of up to 50' using errcode = '22023';
++  end if;
++  if v.type = 'personal' and exists (select 1 from jsonb_array_elements(p_members) e where (e ->> 'user_id')::uuid is distinct from v.owner_user_id) then
++    raise exception 'a personal calendar has its person only' using errcode = 'BK007';
++  end if;
++  perform 1 from public.availability_schedules s
++  where s.client_id = v.client_id and s.id in (select (e ->> 'schedule_id')::bigint from jsonb_array_elements(p_members) e)
++  order by s.id
++  for share;
++  if exists (select 1 from jsonb_array_elements(p_members) e
++             where not exists (select 1 from public.availability_schedules s
++                               where s.client_id = v.client_id and s.id = (e ->> 'schedule_id')::bigint
++                                 and (s.owner_user_id is null or s.owner_user_id = (e ->> 'user_id')::uuid))) then
++    raise exception 'a schedule of this person or of the business' using errcode = 'BK012';
++  end if;
++  v_before := private.calendar_people_audit_row(p_calendar);
++  delete from public.calendar_members m where m.calendar_id = p_calendar;
++  insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id, priority, daily_max)
++  select v.client_id, p_calendar, (e ->> 'user_id')::uuid, (e ->> 'schedule_id')::bigint, coalesce((e ->> 'priority')::smallint, 1),
++         (e ->> 'daily_max')::int
++  from jsonb_array_elements(p_members) e;
++  perform private.calendar_audit(v.client_id, 'settings.calendar_members.update', 'calendars', p_calendar, v_before, private.calendar_people_audit_row(p_calendar));
++end;
++$$;
++revoke execute on function public.calendar_members_set(bigint, jsonb) from public, anon, authenticated, service_role;
++grant execute on function public.calendar_members_set(bigint, jsonb) to authenticated;
++
++-- ---------------------------------------------------------------- m1
++
++-- As in 20261022144221_call_abroad.sql, except: location_text (a calendar's address, phone number or meeting link) is dropped with the
++-- other contact values.
++create or replace function private.audit_settings() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_old jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
++  v_new jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
++  v_row jsonb := coalesce(v_new, v_old);
++  v_client_id bigint;
++  v_agency_id bigint;
++  v_action text;
++begin
++  if tg_op = 'UPDATE' and v_old - array['updated_at', 'calls_abroad'] = v_new - array['updated_at', 'calls_abroad'] then
++    return null;
++  end if;
++
++  if tg_table_name = 'clients' then
++    if tg_op = 'UPDATE' then
++      if old.created_at = now() then
++        return null;
++      end if;
++    end if;
++    v_client_id := (v_row ->> 'id')::bigint;
++    v_agency_id := (v_row ->> 'agency_id')::bigint;
++    v_action := 'client.' || case tg_op when 'INSERT' then 'created' when 'UPDATE' then 'updated' else 'deleted' end;
++  else
++    v_client_id := (v_row ->> 'client_id')::bigint;
++    select c.agency_id into v_agency_id from public.clients c where c.id = v_client_id and c.created_at <> now();
++    if not found then
++      return null;
++    end if;
++    v_action := 'settings.' || tg_table_name || '.' || lower(tg_op);
++  end if;
++
++  if not exists (select 1 from public.agencies a where a.id = v_agency_id) then
++    return null;
++  end if;
++
++  -- Never contact values (a location's address and phone; a calendar's address, phone number or meeting link).
++  perform private.audit(v_agency_id, v_client_id, v_action, tg_table_name, v_row ->> 'id',
++    v_old - array['address', 'phone', 'email', 'location_text'], v_new - array['address', 'phone', 'email', 'location_text'], (select auth.uid()));
++  return null;
++end;
++$$;
++
++revoke execute on function private.audit_settings() from public, anon, authenticated, service_role;
++
++comment on function private.audit_settings() is
++  'Audits a row of clients or of a client settings table. Attach it only to clients and to tables with client_id whose columns hold no '
++  'secrets or contact values (address, phone, email and location_text are dropped, nothing else is). On an agency-level table (no client_id) it '
++  'silently writes nothing. An update of messaging_settings.calls_abroad alone is left to calls_abroad_set (Task C174).';
++
++-- ---------------------------------------------------------------- m2
++
++-- As in 20261023021619_calendar_settings.sql, except: the people are their user ids (a JSON list, in order), never their emails.
++create or replace function private.calendar_people_audit_row(p_calendar bigint) returns jsonb
++language sql stable security definer set search_path = ''
++as $$
++  select jsonb_build_object('name', (select k.name from public.calendars k where k.id = p_calendar),
++    'people', coalesce(jsonb_agg(m.user_id order by m.user_id), '[]'::jsonb))
++  from public.calendar_members m
++  where m.calendar_id = p_calendar;
++$$;
++revoke execute on function private.calendar_people_audit_row(bigint) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/calendar_settings.test.sql b/supabase/tests/calendar_settings.test.sql
+index c3ea0927..f1ff2fed 100644
+--- a/supabase/tests/calendar_settings.test.sql
++++ b/supabase/tests/calendar_settings.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(39);
++select plan(48);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -106,9 +106,10 @@ select is((select count(*) from log where action like 'settings.calendars.%'), 1
+ select lives_ok($$select calendar_members_set((select cal from fx), jsonb_build_array(
+                     jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', (select sched from fx)),
+                     jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'schedule_id', (select sched from fx))))$$, 'two people take its bookings');
+-select is((select row(action, object_type, object_id, before ->> 'people', after ->> 'people', after ->> 'name')::text from log where action = 'settings.calendar_members.update'),
+-  row('settings.calendar_members.update', 'calendars', (select cal from fx)::text, '', 'sam@example.com, tia@example.com', 'Diagnostic visit')::text,
+-  'who takes a calendar''s bookings is in the audit log, by email, with the calendar''s name');
++select is((select row(action, object_type, object_id, before -> 'people', after -> 'people', after ->> 'name')::text from log where action = 'settings.calendar_members.update'),
++  row('settings.calendar_members.update', 'calendars', (select cal from fx)::text, '[]'::jsonb,
++      '["44444444-4444-4444-4444-444444444444", "55555555-5555-5555-5555-555555555555"]'::jsonb, 'Diagnostic visit')::text,
++  'who takes a calendar''s bookings is in the audit log, by user id (never an email; fix round 1, m2), with the calendar''s name');
+ select lives_ok($$select calendar_members_set((select cal from fx), jsonb_build_array(
+                     jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'schedule_id', (select sched from fx)),
+                     jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', (select sched from fx))))$$, 'the same people again');
+@@ -166,5 +167,46 @@ reset role;
+ select is((select array_agg(action order by action) from log where action in ('settings.services.delete', 'settings.availability_schedules.delete')),
+   array['settings.availability_schedules.delete', 'settings.services.delete'], 'are in the audit log');
+ 
++-- ---------------------------------------------------------------- fix round 1 (review m1, I1)
++
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
++set local role authenticated;
++-- m1: a calendar's address, phone number or meeting link is a contact value, never in the audit log
++update fx set cal = calendar_save((select a from fx), null,
++  '{"name": "Team visit", "slug": "team-visit", "type": "round_robin", "duration_min": 30, "location_kind": "video", "location_text": "https://meet.example.com/j/123?pwd=4567"}');
++select is((select array_agg(after ? 'location_text') from log where action = 'settings.calendars.insert' and object_id = (select cal from fx)::text),
++  array[false], 'a new calendar is in the audit log without its meeting link');
++select lives_ok($$select calendar_save((select a from fx), (select cal from fx),
++  '{"name": "Team visit", "slug": "team-visit", "type": "round_robin", "duration_min": 30, "location_kind": "phone", "location_text": "+1 312 555 0100"}')$$,
++  'changing where it happens');
++select is((select array_agg(before ? 'location_text' or after ? 'location_text') from log where action = 'settings.calendars.update' and object_id = (select cal from fx)::text),
++  array[false], 'is in the audit log without the address, number or link, before or after');
++
++-- I1: a schedule is not given to a person while a calendar books someone else on it
++update fx set sched = schedule_save((select a from fx), null, '{"name": "Team hours", "timezone": "America/Chicago", "rules": [{"weekday": 1, "opens": "09:00", "closes": "17:00"}]}');
++select lives_ok($$select calendar_members_set((select cal from fx), jsonb_build_array(
++                    jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', (select sched from fx)),
++                    jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'schedule_id', (select sched_s from fx))))$$,
++  'Tia books on the business''s hours, Sam on his own');
++select throws_ok($$select schedule_save((select a from fx), (select sched from fx),
++  '{"name": "Team hours", "timezone": "America/Chicago", "owner_user_id": "44444444-4444-4444-4444-444444444444", "rules": []}')$$,
++  'BK013', null, 'an owner does not give the business''s hours Tia books on to Sam');
++select throws_ok($$select schedule_save((select a from fx), (select sched_s from fx),
++  '{"name": "Sam''s week", "timezone": "America/Chicago", "owner_user_id": "55555555-5555-5555-5555-555555555555", "rules": []}')$$,
++  'BK013', null, 'nor Sam''s hours, which he books on, to Tia');
++select lives_ok($$select schedule_save((select a from fx), (select sched_s from fx), '{"name": "Sam''s week", "timezone": "America/Chicago", "rules": []}')$$,
++  'Sam''s hours can become the business''s (anyone books on those)');
++select lives_ok($$select schedule_save((select a from fx), (select sched_s from fx),
++  '{"name": "Sam''s week", "timezone": "America/Chicago", "owner_user_id": "44444444-4444-4444-4444-444444444444", "rules": []}')$$,
++  'and his again, as only he books on them');
++reset role;
++-- a member left on someone else's hours from before this rule (written here as the superuser) does not stop a save that keeps the owner
++update calendar_members set schedule_id = (select sched_s from fx) where calendar_id = (select cal from fx) and user_id = '55555555-5555-5555-5555-555555555555';
++set local role authenticated;
++select lives_ok($$select schedule_save((select a from fx), (select sched_s from fx),
++  '{"name": "Sam''s week", "timezone": "America/Chicago", "owner_user_id": "44444444-4444-4444-4444-444444444444", "rules": [{"weekday": 2, "opens": "08:00", "closes": "12:00"}]}')$$,
++  'a save that keeps the owner still works');
++reset role;
++
+ select * from finish();
+ rollback;
+diff --git a/tests/integration/calendars.test.ts b/tests/integration/calendars.test.ts
+index b407987d..7b00a140 100644
+--- a/tests/integration/calendars.test.ts
++++ b/tests/integration/calendars.test.ts
+@@ -3,7 +3,8 @@
+ // template answers unchanged (the confirmation goes, the run waits for the visit), and a move moves its waits; the assigned person is told
+ // in the app. Last, races between two real sessions (one held open, one a member's call): two bookings of the day's only time; one person's
+ // calendars on schedules in two time zones (review I2); a move, and a cancellation, against a booking; two people on one capped calendar; and
+-// two bookings either side of midnight UTC (fix round 1, m1).
++// two bookings either side of midnight UTC (fix round 1, m1). Task R5a-2 fix round 2 (EN380): a person put on a schedule while it is given
++// to someone else, both ways round.
+ import { execFile } from "node:child_process";
+ import { randomUUID } from "node:crypto";
+ import { promisify } from "node:util";
+@@ -245,3 +246,50 @@ test("m1: two overlapping bookings either side of midnight UTC, at once: one boo
+   expect(waited, "the second booking waited for the person's lock").toBeGreaterThan(1000);
+   expect(await overlapping(before, iso(midnight + HOUR))).toBe(1);
+ });
++
++// ---------------------------------------------------------------- who books on a schedule, against whose it is (Task R5a-2 fix round 2, EN380)
++//
++// calendar_members_set holds each schedule it names (for share) from before its BK012 check to its end; schedule_save holds the schedule
++// (for update) from before its BK013 check. Whichever runs second waits, then sees the other's change: a person never ends up booking on
++// someone else's hours. The held-open call runs as the owner (its claims), as a member's call would.
++const asOwner = () => `perform set_config('request.jwt.claims', '{"sub":"${owner.id}","aal":"aal2","role":"authenticated"}', true)`;
++async function teamOnBusinessHours(slug: string): Promise<{ scheduleId: number; calendarId: number }> {
++  return as(owner, async () => {
++    const schedule = must(await saveSchedule({ clientId, name: `Team ${slug}`, timeZone: ZONE, rules: ALL_WEEK("09:00", "17:00") }));
++    const calendar = must(
++      await saveCalendar({
++        clientId, name: "Team", slug, type: "service_menu", durationMin: 60, slotIntervalMin: 60, bufferBeforeMin: 0, bufferAfterMin: 0, minNoticeMin: 0,
++        maxDaysAhead: 60, locationKind: "in_person", active: false, color: "blue",
++      }),
++    );
++    return { scheduleId: schedule.id, calendarId: calendar.id };
++  });
++}
++const ownerOf = async (scheduleId: number) => ok(await admin.from("availability_schedules").select("owner_user_id").eq("id", scheduleId), "read the schedule")[0]!.owner_user_id;
++const bookersOn = async (scheduleId: number) => ok(await admin.from("calendar_members").select("user_id").eq("schedule_id", scheduleId), "read who books on it").map((m) => m.user_id);
++
++test("fix round 2: a person put on the business's hours while they are given to the owner waits, then is refused (BK012)", { timeout: 120_000 }, async () => {
++  const slug = `lock-a-${stamp}`;
++  const { scheduleId, calendarId } = await teamOnBusinessHours(slug);
++  const toOwner = JSON.stringify({ name: `Team ${slug}`, timezone: ZONE, owner_user_id: owner.id, rules: [] });
++  const { result, waited } = await race(`${asOwner()}; perform public.schedule_save(${clientId}, ${scheduleId}, '${toOwner}'::jsonb)`, "lock-owner", () =>
++    as(owner, () => setCalendarMembers({ calendarId, members: [{ userId: staff.id, scheduleId }] })),
++  );
++  expect(result).toEqual({ ok: false, error: CODE_MESSAGES.BK012 });
++  expect(waited, "putting the person on waited for the owner change").toBeGreaterThan(1000);
++  expect(await ownerOf(scheduleId)).toBe(owner.id);
++  expect(await bookersOn(scheduleId)).toEqual([]);
++});
++
++test("fix round 2: the business's hours given to the owner while a person is put on them waits, then is refused (BK013)", { timeout: 120_000 }, async () => {
++  const slug = `lock-b-${stamp}`;
++  const { scheduleId, calendarId } = await teamOnBusinessHours(slug);
++  const people = JSON.stringify([{ user_id: staff.id, schedule_id: scheduleId }]);
++  const { result, waited } = await race(`${asOwner()}; perform public.calendar_members_set(${calendarId}, '${people}'::jsonb)`, "lock-people", () =>
++    as(owner, () => saveSchedule({ clientId, id: scheduleId, name: `Team ${slug}`, timeZone: ZONE, ownerUserId: owner.id, rules: [] })),
++  );
++  expect(result).toEqual({ ok: false, error: CODE_MESSAGES.BK013 });
++  expect(waited, "the owner change waited for the people").toBeGreaterThan(1000);
++  expect(await ownerOf(scheduleId)).toBeNull();
++  expect(await bookersOn(scheduleId)).toEqual([staff.id]);
++});
+diff --git a/tests/unit/actions/calendars.test.ts b/tests/unit/actions/calendars.test.ts
+index 6afc28fb..3da5ccd9 100644
+--- a/tests/unit/actions/calendars.test.ts
++++ b/tests/unit/actions/calendars.test.ts
+@@ -18,6 +18,7 @@ import {
+   deleteOverride,
+   deleteSchedule,
+   deleteService,
++  duplicateCalendar,
+   listCalendars,
+   moveAppointment,
+   reorderServices,
+@@ -119,6 +120,11 @@ test("saveSchedule refuses hours that overlap, close before they open or pass 3
+   });
+   fake.fail("rpc.schedule_delete", failure("BK011"));
+   expect(await deleteSchedule({ id: 3 })).toEqual({ ok: false, error: CODE_MESSAGES.BK011 });
++  // fix round 1 (I1): a schedule is not given to a person while a calendar books someone else on it, said in words
++  fake.fail("rpc.schedule_save", failure("BK013"));
++  expect(await saveSchedule({ ...base, id: 3, rules: [] })).toEqual({
++    ok: false, error: "A calendar books someone else on this schedule. Give them another schedule on that calendar first, or keep whose hours these are.",
++  });
+ });
+ 
+ test("saveOverride: a closed date sends no hours; open hours are needed otherwise; every 2 weeks keeps the first date's weekday", async () => {
+@@ -263,4 +269,35 @@ test("reorderServices saves each service whose place changed, with all its field
+   expect(refresh).toHaveBeenCalledOnce();
+   expect(await reorderServices({ clientId: 7, ids: [2, 9] })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
+   expect(fake.all("rpc.service_save")).toHaveLength(2);
++  // fix round 1 (m7): only the whole list, each service once, is put in order; a part of it would give two services one place
++  for (const ids of [[2, 1], [2, 1, 1], [3, 2, 1, 9]]) expect(await reorderServices({ clientId: 7, ids })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
++  expect(fake.all("rpc.service_save")).toHaveLength(2);
++});
++
++// Task R5a-2 fix round 1 (m3): Duplicate makes the copy with its people, or no copy
++test("duplicateCalendar makes the copy, then gives it the same people; a copy whose people fail is deleted again", async () => {
++  fake.ok("rpc.calendar_save", 41);
++  fake.ok("rpc.calendar_members_set", null);
++  const members = [{ userId: SAM, scheduleId: 3, priority: 2, dailyMax: 4 }];
++  expect(await duplicateCalendar({ calendar: { ...calendar, name: "Diagnostic visit (copy)", slug: "diagnostic-visit-2", active: false }, members })).toEqual({ ok: true, data: { id: 41 } });
++  expect(fake.one("rpc.calendar_save").payload).toMatchObject({ p_client_id: 7, p_id: null, p_calendar: { name: "Diagnostic visit (copy)", slug: "diagnostic-visit-2", active: false } });
++  expect(fake.one("rpc.calendar_members_set").payload).toEqual({ p_calendar: 41, p_members: [{ user_id: SAM, schedule_id: 3, priority: 2, daily_max: 4 }] });
++  expect(fake.all("rpc.calendar_delete")).toHaveLength(0);
++  expect(refresh).toHaveBeenCalledOnce();
++
++  fake.reset();
++  refresh.mockClear();
++  fake.ok("rpc.calendar_save", 42);
++  fake.fail("rpc.calendar_members_set", failure("BK012"));
++  fake.ok("rpc.calendar_delete", null);
++  expect(await duplicateCalendar({ calendar: { ...calendar, slug: "diagnostic-visit-3" }, members })).toEqual({ ok: false, error: CODE_MESSAGES.BK012 });
++  expect(fake.one("rpc.calendar_delete").payload).toEqual({ p_id: 42 });
++  expect(refresh).not.toHaveBeenCalled();
++
++  fake.reset();
++  fake.ok("rpc.calendar_save", 43);
++  expect(await duplicateCalendar({ calendar, members: [] })).toEqual({ ok: true, data: { id: 43 } });
++  expect(fake.all("rpc.calendar_members_set")).toHaveLength(0);
++  fake.fail("rpc.calendar_save", failure("23505"));
++  expect(await duplicateCalendar({ calendar, members })).toEqual({ ok: false, error: "That link name is already used by another calendar of this business." });
+ });
+diff --git a/tests/unit/audit/diff.test.ts b/tests/unit/audit/diff.test.ts
+index 66b29af6..d3ebb486 100644
+--- a/tests/unit/audit/diff.test.ts
++++ b/tests/unit/audit/diff.test.ts
+@@ -21,3 +21,18 @@ test("auditDiff shows an added or removed row field by field, a missing or null
+   expect(auditDiff({ name: "Old" }, null)).toEqual([{ field: "name", from: "Old", to: "" }]);
+   expect(auditDiff({ name: "Same" }, { name: "Same" })).toEqual([]);
+ });
++
++test("a calendar's people are stored by user id and named by `person` (Task R5a-2 fix round 1, m2); other lists stay JSON", () => {
++  const person = (id: string) => ({ u1: "dana@example.com", u2: "sam@example.com" })[id] ?? "Former member";
++  expect(auditDiff({ name: "Visit", people: [] }, { name: "Visit", people: ["u1", "u2", "u3"] }, person)).toEqual([
++    { field: "people", from: "", to: "dana@example.com, sam@example.com, Former member" },
++  ]);
++  expect(auditDiff({ options: ["u1"] }, { options: ["u2"] }, person)).toEqual([{ field: "options", from: '["u1"]', to: '["u2"]' }]);
++  expect(auditDiff({ people: "a@example.com" }, { people: ["u1"] })).toEqual([{ field: "people", from: "a@example.com", to: '["u1"]' }]); // no names given
++});
++
++test("a calendar's owner is named by `person` too (Task R5a-2 fix round 2); none (a team calendar) stays empty", () => {
++  const person = (id: string) => ({ u1: "dana@example.com" })[id] ?? "Former member";
++  expect(auditDiff({ owner_user_id: null }, { owner_user_id: "u1" }, person)).toEqual([{ field: "owner_user_id", from: "", to: "dana@example.com" }]);
++  expect(auditDiff({ owner_user_id: "u1" }, { owner_user_id: "u9" }, person)).toEqual([{ field: "owner_user_id", from: "dana@example.com", to: "Former member" }]);
++});
+diff --git a/tests/unit/calendars/calendar-list.test.ts b/tests/unit/calendars/calendar-list.test.ts
+new file mode 100644
+index 00000000..73235b59
+--- /dev/null
++++ b/tests/unit/calendars/calendar-list.test.ts
+@@ -0,0 +1,22 @@
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { expect, test, vi } from "vitest";
++
++vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
++import { CalendarList } from "@/components/calendars/calendar-list";
++
++// Task R5a-2 fix round 1 (m5): a filter that is not set reads as "Status, All statuses", never "Status, Status".
++test("each filter is named by its label and its empty choice says it shows them all", () => {
++  const calendar = {
++    id: 9, name: "Diagnostic visit", slug: "diagnostic-visit", type: "round_robin", owner_user_id: null, members: [], color: "blue", active: true,
++    updated_at: "2026-10-23T12:00:00Z", duration_min: 60, service_id: null,
++  };
++  const data = { clientId: 7, services: [], schedules: [], team: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30 };
++  const html = renderToStaticMarkup(
++    createElement(CalendarList, {
++      calendars: [calendar as never], data, timeZone: "America/Chicago", now: "2026-10-23T12:00:00Z", intro: "", base: "/clients/7/settings/calendars", servicesCount: 0,
++    }),
++  );
++  for (const [label, all] of [["Status", "All statuses"], ["Type", "All types"], ["Owner", "Anyone"]])
++    expect(html).toMatch(new RegExp(`<select aria-label="${label}"[^>]*><option value=""[^>]*>${all}</option>`));
++});
+diff --git a/tests/unit/calendars/calendar-wizard.test.ts b/tests/unit/calendars/calendar-wizard.test.ts
+new file mode 100644
+index 00000000..3bf02b00
+--- /dev/null
++++ b/tests/unit/calendars/calendar-wizard.test.ts
+@@ -0,0 +1,14 @@
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { expect, test } from "vitest";
++import { CalendarWizard } from "@/components/calendars/calendar-wizard";
++
++// Task R5a-2 fix round 1 (m4): Next swaps the step's fields while focus stays on the button, so the step line is a polite live region and
++// a screen reader hears the new step.
++test("the step line is announced when the step changes", () => {
++  const data = { clientId: 7, services: [], schedules: [], team: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30 };
++  const html = renderToStaticMarkup(
++    createElement(CalendarWizard, { dialog: { current: null }, calendar: null, startStep: 1, data, onDone: () => undefined, onClose: () => undefined }),
++  );
++  expect(html).toMatch(/<p aria-live="polite"[^>]*>Step 1 of 4 · /);
++});
+diff --git a/tests/unit/calendars/schedule-dialog.test.ts b/tests/unit/calendars/schedule-dialog.test.ts
+new file mode 100644
+index 00000000..fb6608db
+--- /dev/null
++++ b/tests/unit/calendars/schedule-dialog.test.ts
+@@ -0,0 +1,24 @@
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { expect, test, vi } from "vitest";
++
++vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
++import { ScheduleDialog } from "@/components/calendars/schedules";
++
++// Task R5a-2 fix round 1 (I1): "Whose hours" is chosen when a schedule is made, never changed after (a calendar may book its person on it).
++const SAM = "44444444-4444-4444-4444-444444444444";
++const html = (schedule: Parameters<typeof ScheduleDialog>[0]["schedule"]) =>
++  renderToStaticMarkup(
++    createElement(ScheduleDialog, {
++      dialog: { current: null }, clientId: 7, schedule, team: [{ userId: SAM, email: "sam@example.com", role: "staff" }], me: null, start: [],
++      defaultZone: "America/Chicago", timeZones: ["America/Chicago"], onClose: () => undefined, onDone: () => undefined,
++    }),
++  );
++
++test("a new schedule asks whose hours they are; editing one does not", () => {
++  expect(html(null)).toContain("Whose hours");
++  const edit = html({ id: 3, name: "Sam's week", timezone: "America/Chicago", owner_user_id: SAM, rules: [], overrides: [] });
++  expect(edit).toContain("Edit Sam&#x27;s week");
++  expect(edit).not.toContain("Whose hours");
++  expect(edit).not.toContain('id="sch-owner"');
++});
+diff --git a/tests/unit/settings/staff-note.test.ts b/tests/unit/settings/staff-note.test.ts
+new file mode 100644
+index 00000000..7fa84dc2
+--- /dev/null
++++ b/tests/unit/settings/staff-note.test.ts
+@@ -0,0 +1,36 @@
++import { renderToStaticMarkup } from "react-dom/server";
++import { beforeEach, expect, test, vi } from "vitest";
++
++// Task R5a-2 fix round 1 (m6): staff read Settings without changing them, except their own My availability and My calls, where the
++// read-only line would contradict the page.
++const at = vi.hoisted(() => ({ segment: null as string | null, role: "staff" }));
++vi.mock("next/navigation", () => ({ usePathname: () => `/clients/7/settings${at.segment ? `/${at.segment}` : ""}`, useSelectedLayoutSegment: () => at.segment }));
++vi.mock("@/lib/data/load", () => ({
++  parseId: (raw: string) => Number(raw),
++  getMemberRoles: async () => [{ agency_id: 1, role: at.role }],
++  getClient: async () => ({ id: 7, agency_id: 1, pack_key: "hvac" }),
++  canManageBilling: (roles: { role: string }[]) => roles.some((m) => m.role === "owner" || m.role === "admin"),
++}));
++import SettingsLayout from "@/app/(app)/clients/[clientId]/settings/layout";
++
++const LINE = "Only owners and admins can change them.";
++const html = async () =>
++  renderToStaticMarkup(await SettingsLayout({ children: null, params: Promise.resolve({ clientId: "7" }) } as Parameters<typeof SettingsLayout>[0]));
++
++beforeEach(() => {
++  at.role = "staff";
++});
++
++test("staff see the read-only line on the business's settings, not on their own hours or calls", async () => {
++  for (const segment of [null, "fields", "calendars"]) {
++    at.segment = segment;
++    expect(await html()).toContain(LINE);
++  }
++  for (const segment of ["my-availability", "my-calls"]) {
++    at.segment = segment;
++    expect(await html()).not.toContain(LINE);
++  }
++  at.role = "owner";
++  at.segment = "fields";
++  expect(await html()).not.toContain(LINE);
++});
