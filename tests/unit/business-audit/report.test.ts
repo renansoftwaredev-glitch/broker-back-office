@@ -23,7 +23,7 @@ function audit(findings: AuditFinding[], over: Partial<AuditDetail> = {}): Audit
     id: 9, url: "https://lumen.example/", status: "review", packKey: "med-spa", placeId: null, city: "Austin, TX", startedAt: "2026-10-10T15:00:00Z", reviewedAt: null,
     requestedBy: null, company: "Lumen Aesthetics", domain: "lumen.example", deal: null, checks: checks(), automated: { done: 9, total: 9 },
     parts: [{ key: "booking", label: "booking", findings }], dismissed: [],
-    people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 9 },
+    people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 9 }, report: null,
     ...over,
   };
 }

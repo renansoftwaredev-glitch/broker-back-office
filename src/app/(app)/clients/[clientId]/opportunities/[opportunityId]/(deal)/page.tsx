@@ -27,6 +27,7 @@ import { MoveStageForm } from "@/components/move-stage-form";
 import { EditDealForm } from "@/components/opportunity-form";
 import { OwnerForm } from "@/components/owner-form";
 import { ProposalSection } from "@/components/proposal-section";
+import { AuditSection } from "@/components/business-audit/audit-section";
 import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
@@ -432,6 +433,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           </Section>
 
           {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} acceptPlans={acceptPlans} />}
+          {client.pack_key === "ai-agency" && <AuditSection clientId={clientId} opportunityId={id} timeZone={client.timezone} />}
 
           {fieldDefs.length > 0 && (
             <Section id="fields" title="Custom fields">

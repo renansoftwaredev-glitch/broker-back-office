@@ -398,6 +398,7 @@ test("the audit actions call the service role only for the evidence bucket, each
   before("beginEvidenceUpload", "await openAudit(supabase");
   before("evidenceFileUrl", 'supabase.from("business_audit_evidence")');
   before("rebuild", 'supabase.from("business_audit_tests")');
+  before("freezeAuditReport", "await getAudit(supabase"); // Task 13: the report is built from the RLS read, then frozen through scopedDb
   // each person-check action logs its row with the member's session (the definer checks access) before rebuilding with the service role
   for (const [name, rpc] of [["logAuditTest", "business_audit_test_log"], ["followUpAuditTest", "business_audit_test_follow_up"], ["recordAuditObservation", "business_audit_observe"]] as const) {
     const b = body(name);

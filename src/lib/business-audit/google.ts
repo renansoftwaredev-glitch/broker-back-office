@@ -13,6 +13,7 @@ import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import type { Supabase } from "@/lib/actions/common";
 import { testBase } from "@/lib/connectors/test-override";
+import { perMinute } from "@/lib/rate-limit";
 import { INDUSTRY_AUDITS } from "./industries";
 import { type LiveFinding, liveFindings, NEARBY_COUNT, type PlaceLive } from "./live";
 
@@ -28,6 +29,9 @@ const PLACES_TIMEOUT_MS = 10_000; // [A] Places answers in well under a second; 
 const GENERIC_TERM = "business";
 // A place ID as Google writes them (letters, digits, - and _); anything else is never put in a path.
 const PLACE_ID = /^[A-Za-z0-9_-]{1,300}$/;
+
+// [A] refresh §T9: a member's live reads of Google (Show Google data and the printed report alike), 10 a minute, keyed by the member.
+export const liveLookups = perMinute(10);
 
 type Sku = "places_text_search_pro" | "places_details_enterprise" | "places_text_search_enterprise";
 export type PlaceCandidate = { id: string; name: string; address: string };

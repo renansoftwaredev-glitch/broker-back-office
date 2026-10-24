@@ -38,6 +38,8 @@ export type AuditReport = {
   more: number;
   sources: SourceRef[];
   method: string;
+  // the gaps past the page's 6, on a second page, only when the reviewer ticked "Include the evidence page"
+  evidence_page: { sentence: string; source: number }[] | null;
 };
 
 export type ReportInput = {
@@ -49,6 +51,7 @@ export type ReportInput = {
   prepared_by: string;
   show_estimates: Record<string, boolean>;
   today: string;
+  include_evidence_page?: boolean;
 };
 
 const OBSERVED = "what we observed";
@@ -90,7 +93,8 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   const allLacks = open.filter((f) => f.kind === "lack").sort((a, b) => b.severity - a.severity || order(a) - order(b) || a.id - b.id);
   for (const f of allLacks) if (f.evidence.length === 0) blockers.push(`A gap has no evidence: ${f.sentence}`);
   const shown = allLacks.slice(0, REPORT_CAPS.lacks);
-  const lacks = shown.map((f, i) => ({ n: i + 1, key: f.key, sentence: f.sentence, source: f.evidence[0] ? (cite(observed(f.evidence[0], audit.company)) ?? 0) : 0 }));
+  const sourceOf = (f: AuditFinding) => (f.evidence[0] ? (cite(observed(f.evidence[0], audit.company)) ?? 0) : 0);
+  const lacks = shown.map((f, i) => ({ n: i + 1, key: f.key, sentence: f.sentence, source: sourceOf(f) }));
 
   // needs: the industry's own over the finding's default; a pack signal carries its own need
   const needOf = (key: string) => block?.needs?.[key] ?? (isFindingKey(key) ? FINDINGS[key].need : block?.signals.find((s) => s.key === key)?.need ?? null);
@@ -174,6 +178,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
     v: 1, business: audit.company || shortUrl(audit.url), url: audit.url, city: audit.city, checked_on: checkedOn, prepared_by: input.prepared_by,
     glance: { gaps: allLacks.length, save: save_total, largest_gain: largest?.estimate ?? null },
     lacks, needs, save: saveShown, save_total, gains, not_checked, more: Math.max(0, allLacks.length - shown.length), sources, method,
+    evidence_page: input.include_evidence_page ? allLacks.slice(REPORT_CAPS.lacks).map((f) => ({ sentence: f.sentence, source: sourceOf(f) })) : null,
   };
   blockers.push(...auditFactsCheck(report));
   return { report: blockers.length > 0 ? null : report, warnings, blockers };
@@ -208,8 +213,9 @@ export function auditFactsCheck(report: AuditReport): string[] {
     if (!inRange(l.source)) problems.push(`Gap ${l.n} has no source.`);
     if (TEST_KEYS.has(l.key) && /%|percent|\brate\b/i.test(l.sentence)) problems.push(`Gap ${l.n} makes a rate from test calls.`);
   }
+  for (const [i, l] of (report.evidence_page ?? []).entries()) if (!inRange(l.source)) problems.push(`Gap ${REPORT_CAPS.lacks + i + 1} has no source.`);
   const words = [
-    ...report.lacks.map((l) => l.sentence), ...report.needs.map((n) => n.sentence), ...report.gains.map((g) => g.need), ...report.not_checked, report.method,
+    ...report.lacks.map((l) => l.sentence), ...(report.evidence_page ?? []).map((l) => l.sentence), ...report.needs.map((n) => n.sentence), ...report.gains.map((g) => g.need), ...report.not_checked, report.method,
     ...report.save.map((s) => `${s.seen_on} ${s.price_label} ${s.reason ?? ""}`), ...report.sources.map((s) => `${s.name} ${s.url ?? ""}`),
   ];
   for (const text of words) for (const p of claimProblems(text)) problems.push(`${p}: ${text}`);

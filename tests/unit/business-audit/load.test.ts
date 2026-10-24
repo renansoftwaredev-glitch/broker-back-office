@@ -40,8 +40,8 @@ test("getAudit groups findings by part and attaches each finding's evidence", as
   expect(audit.dismissed.map((f) => [f.id, f.reason])).toEqual([[4, "On Instagram"]]);
   // all 14 checks, in order, a missing row read as waiting, each with its words
   expect(audit.checks).toHaveLength(14);
-  expect(audit.checks[0]).toEqual({ key: "speed", label: "Site speed and mobile", status: "running", reason: null });
-  expect(audit.checks.find((c) => c.key === "reviews")).toEqual({ key: "reviews", label: "Reviews", status: "skipped", reason: "No Google listing was chosen" });
+  expect(audit.checks[0]).toEqual({ key: "speed", label: "Site speed and mobile", status: "running", reason: null, reasonCode: null });
+  expect(audit.checks.find((c) => c.key === "reviews")).toEqual({ key: "reviews", label: "Reviews", status: "skipped", reason: "No Google listing was chosen", reasonCode: "NO_PLACE" });
   expect(audit.automated).toEqual({ done: 1, total: 9 });
 });
 

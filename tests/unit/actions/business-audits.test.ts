@@ -10,14 +10,30 @@ const refresh = vi.hoisted(() => vi.fn());
 vi.mock("next/cache", () => ({ refresh }));
 const kick = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/business-audit/server", () => ({ kickAuditWorker: kick }));
-const google = vi.hoisted(() => ({ findPlaces: vi.fn(), liveGoogle: vi.fn() }));
-vi.mock("@/lib/business-audit/google", () => google);
+const google = vi.hoisted(() => ({ findPlaces: vi.fn(), liveGoogle: vi.fn(), liveLookups: null as unknown }));
+vi.mock("@/lib/business-audit/google", async () => {
+  const { perMinute } = await import("@/lib/rate-limit");
+  google.liveLookups = perMinute(10);
+  return google;
+});
 const admin = vi.hoisted(() => ({ client: null as unknown }));
+const review = vi.hoisted(() => ({ audit: null as unknown }));
+vi.mock("@/lib/business-audit/load", () => ({ getAudit: async () => review.audit }));
+vi.mock("@/lib/business-audit/review", async () => {
+  const { CATALOG } = await import("@/lib/proposals/catalog");
+  const { live } = await import("../../fixtures/proposal");
+  return {
+    reportInput: async (_s: unknown, _c: number, audit: unknown, choices: { show: Record<string, boolean>; evidencePage: boolean }) => ({
+      audit, pack: null, audit_block: null, catalog: CATALOG, modules: live("crm"), prepared_by: "Trifecta", show_estimates: choices.show, today: "2026-10-12",
+      include_evidence_page: choices.evidencePage,
+    }),
+  };
+});
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 
 import {
-  deleteBusinessAudit, dismissAuditFinding, findBusinessPlaces, followUpAuditTest, logAuditTest, recordAuditObservation, setSiteOptOut, showGoogleData,
-  startBusinessAudit,
+  deleteBusinessAudit, dismissAuditFinding, findBusinessPlaces, followUpAuditTest, freezeAuditReport, logAuditTest, recordAuditObservation, setSiteOptOut,
+  showGoogleData, startBusinessAudit,
 } from "@/lib/actions/business-audits";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { FakeSupabase, failure, fake } from "./fake-supabase";
@@ -155,6 +171,40 @@ test("a missed call's follow-up needs a time or 'no one yet', and a BA007 refusa
   expect(await followUpAuditTest({ clientId: 7, auditId: 41, testId: 5 })).toMatchObject({ ok: false, fieldErrors: { replyAt: "Enter when they answered, or that no one has yet" } });
   fake.fail("rpc.business_audit_test_follow_up", failure("BA007"));
   expect(await followUpAuditTest({ clientId: 7, auditId: 41, testId: 5, checkedUntil: "2026-10-08T20:00:00Z" })).toEqual({ ok: false, error: CODE_MESSAGES.BA007 });
+  expect(service.calls).toEqual([]);
+});
+
+// Audit Task 13 (carry C186): the report is built and checked on the server from the audit the member's session reads, then frozen with the
+// service role; the browser sends only the reviewer's choices.
+const reviewed = (status: string, evidence = [{ id: 1, kind: "pages_read", url: "https://lumen.example/", pages: [], capturedAt: "2026-10-10T15:00:00Z", quote: null, note: null, file: false }]) => ({
+  id: 41, url: "https://lumen.example/", status, packKey: null, placeId: null, city: "Austin, TX", startedAt: "2026-10-10T15:00:00Z", reviewedAt: null, requestedBy: null,
+  company: "Lumen Aesthetics", domain: "lumen.example", deal: null, checks: [], automated: { done: 9, total: 9 }, dismissed: [],
+  parts: [{ key: "search", label: "Search basics", findings: [{ id: 5, check: "search", key: "no_title", kind: "lack", severity: 2, sentence: "Your home page has no page title (read Oct 10, 2026).", measuredAt: "2026-10-10T15:00:00Z", reason: null, evidence, tool: null }] }],
+  people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 3 },
+});
+
+test("Freeze report builds the report on the server and freezes it with the service role, never one the browser sends", async () => {
+  review.audit = reviewed("review");
+  service.ok("rpc.business_audit_review", null);
+  const sent = { clientId: 7, auditId: 41, showEstimates: { faster_lead_response: true }, includeEvidencePage: false, report: { v: 1, lacks: [{ sentence: "Anything" }] } };
+  expect(await freezeAuditReport(sent as never)).toEqual({ ok: true, data: true });
+  const call = service.one("rpc.business_audit_review").payload as { p_client_id: number; p_audit_id: number; p_user_id: string; p_report: { lacks: { sentence: string }[]; business: string } };
+  expect([call.p_client_id, call.p_audit_id, call.p_user_id]).toEqual([7, 41, "user-1"]);
+  expect(call.p_report.business).toBe("Lumen Aesthetics");
+  expect(call.p_report.lacks.map((l) => l.sentence)).toEqual(["Your home page has no page title (read Oct 10, 2026)."]);
+  expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]); // nothing through the member's session writes
+});
+
+test("Freeze report refuses while a check runs, once reviewed, and when the report fails its facts check", async () => {
+  review.audit = reviewed("running");
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toEqual({ ok: false, error: "A check is still running. Freeze the report once every check has finished." });
+  review.audit = reviewed("done");
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toEqual({ ok: false, error: "This audit is reviewed; start a new one." });
+  review.audit = reviewed("review", []);
+  const blocked = await freezeAuditReport({ clientId: 7, auditId: 41 });
+  expect(blocked).toMatchObject({ ok: false, error: expect.stringMatching(/^The report cannot be frozen yet\. A gap has no evidence/) });
+  review.audit = null;
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toEqual({ ok: false, error: "Audit not found." });
   expect(service.calls).toEqual([]);
 });
 

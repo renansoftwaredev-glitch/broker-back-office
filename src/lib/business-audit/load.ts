@@ -2,6 +2,7 @@
 // Trifecta's account see no row). Every query names the client too.
 import type { Supabase } from "@/lib/actions/common";
 import { CHECK_KEYS, CHECK_LABELS, type CheckKey } from "./checks";
+import type { AuditReport } from "./report";
 import { type CheckStatus, reasonWords } from "./words";
 
 // the checks the worker runs (the rest wait on a person or read Google live)
@@ -101,6 +102,7 @@ export type AuditDetail = {
   parts: { key: CheckKey; label: string; findings: AuditFinding[] }[];
   dismissed: AuditFinding[];
   people: AuditPeople;
+  report: AuditReport | null; // the frozen report, set once at review (Task 13)
 };
 
 /** One audit: its 14 checks in order with their state in words, its open findings by check (each with its evidence), the dismissed ones. */
@@ -108,7 +110,7 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
   const [audit, checks, findings, evidence, tests, observations] = await Promise.all([
     supabase
       .from("business_audits")
-      .select("id, url, status, pack_key, place_id, city, started_at, reviewed_at, requested_by, opportunity_id, companies!business_audits_client_id_company_id_fkey(name, domain), opportunities!business_audits_client_id_opportunity_id_fkey(name)")
+      .select("id, url, status, pack_key, place_id, city, report, started_at, reviewed_at, requested_by, opportunity_id, companies!business_audits_client_id_company_id_fkey(name, domain), opportunities!business_audits_client_id_opportunity_id_fkey(name)")
       .eq("client_id", clientId)
       .eq("id", auditId)
       .maybeSingle(),
@@ -129,7 +131,8 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
     ["its observations", observations]] as const) {
     if (read.error) throw fail(what, read.error);
   }
-  const row = audit.data as unknown as (Omit<AuditDetail, "company" | "domain" | "deal" | "checks" | "automated" | "parts" | "dismissed" | "packKey" | "placeId" | "startedAt" | "reviewedAt" | "requestedBy"> & {
+  const row = audit.data as unknown as (Omit<AuditDetail, "company" | "domain" | "deal" | "checks" | "automated" | "parts" | "dismissed" | "packKey" | "placeId" | "startedAt" | "reviewedAt" | "requestedBy" | "people" | "report"> & {
+    report: unknown;
     pack_key: string | null; place_id: string | null; started_at: string; reviewed_at: string | null; requested_by: string | null; opportunity_id: number | null; companies: Company;
     opportunities: { name: string } | { name: string }[] | null;
   }) | null;
@@ -176,6 +179,7 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
     automated: { done: automated.filter((c) => finished(c.status)).length, total: automated.length },
     parts,
     dismissed: shaped.filter((f) => !f.open).map((f) => f.finding),
+    report: row.report && typeof row.report === "object" && (row.report as { v?: unknown }).v === 1 ? (row.report as AuditReport) : null,
     people: {
       tests: ((tests.data ?? []) as { id: number; channel: AuditTest["channel"]; to_number: string | null; placed_at: string; outside_hours: boolean | null; outcome: string;
         answer_seconds: number | null; reply_at: string | null; checked_until: string | null; evidence_id: number | null }[]).map((t) => ({

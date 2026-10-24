@@ -3771,7 +3771,7 @@ isOneToOne: false
 { Args: { "p_agency_id": number,"p_domain": string,"p_on": boolean,"p_reason": string }; Returns: undefined
                            },
 "business_audit_review":
-{ Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json }; Returns: undefined
+{ Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json,"p_user_id": string }; Returns: undefined
                            },
 "business_audit_start":
 { Args: { "p_city": string,"p_client_id": number,"p_company_id": number,"p_company_name": string,"p_not_on_google": boolean,"p_opportunity_id": number,"p_pack_key": string,"p_place_id": string,"p_url": string }; Returns: number

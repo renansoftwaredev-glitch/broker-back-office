@@ -14,7 +14,10 @@ import { type ObservationRow, OBSERVATION_FIELDS, type PersonCheck, personFindin
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import type { Json } from "@/lib/database.types";
-import { findPlaces, type LiveGoogle, liveGoogle, type PlaceCandidate } from "@/lib/business-audit/google";
+import { findPlaces, type LiveGoogle, liveGoogle, liveLookups, type PlaceCandidate } from "@/lib/business-audit/google";
+import { getAudit } from "@/lib/business-audit/load";
+import { buildAuditReport } from "@/lib/business-audit/report";
+import { reportInput } from "@/lib/business-audit/review";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { normaliseAuditUrl } from "@/lib/business-audit/parse";
 import { kickAuditWorker } from "@/lib/business-audit/server";
@@ -82,7 +85,7 @@ export async function startBusinessAudit(input: z.input<typeof startSchema>): Pr
 // [A] refresh §T9: each member may search Google, and show its live data, 10 times a minute each; every call is billed.
 const GOOGLE_PER_MINUTE = 10;
 const finds = perMinute(GOOGLE_PER_MINUTE);
-const shows = perMinute(GOOGLE_PER_MINUTE);
+const shows = liveLookups; // shared with the printed report's live strip (google.ts)
 const TOO_MANY = "That is 10 Google lookups this minute. Try again in a minute.";
 const NOT_SET_UP = "Google's data is not set up yet.";
 
@@ -309,6 +312,35 @@ export async function evidenceFileUrl(input: z.input<typeof fileSchema>): Promis
     const signed = await admin.storage.from("audit-evidence").createSignedUrl(row.storage_path, EVIDENCE_URL_SECONDS);
     if (signed.error) throw fail("Could not reach the file store. Please try again.");
     return { ok: true, data: { url: signed.data.signedUrl } };
+  });
+}
+
+// ---------------------------------------------------------------- review and freeze (Task 13)
+
+const freezeSchema = z.object({
+  clientId: recordId(),
+  auditId: recordId(),
+  showEstimates: z.record(z.string().regex(/^[a-z0-9_]{1,60}$/), z.boolean()).default({}),
+  includeEvidencePage: z.boolean().default(false),
+});
+
+/**
+ * Builds the report on the server from what the member's session reads (row-level security), checks it (auditFactsCheck), and freezes it
+ * once with the service role for this client (carry C186: the browser sends only the reviewer's choices, never a report).
+ */
+export async function freezeAuditReport(input: z.input<typeof freezeSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(freezeSchema, input);
+    const audit = await getAudit(supabase, data.clientId, data.auditId);
+    if (!audit) throw fail("Audit not found.");
+    if (audit.status !== "review") throw fail(audit.status === "done" ? "This audit is reviewed; start a new one." : "A check is still running. Freeze the report once every check has finished.");
+    const built = buildAuditReport(await reportInput(supabase, data.clientId, audit, { show: data.showEstimates, evidencePage: data.includeEvidencePage }));
+    if (!built.report) throw fail(`The report cannot be frozen yet. ${built.blockers.join(" ")}`.slice(0, 600));
+    const { error } = await scopedDb(createAdminSupabase(), data.clientId).rpc("business_audit_review", {
+      p_audit_id: data.auditId, p_report: built.report as unknown as Json, p_user_id: userId,
+    });
+    if (error) throw dbFailure(error, "freeze the report");
+    return done(true as const);
   });
 }
 
