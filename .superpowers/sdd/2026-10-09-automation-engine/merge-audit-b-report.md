@@ -1,5 +1,8 @@
 # Merge Audit B report: feat/lane2-audit-b2 = origin/feat (R5a-2, 5cdb1d39) + zod 4.6.7 + Audit Batch B
 
+**Update after EN385:** DONE. The fix round is green, and both branches are pushed: `feat/lane2-audit-b2` and `feat/automation-engine`
+are at **bab3d9d2** (a fast-forward from 5cdb1d39). Details are in "Fix round (EN385)" at the end. The status below is the first gate's.
+
 **Status:** BLOCKED (gate run in full; NOT pushed). Local head **3b2607d9** (24 commits on 5cdb1d39). Neither `feat/lane2-audit-b2` nor
 `feat/automation-engine` was pushed. The EN381 push condition is not met: the zod 4.6.7 bump (EN384) changes zod's union error and broke two
 tests that are on no known list: unit `signing/document.test.ts` (fixed here in 3b2607d9) and int `signing-bulk.test.ts` (not fixed; fails
@@ -152,3 +155,68 @@ Commands once a ruling allows:
 - Accept or drop 3b2607d9 (the discriminated union for document blocks). It is the smallest fix for failure 2, and int and e2e both ran on it.
 - C180 and C184 did not fire. No sign-in (C172) or drag-sentence (C183) failure in this full run.
 - `client-audits/` was not opened. No skip-worktree file was staged. The lane 1 tree and the 543xx stack were not touched.
+
+## Fix round (EN385)
+
+**Status:** DONE. Pushed. `origin/feat/lane2-audit-b2` and `origin/feat/automation-engine` are both at **bab3d9d2**, 27 commits on
+5cdb1d39. feat had not moved, so the push was a fast-forward (`5cdb1d39..bab3d9d2`, no force). main was not touched.
+
+### Search
+
+I searched every zod union in `src/` (`z.union`, `z.xor`, and zod `.or(`; only Supabase query `.or(` calls turned up besides) for a branch
+that holds a capped collection. In 4.6.7 a capped array, Map or Set (`.max`, `.length`, `.size`) is checked before its items; strings are
+not. `src/` has no `z.map` and no `z.set`.
+
+| Union | Capped collection in a branch? |
+|---|---|
+| `actions/signing.ts` bulkSelection (`ids` `.max(500)`) | **yes**: fixed (decc4a89) |
+| `actions/workflows.ts` bulkSelection (`ids` `.max(10_000)`) | **yes**: fixed (bab3d9d2) |
+| `automation/webhooks.ts` personPath (`z.array(path).max(5)`) | **yes**: fixed (ac59ce12) |
+| `signing/document.ts` block (`lines` `.max(1_000)`, runs `.max(500)`) | yes: fixed in the gate (3b2607d9, discriminated union) |
+| `signing/document.ts` run, `signing/signers.ts` signerSchema, `payments/spec.ts` payAmount, `automation/catalog.ts` workflowRef / `to` / `from` / `amount` / schedule `params`, `automation/definition.ts` approver / goal `then`, `automation/webhooks.ts` source, `automation/conditions.ts` and `segments/schema.ts` value, `actions/calendars.ts` weekStart, `actions/contacts.ts` owner, `actions/payments.ts` amount | no: scalars, strings and objects only |
+| `catalog.ts` ownerParams (`users` `.max(20)`), `definition.ts` nodeSchema / onFail / wait | already `z.discriminatedUnion`: they return the matched branch's own issues |
+| the `filter` branch of both bulkSelections (`segmentFilterSchema`) | its `all` array has no cap |
+
+### Fixes (one commit each, staged by path)
+
+The three schemas share one pattern. No branch has a mode or type key to discriminate on. So the cap is checked first, on the length
+alone, by `z.unknown().refine(...)`, and the value is then piped into the same union. A zod pipe stops on any issue, so the union never
+reads an over-cap list, and its items are never parsed (the GHSA protection holds). The refine puts the cap message under the key the
+form reads. Every other input reaches the same union as before, so the accepted inputs and the other messages are unchanged. The
+exported input types stay the union's own (`BulkSendSelection`, `BulkSelection`); the output types are unchanged (`Mapping`, the
+`z.output` types the helpers take).
+
+| Commit | File | Key and message | Test that failed on 4.6.7 without the fix |
+|---|---|---|---|
+| ac59ce12 | `src/lib/automation/webhooks.ts` personPath | `mapping.fields.<field>`: "Use 5 paths or fewer" (the form reads `mapping.fields.${key}`) | `tests/unit/automation/webhooks.test.ts` "a person's value may name several paths": new assertion `[["fields.email", "Use 5 paths or fewer"]]` (got "Invalid input"), plus an item error still under `fields.email.1` |
+| decc4a89 | `src/lib/actions/signing.ts` bulkSelection | `selection.ids`: SG017 "At most 500 contacts go in one send. Narrow the list." (bulk-send-form.tsx reads `selection.ids`) | `tests/integration/signing-bulk.test.ts` "at most 500 contacts" (the gate's failure 3): failed before, 3/3 with the fix |
+| bab3d9d2 | `src/lib/actions/workflows.ts` bulkSelection | `selection.ids`: WF005 "Pick 10,000 contacts or fewer." | `tests/unit/actions/workflows.test.ts` "a bulk add refuses ...": new refusal row with 10,001 ids (got `{ selection: "Invalid input" }`) |
+
+The two new assertions were run before the fixes and failed for that reason (got "Invalid input"). A probe of edge inputs for
+personPath gave the same results before and after the fix: an explicit `undefined`, `5`, `null`, five paths, one path.
+
+### Checks (lock `Worktrees\e2e.lock`, holder "lane 2 merge Audit B fix", 02:05:05 to 02:33:43; I waited for lane 1's "Task R5a-3" lock, 00:36:40 to about 02:04, whose processes were alive)
+
+| Step | Result |
+|---|---|
+| unit (full) | **6,107 / 6,107, 277 files** (the two new checks are assertions inside existing tests) |
+| int (full, verbose) | **874 / 874, 83 files** (1,121 s, 02:05:41 to 02:24:22); signing-bulk passes |
+| typecheck | clean |
+| lint | 0 errors, the same 2 warnings (`.superpowers/.../mock-src/98-batch1.mjs`, `partners.mjs`) |
+| build | OK (Next.js 16.4.2, compiled in 6.0 s) |
+| e2e: signing-handoff.spec.ts (bulk send), workflows.spec.ts (Add contacts), connections.spec.ts (webhooks) | **66 passed, 0 failed, 0 flaky** (3 + 50 + 13; 7.2 min) |
+| demo:reset | done 02:33:42 |
+
+No failure, so no CPU sample or single-file rerun was needed. Not rerun in this round, as EN385 listed: test:db, gen:types, the whole e2e and
+npm audit. No migration, package or lockfile changed since the first gate, whose results for those steps stand: 7,516, no diff, 442/442 and 0.
+During development, outside the lock, I ran a few targeted files and one `tsc --noEmit`.
+
+Logs: `C:\Users\Renan\AppData\Local\Temp\claude\C--Users-Renan--claude-spares-spare-GrgiN1\c779e422-3cb0-4a44-bf97-bd5ab7386f82\scratchpad\merge-audit-b\`
+(fix-unit.log, fix-int.log, fix-typecheck.log, fix-lint.log, fix-build.log, fix-e2e.log).
+
+### For the controller
+
+- feat now holds R5a-2, zod 4.6.7 and Audit Batch B. Lane 1's R5a-3 started from 5cdb1d39, so it rebases onto bab3d9d2. Any
+  worktree that moves onto feat needs `npm ci` (zod 4.6.7; parse5 since Audit A).
+- main still pins zod 4.6.5. It gets this bump and these four fixes with the next release (EN384).
+- A new zod union whose branch holds a capped list needs the same treatment: a discriminated union, or the length checked first.

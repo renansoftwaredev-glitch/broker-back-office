@@ -232,3 +232,63 @@ follow the same parts. The "N" circle is Next's development badge. Northside has
 - A "Record a past visit" path for staff (a completed appointment in the past, no reminders), if Renan wants the old form's ability back.
 - Emit `appointment.booked` (or a new `appointment.restored`) when a cancelled appointment is set on again, so reminders follow.
 - People's names (C185) would make the grid's "8:00 · Marcus" as the mockup shows; today the blocks show the email, cut short.
+
+## Fix round 1 (task-r5a-3-review.md; Rulings EN386, EN387)
+
+Lane 1, on 9aaac9ae. `20261024031503_calendar_page.sql` edited in place (unpushed, on no shared database; EN387), every function
+re-created from its newest body with grants restated; re-applied with `db reset --local`, `seed:packs`, `demo:seed`. Not pushed.
+
+### Commits
+
+| Commit | Fix | What |
+|---|---|---|
+| 55592634 | I1 | `revoke delete on appointments from authenticated`, `drop policy appointments_delete`. pgTAP: owner, staff and outsider deletes are 42501; rls and schema matrices move appointments |
+| 8aec203b | EN386 (4) | `revoke insert` (takes the column grants with it), `drop policy appointments_insert` and the now unused `appointments_update`: members only read appointments. `calendars.test.sql` (the form's insert) and `appointments.test.sql` (staff book by insert) flip to 42501 |
+| 694bf9f7 | EN386 (2) | `private.engine_appointment_events` (from 20261018184727) and `private.appointment_alerts` (from 20261022200537) re-created: a cancelled appointment set on again (booked or confirmed) emits `appointment.booked` again (reminders follow), writes "Appointment "<title>" booked again" on the timeline and tells its person ("Appointment booked again: …") |
+| 0b60c04d | M6 | `appointment_for_member` raises **BK022** "Only its person, people on its calendar, and owners and admins can change this appointment." (booking a calendar one is not on stays CR007) |
+| 56976114 | M7 | pgTAP: a time the person holds on **another** calendar is never booked anyway (BK001); an owner without MFA changes no status or note (BK006) |
+| d4d4b693 | EN386 (1) | **Record a past visit**: `public.appointment_record(p_client_id, p_contact, p_title, p_starts_at, p_minutes, p_deal, p_notes)` (definer, `search_path ''`, aal2 via `require_client_access`, authenticated only): completed, the recorder's own (`assigned_user_id = auth.uid()`, so staff record only for themselves), no calendar, no slot checks, booked_via staff; a time from now on is **BK021**; 5–720 minutes. `engine_appointment_events` now emits nothing for an appointment **inserted** already over (completed, no-show, cancelled), so a recorded visit starts no reminders. Timeline "Visit recorded: "<title>", Fri Oct 23, 10:00 AM"; audit row `appointment.recorded` ("Recorded a past visit") through `private.calendar_audit` (postgres-owned definer). `recordVisit` action; a "Record a past visit" dialog beside Book appointment on the contact and deal pages (when, in the client's zone, before now; length; notes) |
+| 3f85bfa0 | EN386 (3) | `mayChange(appointment, viewer)` in `board.ts` mirrors `private.appointment_may_change`; `getCalendarBoard` and the contact and deal pages (which now read each appointment's `calendar_id`, `assigned_user_id` and the viewer's calendars through `getAppointmentViewer`) show Mark and status buttons by it, so no visible button answers BK022 |
+| 16bede4b | M1 | The Book dialog says the zone: "Free times on Monday, October 26 (Central Time)", "Time (Central Time)" |
+| 1b5679f4 | M2, M3, M4, M5, M8 | These share files, so one commit. **M2** a free time is named "Book 2:00 PM, Friday, October 23: …" and shows "Book 2:00 PM"; a block shows the contact's whole name (cut by CSS) and is named from it; an agenda row's name starts with its time ("1:00 PM, Otto Ownercal, …"). **M3** after Cancel the panel stays on the cancelled appointment (its status reads Cancelled, so it can be set on again) with focus on its name; closing falls back to the grid's tab stop when the opener is gone. **M4** free-time cells are 24 px, blocks at least 24 px (a short one grows past its end). **M5** every view reads one past its cap and says "The first 1,000 appointments: narrow the calendars or people to see the rest" (List: dates); contacts and deals read in chunks of 200 ids. **M8** Move's calendars are fixed when it opens (`moveCalendars`), no `open!` |
+| 8ae51cf6 | tests | calendar.spec: Record a past visit (completed, on the timeline, 0 engine events), the revival from the panel (2 × appointment.booked), staff Mark buttons on a contact page (theirs only), the zone, focus after Cancel, every grid target ≥ 24 px |
+
+M9 accepted (EN387): not changed.
+
+### Tests, each seen failing before its fix
+
+| Fix | Failing first | Then |
+|---|---|---|
+| I1 | pgTAP 3, 22 with the DELETE grant and policy put back | pass |
+| EN386 (4) | pgTAP 4, 24 with the INSERT column grant and policy put back | pass |
+| EN386 (2) | pgTAP 37–39 (second appointment.booked, the line, the alert) before the trigger change | pass |
+| M6 | pgTAP 41–43, 49 expecting BK022 got CR007; unit (BK022's words) | pass |
+| M7 | the cross-calendar test killed by a mutant that checks taken on the booked calendar only (tests 9, 38–40 failed) | pass |
+| EN386 (1) | pgTAP: `appointment_record` did not exist; the no-workflow test killed by the mutant that emits booked on every insert; unit `recordVisit` not a function | pass |
+| EN386 (3) | unit `mayChange` missing | pass |
+| M2, M5, M8 | unit `freeName`/`agendaName`/`chunk`/`countWords`/`moveCalendars` missing | pass |
+| M1, M3, M4 | e2e: the "Time (Central Time)" label, the focused heading after Cancel, the 24 px heights | pass (9 / 9) |
+
+### Runs (lane 1 stack, after `db reset --local`, `seed:packs`, `demo:seed`)
+
+| Check | Result |
+|---|---|
+| test:db | **PASS, 154 files, 7,468 tests** (calendar_page 62) |
+| unit | 6,078 / 6,079. The one failure: `proposals/draft.test.ts` "prefillDraft keeps a free price of 0" timed out at 5 s with the machine at 100% CPU (sampled); the file alone 16 / 16. The load timeout EN385 accepted, not this code |
+| int calendars | first run 8 / 10 at 100% CPU: the I2 zones race and the m1 move race took 14–16 s (the member's call past authenticated's 8 s statement timeout while the held session waits); the file again at 25% CPU: **10 / 10** |
+| int (full) | **not completed**: started 03:10 while lane 2 held the lock for C172 probes and the machine sat at 100% CPU (sampled 3 times, Roblox Studio and lane 2's Playwright loops), it hit my 40-minute command limit; six payment and deadline files failed on 30 s timeouts before the cut (payments-subscriptions 5, payments-authorizenet 4, connectors-stripe-connect 5, payments-estimates 3, payments-schedules 2, deadlines 1). No cron job was left behind (checked). Then, alone: **those six 114 / 114**; the files near this fix (calendars, connectors-calendar, connectors-calendly, templates-101, templates-e2, templates-sms, pack-templates, demo) **77 / 77**; engine, engine-branches, engine-other-workflows, scoring **63 / 63**. The other int files were not re-run in this round; the merge gate's full int is the check |
+| typecheck | clean |
+| lint | 0 errors, 2 warnings (the old mock-src ones) |
+| gen:types | no diff |
+| e2e (under the lock, 02:37–03:05) | calendar.spec **9 / 9**; workflows, conversations, pipelines-tasks, clients-contacts (the contact, deal and thread pages) **83 / 83**; design, loading **43 / 43** |
+
+### Screenshots
+
+Retaken (`design/built/r5a-3/`): all 16, plus `record-visit-1440/390`. Changed: week and day (whole names in blocks), book and
+book-anyway (the zone), contact-appointments (Record a past visit), list (count line), the rest the same.
+
+### Notes
+
+- The report's earlier "24 px" claim for free cells was wrong (they were 22 px); they are now 24 px, and blocks at least 24 px.
+- Members can no longer write `appointments` at all: the policies left are `appointments_select` only.
+- A recorded visit is the recorder's own; an owner who records one for a colleague records it as theirs (the UI offers no person).
