@@ -142,7 +142,9 @@ export function Schedules({ clientId, schedules, calendars, team, businessHours,
   );
 }
 
-function ScheduleDialog({ dialog, clientId, schedule, team, me, start, defaultZone, timeZones, onClose, onDone }: {
+// "Whose hours" is chosen when the schedule is made only: a calendar may book its person on it, so the database refuses to give it to
+// someone else then (BK013, fix round 1, I1).
+export function ScheduleDialog({ dialog, clientId, schedule, team, me, start, defaultZone, timeZones, onClose, onDone }: {
   dialog: RefObject<HTMLDialogElement | null>; clientId: number; schedule: ScheduleRow | null; team: Team; me: SchedulesProps["me"]; start: HoursRow[]; defaultZone: string;
   timeZones: string[]; onClose: () => void; onDone: (message: string) => void;
 }) {
@@ -166,7 +168,7 @@ function ScheduleDialog({ dialog, clientId, schedule, team, me, start, defaultZo
       <form ref={formRef} noValidate onSubmit={onSubmit} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField label="Name" id="sch-name" autoComplete="off" maxLength={80} value={name} error={err("name")} onChange={(e) => setName(e.target.value)} />
-          {!me && (
+          {!me && !schedule && (
             <SelectField label="Whose hours" id="sch-owner" value={owner} error={err("ownerUserId")} onChange={(e) => setOwner(e.target.value)}>
               <option value="">The business</option>
               {team.map((m) => (
