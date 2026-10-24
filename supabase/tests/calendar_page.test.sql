@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(53);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -52,6 +52,9 @@ insert into availability_rules (client_id, schedule_id, weekday, opens, closes)
   select s.client_id, s.id, d, '09:00'::time, '17:00'::time from availability_schedules s, generate_series(1, 5) d;
 insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead)
   select id, 'Visit', 'visit', 'personal', '44444444-4444-4444-4444-444444444444', 60, 60, 120, 30 from clients where name = 'A';
+-- fix round 1 (M7): S's second calendar, on the same week
+insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead)
+  select id, 'Estimate', 'estimate', 'personal', '44444444-4444-4444-4444-444444444444', 60, 60, 120, 30 from clients where name = 'A';
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, s.owner_user_id, s.id from calendars k, availability_schedules s;
 
@@ -59,7 +62,7 @@ create temp table fx as
 select (select id from clients where name = 'A') as a,
        (select id from contacts) as ka,
        (select id from opportunities) as deal,
-       (select id from calendars where slug = 'visit') as visit,
+       (select id from calendars where slug = 'visit') as visit, (select id from calendars where slug = 'estimate') as estimate,
        current_date + 7 + (8 - extract(dow from current_date + 7)::int) % 7 as mon,
        null::bigint as b1, null::bigint as b2, null::bigint as b3, null::bigint as old;
 grant select, update on fx to authenticated, service_role;
@@ -91,6 +94,8 @@ select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((s
   'BK001', 'SLOT_TAKEN', 'a taken time is never booked anyway');
 select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '10:30'), p_contact => (select ka from fx), p_anyway => true)$$,
   'BK001', 'SLOT_TAKEN', 'nor one that overlaps another appointment of the person');
+select throws_ok($$select appointment_book((select estimate from fx), pg_temp.at((select mon from fx), '10:00'), p_contact => (select ka from fx), p_anyway => true)$$,
+  'BK001', 'SLOT_TAKEN', 'nor a time the person holds on another calendar (fix round 1, M7)');
 select lives_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '14:30'), p_contact => (select ka from fx))$$,
   'a time inside the hours between the calendar''s start times books as it is (nothing to confirm)');
 select throws_ok($$select appointment_book((select visit from fx), now() + interval '30 minutes', p_contact => (select ka from fx))$$,
@@ -144,6 +149,10 @@ select throws_ok($$insert into appointments (client_id, contact_id, title, start
 select lives_ok($$select appointment_status_set((select b1 from fx), 'confirmed')$$, 'through the function they can');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'cancelled')$$, '22023', null, 'cancelling is appointment_cancel''s (it takes a reason)');
 select throws_ok($$select appointment_status_set((select b1 from fx), 'done')$$, '22023', null, 'only the known statuses');
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1","role":"authenticated"}';
+select throws_ok($$select appointment_status_set((select b1 from fx), 'completed')$$, 'BK006', null, 'an owner without MFA changes no status (fix round 1, M7)');
+select throws_ok($$select appointment_notes_set((select b1 from fx), 'x')$$, 'BK006', null, 'nor a note');
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
 reset role;
 select is((select status from appointments where id = (select b1 from fx)), 'confirmed', 'it is confirmed');
 select is(pg_temp.events('appointment.confirmed', (select b1 from fx)), 1::bigint, 'and appointment.confirmed is emitted once, as before');
