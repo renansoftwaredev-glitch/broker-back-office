@@ -75,6 +75,18 @@ test("the code page's Verify is off until the page runs", async ({ request }) =>
   expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Verify<\/button>/);
 });
 
+// C172 review M2: /set-password's own read of the user getting no answer keeps the page and says so; Save stays off (it was sent to /login)
+test("a failed user read on the set-password page says so and keeps Save off", async ({ page }) => {
+  const { email, password } = owner();
+  await signIn(page, email, password);
+  await expect(page).toHaveURL(/\/mfa$/);
+  await page.route(/\/auth\/v1\/user$/, (route) => (route.request().method() === "GET" ? route.abort("connectionreset") : route.continue()));
+  await page.goto("/set-password");
+  await expect(page.getByRole("alert").filter({ hasText: "Could not check your sign-in right now. Reload the page to try again." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save password" })).toBeDisabled();
+  await expect(page).toHaveURL(/\/set-password$/);
+});
+
 test("Sign out on the code page ends the session", async ({ page }) => {
   const { email, password } = owner();
   await signIn(page, email, password);

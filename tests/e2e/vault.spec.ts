@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
 import { ageMfa, axe, type Credentials, hydrated, localQuery, loginWithMfa, PDF, stepUp } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, grantAccess, seedDeal, signedUp, vaultObject } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, grantAccess, seedDeal, signedUp, totp, vaultObject } from "./users";
 
 // The vault in the app (Funding Task 8). This spec's own owner and staff member (each with a TOTP factor of their own) join the suite's
 // single agency; the staff member is assigned to this spec's funding client, with no vault grant. Files are sealed in the browser and
@@ -92,6 +92,14 @@ test.describe.serial("the vault", () => {
     await dialog.getByRole("button", { name: "Open", exact: true }).click();
     await expect(dialog.getByLabel("6-digit code")).toBeFocused(); // the server said STEP_UP
     await expect(dialog.getByRole("status")).toHaveText("Enter a code from your authenticator app to continue.");
+    // C172 review M2: the step-up's read of the authenticators getting no answer says so, not "no authenticator app set up"; the code is
+    // never sent (the read comes first), so stepUp below still uses a code of its own
+    const dropUserRead = /\/auth\/v1\/user$/;
+    await page.route(dropUserRead, (route) => (route.request().method() === "GET" ? route.abort("connectionreset") : route.continue()));
+    await dialog.getByLabel("6-digit code").fill(totp(owner.totpSecret).generate());
+    await dialog.getByRole("button", { name: /^Verify/ }).click();
+    await expect(dialog.getByRole("alert").filter({ hasText: "Could not check the code right now. Try again." })).toBeVisible();
+    await page.unroute(dropUserRead);
 
     const download = page.waitForEvent("download", { timeout: 60_000 });
     await stepUp(page, owner); // the retry reaches the server with the fresh token, or the code would be asked again
