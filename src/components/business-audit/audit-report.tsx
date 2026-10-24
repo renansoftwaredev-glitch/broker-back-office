@@ -56,6 +56,16 @@ function Part({ n, id, title, level, children }: { n: number; id: string; title:
   );
 }
 
+/** Why the printed page has no live Google part, for staff (fix round 1, M4); null when it loaded or no listing was chosen. */
+export function liveMissing(live: LiveGoogle | "busy" | null): string | null {
+  if (live === null) return null;
+  if (live === "busy") return "Google's live data is not on this page: Google was read 10 times this minute. Reload in a minute to add it.";
+  if (live.state === "ok" || live.state === "no_place") return null;
+  if (live.state === "demo") return "Demo: Google data is not fetched for demo prospects.";
+  if (live.state === "not_set_up") return "Google's live data is not on this page: it is not set up yet.";
+  return "Google's live data is not on this page: Google did not answer. Reload to try again.";
+}
+
 /** The live Google strip (spec §5.10, §7): the nearby places and the live gaps, with the attribution and the date it was read. */
 export function LiveStrip({ data, zone }: { data: LiveGoogle; zone: string }) {
   if (data.state !== "ok") return null;

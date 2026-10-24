@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { AuditReport, LiveStrip, PRINT_CUT } from "@/components/business-audit/audit-report";
+import { AuditReport, LiveStrip, liveMissing, PRINT_CUT } from "@/components/business-audit/audit-report";
 import type { AuditReport as Report } from "@/lib/business-audit/report";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -69,6 +69,17 @@ test("an over-long sentence keeps its full text on screen and gets a print-only 
   expect(cut.length).toBeLessThanOrEqual(PRINT_CUT);
   expect(LONG.startsWith(cut.slice(0, -1))).toBe(true);
   expect(LONG[cut.length - 1]).toBe(" "); // cut at a word
+});
+
+// fix round 1, M4: the printed page says plainly when its live Google part could not load (for staff; hidden on paper)
+test("when the live Google part could not load, the page says why; when it loaded or no listing was chosen, nothing", () => {
+  expect(liveMissing("busy")).toBe("Google's live data is not on this page: Google was read 10 times this minute. Reload in a minute to add it.");
+  expect(liveMissing({ state: "error", code: "PLACES_HTTP_503" })).toBe("Google's live data is not on this page: Google did not answer. Reload to try again.");
+  expect(liveMissing({ state: "not_set_up" })).toBe("Google's live data is not on this page: it is not set up yet.");
+  expect(liveMissing({ state: "demo" })).toBe("Demo: Google data is not fetched for demo prospects.");
+  expect(liveMissing(null)).toBeNull();
+  expect(liveMissing({ state: "no_place" })).toBeNull();
+  expect(liveMissing({ state: "ok", at: "2026-10-12T15:00:00Z", term: "med spa", place: null, nearby: [], findings: [] })).toBeNull();
 });
 
 test("the nearby strip shows Google Maps attribution and the live date", () => {

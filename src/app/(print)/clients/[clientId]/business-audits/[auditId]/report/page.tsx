@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { AUDIT_PRINT_CSS, AuditReport, LiveStrip } from "@/components/business-audit/audit-report";
+import { AUDIT_PRINT_CSS, AuditReport, LiveStrip, liveMissing } from "@/components/business-audit/audit-report";
 import { PrintReportButton } from "@/components/business-audit/freeze-form";
 import { auditClient } from "@/lib/business-audit/gate";
 import { liveGoogle, liveLookups } from "@/lib/business-audit/google";
@@ -22,15 +22,21 @@ export default async function AuditReportPage({ params }: { params: Promise<{ cl
   if (!audit || audit.status !== "done" || !audit.report) notFound();
   const { data: auth } = await supabase.auth.getUser();
   const reader = auth.user?.id ?? "";
-  let live = null;
-  if (audit.placeId && reader && !liveLookups.full(reader)) {
-    liveLookups.add(reader);
-    live = await liveGoogle(supabase, clientId, auditId);
+  let live: Awaited<ReturnType<typeof liveGoogle>> | "busy" | null = null;
+  if (audit.placeId && reader) {
+    if (liveLookups.full(reader)) live = "busy";
+    else {
+      liveLookups.add(reader);
+      live = await liveGoogle(supabase, clientId, auditId);
+    }
   }
+  // staff see why the live Google part is missing; the paper never shows this line (fix round 1, M4)
+  const missing = liveMissing(live);
   return (
     <main data-paper className="mx-auto w-full max-w-[60rem] px-4 py-8 sm:px-6">
       <style href="audit-paper" precedence="default">{AUDIT_PRINT_CSS}</style>
-      <AuditReport report={audit.report} actions={<PrintReportButton />} live={live ? <LiveStrip data={live} zone={client.timezone} /> : null} />
+      {missing && <p data-print-hide role="status" className="mb-4 rounded-md bg-warning-soft px-4 py-3 text-sm text-warning">{missing}</p>}
+      <AuditReport report={audit.report} actions={<PrintReportButton />} live={live && live !== "busy" ? <LiveStrip data={live} zone={client.timezone} /> : null} />
     </main>
   );
 }
