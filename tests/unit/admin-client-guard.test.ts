@@ -31,6 +31,10 @@ const ALLOWED = [
   // Task 27 (EF13): the Twilio actions write the client's connection, its Auth Token in Vault and the account columns no member may
   // write, through scopedDb after requireClientAdmin
   "src/lib/actions/connections.ts",
+  // Task R5b-1: Book and Move read the person's Google busy times again first. The calendar is read with the member's own session (row-level
+  // security, aal2); only then is that calendar's client reached through scopedDb (its Google connection, Vault's token, engine_busy_people
+  // and engine_busy_save)
+  "src/lib/actions/calendars.ts",
   // Task 83: a voicemail's audio. The call row is read with the member's own session (row-level security, aal2) first; only then is the
   // client's Auth Token read, through scopedDb, to fetch the recording from the client's own Twilio account
   "src/app/(app)/clients/*/calls/*/voicemail/route.ts", // [clientId] and [callId] read as glob classes, so *
@@ -257,6 +261,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: handed to drainAiReplies", // Auto-pilot and auto-suggest (Task R4c-2), whose own uses are listed below
   "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
+  "src/lib/automation/run.ts: rpc engine_busy_alerts_due", // the daily "Google busy times stopped" email's clients, across clients (Task R5b-1)
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)
   "src/lib/automation/run.ts: rpc engine_claim_polls",

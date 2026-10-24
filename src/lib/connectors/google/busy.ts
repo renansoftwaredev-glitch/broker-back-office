@@ -12,8 +12,7 @@ import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { providerFetch } from "@/lib/connectors/http";
 import type { Json } from "@/lib/database.types";
-import { createAdminSupabase } from "@/lib/supabase/admin";
-import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { wallClockToIso } from "@/lib/time";
 import { calendarError, ownEvent } from "./calendar";
 import { googleAccessToken, googleUrl } from "./oauth";
@@ -201,13 +200,12 @@ export async function refreshBusy(db: ScopedDb, connection: Connection, deadline
  * Just before a booking of calendar `calendarId` at `startsAt` (the Book dialog, and the booking page in R5b-2): the day around it read
  * again for the calendar's people, so a time that became busy in Google a minute ago is not booked. When Google cannot be reached, or
  * takes longer than BOOKING_WAIT_MS, the booking goes ahead on the busy times already saved and the booker is told nothing; the log says
- * so (codes and ids only). Never throws. `clientId`: the calendar's client, read through the member's own session (or the booking page's
- * check) before this is called: the service role is used for that client only.
+ * so (codes and ids only). Never throws. `db`: the calendar's client through the service role (scopedDb), made by the caller only after
+ * the member's own session read that calendar (or the booking page's own check).
  */
-export async function busyBeforeBooking(clientId: number, calendarId: number, startsAt: string): Promise<void> {
+export async function busyBeforeBooking(db: ScopedDb, clientId: number, calendarId: number, startsAt: string): Promise<void> {
   const at = Date.parse(startsAt);
   if (!Number.isFinite(at)) return;
-  const db = scopedDb(createAdminSupabase(), clientId);
   const deadline = Date.now() + BOOKING_WAIT_MS;
   const work = (async () => {
     const { data, error } = await db.select("connections", "client_id, status, scopes, account_ref").eq("provider", "google").maybeSingle();

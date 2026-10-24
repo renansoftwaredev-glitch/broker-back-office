@@ -8,6 +8,8 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import type { Json } from "@/lib/database.types";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
@@ -398,7 +400,7 @@ const bookSchema = z
 // calendar is read through the member's own session first, so the service role is used only for a client the member reaches.
 async function freshBusy(supabase: Awaited<ReturnType<typeof begin>>["supabase"], calendarId: number, startsAt: string) {
   const { data: calendar } = await supabase.from("calendars").select("client_id").eq("id", calendarId).maybeSingle();
-  if (calendar) await busyBeforeBooking(calendar.client_id, calendarId, startsAt);
+  if (calendar) await busyBeforeBooking(scopedDb(createAdminSupabase(), calendar.client_id), calendar.client_id, calendarId, startsAt);
 }
 
 // Task R5a-3 (EN373): why a time is not offered, which a member may confirm. A taken time (BK001) or one that has passed (BK020) never is.

@@ -25,6 +25,7 @@ import { startGoogleConnect } from "@/lib/actions/connections";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import { eventId } from "@/lib/connectors/google/calendar";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, tick } from "./engine-fixture";
 import { type CalendarMock, startCalendarMock } from "./mocks/calendar";
@@ -211,7 +212,7 @@ test("a booking reads the day again: a time busy in Google a minute ago is refus
   expect([asked.timeMin, asked.timeMax, asked.items]).toEqual([iso(start - DAY), iso(start + DAY), [{ id: ownerEmail }]]);
   expect(await freeStarts(ownerCalendar, start - HOUR, start + 2 * HOUR)).toEqual([iso(start - HOUR), iso(start + HOUR)]);
   // the booking page's way (the service role, R5b-2): the same read, then SLOT_TAKEN, never the reason
-  await busyBeforeBooking(clientId, ownerCalendar, iso(start));
+  await busyBeforeBooking(scopedDb(admin, clientId), clientId, ownerCalendar, iso(start));
   const page = await admin.rpc("appointment_book", { p_calendar: ownerCalendar, p_starts_at: iso(start), p_contact: ana, p_booked_via: "booking_page" });
   expect(page.error?.code).toBe("BK001");
   expect(must(await as(owner, () => bookAppointment({ calendarId: ownerCalendar, startsAt: iso(start + HOUR), contactId: ana }))).id).toBeGreaterThan(0);
