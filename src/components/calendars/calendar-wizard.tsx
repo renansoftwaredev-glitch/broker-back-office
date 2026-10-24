@@ -258,7 +258,14 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
               {data.team.length === 0 && <Note warn>{CALENDAR_WORDS.noTeam}</Note>}
               {d.type === "personal" ? (
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <SelectField label="Whose calendar" id="cal-owner" value={d.ownerUserId} error={err("ownerUserId")} onChange={(e) => set({ ownerUserId: e.target.value })}>
+                  <SelectField
+                    label="Whose calendar"
+                    id="cal-owner"
+                    value={d.ownerUserId}
+                    error={err("ownerUserId")}
+                    hint={d.ownerUserId ? PERSON_BUSY_WORDS[personBusy(data.busy, d.ownerUserId)] : undefined} // fix round 1, m7: read with the field
+                    onChange={(e) => set({ ownerUserId: e.target.value })}
+                  >
                     <option value="">Choose a person</option>
                     {data.team.map((m) => (
                       <option key={m.userId} value={m.userId}>{m.email}</option>
@@ -273,7 +280,6 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                       onChange={(scheduleId) => set({ people: [{ userId: d.ownerUserId, scheduleId }] })}
                     />
                   )}
-                  {d.ownerUserId && <p className="meta sm:col-span-2">{PERSON_BUSY_WORDS[personBusy(data.busy, d.ownerUserId)]}</p>}
                 </div>
               ) : (
                 <fieldset className="flex flex-col gap-2">
@@ -287,6 +293,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                             <input
                               type="checkbox"
                               className="size-4 shrink-0 accent-primary"
+                              aria-describedby={`cal-busy-${m.userId}`} // fix round 1, m7: their Google busy times, read with the checkbox
                               checked={!!on}
                               onChange={(e) =>
                                 set({ people: e.target.checked ? [...d.people, { userId: m.userId, scheduleId: firstHours(data.schedules, m.userId) }] : d.people.filter((p) => p.userId !== m.userId) })
@@ -304,7 +311,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                               onChange={(scheduleId) => set({ people: d.people.map((p) => (p.userId === m.userId ? { ...p, scheduleId } : p)) })}
                             />
                           )}
-                          <span className="meta basis-full pl-6">{PERSON_BUSY_WORDS[personBusy(data.busy, m.userId)]}</span>
+                          <span id={`cal-busy-${m.userId}`} className="meta basis-full pl-6">{PERSON_BUSY_WORDS[personBusy(data.busy, m.userId)]}</span>
                         </li>
                       );
                     })}
