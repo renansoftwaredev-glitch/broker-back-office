@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(61);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -297,6 +297,17 @@ update calendars set active = true;
 update connections set status = 'connected' where provider = 'google';
 select private.health_check();
 select is((select count(*) from health_problems where key like 'google_busy:%' and resolved_at is null), 0::bigint, 'connected again, it clears');
+-- fix round 1, m1: Google refused the busy permission and the engine took it away (still connected, the scope gone)
+update connections set scopes = array['https://www.googleapis.com/auth/calendar.events'] where provider = 'google';
+delete from private.busy_alerts;
+select private.health_check();
+select is((select count(*) from health_problems where key = 'google_busy:' || (select a from fx) and resolved_at is null), 1::bigint,
+  'the busy permission taken away after busy times were saved: the problem opens');
+select is((select count(*) from engine_busy_alerts_due()), 1::bigint, 'and the email is due');
+delete from calendar_busy;
+select private.health_check();
+select is((select count(*) from health_problems where key like 'google_busy:%' and resolved_at is null), 0::bigint,
+  'a connection never given the busy scope (nothing saved) has no problem');
 
 select * from finish();
 rollback;

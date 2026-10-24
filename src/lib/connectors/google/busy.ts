@@ -36,14 +36,18 @@ type Connection = { client_id: number; status: string; scopes: string[] | null; 
 export const busyAllowed = (connection: { status: string; scopes: string[] | null } | null): boolean =>
   connection?.status === "connected" && (connection.scopes ?? []).includes(GOOGLE_SCOPES.busy);
 
-// freeBusy and events.list errors by their reason: calendar's own (rate limits, quota), and a token without the busy scope
-// (403 insufficientPermissions), which takes the busy scope away and nothing else (carry 8b).
+// freeBusy and events.list errors by their reason (developers.google.com/workspace/calendar/api/guides/errors). Fix round 1, m1: Google's
+// usage limits (rateLimitExceeded, userRateLimitExceeded, quotaExceeded, and the project's dailyLimitExceeded, Trifecta's own condition)
+// are "slow down": a 429 to the engine, transient, never a reason to take the permission away; a 429 and a 5xx are already transient.
+// Only a real refusal of the permission (403 insufficientPermissions, any other 401 or 403) takes the busy scope away (carry 8b), and
+// that raises the Health problem and the daily email (private.google_busy_broken).
 type ErrorBody = { error?: { errors?: { reason?: unknown }[] } };
-function busyError(status: number, body: unknown): string | null {
+const SLOW_DOWN = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"]);
+export function busyError(status: number, body: unknown): string | null {
   const reason = (typeof body === "object" && body !== null ? (body as ErrorBody).error?.errors?.[0]?.reason : undefined) ?? null;
+  if (status === 403 && typeof reason === "string" && SLOW_DOWN.has(reason)) return "CALENDAR_RATE_LIMIT";
   if (status === 403 && reason === "insufficientPermissions") return "BUSY_SCOPE_MISSING";
-  const code = calendarError(status, body);
-  return code === "CALENDAR_RATE_LIMIT" || code === "CALENDAR_QUOTA_EXCEEDED" ? code : null;
+  return calendarError(status, body) === "CALENDAR_RATE_LIMIT" ? "CALENDAR_RATE_LIMIT" : null;
 }
 // being told to slow down is a 429 to the engine, whatever status Google used (never "auth")
 function asSlowDown(error: unknown): never {

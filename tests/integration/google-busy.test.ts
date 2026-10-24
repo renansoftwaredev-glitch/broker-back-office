@@ -271,6 +271,27 @@ test("a token without the busy permission takes only that permission away; booki
   expect(connection.scopes).toContain(GOOGLE_SCOPES.calendar);
   expect(connection.scopes).not.toContain(GOOGLE_SCOPES.busy);
   expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([iso(start)]); // the saved busy time no longer counts
+  // fix round 1, m1: a real refusal of the permission raises the Health problem
+  superuserQuery("select private.health_check()");
+  expect(ok(await admin.from("health_problems").select("key").eq("key", `google_busy:${clientId}`).is("resolved_at", null), "read Health")).toHaveLength(1);
+});
+
+test("fix round 1, m1: Google's usage limits and its own failures never take the busy permission away", async () => {
+  const { clientId, ownerCalendar } = await busyClient("Busy limits");
+  const start = hourAhead(3);
+  calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
+  await poll(clientId);
+  const limit = (reason: string) => ({ status: 403, body: { error: { code: 403, message: "Limit", errors: [{ domain: "usageLimits", reason }] } } });
+  for (const fail of [limit("dailyLimitExceeded"), limit("quotaExceeded"), limit("rateLimitExceeded"), { status: 429, body: {} }, { status: 503, body: {} }]) {
+    calendar.freeBusyFail.push(fail);
+    await poll(clientId);
+    const connection = await connectionOf(clientId);
+    expect(connection.status).toBe("connected");
+    expect(connection.scopes, JSON.stringify(fail)).toContain(GOOGLE_SCOPES.busy);
+    expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([]); // the saved busy hour still counts
+  }
+  // each is the poll's failure, logged by code; none is a permission refusal
+  expect(logged.map((args) => (args[1] as { code?: string }).code)).toEqual(["CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "BUSY_HTTP_503"]);
 });
 
 test("a revoked token: the Health problem, and one email a day to the owners", async () => {

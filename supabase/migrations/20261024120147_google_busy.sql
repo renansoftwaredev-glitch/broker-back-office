@@ -68,9 +68,11 @@ as $$
 $$;
 revoke execute on function private.google_busy_at(public.calendars, uuid, timestamptz, interval) from public, anon, authenticated, service_role;
 
--- The clients whose busy times stopped: the Google connection had the busy scope and Google stopped it (status invalid: a revoked or
--- expired refresh token, an admin's block), while the client is not in Deleted, not a demo agency's, and takes bookings (a calendar that
--- is on has someone on it).
+-- The clients whose busy times stopped, while the client is not in Deleted, not a demo agency's, and takes bookings (a calendar that is on
+-- has someone on it): Google stopped a connection that had the busy scope (status invalid: a revoked or expired refresh token, an admin's
+-- block), or Google refused the busy permission itself and the engine took it away (carry 8b: still connected, the scope gone) after it
+-- had saved busy times for the client (fix round 1, m1: calendar_busy rows outlive only that; a connection never given the scope has none,
+-- and a disconnect or another account deletes them).
 create function private.google_busy_broken() returns table (client_id bigint)
 language sql stable security definer set search_path = ''
 as $$
@@ -78,8 +80,10 @@ as $$
   from public.connections k
   join public.clients c on c.id = k.client_id
   join public.agencies a on a.id = c.agency_id
-  where k.provider = 'google' and k.status = 'invalid'
-    and k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy']
+  where k.provider = 'google'
+    and ((k.status = 'invalid' and k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy'])
+         or (k.status = 'connected' and not k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy']
+             and exists (select 1 from public.calendar_busy b where b.client_id = k.client_id)))
     and c.deleted_at is null and not a.is_demo
     and exists (select 1 from public.calendars cal join public.calendar_members cm on cm.client_id = cal.client_id and cm.calendar_id = cal.id
                 where cal.client_id = k.client_id and cal.active);
