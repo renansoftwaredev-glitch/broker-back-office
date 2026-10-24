@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(94);
+select plan(95);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -443,6 +443,9 @@ select private.health_check();
 select is((select row(k.tags, (select count(*) from tasks t where t.contact_id = k.id and t.done_at is null),
                       (select count(*) from private.booking_leads l where l.contact_id = k.id))::text from contacts k where k.phone = '+13125550307'),
   row('{}'::text[], 0::bigint, 0::bigint)::text, 'm7: a lead that never booked loses its mark and its task after 30 days');
+-- fix round 2 (RI1, EN401): both clean-ups are silent, so no workflow can start for a person who only typed a phone or an email
+select is((select count(*) from private.automation_events e join contacts k on k.id = e.contact_id where k.phone in ('+13125550306', '+13125550307')), 0::bigint,
+  'RI1: neither lead (one cleared when its booker booked on another contact, one after 30 days) has any engine event');
 
 -- ---------------------------------------------------------------- 2b. Settings saves the switches and questions
 

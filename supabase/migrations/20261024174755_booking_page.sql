@@ -25,6 +25,9 @@
 --     box never overrides an opt-out (the referral rule): the row keeps the evidence but stays revoked; m6 the link part is made by the server
 --     only, under a lock per name, so no conflict reaches a member; m7 a lead's mark and task clear on booking (every lead the booker
 --     matches) or after 30 days [A].
+--  9. Fix round 2 (task-r5b-2-re-review-1.md, Ruling EN401; edited in place, unpushed): RI1 the m7 clean-ups are silent (engine.bulk);
+--     n1 a ticked box is judged against its own purpose's newest row; n2 the link part's fallback is checked too, under one lock; n4 a link
+--     that may have gone (SEND_UNKNOWN) reads "may not have been sent".
 -- Codes: BK002 not bookable here; BK024 the page takes no more bookings today; BK005 the booker's details; CR020 a sensitive number in a
 -- typed field; 22023 anything else malformed.
 
@@ -419,6 +422,7 @@ declare
   v_id bigint;
   v_evidence jsonb;
   v_confirm text;
+  v_bulk text;
 begin
   select * into c from public.calendars k where k.id = p_calendar;
   if not private.booking_page_open(c) then
@@ -477,7 +481,11 @@ begin
   end if;
 
   -- the partial lead is done (fix round 1, m7: every lead of this calendar the booker matches by phone or email, not only the contact
-  -- booked): its tasks close, and a contact a lead made loses the mark (contact.created comes only for the contact booked, above)
+  -- booked): its tasks close, and a contact a lead made loses the mark (contact.created comes only for the contact booked, above). Fix
+  -- round 2 (RI1): silent (engine.bulk, which engine_emit honours), so no tag_removed or task.completed starts a workflow for a person who
+  -- only typed a phone or an email
+  v_bulk := current_setting('engine.bulk', true);
+  perform set_config('engine.bulk', 'on', true);
   update public.contacts k set tags = array_remove(k.tags, 'Started a booking')
   where k.client_id = c.client_id and k.id <> v_contact and (k.phone = v_phone or k.email_key = lower(v_email))
     and private.booking_lead_made(c.client_id, k.id);
@@ -487,6 +495,7 @@ begin
     and t.id = l.task_id and t.done_at is null;
   delete from private.booking_leads l using public.contacts k
   where k.id = l.contact_id and l.calendar_id = c.id and (l.contact_id = v_contact or k.phone = v_phone or k.email_key = lower(v_email));
+  perform set_config('engine.bulk', coalesce(v_bulk, ''), true);
 
   -- each ticked box is a new consent row with its evidence (always new, whoever the booker matched)
   v_evidence := jsonb_build_object('appointment_id', v_id, 'calendar_id', c.id, 'ip', coalesce(left(nullif(btrim(p_evidence ->> 'ip'), ''), 100), 'unknown'),
@@ -603,6 +612,7 @@ declare
   v_alerted timestamptz;
   v_keys text[] := '{}';
   v_to record;
+  v_bulk text;
 begin
   perform pg_advisory_xact_lock(hashtextextended('health_check', 0));
   -- C165: the first check that sees a job notes when; a job that is gone loses its row
@@ -615,7 +625,10 @@ begin
     and not exists (select 1 from public.connections c where c.client_id::text = w.account and c.provider = w.provider);
   -- Task R5b-2: the booking page's counters live 8 days (the Booking spike's window)
   delete from private.booking_hits h where h.at < now() - interval '8 days';
-  -- fix round 1 (m7): a partial lead that never booked loses its mark and its task after 30 days [A]
+  -- fix round 1 (m7): a partial lead that never booked loses its mark and its task after 30 days [A]; fix round 2 (RI1): silent
+  -- (engine.bulk), so no tag_removed or task.completed starts a workflow for a person who never booked
+  v_bulk := current_setting('engine.bulk', true);
+  perform set_config('engine.bulk', 'on', true);
   update public.tasks t set done_at = now()
   from private.booking_leads l where l.at < now() - interval '30 days' and t.id = l.task_id and t.done_at is null;
   update public.contacts k set tags = array_remove(k.tags, 'Started a booking')
@@ -623,6 +636,7 @@ begin
   where l.at < now() - interval '30 days' and l.made_contact and k.id = l.contact_id and 'Started a booking' = any (k.tags)
     and not exists (select 1 from private.booking_leads n where n.contact_id = l.contact_id and n.at >= now() - interval '30 days');
   delete from private.booking_leads l where l.at < now() - interval '30 days';
+  perform set_config('engine.bulk', coalesce(v_bulk, ''), true);
   for v_found in
     with jobs as (
       select j.jobname, j.schedule, private.cron_interval(j.schedule) as every,
