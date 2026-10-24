@@ -1,5 +1,5 @@
 -- Task R5b-2 (found in self-review): a confirmation link whose booking the team confirmed first (the Calendar's Status) read "This link has
--- expired"; it reads "Your booking is confirmed" now. Re-created from its only body (20261024174755_booking_page.sql), same signature,
+-- expired"; it reads "Your booking is confirmed" now. Re-created from its only body (20261024223817_booking_page.sql), same signature,
 -- grants restated.
 create or replace function public.booking_confirm_view(p_hash bytea) returns jsonb
 language sql stable security definer set search_path = ''
