@@ -3747,6 +3747,9 @@ isOneToOne: false
 "billing_payment_received":
 { Args: { "p_customer_id": string,"p_invoice_id": string }; Returns: undefined
                            },
+"booking_confirm_sent":
+{ Args: { "p_appointment_id": number,"p_channel": string,"p_client_id": number,"p_code": string }; Returns: undefined
+                           },
 "booking_confirm_use":
 { Args: { "p_hash": string }; Returns: boolean
                            },

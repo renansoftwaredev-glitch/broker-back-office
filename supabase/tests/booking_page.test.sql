@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(73);
+select plan(94);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -316,6 +316,133 @@ update private.booking_confirms set expires_at = now() + interval '1 day' where 
 set local role service_role;
 select is(booking_confirm_view(sha256('token-flo'::bytea)) ->> 'state', 'done', 'a booking the team confirmed first reads confirmed on its link');
 reset role;
+
+-- ---------------------------------------------------------------- 8. fix round 1 (task-r5b-2-review.md, Ruling EN399)
+
+-- R1: the confirmation link and the one-time link keep no token (the TypeScript twin's cases, tests/unit/automation/redact.test.ts)
+select is(private.redact_text('a https://x.test/b/confirm/' || repeat('C', 43) || ' b x.test/b/confirm/' || repeat('D', 43) || ' c x.test%2Fb%2Fconfirm%2F' || repeat('E', 43)
+                              || ' d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Fconfirm%252F' || repeat('F', 43) || ' e x.test/b/confirm/short'),
+  'a [confirmation link] b [confirmation link] c [confirmation link] d login.test/[confirmation link] e x.test/b/confirm/short',
+  'R1: a confirmation link keeps no token, with or without its scheme, encoded once or twice');
+select is(private.redact_text('a https://x.test/b/t/' || repeat('C', 43) || ' b x.test/b/t/' || repeat('D', 43) || ' c x.test%2Fb%2Ft%2F' || repeat('E', 43)
+                              || ' d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Ft%252F' || repeat('F', 43) || ' e https://x.test/b/northside/diagnostic-visit'),
+  'a [booking link] b [booking link] c [booking link] d login.test/[booking link] e https://x.test/b/northside/diagnostic-visit',
+  'R1: a one-time booking link (R5b-3) too; a calendar''s public link stays as it is');
+select is((select array_agg(private.redact_text('https://' || repeat('h', w.n) || '/b/' || v.k || '/' || repeat('T', 43)) order by v.k, w.n)
+           from (values ('confirm'), ('t')) v (k) cross join (values (255), (256)) w (n)),
+  array['[confirmation link]', 'https://hhh[confirmation link]', '[booking link]', 'https://hhh[booking link]'],
+  'R1: their scheme links are capped at 255 characters before the marker, as the other kinds');
+
+-- I1: a card or SSN shape in a typed field is the same CR020 for a booker who matches a contact and one who does not; nothing is kept
+set local role service_role;
+select throws_ok($$select booking_page_book((select cal from fx), pg_temp.at(9, 2), pg_temp.booker('Pat 4111 1111 1111 1111', '+13125550111', 'pat@example.test'),
+                                            'America/Chicago', '{}', null)$$, 'CR020', null, 'I1: a card number typed by a booker who matches a contact: CR020');
+select throws_ok($$select booking_page_book((select cal from fx), pg_temp.at(9, 2), pg_temp.booker('Nia 4111 1111 1111 1111', '+13125550301', 'nia@example.test'),
+                                            'America/Chicago', '{}', null)$$, 'CR020', null, 'I1: and by a new booker: the same answer');
+select throws_ok($$select booking_page_book((select cal from fx), pg_temp.at(9, 2), pg_temp.booker('Nia Moss', '+13125550301', 'nia@example.test')
+                                              || '{"notes": "SSN 123-45-6789"}', 'America/Chicago', '{}', null)$$, 'CR020', null, 'I1: in the notes too');
+select booking_page_lead((select cal from fx), '{"name": "Lou 4111 1111 1111 1111", "phone": "+13125550302"}', '198.51.100.40');
+reset role;
+select is((select count(*) from contacts where phone in ('+13125550301', '+13125550302'))
+          + (select count(*) from appointments where starts_at = pg_temp.at(9, 2))
+          + (select count(*) from activities a where a.contact_id = (select pat from fx) and a.body ->> 'text' like '%4111%'), 0::bigint,
+  'I1: nothing is stored: no contact, no appointment, no timeline line, and a partial lead with a card number saves nothing');
+
+-- m2 (MA): a contact with a message but no appointment has history: no confirmation link
+set local engine.bulk = on;
+insert into contacts (client_id, first_name, phone, email) select a, 'Mo', '+13125550303', 'mo@example.test' from fx;
+insert into contacts (client_id, first_name, phone) select a, 'Nell', '+13125550304' from fx;
+set local engine.bulk = off;
+insert into messages (client_id, contact_id, channel, direction, status, body) select client_id, id, 'sms', 'in', 'received', 'Hi' from contacts where phone = '+13125550303';
+set local role service_role;
+select is((booking_page_book((select cal from fx), pg_temp.at(10, 2), pg_temp.booker('Mo', '+13125550303', 'mo@example.test'), 'America/Chicago', '{}',
+                             sha256('token-mo'::bytea))) ->> 'confirm', null, 'm2 (MA): a contact with a message gets no confirmation link');
+-- m2 (MB): a contact no lead made, with empty fields, is never filled and gets no second contact.created
+select booking_page_book((select cal from fx), pg_temp.at(11, 2), pg_temp.booker('Nell Park', '+13125550304', 'nell@example.test'), 'America/Chicago', '{}', null);
+reset role;
+select is((select row(last_name, email, (select count(*) from private.automation_events e where e.contact_id = k.id and e.kind = 'contact.created'))::text
+           from contacts k where phone = '+13125550304'), row(null::text, null::text, 0::bigint)::text,
+  'm2 (MB): a matched contact with empty fields stays as it was, with no contact.created');
+-- m2 (MC): a link of a cancelled booking confirms nothing
+set local role service_role;
+select booking_page_book((select cal from fx), pg_temp.at(12, 2), pg_temp.booker('Ola Ray', '+13125550308', 'ola@example.test'), 'America/Chicago', '{}', sha256('token-ola'::bytea));
+reset role;
+update appointments set status = 'cancelled' where starts_at = pg_temp.at(12, 2);
+set local role service_role;
+select is(booking_confirm_use(sha256('token-ola'::bytea)), false, 'm2 (MC): the link of a cancelled booking confirms nothing');
+reset role;
+select is((select status from appointments where starts_at = pg_temp.at(12, 2)), 'cancelled', 'm2 (MC): it stays cancelled');
+-- m2 (MD): 9 page bookings in a day with no history is no spike; the 10th is
+set local engine.bulk = on;
+insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, booked_via)
+  select fx.a, fx.pat, 'Spike', now() - make_interval(days => g + 200), now() - make_interval(days => g + 200) + interval '1 hour', k.id, 'booking_page'
+  from fx, calendars k, generate_series(1, 9) g where k.slug = 'nobody';
+set local engine.bulk = off;
+select private.health_check();
+select is((select count(*) from health_problems where key = 'booking_spike:' || (select id from calendars where slug = 'nobody') and resolved_at is null), 0::bigint,
+  'm2 (MD): 9 bookings in a day: under the floor of 10, no spike');
+insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, booked_via)
+  select fx.a, fx.pat, 'Spike', now() - interval '300 days', now() - interval '300 days' + interval '1 hour', k.id, 'booking_page' from fx, calendars k where k.slug = 'nobody';
+select private.health_check();
+select is((select count(*) from health_problems where key = 'booking_spike:' || (select id from calendars where slug = 'nobody') and resolved_at is null), 1::bigint,
+  'm2 (MD): the 10th is a spike');
+delete from appointments where title = 'Spike';
+
+-- m3: whether the link went is recorded; one that did not go leaves a line on the timeline, once
+set local role service_role;
+select booking_confirm_sent((select a from fx), (select id from appointments where starts_at = pg_temp.at(9, 1)), 'email', null);
+select booking_confirm_sent((select a from fx), (select id from appointments where starts_at = pg_temp.at(10, 1)), null, 'NO_CONSENT');
+select booking_confirm_sent((select a from fx), (select id from appointments where starts_at = pg_temp.at(10, 1)), null, 'NO_CONSENT');
+select throws_ok($$select booking_confirm_sent((select a from fx), 1, null, null)$$, '22023', null, 'm3: a channel or a code');
+reset role;
+select is((select array_agg(row(sent_via, send_code)::text order by appointment_id) from private.booking_confirms
+           where appointment_id in (select id from appointments where starts_at in (pg_temp.at(9, 1), pg_temp.at(10, 1)))),
+  array[row('email', null::text)::text, row(null::text, 'NO_CONSENT')::text], 'm3: the link went by email, or did not and why');
+select is((select count(*) from activities a join appointments x on x.contact_id = a.contact_id
+           where x.starts_at = pg_temp.at(10, 1) and a.body ->> 'text' like 'The link to confirm the booking%could not be sent. Confirm it with the customer.'), 1::bigint,
+  'm3: one line on the timeline for the link that did not go');
+select ok(not has_function_privilege('authenticated', 'public.booking_confirm_sent(bigint, bigint, text, text)', 'execute')
+          and has_function_privilege('service_role', 'public.booking_confirm_sent(bigint, bigint, text, text)', 'execute'), 'm3: the service role''s only');
+
+-- m4: a ticked box never undoes an opt-out (a STOP, the unsubscribe link): the row keeps what was asked and stays revoked
+set local engine.bulk = on;
+insert into contacts (client_id, first_name, phone, email) select a, 'Rae', '+13125550305', 'rae@example.test' from fx;
+set local engine.bulk = off;
+insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+  select client_id, id, v.ch, v.p, 'revoked', v.src, now() - interval '1 day' from contacts, (values ('sms', 'transactional', 'sms_stop'), ('email', 'marketing', 'unsubscribe_link')) v (ch, p, src)
+  where phone = '+13125550305';
+set local role service_role;
+select booking_page_book((select cal from fx), pg_temp.at(13, 2), pg_temp.booker('Rae', '+13125550305', 'rae@example.test', true, true), 'America/Chicago', '{}', null);
+reset role;
+select is((select array_agg(c.channel || ' ' || c.purpose || ' ' || c.status || ' ' || (c.evidence::jsonb ->> 'asked') order by c.channel, c.purpose)
+           from consents c join contacts k on k.id = c.contact_id where k.phone = '+13125550305' and c.source = 'booking_page'),
+  '{"email marketing revoked granted","sms marketing revoked granted","sms transactional revoked granted"}'::text[],
+  'm4: each ticked box on a channel opted out of stays revoked, with what was asked kept as evidence');
+
+-- m6: a member's own link part is never used, on insert or on update
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+insert into clients (agency_id, name, booking_slug) select id, 'Chosen Name', 'taken-by-me' from agencies where name = 'agency-2';
+update clients set booking_slug = 'a' where name = 'Chosen Name';
+reset role;
+select is((select booking_slug from clients where name = 'Chosen Name'), 'chosen-name', 'm6: the server makes a member''s client''s link part, and keeps it');
+
+-- m7: a lead whose booker booked on an older contact (matched by email) loses its mark and its task; one that never books, after 30 days
+set local engine.bulk = on;
+insert into contacts (client_id, first_name, email) select a, 'Olga', 'olga@example.test' from fx;
+set local engine.bulk = off;
+set local role service_role;
+select booking_page_lead((select cal from fx), '{"phone": "+13125550306"}', '198.51.100.41');
+select booking_page_lead((select cal from fx), '{"phone": "+13125550307"}', '198.51.100.41');
+select booking_page_book((select cal from fx), pg_temp.at(14, 2), pg_temp.booker('Olga Berg', '+13125550306', 'olga@example.test'), 'America/Chicago', '{}', null);
+reset role;
+select is((select row(k.tags, (select count(*) from tasks t where t.contact_id = k.id and t.done_at is null))::text from contacts k where k.phone = '+13125550306'),
+  row('{}'::text[], 0::bigint)::text, 'm7: the lead the booker matched by phone loses its mark and its task, though the booking went to the older contact');
+update private.booking_leads set at = now() - interval '31 days' where contact_id = (select id from contacts where phone = '+13125550307');
+select private.health_check();
+select is((select row(k.tags, (select count(*) from tasks t where t.contact_id = k.id and t.done_at is null),
+                      (select count(*) from private.booking_leads l where l.contact_id = k.id))::text from contacts k where k.phone = '+13125550307'),
+  row('{}'::text[], 0::bigint, 0::bigint)::text, 'm7: a lead that never booked loses its mark and its task after 30 days');
 
 -- ---------------------------------------------------------------- 2b. Settings saves the switches and questions
 

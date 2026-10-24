@@ -19,7 +19,14 @@
 --  7. Health: "Booking spike" when a calendar's page took more than 5 times its 7-day daily average [A] of bookings and partial leads in the
 --     last day, and at least 10 [A] (private.health_check re-created from its newest body, 20261024120147_google_busy.sql). The counters
 --     older than 8 days go there too.
--- Codes: BK002 not bookable here; BK024 the page takes no more bookings today; BK005 the booker's details; 22023 anything else malformed.
+--  8. Fix round 1 (task-r5b-2-review.md, Ruling EN399; edited in place, unpushed): R1 private.redact_text masks /b/confirm/<token> and
+--     /b/t/<token> (re-created from 20261017014903_redact_text_cap.sql); I1 a card or SSN shape in any typed field is CR020 for every booker
+--     before any matching (and a partial lead with one saves nothing); m3 booking_confirm_sent records whether the link went; m4 a ticked
+--     box never overrides an opt-out (the referral rule): the row keeps the evidence but stays revoked; m6 the link part is made by the server
+--     only, under a lock per name, so no conflict reaches a member; m7 a lead's mark and task clear on booking (every lead the booker
+--     matches) or after 30 days [A].
+-- Codes: BK002 not bookable here; BK024 the page takes no more bookings today; BK005 the booker's details; CR020 a sensitive number in a
+-- typed field; 22023 anything else malformed.
 
 -- ---------------------------------------------------------------- 1. the client's part of the link
 
@@ -46,16 +53,26 @@ alter table public.clients
                                                    and booking_slug not in ('t', 'confirm')),
   add constraint clients_booking_slug_key unique (booking_slug);
 
--- A new client's part of the link. Security definer: whoever makes the client (a member, through row-level security) must see every
--- client's slug to pick a free one; it reads slugs only.
+-- A client's part of the link, made by the server only (fix round 1, m6). Security definer: whoever makes the client (a member, through
+-- row-level security) must see every client's slug to pick a free one; it reads slugs only. Made from the name under a lock per name, so
+-- two clients of one name made at once wait for each other and the second gets "-<id>": no conflict reaches anyone. A member's own value
+-- (on insert or update) is never used; the service role's (tests, a later rename tool) is.
 create function private.client_booking_slug() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v text;
+  v_member boolean := coalesce(current_setting('role', true), '') in ('authenticated', 'anon');
 begin
-  if coalesce(new.booking_slug, '') = '' then
+  if tg_op = 'UPDATE' then
+    if v_member then
+      new.booking_slug := old.booking_slug;
+    end if;
+    return new;
+  end if;
+  if v_member or coalesce(new.booking_slug, '') = '' then
     v := private.booking_slug_of(new.name);
+    perform pg_advisory_xact_lock(hashtextextended('client_booking_slug:' || v, 0));
     if v in ('t', 'confirm') or exists (select 1 from public.clients c where c.booking_slug = v) then
       v := left(v, 40) || '-' || new.id;
     end if;
@@ -65,7 +82,8 @@ begin
 end;
 $$;
 revoke execute on function private.client_booking_slug() from public, anon, authenticated, service_role;
-create trigger client_booking_slug before insert on public.clients for each row execute function private.client_booking_slug();
+create trigger client_booking_slug before insert or update of booking_slug on public.clients
+  for each row execute function private.client_booking_slug();
 
 -- ---------------------------------------------------------------- 2. the calendar's booking page settings
 
@@ -314,6 +332,10 @@ begin
      or coalesce(char_length(v_email) <= 254 and v_email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$', true) is false then
     raise exception 'a phone or an email' using errcode = 'BK005';
   end if;
+  -- fix round 1 (I1): a card or SSN shape typed in is never kept, and says nothing back
+  if exists (select 1 from unnest(array[v_name, v_email]) t (x) where x is not null and private.mask_sensitive(x) <> x) then
+    return;
+  end if;
   if not c.started_leads then
     return;
   end if;
@@ -369,6 +391,8 @@ create table private.booking_confirms (
   token_hash bytea not null unique check (octet_length(token_hash) = 32),
   expires_at timestamptz not null,
   used_at timestamptz,
+  sent_via text check (sent_via in ('sms', 'email')), -- fix round 1 (m3): how the link went, or null
+  send_code text check (char_length(send_code) <= 64), -- why it did not
   created_at timestamptz not null default now()
 );
 create index booking_confirms_client_id_idx on private.booking_confirms (client_id);
@@ -417,6 +441,11 @@ begin
      or char_length(v_notes) > 2000 then
     raise exception 'a name, a phone, an email and the address' using errcode = 'BK005';
   end if;
+  -- fix round 1 (I1): a card or SSN shape in any typed field is refused for every booker, before any matching (the same answer whoever
+  -- the booker is), and never reaches a contact's name or a timeline line
+  if exists (select 1 from unnest(array[v_name, v_email, v_address, v_notes]) t (x) where x is not null and private.mask_sensitive(x) <> x) then
+    raise exception 'Sensitive number: store it in the vault' using errcode = 'CR020';
+  end if;
   if (v_reminders and coalesce(p_booker ->> 'reminders_sha256', '') !~ '^[0-9a-f]{64}$')
      or (v_offers and coalesce(p_booker ->> 'offers_sha256', '') !~ '^[0-9a-f]{64}$')
      or (p_confirm_hash is not null and octet_length(p_confirm_hash) <> 32) then
@@ -447,26 +476,34 @@ begin
     update public.appointments a set location_text = v_address where a.id = v_id;
   end if;
 
-  -- the partial lead is done: its tasks for this calendar close
+  -- the partial lead is done (fix round 1, m7: every lead of this calendar the booker matches by phone or email, not only the contact
+  -- booked): its tasks close, and a contact a lead made loses the mark (contact.created comes only for the contact booked, above)
+  update public.contacts k set tags = array_remove(k.tags, 'Started a booking')
+  where k.client_id = c.client_id and k.id <> v_contact and (k.phone = v_phone or k.email_key = lower(v_email))
+    and private.booking_lead_made(c.client_id, k.id);
   update public.tasks t set done_at = now()
-  from private.booking_leads l
-  where l.calendar_id = c.id and l.contact_id = v_contact and t.id = l.task_id and t.done_at is null;
-  delete from private.booking_leads l where l.calendar_id = c.id and l.contact_id = v_contact;
+  from private.booking_leads l join public.contacts k on k.id = l.contact_id
+  where l.calendar_id = c.id and (l.contact_id = v_contact or k.phone = v_phone or k.email_key = lower(v_email))
+    and t.id = l.task_id and t.done_at is null;
+  delete from private.booking_leads l using public.contacts k
+  where k.id = l.contact_id and l.calendar_id = c.id and (l.contact_id = v_contact or k.phone = v_phone or k.email_key = lower(v_email));
 
   -- each ticked box is a new consent row with its evidence (always new, whoever the booker matched)
   v_evidence := jsonb_build_object('appointment_id', v_id, 'calendar_id', c.id, 'ip', coalesce(left(nullif(btrim(p_evidence ->> 'ip'), ''), 100), 'unknown'),
                                    'user_agent', left(coalesce(p_evidence ->> 'user_agent', ''), 500), 'at', now());
-  if v_reminders then
-    insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
-    values (c.client_id, v_contact, 'sms', 'transactional', 'granted', 'booking_page',
-            (v_evidence || jsonb_build_object('wording_sha256', p_booker ->> 'reminders_sha256'))::text);
-  end if;
-  if v_offers then
-    -- funding and credit repair clients (status-only texts): offers never by text
-    insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
-    select c.client_id, v_contact, ch, 'marketing', 'granted', 'booking_page', (v_evidence || jsonb_build_object('wording_sha256', p_booker ->> 'offers_sha256'))::text
-    from unnest(case when private.status_only_sms(c.client_id) then array['email'] else array['sms', 'email'] end) ch;
-  end if;
+  -- fix round 1 (m4, the referral rule): a channel whose newest row (any purpose) is revoked stays revoked; the row keeps what was asked
+  insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
+  select c.client_id, v_contact, b.ch, b.purpose, case when o.status = 'revoked' then 'revoked' else 'granted' end, 'booking_page',
+         (v_evidence || jsonb_build_object('wording_sha256', b.sha)
+                     || case when o.status = 'revoked' then '{"asked": "granted", "kept": "an earlier opt-out stands"}'::jsonb else '{}'::jsonb end)::text
+  from (select 'sms' as ch, 'transactional' as purpose, p_booker ->> 'reminders_sha256' as sha, 1 as n where v_reminders
+        union all
+        -- funding and credit repair clients (status-only texts): offers never by text
+        select x.ch, 'marketing', p_booker ->> 'offers_sha256', 2
+        from unnest(case when private.status_only_sms(c.client_id) then array['email'] else array['sms', 'email'] end) x (ch) where v_offers) b
+  left join lateral (select y.status from public.consents y where y.client_id = c.client_id and y.contact_id = v_contact and y.channel = b.ch
+                     order by y.captured_at desc, y.id desc limit 1) o on true
+  order by b.n, b.ch desc;
 
   -- Confirm new bookers: a booker with no other appointment and no message gets a link (by text only with the reminders box ticked)
   if c.confirm_new_bookers and p_confirm_hash is not null
@@ -529,6 +566,31 @@ $$;
 revoke execute on function public.booking_confirm_use(bytea) from public, anon, authenticated, service_role;
 grant execute on function public.booking_confirm_use(bytea) to service_role;
 
+-- Fix round 1 (m3): whether the confirmation link went (p_channel) or not (p_code, a code). Not sent: the contact's timeline says so, so the
+-- team can confirm the booking with the customer. Once per link.
+create function public.booking_confirm_sent(p_client_id bigint, p_appointment_id bigint, p_channel text, p_code text) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  a public.appointments;
+begin
+  if (p_channel is null) = (p_code is null) or coalesce(p_channel, 'sms') not in ('sms', 'email') then
+    raise exception 'a channel or a code' using errcode = '22023';
+  end if;
+  update private.booking_confirms b set sent_via = p_channel, send_code = left(p_code, 64)
+  where b.client_id = p_client_id and b.appointment_id = p_appointment_id and b.sent_via is null and b.send_code is null;
+  if not found or p_code is null then
+    return;
+  end if;
+  select * into a from public.appointments x where x.client_id = p_client_id and x.id = p_appointment_id;
+  insert into public.activities (client_id, contact_id, type, body)
+  values (p_client_id, a.contact_id, 'system',
+          jsonb_build_object('text', format('The link to confirm the booking "%s" could not be sent. Confirm it with the customer.', a.title)));
+end;
+$$;
+revoke execute on function public.booking_confirm_sent(bigint, bigint, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.booking_confirm_sent(bigint, bigint, text, text) to service_role;
+
 -- ---------------------------------------------------------------- 7. Health: Booking spike
 
 -- As in 20261024120147_google_busy.sql, with the Booking spike problem and the counters' trim (8 days, the spike's window).
@@ -553,6 +615,14 @@ begin
     and not exists (select 1 from public.connections c where c.client_id::text = w.account and c.provider = w.provider);
   -- Task R5b-2: the booking page's counters live 8 days (the Booking spike's window)
   delete from private.booking_hits h where h.at < now() - interval '8 days';
+  -- fix round 1 (m7): a partial lead that never booked loses its mark and its task after 30 days [A]
+  update public.tasks t set done_at = now()
+  from private.booking_leads l where l.at < now() - interval '30 days' and t.id = l.task_id and t.done_at is null;
+  update public.contacts k set tags = array_remove(k.tags, 'Started a booking')
+  from private.booking_leads l
+  where l.at < now() - interval '30 days' and l.made_contact and k.id = l.contact_id and 'Started a booking' = any (k.tags)
+    and not exists (select 1 from private.booking_leads n where n.contact_id = l.contact_id and n.at >= now() - interval '30 days');
+  delete from private.booking_leads l where l.at < now() - interval '30 days';
   for v_found in
     with jobs as (
       select j.jobname, j.schedule, private.cron_interval(j.schedule) as every,
@@ -700,3 +770,39 @@ begin
 end;
 $$;
 revoke execute on function private.health_check() from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- 9. fix round 1, R1: booking links never kept
+
+-- As in 20261017014903_redact_text_cap.sql (its newest body), with the confirmation link (/b/confirm/<token>, this task) and the one-time
+-- link (/b/t/<token>, reserved for R5b-3) after the others, scheme and bare forms, as the TypeScript twin (src/lib/automation/redact.ts).
+-- Same signature, so no overload; the revoke is restated.
+create or replace function private.redact_text(p_text text) returns text
+language sql immutable strict parallel safe set search_path = ''
+as $$
+  select private.mask_sensitive(
+    regexp_replace(regexp_replace(regexp_replace(regexp_replace(
+    regexp_replace(regexp_replace(
+    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
+    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(p_text,
+      'https?://\S{0,255}/d/[A-Za-z0-9_-]{43}', '[document link]', 'gi'),
+      'https?://\S{0,255}/p/[A-Za-z0-9_-]{43}', '[proposal link]', 'gi'),
+      'https?://\S{0,255}/s/[A-Za-z0-9_-]{43}', '[signing link]', 'gi'),
+      'https?://\S{0,255}/i/[A-Za-z0-9_-]{43}', '[invoice link]', 'gi'),
+      'https?://\S{0,255}/e/[A-Za-z0-9_-]{43}', '[estimate link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)d(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[document link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)p(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[proposal link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)s(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[signing link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)i(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[invoice link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)e(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[estimate link]', 'gi'),
+      'https?://\S{0,255}/u/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[unsubscribe link]', 'gi'),
+      'https?://\S{0,255}/r/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[review link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)u(?:/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[unsubscribe link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)r(?:/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[review link]', 'gi'),
+      'https?://\S{0,255}/pay/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}', '[payment link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)pay(?:/|%(?:25)*2f)[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}', '[payment link]', 'gi'),
+      'https?://\S{0,255}/b/confirm/[A-Za-z0-9_-]{43}', '[confirmation link]', 'gi'),
+      'https?://\S{0,255}/b/t/[A-Za-z0-9_-]{43}', '[booking link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)b(?:/|%(?:25)*2f)confirm(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[confirmation link]', 'gi'),
+      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)b(?:/|%(?:25)*2f)t(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[booking link]', 'gi'));
+$$;
+revoke execute on function private.redact_text(text) from public, anon, authenticated, service_role;
