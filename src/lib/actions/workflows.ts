@@ -19,6 +19,7 @@ import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { contactName } from "@/lib/contacts/phone";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { describeFilter } from "@/lib/packs/describe";
+import { isRecord } from "@/lib/record";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 import { wallClockToIso } from "@/lib/time";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
@@ -655,12 +656,19 @@ const UNIT_MINUTES = { minutes: 1, hours: 60, days: 1_440 } as const;
 
 // A saved list of the client, everyone who matches contact conditions (the contact list's own rules), or chosen contacts. It travels in the
 // request body only, never in an address.
-const bulkSelection = z.union([
+const bulkShapes = z.union([
   z.strictObject({ segment_id: recordId("Choose a saved list") }),
   z.strictObject({ filter: segmentFilterSchema }),
   z.strictObject({ ids: z.array(recordId("Choose a contact")).min(1, "Choose at least one contact").max(BULK_LIMIT, CODE_MESSAGES.WF005!) }),
 ]);
-export type BulkSelection = z.input<typeof bulkSelection>;
+// The ids cap is checked first, on the length alone, under selection.ids: zod 4.6.7 (GHSA-mrhx-c7xc-m3w5) stops an over-long array
+// before its items, and a plain union whose options all stop says only "Invalid input" (EN385). The union never reads more than
+// BULK_LIMIT ids.
+const bulkSelection = z
+  .unknown()
+  .refine((value) => !(isRecord(value) && Array.isArray(value.ids) && value.ids.length > BULK_LIMIT), { message: CODE_MESSAGES.WF005!, path: ["ids"] })
+  .pipe(bulkShapes);
+export type BulkSelection = z.input<typeof bulkShapes>;
 // `reentry`: the live version's re-entry rule, which decides how `already_in` was counted and how it is worded (I1); `filtered_out`: those the
 // "Started from a contact" trigger's own filter will skip (fix round 2), each contact counted once
 export type BulkPreview = { total: number; already_in: number; filtered_out: number; no_marketing_sms: number; no_marketing_email: number; reentry: string };

@@ -877,6 +877,8 @@ test("a bulk add refuses a past or far time and a gap outside 5 minutes to 7 day
       [{ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: { size: 50, every: 4, unit: "minutes" } }, { "batch.every": "Leave at least 5 minutes between batches." }],
       [{ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: { size: 50, every: 8, unit: "days" } }, { "batch.every": "Leave 7 days or less between batches." }],
       [{ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: { size: 1001, every: 1, unit: "days" } }, { "batch.size": "Use 1 to 1,000 contacts per batch." }],
+      // the cap under its own key, not "Invalid input" under selection (zod 4.6.7, EN385)
+      [{ workflow_id: 5, selection: { ids: Array.from({ length: 10_001 }, (_, i) => i + 1) }, at: null, batch: null }, { "selection.ids": CODE_MESSAGES.WF005! }],
     ];
     for (const [input, fieldErrors] of refusals) {
       fake.reset();
