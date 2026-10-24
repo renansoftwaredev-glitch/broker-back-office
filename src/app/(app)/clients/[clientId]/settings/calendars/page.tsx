@@ -1,5 +1,6 @@
 import { AppLink } from "@/components/app-link";
 import { CalendarList } from "@/components/calendars/calendar-list";
+import { GoogleBusyNotice } from "@/components/calendars/google-busy";
 import { CalendarPreferences } from "@/components/calendars/preferences";
 import { Schedules } from "@/components/calendars/schedules";
 import { Services } from "@/components/calendars/services";
@@ -32,6 +33,7 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
 
   const settings = await getCalendarSettings(clientId);
   const base = `/clients/${clientId}/settings/calendars`;
+  const busy = <GoogleBusyNotice clientId={clientId} busy={settings.busy} admin />; // Task R5b-1
   return (
     <section aria-labelledby="calendars-title" className="flex min-w-0 flex-col gap-5">
       {tab === "calendars" ? (
@@ -39,8 +41,9 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
           calendars={settings.calendars}
           data={{
             clientId, services: settings.services, schedules: settings.schedules, team: settings.team, businessHours: settings.businessHours,
-            defaultZone: settings.defaultZone, defaultInterval: settings.preferences.slotIntervalMin,
+            defaultZone: settings.defaultZone, defaultInterval: settings.preferences.slotIntervalMin, busy: settings.busy,
           }}
+          notice={busy}
           timeZone={client.timezone}
           now={new Date().toISOString()}
           intro={intro}
@@ -50,6 +53,7 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
       ) : (
         <>
           <CalendarsHead intro={intro} />
+          {busy}
           <CalendarTabs base={base} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length }} />
           <Panel tab={tab}>
             {tab === "services" && <Services clientId={clientId} services={settings.services} calendars={settings.calendars} />}

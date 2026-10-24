@@ -11,7 +11,7 @@ test("each filter is named by its label and its empty choice says it shows them 
     id: 9, name: "Diagnostic visit", slug: "diagnostic-visit", type: "round_robin", owner_user_id: null, members: [], color: "blue", active: true,
     updated_at: "2026-10-23T12:00:00Z", duration_min: 60, service_id: null,
   };
-  const data = { clientId: 7, services: [], schedules: [], team: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30 };
+  const data = { clientId: 7, services: [], schedules: [], team: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30, busy: { client: "none" as const, seen: [], account: null } };
   const html = renderToStaticMarkup(
     createElement(CalendarList, {
       calendars: [calendar as never], data, timeZone: "America/Chicago", now: "2026-10-23T12:00:00Z", intro: "", base: "/clients/7/settings/calendars", servicesCount: 0,

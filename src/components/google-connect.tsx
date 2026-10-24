@@ -10,8 +10,9 @@ import { GOOGLE_CONNECT_SCOPES } from "@/lib/connectors/google/spec";
 
 // "Connect Google" on the Google card (engine Task 20), for owners and admins: the first of two clicks. The action sends the browser to
 // Google's own page (the second click is Google's Allow) and answers only when it refuses, in words shown here. Its redirect is Next's
-// to finish, so it is rethrown inside the transition rather than read as a failure.
-export function GoogleConnect({ clientId, again }: { clientId: number; again: boolean }) {
+// to finish, so it is rethrown inside the transition rather than read as a failure. `label`: the button's own words (Task R5b-1's
+// "Reconnect Google" on Settings → Calendars).
+export function GoogleConnect({ clientId, again, label }: { clientId: number; again: boolean; label?: string }) {
   const errorId = useId();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export function GoogleConnect({ clientId, again }: { clientId: number; again: bo
     <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
       <div>
         <Button type="submit" disabled={pending} aria-describedby={error ? errorId : undefined}>
-          {pending ? "Opening Google…" : again ? "Connect Google again" : "Connect Google"}
+          {pending ? "Opening Google…" : (label ?? (again ? "Connect Google again" : "Connect Google"))}
         </Button>
       </div>
       <FormError id={errorId} message={error} />

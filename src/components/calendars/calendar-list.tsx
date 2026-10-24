@@ -2,7 +2,7 @@
 
 import { CalendarPlus, Code, Copy, Search, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { EmptyState } from "@/components/empty-state";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -25,8 +25,9 @@ const UPDATED = (timeZone: string) => new Intl.DateTimeFormat("en-US", { month: 
 const people = (c: CalendarRow) => (c.type === "personal" ? (c.owner_user_id ? [c.owner_user_id] : []) : c.members.map((m) => m.user_id));
 
 // The page's title, its line (`intro`) and the tabs are drawn here, so the New calendar button sits beside the title, as in the mockup.
-export function CalendarList({ calendars, data, timeZone, now, intro, base, servicesCount }: {
+export function CalendarList({ calendars, data, timeZone, now, intro, base, servicesCount, notice }: {
   calendars: CalendarRow[]; data: WizardData; timeZone: string; now: string; intro: string; base: string; servicesCount: number;
+  notice?: ReactNode; // Task R5b-1: the Google busy times line or banner, under the title
 }) {
   const router = useRouter();
   const wizard = useRef<HTMLDialogElement>(null);
@@ -168,6 +169,7 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
           {CALENDAR_WORDS.newCalendar}
         </Button>
       </CalendarsHead>
+      {notice}
       <CalendarTabs base={base} current="calendars" counts={{ calendars: calendars.length, services: servicesCount }} />
       <Panel tab="calendars">
       {calendars.length === 0 ? (

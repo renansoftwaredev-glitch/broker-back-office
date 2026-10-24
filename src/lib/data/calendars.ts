@@ -1,18 +1,22 @@
 import "server-only";
 import { listCalendars } from "@/lib/actions/calendars";
+import { busyOf } from "@/lib/calendars/busy";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { row, rows } from "./load";
 import { getClientTeam } from "./team";
 
 // Settings → Calendars and My availability (Task R5a-2): the client's calendars, services and schedules (listCalendars, through row-level
-// security), its team, its business hours (a new schedule starts from them, EN372), its calendar preferences and the zones to choose from.
+// security), its team, its business hours (a new schedule starts from them, EN372), its calendar preferences and the zones to choose from;
+// Task R5b-1: its Google busy times (the Google connection and whom it last showed), read through row-level security as well.
 export async function getCalendarSettings(clientId: number) {
   const supabase = await createServerSupabase();
-  const [listed, team, hours, prefs] = await Promise.all([
+  const [listed, team, hours, prefs, google, seen] = await Promise.all([
     listCalendars({ clientId }),
     getClientTeam(clientId),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId).order("weekday").order("opens"),
     supabase.from("clients").select("timezone, calendar_timezone, calendar_week_start, calendar_slot_interval_min").eq("id", clientId).single(),
+    supabase.from("connections").select("status, scopes, account_ref").eq("client_id", clientId).eq("provider", "google").maybeSingle(),
+    supabase.from("calendar_busy").select("user_id, seen").eq("client_id", clientId),
   ]);
   if (!listed.ok) throw new Error(`could not load the calendars (${listed.error})`);
   const client = row(prefs, "load the calendar preferences")!; // .single(): a client it reaches (getClient ran first)
@@ -23,5 +27,6 @@ export async function getCalendarSettings(clientId: number) {
     preferences: { timeZone: client.calendar_timezone, weekStart: client.calendar_week_start === 1 ? (1 as const) : (0 as const), slotIntervalMin: client.calendar_slot_interval_min },
     defaultZone: client.calendar_timezone ?? client.timezone,
     timeZones: [...Intl.supportedValuesOf("timeZone"), "UTC"],
+    busy: busyOf(row(google, "load the Google connection"), rows(seen, "load the Google busy times")),
   };
 }

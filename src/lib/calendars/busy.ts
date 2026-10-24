@@ -1,0 +1,39 @@
+// Google busy times in words (Task R5b-1): the client's one Google connection and what it last saw of each person (calendar_busy), as
+// Settings → Calendars and My availability show them. No server imports: the wizard (a client component) reads the words too.
+import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+
+/** The client's busy times: no Google connection; on; connected before busy times (Reconnect); Google stopped the connection (Fix this). */
+export type ClientBusy = "none" | "on" | "reconnect" | "broken";
+export type PersonBusy = "on" | "not_connected" | "reconnect";
+/** What the screens need: the client's state, whom Google last showed (user ids), and the connected account's address. */
+export type Busy = { client: ClientBusy; seen: string[]; account: string | null };
+
+export function busyOf(connection: { status: string; scopes: string[] | null; account_ref: string | null } | null, rows: { user_id: string; seen: boolean }[]): Busy {
+  const client: ClientBusy =
+    connection?.status === "invalid" ? "broken" : connection?.status !== "connected" ? "none" : (connection.scopes ?? []).includes(GOOGLE_SCOPES.busy) ? "on" : "reconnect";
+  return { client, seen: rows.filter((r) => r.seen).map((r) => r.user_id), account: connection?.account_ref ?? null };
+}
+
+/** One person's state: on only once Google has shown their calendar through the connection. */
+export const personBusy = (busy: Busy, userId: string): PersonBusy =>
+  busy.client === "none" ? "not_connected" : busy.client === "on" ? (busy.seen.includes(userId) ? "on" : "not_connected") : "reconnect";
+
+export const PERSON_BUSY_WORDS: Record<PersonBusy, string> = {
+  on: "Google busy times: on",
+  not_connected: "Google busy times: not connected",
+  reconnect: "Google busy times: needs reconnect",
+};
+
+/** The line Settings shows for the client's state (the banner's words; `admin`: the reader can connect Google). */
+export function clientBusyWords(busy: Busy, admin: boolean): string {
+  switch (busy.client) {
+    case "broken":
+      return `Google stopped the connection, so busy times in Google Calendar no longer stay out of booking times. Until it is fixed, booking times come from each person's hours in the app only.${admin ? "" : " Ask an owner or admin to connect Google again."}`;
+    case "reconnect":
+      return `Reconnect Google to block busy times. Until then, booking times come from each person's hours in the app only.${admin ? "" : " Ask an owner or admin to reconnect Google."}`;
+    case "none":
+      return `Booking times come from each person's hours in the app only. Connect Google to keep busy times in Google Calendar out of them.${admin ? "" : " Ask an owner or admin to connect Google."}`;
+    case "on":
+      return `Busy times in Google Calendar stay out of booking times. They are read through ${busy.account ?? "the connected Google account"}, which sees its own calendar and those shared with it (such as colleagues' in the same Google Workspace). Someone it cannot see shows "not connected" and is offered on their hours in the app only.`;
+  }
+}

@@ -6,6 +6,7 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveCalendar, saveSchedule, setCalendarMembers } from "@/lib/actions/calendars";
+import { PERSON_BUSY_WORDS, personBusy, type Busy } from "@/lib/calendars/busy";
 import { bookingSoon, CALENDAR_COLORS, CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, durationWords, LOCATION_KINDS, type LocationKind, slugify } from "@/lib/calendars/words";
 import { cn } from "cn";
 import { type CalendarRow, emailOf, type HoursRow, Modal, type ScheduleRow, type ServiceRow, startingHours, type Team } from "./shared";
@@ -25,7 +26,10 @@ const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3
 const stepOf = (field: string) => FIELD_STEP[field.split(".")[0]!] ?? 2;
 const TYPE_ICONS: Record<CalendarType, LucideIcon> = { personal: User, round_robin: Users, class: UsersRound, service_menu: List };
 
-export type WizardData = { clientId: number; services: ServiceRow[]; schedules: ScheduleRow[]; team: Team; businessHours: HoursRow[]; defaultZone: string; defaultInterval: number };
+export type WizardData = {
+  clientId: number; services: ServiceRow[]; schedules: ScheduleRow[]; team: Team; businessHours: HoursRow[]; defaultZone: string; defaultInterval: number;
+  busy: Busy; // Task R5b-1: each person's Google busy times, in words on the people step
+};
 
 /** The schedules a person can book on: their own and the business's. */
 const schedulesFor = (schedules: ScheduleRow[], userId: string) => schedules.filter((s) => s.owner_user_id === userId || s.owner_user_id === null);
@@ -269,6 +273,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                       onChange={(scheduleId) => set({ people: [{ userId: d.ownerUserId, scheduleId }] })}
                     />
                   )}
+                  {d.ownerUserId && <p className="meta sm:col-span-2">{PERSON_BUSY_WORDS[personBusy(data.busy, d.ownerUserId)]}</p>}
                 </div>
               ) : (
                 <fieldset className="flex flex-col gap-2">
@@ -299,6 +304,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                               onChange={(scheduleId) => set({ people: d.people.map((p) => (p.userId === m.userId ? { ...p, scheduleId } : p)) })}
                             />
                           )}
+                          <span className="meta basis-full pl-6">{PERSON_BUSY_WORDS[personBusy(data.busy, m.userId)]}</span>
                         </li>
                       );
                     })}
