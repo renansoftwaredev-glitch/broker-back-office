@@ -1,0 +1,817 @@
+diff --git a/src/components/calendars/calendar-wizard.tsx b/src/components/calendars/calendar-wizard.tsx
+index b4fe1f40..64bb8982 100644
+--- a/src/components/calendars/calendar-wizard.tsx
++++ b/src/components/calendars/calendar-wizard.tsx
+@@ -258,7 +258,14 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
+               {data.team.length === 0 && <Note warn>{CALENDAR_WORDS.noTeam}</Note>}
+               {d.type === "personal" ? (
+                 <div className="grid gap-4 sm:grid-cols-2">
+-                  <SelectField label="Whose calendar" id="cal-owner" value={d.ownerUserId} error={err("ownerUserId")} onChange={(e) => set({ ownerUserId: e.target.value })}>
++                  <SelectField
++                    label="Whose calendar"
++                    id="cal-owner"
++                    value={d.ownerUserId}
++                    error={err("ownerUserId")}
++                    hint={d.ownerUserId ? PERSON_BUSY_WORDS[personBusy(data.busy, d.ownerUserId)] : undefined} // fix round 1, m7: read with the field
++                    onChange={(e) => set({ ownerUserId: e.target.value })}
++                  >
+                     <option value="">Choose a person</option>
+                     {data.team.map((m) => (
+                       <option key={m.userId} value={m.userId}>{m.email}</option>
+@@ -273,7 +280,6 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
+                       onChange={(scheduleId) => set({ people: [{ userId: d.ownerUserId, scheduleId }] })}
+                     />
+                   )}
+-                  {d.ownerUserId && <p className="meta sm:col-span-2">{PERSON_BUSY_WORDS[personBusy(data.busy, d.ownerUserId)]}</p>}
+                 </div>
+               ) : (
+                 <fieldset className="flex flex-col gap-2">
+@@ -287,6 +293,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
+                             <input
+                               type="checkbox"
+                               className="size-4 shrink-0 accent-primary"
++                              aria-describedby={`cal-busy-${m.userId}`} // fix round 1, m7: their Google busy times, read with the checkbox
+                               checked={!!on}
+                               onChange={(e) =>
+                                 set({ people: e.target.checked ? [...d.people, { userId: m.userId, scheduleId: firstHours(data.schedules, m.userId) }] : d.people.filter((p) => p.userId !== m.userId) })
+@@ -304,7 +311,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
+                               onChange={(scheduleId) => set({ people: d.people.map((p) => (p.userId === m.userId ? { ...p, scheduleId } : p)) })}
+                             />
+                           )}
+-                          <span className="meta basis-full pl-6">{PERSON_BUSY_WORDS[personBusy(data.busy, m.userId)]}</span>
++                          <span id={`cal-busy-${m.userId}`} className="meta basis-full pl-6">{PERSON_BUSY_WORDS[personBusy(data.busy, m.userId)]}</span>
+                         </li>
+                       );
+                     })}
+diff --git a/src/lib/actions/calendars.ts b/src/lib/actions/calendars.ts
+index e4fa8301..5ccd422e 100644
+--- a/src/lib/actions/calendars.ts
++++ b/src/lib/actions/calendars.ts
+@@ -397,10 +397,18 @@ const bookSchema = z
+   .refine((b) => !b.contactId !== !b.newContact, { error: "Choose a contact, or enter a new one", path: ["contactId"] });
+ 
+ // Task R5b-1: the person's Google busy times for that day read again just before the booking (busy.ts; it never fails the booking). The
+-// calendar is read through the member's own session first, so the service role is used only for a client the member reaches.
+-async function freshBusy(supabase: Awaited<ReturnType<typeof begin>>["supabase"], calendarId: number, startsAt: string) {
++// calendar is read through the member's own session first, so the service role is used only for a client the member reaches; fix round 1,
++// m6: and only for someone who may book on it (an owner or admin of the client, or a person on the calendar, as appointment_book's own
++// check), so nobody else makes the client's Google account answer.
++async function freshBusy(supabase: Awaited<ReturnType<typeof begin>>["supabase"], userId: string, calendarId: number, startsAt: string) {
+   const { data: calendar } = await supabase.from("calendars").select("client_id").eq("id", calendarId).maybeSingle();
+-  if (calendar) await busyBeforeBooking(scopedDb(createAdminSupabase(), calendar.client_id), calendar.client_id, calendarId, startsAt);
++  if (!calendar) return;
++  const [{ data: powers }, { data: onIt }] = await Promise.all([
++    supabase.rpc("client_powers", { p_client_id: calendar.client_id }),
++    supabase.from("calendar_members").select("user_id").eq("calendar_id", calendarId).eq("user_id", userId).limit(1),
++  ]);
++  if (!powers?.[0]?.admin && (onIt ?? []).length === 0) return;
++  await busyBeforeBooking(scopedDb(createAdminSupabase(), calendar.client_id), calendar.client_id, calendarId, startsAt);
+ }
+ 
+ // Task R5a-3 (EN373): why a time is not offered, which a member may confirm. A taken time (BK001) or one that has passed (BK020) never is.
+@@ -412,8 +420,8 @@ const ASK_ANYWAY = new Set(["BK014", "BK015", "BK016", "BK017", "BK018"]);
+  */
+ export async function bookAppointment(input: z.input<typeof bookSchema>): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(bookSchema, input);
+-    await freshBusy(supabase, data.calendarId, data.startsAt);
++    const { data, supabase, userId } = await begin(bookSchema, input);
++    await freshBusy(supabase, userId, data.calendarId, data.startsAt);
+     const { data: id, error } = await supabase.rpc("appointment_book", {
+       p_calendar: data.calendarId,
+       p_starts_at: data.startsAt,
+@@ -438,9 +446,9 @@ const moveSchema = z.object({ id: recordId(), startsAt: instant });
+ /** Moves an appointment to a free start, keeping its length and its person (workflow waits on its start move with it). */
+ export async function moveAppointment(input: z.input<typeof moveSchema>): Promise<ActionResult<true>> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(moveSchema, input);
++    const { data, supabase, userId } = await begin(moveSchema, input);
+     const { data: appointment } = await supabase.from("appointments").select("calendar_id").eq("id", data.id).maybeSingle();
+-    if (appointment?.calendar_id) await freshBusy(supabase, appointment.calendar_id, data.startsAt);
++    if (appointment?.calendar_id) await freshBusy(supabase, userId, appointment.calendar_id, data.startsAt);
+     const { error } = await supabase.rpc("appointment_move", { p_id: data.id, p_starts_at: data.startsAt });
+     if (error) throw dbFailure(error, "move the appointment");
+     return done(true as const);
+diff --git a/src/lib/connectors/google/busy.ts b/src/lib/connectors/google/busy.ts
+index 784f7539..1a5a16d5 100644
+--- a/src/lib/connectors/google/busy.ts
++++ b/src/lib/connectors/google/busy.ts
+@@ -23,6 +23,10 @@ const FREE_BUSY = "/calendar/v3/freeBusy";
+ const EVENTS = "/calendar/v3/calendars/primary/events";
+ const MAX_CALENDARS = 50; // Google's calendarExpansionMax
+ const MAX_PAGES = 10; // events.list pages of 250 per read: 2,500 events in the window
++// Fix round 1, m2: freeBusy.query's page states no limit on its range (developers.google.com/workspace/calendar/api/v3/reference/
++// freebusy/query, last updated 2026-05-12, read 2026-10-24) [R]; the poll asks for at most 62 days a request [A], as the slot engine
++// reads, so an unwritten limit of Google's never refuses a calendar that books up to a year ahead.
++const MAX_RANGE_MS = 62 * 86_400_000;
+ const DAY_MS = 86_400_000;
+ /** How long a booking waits for Google before it books on the busy times it already has [A]. */
+ export const BOOKING_WAIT_MS = 4_000;
+@@ -36,14 +40,18 @@ type Connection = { client_id: number; status: string; scopes: string[] | null;
+ export const busyAllowed = (connection: { status: string; scopes: string[] | null } | null): boolean =>
+   connection?.status === "connected" && (connection.scopes ?? []).includes(GOOGLE_SCOPES.busy);
+ 
+-// freeBusy and events.list errors by their reason: calendar's own (rate limits, quota), and a token without the busy scope
+-// (403 insufficientPermissions), which takes the busy scope away and nothing else (carry 8b).
++// freeBusy and events.list errors by their reason (developers.google.com/workspace/calendar/api/guides/errors). Fix round 1, m1: Google's
++// usage limits (rateLimitExceeded, userRateLimitExceeded, quotaExceeded, and the project's dailyLimitExceeded, Trifecta's own condition)
++// are "slow down": a 429 to the engine, transient, never a reason to take the permission away; a 429 and a 5xx are already transient.
++// Only a real refusal of the permission (403 insufficientPermissions, any other 401 or 403) takes the busy scope away (carry 8b), and
++// that raises the Health problem and the daily email (private.google_busy_broken).
+ type ErrorBody = { error?: { errors?: { reason?: unknown }[] } };
+-function busyError(status: number, body: unknown): string | null {
++const SLOW_DOWN = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"]);
++export function busyError(status: number, body: unknown): string | null {
+   const reason = (typeof body === "object" && body !== null ? (body as ErrorBody).error?.errors?.[0]?.reason : undefined) ?? null;
++  if (status === 403 && typeof reason === "string" && SLOW_DOWN.has(reason)) return "CALENDAR_RATE_LIMIT";
+   if (status === 403 && reason === "insufficientPermissions") return "BUSY_SCOPE_MISSING";
+-  const code = calendarError(status, body);
+-  return code === "CALENDAR_RATE_LIMIT" || code === "CALENDAR_QUOTA_EXCEEDED" ? code : null;
++  return calendarError(status, body) === "CALENDAR_RATE_LIMIT" ? "CALENDAR_RATE_LIMIT" : null;
+ }
+ // being told to slow down is a 429 to the engine, whatever status Google used (never "auth")
+ function asSlowDown(error: unknown): never {
+@@ -58,25 +66,43 @@ const codeOf = (error: unknown): string =>
+ const instant = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
+ const range = (start: number, end: number): BusyRange[] => (start < end ? [{ s: new Date(start).toISOString(), e: new Date(end).toISOString() }] : []);
+ 
++const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
++
+ /**
+- * freeBusy.query's answer for these calendar ids: each id's busy ranges, or null when Google gave an error for it (it cannot see that
+- * calendar) or no entry at all. A range whose times do not read, or that ends before it starts, is left out.
++ * freeBusy.query's answer for these calendar ids: an id's busy ranges; null when Google said it cannot see that calendar (every error
++ * `notFound`): nothing of it blocks. An id with any other error (`internalError`, a reason added later) or no readable entry is left out
++ * of the map, so its busy times already saved stand (fix round 1, I1: a passing Google failure never erases them). A range whose times
++ * do not read, or that ends before it starts, is left out. An answer with no `calendars` object is BUSY_ANSWER_INVALID.
+  */
+ export function readFreeBusy(body: unknown, ids: readonly string[]): Map<string, BusyRange[] | null> {
+-  const calendars = (typeof body === "object" && body !== null ? (body as { calendars?: unknown }).calendars : null) ?? {};
+-  const byKey = new Map(Object.entries(typeof calendars === "object" && calendars !== null ? calendars : {}).map(([key, value]) => [key.toLowerCase(), value]));
++  if (!isObject(body) || !isObject(body.calendars)) throw new ProviderError("BUSY_ANSWER_INVALID", null, true, null);
++  const byKey = new Map(Object.entries(body.calendars).map(([key, value]) => [key.toLowerCase(), value]));
+   const found = new Map<string, BusyRange[] | null>();
+   for (const id of ids) {
+-    const entry = byKey.get(id.toLowerCase()) as { errors?: unknown; busy?: unknown } | undefined;
+-    if (!entry || typeof entry !== "object" || (Array.isArray(entry.errors) && entry.errors.length > 0) || !Array.isArray(entry.busy)) {
+-      found.set(id, null);
++    const entry = byKey.get(id.toLowerCase());
++    if (!isObject(entry)) continue;
++    const errors = Array.isArray(entry.errors) ? entry.errors : [];
++    if (errors.length > 0) {
++      if (errors.every((e) => isObject(e) && e.reason === "notFound")) found.set(id, null);
+       continue;
+     }
+-    found.set(id, (entry.busy as { start?: unknown; end?: unknown }[]).flatMap((b) => (b && typeof b === "object" ? range(instant(b.start), instant(b.end)) : [])));
++    if (!Array.isArray(entry.busy)) continue;
++    found.set(id, (entry.busy as unknown[]).flatMap((b) => (isObject(b) ? range(instant(b.start), instant(b.end)) : [])));
+   }
+   return found;
+ }
+ 
++/** One events.list page: its items, the next page's token and the calendar's zone. Anything but an object with an array `items` is
++ *  BUSY_ANSWER_INVALID (fix round 1, I1: an unreadable answer never reads as a free calendar). */
++export function readEventsPage(body: unknown): { items: unknown[]; nextPageToken: string | undefined; timeZone: string } {
++  if (!isObject(body) || !Array.isArray(body.items)) throw new ProviderError("BUSY_ANSWER_INVALID", null, true, null);
++  return {
++    items: body.items,
++    nextPageToken: typeof body.nextPageToken === "string" && body.nextPageToken !== "" ? body.nextPageToken : undefined,
++    timeZone: typeof body.timeZone === "string" && body.timeZone !== "" ? body.timeZone : "UTC",
++  };
++}
++
+ type GoogleEvent = {
+   id?: unknown;
+   status?: unknown;
+@@ -114,7 +140,6 @@ export function eventBusy(items: readonly unknown[], clientId: number, timeZone:
+ }
+ 
+ type Headers = { authorization: string; accept: string };
+-const zoneOf = (body: Record<string, unknown>): string => (typeof body.timeZone === "string" && body.timeZone !== "" ? body.timeZone : "UTC");
+ 
+ async function freeBusy(headers: Headers, ids: string[], from: number, to: number, deadline: number): Promise<Map<string, BusyRange[] | null>> {
+   const body = { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), items: ids.map((id) => ({ id })) };
+@@ -127,7 +152,9 @@ async function freeBusy(headers: Headers, ids: string[], from: number, to: numbe
+   return readFreeBusy(await response.json().catch(() => null), ids);
+ }
+ 
+-// The account's own events in the window, page by page (each instance of a repeating event on its own), fields limited to times and status.
++// The account's own events in the window, page by page (each instance of a repeating event on its own), soonest first (fix round 1, m3:
++// orderBy startTime, which singleEvents allows, so a calendar past the cap loses its furthest events, never the near ones), fields limited
++// to times and status.
+ async function ownBusy(headers: Headers, clientId: number, from: number, to: number, deadline: number): Promise<BusyRange[]> {
+   const busy: BusyRange[] = [];
+   let pageToken: string | undefined;
+@@ -136,18 +163,19 @@ async function ownBusy(headers: Headers, clientId: number, from: number, to: num
+       timeMin: new Date(from).toISOString(),
+       timeMax: new Date(to).toISOString(),
+       singleEvents: "true",
++      orderBy: "startTime",
+       maxResults: "250",
+       fields: "items(id,status,transparency,start,end,attendees(self,responseStatus)),nextPageToken,timeZone",
+     });
+     if (pageToken) query.set("pageToken", pageToken);
+     const response = await providerFetch("busy", googleUrl(CALENDAR, `${EVENTS}?${query}`), { method: "GET", headers }, { mapError: busyError, deadline }).catch(asSlowDown);
+-    const body = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+-    if (!Array.isArray(body.items ?? [])) throw new ProviderError("BUSY_ANSWER_INVALID", null, true, null);
+-    busy.push(...eventBusy((body.items as unknown[] | undefined) ?? [], clientId, zoneOf(body)));
+-    pageToken = typeof body.nextPageToken === "string" && body.nextPageToken !== "" ? body.nextPageToken : undefined;
++    const answer = readEventsPage(await response.json().catch(() => null));
++    busy.push(...eventBusy(answer.items, clientId, answer.timeZone));
++    pageToken = answer.nextPageToken;
+     if (!pageToken) return busy;
+   }
+-  // ponytail: a calendar with more than 2,500 events in the window keeps what the first pages hold; the rest is read on no later poll
++  // ponytail: a calendar with more than 2,500 events in the window keeps the soonest 2,500; the log says so (codes and ids only)
++  console.error("google busy: the account's own calendar has more events than one read takes", { code: "BUSY_EVENTS_CAPPED", clientId });
+   return busy;
+ }
+ 
+@@ -166,7 +194,8 @@ export async function fetchBusy(db: ScopedDb, connection: Connection, people: re
+     const chunk = rest.slice(i, i + MAX_CALENDARS);
+     const found = await freeBusy(headers, chunk.map((p) => p.email), from, to, deadline);
+     for (const person of chunk) {
+-      const busy = found.get(person.email) ?? null;
++      if (!found.has(person.email)) continue; // Google gave no answer for them: what is saved stands
++      const busy = found.get(person.email)!;
+       answers.push({ user_id: person.user_id, seen: busy !== null, busy: busy ?? [] });
+     }
+   }
+@@ -185,15 +214,20 @@ async function save(db: ScopedDb, from: number, to: number, answers: BusyAnswer[
+ }
+ 
+ /**
+- * The poll's part (polls.ts, every 5 minutes with the Google poll): everyone's busy times from now for the days the slot engine can show.
+- * Nothing while busy times do not count for the connection (no busy scope), or nobody takes bookings.
++ * The poll's part (polls.ts, every 5 minutes with the Google poll): everyone's busy times from now to a day past the furthest a calendar
++ * books (engine_busy_people's days), in requests of at most 62 days, each saved as it comes. Nothing while busy times do not count for the
++ * connection (no busy scope), or nobody takes bookings.
+  */
+ export async function refreshBusy(db: ScopedDb, connection: Connection, deadline: number): Promise<void> {
+   if (!busyAllowed(connection)) return;
+   const who = await people(db);
+   if (who.length === 0) return;
+-  const from = Date.now();
+-  await save(db, from, from + who[0]!.days * DAY_MS, await fetchBusy(db, connection, who, from, from + who[0]!.days * DAY_MS, deadline));
++  const now = Date.now();
++  const end = now + who[0]!.days * DAY_MS;
++  for (let from = now; from < end; from += MAX_RANGE_MS) {
++    const to = Math.min(from + MAX_RANGE_MS, end);
++    await save(db, from, to, await fetchBusy(db, connection, who, from, to, deadline));
++  }
+ }
+ 
+ /**
+diff --git a/supabase/migrations/20261024120147_google_busy.sql b/supabase/migrations/20261024120147_google_busy.sql
+index 01af3a5c..af232afa 100644
+--- a/supabase/migrations/20261024120147_google_busy.sql
++++ b/supabase/migrations/20261024120147_google_busy.sql
+@@ -12,7 +12,8 @@
+ --     ranges like their appointments, widened by the calendar's buffers. A day whose every start left is busy reads "Busy in Google
+ --     Calendar" for members; anyone else (the booking page) reads "Fully booked". appointment_book (from its newest body,
+ --     20261024031503_calendar_page.sql, same signature) re-checks through the engine; a member's second pass (EN373) never books a busy time,
+---     anyway or not (BK023). appointment_move re-checks through the engine (BK001) and is unchanged. The service role gets BK001 as before.
++--     anyway or not (BK023). appointment_move (from its newest body, 20261022200537, fix round 1 m5) re-checks through the engine and gives a
++--     member BK023 when Google's busy time is all that stands in the way. The service role gets BK001 as before.
+ --  4. public.engine_busy_people / engine_busy_save (service role): who to ask Google about and the window; the answer saved.
+ --  5. A broken connection (private.google_busy_broken): a Health problem "google_busy:<client>" (private.health_check re-created from its
+ --     newest body, 20261024010300_business_audit_worker.sql) and one email a day [A] to the client's owners (engine_busy_alerts_due,
+@@ -68,9 +69,11 @@ as $$
+ $$;
+ revoke execute on function private.google_busy_at(public.calendars, uuid, timestamptz, interval) from public, anon, authenticated, service_role;
+ 
+--- The clients whose busy times stopped: the Google connection had the busy scope and Google stopped it (status invalid: a revoked or
+--- expired refresh token, an admin's block), while the client is not in Deleted, not a demo agency's, and takes bookings (a calendar that
+--- is on has someone on it).
++-- The clients whose busy times stopped, while the client is not in Deleted, not a demo agency's, and takes bookings (a calendar that is on
++-- has someone on it): Google stopped a connection that had the busy scope (status invalid: a revoked or expired refresh token, an admin's
++-- block), or Google refused the busy permission itself and the engine took it away (carry 8b: still connected, the scope gone) after it
++-- had saved busy times for the client (fix round 1, m1: calendar_busy rows outlive only that; a connection never given the scope has none,
++-- and a disconnect or another account deletes them).
+ create function private.google_busy_broken() returns table (client_id bigint)
+ language sql stable security definer set search_path = ''
+ as $$
+@@ -78,8 +81,10 @@ as $$
+   from public.connections k
+   join public.clients c on c.id = k.client_id
+   join public.agencies a on a.id = c.agency_id
+-  where k.provider = 'google' and k.status = 'invalid'
+-    and k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy']
++  where k.provider = 'google'
++    and ((k.status = 'invalid' and k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy'])
++         or (k.status = 'connected' and not k.scopes @> array['https://www.googleapis.com/auth/calendar.events.freebusy']
++             and exists (select 1 from public.calendar_busy b where b.client_id = k.client_id)))
+     and c.deleted_at is null and not a.is_demo
+     and exists (select 1 from public.calendars cal join public.calendar_members cm on cm.client_id = cal.client_id and cm.calendar_id = cal.id
+                 where cal.client_id = k.client_id and cal.active);
+@@ -443,12 +448,56 @@ $$;
+ revoke execute on function public.appointment_book(bigint, timestamptz, bigint, jsonb, bigint, uuid, text, text, bigint, text, boolean) from public, anon, authenticated, service_role;
+ grant execute on function public.appointment_book(bigint, timestamptz, bigint, jsonb, bigint, uuid, text, text, bigint, text, boolean) to authenticated, service_role;
+ 
++-- Fix round 1, m5: re-created from its newest body (20261022200537_calendars.sql), same signature; new: a member's move onto a time busy in
++-- the person's Google Calendar, when no appointment overlaps it and no calendar rule is broken, is BK023 (as Book says), not BK001. The
++-- service role still gets BK001.
++create or replace function public.appointment_move(p_id bigint, p_starts_at timestamptz) returns void
++language plpgsql security definer set search_path = ''
++as $$
++#variable_conflict use_column
++declare
++  v public.appointments := private.appointment_for_change(p_id);
++  c public.calendars;
++  v_tz text;
++begin
++  if p_starts_at is null then
++    raise exception 'choose a time' using errcode = 'BK001';
++  end if;
++  if v.calendar_id is not null and v.assigned_user_id is not null then
++    select * into c from public.calendars k where k.id = v.calendar_id;
++    perform private.booking_locks(c, array[v.assigned_user_id], p_starts_at);
++    select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
++    where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v.assigned_user_id;
++    if v_tz is null then
++      raise exception 'no longer a member of this calendar' using errcode = 'BK007'; -- review n5: the person left the calendar
++    end if;
++    if not exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v.assigned_user_id,
++                                                                null, p_id, v.ends_at - v.starts_at) f
++                      where f.starts_at = p_starts_at and f.member = v.assigned_user_id) then
++      -- fix round 1, m5: a member moving onto a time busy in the person's Google Calendar, with nothing else in the way, is told so
++      if current_setting('role', true) = 'authenticated'
++         and private.google_busy_at(c, v.assigned_user_id, p_starts_at, v.ends_at - v.starts_at)
++         and not private.appointment_taken(c.client_id, v.assigned_user_id, p_starts_at, v.ends_at - v.starts_at,
++                                           make_interval(mins => c.buffer_before_min), make_interval(mins => c.buffer_after_min), p_id)
++         and private.calendar_rule_broken(c, v.assigned_user_id, p_starts_at, v.ends_at - v.starts_at) is null then
++        raise exception 'busy in Google Calendar' using errcode = 'BK023';
++      end if;
++      raise exception 'SLOT_TAKEN' using errcode = 'BK001';
++    end if;
++  end if;
++  update public.appointments a set starts_at = p_starts_at, ends_at = p_starts_at + (v.ends_at - v.starts_at) where a.id = p_id;
++end;
++$$;
++revoke execute on function public.appointment_move(bigint, timestamptz) from public, anon, authenticated, service_role;
++grant execute on function public.appointment_move(bigint, timestamptz) to authenticated, service_role;
++
+ -- ---------------------------------------------------------------- 4. the refresh (service role)
+ 
+ -- Whom the client's Google connection asks about: everyone on a calendar that is on (p_calendar: on that one only) and, for the whole
+--- client, everyone with hours of their own (My availability shows their status), by their address in the app; and the window in days
+--- the slot engine can show (the longest max_days_ahead of the client's calendars that are on, 1 to 62). Nobody while busy times do not
+--- count. The caller asks Google for 50 calendars at most per request (Google's limit).
++-- client, everyone with hours of their own (My availability shows their status), by their address in the app; and the window in days:
++-- the longest max_days_ahead of the client's calendars that are on, plus one day (fix round 1, m2: a start on the last day still has its
++-- length and buffers inside it), 2 to 366. Nobody while busy times do not count. The caller asks Google for 50 calendars at most per
++-- request (Google's limit) and at most 62 days per request (busy.ts).
+ create function public.engine_busy_people(p_client_id bigint, p_calendar bigint default null)
+ returns table (user_id uuid, email text, days int)
+ language sql stable security definer set search_path = ''
+@@ -461,7 +510,7 @@ as $$
+     where s.client_id = p_client_id and s.owner_user_id is not null and p_calendar is null
+   )
+   select p.user_id, lower(u.email)::text,
+-         least(62, greatest(1, coalesce((select max(k.max_days_ahead) from public.calendars k where k.client_id = p_client_id and k.active), 1)))::int
++         (coalesce((select max(k.max_days_ahead) from public.calendars k where k.client_id = p_client_id and k.active), 1) + 1)::int
+   from people p join auth.users u on u.id = p.user_id
+   where u.email is not null and private.google_busy_on(p_client_id)
+   order by 2;
+@@ -556,6 +605,44 @@ $$;
+ revoke execute on function public.engine_busy_alert_sent(bigint) from public, anon, authenticated, service_role;
+ grant execute on function public.engine_busy_alert_sent(bigint) to service_role;
+ 
++-- ---------------------------------------------------------------- 6. saved busy times never outlive their source (fix round 1, m4)
++
++-- A client's busy times go when its Google connection goes (Disconnect, the client's purge) or another Google account is connected in its
++-- place (account_ref changes); a person's go when they leave the client (their assignment or their agency membership is removed). Definer
++-- triggers: the rows are the service role's, whoever removes the connection, the assignment or the member.
++create function private.google_busy_forget_connection() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if old.provider = 'google' and (tg_op = 'DELETE' or old.account_ref is distinct from new.account_ref) then
++    delete from public.calendar_busy b where b.client_id = old.client_id;
++  end if;
++  return null;
++end;
++$$;
++revoke execute on function private.google_busy_forget_connection() from public, anon, authenticated, service_role;
++create trigger google_busy_forget after delete or update of account_ref on public.connections
++  for each row execute function private.google_busy_forget_connection();
++
++create function private.google_busy_forget_person() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if tg_table_name = 'client_assignments' then
++    delete from public.calendar_busy b where b.client_id = old.client_id and b.user_id = old.user_id;
++  else
++    delete from public.calendar_busy b
++    where b.user_id = old.user_id and b.client_id in (select c.id from public.clients c where c.agency_id = old.agency_id);
++  end if;
++  return null;
++end;
++$$;
++revoke execute on function private.google_busy_forget_person() from public, anon, authenticated, service_role;
++create trigger google_busy_forget after delete on public.client_assignments
++  for each row execute function private.google_busy_forget_person();
++create trigger google_busy_forget after delete on public.agency_members
++  for each row execute function private.google_busy_forget_person();
++
+ -- Re-created from its newest body (20261024010300_business_audit_worker.sql); new: the "google_busy:<client>" problem.
+ create or replace function private.health_check() returns integer
+ language plpgsql security definer set search_path = ''
+diff --git a/supabase/tests/google_busy.test.sql b/supabase/tests/google_busy.test.sql
+index 19a29c87..3df0516e 100644
+--- a/supabase/tests/google_busy.test.sql
++++ b/supabase/tests/google_busy.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(58);
++select plan(69);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -121,9 +121,9 @@ select ok(not has_function_privilege('authenticated', 'private.google_busy_on(bi
+   'the private helpers are nobody''s to call');
+ select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'])
+            from pg_proc p where p.proname in ('google_busy_on', 'google_busy_at', 'google_busy_broken', 'engine_busy_people', 'engine_busy_save',
+-                                               'engine_busy_alerts_due', 'engine_busy_alert_sent', 'calendar_slots_for', 'appointment_book', 'health_check')),
++                                               'engine_busy_alerts_due', 'engine_busy_alert_sent', 'calendar_slots_for', 'appointment_book', 'appointment_move', 'health_check')),
+   'every function made or re-created here is a definer with an empty search_path');
+-select is((select count(*) from pg_proc where proname in ('calendar_slots_for', 'appointment_book')), 2::bigint, 'no overloads');
++select is((select count(*) from pg_proc where proname in ('calendar_slots_for', 'appointment_book', 'appointment_move')), 3::bigint, 'no overloads');
+ 
+ -- ---------------------------------------------------------------- the slot engine
+ 
+@@ -151,7 +151,9 @@ delete from connections;
+ select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 15::bigint, 'no Google connection: they do not count');
+ insert into connections (client_id, provider, status, scopes)
+   select a, 'google', 'connected', array['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/calendar.events.freebusy'] from fx;
+-select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 12::bigint, 'connected again with the scope: they count again');
++select is((select count(*) from calendar_busy), 0::bigint, 'fix round 1, m4: the disconnect took the saved busy times with it');
++select pg_temp.busy(pg_temp.at((select mon from fx), '11:00'), pg_temp.at((select mon from fx), '12:00'));
++select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 12::bigint, 'connected again with the scope, Google''s busy times count again');
+ update calendar_busy set user_id = '44444444-4444-4444-4444-444444444444';
+ select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 15::bigint, 'another person''s busy time takes nothing');
+ delete from calendar_busy;
+@@ -209,13 +211,15 @@ select throws_ok($$select appointment_book((select cal from fx), pg_temp.at((sel
+ select throws_ok($$select appointment_book((select cal from fx), pg_temp.at((select mon from fx), '11:15'), (select ka from fx), p_anyway => true)$$, 'BK023', null,
+   'also between the calendar''s start times, and with Book anyway');
+ select lives_ok($$select appointment_book((select cal from fx), pg_temp.at((select mon from fx), '14:00'), (select ka from fx))$$, 'a free time books');
+-select throws_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '11:30'))$$, 'BK001', null,
+-  'moving onto a busy time is refused (the engine''s check)');
++select throws_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '11:30'))$$, 'BK023', null,
++  'fix round 1, m5: a member moving onto a busy time is told it is busy in Google Calendar (BK023)');
+ select lives_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '15:00'))$$, 'moving to a free time works');
+ reset role;
+ set local role service_role;
+ select throws_ok($$select appointment_book((select cal from fx), pg_temp.at((select mon from fx), '11:00'), (select ka from fx), p_booked_via => 'booking_page')$$,
+   'BK001', null, 'the booking page gets BK001 SLOT_TAKEN, never the reason');
++select throws_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '11:30'))$$, 'BK001', null,
++  'the service role moving onto it gets BK001, never the reason');
+ reset role;
+ update connections set status = 'invalid' where provider = 'google';
+ set local role authenticated;
+@@ -229,13 +233,13 @@ delete from calendar_busy;
+ -- ---------------------------------------------------------------- the refresh
+ 
+ set local role service_role;
+-select is((select array_agg(email || ':' || days order by email) from engine_busy_people((select a from fx))), array['m@a.test:62', 's@a.test:62'],
+-  'who to ask about: the calendar''s person and whoever has hours of their own, by their address in lower case; the window in days...');
++select is((select array_agg(email || ':' || days order by email) from engine_busy_people((select a from fx))), array['m@a.test:366', 's@a.test:366'],
++  'who to ask about: the calendar''s person and whoever has hours of their own, by their address in lower case; the window: a day past the furthest a calendar books...');
+ reset role;
+ update calendars set max_days_ahead = case slug when 'cal' then 30 else 20 end;
+-select is((select max(days) from engine_busy_people((select a from fx))), 30, '...the longest days ahead of the calendars that are on (at most 62)');
++select is((select max(days) from engine_busy_people((select a from fx))), 31, '...of the calendars that are on (fix round 1, m2)');
+ select is((select array_agg(email || ':' || days order by email) from engine_busy_people((select a from fx), (select dst_cal from fx))),
+-  array['m@a.test:30'], 'for one calendar, its people only');
++  array['m@a.test:31'], 'for one calendar, its people only');
+ update calendars set max_days_ahead = 365;
+ update connections set status = 'invalid' where provider = 'google';
+ select is((select count(*) from engine_busy_people((select a from fx))), 0::bigint, 'nobody while busy times do not count');
+@@ -297,6 +301,41 @@ update calendars set active = true;
+ update connections set status = 'connected' where provider = 'google';
+ select private.health_check();
+ select is((select count(*) from health_problems where key like 'google_busy:%' and resolved_at is null), 0::bigint, 'connected again, it clears');
++-- fix round 1, m1: Google refused the busy permission and the engine took it away (still connected, the scope gone)
++update connections set scopes = array['https://www.googleapis.com/auth/calendar.events'] where provider = 'google';
++delete from private.busy_alerts;
++select private.health_check();
++select is((select count(*) from health_problems where key = 'google_busy:' || (select a from fx) and resolved_at is null), 1::bigint,
++  'the busy permission taken away after busy times were saved: the problem opens');
++select is((select count(*) from engine_busy_alerts_due()), 1::bigint, 'and the email is due');
++delete from calendar_busy;
++select private.health_check();
++select is((select count(*) from health_problems where key like 'google_busy:%' and resolved_at is null), 0::bigint,
++  'a connection never given the busy scope (nothing saved) has no problem');
++
++-- ---------------------------------------------------------------- fix round 1, m4: saved busy times never outlive their source
++
++create function pg_temp.kept() returns text language sql as $$
++  select coalesce(string_agg(u.email, ', ' order by u.email), '') from calendar_busy b join auth.users u on u.id = b.user_id
++$$;
++update connections set status = 'connected', scopes = array['https://www.googleapis.com/auth/calendar.events.freebusy'], account_ref = 'm@a.test' where provider = 'google';
++insert into calendar_busy (client_id, user_id, seen) select a, u, true from fx, unnest(array['11111111-1111-1111-1111-111111111111', '44444444-4444-4444-4444-444444444444']::uuid[]) u;
++update connections set account_ref = 'm@a.test', status = 'invalid' where provider = 'google';
++select is(pg_temp.kept(), 'm@a.test, S@A.test', 'the same Google account (a status change) keeps them');
++delete from client_assignments where user_id = '44444444-4444-4444-4444-444444444444';
++select is(pg_temp.kept(), 'm@a.test', 'a person taken off the client loses theirs');
++insert into calendar_busy (client_id, user_id, seen) select a, '44444444-4444-4444-4444-444444444444', true from fx;
++delete from agency_members where user_id = '44444444-4444-4444-4444-444444444444';
++select is(pg_temp.kept(), 'm@a.test', 'a person who leaves the agency loses theirs');
++update connections set account_ref = 'other@b.test' where provider = 'google';
++select is(pg_temp.kept(), '', 'another Google account connected in its place: the client''s go');
++insert into calendar_busy (client_id, user_id, seen) select a, '11111111-1111-1111-1111-111111111111', true from fx;
++delete from connections where provider = 'google';
++select is(pg_temp.kept(), '', 'Google disconnected: they go');
++select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p
++           where p.proname in ('google_busy_forget_connection', 'google_busy_forget_person'))
++          and not has_function_privilege('authenticated', 'private.google_busy_forget_person()', 'execute'),
++  'the clean-up triggers are definers with an empty search_path, nobody''s to call');
+ 
+ select * from finish();
+ rollback;
+diff --git a/tests/integration/google-busy.test.ts b/tests/integration/google-busy.test.ts
+index 00a2c6fe..3949950e 100644
+--- a/tests/integration/google-busy.test.ts
++++ b/tests/integration/google-busy.test.ts
+@@ -150,7 +150,7 @@ test("the poll saves each person's busy times from Google, and the free times le
+   expect(calendar.freeBusyQueries).toHaveLength(1);
+   const asked = calendar.freeBusyQueries[0] as { timeMin: string; timeMax: string; items: { id: string }[] };
+   expect(asked.items.map((i) => i.id).sort()).toEqual([ownerEmail, staffEmail].sort());
+-  expect(Date.parse(asked.timeMax) - Date.parse(asked.timeMin)).toBe(30 * DAY); // the calendars' days ahead
++  expect(Date.parse(asked.timeMax) - Date.parse(asked.timeMin)).toBe(31 * DAY); // a day past the calendars' days ahead (fix round 1, m2)
+   const saved = await busyOf(clientId);
+   expect(saved.find((r) => r.user_id === owner.id)).toMatchObject({ seen: true });
+   expect(String(saved.find((r) => r.user_id === owner.id)!.busy)).toContain(iso(start).slice(0, 13).replace("T", " "));
+@@ -166,6 +166,20 @@ test("the poll saves each person's busy times from Google, and the free times le
+   expect((await connectionOf(clientId)).last_error_code).toBeNull();
+ });
+ 
++test("fix round 1, m2: a calendar that books 100 days ahead is read to day 101, at most 62 days a request", async () => {
++  const { clientId, ownerCalendar } = await busyClient("Busy far");
++  ok(await admin.from("calendars").update({ max_days_ahead: 100 }).eq("id", ownerCalendar).select("id"), "book 100 days ahead");
++  const start = hourAhead(80);
++  calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
++  await poll(clientId);
++  const windows = (calendar.freeBusyQueries as { timeMin: string; timeMax: string }[]).map((q) => [Date.parse(q.timeMin), Date.parse(q.timeMax)] as const);
++  expect(windows).toHaveLength(2);
++  expect(windows[0]![1] - windows[0]![0]).toBe(62 * DAY);
++  expect(windows[1]![0]).toBe(windows[0]![1]); // back to back
++  expect(windows[1]![1] - windows[0]![0]).toBe(101 * DAY);
++  expect(await freeStarts(ownerCalendar, start - HOUR, start + 2 * HOUR)).toEqual([iso(start - HOUR), iso(start + HOUR)]); // day 80 blocks
++});
++
+ test("the connected account's own calendar is read event by event: free, declined and the app's own events never block", async () => {
+   calendar.accountEmail = ownerEmail; // the owner connects their own Google account
+   const { clientId, ownerCalendar, ana } = await busyClient("Busy own");
+@@ -184,7 +198,7 @@ test("the connected account's own calendar is read event by event: free, decline
+   await poll(clientId);
+   const windowed = calendar.lists.filter((q) => q.timeMin !== undefined);
+   expect(windowed).toHaveLength(1);
+-  expect(windowed[0]).toMatchObject({ singleEvents: "true", fields: expect.stringContaining("transparency") });
++  expect(windowed[0]).toMatchObject({ singleEvents: "true", orderBy: "startTime", fields: expect.stringContaining("transparency") });
+   expect(windowed[0]!.fields).not.toMatch(/summary|description|email/); // times and status only
+   // the owner is read event by event, so free/busy is asked about the staff member only
+   expect((calendar.freeBusyQueries[0] as { items: { id: string }[] }).items).toEqual([{ id: staffEmail }]);
+@@ -199,6 +213,23 @@ test("the connected account's own calendar is read event by event: free, decline
+   must(await as(owner, () => moveAppointment({ id, startsAt: iso(start + 4 * HOUR) })));
+ });
+ 
++test("fix round 1, m3: past the cap, the account's own calendar keeps its soonest events, and the log says so", async () => {
++  calendar.accountEmail = ownerEmail;
++  const { clientId, ownerCalendar } = await busyClient("Busy capped");
++  const start = hourAhead(2);
++  // 11 events, added furthest first; 10 pages of 1 is the read's cap here
++  for (let n = 10; n >= 0; n--) calendar.put({ id: `ev${n}aaaaa`, status: "confirmed", start: { dateTime: iso(start + n * DAY) }, end: { dateTime: iso(start + n * DAY + HOUR) } });
++  calendar.pageSize = 1;
++  try {
++    await poll(clientId);
++  } finally {
++    calendar.pageSize = 250;
++  }
++  expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([]); // the soonest is read
++  expect(await freeStarts(ownerCalendar, start + 10 * DAY, start + 10 * DAY + HOUR)).toEqual([iso(start + 10 * DAY)]); // the furthest is past the cap
++  expect(logged.map((args) => [args[0], (args[1] as { code?: string }).code])).toEqual([["google busy: the account's own calendar has more events than one read takes", "BUSY_EVENTS_CAPPED"]]);
++});
++
+ test("a booking reads the day again: a time busy in Google a minute ago is refused, and the next times are still offered", async () => {
+   const { clientId, ownerCalendar, ana } = await busyClient("Busy booking");
+   await poll(clientId); // nothing busy yet
+@@ -219,6 +250,19 @@ test("a booking reads the day again: a time busy in Google a minute ago is refus
+   expect(logged).toEqual([]);
+ });
+ 
++test("fix round 1, m6: only someone who may book the calendar makes Google answer before a booking", async () => {
++  const { clientId, ownerCalendar, staffCalendar, ana } = await busyClient("Busy who");
++  await poll(clientId);
++  const start = hourAhead(5);
++  calendar.freeBusyQueries.length = 0;
++  // staff are not on the owner's calendar: refused by the database, and Google is never asked
++  expect(await as(staff, () => bookAppointment({ calendarId: ownerCalendar, startsAt: iso(start), contactId: ana }))).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
++  expect(calendar.freeBusyQueries).toEqual([]);
++  // on their own calendar they are: the day is read again first
++  must(await as(staff, () => bookAppointment({ calendarId: staffCalendar, startsAt: iso(start), contactId: ana })));
++  expect((calendar.freeBusyQueries as { items: { id: string }[] }[]).map((q) => q.items)).toEqual([[{ id: staffEmail }]]);
++});
++
+ test("Google down at booking: it books on the busy times already saved, and the booker is told nothing", async () => {
+   const { clientId, ownerCalendar, ana } = await busyClient("Busy down");
+   const start = hourAhead(6);
+@@ -234,6 +278,30 @@ test("Google down at booking: it books on the busy times already saved, and the
+   expect(logged[0]![1]).toEqual({ code: "BUSY_HTTP_503", clientId, calendarId: ownerCalendar });
+ });
+ 
++test("fix round 1, I1: a Google answer that fails for a person, or does not read, keeps the busy times already saved", async () => {
++  const { clientId, ownerCalendar, ana } = await busyClient("Busy kept");
++  const start = hourAhead(6);
++  calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
++  await poll(clientId);
++  calendar.busy.clear(); // were it read, the hour would now be free
++  // Google answers 200 with an internalError for the owner's calendar (and notFound for the staff member's)
++  calendar.freeBusyFail.push({
++    status: 200,
++    body: { kind: "calendar#freeBusy", calendars: { [ownerEmail]: { errors: [{ domain: "global", reason: "internalError" }], busy: [] }, [staffEmail]: { errors: [{ domain: "global", reason: "notFound" }], busy: [] } } },
++  });
++  expect(await as(owner, () => bookAppointment({ calendarId: ownerCalendar, startsAt: iso(start), contactId: ana }))).toEqual({ ok: false, error: CODE_MESSAGES.BK023 });
++  expect((await busyOf(clientId)).find((r) => r.user_id === owner.id)).toMatchObject({ seen: true });
++  // a 200 that does not read: refused (BUSY_ANSWER_INVALID), logged, and the saved hour still refuses the booking
++  calendar.freeBusyFail.push({ status: 200, body: "<html>Service Unavailable</html>" });
++  expect(await as(owner, () => bookAppointment({ calendarId: ownerCalendar, startsAt: iso(start), contactId: ana }))).toEqual({ ok: false, error: CODE_MESSAGES.BK023 });
++  expect(logged.map((args) => (args[1] as { code?: string }).code)).toEqual(["BUSY_ANSWER_INVALID"]);
++  // and the poll keeps it too
++  calendar.freeBusyFail.push({ status: 200, body: { kind: "calendar#freeBusy" } });
++  await poll(clientId);
++  expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([]);
++  expect((await connectionOf(clientId)).last_error_code).toBe("BUSY_ANSWER_INVALID");
++});
++
+ test("a token without the busy permission takes only that permission away; booking times use in-app hours until Google is connected again", async () => {
+   const { clientId, ownerCalendar } = await busyClient("Busy scope");
+   const start = hourAhead(3);
+@@ -247,6 +315,27 @@ test("a token without the busy permission takes only that permission away; booki
+   expect(connection.scopes).toContain(GOOGLE_SCOPES.calendar);
+   expect(connection.scopes).not.toContain(GOOGLE_SCOPES.busy);
+   expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([iso(start)]); // the saved busy time no longer counts
++  // fix round 1, m1: a real refusal of the permission raises the Health problem
++  superuserQuery("select private.health_check()");
++  expect(ok(await admin.from("health_problems").select("key").eq("key", `google_busy:${clientId}`).is("resolved_at", null), "read Health")).toHaveLength(1);
++});
++
++test("fix round 1, m1: Google's usage limits and its own failures never take the busy permission away", async () => {
++  const { clientId, ownerCalendar } = await busyClient("Busy limits");
++  const start = hourAhead(3);
++  calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
++  await poll(clientId);
++  const limit = (reason: string) => ({ status: 403, body: { error: { code: 403, message: "Limit", errors: [{ domain: "usageLimits", reason }] } } });
++  for (const fail of [limit("dailyLimitExceeded"), limit("quotaExceeded"), limit("rateLimitExceeded"), { status: 429, body: {} }, { status: 503, body: {} }]) {
++    calendar.freeBusyFail.push(fail);
++    await poll(clientId);
++    const connection = await connectionOf(clientId);
++    expect(connection.status).toBe("connected");
++    expect(connection.scopes, JSON.stringify(fail)).toContain(GOOGLE_SCOPES.busy);
++    expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([]); // the saved busy hour still counts
++  }
++  // each is the poll's failure, logged by code; none is a permission refusal
++  expect(logged.map((args) => (args[1] as { code?: string }).code)).toEqual(["CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "CALENDAR_RATE_LIMIT", "BUSY_HTTP_503"]);
+ });
+ 
+ test("a revoked token: the Health problem, and one email a day to the owners", async () => {
+diff --git a/tests/integration/mocks/calendar.ts b/tests/integration/mocks/calendar.ts
+index 2f0709a3..bb489dbb 100644
+--- a/tests/integration/mocks/calendar.ts
++++ b/tests/integration/mocks/calendar.ts
+@@ -135,6 +135,15 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
+           return event.status !== "cancelled" && Date.parse(start?.dateTime ?? start?.date ?? "") < to && Date.parse(end?.dateTime ?? end?.date ?? "") > from - 86_400_000;
+         };
+         const ids = [...mock.events.keys()].filter((id) => (changedAt.get(id) ?? 0) > since && (query.timeMin === undefined || inWindow(mock.events.get(id)!)));
++        // orderBy=startTime: soonest first, and only with singleEvents=true (Google's rule)
++        if (query.orderBy === "startTime") {
++          if (query.singleEvents !== "true") return answer(400, error(400, "invalid", "The requested ordering is not available for the particular query."));
++          const startOf = (id: string) => {
++            const start = mock.events.get(id)!.start as { dateTime?: string; date?: string } | undefined;
++            return Date.parse(start?.dateTime ?? start?.date ?? "");
++          };
++          ids.sort((a, b) => startOf(a) - startOf(b));
++        }
+         page = { ids, offset: 0, sync: version };
+       }
+       const size = Math.min(Number(query.maxResults ?? 250) || 250, mock.pageSize);
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index 3ac1cdbb..5baf292b 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -162,6 +162,7 @@ const NOT_REASONS: Record<string, string> = {
+   PAGE_CERTIFICATE: "a page whose security certificate is not valid",
+   // Task R5b-1: a booking that stopped waiting for Google's busy times; logged by code, never a run's reason
+   GOOGLE_BUSY_SLOW: "a booking made on the busy times already saved because Google was slow",
++  BUSY_EVENTS_CAPPED: "a connected Google calendar with more events in the window than one read takes (logged; fix round 1, m3)",
+ };
+ // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
+ const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);
+diff --git a/tests/unit/calendars/calendar-wizard.test.ts b/tests/unit/calendars/calendar-wizard.test.ts
+index 9be4bc7a..896b4137 100644
+--- a/tests/unit/calendars/calendar-wizard.test.ts
++++ b/tests/unit/calendars/calendar-wizard.test.ts
+@@ -12,3 +12,31 @@ test("the step line is announced when the step changes", () => {
+   );
+   expect(html).toMatch(/<p aria-live="polite"[^>]*>Step 1 of 4 · /);
+ });
++
++// Task R5b-1 fix round 1 (m7): each person's Google busy times are read with their checkbox (aria-describedby), and the chosen person of a
++// personal calendar's with the "Whose calendar" field (its hint).
++test("each person's Google busy times are tied to their checkbox, and to Whose calendar", () => {
++  const ana = "11111111-1111-1111-1111-111111111111";
++  const bo = "22222222-2222-2222-2222-222222222222";
++  const data = {
++    clientId: 7, services: [], schedules: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30,
++    team: [{ userId: ana, email: "ana@example.test", role: "owner" as const }, { userId: bo, email: "bo@example.test", role: "staff" as const }],
++    busy: { client: "on" as const, seen: [ana], account: "ana@example.test" },
++  };
++  const calendar = (type: string, owner: string | null) =>
++    ({
++      id: 9, name: "Visits", slug: "visits", type, owner_user_id: owner, members: [], color: "blue", active: true, description: null, service_id: null,
++      duration_min: 60, location_kind: "in_person", location_text: null, slot_interval_min: 30, buffer_before_min: 0, buffer_after_min: 0,
++      min_notice_min: 0, max_days_ahead: 60, daily_cap: null,
++    }) as never;
++  const render = (type: string, owner: string | null) =>
++    renderToStaticMarkup(createElement(CalendarWizard, { dialog: { current: null }, calendar: calendar(type, owner), startStep: 3, data, onDone: () => undefined, onClose: () => undefined }));
++  const menu = render("service_menu", null);
++  for (const [id, words] of [[ana, "Google busy times: on"], [bo, "Google busy times: not connected"]]) {
++    expect(menu).toMatch(new RegExp(`<input type="checkbox"[^>]*aria-describedby="cal-busy-${id}"`));
++    expect(menu).toContain(`<span id="cal-busy-${id}" class="meta basis-full pl-6">${words}</span>`);
++  }
++  const personal = render("personal", bo);
++  expect(personal).toMatch(/<select[^>]*aria-describedby="cal-owner-hint"/);
++  expect(personal).toContain('<p id="cal-owner-hint" class="text-sm text-muted-foreground">Google busy times: not connected</p>');
++});
+diff --git a/tests/unit/connectors/google-busy.test.ts b/tests/unit/connectors/google-busy.test.ts
+index c8bdf444..57799432 100644
+--- a/tests/unit/connectors/google-busy.test.ts
++++ b/tests/unit/connectors/google-busy.test.ts
+@@ -5,37 +5,57 @@ import { expect, test, vi } from "vitest";
+ 
+ vi.mock("server-only", () => ({}));
+ 
+-import { busyAllowed, eventBusy, readFreeBusy } from "@/lib/connectors/google/busy";
++import { ProviderError } from "@/lib/automation/errors";
++import { busyAllowed, eventBusy, readEventsPage, readFreeBusy } from "@/lib/connectors/google/busy";
+ import { eventId } from "@/lib/connectors/google/calendar";
+ import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+ 
+ const CLIENT = 7;
+ const timed = (start: string, end: string, extra: Record<string, unknown> = {}) => ({ id: "ev1", status: "confirmed", start: { dateTime: start }, end: { dateTime: end }, ...extra });
+ 
+-test("readFreeBusy: each asked calendar's busy ranges, or null when Google cannot see it", () => {
++test("readFreeBusy: each asked calendar's busy ranges, null when Google cannot see it, and nothing for one it failed on", () => {
+   const body = {
+     kind: "calendar#freeBusy",
+     calendars: {
+       "ana@example.test": { busy: [{ start: "2026-10-26T15:00:00Z", end: "2026-10-26T16:00:00Z" }, { start: "2026-10-26T18:00:00-05:00", end: "2026-10-26T19:30:00-05:00" }] },
+       "bo@example.test": { errors: [{ domain: "global", reason: "notFound" }], busy: [] },
+       "Cy@Example.test": { busy: [] },
++      "eve@example.test": { errors: [{ domain: "global", reason: "internalError" }], busy: [] },
++      "fay@example.test": { errors: [{ domain: "global", reason: "notFound" }, { domain: "global", reason: "backendError" }], busy: [] },
+     },
+   };
+-  const found = readFreeBusy(body, ["ana@example.test", "bo@example.test", "cy@example.test", "dee@example.test"]);
++  const found = readFreeBusy(body, ["ana@example.test", "bo@example.test", "cy@example.test", "dee@example.test", "eve@example.test", "fay@example.test"]);
+   expect(found.get("ana@example.test")).toEqual([
+     { s: "2026-10-26T15:00:00.000Z", e: "2026-10-26T16:00:00.000Z" },
+     { s: "2026-10-26T23:00:00.000Z", e: "2026-10-27T00:30:00.000Z" },
+   ]);
+-  expect(found.get("bo@example.test")).toBeNull(); // an error for it: not seen
++  expect(found.get("bo@example.test")).toBeNull(); // notFound: Google cannot see it, not seen
+   expect(found.get("cy@example.test")).toEqual([]); // seen, free (Google's key in another case)
+-  expect(found.get("dee@example.test")).toBeNull(); // not in the answer at all
++  // fix round 1, I1: no entry, or any error but notFound, gives no answer: the busy times already saved stand
++  for (const id of ["dee@example.test", "eve@example.test", "fay@example.test"]) expect(found.has(id), id).toBe(false);
+ });
+ 
+-test("readFreeBusy: ranges that do not read, or end before they start, are left out; a broken answer sees nobody", () => {
++test("readFreeBusy: ranges that do not read, or end before they start, are left out; an unreadable answer is refused, never read as free", () => {
+   const found = readFreeBusy({ calendars: { a: { busy: [{ start: "soon", end: "2026-10-26T16:00:00Z" }, { start: "2026-10-26T16:00:00Z", end: "2026-10-26T15:00:00Z" }, null] } } }, ["a"]);
+   expect(found.get("a")).toEqual([]);
+-  expect(readFreeBusy(null, ["a"]).get("a")).toBeNull();
+-  expect(readFreeBusy({ calendars: "x" }, ["a"]).get("a")).toBeNull();
++  expect(readFreeBusy({ calendars: { a: { busy: "x" } } }, ["a"]).has("a")).toBe(false);
++  for (const broken of [null, "<html>", [], {}, { calendars: "x" }, { calendars: [] }]) {
++    const error = (() => {
++      try {
++        readFreeBusy(broken, ["a"]);
++      } catch (thrown) {
++        return thrown;
++      }
++    })();
++    expect(error, JSON.stringify(broken)).toBeInstanceOf(ProviderError);
++    expect((error as ProviderError).code).toBe("BUSY_ANSWER_INVALID");
++  }
++});
++
++test("readEventsPage: an events.list page, or BUSY_ANSWER_INVALID for one that does not read", () => {
++  expect(readEventsPage({ items: [], timeZone: "America/Chicago", nextPageToken: "p2" })).toEqual({ items: [], nextPageToken: "p2", timeZone: "America/Chicago" });
++  expect(readEventsPage({ items: [{ id: "a" }] })).toEqual({ items: [{ id: "a" }], nextPageToken: undefined, timeZone: "UTC" });
++  for (const broken of [null, {}, { items: "x" }, [], "page"]) expect(() => readEventsPage(broken), JSON.stringify(broken)).toThrow(ProviderError);
+ });
+ 
+ test("eventBusy: an event that makes the account busy counts; free, cancelled and declined ones do not", () => {

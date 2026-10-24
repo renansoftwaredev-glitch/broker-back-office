@@ -1,0 +1,292 @@
+diff --git a/src/app/(auth)/mfa/enroll/page.tsx b/src/app/(auth)/mfa/enroll/page.tsx
+index 97a0bb7b..2e67e026 100644
+--- a/src/app/(auth)/mfa/enroll/page.tsx
++++ b/src/app/(auth)/mfa/enroll/page.tsx
+@@ -5,7 +5,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
+ import { Button } from "@/components/ui/button";
+ import { SignOutButton } from "@/components/sign-out-button";
+ import { FormError, TextField } from "@/components/text-field";
+-import { codeErrorMessage } from "@/lib/auth/messages";
++import { codeErrorMessage, noAnswer } from "@/lib/auth/messages";
+ import { createBrowserSupabase } from "@/lib/supabase/browser";
+ 
+ type Enrollment = { factorId: string; qrCode: string; secret: string };
+@@ -22,7 +22,9 @@ export default function EnrollMfaPage() {
+     started.current = true;
+     (async () => {
+       const supabase = createBrowserSupabase();
+-      const { data: factors } = await supabase.auth.mfa.listFactors();
++      const { data: factors, error: readError } = await supabase.auth.mfa.listFactors();
++      // a read that got no answer is not a sign-out (C172): the person stays and reloads
++      if (!factors && noAnswer(readError)) return setError("Could not start setup right now. Reload the page to try again.");
+       if (!factors) return router.replace("/login"); // not signed in
+       if (factors.totp.length) return router.replace("/mfa"); // already has a verified factor
+       // Drop half-finished enrollments from earlier visits.
+diff --git a/src/app/(auth)/mfa/page.tsx b/src/app/(auth)/mfa/page.tsx
+index 61e632a1..4a8be5f4 100644
+--- a/src/app/(auth)/mfa/page.tsx
++++ b/src/app/(auth)/mfa/page.tsx
+@@ -1,13 +1,20 @@
+ "use client";
+ 
+ import { useRouter, useSearchParams } from "next/navigation";
+-import { type FormEvent, Suspense, useEffect, useState } from "react";
++import { type FormEvent, Suspense, useCallback, useEffect, useState } from "react";
+ import { Button } from "@/components/ui/button";
+ import { SignOutButton } from "@/components/sign-out-button";
+ import { FormError, TextField } from "@/components/text-field";
+-import { codeErrorMessage } from "@/lib/auth/messages";
++import { codeErrorMessage, noAnswer } from "@/lib/auth/messages";
+ import { createBrowserSupabase } from "@/lib/supabase/browser";
+ 
++// The authenticator to check the code against (totp lists verified factors only). `unanswered`: the read got no answer (a dropped connection,
++// a busy Auth server), which is not a sign-out.
++async function readFactor() {
++  const { data, error } = await createBrowserSupabase().auth.mfa.listFactors();
++  return { id: data?.totp[0]?.id ?? null, signedIn: !!data, unanswered: !data && noAnswer(error) };
++}
++
+ function CodeForm() {
+   const router = useRouter();
+   // A fixed internal step, not a free-form return address: recovery needs the code before the password can change.
+@@ -16,23 +23,34 @@ function CodeForm() {
+   const [error, setError] = useState<string | null>(null);
+   const [busy, setBusy] = useState(false);
+ 
++  // Only an answer moves the person on: no authenticator yet to /mfa/enroll, not signed in to /login. Without one they stay, and Verify reads
++  // again (C172: a read that got no answer sent them back to an empty sign-in form with no word of why).
++  const settle = useCallback(
++    (read: Awaited<ReturnType<typeof readFactor>>) => {
++      if (read.id) setFactorId(read.id);
++      else if (read.signedIn) router.replace("/mfa/enroll");
++      else if (!read.unanswered) router.replace("/login");
++      return read;
++    },
++    [router],
++  );
++
+   useEffect(() => {
+-    createBrowserSupabase()
+-      .auth.mfa.listFactors()
+-      .then(({ data }) => {
+-        const factor = data?.totp[0]; // totp lists verified factors only
+-        if (factor) setFactorId(factor.id);
+-        else router.replace(data ? "/mfa/enroll" : "/login"); // no data: not signed in
+-      });
+-  }, [router]);
++    readFactor().then(settle);
++  }, [settle]);
+ 
+   async function onSubmit(event: FormEvent<HTMLFormElement>) {
+     event.preventDefault();
+-    if (!factorId) return;
+     const code = String(new FormData(event.currentTarget).get("code")).trim();
+     setBusy(true);
+     setError(null);
+-    const { error: verifyError } = await createBrowserSupabase().auth.mfa.challengeAndVerify({ factorId, code });
++    const read = factorId ? { id: factorId, signedIn: true, unanswered: false } : settle(await readFactor());
++    if (!read.id) {
++      if (read.unanswered) setError("Could not check the code right now. Try again.");
++      setBusy(false);
++      return;
++    }
++    const { error: verifyError } = await createBrowserSupabase().auth.mfa.challengeAndVerify({ factorId: read.id, code });
+     if (verifyError) {
+       setError(codeErrorMessage(verifyError));
+       setBusy(false);
+@@ -54,7 +72,7 @@ function CodeForm() {
+         errorId={error ? "form-error" : undefined}
+       />
+       <FormError id="form-error" message={error} />
+-      <Button type="submit" disabled={busy || !factorId}>
++      <Button type="submit" disabled={busy}>
+         Verify
+       </Button>
+     </form>
+diff --git a/src/app/(auth)/set-password/page.tsx b/src/app/(auth)/set-password/page.tsx
+index bd68641b..9d9e2b9b 100644
+--- a/src/app/(auth)/set-password/page.tsx
++++ b/src/app/(auth)/set-password/page.tsx
+@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
+ import { type FormEvent, useEffect, useState } from "react";
+ import { Button } from "@/components/ui/button";
+ import { FormError, TextField } from "@/components/text-field";
++import { noAnswer } from "@/lib/auth/messages";
+ import { createBrowserSupabase } from "@/lib/supabase/browser";
+ 
+ const MIN_LENGTH = 12; // keep equal to minimum_password_length in supabase/config.toml and the hosted project
+@@ -18,7 +19,9 @@ export default function SetPasswordPage() {
+   useEffect(() => {
+     (async () => {
+       const supabase = createBrowserSupabase();
+-      const { data } = await supabase.auth.getUser(); // asks the Auth server; the proxy only checked the cookie
++      const { data, error: userError } = await supabase.auth.getUser(); // asks the Auth server; the proxy only checked the cookie
++      // a read that got no answer is not a sign-out (C172): the person stays and reloads
++      if (!data.user && noAnswer(userError)) return setError("Could not check your sign-in right now. Reload the page to try again.");
+       if (!data.user) return router.replace("/login");
+       // An account with an authenticator can only change its password after entering a code.
+       const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+diff --git a/src/components/funding/step-up.tsx b/src/components/funding/step-up.tsx
+index b35edb7e..88d6fc86 100644
+--- a/src/components/funding/step-up.tsx
++++ b/src/components/funding/step-up.tsx
+@@ -3,7 +3,7 @@
+ import { type FormEvent, useState } from "react";
+ import { FormError, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+-import { codeErrorMessage } from "@/lib/auth/messages";
++import { codeErrorMessage, noAnswer } from "@/lib/auth/messages";
+ import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
+ 
+ // A fresh authenticator code before a vault item opens (spec §6: MFA verified in the last 5 minutes). The browser verifies it and stores
+@@ -24,10 +24,11 @@ export function StepUp({ onVerified, onCancel }: { onVerified: () => void; onCan
+       return;
+     }
+     const supabase = createBrowserSupabase();
+-    const { data } = await supabase.auth.mfa.listFactors();
++    const { data, error: readError } = await supabase.auth.mfa.listFactors();
+     const factor = data?.totp[0]; // verified factors only
+     if (!factor) {
+-      setError("Your account has no authenticator app set up. Sign in again.");
++      // a read that got no answer is not a missing authenticator (C172)
++      setError(noAnswer(readError) ? "Could not check the code right now. Try again." : "Your account has no authenticator app set up. Sign in again.");
+       setBusy(false);
+       return;
+     }
+diff --git a/src/lib/auth/messages.ts b/src/lib/auth/messages.ts
+index 557974b2..eac53aa7 100644
+--- a/src/lib/auth/messages.ts
++++ b/src/lib/auth/messages.ts
+@@ -1,5 +1,12 @@
+ import type { AuthError } from "@supabase/supabase-js";
+ 
++// A request to the Auth server that got no answer (a dropped connection) or a 5xx: not a sign-out (C172), so a page keeps the person and
++// says so instead of sending them to /login. The class's name, as supabase-js's isAuthRetryableFetchError checks it, so the vault's step-up
++// (which loads the Supabase client only on submit) needs no import of the library for it.
++export function noAnswer(error: unknown) {
++  return error instanceof Error && error.name === "AuthRetryableFetchError";
++}
++
+ // Plain-language text for a failed TOTP check (shared by the code and enrollment pages).
+ export function codeErrorMessage(error: AuthError) {
+   return error.code === "mfa_verification_failed"
+diff --git a/tests/e2e/auth.spec.ts b/tests/e2e/auth.spec.ts
+index f903a008..2915ea4b 100644
+--- a/tests/e2e/auth.spec.ts
++++ b/tests/e2e/auth.spec.ts
+@@ -1,5 +1,5 @@
+ import { expect, test } from "@playwright/test";
+-import { hydrated, owner, savePassword, script, signIn, submitCode } from "./helpers";
++import { hydrated, owner, PAGE_LOAD_MS, savePassword, script, signIn, submitCode } from "./helpers";
+ import { clearMail, createMember, deleteUserByEmail, enrollTotp, randomPassword, totp, waitForTokenLink } from "./users";
+ 
+ test("unauthenticated visits to /clients and /set-password land on /login", async ({ page }) => {
+@@ -45,6 +45,29 @@ test("a wrong code shows an error and stays on /mfa", async ({ page }) => {
+   await expect(page).toHaveURL(/\/mfa$/);
+ });
+ 
++// C172: a request to the Auth server that gets no answer (a dropped connection) while the code page reads the authenticator is not a
++// sign-out. It sent the person back to an empty sign-in form with no word of why; two full e2e runs lost a sign-in that way.
++test("a failed authenticator read keeps the code page, and Verify reads it again", async ({ page }) => {
++  const { email, password, totpSecret } = owner();
++  let drop = true;
++  let dropped = 0;
++  await page.route(/\/auth\/v1\/user$/, (route) => {
++    if (!drop || route.request().method() !== "GET") return route.continue();
++    dropped++;
++    return route.abort("connectionreset");
++  });
++  await signIn(page, email, password);
++  await expect(page).toHaveURL(/\/mfa$/);
++  await expect.poll(() => dropped).toBeGreaterThan(0);
++  await submitCode(page, totp(totpSecret).generate());
++  await expect(page.getByRole("alert").filter({ hasText: "Could not check the code right now. Try again." })).toBeVisible();
++  await expect(page).toHaveURL(/\/mfa$/);
++  drop = false;
++  await page.getByLabel("6-digit code").fill(totp(totpSecret).generate());
++  await page.getByRole("button", { name: /^Verify/ }).click();
++  await expect(page).toHaveURL(/\/hq$/, { timeout: PAGE_LOAD_MS });
++});
++
+ test("Sign out on the code page ends the session", async ({ page }) => {
+   const { email, password } = owner();
+   await signIn(page, email, password);
+@@ -53,6 +76,9 @@ test("Sign out on the code page ends the session", async ({ page }) => {
+   await expect(page).toHaveURL(/\/login$/);
+   await page.goto("/set-password");
+   await expect(page).toHaveURL(/\/login$/);
++  // the code page itself (no proxy there) still sends a signed-out visitor to /login: no session is an answer (C172)
++  await page.goto("/mfa");
++  await expect(page).toHaveURL(/\/login$/);
+ });
+ 
+ test("a bad link goes to /login with a plain message", async ({ page }) => {
+@@ -72,7 +98,7 @@ test("forgot password gives the same answer whether or not the email has an acco
+ });
+ 
+ test.describe("members who need a link, a password or an authenticator", () => {
+-  const emails = ["e2e-enroll@example.com", "e2e-invited@example.com", "e2e-recover@example.com", "e2e-reset@example.com"];
++  const emails = ["e2e-enroll@example.com", "e2e-enroll-drop@example.com", "e2e-invited@example.com", "e2e-recover@example.com", "e2e-reset@example.com"];
+   test.afterAll(async () => {
+     for (const email of emails) await deleteUserByEmail(email);
+   });
+@@ -87,6 +113,20 @@ test.describe("members who need a link, a password or an authenticator", () => {
+     await expect(page).toHaveURL(/\/hq$/);
+   });
+ 
++  // C172: the setup page's read of the authenticators getting no answer is not a sign-out either
++  test("a failed authenticator read on the setup page says so, and a reload sets it up", async ({ page }) => {
++    const { email, password } = await createMember("e2e-enroll-drop@example.com");
++    let drop = true;
++    await page.route(/\/auth\/v1\/user$/, (route) => (drop && route.request().method() === "GET" ? route.abort("connectionreset") : route.continue()));
++    await signIn(page, email, password);
++    await expect(page).toHaveURL(/\/mfa\/enroll$/);
++    await expect(page.getByRole("alert").filter({ hasText: "Could not start setup right now. Reload the page to try again." })).toBeVisible();
++    await expect(page).toHaveURL(/\/mfa\/enroll$/);
++    drop = false;
++    await page.reload();
++    await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
++  });
++
+   test("an invited member sets a password, enrolls TOTP and reaches /hq", async ({ page }) => {
+     const email = "e2e-invited@example.com";
+     await deleteUserByEmail(email);
+diff --git a/tests/e2e/workflows.spec.ts b/tests/e2e/workflows.spec.ts
+index 6232ee72..09516f9f 100644
+--- a/tests/e2e/workflows.spec.ts
++++ b/tests/e2e/workflows.spec.ts
+@@ -1595,6 +1595,10 @@ test.describe.serial("workflows", () => {
+     await said(page, "Moved 2 workflows to Leads › Website form.");
+ 
+     // a drag onto the tree: a mouse shortcut for Move to…
++    // C183: the sentence comes before the list's refresh, which adds "In Website form" under the two moved rows and so moves Speed to lead
++    // 65 px down (its row is 77 px). Chrome picks what a drag carries when the pointer starts to move, at the point it was pressed: a refresh
++    // landing in between dragged Service due, the row above. So the drag waits for the refreshed list.
++    await expect(page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Not by hand/ }) }).getByRole("rowheader")).toContainText("In Website form");
+     const speed = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
+     await speed.dragTo(treeItem(page, "Leads"));
+     await said(page, "Moved “Speed to lead” to Leads.");
+diff --git a/tests/unit/auth-messages.test.ts b/tests/unit/auth-messages.test.ts
+new file mode 100644
+index 00000000..a1d9342a
+--- /dev/null
++++ b/tests/unit/auth-messages.test.ts
+@@ -0,0 +1,18 @@
++import { AuthApiError, AuthRetryableFetchError, AuthSessionMissingError } from "@supabase/supabase-js";
++import { describe, expect, it } from "vitest";
++import { noAnswer } from "@/lib/auth/messages";
++
++// C172: only a request that got no answer keeps a person on an auth page; a real answer (signed out, a refusal) still moves them on.
++describe("noAnswer", () => {
++  it("is true for the library's retryable fetch error (no answer, or a 5xx)", () => {
++    expect(noAnswer(new AuthRetryableFetchError("Failed to fetch", 0))).toBe(true);
++    expect(noAnswer(new AuthRetryableFetchError("Bad Gateway", 502))).toBe(true);
++  });
++
++  it("is false for an answer and for anything else", () => {
++    expect(noAnswer(new AuthSessionMissingError())).toBe(false);
++    expect(noAnswer(new AuthApiError("invalid JWT", 403, "bad_jwt"))).toBe(false);
++    expect(noAnswer(new TypeError("Failed to fetch"))).toBe(false);
++    expect(noAnswer(null)).toBe(false);
++  });
++});
