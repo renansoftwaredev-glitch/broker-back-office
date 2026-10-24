@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -121,9 +121,9 @@ select ok(not has_function_privilege('authenticated', 'private.google_busy_on(bi
   'the private helpers are nobody''s to call');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'])
            from pg_proc p where p.proname in ('google_busy_on', 'google_busy_at', 'google_busy_broken', 'engine_busy_people', 'engine_busy_save',
-                                               'engine_busy_alerts_due', 'engine_busy_alert_sent', 'calendar_slots_for', 'appointment_book', 'health_check')),
+                                               'engine_busy_alerts_due', 'engine_busy_alert_sent', 'calendar_slots_for', 'appointment_book', 'appointment_move', 'health_check')),
   'every function made or re-created here is a definer with an empty search_path');
-select is((select count(*) from pg_proc where proname in ('calendar_slots_for', 'appointment_book')), 2::bigint, 'no overloads');
+select is((select count(*) from pg_proc where proname in ('calendar_slots_for', 'appointment_book', 'appointment_move')), 3::bigint, 'no overloads');
 
 -- ---------------------------------------------------------------- the slot engine
 
@@ -211,13 +211,15 @@ select throws_ok($$select appointment_book((select cal from fx), pg_temp.at((sel
 select throws_ok($$select appointment_book((select cal from fx), pg_temp.at((select mon from fx), '11:15'), (select ka from fx), p_anyway => true)$$, 'BK023', null,
   'also between the calendar''s start times, and with Book anyway');
 select lives_ok($$select appointment_book((select cal from fx), pg_temp.at((select mon from fx), '14:00'), (select ka from fx))$$, 'a free time books');
-select throws_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '11:30'))$$, 'BK001', null,
-  'moving onto a busy time is refused (the engine''s check)');
+select throws_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '11:30'))$$, 'BK023', null,
+  'fix round 1, m5: a member moving onto a busy time is told it is busy in Google Calendar (BK023)');
 select lives_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '15:00'))$$, 'moving to a free time works');
 reset role;
 set local role service_role;
 select throws_ok($$select appointment_book((select cal from fx), pg_temp.at((select mon from fx), '11:00'), (select ka from fx), p_booked_via => 'booking_page')$$,
   'BK001', null, 'the booking page gets BK001 SLOT_TAKEN, never the reason');
+select throws_ok($$select appointment_move((select id from appointments), pg_temp.at((select mon from fx), '11:30'))$$, 'BK001', null,
+  'the service role moving onto it gets BK001, never the reason');
 reset role;
 update connections set status = 'invalid' where provider = 'google';
 set local role authenticated;

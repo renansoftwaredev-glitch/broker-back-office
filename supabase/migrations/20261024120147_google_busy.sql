@@ -12,7 +12,8 @@
 --     ranges like their appointments, widened by the calendar's buffers. A day whose every start left is busy reads "Busy in Google
 --     Calendar" for members; anyone else (the booking page) reads "Fully booked". appointment_book (from its newest body,
 --     20261024031503_calendar_page.sql, same signature) re-checks through the engine; a member's second pass (EN373) never books a busy time,
---     anyway or not (BK023). appointment_move re-checks through the engine (BK001) and is unchanged. The service role gets BK001 as before.
+--     anyway or not (BK023). appointment_move (from its newest body, 20261022200537, fix round 1 m5) re-checks through the engine and gives a
+--     member BK023 when Google's busy time is all that stands in the way. The service role gets BK001 as before.
 --  4. public.engine_busy_people / engine_busy_save (service role): who to ask Google about and the window; the answer saved.
 --  5. A broken connection (private.google_busy_broken): a Health problem "google_busy:<client>" (private.health_check re-created from its
 --     newest body, 20261024010300_business_audit_worker.sql) and one email a day [A] to the client's owners (engine_busy_alerts_due,
@@ -446,6 +447,49 @@ end;
 $$;
 revoke execute on function public.appointment_book(bigint, timestamptz, bigint, jsonb, bigint, uuid, text, text, bigint, text, boolean) from public, anon, authenticated, service_role;
 grant execute on function public.appointment_book(bigint, timestamptz, bigint, jsonb, bigint, uuid, text, text, bigint, text, boolean) to authenticated, service_role;
+
+-- Fix round 1, m5: re-created from its newest body (20261022200537_calendars.sql), same signature; new: a member's move onto a time busy in
+-- the person's Google Calendar, when no appointment overlaps it and no calendar rule is broken, is BK023 (as Book says), not BK001. The
+-- service role still gets BK001.
+create or replace function public.appointment_move(p_id bigint, p_starts_at timestamptz) returns void
+language plpgsql security definer set search_path = ''
+as $$
+#variable_conflict use_column
+declare
+  v public.appointments := private.appointment_for_change(p_id);
+  c public.calendars;
+  v_tz text;
+begin
+  if p_starts_at is null then
+    raise exception 'choose a time' using errcode = 'BK001';
+  end if;
+  if v.calendar_id is not null and v.assigned_user_id is not null then
+    select * into c from public.calendars k where k.id = v.calendar_id;
+    perform private.booking_locks(c, array[v.assigned_user_id], p_starts_at);
+    select s.timezone into v_tz from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+    where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = v.assigned_user_id;
+    if v_tz is null then
+      raise exception 'no longer a member of this calendar' using errcode = 'BK007'; -- review n5: the person left the calendar
+    end if;
+    if not exists (select 1 from private.calendar_slots_for(c.id, p_starts_at, p_starts_at + interval '1 minute', v_tz, v.assigned_user_id,
+                                                                null, p_id, v.ends_at - v.starts_at) f
+                      where f.starts_at = p_starts_at and f.member = v.assigned_user_id) then
+      -- fix round 1, m5: a member moving onto a time busy in the person's Google Calendar, with nothing else in the way, is told so
+      if current_setting('role', true) = 'authenticated'
+         and private.google_busy_at(c, v.assigned_user_id, p_starts_at, v.ends_at - v.starts_at)
+         and not private.appointment_taken(c.client_id, v.assigned_user_id, p_starts_at, v.ends_at - v.starts_at,
+                                           make_interval(mins => c.buffer_before_min), make_interval(mins => c.buffer_after_min), p_id)
+         and private.calendar_rule_broken(c, v.assigned_user_id, p_starts_at, v.ends_at - v.starts_at) is null then
+        raise exception 'busy in Google Calendar' using errcode = 'BK023';
+      end if;
+      raise exception 'SLOT_TAKEN' using errcode = 'BK001';
+    end if;
+  end if;
+  update public.appointments a set starts_at = p_starts_at, ends_at = p_starts_at + (v.ends_at - v.starts_at) where a.id = p_id;
+end;
+$$;
+revoke execute on function public.appointment_move(bigint, timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.appointment_move(bigint, timestamptz) to authenticated, service_role;
 
 -- ---------------------------------------------------------------- 4. the refresh (service role)
 
