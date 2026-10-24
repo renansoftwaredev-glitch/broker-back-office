@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(30);
+select plan(31);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -94,6 +94,14 @@ update business_audit_checks set status = 'running', attempts = 2, locked_until 
 select is((select count(*) from business_audit_claim(array['tools'], 5)), 0::bigint, 'a check whose run was lost after its second try is not claimed again');
 select is((select array[status, reason_code] from business_audit_checks where id = (select id from claimed where check_key = 'tools')), array['failed', 'CHECK_LOST'],
   'it fails as lost');
+
+-- re-review 1 R2: the kick and the cron may claim at once. Every check the claim changes (lost, opted out, claimed) is first picked with
+-- skip locked, in id order, so one claim never waits on rows another holds (no deadlock), and the audits then settle in id order.
+select is((select array[(select count(*) from regexp_matches(d, 'update public\.business_audit_checks k', 'g')),
+                        (select count(*) from regexp_matches(d, 'order by k\.id\s+for update of k skip locked', 'g')),
+                        (select count(*) from regexp_matches(d, 'from public\.business_audits a where a\.id = any \(v_audits\) order by a\.id', 'g'))]
+           from pg_get_functiondef('public.business_audit_claim(text[], integer)'::regprocedure) d),
+  array[3, 3, 1]::bigint[], 'each of the claim''s three check updates takes its rows with skip locked first, and the audits settle in id order');
 
 -- the audit moves to review when its last automated check is saved
 update business_audit_checks set status = 'done', locked_until = null where audit_id = (select au1 from fx) and check_key not in ('social', 'response', 'tools');
