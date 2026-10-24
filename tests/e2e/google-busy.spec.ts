@@ -80,6 +80,10 @@ test.describe.serial("google busy times", () => {
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
       await card.getByRole("button", { name: "Connect Google", exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/connections\\?connected=google$`));
+      // asked for busy times and not given them, so the business's switch went off (fix round 2, R2); a connection made before this task
+      // had the switch on (its default) and no busy scope: put it back to that
+      expect(sql<{ on: boolean }>(`select calendar_google_busy as on from clients where id = ${clientId}`)).toEqual([{ on: false }]);
+      sql(`update clients set calendar_google_busy = true where id = ${clientId} returning id`);
 
       await page.goto(calendars());
       await hydrated(page);
