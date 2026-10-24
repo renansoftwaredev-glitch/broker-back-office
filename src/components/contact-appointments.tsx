@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { BookButton, type BookContext } from "@/components/calendars/book-dialog";
+import { RecordVisitButton } from "@/components/calendars/record-visit";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -11,7 +12,8 @@ import { STATUS_WORDS } from "@/lib/calendars/board";
 // The contact page's and the deal page's "Appointments" (engine Task 22): upcoming ones first, then past ones, each with its time in the
 // client's zone and how it went in words. A booked or confirmed one gets "Mark no-show" and "Mark completed": one click, and the page
 // refreshes so the timeline shows the change at once. "Book appointment" (Task R5a-3) opens the shared Book dialog: a calendar, a day and one
-// of its free times, for this contact (on a deal page, linked to that deal); it replaces the free-time form.
+// of its free times, for this contact (on a deal page, linked to that deal); it replaces the free-time form. "Record a past visit" (fix round
+// 1, EN386 (1)) saves one that already happened, completed and with no reminders.
 
 export type AppointmentRow = { id: number; title: string; when: string; status: string; upcoming: boolean };
 
@@ -79,7 +81,11 @@ export function ContactAppointments(props: {
       {props.contact === null ? (
         <p className="meta">Add a contact to this deal to book an appointment.</p>
       ) : (
-        <BookButton ctx={{ ...props.booking, contact: props.contact }} admin={props.booking.admin} />
+        <div className="flex flex-wrap items-start gap-2">
+          <BookButton ctx={{ ...props.booking, contact: props.contact }} admin={props.booking.admin} />
+          {/* fix round 1 (EN386 (1)): a visit that already happened */}
+          <RecordVisitButton clientId={props.booking.clientId} contactId={props.contact.id} dealId={props.booking.dealId ?? null} timeZone={props.booking.timeZone} />
+        </div>
       )}
     </div>
   );

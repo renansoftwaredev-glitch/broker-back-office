@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(53);
+select plan(62);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -64,7 +64,7 @@ select (select id from clients where name = 'A') as a,
        (select id from opportunities) as deal,
        (select id from calendars where slug = 'visit') as visit, (select id from calendars where slug = 'estimate') as estimate,
        current_date + 7 + (8 - extract(dow from current_date + 7)::int) % 7 as mon,
-       null::bigint as b1, null::bigint as b2, null::bigint as b3, null::bigint as old;
+       null::bigint as b1, null::bigint as b2, null::bigint as b3, null::bigint as old, null::bigint as rec;
 grant select, update on fx to authenticated, service_role;
 
 create function pg_temp.at(p_day date, p_time time) returns timestamptz language sql as $$ select (p_day + p_time) at time zone 'America/Chicago' $$;
@@ -202,6 +202,37 @@ set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","a
 select throws_ok($$select appointment_notes_set((select b2 from fx), 'x')$$, 'BK022', null, 'not another person''s');
 reset role;
 select is((select notes from appointments where id = (select b2 from fx)), 'Side gate; dog in the yard.', 'the note is saved, trimmed');
+
+-- ---------------------------------------------------------------- recording a past visit (fix round 1, Ruling EN386 (1))
+
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+update fx set rec = appointment_record((select a from fx), (select ka from fx), '  Furnace   check ', now() - interval '3 days', 45,
+                                       p_deal => (select deal from fx), p_notes => ' Filter changed ');
+reset role;
+select is((select row(status, assigned_user_id, ends_at - starts_at, opportunity_id, booked_via, calendar_id, notes, title)::text from appointments where id = (select rec from fx)),
+  (select row('completed', '55555555-5555-5555-5555-555555555555'::uuid, interval '45 minutes', deal, 'staff', null::bigint, 'Filter changed', 'Furnace check')::text from fx),
+  'staff on no calendar record a past visit: completed, theirs, its length and deal, no calendar and no slot checks');
+select is((select count(*) from private.automation_events e where e.subject_type = 'appointment' and e.subject_id = (select rec from fx)), 0::bigint,
+  'it starts no workflow: no appointment.booked, so no reminders');
+select is((select count(*) from activities where contact_id = (select ka from fx) and body ->> 'text' like 'Visit recorded: "Furnace check", %'), 1::bigint,
+  'its timeline says so');
+select is((select count(*) from audit_log where action = 'appointment.recorded' and object_type = 'appointments' and object_id = (select rec::text from fx)
+             and actor_user_id = '55555555-5555-5555-5555-555555555555'), 1::bigint, 'and the audit log names who recorded it');
+set local role authenticated;
+select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Visit', now() + interval '1 hour', 30)$$,
+  'BK021', null, 'a time ahead is booked, not recorded');
+select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Visit', now() - interval '1 day', 2)$$,
+  '22023', null, 'a length of 5 to 720 minutes');
+select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Card 4111 1111 1111 1111', now() - interval '1 day', 30)$$,
+  'CR020', null, 'the title passes the sensitive-number guard');
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+select throws_ok($$select appointment_record((select a from fx), (select ka from fx), 'Visit', now() - interval '1 day', 30)$$,
+  '42501', null, 'another agency''s member cannot record one');
+reset role;
+select ok(not has_function_privilege('service_role', 'public.appointment_record(bigint, bigint, text, timestamptz, integer, bigint, text)', 'execute')
+          and not has_function_privilege('anon', 'public.appointment_record(bigint, bigint, text, timestamptz, integer, bigint, text)', 'execute'),
+  'only members record a visit');
 
 select * from finish();
 rollback;

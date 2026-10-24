@@ -1,7 +1,7 @@
 import { CalendarBoard } from "@/components/calendars/calendar-board";
 import { NotInPlan } from "@/components/not-in-plan";
 import { isDay } from "@/lib/actions/common";
-import { isView, localSpot, rangeTitle, spanWords, STATUS_WORDS, viewDays } from "@/lib/calendars/board";
+import { isView, localSpot, rangeTitle, spanWords, STATUS_WORDS, viewDays, zoneName } from "@/lib/calendars/board";
 import { getCalendarBoard } from "@/lib/data/calendar-board";
 import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -12,8 +12,6 @@ export const metadata = { title: "Calendar" };
 const MAX_LIST_DAYS = 366;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const many = (value: string | string[] | undefined) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
-const zoneName = (timeZone: string, style: "longGeneric" | "shortGeneric") =>
-  new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: style }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? timeZone;
 
 // The Calendar (Task R5a-3; spec R5a "In-app screens"; the approved mockup design/mocks/r5/calendar-week.html): Day, Week, Month and List
 // views of the client's appointments in its time zone, the week from its saved week start (Settings, Calendars, Preferences), filtered by

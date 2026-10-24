@@ -53,6 +53,7 @@ const CODES = [
   // Settings → Calendars (Task R5a-2): the settings trigger on four tables, calendar_members_set and calendar_archive
   ...["calendars", "services", "availability_schedules", "availability_overrides"].flatMap((table) => ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`)),
   "settings.calendar_members.update", "calendar.turned_off", "calendar.turned_on",
+  "appointment.recorded", // Task R5a-3 fix round 1: appointment_record (a past visit)
   "business_audit.deleted", "audit_optout.added", "audit_optout.removed", // Audit Task 3: business_audit_delete and business_audit_optout_set
 ];
 

@@ -174,6 +174,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "settings.calendar_members.update": "Changed who takes a calendar's bookings",
   "calendar.turned_off": "Turned a calendar off",
   "calendar.turned_on": "Turned a calendar on",
+  // Task R5a-3 fix round 1 (EN386 (1)): appointment_record
+  "appointment.recorded": "Recorded a past visit",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),
@@ -220,6 +222,7 @@ const OBJECTS: Record<string, { words: string; page?: string; name?: string }> =
   services: { words: "Service", page: "settings/calendars?tab=services", name: "name" },
   availability_schedules: { words: "Schedule", page: "settings/calendars?tab=availability", name: "name" },
   availability_overrides: { words: "Special date", page: "settings/calendars?tab=availability", name: "label" },
+  appointments: { words: "Appointment", page: "calendar?view=list", name: "title" },
 };
 export const objectWords = (type: string | null): string => (type ? (OBJECTS[type]?.words ?? humanize(type)) : "");
 // What a row is about, with the record's own name when the row carries it ("Calendar: Diagnostic visit"; Task R5a-2). `sides`: the row's

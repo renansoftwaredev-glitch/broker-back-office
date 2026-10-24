@@ -12,6 +12,7 @@ import {
   stepDate,
   timeRange,
   viewDays,
+  zoneName,
 } from "@/lib/calendars/board";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -88,6 +89,11 @@ describe("calendar board", () => {
     expect(anywayQuestion("BK016", cal, "Northside")).toBe("That is sooner than Install estimate's 2 hours of notice. Book anyway?");
     expect(anywayQuestion("BK017", cal, "Northside")).toBe("That is more than 60 days ahead, further than Install estimate takes bookings. Book anyway?");
     expect(anywayQuestion("BK018", cal, "Northside")).toBe("Install estimate is fully booked that day. Book anyway?");
+  });
+
+  it("names a zone as people say it (fix round 1, M1: the Book dialog and Record a past visit say whose time it is)", () => {
+    expect(zoneName("America/Chicago", "longGeneric")).toBe("Central Time");
+    expect(zoneName("America/Chicago", "shortGeneric")).toBe("CT");
   });
 
   it("says how an appointment was booked", () => {

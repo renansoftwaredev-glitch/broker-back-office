@@ -39,6 +39,7 @@ export const BOARD_WORDS = {
   notesHint: "Only your team sees notes.",
   noCalendars: "You are not on any calendar of this business yet. An owner or admin adds people in Settings, Calendars.",
   roundRobinSoon: "Round robin and class calendars take bookings here soon.",
+  record: "Record a past visit", // fix round 1 (EN386 (1))
 } as const;
 
 export const STATUS_WORDS: Record<string, string> = { booked: "Booked", confirmed: "Confirmed", completed: "Completed", no_show: "No-show", cancelled: "Cancelled" };
@@ -97,6 +98,10 @@ export function localSpot(iso: string, timeZone: string): { day: string; min: nu
 }
 
 const CLOCK = (timeZone: string) => new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+/** A zone's own name: "Central Time" (longGeneric), "CT" (shortGeneric); the zone's id when Intl has none. */
+export const zoneName = (timeZone: string, style: "longGeneric" | "shortGeneric") =>
+  new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: style }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? timeZone;
+
 /** "8:00 AM" (a plain space before AM: some ICU versions put a narrow no-break space there, and server and browser must agree) */
 export const clock = (iso: string, timeZone: string) => CLOCK(timeZone).format(new Date(iso)).replaceAll(String.fromCharCode(0x202f), " ");
 /** "8:00 to 9:00 AM", or "11:30 AM to 12:15 PM" across noon. */

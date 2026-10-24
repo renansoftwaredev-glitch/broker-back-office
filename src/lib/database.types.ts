@@ -3678,6 +3678,9 @@ isOneToOne: false
 "appointment_notes_set":
 { Args: { "p_id": number,"p_notes": string }; Returns: undefined
                            },
+"appointment_record":
+{ Args: { "p_client_id": number,"p_contact": number,"p_deal"?: number,"p_minutes": number,"p_notes"?: string,"p_starts_at": string,"p_title": string }; Returns: number
+                           },
 "appointment_status_set":
 { Args: { "p_id": number,"p_status": string }; Returns: undefined
                            },

@@ -8,7 +8,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { markAppointment } from "@/lib/actions/appointments";
+import { markAppointment, recordVisit } from "@/lib/actions/appointments";
 import { failure, fake } from "./fake-supabase";
 
 beforeEach(() => {
@@ -44,4 +44,21 @@ test("a revival over a rebooked time, another's appointment and a gone one come 
   }
   // fix round 1 (M6): its own words, not "Only owners and admins can do this."
   expect(CODE_MESSAGES.BK022).toBe("Only its person, people on its calendar, and owners and admins can change this appointment.");
+});
+
+// Task R5a-3 fix round 1 (Ruling EN386 (1)): Record a past visit, through appointment_record (completed, the recorder's, no reminders)
+test("records a past visit for a contact (and a deal): the title, the start, its length in minutes, notes", async () => {
+  fake.ok("rpc.appointment_record", 31);
+  const startsAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  expect(await recordVisit({ clientId: 7, contactId: 5, dealId: 21, title: " Furnace check ", startsAt, minutes: 45, notes: " Filter " })).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("rpc.appointment_record").payload).toEqual({ p_client_id: 7, p_contact: 5, p_deal: 21, p_title: "Furnace check", p_starts_at: startsAt, p_minutes: 45, p_notes: "Filter" });
+});
+
+test("a past visit starts before now and lasts 5 to 720 minutes; a time ahead comes back in words (BK021)", async () => {
+  const ahead = new Date(Date.now() + 3_600_000).toISOString();
+  expect(await recordVisit({ clientId: 7, contactId: 5, title: "Visit", startsAt: ahead, minutes: 30 })).toMatchObject({ ok: false, fieldErrors: { startsAt: "Choose a time before now" } });
+  expect(await recordVisit({ clientId: 7, contactId: 5, title: "Visit", startsAt: new Date(Date.now() - 3_600_000).toISOString(), minutes: 1 })).toMatchObject({ ok: false, fieldErrors: { minutes: expect.any(String) } });
+  expect(fake.calls).toHaveLength(0);
+  fake.fail("rpc.appointment_record", failure("BK021"));
+  expect(await recordVisit({ clientId: 7, contactId: 5, title: "Visit", startsAt: new Date(Date.now() - 3_600_000).toISOString(), minutes: 30 })).toEqual({ ok: false, error: CODE_MESSAGES.BK021 });
 });

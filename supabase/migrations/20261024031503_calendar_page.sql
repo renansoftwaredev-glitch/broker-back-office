@@ -15,6 +15,7 @@
 --  4. Fix round 1 (Ruling EN387): members no longer delete or insert appointments directly (review I1, EN386 (4)); they only read them.
 --     A cancelled appointment set on again emits appointment.booked, writes a timeline line and tells its person (EN386 (2)):
 --     private.engine_appointment_events and private.appointment_alerts re-created from their newest bodies.
+--     Staff record a past visit again with appointment_record (EN386 (1)): completed, theirs, no slot checks, no workflow, audit-logged.
 -- appointment_book is re-created from its newest body (20261022200537_calendars.sql) with one parameter more, so the old one is dropped
 -- first (no overload); private.appointment_for_change likewise (same signature). Grants restated.
 
@@ -394,7 +395,8 @@ $$;
 
 -- Re-created from its newest body (20261018184727_appointment_cancelled_late.sql). New: a cancelled appointment set on again (booked or
 -- confirmed, through appointment_status_set) emits appointment.booked, so the reminder workflows start again, and its timeline says
--- "Appointment "<title>" booked again". Every other event and line is unchanged.
+-- "Appointment "<title>" booked again" (EN386 (2)); an appointment inserted already over (completed, no-show or cancelled: a recorded
+-- past visit, EN386 (1)) emits nothing, so it starts no reminders. Every other event and line is unchanged.
 create or replace function private.engine_appointment_events() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -402,7 +404,9 @@ declare
   v_words text;
 begin
   if tg_op = 'INSERT' then
-    perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {}}');
+    if new.status in ('booked', 'confirmed') then
+      perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {}}');
+    end if;
     return null;
   end if;
   if new.starts_at is distinct from old.starts_at then
@@ -475,6 +479,49 @@ begin
 end;
 $$;
 revoke execute on function private.appointment_alerts() from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- 6. fix round 1: record a past visit (Ruling EN386 (1))
+
+-- A visit that already happened, recorded by a member for a contact of a client they reach (the old form's ability, which Book replaced):
+-- the recorder's own, status completed, no calendar, no slot checks, booked_via staff, with its deal and notes. A time from now on is BK021
+-- (book it instead); 5 to 720 minutes (22023). It starts no workflow (engine_appointment_events emits nothing for an appointment inserted
+-- already over, so no reminders), writes a timeline line ("Visit recorded: "<title>", <when>") and an audit row (appointment.recorded,
+-- through calendar_audit). Returns its id.
+create function public.appointment_record(p_client_id bigint, p_contact bigint, p_title text, p_starts_at timestamptz, p_minutes int,
+                                          p_deal bigint default null, p_notes text default null) returns bigint
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_title text := nullif(regexp_replace(btrim(p_title), '\s+', ' ', 'g'), '');
+  v_tz text;
+  v_id bigint;
+begin
+  perform private.require_client_access(p_client_id);
+  if v_title is null or p_minutes is null or p_minutes not between 5 and 720 then
+    raise exception 'a title and 5 to 720 minutes' using errcode = '22023';
+  end if;
+  if p_starts_at is null or p_starts_at >= now() then
+    raise exception 'a past visit starts before now' using errcode = 'BK021';
+  end if;
+  if not exists (select 1 from public.contacts k where k.client_id = p_client_id and k.id = p_contact) then
+    raise exception 'contact not found' using errcode = 'BK005';
+  end if;
+  insert into public.appointments (client_id, contact_id, opportunity_id, title, starts_at, ends_at, assigned_user_id, notes, booked_via, status)
+  values (p_client_id, p_contact, p_deal, v_title, p_starts_at, p_starts_at + make_interval(mins => p_minutes), (select auth.uid()),
+          nullif(btrim(p_notes), ''), 'staff', 'completed')
+  returning id into v_id;
+  select k.timezone into v_tz from public.clients k where k.id = p_client_id;
+  insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
+  values (p_client_id, p_contact, p_deal, 'system',
+          jsonb_build_object('text', format('Visit recorded: "%s", %s', v_title, to_char(p_starts_at at time zone v_tz, 'Dy Mon FMDD, FMHH12:MI AM'))),
+          (select auth.uid()));
+  perform private.calendar_audit(p_client_id, 'appointment.recorded', 'appointments', v_id, null,
+                                 jsonb_build_object('title', v_title, 'starts_at', p_starts_at, 'minutes', p_minutes, 'contact_id', p_contact, 'deal_id', p_deal));
+  return v_id;
+end;
+$$;
+revoke execute on function public.appointment_record(bigint, bigint, text, timestamptz, integer, bigint, text) from public, anon, authenticated, service_role;
+grant execute on function public.appointment_record(bigint, bigint, text, timestamptz, integer, bigint, text) to authenticated;
 
 -- ---------------------------------------------------------------- grants
 
