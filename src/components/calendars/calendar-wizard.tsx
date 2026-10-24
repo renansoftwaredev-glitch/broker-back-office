@@ -108,7 +108,8 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         slotIntervalMin: Number(d.slotIntervalMin), bufferBeforeMin: Number(d.bufferBeforeMin), bufferAfterMin: Number(d.bufferAfterMin),
         minNoticeMin: Number(d.minNoticeMin), maxDaysAhead: Number(d.maxDaysAhead), dailyCap: d.dailyCap.trim() === "" ? null : Number(d.dailyCap),
         locationKind: d.locationKind, locationText: d.locationKind === "customer_address" ? "" : d.locationText, active: d.active, color: d.color,
-        searchListed: d.searchListed, confirmNewBookers: d.confirmNewBookers, startedLeads: d.startedLeads, questions: d.questions,
+        // a question whose field was deleted since is dropped (the database refuses a key the client has no field for)
+        searchListed: d.searchListed, confirmNewBookers: d.confirmNewBookers, startedLeads: d.startedLeads, questions: d.questions.filter((k) => data.fields.some((f) => f.key === k)),
       });
       if (!result.ok) refused = Object.keys(result.fieldErrors ?? {});
       return result;
@@ -392,7 +393,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                             type="checkbox"
                             className="size-4 shrink-0 accent-primary"
                             checked={d.questions.includes(f.key)}
-                            disabled={!d.questions.includes(f.key) && d.questions.length >= 5}
+                            disabled={!d.questions.includes(f.key) && d.questions.filter((k) => data.fields.some((x) => x.key === k)).length >= 5}
                             onChange={(e) => set({ questions: e.target.checked ? [...d.questions, f.key] : d.questions.filter((k) => k !== f.key) })}
                           />
                           {f.label}
