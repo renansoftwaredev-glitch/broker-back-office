@@ -21,13 +21,26 @@ export const AUDIT_PRINT_CSS = [
 ].join("\n");
 
 /** A sentence whole on screen; on paper, cut at a word with "…" when it is longer than PRINT_CUT. */
+// A sentence's closing date ("… on Oct 24, 2026." or "(read Oct 24, 2026).") is kept whole on paper: when it was seen is part of the fact
+// (fix round 1, M10).
+const DATE_TAIL = /\s(?:on [A-Z][a-z]{2} \d{1,2}, \d{4}|\(read [A-Z][a-z]{2} \d{1,2}, \d{4}\))\.$/;
+
+/** A sentence as paper shows it: whole up to PRINT_CUT characters, else cut at a word with "…", its closing date kept. */
+export function paperCut(text: string): string {
+  if (text.length <= PRINT_CUT) return text;
+  const tail = DATE_TAIL.exec(text)?.[0] ?? "";
+  const head = text.slice(0, text.length - tail.length);
+  const room = PRINT_CUT - 1 - tail.length;
+  const space = head.lastIndexOf(" ", room);
+  return `${head.slice(0, space > 0 ? space : room)}…${tail}`;
+}
+
 export function Sentence({ text }: { text: string }) {
   if (text.length <= PRINT_CUT) return <>{text}</>;
-  const cut = text.slice(0, text.lastIndexOf(" ", PRINT_CUT - 2) > 0 ? text.lastIndexOf(" ", PRINT_CUT - 2) : PRINT_CUT - 1);
   return (
     <>
       <span data-full className="print:hidden">{text}</span>
-      <span data-cut className="hidden print:inline">{`${cut}…`}</span>
+      <span data-cut className="hidden print:inline">{paperCut(text)}</span>
     </>
   );
 }

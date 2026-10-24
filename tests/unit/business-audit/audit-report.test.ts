@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { AuditReport, LiveStrip, liveMissing, PRINT_CUT } from "@/components/business-audit/audit-report";
+import { AuditReport, LiveStrip, liveMissing, paperCut, PRINT_CUT } from "@/components/business-audit/audit-report";
 import type { AuditReport as Report } from "@/lib/business-audit/report";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -80,6 +80,18 @@ test("when the live Google part could not load, the page says why; when it loade
   expect(liveMissing(null)).toBeNull();
   expect(liveMissing({ state: "no_place" })).toBeNull();
   expect(liveMissing({ state: "ok", at: "2026-10-12T15:00:00Z", term: "med spa", place: null, nearby: [], findings: [] })).toBeNull();
+});
+
+// fix round 1, M10: the paper cut keeps a sentence's date (what we saw and when is the fact)
+test("a long sentence cut on paper keeps its date", () => {
+  const dated = "We did not find business name, address and phone marked up for search engines on the 9 pages we read on Oct 24, 2026.";
+  const cut = paperCut(dated);
+  expect(cut.length).toBeLessThanOrEqual(PRINT_CUT);
+  expect(cut).toMatch(/… on Oct 24, 2026\.$/);
+  expect(paperCut("We did not find a page of frequently asked questions on your home page or linked from it, as many sites do (read Oct 24, 2026)."))
+    .toMatch(/… \(read Oct 24, 2026\)\.$/);
+  expect(paperCut(LONG)).toMatch(/…$/); // no date at the end: cut at a word
+  expect(paperCut("Short.")).toBe("Short.");
 });
 
 test("the nearby strip shows Google Maps attribution and the live date", () => {
