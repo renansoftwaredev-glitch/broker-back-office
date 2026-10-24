@@ -169,6 +169,10 @@ test.describe.serial("audits", () => {
     await loginWithMfa(page, owner);
     await open(page, auditPath);
     await menuAction(page, "More actions for this audit", "Delete audit");
+    // fix round 1, M9: the question says what goes now and what stays (stored screenshot files stay until the retention pass, Task 15)
+    await expect(page.getByRole("dialog")).toContainText(
+      "Its checks, findings and proof go now. Any screenshot files it saved stay in storage for now. The company and its deal stay.",
+    );
     await page.getByRole("dialog").getByRole("button", { name: "Delete audit" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/business-audits$`));
     await expect(page.getByText("No audits yet")).toBeVisible();

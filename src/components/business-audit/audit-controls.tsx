@@ -124,7 +124,8 @@ export function DeleteAudit({ clientId, auditId, company }: { clientId: number; 
         className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-popover p-6 text-left text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
       >
         <h2 id={titleId} className="section-title [overflow-wrap:anywhere]">Delete the audit of {company}?</h2>
-        <p className="mt-2 text-sm">Its checks, findings and proof go now. The company and its deal stay.</p>
+        {/* fix round 1, M9: stored screenshot files are removed by the retention pass (Task 15), not by the delete */}
+        <p className="mt-2 text-sm">Its checks, findings and proof go now. Any screenshot files it saved stay in storage for now. The company and its deal stay.</p>
         <FormError id="delete-audit-error" message={error} />
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => dialog.current?.close()}>Cancel</Button>
