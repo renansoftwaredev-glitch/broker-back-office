@@ -58,23 +58,41 @@ const codeOf = (error: unknown): string =>
 const instant = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
 const range = (start: number, end: number): BusyRange[] => (start < end ? [{ s: new Date(start).toISOString(), e: new Date(end).toISOString() }] : []);
 
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
 /**
- * freeBusy.query's answer for these calendar ids: each id's busy ranges, or null when Google gave an error for it (it cannot see that
- * calendar) or no entry at all. A range whose times do not read, or that ends before it starts, is left out.
+ * freeBusy.query's answer for these calendar ids: an id's busy ranges; null when Google said it cannot see that calendar (every error
+ * `notFound`): nothing of it blocks. An id with any other error (`internalError`, a reason added later) or no readable entry is left out
+ * of the map, so its busy times already saved stand (fix round 1, I1: a passing Google failure never erases them). A range whose times
+ * do not read, or that ends before it starts, is left out. An answer with no `calendars` object is BUSY_ANSWER_INVALID.
  */
 export function readFreeBusy(body: unknown, ids: readonly string[]): Map<string, BusyRange[] | null> {
-  const calendars = (typeof body === "object" && body !== null ? (body as { calendars?: unknown }).calendars : null) ?? {};
-  const byKey = new Map(Object.entries(typeof calendars === "object" && calendars !== null ? calendars : {}).map(([key, value]) => [key.toLowerCase(), value]));
+  if (!isObject(body) || !isObject(body.calendars)) throw new ProviderError("BUSY_ANSWER_INVALID", null, true, null);
+  const byKey = new Map(Object.entries(body.calendars).map(([key, value]) => [key.toLowerCase(), value]));
   const found = new Map<string, BusyRange[] | null>();
   for (const id of ids) {
-    const entry = byKey.get(id.toLowerCase()) as { errors?: unknown; busy?: unknown } | undefined;
-    if (!entry || typeof entry !== "object" || (Array.isArray(entry.errors) && entry.errors.length > 0) || !Array.isArray(entry.busy)) {
-      found.set(id, null);
+    const entry = byKey.get(id.toLowerCase());
+    if (!isObject(entry)) continue;
+    const errors = Array.isArray(entry.errors) ? entry.errors : [];
+    if (errors.length > 0) {
+      if (errors.every((e) => isObject(e) && e.reason === "notFound")) found.set(id, null);
       continue;
     }
-    found.set(id, (entry.busy as { start?: unknown; end?: unknown }[]).flatMap((b) => (b && typeof b === "object" ? range(instant(b.start), instant(b.end)) : [])));
+    if (!Array.isArray(entry.busy)) continue;
+    found.set(id, (entry.busy as unknown[]).flatMap((b) => (isObject(b) ? range(instant(b.start), instant(b.end)) : [])));
   }
   return found;
+}
+
+/** One events.list page: its items, the next page's token and the calendar's zone. Anything but an object with an array `items` is
+ *  BUSY_ANSWER_INVALID (fix round 1, I1: an unreadable answer never reads as a free calendar). */
+export function readEventsPage(body: unknown): { items: unknown[]; nextPageToken: string | undefined; timeZone: string } {
+  if (!isObject(body) || !Array.isArray(body.items)) throw new ProviderError("BUSY_ANSWER_INVALID", null, true, null);
+  return {
+    items: body.items,
+    nextPageToken: typeof body.nextPageToken === "string" && body.nextPageToken !== "" ? body.nextPageToken : undefined,
+    timeZone: typeof body.timeZone === "string" && body.timeZone !== "" ? body.timeZone : "UTC",
+  };
 }
 
 type GoogleEvent = {
@@ -114,7 +132,6 @@ export function eventBusy(items: readonly unknown[], clientId: number, timeZone:
 }
 
 type Headers = { authorization: string; accept: string };
-const zoneOf = (body: Record<string, unknown>): string => (typeof body.timeZone === "string" && body.timeZone !== "" ? body.timeZone : "UTC");
 
 async function freeBusy(headers: Headers, ids: string[], from: number, to: number, deadline: number): Promise<Map<string, BusyRange[] | null>> {
   const body = { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), items: ids.map((id) => ({ id })) };
@@ -141,10 +158,9 @@ async function ownBusy(headers: Headers, clientId: number, from: number, to: num
     });
     if (pageToken) query.set("pageToken", pageToken);
     const response = await providerFetch("busy", googleUrl(CALENDAR, `${EVENTS}?${query}`), { method: "GET", headers }, { mapError: busyError, deadline }).catch(asSlowDown);
-    const body = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-    if (!Array.isArray(body.items ?? [])) throw new ProviderError("BUSY_ANSWER_INVALID", null, true, null);
-    busy.push(...eventBusy((body.items as unknown[] | undefined) ?? [], clientId, zoneOf(body)));
-    pageToken = typeof body.nextPageToken === "string" && body.nextPageToken !== "" ? body.nextPageToken : undefined;
+    const answer = readEventsPage(await response.json().catch(() => null));
+    busy.push(...eventBusy(answer.items, clientId, answer.timeZone));
+    pageToken = answer.nextPageToken;
     if (!pageToken) return busy;
   }
   // ponytail: a calendar with more than 2,500 events in the window keeps what the first pages hold; the rest is read on no later poll
@@ -166,7 +182,8 @@ export async function fetchBusy(db: ScopedDb, connection: Connection, people: re
     const chunk = rest.slice(i, i + MAX_CALENDARS);
     const found = await freeBusy(headers, chunk.map((p) => p.email), from, to, deadline);
     for (const person of chunk) {
-      const busy = found.get(person.email) ?? null;
+      if (!found.has(person.email)) continue; // Google gave no answer for them: what is saved stands
+      const busy = found.get(person.email)!;
       answers.push({ user_id: person.user_id, seen: busy !== null, busy: busy ?? [] });
     }
   }

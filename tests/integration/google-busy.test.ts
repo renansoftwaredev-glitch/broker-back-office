@@ -234,6 +234,30 @@ test("Google down at booking: it books on the busy times already saved, and the 
   expect(logged[0]![1]).toEqual({ code: "BUSY_HTTP_503", clientId, calendarId: ownerCalendar });
 });
 
+test("fix round 1, I1: a Google answer that fails for a person, or does not read, keeps the busy times already saved", async () => {
+  const { clientId, ownerCalendar, ana } = await busyClient("Busy kept");
+  const start = hourAhead(6);
+  calendar.busy.set(ownerEmail, [{ start: iso(start), end: iso(start + HOUR) }]);
+  await poll(clientId);
+  calendar.busy.clear(); // were it read, the hour would now be free
+  // Google answers 200 with an internalError for the owner's calendar (and notFound for the staff member's)
+  calendar.freeBusyFail.push({
+    status: 200,
+    body: { kind: "calendar#freeBusy", calendars: { [ownerEmail]: { errors: [{ domain: "global", reason: "internalError" }], busy: [] }, [staffEmail]: { errors: [{ domain: "global", reason: "notFound" }], busy: [] } } },
+  });
+  expect(await as(owner, () => bookAppointment({ calendarId: ownerCalendar, startsAt: iso(start), contactId: ana }))).toEqual({ ok: false, error: CODE_MESSAGES.BK023 });
+  expect((await busyOf(clientId)).find((r) => r.user_id === owner.id)).toMatchObject({ seen: true });
+  // a 200 that does not read: refused (BUSY_ANSWER_INVALID), logged, and the saved hour still refuses the booking
+  calendar.freeBusyFail.push({ status: 200, body: "<html>Service Unavailable</html>" });
+  expect(await as(owner, () => bookAppointment({ calendarId: ownerCalendar, startsAt: iso(start), contactId: ana }))).toEqual({ ok: false, error: CODE_MESSAGES.BK023 });
+  expect(logged.map((args) => (args[1] as { code?: string }).code)).toEqual(["BUSY_ANSWER_INVALID"]);
+  // and the poll keeps it too
+  calendar.freeBusyFail.push({ status: 200, body: { kind: "calendar#freeBusy" } });
+  await poll(clientId);
+  expect(await freeStarts(ownerCalendar, start, start + HOUR)).toEqual([]);
+  expect((await connectionOf(clientId)).last_error_code).toBe("BUSY_ANSWER_INVALID");
+});
+
 test("a token without the busy permission takes only that permission away; booking times use in-app hours until Google is connected again", async () => {
   const { clientId, ownerCalendar } = await busyClient("Busy scope");
   const start = hourAhead(3);
