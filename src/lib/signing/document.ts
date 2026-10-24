@@ -43,7 +43,9 @@ const fieldBlock = z.strictObject({
   required: z.boolean().default(true),
 });
 const breakBlock = z.strictObject({ type: z.literal("page_break") });
-const block = z.union([textBlock, fieldBlock, breakBlock]);
+// picked by its type, so a block's own limit is the message: zod 4.6.7 (GHSA-mrhx-c7xc-m3w5) stops an over-long array before its items,
+// and a plain union with every option stopped says only "Invalid input"
+const block = z.discriminatedUnion("type", [textBlock, fieldBlock, breakBlock]);
 export type WrittenBlock = z.infer<typeof block>;
 
 export const writtenSchema = z
