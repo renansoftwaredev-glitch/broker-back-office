@@ -85,6 +85,7 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
   const Sub = HEADINGS[headingLevel === 1 ? 2 : 4];
   const at = headingLevel === 1 ? "report" : "preview";
   const notCounted = r.save.filter((s) => !s.counted).length;
+  const countedTools = r.save.filter((s) => s.counted).length;
   const largest = r.glance.largest_gain;
   return (
     <article data-sheet lang="en" className="flex min-w-0 flex-col rounded-xl border bg-card p-4 text-sm shadow-xs sm:p-8">
@@ -103,8 +104,11 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
       <section aria-label="At a glance" className="my-4 grid gap-3 sm:grid-cols-3">
         <div className="rounded-md border bg-muted px-4 py-3"><b className="block font-heading text-[1.375rem] leading-7 font-semibold">{`${r.glance.gaps} ${r.glance.gaps === 1 ? "gap" : "gaps"}`}</b>we saw</div>
         <div className="rounded-md border bg-muted px-4 py-3">
-          <b className="block font-heading text-[1.375rem] leading-7 font-semibold">{r.glance.save ? `${money(r.glance.save)} a month` : "No savings counted"}</b>
-          {r.glance.save ? "counted savings, if you pay for it" : "from the tools we saw"}{notCounted > 0 ? ` (${notCounted} ${notCounted === 1 ? "tool" : "tools"} listed, not counted)` : ""}
+          <b className="block font-heading text-[1.375rem] leading-7 font-semibold">
+            {r.glance.save ? `${money(r.glance.save)} a month${r.save_total_per_user ? " per seat" : ""}` : countedTools > 0 ? `${countedTools} tools counted` : "No savings counted"}
+          </b>
+          {r.glance.save ? "counted savings, if you pay for it" : countedTools > 0 ? "priced per seat and per plan: see What you could save" : "from the tools we saw"}
+          {notCounted > 0 ? ` (${notCounted} ${notCounted === 1 ? "tool" : "tools"} listed, not counted)` : ""}
         </div>
         <div className="rounded-md border bg-muted px-4 py-3">
           <b className="block font-heading text-[1.375rem] leading-7 font-semibold">{largest ? `${usd(largest.conservative.value)} to ${usd(largest.base.value)}` : "No gain shown"}</b>
@@ -147,7 +151,10 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
                     <tr key={s.tool} className="border-t align-top">
                       <td className="py-1.5 pr-2 [overflow-wrap:anywhere]">{s.tool}</td>
                       <td className="py-1.5 pr-2 [overflow-wrap:anywhere]">{s.seen_on}</td>
-                      <td className="py-1.5 pr-2">{s.price ? showValue(s.price) : "Not in our price list"}{cite(s.price?.source)}{s.price?.kind === "assumption" ? " (assumption)" : ""}</td>
+                      <td className="py-1.5 pr-2">
+                        {s.price ? showValue(s.price) : "Not in our price list"}{cite(s.price?.source)}{s.price?.kind === "assumption" ? " (assumption)" : ""}
+                        {s.price && <span className="block text-[0.75rem] text-muted-foreground">{s.price_label}</span>}
+                      </td>
                       <td className="py-1.5">
                         {s.counted
                           ? <span className="inline-flex items-center gap-1 text-success"><CircleCheck aria-hidden="true" className="size-3.5" />Counted</span>

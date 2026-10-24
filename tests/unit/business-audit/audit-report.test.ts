@@ -17,10 +17,12 @@ const report: Report = {
   ],
   needs: [{ lacks: [1], sentence: "Every call answered or returned within minutes, day and night" }, { lacks: [2], sentence: "Clear pages about each service" }],
   save: [
-    { tool: "Calendly", seen_on: "lumen.example/book", price: { value: 1000, unit: "money", kind: "sourced", source: 3 }, price_label: "List price", counted: true, reason: null },
-    { tool: "Vagaro", seen_on: "your home page", price: null, price_label: "Not in our price list", counted: false, reason: "price not published" },
+    { tool: "Calendly", seen_on: "lumen.example/book", price: { value: 1000, unit: "money", kind: "sourced", source: 3 }, unit: "per seat", per_user: true,
+      price_label: "List price (billed annually), per seat (vendor pricing page, checked Oct 8, 2026)", counted: true, reason: null },
+    { tool: "Vagaro", seen_on: "your home page", price: null, unit: "", per_user: false, price_label: "Not in our price list", counted: false, reason: "price not published" },
   ],
   save_total: { value: 1000, unit: "money", kind: "computed", formula: "Calendly" },
+  save_total_per_user: true,
   gains: [{ lack: 1, key: "faster_lead_response", need: "Faster replies to new leads", estimate: {
     conservative: { value: 116_600, unit: "money", kind: "computed", formula: "$1,398,833 × 1% ÷ 12" }, base: { value: 466_300, unit: "money", kind: "computed", formula: "$1,398,833 × 4% ÷ 12" } },
     formula: "$1,398,833 × 1% ÷ 12 to $1,398,833 × 4% ÷ 12", label: "Assumption" }],
@@ -46,6 +48,9 @@ test("the four parts render in order with lack numbers linked to needs and gains
   expect(text(html)).toMatch(/L1 Every call answered/);
   expect(text(html)).toMatch(/L1 Faster replies to new leads: \$1,166 to \$4,663 a month/);
   expect(text(html)).toMatch(/Counted/);
+  // fix round 1, I2: each price prints its unit and label; the glance names the per-seat unit
+  expect(text(html)).toMatch(/\$10 \[3\] List price \(billed annually\), per seat \(vendor pricing page, checked Oct 8, 2026\)/);
+  expect(text(html)).toMatch(/\$10 a month per seat/);
   expect(text(html)).toMatch(/Not counted: price not published/);
   expect(text(html)).toMatch(/1 more gap on the audit/);
   expect(claimProblems(text(html))).toEqual([]);

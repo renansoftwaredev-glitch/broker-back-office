@@ -33,8 +33,11 @@ export type AuditReport = {
   glance: { gaps: number; save: Labelled | null; largest_gain: Range | null };
   lacks: { n: number; key: string; sentence: string; source: number }[];
   needs: { lacks: number[]; sentence: string }[];
-  save: { tool: string; seen_on: string; price: Labelled | null; price_label: string; counted: boolean; reason: string | null }[];
+  // `unit` and `per_user` are the lowest row's: a price per seat or user, or one price for the plan (fix round 1, I2)
+  save: { tool: string; seen_on: string; price: Labelled | null; unit: string; per_user: boolean; price_label: string; counted: boolean; reason: string | null }[];
+  // the counted prices added up only when they share a unit (EN396 (7)): one per-seat price, or flat prices; null when they differ
   save_total: Labelled | null;
+  save_total_per_user: boolean;
   gains: { lack: number; key: string; need: string; estimate: Range; formula: string; label: "Estimate" | "Assumption" }[];
   not_checked: string[];
   more: number;
@@ -124,7 +127,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
     const rows = t.catalog ? catalog.filter((r) => r.tool === t.catalog && r.price_cents !== null) : [];
     const lowest = rows.reduce<CatalogRow | null>((low, r) => (low === null || r.price_cents! < low.price_cents! ? r : low), null);
     if (!lowest || lowest.basis === "NP") {
-      save.push({ tool: t.name, seen_on: seenOn, price: null, price_label: "Not in our price list", counted: false, reason: "price not published" });
+      save.push({ tool: t.name, seen_on: seenOn, price: null, unit: "", per_user: false, price_label: "Not in our price list", counted: false, reason: "price not published" });
       continue;
     }
     const source = cite({ name: `${lowest.tool} ${lowest.plan}, list price`, url: lowest.url, date: dayWords(lowest.checked), kind: "catalog price" });
@@ -134,12 +137,15 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
       : !isProposalSource(lowest) || source === null ? "price not verified"
       : !isLive(modules, lowest.modules) ? `Replaced when ${planned.map((m) => modules[m].roadmap).join(" and ")} ship`
       : null;
-    save.push({ tool: t.name, seen_on: seenOn, price, price_label: `${priceLabel(lowest)}, ${lowest.unit} (${BASIS_WORDS[lowest.basis]}, checked ${lowest.checked})`, counted: reason === null, reason });
+    save.push({
+      tool: t.name, seen_on: seenOn, price, unit: lowest.unit, per_user: lowest.per_user,
+      price_label: `${priceLabel(lowest)}, ${lowest.unit} (${BASIS_WORDS[lowest.basis]}, checked ${dayWords(lowest.checked)})`, counted: reason === null, reason,
+    });
   }
   save.sort((a, b) => Number(b.counted) - Number(a.counted));
   const saveShown = save.slice(0, REPORT_CAPS.save);
   const counted = saveShown.filter((s) => s.counted && s.price);
-  const save_total: Labelled | null = counted.length === 0 ? null
+  const save_total: Labelled | null = counted.length === 0 || !sameUnit(counted) ? null
     : { value: counted.reduce((sum, s) => sum + s.price!.value, 0), unit: "money", kind: "computed", formula: counted.map((s) => s.tool).join(" + ") };
 
   // gains: the pack's estimates for the gaps shown, on its benchmarks only
@@ -185,7 +191,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   const report: AuditReport = {
     v: 1, business: audit.company || shortUrl(audit.url), url: audit.url, city: audit.city, checked_on: checkedOn, prepared_by: input.prepared_by,
     glance: { gaps: allLacks.length, save: save_total, largest_gain: largest?.estimate ?? null },
-    lacks, needs, save: saveShown, save_total, gains, not_checked, more: Math.max(0, allLacks.length - shown.length), sources, method,
+    lacks, needs, save: saveShown, save_total, save_total_per_user: save_total !== null && counted[0]!.per_user, gains, not_checked, more: Math.max(0, allLacks.length - shown.length), sources, method,
     evidence_page: input.include_evidence_page ? allLacks.slice(REPORT_CAPS.lacks).map((f) => ({ sentence: f.sentence, source: sourceOf(f) })) : null,
   };
   blockers.push(...auditFactsCheck(report));
@@ -193,6 +199,11 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
 }
 
 const KINDS = new Set(["business", "sourced", "assumption", "computed"]);
+// Prices that may be added up: flat prices (one for the plan), or a single per-seat price (two per-seat prices of different tools are seats of
+// different things).
+function sameUnit(rows: AuditReport["save"]): boolean {
+  return rows.every((s) => !s.per_user) || (rows.length === 1 && rows[0]!.per_user);
+}
 
 /** Every reason the report may not be frozen, in words; [] when it may. */
 export function auditFactsCheck(report: AuditReport): string[] {
@@ -206,6 +217,11 @@ export function auditFactsCheck(report: AuditReport): string[] {
   };
   report.save.forEach((s) => labelled(s.price, "A price"));
   labelled(report.save_total, "The savings total");
+  const countedRows = report.save.filter((s) => s.counted && s.price);
+  if (report.save_total && !sameUnit(countedRows)) problems.push("The savings total adds prices of different units.");
+  else if (report.save_total && report.save_total.value !== countedRows.reduce((sum, s) => sum + s.price!.value, 0)) {
+    problems.push("The savings total is not the sum of the counted prices.");
+  }
   for (const g of report.gains) {
     if (!g.estimate?.conservative || !g.estimate?.base) problems.push(`The gain for gap ${g.lack} needs both ends of its range.`);
     else {

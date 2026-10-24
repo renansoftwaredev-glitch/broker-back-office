@@ -81,6 +81,25 @@ test("a V tool on a live module counts its lowest price, labelled if you pay for
   expect(report(build(audit([tool("Vagaro", null)]))).save[0]).toMatchObject({ counted: false, reason: "price not published", price: null });
 });
 
+// fix round 1, I2 (EN396 (7)): a total never adds prices of different units; each row keeps its unit
+test("counted savings are added only when their units match; a per-seat price is never added to a flat one", () => {
+  const modules = live("crm", "calendar", "automations", "inbox", "campaigns", "website_forms", "billing");
+  const flat = report(build(audit([tool("Acuity Scheduling", "Acuity Scheduling")]), { modules }));
+  expect(flat.save[0]).toMatchObject({ counted: true, per_user: false, unit: "flat, 1 calendar" });
+  expect(flat.save_total).toMatchObject({ value: 1600 });
+  const seat = report(build(audit([tool("Calendly", "Calendly")]), { modules }));
+  expect(seat.save_total).toMatchObject({ value: 1000 });
+  expect(seat.save_total_per_user).toBe(true);
+  const mixed = report(build(audit([tool("Calendly", "Calendly"), tool("Acuity Scheduling", "Acuity Scheduling")]), { modules }));
+  expect(mixed.save.filter((s) => s.counted)).toHaveLength(2);
+  expect(mixed.save_total).toBeNull(); // shown apart, no single sum
+  expect(auditFactsCheck(mixed)).toEqual([]);
+  // a total over mixed units is refused at freeze time
+  const forced = { ...mixed, save_total: { value: 2600, unit: "money" as const, kind: "computed" as const, formula: "Calendly + Acuity Scheduling" } };
+  expect(auditFactsCheck(forced)).toContain("The savings total adds prices of different units.");
+  expect(auditFactsCheck({ ...flat, save_total: { ...flat.save_total!, value: 999 } })).toContain("The savings total is not the sum of the counted prices.");
+});
+
 test("gains are never summed and assumption-based gains stay hidden until shown", () => {
   const lacks = [finding("call_not_answered", "response", 4), finding("no_callback", "response", 4), finding("no_online_booking", "booking", 3)];
   const hidden = report(build(audit(lacks)));
