@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, Suspense, useCallback, useEffect, useState } from "react";
+import { type FormEvent, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { SignOutButton } from "@/components/sign-out-button";
 import { FormError, TextField } from "@/components/text-field";
@@ -14,6 +14,7 @@ async function readFactor() {
   const { data, error } = await createBrowserSupabase().auth.mfa.listFactors();
   return { id: data?.totp[0]?.id ?? null, signedIn: !!data, unanswered: !data && noAnswer(error) };
 }
+const noop = () => () => {};
 
 function CodeForm() {
   const router = useRouter();
@@ -22,6 +23,9 @@ function CodeForm() {
   const [factorId, setFactorId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Verify is off until the page runs (C172 review M1): a press before that would post the form as plain HTML, which only renders the
+  // page again and loses the code. The server's HTML and hydration say false; the browser then says true.
+  const mounted = useSyncExternalStore(noop, () => true, () => false);
 
   // Only an answer moves the person on: no authenticator yet to /mfa/enroll, not signed in to /login. Without one they stay, and Verify reads
   // again (C172: a read that got no answer sent them back to an empty sign-in form with no word of why).
@@ -72,7 +76,7 @@ function CodeForm() {
         errorId={error ? "form-error" : undefined}
       />
       <FormError id="form-error" message={error} />
-      <Button type="submit" disabled={busy}>
+      <Button type="submit" disabled={busy || !mounted}>
         Verify
       </Button>
     </form>

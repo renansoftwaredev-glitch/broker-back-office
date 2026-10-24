@@ -68,6 +68,13 @@ test("a failed authenticator read keeps the code page, and Verify reads it again
   await expect(page).toHaveURL(/\/hq$/, { timeout: PAGE_LOAD_MS });
 });
 
+// C172 review M1: in the server's HTML (before the page runs) Verify is off, so an early press cannot post the form as plain HTML and
+// lose the code. The setup page (no enrollment yet) and /set-password (not ready yet) start off the same way.
+test("the code page's Verify is off until the page runs", async ({ request }) => {
+  const html = await (await request.get("/mfa")).text();
+  expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Verify<\/button>/);
+});
+
 test("Sign out on the code page ends the session", async ({ page }) => {
   const { email, password } = owner();
   await signIn(page, email, password);
