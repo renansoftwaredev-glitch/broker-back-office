@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { dayIn } from "@/lib/format";
 import { auditServices } from "@/lib/business-audit/services";
 import { runAuditWorker } from "@/lib/business-audit/server";
 import { Fixture, localAdmin, ok } from "./db";
@@ -86,6 +87,23 @@ test("three questions make three requests with web search capped at 2 uses and t
     expect(q).toMatchObject({ kind: "quote", url: "https://www.yelp.example/top-med-spas-austin", pages: ["https://www.yelp.example/top-med-spas-austin"] });
     expect(q.quote!.length).toBeLessThanOrEqual(200);
     expect(q.note).toMatch(/Austin/);
+  }
+});
+
+// fix round 1, I1: the sentences are dated in the account's zone. A zone whose day differs from UTC's right now (UTC+14 from 10:00 UTC on,
+// UTC-12 before it), so a UTC date fails this test whatever the clock.
+test("the sample's and the FAQ gap's sentences carry the account's day, not UTC's", async () => {
+  const zone = new Date().getUTCHours() >= 10 ? "Pacific/Kiritimati" : "Etc/GMT+12";
+  ok(await admin.from("clients").update({ timezone: zone }).eq("id", clientId).select("id"), "set the account's zone");
+  try {
+    const id = await audit();
+    await runAuditWorker({ admin, services: auditServices() });
+    const sentences = ok(await admin.from("business_audit_findings").select("key, sentence").eq("audit_id", id), "read the findings");
+    const local = dayIn(new Date().toISOString(), zone);
+    expect(local).not.toBe(dayIn(new Date().toISOString(), "UTC"));
+    for (const key of ["not_named_in_answers", "no_faq"]) expect(sentences.find((s) => s.key === key)?.sentence, key).toContain(local);
+  } finally {
+    ok(await admin.from("clients").update({ timezone: "America/New_York" }).eq("id", clientId).select("id"), "put the zone back");
   }
 });
 

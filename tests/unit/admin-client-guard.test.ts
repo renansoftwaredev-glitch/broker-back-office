@@ -362,11 +362,12 @@ test("the daily vault run calls the service-role client directly only for the le
 
 // Audit Task 7: the audit worker's service-role uses, pinned as the engine's are. Every check's save goes through scopedDb for its client.
 const AUDIT_WORKER_DIRECT_CALLS = [
+  "src/lib/business-audit/server.ts: from clients", // the claimed checks' own clients' time zones only (fix round 1, I1: dates in the account's zone)
   "src/lib/business-audit/server.ts: rpc business_audit_claim", // the due checks across clients (a lease each; never a deleted or demo client)
   "src/lib/business-audit/server.ts: storage (not a literal name)", // the screenshot, into <client>/<audit>/ of the audit-evidence bucket
 ];
 
-test("the audit worker calls the service-role client directly only for the claim and the screenshot upload", () => {
+test("the audit worker calls the service-role client directly only for the claim, its clients' time zones and the screenshot upload", () => {
   const files = ["src/app/api/audit-worker/route.ts", "src/lib/business-audit/server.ts"];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(AUDIT_WORKER_DIRECT_CALLS);
   // the rest of the audit's code never holds the service role

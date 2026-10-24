@@ -9,6 +9,8 @@ export const formatCount = (n: number) => n.toLocaleString("en-US");
 const dayFormat = /* @__PURE__ */ new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 // A date column ("2027-01-31") as "Jan 31, 2027": a calendar day, so read in UTC.
 export const dayWords = (iso: string) => dayFormat.format(new Date(iso));
+/** An instant as "Oct 24, 2026", the day it is in `timeZone` (an audit's sentences read in the account's zone, Audit fix round 1 I1). */
+export const dayIn = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
 
 // "1 task", "3 tasks"; `many` for a noun that does not just add an s.
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

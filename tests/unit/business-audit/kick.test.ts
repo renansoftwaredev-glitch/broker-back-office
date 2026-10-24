@@ -12,7 +12,9 @@ const page = vi.fn<(url: string, notAfter?: number) => Promise<PageResult>>();
 const robots = vi.fn(async () => ({ rules: { all: "allow" as const, groups: [], sitemaps: [] }, status: 200, code: null }));
 
 vi.mock("next/server", () => ({ after: (callback: () => unknown) => after(callback) }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({ rpc }) }));
+// the claimed clients' time zones (fix round 1, I1)
+const from = () => ({ select: () => ({ in: async () => ({ data: [{ id: 7, timezone: "America/Chicago" }], error: null }) }) });
+vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({ rpc, from }) }));
 vi.mock("@/lib/business-audit/services", () => ({ auditServices: () => ({ reader: { robots, page }, speed: null }) }));
 
 const { kickAuditWorker } = await import("@/lib/business-audit/server");

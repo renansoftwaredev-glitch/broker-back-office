@@ -8,7 +8,7 @@
 import { providerFetch } from "@/lib/connectors/http";
 import { testBase } from "@/lib/connectors/test-override";
 import { ProviderError } from "@/lib/automation/errors";
-import { dayWords } from "@/lib/format";
+import { dayIn } from "@/lib/format";
 import { type AuditValue, draft, type DraftEvidence, type DraftFinding } from "./checks";
 import { ACCESSIBILITY_MIN } from "./thresholds";
 
@@ -115,8 +115,9 @@ export async function runSpeedTest(url: string, key: string, fetchImpl?: typeof 
 const value = (v: number, unit: AuditValue["unit"]): AuditValue => ({ value: v, unit, kind: "observed" });
 const count = (n: number) => n.toLocaleString("en-US");
 
-export function speedFindings(facts: SpeedFacts, url: string): DraftFinding[] {
-  const on = dayWords(facts.run_at);
+// `zone`: the account's time zone, so the run's date is its day (fix round 1, I1).
+export function speedFindings(facts: SpeedFacts, url: string, zone = "UTC"): DraftFinding[] {
+  const on = dayIn(facts.run_at, zone);
   const evidence = (fields: string[]): DraftEvidence[] => [{ kind: "api", service: "Google's mobile speed test", url, fields, captured_at: facts.run_at }];
   const out: DraftFinding[] = [];
 

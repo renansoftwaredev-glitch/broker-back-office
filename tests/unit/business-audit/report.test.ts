@@ -30,7 +30,7 @@ function audit(findings: AuditFinding[], over: Partial<AuditDetail> = {}): Audit
 const build = (a: AuditDetail, over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean> } = {}) =>
   buildAuditReport({
     audit: a, pack: roiPack("med-spa"), audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: over.modules ?? live("crm"),
-    prepared_by: "Dana", show_estimates: over.show ?? {}, today: "2026-10-12",
+    prepared_by: "Dana", show_estimates: over.show ?? {}, today: "2026-10-12", zone: "America/Chicago",
   });
 const report = (r: ReturnType<typeof build>): AuditReport => {
   if (!r.report) throw new Error(`no report: ${r.blockers.join("; ")}`);
@@ -138,6 +138,16 @@ test("a source whose address or name names AI or a tool is dropped, and its fact
   for (const s of r.sources) expect(`${s.name} ${s.url ?? ""}`).not.toMatch(/highlevel|leadconnector/i);
   expect(r.save[0]).toMatchObject({ counted: false });
   expect(auditFactsCheck(r)).toEqual([]);
+});
+
+// fix round 1, I1 and M10: the report's day and its sources' dates are the account's, in words
+test("the report's date and its sources' dates are the account's day, in words", () => {
+  const late = (f: AuditFinding) => ({ ...f, evidence: f.evidence.map((e) => ({ ...e, capturedAt: "2026-10-25T02:00:00Z" })) });
+  const r = report(build(audit([late(finding("no_title", "search", 2))], { startedAt: "2026-10-25T02:00:00Z" })));
+  expect(r.checked_on).toBe("2026-10-24");
+  expect(r.sources[0]).toMatchObject({ date: "Oct 24, 2026" });
+  const priced = report(build(audit([tool("Calendly", "Calendly")]), { modules: live("crm", "calendar") }));
+  expect(priced.sources.find((s) => s.kind === "catalog price")!.date).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
 });
 
 test("the report holds no Google Places field", () => {

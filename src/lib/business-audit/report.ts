@@ -10,11 +10,13 @@
 //    dropped and its fact reads as an assumption (Ruling EN374).
 // auditFactsCheck refuses a report with an unlabelled number, a sourced number without its source, a gap without a source, a sentence the
 // claims check refuses, a gain without both ends, a headline gain that is not one shown, or a rate made from test calls.
+import { dayIn, dayWords } from "@/lib/format";
 import { claimProblems } from "@/lib/funding/claims";
 import { BASIS_WORDS, type CatalogRow, isProposalSource, priceLabel } from "@/lib/proposals/catalog";
 import type { RoiPack } from "@/lib/proposals/draft";
 import { type Cite, computeEstimate, estimateShown, type Labelled, type Range, resolveInputs, type SourceRef } from "@/lib/proposals/figures";
 import { isLive, type ModuleRegistry } from "@/lib/proposals/modules";
+import { localDate } from "@/lib/time";
 import { CHECK_KEYS, CHECK_LABELS, FINDINGS, isFindingKey } from "./checks";
 import type { AuditBlock } from "./industries";
 import type { AuditDetail, AuditEvidence, AuditFinding } from "./load";
@@ -52,6 +54,7 @@ export type ReportInput = {
   show_estimates: Record<string, boolean>;
   today: string;
   include_evidence_page?: boolean;
+  zone: string; // the account's time zone: the report's day and its sources' dates are its day (fix round 1, I1)
 };
 
 const OBSERVED = "what we observed";
@@ -62,7 +65,6 @@ const PROSPECT_REASONS: Record<string, string> = {
   NO_PLACE: "no Google listing was chosen",
   OPTED_OUT: "you asked us not to read your site",
 };
-const day = (iso: string) => iso.slice(0, 10);
 const shortUrl = (url: string) => (URL.canParse(url) ? `${new URL(url).host}${new URL(url).pathname === "/" ? "" : new URL(url).pathname}` : url);
 
 // What a person saw, by the check it belongs to (spec §4.4: the person's log is the source).
@@ -72,8 +74,8 @@ const PERSON_SOURCES: Partial<Record<string, string>> = {
 };
 
 // A source of what we saw, from a gap's first piece of evidence.
-function observed(e: AuditEvidence, check: string): SourceRef {
-  const date = day(e.capturedAt);
+function observed(e: AuditEvidence, check: string, zone: string): SourceRef {
+  const date = dayIn(e.capturedAt, zone);
   if (e.kind === "page" || e.kind === "pages_read") return { name: e.kind === "page" ? "A page of your site we read" : "The pages of your site we read", url: e.url, date, kind: OBSERVED };
   if (e.kind === "api") return { name: e.note ?? "A public speed test of your site", url: e.url, date, kind: OBSERVED };
   if (e.kind === "quote") return { name: "The answers to the questions we asked online", url: null, date, kind: OBSERVED };
@@ -99,7 +101,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   const allLacks = open.filter((f) => f.kind === "lack").sort((a, b) => b.severity - a.severity || order(a) - order(b) || a.id - b.id);
   for (const f of allLacks) if (f.evidence.length === 0) blockers.push(`A gap has no evidence: ${f.sentence}`);
   const shown = allLacks.slice(0, REPORT_CAPS.lacks);
-  const sourceOf = (f: AuditFinding) => (f.evidence[0] ? (cite(observed(f.evidence[0], f.check)) ?? 0) : 0);
+  const sourceOf = (f: AuditFinding) => (f.evidence[0] ? (cite(observed(f.evidence[0], f.check, input.zone)) ?? 0) : 0);
   const lacks = shown.map((f, i) => ({ n: i + 1, key: f.key, sentence: f.sentence, source: sourceOf(f) }));
 
   // needs: the industry's own over the finding's default; a pack signal carries its own need
@@ -125,7 +127,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
       save.push({ tool: t.name, seen_on: seenOn, price: null, price_label: "Not in our price list", counted: false, reason: "price not published" });
       continue;
     }
-    const source = cite({ name: `${lowest.tool} ${lowest.plan}, list price`, url: lowest.url, date: lowest.checked, kind: "catalog price" });
+    const source = cite({ name: `${lowest.tool} ${lowest.plan}, list price`, url: lowest.url, date: dayWords(lowest.checked), kind: "catalog price" });
     const price: Labelled = source === null ? { value: lowest.price_cents!, unit: "money", kind: "assumption" } : { value: lowest.price_cents!, unit: "money", kind: "sourced", source };
     const planned = lowest.modules.filter((m) => modules[m].status !== "live");
     const reason = lowest.fit !== "replace" ? "kept: we connect to it"
@@ -170,7 +172,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
     return [`${CHECK_LABELS[c.key]}: not checked${code && PROSPECT_REASONS[code] ? ` (${PROSPECT_REASONS[code]})` : ""}`];
   });
 
-  const checkedOn = day(audit.startedAt);
+  const checkedOn = localDate(new Date(audit.startedAt), input.zone);
   const parts = [
     audit.people.pagesRead > 0 ? `we read ${audit.people.pagesRead} public ${audit.people.pagesRead === 1 ? "page" : "pages"} of your site, following its robots.txt` : null,
     audit.checks.some((c) => c.key === "speed" && c.status === "done") ? "ran Google's mobile speed test" : null,

@@ -1,6 +1,7 @@
 // The assistant-answer check's findings (Audit Task 11; spec §5.3). Pure. The prospect reads only that the business was not named in the
 // answers to N questions on a date: never the answer text, the cited pages or the assistant's name (those stay on the internal page as
 // quote evidence). And whether the site has a page of frequently asked questions, from its home page and the links on it.
+import { dayIn } from "@/lib/format";
 import { type DraftEvidence, type DraftFinding, draft } from "./checks";
 import type { ParsedPage } from "./parse";
 
@@ -10,7 +11,6 @@ export const CITED_MAX = 15; // the evidence table's pages limit
 export type AnswerItem = { question: string; named: boolean; cited: string[]; excerpt: string };
 export type AnswerFacts = { run_at: string; model: string; items: AnswerItem[]; searches: number; cost_microcents: number };
 
-const dayIn = (iso: string, zone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: zone }).format(new Date(iso));
 
 /** not_named_in_answers when no answer of the sample named the business (named in 0 of N); its evidence is each question's quote row. */
 export function answerFindings(facts: AnswerFacts, ctx: { category: string; city: string; zone: string }): DraftFinding[] {
@@ -27,11 +27,11 @@ export function answerFindings(facts: AnswerFacts, ctx: { category: string; city
 const FAQ = /(?<![\p{L}\p{N}])(?:faqs?|frequently asked questions?|common questions|questions and answers)(?![\p{L}\p{N}])/iu;
 
 /** no_faq when the home page shows no FAQ (no FAQPage data, no FAQ heading or words, no link to one), with the home page as its proof. */
-export function faqFinding(home: ParsedPage, capturedAt: string): DraftFinding[] {
+export function faqFinding(home: ParsedPage, capturedAt: string, zone = "UTC"): DraftFinding[] {
   const found = home.json_ld_types.includes("FAQPage") || home.h1.some((h) => FAQ.test(h)) || FAQ.test(home.text)
     || home.links.some((l) => FAQ.test(l.text) || /(?:^|[/_-])faqs?(?:$|[/._-])/i.test(URL.canParse(l.href) ? new URL(l.href).pathname : ""));
   if (found) return [];
-  const on = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(capturedAt));
+  const on = dayIn(capturedAt, zone);
   return [draft("no_faq", `We did not find a page of frequently asked questions on your home page or linked from it (read ${on}).`,
     [{ kind: "page", url: home.url, captured_at: capturedAt }])];
 }

@@ -25,7 +25,7 @@ vi.mock("@/lib/business-audit/review", async () => {
   return {
     reportInput: async (_s: unknown, _c: number, audit: unknown, choices: { show: Record<string, boolean>; evidencePage: boolean }) => ({
       audit, pack: null, audit_block: null, catalog: CATALOG, modules: live("crm"), prepared_by: "Trifecta", show_estimates: choices.show, today: "2026-10-12",
-      include_evidence_page: choices.evidencePage,
+      include_evidence_page: choices.evidencePage, zone: "UTC",
     }),
   };
 });

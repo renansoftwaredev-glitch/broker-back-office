@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { ProviderError } from "@/lib/automation/errors";
 import type { Database, Json } from "@/lib/database.types";
-import { dayWords } from "@/lib/format";
+import { dayIn } from "@/lib/format";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -127,7 +127,7 @@ function toRows(findings: DraftFinding[], shas: Map<string, string>, extra: Save
   return { evidence, findings: rows };
 }
 
-async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Promise<Map<number, Outcome & { shas?: Map<string, string> }>> {
+async function runSite(checks: Claimed[], reader: Reader, notAfter: number, zone: string): Promise<Map<number, Outcome & { shas?: Map<string, string> }>> {
   const audit = checks[0]!;
   const out = new Map<number, Outcome & { shas?: Map<string, string> }>();
   const all = (outcome: Outcome) => {
@@ -143,7 +143,7 @@ async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Pro
   if (site.code === "ROBOTS_DISALLOWED") return all(skipped("ROBOTS_DISALLOWED"));
   if (site.code === "READER_CERTIFICATE") {
     // the certificate is the finding; the other checks could not read the site over it
-    const problem = draft("certificate_problem", `Your site's security certificate was not valid when we read it on ${dayWords(site.at)}.`,
+    const problem = draft("certificate_problem", `Your site's security certificate was not valid when we read it on ${dayIn(site.at, zone)}.`,
       [{ kind: "page", url: site.url, captured_at: site.at }]);
     for (const c of checks) out.set(c.id, c.check_key === "basics" ? { status: "done", reason: null, findings: [problem] } : failed("READER_CERTIFICATE"));
     return out;
@@ -152,7 +152,7 @@ async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Pro
 
   const findings = siteFindings({
     pages: site.pages, partial: site.partial, capturedAt: site.at, detections: detect(site.pages, []), pack: INDUSTRY_AUDITS[audit.pack_key ?? ""] ?? null,
-    https: site.https, googlebotBlocked: site.googlebotBlocked,
+    https: site.https, googlebotBlocked: site.googlebotBlocked, zone,
   });
   const texting = site.pages.some((p) => p.sms.length > 0) || findWords(site.pages, TEXTING_WORDS) !== null;
   // the site's own published numbers (its tel: links), as E.164: a business's main line, never a person's (spec §5.5)
@@ -173,7 +173,7 @@ async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Pro
 // The assistant-answer sample (Task 11; spec §5.3): the industry's questions for the audit's city, gated on Trifecta's own account's monthly AI
 // cap only (refresh §T11: an own account has no AI tier); its cost goes to that account's AI usage (ai_usage_add) and to the check.
 // The FAQ finding reads the home page the reader may read.
-async function runAnswers(check: Claimed, services: AuditServices, notAfter: number, db: ScopedDb): Promise<Outcome> {
+async function runAnswers(check: Claimed, services: AuditServices, notAfter: number, db: ScopedDb, zone: string): Promise<Outcome> {
   if (!services.answers) return skipped("NOT_SET_UP");
   const block = INDUSTRY_AUDITS[check.pack_key ?? ""];
   if (!block) return skipped("NO_QUESTIONS");
@@ -208,8 +208,8 @@ async function runAnswers(check: Claimed, services: AuditServices, notAfter: num
   await spend(sample.model, sample.cost_microcents);
   const home = await services.reader.page(check.url, notAfter);
   const findings = [
-    ...answerFindings(sample, { category: block.search_term, city, zone: "UTC" }),
-    ...(home.html ? faqFinding(parsePage(home.final_url, home.html), home.fetched_at) : []),
+    ...answerFindings(sample, { category: block.search_term, city, zone }),
+    ...(home.html ? faqFinding(parsePage(home.final_url, home.html), home.fetched_at, zone) : []),
   ];
   return {
     status: "done", reason: null, findings, cost: sample.cost_microcents,
@@ -217,8 +217,8 @@ async function runAnswers(check: Claimed, services: AuditServices, notAfter: num
   };
 }
 
-async function runSlow(check: Claimed, services: AuditServices, notAfter: number, store: Store, db: ScopedDb): Promise<Outcome> {
-  if (check.check_key === "answers") return runAnswers(check, services, notAfter, db);
+async function runSlow(check: Claimed, services: AuditServices, notAfter: number, store: Store, db: ScopedDb, zone: string): Promise<Outcome> {
+  if (check.check_key === "answers") return runAnswers(check, services, notAfter, db, zone);
   if (!services.speed) return skipped("NOT_SET_UP");
   // never ask Google to load a page our reader would not read: robots.txt closes it (spec §3 rule 4), or the reader refuses it, such as a
   // home page that sends readers to another site (review M3). The same rules as the site checks: closed is skipped, anything else failed.
@@ -232,7 +232,7 @@ async function runSlow(check: Claimed, services: AuditServices, notAfter: number
     if (!(await store(path, Buffer.from(screenshot.base64, "base64"), screenshot.mime))) console.error("audit screenshot not stored", { audit: check.audit_id });
     else extra.push({ kind: "screenshot", storage_path: path, captured_at: facts.run_at, note: "Google's mobile speed test" });
   }
-  return { status: "done", reason: null, findings: speedFindings(facts, check.url), evidence: extra, result: { ...measured, request_hosts: measured.request_hosts.slice(0, 100) } as Record<string, Json> };
+  return { status: "done", reason: null, findings: speedFindings(facts, check.url, zone), evidence: extra, result: { ...measured, request_hosts: measured.request_hosts.slice(0, 100) } as Record<string, Json> };
 }
 
 // ---------------------------------------------------------------- the run
@@ -263,6 +263,15 @@ export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_
   };
   const site = await claim(SITE_CHECKS, SITE_AUDITS);
   const slowOnes = slow ? await claim(SLOW_CHECKS, SLOW_AUDITS) : [];
+  // each claimed client's time zone, so every sentence's date is the account's day (fix round 1, I1): one read of the claimed clients only
+  const ids = [...new Set([...site, ...slowOnes].map((c) => c.client_id))];
+  const zones = new Map<number, string>();
+  if (ids.length > 0) {
+    const { data, error } = await admin.from("clients").select("id, timezone").in("id", ids);
+    if (error) throw new Error(`Could not read the accounts' time zones (database error ${error.code})`);
+    for (const row of data ?? []) zones.set(row.id, row.timezone || "UTC");
+  }
+  const zoneOf = (clientId: number) => zones.get(clientId) ?? "UTC";
   const byAudit = new Map<number, Claimed[]>();
   for (const c of site) byAudit.set(c.audit_id, [...(byAudit.get(c.audit_id) ?? []), c]);
   // the speed test's screenshot, into its client's and audit's own folder of the private bucket
@@ -270,12 +279,12 @@ export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_
 
   const runs: Promise<[Claimed, Outcome & { shas?: Map<string, string> }][]>[] = [
     ...[...byAudit.values()].map(async (checks) => {
-      const outcomes = await runSite(checks, services.reader, notAfter);
+      const outcomes = await runSite(checks, services.reader, notAfter, zoneOf(checks[0]!.client_id));
       return checks.map((c): [Claimed, Outcome] => [c, outcomes.get(c.id)!]);
     }),
     ...slowOnes.map(async (c): Promise<[Claimed, Outcome][]> => {
       try {
-        return [[c, await runSlow(c, services, notAfter, store, scopedDb(admin, c.client_id))]];
+        return [[c, await runSlow(c, services, notAfter, store, scopedDb(admin, c.client_id), zoneOf(c.client_id))]];
       } catch (error) {
         return [[c, failed(codeOf(error))]];
       }

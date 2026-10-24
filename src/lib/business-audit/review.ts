@@ -17,7 +17,7 @@ const one = <T>(embed: T | T[] | null | undefined): T | null => (Array.isArray(e
 export async function reportInput(supabase: Supabase, clientId: number, audit: AuditDetail, choices: ReviewChoices): Promise<ReportInput> {
   const [packs, agency] = await Promise.all([
     audit.packKey ? loadRoiPacks(supabase) : Promise.resolve([]),
-    supabase.from("clients").select("agencies!clients_agency_id_fkey(name)").eq("id", clientId).maybeSingle(),
+    supabase.from("clients").select("timezone, agencies!clients_agency_id_fkey(name)").eq("id", clientId).maybeSingle(),
   ]);
   if (agency.error) throw new Error(`could not load the agency (database error ${agency.error.code})`);
   return {
@@ -30,6 +30,7 @@ export async function reportInput(supabase: Supabase, clientId: number, audit: A
     show_estimates: choices.show,
     today: new Date().toISOString().slice(0, 10),
     include_evidence_page: choices.evidencePage,
+    zone: agency.data?.timezone || "UTC",
   };
 }
 

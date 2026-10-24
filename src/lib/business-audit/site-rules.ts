@@ -1,7 +1,7 @@
 // The findings our reader can make from the pages read (spec §5.2, §5.4 without the after-hours call, §5.9 links, §5.11-5.14 without the
 // speed service's part). Every sentence is a fixed template (spec §3 rule 8); every absence names the pages read (rule 1); a tool's name
 // stays in `tool`, never in a sentence (Decision 3). Pure.
-import { dayWords, plural } from "@/lib/format";
+import { dayIn, plural } from "@/lib/format";
 import { draft, type DraftEvidence, type DraftFinding, type FindingKey } from "./checks";
 import { type Detection, type Fingerprint, FINGERPRINTS } from "./fingerprints";
 import type { AuditBlock } from "./industries";
@@ -21,6 +21,8 @@ export type SiteInput = {
   https: { used: boolean; certificate_ok: boolean; redirects_to_https: boolean | null; hsts: boolean };
   // robots.txt closes the home page to Googlebot (isAllowed(rules, "/", "Googlebot") is false)
   googlebotBlocked: boolean;
+  // the account's time zone: the sentences' dates are its day (fix round 1, I1); UTC when not given
+  zone?: string;
 };
 
 const BOOKING = /(?<![\p{L}\p{N}])(?:book|booking|schedule|appointments?|reserve)(?![\p{L}\p{N}])/iu;
@@ -64,7 +66,7 @@ export function siteFindings(input: SiteInput): DraftFinding[] {
   const shell = homeFull && home.text.length < READABLE_TEXT_MIN;
   const full = shell ? [] : fullPages.filter((p) => p.text.length >= READABLE_TEXT_MIN);
   const readable = full.length > 0;
-  const on = dayWords(capturedAt);
+  const on = dayIn(capturedAt, input.zone ?? "UTC");
   const read: DraftEvidence[] = [{ kind: "pages_read", pages: full.map((p) => p.url), captured_at: capturedAt }];
   const absent = (what: string) => `We did not find ${what} on the ${plural(full.length, "page")} we read on ${on}.`;
   const homeEvidence = (quote?: string): DraftEvidence[] => (home ? [{ kind: "page", url: home.url, ...(quote ? { quote: quote.slice(0, 200) } : {}), captured_at: capturedAt }] : read);
