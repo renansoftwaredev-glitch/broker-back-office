@@ -1,14 +1,17 @@
 "use server";
 
-// Audit Tasks 3 and 8 (audit spec §4, §13): start an audit, dismiss a finding, delete an audit, and the agency's site opt-out list. Thin: zod
-// first, then the member's own session calls the definer functions, which check the member again and answer with a code (BA001-BA007,
-// CR007), shown in words (CODE_MESSAGES). The person checks' forms (Task 10) add theirs here.
+// Audit Tasks 3, 8 and 9 (audit spec §4, §7, §13): start an audit, find the business on Google, show Google's live data, dismiss a finding,
+// delete an audit, and the agency's site opt-out list. Thin: zod first, then the member's own session calls the definer functions, which
+// check the member again and answer with a code (BA001-BA007, CR007), shown in words (CODE_MESSAGES). The person checks' forms (Task 10) add
+// theirs here.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { findPlaces, type LiveGoogle, liveGoogle, type PlaceCandidate } from "@/lib/business-audit/google";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { normaliseAuditUrl } from "@/lib/business-audit/parse";
 import { kickAuditWorker } from "@/lib/business-audit/server";
-import { attempt, begin, blankText, dbFailure, recordId } from "./common";
+import { perMinute } from "@/lib/rate-limit";
+import { attempt, begin, blankText, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const done = <T>(data: T): ActionResult<T> => {
@@ -41,8 +44,11 @@ const startSchema = z
     // an industry with audit content (src/lib/business-audit/industries.ts), or null: "Other", the generic checks only
     packKey: z.string().refine((key) => Object.hasOwn(INDUSTRY_AUDITS, key), "Choose an industry").nullish(),
     placeId: blankText(300).nullish(),
+    city: blankText(100).nullish(),
+    notOnGoogle: z.boolean().nullish(),
   })
-  .refine((s) => s.companyId || s.companyName, { error: "Enter the business name", path: ["companyName"] });
+  .refine((s) => s.companyId || s.companyName, { error: "Enter the business name", path: ["companyName"] })
+  .refine((s) => !(s.placeId && s.notOnGoogle), { error: "Choose a Google listing or Not on Google, not both", path: ["placeId"] });
 
 /** Starts an audit of a business's website in Trifecta's own account. Returns its id. */
 export async function startBusinessAudit(input: z.input<typeof startSchema>): Promise<ActionResult<{ auditId: number }>> {
@@ -56,10 +62,64 @@ export async function startBusinessAudit(input: z.input<typeof startSchema>): Pr
       p_opportunity_id: orNull(data.opportunityId),
       p_pack_key: orNull(data.packKey),
       p_place_id: orNull(data.placeId),
+      p_city: orNull(data.city),
+      p_not_on_google: data.notOnGoogle ?? false,
     });
     if (error) throw dbFailure(error, "start the audit");
     kickAuditWorker(); // the site checks start within seconds; the cron run (every minute) does the rest
     return done({ auditId: id as number });
+  });
+}
+
+// [A] refresh §T9: each member may search Google, and show its live data, 10 times a minute each; every call is billed.
+const GOOGLE_PER_MINUTE = 10;
+const finds = perMinute(GOOGLE_PER_MINUTE);
+const shows = perMinute(GOOGLE_PER_MINUTE);
+const TOO_MANY = "That is 10 Google lookups this minute. Try again in a minute.";
+const NOT_SET_UP = "Google's data is not set up yet.";
+
+// Google is asked only for the agency's own ai-agency account (as business_audit_start's BA001), and never for a demo agency.
+async function googleTarget(supabase: Supabase, clientId: number): Promise<"demo" | "ok"> {
+  const { data, error } = await supabase.from("clients").select("pack_key, agencies!clients_agency_id_fkey(is_demo), client_plans(internal)").eq("id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "load the account");
+  const one = <T>(embed: T | T[] | null | undefined) => (Array.isArray(embed) ? (embed[0] ?? null) : (embed ?? null));
+  const row = data as { pack_key: string | null; agencies: { is_demo: boolean } | { is_demo: boolean }[] | null; client_plans: { internal: boolean } | { internal: boolean }[] | null } | null;
+  if (!row) throw dbFailure({ code: "42501" }, "load the account");
+  if (row.pack_key !== "ai-agency" || !one(row.client_plans)?.internal) throw dbFailure({ code: "BA001" }, "load the account");
+  return one(row.agencies)?.is_demo ? "demo" : "ok";
+}
+
+const findSchema = z.object({ clientId: recordId(), name: requiredText("Enter the business name"), city: requiredText("Enter the city", 100) });
+
+/** Google's candidate listings for the business (New audit's "Find on Google"); demo agencies get none and make no call. */
+export async function findBusinessPlaces(input: z.input<typeof findSchema>): Promise<ActionResult<{ demo: boolean; places: PlaceCandidate[] }>> {
+  return attempt<{ demo: boolean; places: PlaceCandidate[] }>(async () => {
+    const { data, supabase, userId } = await begin(findSchema, input);
+    if ((await googleTarget(supabase, data.clientId)) === "demo") return { ok: true, data: { demo: true, places: [] } };
+    if (finds.full(userId)) throw fail(TOO_MANY);
+    finds.add(userId);
+    try {
+      return { ok: true, data: { demo: false, places: await findPlaces({ supabase, clientId: data.clientId }, { name: data.name, city: data.city }) } };
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "PLACES_FAILED";
+      if (code !== "PLACES_NOT_SET_UP") console.error("audit place search failed", { client: data.clientId, code });
+      throw fail(code === "PLACES_NOT_SET_UP" ? NOT_SET_UP : "Google did not answer. Try again, or choose Not on Google if you searched yourself.");
+    }
+  });
+}
+
+const showSchema = z.object({ clientId: recordId(), auditId: recordId() });
+
+/** The audit's live Google data, read when a person asks for it (never on the page's refresh, carry C187). Nothing of it is stored. */
+export async function showGoogleData(input: z.input<typeof showSchema>): Promise<ActionResult<LiveGoogle>> {
+  return attempt<LiveGoogle>(async () => {
+    const { data, supabase, userId } = await begin(showSchema, input);
+    if ((await googleTarget(supabase, data.clientId)) === "demo") return { ok: true, data: { state: "demo" } };
+    if (shows.full(userId)) throw fail(TOO_MANY);
+    shows.add(userId);
+    const live = await liveGoogle(supabase, data.clientId, data.auditId);
+    if (live.state === "error") console.error("audit live data failed", { audit: data.auditId, code: live.code });
+    return { ok: true, data: live };
   });
 }
 

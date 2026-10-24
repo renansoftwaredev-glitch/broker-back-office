@@ -61,19 +61,19 @@ $$;
 -- ---------------------------------------------------------------- owner M: starting an audit
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
-select throws_ok($$select business_audit_start((select b from fx), 'https://x.example/', null, 'X', null, null, null)$$, 'BA001',
+select throws_ok($$select business_audit_start((select b from fx), 'https://x.example/', null, 'X', null, null, null, null, null)$$, 'BA001',
   'Audits run in the agency''s own account.', 'an audit outside the agency''s own account is refused with BA001');
-select throws_ok($$select business_audit_start((select x from fx), 'https://x.example/', null, 'X', null, null, null)$$, 'BA001', null,
+select throws_ok($$select business_audit_start((select x from fx), 'https://x.example/', null, 'X', null, null, null, null, null)$$, 'BA001', null,
   'so is one on an ai-agency account that is not the agency''s own');
-select throws_ok($$select business_audit_start((select a from fx), 'https://www.optedout.example/page', null, 'X', null, null, null)$$, 'BA002',
+select throws_ok($$select business_audit_start((select a from fx), 'https://www.optedout.example/page', null, 'X', null, null, null, null, null)$$, 'BA002',
   'This site asked not to be read.', 'an opted-out site is refused, www. or not');
-select throws_ok($$select business_audit_start((select a from fx), 'https://shop.optedout.example/', null, 'X', null, null, null)$$, 'BA002', null,
+select throws_ok($$select business_audit_start((select a from fx), 'https://shop.optedout.example/', null, 'X', null, null, null, null, null)$$, 'BA002', null,
   'and so is a host under it');
-select throws_ok($$select business_audit_start((select a from fx), 'ftp://x.example/', null, 'X', null, null, null)$$, '22023', null, 'a start needs a web address');
-select throws_ok($$select business_audit_start((select a from fx), 'https://lumen.example/', null, 'L', (select deal_b from fx), null, null)$$, '23503', null,
+select throws_ok($$select business_audit_start((select a from fx), 'ftp://x.example/', null, 'X', null, null, null, null, null)$$, '22023', null, 'a start needs a web address');
+select throws_ok($$select business_audit_start((select a from fx), 'https://lumen.example/', null, 'L', (select deal_b from fx), null, null, null, null)$$, '23503', null,
   'a deal of another client is refused');
 
-insert into started select business_audit_start((select a from fx), 'https://lumen.example/', null, 'Lumen', (select deal from fx), 'med-spa', null);
+insert into started select business_audit_start((select a from fx), 'https://lumen.example/', null, 'Lumen', (select deal from fx), 'med-spa', null, null, null);
 select is((select company_id from business_audits where id = (select id from started)), (select co from fx), 'a start without a company finds it by domain');
 select is((select array[requested_by::text, status, pack_key, url] from business_audits where id = (select id from started)),
   array['11111111-1111-1111-1111-111111111111', 'running', 'med-spa', 'https://lumen.example/'], 'the audit is the caller''s, running');
@@ -90,7 +90,7 @@ select is((select count(*) from tasks where opportunity_id = (select deal from f
 select is((select to_char(due_at at time zone 'America/Chicago', 'HH24:MI') from tasks where title like 'Audit: place a test call after hours%'), '19:30',
   'the after-hours call is due at 7:30 pm in the account''s time zone');
 select is((select body ->> 'text' from activities where opportunity_id = (select deal from fx) and type = 'system'), 'Audit started', 'the deal''s timeline says the audit started');
-select throws_ok($$select business_audit_start((select a from fx), 'https://lumen.example/again', (select co from fx), 'L', null, null, null)$$, 'BA004',
+select throws_ok($$select business_audit_start((select a from fx), 'https://lumen.example/again', (select co from fx), 'L', null, null, null, null, null)$$, 'BA004',
   'An audit of this business is still running.', 'a second running audit of one company is refused');
 
 -- fix round 1, M7: the next start is made in a time zone where it is already past 7:30 pm (a fixed-offset zone: no daylight saving)
@@ -100,7 +100,7 @@ create temp table late_zone as
 update clients set timezone = (select name from late_zone) where id = (select a from fx);
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
-insert into second_start select business_audit_start((select a from fx), 'http://Harbor.example/', null, '  Harbor Plumbing ', null, null, 'ChIJ_test');
+insert into second_start select business_audit_start((select a from fx), 'http://Harbor.example/', null, '  Harbor Plumbing ', null, null, 'ChIJ_test', null, null);
 select is((select array[c.name, c.domain] from business_audits a join companies c on c.id = a.company_id where a.id = (select id from second_start)),
   array['Harbor Plumbing', 'harbor.example'], 'a new domain makes a company with that domain');
 select is((select string_agg(check_key || ':' || status || coalesce(':' || reason_code, ''), ',' order by check_key) from business_audit_checks
@@ -116,7 +116,7 @@ select is((select array[to_char(t.due_at at time zone z.name, 'HH24:MI'), ((t.du
 insert into business_audits (client_id, company_id, url, status) select (select a from fx), (select co from fx), 'https://lumen.example/', 'review' from generate_series(1, 198);
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
-select throws_ok($$select business_audit_start((select a from fx), 'https://new.example/', null, 'N', null, null, null)$$, 'BA003',
+select throws_ok($$select business_audit_start((select a from fx), 'https://new.example/', null, 'N', null, null, null, null, null)$$, 'BA003',
   'This month''s audit limit is reached.', 'the monthly cap stops the 201st audit');
 reset role;
 delete from business_audits where status = 'review' and company_id = (select co from fx);
@@ -180,7 +180,7 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 set local role authenticated;
 select throws_ok($$select business_audit_test_log((select a from fx), (select id from second_start), 'call', '+12125551234', now(), null, 'answered_live', 3, null, null, null)$$,
   '42501', null, 'another agency cannot log a test');
-insert into demo_start select business_audit_start((select c from fx), 'https://demo.example/', null, 'Demo Spa', null, null, null);
+insert into demo_start select business_audit_start((select c from fx), 'https://demo.example/', null, 'Demo Spa', null, null, null, null, null);
 select is((select status || ':' || (select count(*) from business_audit_checks k where k.audit_id = a.id and k.status = 'skipped' and k.reason_code = 'DEMO')
            from business_audits a where a.id = (select id from demo_start)), 'review:9', 'a demo agency''s audit calls nothing: its automated checks are skipped');
 reset role;
@@ -200,7 +200,7 @@ select is((select string_agg(action || ':' || object_id, ',' order by id) from a
 insert into business_audits (client_id, company_id, url, status) select (select a from fx), (select co from fx), 'https://lumen.example/', 'review' from generate_series(1, 198);
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 set local role authenticated;
-select throws_ok($$select business_audit_start((select a from fx), 'https://new.example/', null, 'N', null, null, null)$$, 'BA003', null,
+select throws_ok($$select business_audit_start((select a from fx), 'https://new.example/', null, 'N', null, null, null, null, null)$$, 'BA003', null,
   'a deleted audit still counts toward the month''s 200: deleting audits frees no room under the cap');
 reset role;
 

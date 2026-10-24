@@ -34,6 +34,7 @@ export default defineConfig({
       CALENDLY_BASE_URL: "http://127.0.0.1:9", // Task 92-4 fix round 1 (m10): every override (tests/unit/test-config-overrides.test.ts)
       A2P_SITE_BASE_URL: "http://127.0.0.1:9",
       AUDIT_SITE_BASE_URL: "http://127.0.0.1:9", // Audit Task 7: a test that reads a site starts mocks/site.ts and points this there
+      PLACES_BASE_URL: "http://127.0.0.1:9", // Audit Task 9: a test that reads Google's listings starts mocks/places.ts and points this there
       ANTHROPIC_BASE_URL: "http://127.0.0.1:9", // Task R4b-3: a test that wants the AI hands runAiStep a fake client
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",

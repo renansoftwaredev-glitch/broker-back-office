@@ -24,6 +24,7 @@ export default defineConfig({
       CALENDLY_BASE_URL: "http://127.0.0.1:9",
       A2P_SITE_BASE_URL: "http://127.0.0.1:9",
       AUDIT_SITE_BASE_URL: "http://127.0.0.1:9", // Audit Task 7: a test that reads a site starts mocks/site.ts and points this there
+      PLACES_BASE_URL: "http://127.0.0.1:9", // Audit Task 9: a test that reads Google's listings starts mocks/places.ts and points this there
       ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
     },
   },

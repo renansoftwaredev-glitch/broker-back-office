@@ -176,6 +176,7 @@ insert into business_audit_tests (client_id, audit_id, channel, to_number, place
 insert into business_audit_observations (client_id, audit_id, check_key, field, value, seen_at, evidence_id)
   select client_id, audit_id, 'reviews', 'rating', '4.5', now(), id from business_audit_evidence;
 insert into business_audit_optouts (agency_id, domain) select id, 'optedout.example' from agencies;
+insert into business_audit_usage (agency_id, month, sku) select id, date_trunc('month', now(), 'UTC')::date, 'places_details_enterprise' from agencies;
 -- internal notes (Task R4a-3; written only through their definer functions): one per conversation, by the client's owner
 insert into conversation_notes (client_id, conversation_id, author_user_id, body)
   select v.client_id, v.id, case c.name when 'A' then '11111111-1111-1111-1111-111111111111'::uuid else '22222222-2222-2222-2222-222222222222'::uuid end, 'A note'
@@ -355,7 +356,7 @@ select is(
   (select string_agg(tablename, ',' order by tablename) from pg_tables
    where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
                                                      'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars',
-                                                     'user_call_settings', 'business_audit_optouts')),
+                                                     'user_call_settings', 'business_audit_optouts', 'business_audit_usage')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -570,7 +571,7 @@ select is(
                                  'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members',
                                  'calendar_busy', -- Task R5b-1: written by the service role only
                                  'business_audits', 'business_audit_checks', 'business_audit_evidence', 'business_audit_findings', 'business_audit_tests',
-                                 'business_audit_observations', 'business_audit_optouts',
+                                 'business_audit_observations', 'business_audit_optouts', 'business_audit_usage',
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

@@ -2,6 +2,7 @@ import { CircleAlert, CircleCheck, CircleSlash, Clock, FileText, LoaderCircle, t
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { AuditRefresh, DeleteAudit, DismissFinding, ReopenFinding } from "@/components/business-audit/audit-controls";
+import { LiveGooglePanel } from "@/components/business-audit/live-google-panel";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
 import { auditClient } from "@/lib/business-audit/gate";
@@ -82,7 +83,7 @@ export default async function AuditPage({ params }: PageProps<"/clients/[clientI
         back={{ href: `/clients/${clientId}/business-audits`, label: "Audits" }}
         meta={
           <>
-            {[shortUrl(audit.url), pack ?? "General checks only", `Started ${formatDateTime(audit.startedAt, zone)}${starter ? ` by ${starter}` : ""}`].join(" · ")}
+            {[shortUrl(audit.url), ...(audit.city ? [audit.city] : []), pack ?? "General checks only", `Started ${formatDateTime(audit.startedAt, zone)}${starter ? ` by ${starter}` : ""}`].join(" · ")}
             {audit.deal && <> · Deal: <AppLink href={`/clients/${clientId}/opportunities/${audit.deal.id}`}>{audit.deal.name}</AppLink></>}
           </>
         }
@@ -124,6 +125,7 @@ export default async function AuditPage({ params }: PageProps<"/clients/[clientI
           )}
         </section>
 
+        <div className="flex min-w-0 flex-col gap-6">
         <section aria-labelledby="checks-title" className="card flex min-w-0 flex-col gap-3 p-5">
           <h2 id="checks-title" className="section-title">Checks</h2>
           <ul className="flex flex-col">
@@ -142,6 +144,8 @@ export default async function AuditPage({ params }: PageProps<"/clients/[clientI
             })}
           </ul>
         </section>
+        <LiveGooglePanel clientId={clientId} auditId={audit.id} zone={zone} chosen={audit.placeId !== null} />
+        </div>
       </div>
     </div>
   );

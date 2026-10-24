@@ -69,6 +69,8 @@ export type AuditDetail = {
   url: string;
   status: AuditStatus;
   packKey: string | null;
+  placeId: string | null; // the only Google value kept (spec §7)
+  city: string | null;
   startedAt: string;
   reviewedAt: string | null;
   requestedBy: string | null;
@@ -86,7 +88,7 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
   const [audit, checks, findings, evidence] = await Promise.all([
     supabase
       .from("business_audits")
-      .select("id, url, status, pack_key, started_at, reviewed_at, requested_by, opportunity_id, companies!business_audits_client_id_company_id_fkey(name, domain), opportunities!business_audits_client_id_opportunity_id_fkey(name)")
+      .select("id, url, status, pack_key, place_id, city, started_at, reviewed_at, requested_by, opportunity_id, companies!business_audits_client_id_company_id_fkey(name, domain), opportunities!business_audits_client_id_opportunity_id_fkey(name)")
       .eq("client_id", clientId)
       .eq("id", auditId)
       .maybeSingle(),
@@ -103,8 +105,8 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
   for (const [what, read] of [["the audit", audit], ["its checks", checks], ["its findings", findings], ["its evidence", evidence]] as const) {
     if (read.error) throw fail(what, read.error);
   }
-  const row = audit.data as unknown as (Omit<AuditDetail, "company" | "domain" | "deal" | "checks" | "automated" | "parts" | "dismissed" | "packKey" | "startedAt" | "reviewedAt" | "requestedBy"> & {
-    pack_key: string | null; started_at: string; reviewed_at: string | null; requested_by: string | null; opportunity_id: number | null; companies: Company;
+  const row = audit.data as unknown as (Omit<AuditDetail, "company" | "domain" | "deal" | "checks" | "automated" | "parts" | "dismissed" | "packKey" | "placeId" | "startedAt" | "reviewedAt" | "requestedBy"> & {
+    pack_key: string | null; place_id: string | null; started_at: string; reviewed_at: string | null; requested_by: string | null; opportunity_id: number | null; companies: Company;
     opportunities: { name: string } | { name: string }[] | null;
   }) | null;
   if (!row) return null;
@@ -135,6 +137,8 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
     url: row.url,
     status: row.status,
     packKey: row.pack_key,
+    placeId: row.place_id,
+    city: row.city,
     startedAt: row.started_at,
     reviewedAt: row.reviewed_at,
     requestedBy: row.requested_by,

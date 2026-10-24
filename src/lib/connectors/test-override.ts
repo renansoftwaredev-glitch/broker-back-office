@@ -37,6 +37,8 @@ export const TEST_OVERRIDES = {
   A2P_SITE_BASE_URL: { vendor: "A2P website review", origins: [] },
   // Audit Task 7: the public sites the audit reads go through the address guard in production; tests and the e2e run read a site mock
   AUDIT_SITE_BASE_URL: { vendor: "audit site reader", origins: [] },
+  // Audit Task 9: Google's Places API (New), the audit's live listing, nearby places and the place step
+  PLACES_BASE_URL: { vendor: "Google Places", origins: ["https://places.googleapis.com"] },
   // Task R4b-3: the AI (Claude) on Trifecta's key; tests and the e2e run point it at a fake, so no test reaches Anthropic
   ANTHROPIC_BASE_URL: { vendor: "Anthropic", origins: ["https://api.anthropic.com"] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;

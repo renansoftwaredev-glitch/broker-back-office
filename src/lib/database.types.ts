@@ -545,16 +545,36 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"business_audits": {
+                },"business_audit_usage": {
                   Row: {
-                    "client_id": number,"company_id": number,"cost_microcents": number,"created_at": string,"id": number,"opportunity_id": number | null,"pack_key": string | null,"place_id": string | null,"report": Json | null,"requested_by": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"started_at": string,"status": string,"updated_at": string,"url": string
+                    "agency_id": number,"calls": number,"created_at": string,"month": string,"sku": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"company_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url": string
+                    "agency_id": number,"calls"?: number,"created_at"?: string,"month": string,"sku": string,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"company_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url"?: string
+                    "agency_id"?: number,"calls"?: number,"created_at"?: string,"month"?: string,"sku"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_usage_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"business_audits": {
+                  Row: {
+                    "city": string | null,"client_id": number,"company_id": number,"cost_microcents": number,"created_at": string,"id": number,"opportunity_id": number | null,"pack_key": string | null,"place_id": string | null,"report": Json | null,"requested_by": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"started_at": string,"status": string,"updated_at": string,"url": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "city"?: string | null,"client_id": number,"company_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url": string
+                  }
+                  Update: {
+                    "city"?: string | null,"client_id"?: number,"company_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url"?: string
                   }
                   Relationships: [
                     {
@@ -3754,10 +3774,13 @@ isOneToOne: false
 { Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json }; Returns: undefined
                            },
 "business_audit_start":
-{ Args: { "p_client_id": number,"p_company_id": number,"p_company_name": string,"p_opportunity_id": number,"p_pack_key": string,"p_place_id": string,"p_url": string }; Returns: number
+{ Args: { "p_city": string,"p_client_id": number,"p_company_id": number,"p_company_name": string,"p_not_on_google": boolean,"p_opportunity_id": number,"p_pack_key": string,"p_place_id": string,"p_url": string }; Returns: number
                            },
 "business_audit_test_log":
 { Args: { "p_answer_seconds": number,"p_audit_id": number,"p_channel": string,"p_client_id": number,"p_note": string,"p_outcome": string,"p_outside_hours": boolean,"p_placed_at": string,"p_reply_at": string,"p_storage_path": string,"p_to_number": string }; Returns: number
+                           },
+"business_audit_usage_add":
+{ Args: { "p_client_id": number,"p_sku": string }; Returns: undefined
                            },
 "business_hours_set":
 { Args: { "p_client_id": number,"p_hours": Json }; Returns: undefined

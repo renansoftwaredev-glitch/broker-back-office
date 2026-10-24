@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, AUDIT_SITE_MOCK_URL, CALENDLY_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
+import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, AUDIT_SITE_MOCK_URL, CALENDLY_MOCK_URL, PLACES_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
 import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
@@ -55,6 +55,8 @@ export default defineConfig({
       // the websites the audit reads are the site mock's /__site (Audit Task 7), and no speed test runs: no key, whatever .env.local holds
       AUDIT_SITE_BASE_URL: AUDIT_SITE_MOCK_URL,
       AUDIT_GOOGLE_API_KEY: "",
+      // Google's listings for the audit (Audit Task 9) are its mock's; with this override set the app needs no key for them (google.ts)
+      PLACES_BASE_URL: PLACES_MOCK_URL,
       // Claude (Task R4b-3): its stand-in with a test-only key, never Anthropic, whatever .env.local holds (a call's summary in calls.spec.ts)
       ANTHROPIC_BASE_URL: ANTHROPIC_MOCK_URL,
       ANTHROPIC_API_KEY: ANTHROPIC_TEST_KEY,

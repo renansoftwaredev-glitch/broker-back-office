@@ -96,6 +96,7 @@ const NOT_REASONS: Record<string, string> = {
   TWILIO_BASE_URL: "as above",
   A2P_SITE_BASE_URL: "as above",
   AUDIT_SITE_BASE_URL: "as above",
+  PLACES_BASE_URL: "as above",
   AUTHORIZENET_BASE_URL: "as above",
   CALENDLY_BASE_URL: "as above",
   // Task 48: Calendly's connect and webhook codes, logged or returned to the route; never a run's reason

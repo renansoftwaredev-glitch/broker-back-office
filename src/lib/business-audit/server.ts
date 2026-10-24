@@ -19,6 +19,7 @@ import { failureCode } from "@/lib/sync/worker";
 import { type DraftEvidence, type DraftFinding, draft } from "./checks";
 import { detect } from "./fingerprints";
 import { INDUSTRY_AUDITS } from "./industries";
+import { phoneKey } from "./live";
 import { type ParsedPage, parsePage } from "./parse";
 import { pickPages } from "./pick";
 import { PARTIAL_CODES, type Reader } from "./reader";
@@ -40,6 +41,7 @@ export const AUDIT_BUDGET_MS = 90_000;
 const LAST_REQUEST_MS = 10_000;
 const SITE_AUDITS = 2; // [A] audits whose site checks one run takes
 const SLOW_AUDITS = 1; // [A] and whose slow checks: Google's speed test alone takes 20 to 60 s (refresh §T6)
+const SITE_PHONES_MAX = 5; // [A] the published numbers kept for the listing's phone match (Task 9) and the test call's number (Task 10)
 // Words that say a business takes texts (spec §4.3), beside an sms: link.
 const TEXTING_WORDS = ["text us", "send us a text", "call or text", "text or call", "text message us"];
 
@@ -147,11 +149,13 @@ async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Pro
     https: site.https, googlebotBlocked: site.googlebotBlocked,
   });
   const texting = site.pages.some((p) => p.sms.length > 0) || findWords(site.pages, TEXTING_WORDS) !== null;
+  // the site's own published numbers (its tel: links), as E.164: a business's main line, never a person's (spec §5.5)
+  const phones = [...new Set(site.pages.flatMap((p) => p.tel).map(phoneKey).filter((k): k is string => k !== null))].slice(0, SITE_PHONES_MAX).map((k) => `+1${k}`);
   for (const c of checks) {
     const mine = findings.filter((f) => f.check_key === c.check_key);
     // social: the profiles a site links to wait on a person for their newest posts (Task 10); no link is the information finding
     const status = c.check_key === "social" && !mine.some((f) => f.key === "no_social_links") ? "person" : "done";
-    const result: Record<string, Json> = c.check_key === "search" ? { read: site.read } : c.check_key === "booking" ? { texting } : {};
+    const result: Record<string, Json> = c.check_key === "search" ? { read: site.read, phones } : c.check_key === "booking" ? { texting } : {};
     out.set(c.id, { status, reason: null, findings: mine, result, shas: site.shas });
   }
   return out;

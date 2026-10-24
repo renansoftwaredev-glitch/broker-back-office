@@ -61,3 +61,8 @@ export const ANTHROPIC_TEST_KEY = "e2e-anthropic-mock-only";
 // e2e run never reads a real website. Clear of 3100, 4692-4699, 553xx and 543xx.
 export const AUDIT_SITE_MOCK_PORT = parsePort(process.env.AUDIT_SITE_MOCK_PORT, 4691, "AUDIT_SITE_MOCK_PORT");
 export const AUDIT_SITE_MOCK_URL = `http://127.0.0.1:${AUDIT_SITE_MOCK_PORT}`;
+
+// The port of the Places mock (tests/integration/mocks/places.ts, Audit Task 9): the app is started with PLACES_BASE_URL pointing at it, so an
+// e2e run never reaches Google's Places API. Clear of 3100, 4691-4699, 553xx and 543xx.
+export const PLACES_MOCK_PORT = parsePort(process.env.PLACES_MOCK_PORT, 4690, "PLACES_MOCK_PORT");
+export const PLACES_MOCK_URL = `http://127.0.0.1:${PLACES_MOCK_PORT}`;
