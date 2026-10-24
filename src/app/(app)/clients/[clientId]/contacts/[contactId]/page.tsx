@@ -36,7 +36,7 @@ import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
-import { getBookingCalendars } from "@/lib/data/calendar-board";
+import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-board";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
 import { dayWords, formatDateTime, formatMoney, humanize } from "@/lib/format";
@@ -84,7 +84,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   callRead.catch(() => {}); // awaited below; a contact that is not found returns first
   const contractsRead = Promise.all([getClientPowers(clientId), getUserId()]).then(([p, user]) => signingContracts(supabase, clientId, p.vault, user));
   const bookingRead = getBookingCalendars(clientId); // Book appointment's calendars (Task R5a-3)
-  for (const read of [teamRead, contractsRead, bookingRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
+  const viewerRead = getAppointmentViewer(clientId); // whose appointments show Mark buttons (R5a-3 fix round 1, EN386 (3))
+  for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
   const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates] = await Promise.all([
@@ -103,7 +104,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
     loadContactRuns(clientId, contactId),
     vaultRead,
-    supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
+    supabase.from("appointments").select("id, title, starts_at, ends_at, status, calendar_id, assigned_user_id").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
     supabase.from("contact_dnd").select("channel, source, set_at, set_by").match({ ...mine, contact_id: contactId }),
     supabase.rpc("contact_texts_stopped", { p_contact_id: contactId }), // the STOP in force for their number, for the card's notes
     signingRows(supabase, clientId, { contact_id: contactId }, null, 20), // documents sent to them for signature (Task 84b)
@@ -133,7 +134,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
@@ -143,6 +144,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     contractsRead,
     callRead,
     bookingRead,
+    viewerRead,
   ]);
   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
   const dndTeam = new Map(signTeam.map((m) => [m.userId, m.email]));
@@ -432,7 +434,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <ContactAppointments
               booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, admin: clientPowers.admin }}
               contact={{ id: contactId, name }}
-              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
+              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone, viewer)}
             />
           </Section>
 

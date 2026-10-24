@@ -8,6 +8,7 @@ import type { TeamOption } from "@/components/owner-form";
 import type { TimelineCall, TimelineMessage } from "@/lib/data/load";
 import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue } from "@/lib/contacts/phone";
+import { mayChange, type Viewer } from "@/lib/calendars/board";
 import { formatDateTime, stageChangeText } from "@/lib/format";
 import { isRecord } from "@/lib/record";
 
@@ -89,8 +90,17 @@ type TaskRow = { id: number; title: string; due_at: string | null; done_at: stri
 
 /** The rows "Appointments" shows (engine Task 22), from rows read in start order: upcoming ones (not ended yet) soonest first, then past
  *  ones latest first, each with its time in the client's zone. */
-export function appointmentRows(rows: { id: number; title: string; starts_at: string; ends_at: string; status: string }[], timeZone: string, now = Date.now()) {
-  const shown = rows.map((a) => ({ id: a.id, title: a.title, status: a.status, when: formatDateTime(a.starts_at, timeZone), upcoming: Date.parse(a.ends_at) > now }));
+// `viewer`: who is looking, so a row the viewer may not change shows no Mark buttons (Task R5a-3 fix round 1, EN386 (3); mayChange).
+export function appointmentRows(
+  rows: { id: number; title: string; starts_at: string; ends_at: string; status: string; calendar_id: number | null; assigned_user_id: string | null }[],
+  timeZone: string,
+  viewer: Viewer,
+  now = Date.now(),
+) {
+  const shown = rows.map((a) => ({
+    id: a.id, title: a.title, status: a.status, when: formatDateTime(a.starts_at, timeZone), upcoming: Date.parse(a.ends_at) > now,
+    canChange: mayChange({ calendarId: a.calendar_id, assignedUserId: a.assigned_user_id }, viewer),
+  }));
   return [...shown.filter((a) => a.upcoming), ...shown.filter((a) => !a.upcoming).reverse()];
 }
 

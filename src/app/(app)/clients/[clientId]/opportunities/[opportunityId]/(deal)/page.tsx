@@ -48,7 +48,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { callReadiness } from "@/lib/calls/ready";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
-import { getBookingCalendars } from "@/lib/data/calendar-board";
+import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-board";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
 import { loadOffer } from "@/lib/proposals/load";
@@ -113,7 +113,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const teamRead = getClientTeam(clientId);
   const contractsRead = Promise.all([getClientPowers(clientId), getUserId()]).then(([p, user]) => signingContracts(supabase, clientId, p.vault, user));
   const bookingRead = getBookingCalendars(clientId); // Book appointment's calendars (Task R5a-3)
-  for (const read of [teamRead, contractsRead, bookingRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
+  const viewerRead = getAppointmentViewer(clientId); // whose appointments show Mark buttons (R5a-3 fix round 1, EN386 (3))
+  for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
   const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates, callReady] = await Promise.all([
@@ -135,7 +136,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("proposals").select("id, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until, option_a:content->options->a->>key)").match({ ...mine, opportunity_id: id }).maybeSingle(),
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, opportunity_id: id }).order("id"),
     // this deal's own appointments only, so two jobs for one customer stay apart (GHL row B21)
-    supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
+    supabase.from("appointments").select("id, title, starts_at, ends_at, status, calendar_id, assigned_user_id").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
     signingRows(supabase, clientId, { opportunity_id: id }, null, 20), // documents sent from this deal for signature (Task 84b)
     // this deal's own invoices only (GHL row B21), with their payments (Task 24; money data, EN10)
     supabase.from("invoices").select(INVOICE_LIST_COLUMNS).match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
@@ -147,7 +148,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const historyRows = rows(history, "load the history");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
   // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
-  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer] = await Promise.all([
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
     // Task 35: the installments (they carry no deal) and repeating invoices behind the listed invoices
@@ -155,6 +156,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     teamRead,
     contractsRead,
     bookingRead,
+    viewerRead,
   ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);
@@ -564,7 +566,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             <ContactAppointments
               booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, dealId: id, admin: payPowers.admin }}
               contact={deal.contact_id && contact ? { id: deal.contact_id, name: contactName(contact) } : null}
-              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
+              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone, viewer)}
             />
           </Section>
 

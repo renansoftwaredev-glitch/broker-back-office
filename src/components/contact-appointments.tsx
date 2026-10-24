@@ -15,7 +15,7 @@ import { STATUS_WORDS } from "@/lib/calendars/board";
 // of its free times, for this contact (on a deal page, linked to that deal); it replaces the free-time form. "Record a past visit" (fix round
 // 1, EN386 (1)) saves one that already happened, completed and with no reminders.
 
-export type AppointmentRow = { id: number; title: string; when: string; status: string; upcoming: boolean };
+export type AppointmentRow = { id: number; title: string; when: string; status: string; upcoming: boolean; canChange: boolean };
 
 
 export function ContactAppointments(props: {
@@ -44,7 +44,8 @@ export function ContactAppointments(props: {
           <span className="meta">
             {row.when} · {STATUS_WORDS[row.status] ?? row.status}
           </span>
-          {(row.status === "booked" || row.status === "confirmed") && (
+          {/* fix round 1 (EN386 (3)): only where the viewer may change it (another person's calendar: no button that answers BK022) */}
+          {row.canChange && (row.status === "booked" || row.status === "confirmed") && (
             <span className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Mark no-show: ${row.title}, ${row.when}`} onClick={() => mark(row, "no_show")}>
                 Mark no-show

@@ -6,6 +6,7 @@ import {
   freeCells,
   lanes,
   localSpot,
+  mayChange,
   offHours,
   rangeTitle,
   STATUS_WORDS,
@@ -94,6 +95,16 @@ describe("calendar board", () => {
   it("names a zone as people say it (fix round 1, M1: the Book dialog and Record a past visit say whose time it is)", () => {
     expect(zoneName("America/Chicago", "longGeneric")).toBe("Central Time");
     expect(zoneName("America/Chicago", "shortGeneric")).toBe("CT");
+  });
+
+  it("knows who may change an appointment, as the database's appointment_may_change does (fix round 1, EN386 (3))", () => {
+    const staff = { admin: false, me: "dana", calendars: [2] };
+    expect(mayChange({ calendarId: 2, assignedUserId: "luis" }, staff)).toBe(true); // a calendar they are on
+    expect(mayChange({ calendarId: 3, assignedUserId: "dana" }, staff)).toBe(true); // their own
+    expect(mayChange({ calendarId: null, assignedUserId: null }, staff)).toBe(true); // made before calendars
+    expect(mayChange({ calendarId: 3, assignedUserId: "luis" }, staff)).toBe(false);
+    expect(mayChange({ calendarId: null, assignedUserId: "luis" }, staff)).toBe(false);
+    expect(mayChange({ calendarId: 3, assignedUserId: "luis" }, { ...staff, admin: true })).toBe(true);
   });
 
   it("says how an appointment was booked", () => {

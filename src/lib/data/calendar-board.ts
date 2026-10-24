@@ -8,8 +8,10 @@ import {
   freeCells,
   type FreeSlot,
   localSpot,
+  mayChange,
   timeRange,
   type View,
+  type Viewer,
   viewDays,
 } from "@/lib/calendars/board";
 import { priceWords } from "@/lib/calendars/words";
@@ -63,6 +65,20 @@ function bookable(read: Awaited<ReturnType<typeof readCalendars>>): BookCalendar
         members: c.members.map((userId) => ({ userId, email: read.emails.get(userId) || FORMER })),
       };
     });
+}
+
+const viewerOf = (read: Awaited<ReturnType<typeof readCalendars>>): Viewer => ({
+  admin: read.admin,
+  me: read.me,
+  calendars: read.all.filter((c) => c.members.includes(read.me)).map((c) => c.id),
+});
+
+/** The signed-in member as the contact and deal pages show Mark buttons by (mayChange; fix round 1, EN386 (3)). */
+export async function getAppointmentViewer(clientId: number): Promise<Viewer> {
+  const supabase = await createServerSupabase();
+  const [powers, me] = await Promise.all([getClientPowers(clientId), getUserId()]);
+  const mine = rows(await supabase.from("calendar_members").select("calendar_id").eq("client_id", clientId).eq("user_id", me), "load your calendars");
+  return { admin: powers.admin, me, calendars: mine.map((m) => m.calendar_id) };
 }
 
 /** The calendars the Book dialog offers this member on the client (contact, deal and Conversations pages). */
@@ -128,6 +144,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
   const contactById = new Map((contacts ? rows(contacts, "load the contacts") : []).map((k) => [k.id, k]));
   const dealById = new Map((deals ? rows(deals, "load the deals") : []).map((d) => [d.id, d]));
   const calendarById = new Map(read.all.map((c) => [c.id, c]));
+  const viewer = viewerOf(read);
   const serviceById = new Map(read.services.map((s) => [s.id, s]));
   const email = (id: string) => read.emails.get(id) || FORMER;
 
@@ -139,8 +156,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
     const service = a.service_id ? serviceById.get(a.service_id) : undefined;
     const deal = a.opportunity_id ? dealById.get(a.opportunity_id) : undefined;
     const open = a.status === "booked" || a.status === "confirmed";
-    const canChange =
-      read.admin || a.assigned_user_id === read.me || (!a.calendar_id && !a.assigned_user_id) || (!!cal && cal.members.includes(read.me));
+    const canChange = mayChange({ calendarId: a.calendar_id, assignedUserId: a.assigned_user_id }, viewer);
     return {
       id: a.id,
       title: a.title,

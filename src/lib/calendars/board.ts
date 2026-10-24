@@ -244,6 +244,18 @@ export type BoardAppointment = {
   canMove: boolean; // booked or confirmed, on a calendar with its person: moves to that person's free times
 };
 
+// ---------------------------------------------------------------- who may change an appointment
+
+/** The signed-in member as appointment_may_change sees them: an owner or admin of the client, their user id, the calendars they are on. */
+export type Viewer = { admin: boolean; me: string; calendars: number[] };
+/**
+ * Whether the viewer may change an appointment (status, notes, move, cancel): the database's private.appointment_may_change, the one rule
+ * the Calendar's panel and the contact and deal pages' Mark buttons show by (fix round 1, EN386 (3)); the database refuses anyone else
+ * (BK022). Owners and admins, its person, someone on its calendar, or anyone for one with no calendar and no person.
+ */
+export const mayChange = (a: { calendarId: number | null; assignedUserId: string | null }, v: Viewer): boolean =>
+  v.admin || a.assignedUserId === v.me || (a.calendarId === null && a.assignedUserId === null) || (a.calendarId !== null && v.calendars.includes(a.calendarId));
+
 // ---------------------------------------------------------------- the page's address
 
 export type BoardParams = { view: View; date: string; cal: string[]; who: string[]; status?: string; from?: string; to?: string };
