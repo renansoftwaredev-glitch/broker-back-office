@@ -46,7 +46,7 @@ test("a wrong code shows an error and stays on /mfa", async ({ page }) => {
 });
 
 // C172: a request to the Auth server that gets no answer (a dropped connection) while the code page reads the authenticator is not a
-// sign-out. It sent the person back to an empty sign-in form with no word of why; three full e2e runs lost a sign-in that way.
+// sign-out. It sent the person back to an empty sign-in form with no word of why; two full e2e runs lost a sign-in that way.
 test("a failed authenticator read keeps the code page, and Verify reads it again", async ({ page }) => {
   const { email, password, totpSecret } = owner();
   let drop = true;
