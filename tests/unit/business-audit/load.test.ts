@@ -63,6 +63,7 @@ test("listAudits counts open gaps and finished automated checks, newest first", 
 
 test("reason codes read in words, an unknown one plainly", () => {
   expect(reasonWords("ROBOTS_DISALLOWED")).toBe("The site asks automated readers not to read this page");
+  expect(reasonWords("OPTED_OUT")).toBe("The site is on the opt-out list"); // fix round 1, M1: skipped at claim time
   expect(reasonWords("READER_HTTP_503")).toBe("The site answered with an error (503)");
   expect(reasonWords("SPEED_TIMEOUT")).toBe("Google's speed test did not answer");
   expect(reasonWords("WHATEVER")).toBe("Something went wrong");

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(30);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -48,6 +48,15 @@ select is((select string_agg(distinct url, ',') from claimed), 'https://lumen.ex
 select is((select count(*) from business_audit_claim(array['search', 'booking', 'tools', 'offers', 'basics', 'industry', 'social'], 5)), 7::bigint,
   'a leased check is not claimed again: the next claim takes the other audit''s');
 select is((select count(*) from business_audit_claim(array['search'], 5)), 0::bigint, 'and then nothing is left of those keys');
+
+-- fix round 1, M1: a site opted out after its audit started is not read: its due checks of the claimed keys are skipped at claim time
+insert into business_audit_optouts (agency_id, domain) select id, 'harbor.example' from agencies where name = 'agency-1';
+select is((select array_agg(audit_id) from business_audit_claim(array['speed'], 5)), (select array[au1] from fx),
+  'the claim never hands the worker a site opted out after its audit started');
+select is((select array_agg(check_key || ':' || status || ':' || coalesce(reason_code, '') order by check_key) from business_audit_checks
+           where audit_id = (select au2 from fx) and check_key in ('speed', 'answers')),
+  array['answers:queued:', 'speed:skipped:OPTED_OUT'], 'its due checks of the claimed keys are skipped as opted out');
+delete from business_audit_optouts where domain = 'harbor.example';
 
 -- a stale lease writes nothing (R44)
 select lives_ok($$select business_audit_check_save((select a from fx), (select id from claimed where check_key = 'booking'), '2000-01-01', 'done', null, '{}', 0, '[]', '[]')$$,
