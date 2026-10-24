@@ -57,13 +57,14 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
     opener.current = document.activeElement as HTMLElement | null;
     setSelected(id);
   };
-  // closed: back to its opener, or (fix round 1, M3) when that is gone (a cancelled appointment leaves the grid) to the grid's tab stop
+  // closed: back to its opener; when that is gone (a cancelled appointment leaves the grid and the agenda, fix round 1, M3) or not on screen,
+  // the grid's tab stop; on a phone, where the grid is not drawn, the range's heading (fix round 2, m3): always something visible
   const closePanel = () => {
     setSelected(null);
     setKept(null);
     requestAnimationFrame(() => {
-      const back = opener.current?.isConnected ? opener.current : (document.querySelector<HTMLElement>('[data-col][tabindex="0"]') ?? document.querySelector<HTMLElement>("main h2"));
-      back?.focus();
+      const shown = (el: HTMLElement | null | undefined): el is HTMLElement => !!el && el.isConnected && el.getClientRects().length > 0;
+      [opener.current, document.querySelector<HTMLElement>('[data-col][tabindex="0"]'), document.getElementById("calendar-range")].find(shown)?.focus();
     });
   };
   // the opened appointment as it was when cancelled: the grid drops it, the panel stays on it with focus on its name (fix round 1, M3)
@@ -136,7 +137,9 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
                 </Link>
               </>
             )}
-            <h2 className="ml-1.5 font-heading text-xl leading-7 font-semibold tracking-[-0.005em] whitespace-nowrap max-md:text-lg">{title}</h2>
+            <h2 id="calendar-range" tabIndex={-1} className="ml-1.5 font-heading text-xl leading-7 font-semibold tracking-[-0.005em] whitespace-nowrap focus-visible:outline-none max-md:text-lg">
+              {title}
+            </h2>
             <span className="meta tabular-nums max-md:hidden">{count}</span>
             <nav aria-label="View" className="ml-auto inline-flex rounded-md bg-secondary p-0.5 max-md:ml-0 max-md:w-full">
               {VIEWS.map((v) => (

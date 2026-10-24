@@ -265,6 +265,15 @@ test.describe.serial("calendar page", () => {
     await axe(page);
     await main(page).getByRole("button", { name: "Back to the calendar" }).click();
     await expect(main(page).getByRole("complementary")).toHaveCount(0);
+    // fix round 2 (m3): cancelled on a phone, its agenda row is gone; Back puts focus on something on screen (the range's heading)
+    await main(page).getByRole("button", { name: /^7:00 PM, Kim Booker, / }).click();
+    const kim = main(page).getByRole("complementary", { name: "Kim Booker" });
+    await kim.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("dialog", { name: "Cancel Kim Booker's appointment?" }).getByRole("button", { name: "Cancel appointment" }).click();
+    await expect(kim.getByRole("heading", { name: "Kim Booker" })).toBeFocused();
+    await main(page).getByRole("button", { name: "Back to the calendar" }).click();
+    await expect(page.locator(":focus")).toBeVisible();
+    await expect(main(page).getByRole("heading", { level: 2, name: /\d{4}$/ })).toBeFocused();
     await main(page).getByLabel("Calendar", { exact: true }).selectOption({ label: "Install estimate" });
     await expect(page).toHaveURL(/cal=\d+/);
     await expect(main(page).getByRole("button", { name: /Otto Ownercal, / })).toHaveCount(0);
