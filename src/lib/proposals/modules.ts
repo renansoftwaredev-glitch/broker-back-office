@@ -39,8 +39,8 @@ const registry: Record<ModuleKey, ModuleEntry> = {
   attribution: { name: "Lead-source tracking and reports", roadmap: "reporting and attribution", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // GR §6 "website and funnel builder", "domain management", "forms, surveys and quizzes".
   website_forms: { name: "Website and intake forms", roadmap: "website and intake forms", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
-  // GR §6 "booking calendars".
-  calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "booking calendars". Live with the Calendar page and Book from the record (Task R5a-3).
+  calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" },
   // GR §6 "payments and invoicing"; FR66.
   billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // GR §6 "API access" [A: the module is wider than API access].

@@ -25,6 +25,7 @@ const CASES: Case[] = [
   { from: home, click: menu("Contacts"), title: "Contacts" },
   { from: () => `${home()}/contacts`, click: link("Lena Loader"), title: "Contact" },
   { from: home, click: menu("Deals"), title: "Deals" },
+  { from: home, click: menu("Calendar"), title: "Calendar" }, // Task R5a-3
   { from: () => `${home()}/pipelines?view=list`, click: link("Loader deal"), title: "Deal" },
   { from: home, click: menu("Workflows"), title: "Workflows" },
   { from: () => `${home()}/workflows`, click: link("Loader workflow"), title: "Workflow" },

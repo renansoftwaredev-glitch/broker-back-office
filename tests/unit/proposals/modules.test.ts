@@ -37,9 +37,10 @@ test("the lender hub is live once lender matching ships (Funding Task 25), deliv
   expect(moduleStatusText(MODULES.lender_hub)).toBe("Live");
 });
 
-test("only crm and the lender hub are live, delivered by Trifecta", () => {
-  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "lender_hub"]);
+test("only crm, the calendar (Task R5a-3: the Calendar page and Book from the record) and the lender hub are live, delivered by Trifecta", () => {
+  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "calendar", "lender_hub"]);
   expect(MODULES.crm.delivered_on).toBe("trifecta");
+  expect(MODULES.calendar).toEqual({ name: "Calendar and booking", roadmap: "calendar and booking", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/calendar/page.tsx", ghl: "included" });
 });
 
 test("the registry, its key list and the text-back matcher are frozen", () => {

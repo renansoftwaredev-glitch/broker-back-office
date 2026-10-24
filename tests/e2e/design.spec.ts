@@ -81,7 +81,7 @@ test("a form error names the problem with an icon", async ({ page }) => {
 
 // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
 // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
-const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals", "reviews", "connections", "templates", "results", "conversations"]); // Home links to connections, templates (Task 96) and results (Task 91); the menu to conversations (R4a-1)
+const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals", "reviews", "connections", "templates", "results", "conversations", "calendar"]); // Home links to connections, templates (Task 96) and results (Task 91); the menu to conversations (R4a-1) and the calendar (R5a-3)
 const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client", "status", "mine"]);
 function hrefProblem(href: string): string | null {
   const [path = "", query, ...more] = href.split("?");
@@ -435,7 +435,7 @@ test.describe.serial("design pass", () => {
     const nav = page.getByRole("navigation", { name: "Main" });
     // Task 96: inside a client the menu holds the client's jobs, grouped, with Settings and Agency HQ pinned; no agency item
     // Workflows' name carries its needs-attention count once there is one (Task 96 review M11), Conversations its unread count (R4a-1)
-    for (const name of ["Home", "Results", "Contacts", "Deals", "Conversations", "Reviews", "Workflows", "Approvals", "Payments", "Documents", "Settings", "Agency HQ"])
+    for (const name of ["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Payments", "Documents", "Settings", "Agency HQ"])
       await expect(nav.getByRole("link", name === "Workflows" || name === "Conversations" ? { name: new RegExp(`^${name}`) } : { name, exact: true })).toBeVisible();
     for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Plans and prices", "Team", "Audit log", "State rules", "Site opt-outs", "Incidents"])
       await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);

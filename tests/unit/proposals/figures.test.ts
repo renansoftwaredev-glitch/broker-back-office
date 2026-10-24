@@ -42,8 +42,11 @@ function citations(): { cite: Cite; list: SourceRef[] } {
 }
 const roiOf = (key: string) => loadAllPacks().find((p) => p.key === key)!.roi!;
 const est = (roi: RoiBlock, key: string) => roi.estimates.find((e) => e.key === key)!;
+// exactly these modules live, whatever the registry says today (Task R5a-3 made the calendar live)
 const live = (...keys: ModuleKey[]): ModuleRegistry =>
-  Object.fromEntries(MODULE_KEYS.map((k) => [k, { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : {}) }])) as ModuleRegistry;
+  Object.fromEntries(
+    MODULE_KEYS.map((k) => [k, { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : { status: "planned", delivered_on: null, evidence: null }) }]),
+  ) as ModuleRegistry;
 // PG8: the draft stores each typed figure as the business's own.
 const own = (typed: Record<string, string>): Record<string, OwnFigure> => Object.fromEntries(Object.entries(typed).map(([k, value]) => [k, { value, basis: "business" }]));
 const run = (key: string, typed: Record<string, string>, estimate: string, roi: RoiBlock = roiOf(key)) => {
