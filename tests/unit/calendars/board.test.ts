@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  agendaName,
   anywayQuestion,
+  appointmentName,
+  chunk,
+  countWords,
+  freeLabel,
+  freeName,
   BOARD_WORDS,
   bookedWords,
   freeCells,
   lanes,
   localSpot,
   mayChange,
+  moveCalendars,
   offHours,
   rangeTitle,
   STATUS_WORDS,
@@ -107,6 +114,36 @@ describe("calendar board", () => {
     expect(mayChange({ calendarId: 3, assignedUserId: "luis" }, { ...staff, admin: true })).toBe(true);
   });
 
+  it("names a free time and an appointment starting with the words on screen (fix round 1, M2: WCAG 2.5.3 label in name)", () => {
+    const cell = { day: "2026-10-23", min: 840, startsAt: "2026-10-23T19:00:00.000Z", options: [{ calendarId: 2, member: "dana" }] };
+    const who = { calendars: new Map([[2, "Install estimate"]]), emails: new Map([["dana", "dana@example.test"]]) };
+    expect(freeLabel(cell, "America/Chicago")).toBe("Book 2:00 PM");
+    expect(freeName(cell, "America/Chicago", who)).toBe("Book 2:00 PM, Friday, October 23: Install estimate with dana@example.test");
+    const a = {
+      title: "Diagnostic visit", status: "booked", day: "2026-10-22", when: "8:00 to 9:00 AM", startsAt: "2026-10-22T13:00:00.000Z",
+      contact: { id: 1, name: "Terrence Sandoval", phone: null, email: null }, calendar: { id: 2, name: "Diagnostic visit", color: "blue" },
+      person: { userId: "m", email: "marcus@example.test" },
+    };
+    expect(appointmentName(a)).toBe("Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, booked");
+    expect(agendaName(a, "America/Chicago")).toBe("8:00 AM, Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, booked");
+  });
+
+  it("reads ids in chunks, and says when a view stopped at its cap (fix round 1, M5)", () => {
+    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(chunk([], 200)).toEqual([]);
+    expect(countWords("week", 14, 1, false)).toBe("14 appointments · 1 no-show");
+    expect(countWords("week", 1000, 0, true)).toBe("The first 1,000 appointments: narrow the calendars or people to see the rest");
+    expect(countWords("list", 500, 0, true)).toBe("The first 500 appointments: narrow the dates to see the rest");
+  });
+
+  it("moves an appointment on its own calendar, even one this member cannot book on (fix round 1, M8: taken when Move opens)", () => {
+    const booking = [{ id: 2, name: "Install estimate", color: "violet", type: "personal", minNoticeMin: 0, maxDaysAhead: 60, lengthMin: 60, services: [], members: [{ userId: "dana", email: "d@x" }] }];
+    expect(moveCalendars(booking, { calendar: { id: 2, name: "Install estimate", color: "violet" }, person: { userId: "dana", email: "d@x" }, minutes: 45 })).toBe(booking);
+    expect(moveCalendars(booking, { calendar: { id: 9, name: "Diagnostic visit", color: "blue" }, person: { userId: "luis", email: "l@x" }, minutes: 60 })).toEqual([
+      { id: 9, name: "Diagnostic visit", color: "blue", type: "personal", minNoticeMin: 0, maxDaysAhead: 365, lengthMin: 60, services: [], members: [{ userId: "luis", email: "l@x" }] },
+    ]);
+  });
+
   it("says how an appointment was booked", () => {
     expect(bookedWords("staff", "2026-10-20T15:00:00Z", "America/Chicago")).toBe("Booked by the team on Tue, Oct 20.");
     expect(bookedWords("google", "2026-10-20T15:00:00Z", "America/Chicago")).toBe("From Google Calendar, Tue, Oct 20.");
@@ -117,6 +154,8 @@ describe("calendar board", () => {
     const words = [
       ...Object.values(BOARD_WORDS),
       ...Object.values(STATUS_WORDS),
+      countWords("week", 1000, 0, true),
+      countWords("list", 500, 0, true),
       ...["BK014", "BK015", "BK016", "BK017", "BK018"].map((code) => anywayQuestion(code, cal, "Northside")),
       ...["staff", "booking_page", "ai", "google", "calendly", "calcom"].map((via) => bookedWords(via, "2026-10-20T15:00:00Z", "UTC")),
     ];

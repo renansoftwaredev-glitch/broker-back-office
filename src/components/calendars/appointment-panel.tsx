@@ -16,16 +16,19 @@ import { Modal, openModal } from "./shared";
 // person) and Cancel (with a reason, appointment_cancel); the contact's phone and email, the service and its price; the deal; the team's
 // notes; how it was booked; and the contact page. Staff see the buttons only on appointments they may change (the database checks again).
 // From 1280 px it is the board's right-hand column, below the board under that, and on a phone it takes the screen with a way back.
-export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, say }: {
+export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCancelled, say }: {
   a: BoardAppointment;
   clientId: number;
   zoneWords: string;
   onClose: () => void;
   onMove: () => void;
+  onCancelled: (reason: string) => void;
   say: (words: string) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const [status, setStatus] = useState(a.status);
+  // the status chosen in the select, until it is saved; otherwise the appointment's own (so a cancel or a save shows at once)
+  const [chosen, setChosen] = useState<string | null>(null);
+  const status = chosen ?? a.status;
   const [cancelling, setCancelling] = useState(false);
   const statusSave = useSubmit();
   const notesSave = useSubmit();
@@ -36,7 +39,9 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, say 
   async function saveStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status === a.status) return;
-    if ((await statusSave.submit(() => markAppointment({ id: a.id, status: status as "booked" }))) !== null) say(`${name}: ${STATUS_WORDS[status]!.toLowerCase()}.`);
+    if ((await statusSave.submit(() => markAppointment({ id: a.id, status: status as "booked" }))) === null) return;
+    setChosen(null);
+    say(`${name}: ${STATUS_WORDS[status]!.toLowerCase()}.`);
   }
   async function saveNotes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,7 +95,7 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, say 
 
       {a.canChange ? (
         <form method="post" onSubmit={saveStatus} className="flex flex-col gap-2">
-          <SelectField label="Status" id="appointment-status" value={status} onChange={(e) => setStatus(e.target.value)} error={statusSave.error}>
+          <SelectField label="Status" id="appointment-status" value={status} onChange={(e) => setChosen(e.target.value)} error={statusSave.error}>
             {a.status === "cancelled" && <option value="cancelled">Cancelled</option>}
             {["booked", "confirmed", "completed", "no_show"].map((s) => (
               <option key={s} value={s}>
@@ -194,12 +199,24 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, say 
         )}
       </section>
 
-      {cancelling && <CancelDialog a={a} name={name} onClosed={() => setCancelling(false)} onCancelled={() => say(`${name}: cancelled.`)} />}
+      {cancelling && (
+        <CancelDialog
+          a={a}
+          name={name}
+          onClosed={() => setCancelling(false)}
+          onCancelled={(reason) => {
+            onCancelled(reason);
+            say(`${name}: cancelled.`);
+            // fix round 1 (M3): its Cancel button is gone with its status, so focus goes to its name, not to the page
+            requestAnimationFrame(() => heading.current?.focus());
+          }}
+        />
+      )}
     </aside>
   );
 }
 
-function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment; name: string; onClosed: () => void; onCancelled: () => void }) {
+function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment; name: string; onClosed: () => void; onCancelled: (reason: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, fieldErrors, submit } = useSubmit();
   useEffect(() => openModal(dialog), []);
@@ -208,7 +225,7 @@ function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment;
     const reason = String(new FormData(event.currentTarget).get("cancel-reason") ?? "");
     if ((await submit(() => cancelAppointment({ id: a.id, reason }))) === null) return;
     dialog.current?.close();
-    onCancelled();
+    onCancelled(reason.trim());
   }
   return (
     <Modal dialog={dialog} title={`Cancel ${name}'s appointment?`} sub={`${dayShort(a.day)} · ${a.when}. Its time opens for booking again.`} onClose={onClosed}>

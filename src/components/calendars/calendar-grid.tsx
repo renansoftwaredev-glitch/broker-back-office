@@ -5,18 +5,23 @@ import Link from "next/link";
 import type { KeyboardEvent } from "react";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import {
+  agendaName,
+  appointmentName,
   BOARD_WORDS,
   type BoardAppointment,
   clock,
   dayLong,
   dayShort,
   type FreeCell,
+  freeLabel,
+  freeName,
   gridHours,
   lanes,
   offHours,
   shortName,
   STATUS_WORDS,
   tint,
+  type Who,
 } from "@/lib/calendars/board";
 import { cn } from "cn";
 
@@ -24,19 +29,12 @@ import { cn } from "cn";
 // an hour 48 px; the business's closed hours shaded; appointments side by side where they overlap; a free time shows "Book 2:00" where the
 // pointer or focus is), the Month grid (each day opens the Day view; a day with no free time says why, from the slot engine), and the phone's
 // agenda (no sideways scroll). The grids are one tab stop each: the arrow keys move between times and days (Month: days), Enter opens or
-// books. Every appointment and free time is named in full: the day, the time, the calendar, the person and the contact.
+// books. Every appointment and free time is named in full: the day, the time, the calendar, the person and the contact, starting with
+// the words it shows (fix round 1, M2: WCAG 2.5.3). Every button is at least 24 px tall (M4: WCAG 2.5.8): a short appointment's block
+// grows past its end, over the next half hour.
 
 const HOUR_PX = 48;
-export type Who = { calendars: Map<number, string>; emails: Map<string, string> };
-
-/** An appointment's full name for assistive tech. */
-export const appointmentName = (a: BoardAppointment) =>
-  [a.contact?.name ?? a.title, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`, a.person && `with ${a.person.email}`, (STATUS_WORDS[a.status] ?? a.status).toLowerCase()]
-    .filter(Boolean)
-    .join(", ");
-
-const freeName = (cell: FreeCell, timeZone: string, who: Who) =>
-  `Book ${dayLong(cell.day)} at ${clock(cell.startsAt, timeZone)}: ${cell.options.map((o) => `${who.calendars.get(o.calendarId) ?? ""} with ${who.emails.get(o.member) ?? ""}`).join(", ")}`;
+const MIN_TARGET_PX = 24;
 
 // Arrow keys between the grid's buttons (roving tab stop): up and down within a day by time, left and right to the nearest time of the next
 // day that has one. `month`: the days in order, up and down a week.
@@ -152,7 +150,7 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
                   const tone = blockTone(a, nowIso);
                   const h = top(a.endMin) - top(a.startMin);
                   return (
-                    <li key={a.id} className={cn("absolute", selected === a.id ? "z-[3]" : "z-[1]")} style={{ top: top(a.startMin) + 1, height: h - 2, left: `calc(${(a.lane / a.lanes) * 100}% + 3px)`, width: `calc(${100 / a.lanes}% - 8px)` }}>
+                    <li key={a.id} className={cn("absolute", selected === a.id ? "z-[3]" : "z-[1]")} style={{ top: top(a.startMin) + 1, height: Math.max(h - 2, MIN_TARGET_PX), left: `calc(${(a.lane / a.lanes) * 100}% + 3px)`, width: `calc(${100 / a.lanes}% - 8px)` }}>
                       <button
                         type="button"
                         data-col={i}
@@ -168,7 +166,7 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
                         )}
                         style={a.calendar ? tint(a.calendar.color, tone !== "up") : { background: "var(--card)", borderColor: "var(--border)" }}
                       >
-                        <b aria-hidden="true" className="max-w-full truncate font-semibold">{shortName(a.contact?.name ?? a.title)}</b>
+                        <b aria-hidden="true" className="max-w-full truncate font-semibold">{a.contact?.name ?? a.title}</b>
                         {tone === "noshow" ? (
                           <span aria-hidden="true" className="inline-flex items-center gap-1 font-semibold whitespace-nowrap text-destructive">
                             <UserX className="size-3.5" />
@@ -200,10 +198,10 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
                     aria-label={freeName(c, timeZone, who)}
                     onClick={() => onBook(c)}
                     className="absolute inset-x-[3px] z-[2] flex items-center justify-center gap-1 rounded-md border-[1.5px] border-dashed border-brand bg-brand-soft text-xs font-semibold text-brand-strong opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100"
-                    style={{ top: top(c.min) + 1, height: (30 / 60) * HOUR_PX - 2 }}
+                    style={{ top: top(c.min), height: Math.max((30 / 60) * HOUR_PX, MIN_TARGET_PX) }}
                   >
                     <Plus aria-hidden="true" className="size-3.5" />
-                    {`Book ${clock(c.startsAt, timeZone).replace(/ [AP]M$/, "")}`}
+                    {freeLabel(c, timeZone)}
                   </button>
                 ))}
               {d === today && nowMin >= span.start * 60 && nowMin <= span.end * 60 && (
@@ -344,7 +342,7 @@ export function Agenda({ days, today, appointments, hours, nowIso, timeZone, fol
                 )}
                 <button
                   type="button"
-                  aria-label={appointmentName(a)}
+                  aria-label={agendaName(a, timeZone)}
                   aria-current={selected === a.id || undefined}
                   onClick={() => onOpen(a.id)}
                   className="grid min-h-15 w-full grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-3 p-3 text-left hover:bg-accent aria-[current]:bg-secondary"

@@ -8,12 +8,27 @@ import { PageHeader } from "@/components/page-header";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
-import { BOARD_WORDS, type BoardAppointment, boardHref, type BoardParams, dayShort, type FreeCell, STATUS_WORDS, stepDate, tint, VIEWS } from "@/lib/calendars/board";
+import {
+  appointmentName,
+  BOARD_WORDS,
+  type BoardAppointment,
+  boardHref,
+  type BoardParams,
+  type BookCalendar,
+  countWords,
+  dayShort,
+  type FreeCell,
+  moveCalendars,
+  STATUS_WORDS,
+  stepDate,
+  tint,
+  VIEWS,
+} from "@/lib/calendars/board";
 import type { CalendarBoardData } from "@/lib/data/calendar-board";
 import { cn } from "cn";
 import { AppointmentPanel } from "./appointment-panel";
 import { BookDialog, type BookContext, type MoveTarget } from "./book-dialog";
-import { Agenda, appointmentName, MonthGrid, statusChip, TimeGrid } from "./calendar-grid";
+import { Agenda, MonthGrid, statusChip, TimeGrid } from "./calendar-grid";
 
 // The Calendar page (Task R5a-3): the header (Calendar settings for owners and admins, Book appointment), the toolbar (Today, back, the
 // range, forward, its count, Day / Week / Month / List), the filters (calendars and people as chips; on a phone two choices; the List view's
@@ -42,22 +57,29 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
     opener.current = document.activeElement as HTMLElement | null;
     setSelected(id);
   };
+  // closed: back to its opener, or (fix round 1, M3) when that is gone (a cancelled appointment leaves the grid) to the grid's tab stop
   const closePanel = () => {
     setSelected(null);
-    requestAnimationFrame(() => opener.current?.isConnected && opener.current.focus());
+    setKept(null);
+    requestAnimationFrame(() => {
+      const back = opener.current?.isConnected ? opener.current : (document.querySelector<HTMLElement>('[data-col][tabindex="0"]') ?? document.querySelector<HTMLElement>("main h2"));
+      back?.focus();
+    });
   };
-  const [book, setBook] = useState<{ preset?: { calendarId?: number; startsAt?: string }; move?: MoveTarget } | null>(null);
+  // the opened appointment as it was when cancelled: the grid drops it, the panel stays on it with focus on its name (fix round 1, M3)
+  const [kept, setKept] = useState<BoardAppointment | null>(null);
+  // M8: Move's calendars are taken when it opens, so a page read again under the open dialog cannot take them away
+  const [book, setBook] = useState<{ preset?: { calendarId?: number; startsAt?: string }; move?: MoveTarget; calendars?: BookCalendar[] } | null>(null);
   const [said, setSaid] = useState("");
   const href = (p: Partial<BoardParams>) => boardHref(base, { ...params, ...p });
   const who = useMemo(() => ({ calendars: new Map(data.calendars.map((c) => [c.id, c.name])), emails: new Map(Object.entries(data.emails)) }), [data]);
-  const open = data.appointments.find((a) => a.id === selected) ?? null;
+  const open = data.appointments.find((a) => a.id === selected) ?? (kept?.id === selected ? kept : null);
   const ctx: BookContext = { clientId, timeZone, business, calendars: data.booking };
   const { view } = params;
   const viewWords = VIEWS.find((v) => v.key === view)!.words;
   const shown = data.appointments.filter((a) => a.status !== "cancelled");
   const noShows = shown.filter((a) => a.status === "no_show").length;
-  const count = `${shown.length === 1 ? "1 appointment" : `${shown.length} appointments`}${noShows ? ` · ${noShows} no-show${noShows === 1 ? "" : "s"}` : ""}`;
-  const listCount = `${data.appointments.length === 1 ? "1 appointment" : `${data.appointments.length} appointments`}${data.more ? `, the first ${data.appointments.length}: narrow the dates to see the rest` : ""}`;
+  const count = countWords(view, view === "list" ? data.appointments.length : shown.length, view === "list" ? 0 : noShows, data.more);
 
   const openBook = (preset?: { calendarId?: number; startsAt?: string }) => {
     setSaid("");
@@ -115,7 +137,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
               </>
             )}
             <h2 className="ml-1.5 font-heading text-xl leading-7 font-semibold tracking-[-0.005em] whitespace-nowrap max-md:text-lg">{title}</h2>
-            <span className="meta tabular-nums max-md:hidden">{view === "list" ? listCount : count}</span>
+            <span className="meta tabular-nums max-md:hidden">{count}</span>
             <nav aria-label="View" className="ml-auto inline-flex rounded-md bg-secondary p-0.5 max-md:ml-0 max-md:w-full">
               {VIEWS.map((v) => (
                 <Link
@@ -131,7 +153,8 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
             </nav>
           </div>
           {/* the view and range, announced when they change (the page is read again; this line stays and its words change) */}
-          <p role="status" className="sr-only">{`${viewWords} view, ${title}: ${view === "list" ? listCount : count}`}</p>
+          <p role="status" className="sr-only">{`${viewWords} view, ${title}: ${count}`}</p>
+          {data.more && <p className="meta px-4 pb-2 md:hidden">{count}</p>}
 
           {view === "list" ? (
             <ListFilters base={base} params={params} data={data} />
@@ -175,14 +198,22 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
             clientId={clientId}
             zoneWords={zoneWords}
             onClose={closePanel}
-            onMove={() => open.calendar && open.person && setBook({ move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt } })}
+            onMove={() =>
+              open.calendar &&
+              open.person &&
+              setBook({
+                move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt },
+                calendars: moveCalendars(data.booking, { calendar: open.calendar, person: open.person, minutes: open.minutes }),
+              })
+            }
+            onCancelled={(reason) => setKept({ ...open, status: "cancelled", cancelReason: reason || null, canMove: false })}
             say={say}
           />
         )}
       </div>
       {book && (
         <BookDialog
-          ctx={book.move && !data.booking.some((c) => c.id === book.move!.calendarId) ? { ...ctx, calendars: [moveOnly(open!)] } : ctx}
+          ctx={book.calendars ? { ...ctx, calendars: book.calendars } : ctx}
           preset={book.preset}
           move={book.move}
           onClose={() => setBook(null)}
@@ -192,12 +223,6 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
     </div>
   );
 }
-
-// A move on a calendar the member may not book on (round robin, before R5c) still moves to that person's free times
-const moveOnly = (a: BoardAppointment) => ({
-  id: a.calendar!.id, name: a.calendar!.name, color: a.calendar!.color, type: "personal", minNoticeMin: 0, maxDaysAhead: 365, lengthMin: a.minutes, services: [],
-  members: a.person ? [a.person] : [],
-});
 
 function ChipFilters({ base, params, data, zoneWords }: { base: string; params: BoardParams; data: CalendarBoardData; zoneWords: string }) {
   const hidden = (

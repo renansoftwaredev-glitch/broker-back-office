@@ -3,6 +3,7 @@ import {
   type BoardAppointment,
   type BookCalendar,
   bookedWords,
+  chunk,
   dayLong,
   type FreeCell,
   freeCells,
@@ -28,6 +29,7 @@ type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 const BOOKABLE = new Set(["personal", "service_menu"]); // round robin and class book in R5c (BK003)
 const ROWS = 1000; // [A] appointments a grid view reads; the list says when there are more
 export const LIST_ROWS = 500;
+const ID_CHUNK = 200; // [A] ids an `in (...)` read takes at once
 const FORMER = "Someone no longer on this client";
 
 async function readCalendars(supabase: Supabase, clientId: number) {
@@ -116,7 +118,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
     .lt("starts_at", to)
     .order("starts_at")
     .order("id")
-    .limit(list ? LIST_ROWS + 1 : ROWS);
+    .limit((list ? LIST_ROWS : ROWS) + 1);
   // the calendars asked for (owners and admins: "No calendar" too); staff with none asked for: their calendars' and their own appointments
   const ids = chosenCalendars.map((c) => c.id);
   const allowed =
@@ -132,17 +134,20 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
   if (!list) ask = ask.neq("status", "cancelled"); // the grid shows the time people hold; the list shows every status
   else if (query.status) ask = ask.eq("status", query.status);
   const found = rows(await ask, "load the appointments");
-  const more = list && found.length > LIST_ROWS;
-  const appointments = found.slice(0, list ? LIST_ROWS : ROWS);
+  // fix round 1 (M5): every view says when it stopped at its cap
+  const cap = list ? LIST_ROWS : ROWS;
+  const more = found.length > cap;
+  const appointments = found.slice(0, cap);
 
   const contactIds = [...new Set(appointments.map((a) => a.contact_id))];
   const dealIds = [...new Set(appointments.flatMap((a) => (a.opportunity_id ? [a.opportunity_id] : [])))];
+  // fix round 1 (M5): the ids in chunks, so a read of up to 1,000 stays a short address
   const [contacts, deals] = await Promise.all([
-    contactIds.length ? supabase.from("contacts").select("id, first_name, last_name, phone, email").eq("client_id", clientId).in("id", contactIds) : null,
-    dealIds.length ? supabase.from("opportunities").select("id, name").eq("client_id", clientId).in("id", dealIds) : null,
+    Promise.all(chunk(contactIds, ID_CHUNK).map((ids) => supabase.from("contacts").select("id, first_name, last_name, phone, email").eq("client_id", clientId).in("id", ids))),
+    Promise.all(chunk(dealIds, ID_CHUNK).map((ids) => supabase.from("opportunities").select("id, name").eq("client_id", clientId).in("id", ids))),
   ]);
-  const contactById = new Map((contacts ? rows(contacts, "load the contacts") : []).map((k) => [k.id, k]));
-  const dealById = new Map((deals ? rows(deals, "load the deals") : []).map((d) => [d.id, d]));
+  const contactById = new Map(contacts.flatMap((read) => rows(read, "load the contacts")).map((k) => [k.id, k]));
+  const dealById = new Map(deals.flatMap((read) => rows(read, "load the deals")).map((d) => [d.id, d]));
   const calendarById = new Map(read.all.map((c) => [c.id, c]));
   const viewer = viewerOf(read);
   const serviceById = new Map(read.services.map((s) => [s.id, s]));

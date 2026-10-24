@@ -244,6 +244,44 @@ export type BoardAppointment = {
   canMove: boolean; // booked or confirmed, on a calendar with its person: moves to that person's free times
 };
 
+// ---------------------------------------------------------------- names, counts and reads (fix round 1: M2, M5)
+
+type Named = Pick<BoardAppointment, "title" | "status" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person">;
+/** An appointment's full name for assistive tech, starting with the name the block shows (WCAG 2.5.3). */
+export const appointmentName = (a: Named) =>
+  [a.contact?.name ?? a.title, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`, a.person && `with ${a.person.email}`, (STATUS_WORDS[a.status] ?? a.status).toLowerCase()]
+    .filter(Boolean)
+    .join(", ");
+/** The phone agenda's row shows its time first, so its name does too. */
+export const agendaName = (a: Named, timeZone: string) => `${clock(a.startsAt, timeZone)}, ${appointmentName(a)}`;
+
+export type Who = { calendars: Map<number, string>; emails: Map<string, string> };
+/** What a free time shows: "Book 2:00 PM". */
+export const freeLabel = (cell: FreeCell, timeZone: string) => `Book ${clock(cell.startsAt, timeZone)}`;
+/** Its full name, starting with what it shows: "Book 2:00 PM, Friday, October 23: Install estimate with dana@…". */
+export const freeName = (cell: FreeCell, timeZone: string, who: Who) =>
+  `${freeLabel(cell, timeZone)}, ${dayLong(cell.day)}: ${cell.options.map((o) => `${who.calendars.get(o.calendarId) ?? ""} with ${who.emails.get(o.member) ?? ""}`).join(", ")}`;
+
+/** A list in pieces of `size` (an `in (…)` read of many ids stays a short address). */
+export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/** The count beside the range, or, when the view's read stopped at its cap, that it did and how to see the rest. */
+export function countWords(view: View, n: number, noShows: number, more: boolean): string {
+  if (more) return `The first ${n.toLocaleString("en-US")} appointments: narrow the ${view === "list" ? "dates" : "calendars or people"} to see the rest`;
+  const words = n === 1 ? "1 appointment" : `${n.toLocaleString("en-US")} appointments`;
+  return noShows ? `${words} · ${noShows === 1 ? "1 no-show" : `${noShows} no-shows`}` : words;
+}
+
+/** The calendars Move offers, fixed when Move opens (fix round 1, M8): the member's bookable ones when the appointment's calendar is among
+ *  them; else (round robin or class, before R5c) that calendar alone, with the appointment's person, to move to their free times. */
+export function moveCalendars(
+  booking: BookCalendar[],
+  a: { calendar: { id: number; name: string; color: string }; person: { userId: string; email: string }; minutes: number },
+): BookCalendar[] {
+  if (booking.some((c) => c.id === a.calendar.id)) return booking;
+  return [{ id: a.calendar.id, name: a.calendar.name, color: a.calendar.color, type: "personal", minNoticeMin: 0, maxDaysAhead: 365, lengthMin: a.minutes, services: [], members: [a.person] }];
+}
+
 // ---------------------------------------------------------------- who may change an appointment
 
 /** The signed-in member as appointment_may_change sees them: an owner or admin of the client, their user id, the calendars they are on. */
