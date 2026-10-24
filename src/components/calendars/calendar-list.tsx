@@ -11,13 +11,14 @@ import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { RowMenu } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
 import { archiveCalendar, deleteCalendar, duplicateCalendar } from "@/lib/actions/calendars";
-import { CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, type LocationKind, typeLabel, uniqueSlug } from "@/lib/calendars/words";
+import { CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, hasBookingPage, type LocationKind, typeLabel, uniqueSlug } from "@/lib/calendars/words";
 import { CalendarWizard, type WizardData } from "./calendar-wizard";
 import { CalendarsHead, CalendarTabs, type CalendarRow, ConfirmDelete, emailOf, openModal, Panel, Swatch } from "./shared";
 
 // The Calendars tab (Task R5a-2, the approved mockup): search and filters (status, type, owner), then each calendar with its booking link,
 // type and people, length, status, last change and its actions: Edit, Copy link, Copy embed and ⋮ (Duplicate, Turn off or on, Delete).
-// The booking page comes with R5b, so Copy link and Copy embed say so instead of copying a link that leads nowhere.
+// Task R5b-2: a personal calendar's line under its name is its booking link (/b/<client>/<calendar>), which Copy link copies; round robin,
+// class and service menu calendars get theirs with R5c, and the embed code with R5b-3, so those say so instead of copying a dead link.
 
 type Open = { calendar: CalendarRow | null; step: number; n: number } | null;
 
@@ -25,9 +26,10 @@ const UPDATED = (timeZone: string) => new Intl.DateTimeFormat("en-US", { month: 
 const people = (c: CalendarRow) => (c.type === "personal" ? (c.owner_user_id ? [c.owner_user_id] : []) : c.members.map((m) => m.user_id));
 
 // The page's title, its line (`intro`) and the tabs are drawn here, so the New calendar button sits beside the title, as in the mockup.
-export function CalendarList({ calendars, data, timeZone, now, intro, base, servicesCount, notice }: {
+export function CalendarList({ calendars, data, timeZone, now, intro, base, servicesCount, notice, bookingBase }: {
   calendars: CalendarRow[]; data: WizardData; timeZone: string; now: string; intro: string; base: string; servicesCount: number;
   notice?: ReactNode; // Task R5b-1: the Google busy times line or banner, under the title
+  bookingBase: string; // Task R5b-2: the client's booking links' start, "https://<app>/b/<client>/"
 }) {
   const router = useRouter();
   const wizard = useRef<HTMLDialogElement>(null);
@@ -67,6 +69,16 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
   const filtered = !!(needle || status || type || owner);
 
   const { error: rowError, submit } = useSubmit();
+  const linkOf = (c: CalendarRow) => `${bookingBase}${c.slug}`;
+  async function copyLink(c: CalendarRow) {
+    if (!hasBookingPage(c.type)) return setSaid(`${c.name}: ${CALENDAR_WORDS.bookingSoon.toLowerCase()}.`);
+    try {
+      await navigator.clipboard.writeText(linkOf(c));
+      setSaid(`${c.name}: ${CALENDAR_WORDS.linkCopied}`);
+    } catch {
+      setSaid(CALENDAR_WORDS.copyFailed); // no clipboard (an insecure page, some embedded browsers)
+    }
+  }
   async function turn(c: CalendarRow) {
     setSaid("");
     if (await submit(() => archiveCalendar({ id: c.id, archived: c.active }))) setSaid(`${c.name} is ${c.active ? "off" : "on"}.`);
@@ -82,6 +94,7 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
           description: c.description ?? "", serviceId: c.service_id, durationMin: c.duration_min, slotIntervalMin: c.slot_interval_min, bufferBeforeMin: c.buffer_before_min,
           bufferAfterMin: c.buffer_after_min, minNoticeMin: c.min_notice_min, maxDaysAhead: c.max_days_ahead, dailyCap: c.daily_cap,
           locationKind: c.location_kind as LocationKind, locationText: c.location_text ?? "", active: false, color: c.color as CalendarColor,
+          searchListed: c.search_listed, confirmNewBookers: c.confirm_new_bookers, startedLeads: c.started_leads, questions: c.questions,
         },
         members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })),
       }),
@@ -102,7 +115,13 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
               {c.name}
             </button>
           </span>
-          <span className="ml-5 text-[0.8125rem] font-normal whitespace-nowrap text-muted-foreground max-md:text-xs">{CALENDAR_WORDS.bookingSoon}</span>
+          {hasBookingPage(c.type) ? (
+            <a href={linkOf(c)} target="_blank" rel="noopener" className="relative z-10 ml-5 w-fit text-[0.8125rem] font-normal text-muted-foreground underline-offset-4 [overflow-wrap:anywhere] hover:underline max-md:text-xs">
+              {linkOf(c).replace(/^https?:\/\//, "")}
+            </a>
+          ) : (
+            <span className="ml-5 text-[0.8125rem] font-normal whitespace-nowrap text-muted-foreground max-md:text-xs">{CALENDAR_WORDS.bookingSoon}</span>
+          )}
           {people(c).length === 0 && (
             <button type="button" className="relative z-10 mt-1 ml-5 flex w-fit items-start gap-1.5 text-left text-[0.8125rem] font-medium text-warning underline-offset-4 hover:underline" onClick={() => start(c, 3)}>
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -141,10 +160,10 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
           <Button variant="outline" size="sm" className="mr-1" aria-label={`Edit ${c.name}`} onClick={() => start(c, 2)}>
             Edit
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Copy link to ${c.name}`} title="Copy link" onClick={() => setSaid(`${c.name}: ${CALENDAR_WORDS.bookingSoon.toLowerCase()}.`)}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Copy link to ${c.name}`} title="Copy link" onClick={() => void copyLink(c)}>
             <Copy aria-hidden="true" />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Copy embed code for ${c.name}`} title="Copy embed code" onClick={() => setSaid(`${c.name}: ${CALENDAR_WORDS.bookingSoon.toLowerCase()}.`)}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Copy embed code for ${c.name}`} title="Copy embed code" onClick={() => setSaid(`${c.name}: ${hasBookingPage(c.type) ? CALENDAR_WORDS.embedSoon : CALENDAR_WORDS.bookingSoon.toLowerCase()}.`)}>
             <Code aria-hidden="true" />
           </Button>
           <RowMenu

@@ -6,7 +6,7 @@ import { CalendarWizard } from "@/components/calendars/calendar-wizard";
 // Task R5a-2 fix round 1 (m4): Next swaps the step's fields while focus stays on the button, so the step line is a polite live region and
 // a screen reader hears the new step.
 test("the step line is announced when the step changes", () => {
-  const data = { clientId: 7, services: [], schedules: [], team: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30, busy: { client: "none" as const, seen: [], account: null } };
+  const data = { clientId: 7, services: [], schedules: [], team: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30, busy: { client: "none" as const, seen: [], account: null }, fields: [] };
   const html = renderToStaticMarkup(
     createElement(CalendarWizard, { dialog: { current: null }, calendar: null, startStep: 1, data, onDone: () => undefined, onClose: () => undefined }),
   );
@@ -22,6 +22,7 @@ test("each person's Google busy times are tied to their checkbox, and to Whose c
     clientId: 7, services: [], schedules: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30,
     team: [{ userId: ana, email: "ana@example.test", role: "owner" as const }, { userId: bo, email: "bo@example.test", role: "staff" as const }],
     busy: { client: "on" as const, seen: [ana], account: "ana@example.test" },
+    fields: [],
   };
   const calendar = (type: string, owner: string | null) =>
     ({
@@ -39,4 +40,26 @@ test("each person's Google busy times are tied to their checkbox, and to Whose c
   const personal = render("personal", bo);
   expect(personal).toMatch(/<select[^>]*aria-describedby="cal-owner-hint"/);
   expect(personal).toContain('<p id="cal-owner-hint" class="text-sm text-muted-foreground">Google busy times: not connected</p>');
+});
+
+// Task R5b-2: the booking rules step holds the booking page's three switches (search engines off, confirm new bookers off and started-booking
+// leads on for a new calendar) and the questions it asks, at most 5 of the client's contact fields.
+test("the booking rules step: the page's switches and its questions", () => {
+  const fields = Array.from({ length: 6 }, (_, i) => ({ key: `f${i}`, label: `Field ${i}` }));
+  const data = { clientId: 7, services: [], schedules: [], team: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30, busy: { client: "none" as const, seen: [], account: null }, fields };
+  const fresh = renderToStaticMarkup(createElement(CalendarWizard, { dialog: { current: null }, calendar: null, startStep: 4, data, onDone: () => undefined, onClose: () => undefined }));
+  const box = (html: string, id: string) => new RegExp(`<input id="${id}" type="checkbox"[^>]*>`).exec(html)?.[0] ?? "";
+  expect([box(fresh, "cal-listed"), box(fresh, "cal-confirm"), box(fresh, "cal-leads")].map((b) => b.includes('checked=""'))).toEqual([false, false, true]);
+  expect(fresh).toContain("Let search engines list this page");
+  expect(fresh).toMatch(/aria-describedby="cal-listed-hint"/);
+  const calendar = {
+    id: 9, name: "Visits", slug: "visits", type: "personal", owner_user_id: null, members: [], color: "blue", active: true, description: null, service_id: null,
+    duration_min: 60, location_kind: "in_person", location_text: null, slot_interval_min: 30, buffer_before_min: 0, buffer_after_min: 0, min_notice_min: 0,
+    max_days_ahead: 60, daily_cap: null, search_listed: true, confirm_new_bookers: true, started_leads: false, questions: ["f0", "f1", "f2", "f3", "f4"],
+  } as never;
+  const saved = renderToStaticMarkup(createElement(CalendarWizard, { dialog: { current: null }, calendar, startStep: 4, data, onDone: () => undefined, onClose: () => undefined }));
+  expect([box(saved, "cal-listed"), box(saved, "cal-confirm"), box(saved, "cal-leads")].map((b) => b.includes('checked=""'))).toEqual([true, true, false]);
+  // five chosen: the sixth cannot be ticked
+  expect(saved.match(/<input type="checkbox"[^>]*checked=""[^>]*>Field \d/g)).toHaveLength(5);
+  expect(saved).toMatch(/<input type="checkbox"[^>]*disabled=""[^>]*>Field 5/);
 });

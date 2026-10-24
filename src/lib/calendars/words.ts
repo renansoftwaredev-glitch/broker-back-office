@@ -11,8 +11,21 @@ export const CALENDAR_WORDS = {
   search: "Search calendars",
   none: "No calendars yet. A calendar is how customers book time: one person's, a team's, a class or a menu of services.",
   noMatch: "No calendars match. Clear the search or the filters.",
-  // R5b builds the booking page (/b/<client>/<calendar>); until then a link would lead nowhere
+  // Task R5b-2: personal calendars have their booking page (/b/<client>/<calendar>); round robin, class and service menu wait for R5c
   bookingSoon: "Booking page coming soon",
+  linkCopied: "booking link copied.",
+  copyFailed: "Could not copy. Copy the link under its name instead.",
+  embedSoon: "embed code coming soon",
+  pageSettings: "The booking page",
+  searchListed: "Let search engines list this page",
+  searchListedHint: "Off: search engines are asked to leave this booking page out.",
+  confirmNewBookers: "Confirm new bookers",
+  confirmNewBookersHint: "Someone booking for the first time gets a link to confirm, by email, or by text when they agree to texts. The booking stays unconfirmed until they use it.",
+  startedLeads: "Save people who start a booking as leads",
+  startedLeadsHint: "When someone types their phone or email and leaves without booking, they become a contact marked \"Started a booking\" with a follow-up task. Nothing is sent to them.",
+  questions: "Questions the booking page asks",
+  questionsHint: "Up to 5 of this business's contact fields. Answers are optional and go into the booking's notes.",
+  noFields: "This business has no contact fields to ask about.",
   // R5c: round robin and class booking
   typeSoon: "Booking for this type opens soon",
   // carry from R5a-1: a calendar no one takes bookings on shows no times
@@ -70,6 +83,8 @@ export const CALENDAR_TYPES: { key: CalendarType; label: string; explain: string
 export const typeLabel = (type: string): string => CALENDAR_TYPES.find((t) => t.key === type)?.label ?? type;
 /** Round robin and class calendars can be made now; booking on them comes with R5c. */
 export const bookingSoon = (type: string): boolean => type === "round_robin" || type === "class";
+/** Task R5b-2: the calendars the public booking page books today (R5c adds round robin, class and service menu). */
+export const hasBookingPage = (type: string): boolean => type === "personal";
 
 export const LOCATION_KINDS: { key: LocationKind; label: string }[] = [
   { key: "in_person", label: "At the business" },

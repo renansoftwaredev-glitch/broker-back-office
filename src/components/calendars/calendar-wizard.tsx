@@ -20,15 +20,17 @@ type Draft = {
   type: CalendarType; name: string; slug: string; slugTouched: boolean; description: string; serviceId: string; durationMin: string;
   locationKind: LocationKind; locationText: string; color: CalendarColor; ownerUserId: string; people: Person[];
   slotIntervalMin: string; bufferBeforeMin: string; bufferAfterMin: string; minNoticeMin: string; maxDaysAhead: string; dailyCap: string; active: boolean;
+  searchListed: boolean; confirmNewBookers: boolean; startedLeads: boolean; questions: string[]; // Task R5b-2: the booking page
 };
 const STEP_WORDS = ["", CALENDAR_WORDS.step1, CALENDAR_WORDS.step2, CALENDAR_WORDS.step3, CALENDAR_WORDS.step4];
-const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4 };
+const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4, questions: 4 };
 const stepOf = (field: string) => FIELD_STEP[field.split(".")[0]!] ?? 2;
 const TYPE_ICONS: Record<CalendarType, LucideIcon> = { personal: User, round_robin: Users, class: UsersRound, service_menu: List };
 
 export type WizardData = {
   clientId: number; services: ServiceRow[]; schedules: ScheduleRow[]; team: Team; businessHours: HoursRow[]; defaultZone: string; defaultInterval: number;
   busy: Busy; // Task R5b-1: each person's Google busy times, in words on the people step
+  fields: { key: string; label: string }[]; // Task R5b-2: the client's contact fields, the questions a booking page may ask
 };
 
 /** The schedules a person can book on: their own and the business's. */
@@ -41,7 +43,7 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
     return {
       type: "personal", name: "", slug: "", slugTouched: false, description: "", serviceId: "", durationMin: "60", locationKind: "in_person", locationText: "",
       color: "blue", ownerUserId: "", people: [], slotIntervalMin: String(data.defaultInterval), bufferBeforeMin: "0", bufferAfterMin: "0", minNoticeMin: "120",
-      maxDaysAhead: "60", dailyCap: "", active: true,
+      maxDaysAhead: "60", dailyCap: "", active: true, searchListed: false, confirmNewBookers: false, startedLeads: true, questions: [],
     };
   return {
     type: calendar.type as CalendarType, name: calendar.name, slug: calendar.slug, slugTouched: true, description: calendar.description ?? "",
@@ -50,6 +52,7 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
     people: calendar.members.map((m) => ({ userId: m.user_id, scheduleId: String(m.schedule_id) })),
     slotIntervalMin: String(calendar.slot_interval_min), bufferBeforeMin: String(calendar.buffer_before_min), bufferAfterMin: String(calendar.buffer_after_min),
     minNoticeMin: String(calendar.min_notice_min), maxDaysAhead: String(calendar.max_days_ahead), dailyCap: text(calendar.daily_cap), active: calendar.active,
+    searchListed: calendar.search_listed, confirmNewBookers: calendar.confirm_new_bookers, startedLeads: calendar.started_leads, questions: calendar.questions,
   };
 }
 
@@ -105,6 +108,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         slotIntervalMin: Number(d.slotIntervalMin), bufferBeforeMin: Number(d.bufferBeforeMin), bufferAfterMin: Number(d.bufferAfterMin),
         minNoticeMin: Number(d.minNoticeMin), maxDaysAhead: Number(d.maxDaysAhead), dailyCap: d.dailyCap.trim() === "" ? null : Number(d.dailyCap),
         locationKind: d.locationKind, locationText: d.locationKind === "customer_address" ? "" : d.locationText, active: d.active, color: d.color,
+        searchListed: d.searchListed, confirmNewBookers: d.confirmNewBookers, startedLeads: d.startedLeads, questions: d.questions,
       });
       if (!result.ok) refused = Object.keys(result.fieldErrors ?? {});
       return result;
@@ -369,6 +373,36 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                 hint={CALENDAR_WORDS.capHint}
                 onChange={(e) => set({ dailyCap: e.target.value })}
               />
+              {/* Task R5b-2: the booking page's switches and questions */}
+              <fieldset className="flex flex-col gap-2 sm:col-span-2">
+                <legend className="mb-1 text-sm font-medium">{CALENDAR_WORDS.pageSettings}</legend>
+                <Switch id="cal-listed" label={CALENDAR_WORDS.searchListed} hint={CALENDAR_WORDS.searchListedHint} checked={d.searchListed} onChange={(v) => set({ searchListed: v })} />
+                <Switch id="cal-confirm" label={CALENDAR_WORDS.confirmNewBookers} hint={CALENDAR_WORDS.confirmNewBookersHint} checked={d.confirmNewBookers} onChange={(v) => set({ confirmNewBookers: v })} />
+                <Switch id="cal-leads" label={CALENDAR_WORDS.startedLeads} hint={CALENDAR_WORDS.startedLeadsHint} checked={d.startedLeads} onChange={(v) => set({ startedLeads: v })} />
+              </fieldset>
+              <fieldset className="flex flex-col gap-2 sm:col-span-2" aria-describedby="cal-questions-hint">
+                <legend className="mb-1 text-sm font-medium">{CALENDAR_WORDS.questions}</legend>
+                <p id="cal-questions-hint" className="meta -mt-1">{data.fields.length > 0 ? CALENDAR_WORDS.questionsHint : CALENDAR_WORDS.noFields}</p>
+                {data.fields.length > 0 && (
+                  <ul className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                    {data.fields.map((f) => (
+                      <li key={f.key}>
+                        <label className="flex min-h-8 items-center gap-2 text-sm [overflow-wrap:anywhere]">
+                          <input
+                            type="checkbox"
+                            className="size-4 shrink-0 accent-primary"
+                            checked={d.questions.includes(f.key)}
+                            disabled={!d.questions.includes(f.key) && d.questions.length >= 5}
+                            onChange={(e) => set({ questions: e.target.checked ? [...d.questions, f.key] : d.questions.filter((k) => k !== f.key) })}
+                          />
+                          {f.label}
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <FormError id="cal-questions-error" message={err("questions")} />
+              </fieldset>
             </div>
           )}
           <FormError id="cal-error" message={general} />
@@ -430,6 +464,18 @@ function TypeIcon({ type }: { type: CalendarType }) {
     <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
       <Icon className="size-[18px]" />
     </span>
+  );
+}
+
+function Switch({ id, label, hint, checked, onChange }: { id: string; label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-lg border px-3 py-2.5">
+      <input id={id} type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={checked} aria-describedby={`${id}-hint`} onChange={(e) => onChange(e.target.checked)} />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <label htmlFor={id} className="text-sm font-medium">{label}</label>
+        <p id={`${id}-hint`} className="meta">{hint}</p>
+      </div>
+    </div>
   );
 }
 

@@ -52,6 +52,11 @@ const calendarSchema = z
     locationText: optionalText(300),
     active: z.boolean(),
     color: z.enum(["blue", "violet", "green", "amber", "rose", "teal", "slate"], "Choose a color"),
+    // Task R5b-2: the booking page's switches and the questions it asks (keys of the client's contact fields)
+    searchListed: z.boolean().default(false),
+    confirmNewBookers: z.boolean().default(false),
+    startedLeads: z.boolean().default(true),
+    questions: z.array(z.string().max(60)).max(5, "Choose 5 questions or fewer").refine((q) => new Set(q).size === q.length, "Choose each question once").default([]),
   })
   .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
 
@@ -61,7 +66,8 @@ const calendarRow = (data: z.output<typeof calendarSchema>) => ({
   service_id: data.serviceId ?? null, duration_min: data.durationMin, slot_interval_min: data.slotIntervalMin,
   buffer_before_min: data.bufferBeforeMin, buffer_after_min: data.bufferAfterMin, min_notice_min: data.minNoticeMin,
   max_days_ahead: data.maxDaysAhead, daily_cap: data.dailyCap ?? null, location_kind: data.locationKind,
-  location_text: data.locationText ?? null, active: data.active, color: data.color,
+  location_text: data.locationText ?? null, active: data.active, color: data.color, search_listed: data.searchListed,
+  confirm_new_bookers: data.confirmNewBookers, started_leads: data.startedLeads, questions: data.questions,
 });
 const calendarSaveFailure = (error: { code?: string; message?: string }) =>
   error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");

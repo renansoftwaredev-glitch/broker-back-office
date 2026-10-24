@@ -41,8 +41,9 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
           calendars={settings.calendars}
           data={{
             clientId, services: settings.services, schedules: settings.schedules, team: settings.team, businessHours: settings.businessHours,
-            defaultZone: settings.defaultZone, defaultInterval: settings.preferences.slotIntervalMin, busy: settings.busy,
+            defaultZone: settings.defaultZone, defaultInterval: settings.preferences.slotIntervalMin, busy: settings.busy, fields: settings.fields,
           }}
+          bookingBase={settings.bookingBase}
           notice={busy}
           timeZone={client.timezone}
           now={new Date().toISOString()}

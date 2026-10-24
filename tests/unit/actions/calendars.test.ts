@@ -54,11 +54,21 @@ test("saveCalendar sends the settings by their column names, a new one with no i
       name: "Diagnostic visit", slug: "diagnostic-visit", type: "round_robin", owner_user_id: null, description: null, service_id: null, duration_min: 60,
       slot_interval_min: 30, buffer_before_min: 0, buffer_after_min: 15, min_notice_min: 120, max_days_ahead: 60, daily_cap: null,
       location_kind: "customer_address", location_text: null, active: true, color: "blue",
+      // Task R5b-2: the booking page's switches, left out: search engines off, confirm new bookers off, started-booking leads on
+      search_listed: false, confirm_new_bookers: false, started_leads: true, questions: [],
     },
   });
   expect(refresh).toHaveBeenCalledOnce();
   await saveCalendar({ ...calendar, id: 31 });
   expect(fake.all("rpc.calendar_save")[1]!.payload).toMatchObject({ p_id: 31 });
+});
+
+test("Task R5b-2: saveCalendar sends the booking page's switches and at most 5 questions, each once", async () => {
+  fake.ok("rpc.calendar_save", 31);
+  await saveCalendar({ ...calendar, searchListed: true, confirmNewBookers: true, startedLeads: false, questions: ["equipment_type"] });
+  expect(fake.one("rpc.calendar_save").payload).toMatchObject({ p_calendar: { search_listed: true, confirm_new_bookers: true, started_leads: false, questions: ["equipment_type"] } });
+  expect(await saveCalendar({ ...calendar, questions: ["a", "b", "c", "d", "e", "f"] })).toMatchObject({ ok: false, fieldErrors: { questions: "Choose 5 questions or fewer" } });
+  expect(await saveCalendar({ ...calendar, questions: ["a", "a"] })).toMatchObject({ ok: false, fieldErrors: { questions: "Choose each question once" } });
 });
 
 test("saveCalendar checks the fields first: a personal calendar names its person, the link is lower-case words, lengths are whole minutes", async () => {
