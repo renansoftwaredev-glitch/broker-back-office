@@ -60,17 +60,21 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
   // closed: back to its opener; when that is gone (a cancelled appointment leaves the grid and the agenda, fix round 1, M3) or not on screen,
   // the grid's tab stop; on a phone, where the grid is not drawn, the range's heading (fix round 2, m3): always something visible
   const closePanel = () => {
+    // a cancelled one's row is leaving the agenda and the grid (perhaps not yet, if the page is still being read again): never back to it
+    const leaving = kept !== null && kept.id === selected;
     setSelected(null);
     setKept(null);
     requestAnimationFrame(() => {
       const shown = (el: HTMLElement | null | undefined): el is HTMLElement => !!el && el.isConnected && el.getClientRects().length > 0;
-      [opener.current, document.querySelector<HTMLElement>('[data-col][tabindex="0"]'), document.getElementById("calendar-range")].find(shown)?.focus();
+      [leaving ? null : opener.current, document.querySelector<HTMLElement>('[data-col][tabindex="0"]'), document.getElementById("calendar-range")].find(shown)?.focus();
     });
   };
   // the opened appointment as it was when cancelled: the grid drops it, the panel stays on it with focus on its name (fix round 1, M3)
   const [kept, setKept] = useState<BoardAppointment | null>(null);
   // M8: Move's calendars are taken when it opens, so a page read again under the open dialog cannot take them away
-  const [book, setBook] = useState<{ preset?: { calendarId?: number; startsAt?: string }; move?: MoveTarget; calendars?: BookCalendar[] } | null>(null);
+  // `opened`: each opening is its own dialog (a key), so one opened right after another closed never reuses the closed one (which would stay
+  // shut: the dialog opens itself as it mounts), whatever order the old one's close event comes in
+  const [book, setBook] = useState<{ opened: number; preset?: { calendarId?: number; startsAt?: string }; move?: MoveTarget; calendars?: BookCalendar[] } | null>(null);
   const [said, setSaid] = useState("");
   const href = (p: Partial<BoardParams>) => boardHref(base, { ...params, ...p });
   const who = useMemo(() => ({ calendars: new Map(data.calendars.map((c) => [c.id, c.name])), emails: new Map(Object.entries(data.emails)) }), [data]);
@@ -84,7 +88,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
 
   const openBook = (preset?: { calendarId?: number; startsAt?: string }) => {
     setSaid("");
-    setBook({ preset });
+    setBook({ opened: Date.now(), preset });
   };
   const fromCell = (cell: FreeCell) => openBook({ calendarId: cell.options[0]!.calendarId, startsAt: cell.startsAt });
   const say = (words: string) => setSaid(words);
@@ -205,6 +209,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
               open.calendar &&
               open.person &&
               setBook({
+                opened: Date.now(),
                 move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt },
                 calendars: moveCalendars(data.booking, { calendar: open.calendar, person: open.person, minutes: open.minutes }),
               })
@@ -216,10 +221,11 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
       </div>
       {book && (
         <BookDialog
+          key={book.opened}
           ctx={book.calendars ? { ...ctx, calendars: book.calendars } : ctx}
           preset={book.preset}
           move={book.move}
-          onClose={() => setBook(null)}
+          onClose={() => setBook((now) => (now?.opened === book.opened ? null : now))}
           onDone={say}
         />
       )}

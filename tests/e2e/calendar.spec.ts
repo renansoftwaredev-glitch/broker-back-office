@@ -205,7 +205,7 @@ test.describe.serial("calendar page", () => {
     await cancel.getByRole("button", { name: "Cancel appointment" }).click();
     await expect(said(page)).toHaveText("Ana Staffcal: cancelled.");
     await expect(appointment(page, "Ana Staffcal")).toBeHidden(); // the grid shows the time people hold
-    await expect(ana.getByRole("heading", { name: "Ana Staffcal" })).toBeFocused(); // the panel stays on it, focus on its name (M3)
+    await expect(ana.getByRole("heading", { name: "Ana Staffcal", exact: true })).toBeFocused(); // the panel stays on it, focus on its name (M3)
     await expect(ana.getByLabel("Status")).toHaveValue("cancelled");
     expect(sql<{ status: string; cancel_reason: string }>(`select status, cancel_reason from appointments where title = 'Install estimate' and client_id = ${clientId} and cancel_reason is not null`)).toEqual([
       { status: "cancelled", cancel_reason: "Customer called" },
@@ -270,7 +270,7 @@ test.describe.serial("calendar page", () => {
     const kim = main(page).getByRole("complementary", { name: "Kim Booker" });
     await kim.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("dialog", { name: "Cancel Kim Booker's appointment?" }).getByRole("button", { name: "Cancel appointment" }).click();
-    await expect(kim.getByRole("heading", { name: "Kim Booker" })).toBeFocused();
+    await expect(kim.getByRole("heading", { name: "Kim Booker", exact: true })).toBeFocused();
     await main(page).getByRole("button", { name: "Back to the calendar" }).click();
     await expect(page.locator(":focus")).toBeVisible();
     await expect(main(page).getByRole("heading", { level: 2, name: /\d{4}$/ })).toBeFocused();
