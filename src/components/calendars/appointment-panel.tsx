@@ -3,7 +3,7 @@
 import { ArrowLeft, CalendarClock, CircleCheck, Clock, MapPin, User, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
-import { FormError, SelectField, TextAreaField } from "@/components/text-field";
+import { control, FormError, SelectField, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markAppointment } from "@/lib/actions/appointments";
@@ -154,12 +154,25 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, say 
       )}
 
       <section aria-labelledby="appointment-notes-h" className="flex flex-col gap-2.5 border-t pt-4">
+        {/* the heading is the field's label (as the mockup), so "Notes" is said once */}
         <h3 id="appointment-notes-h" className="text-xs font-semibold text-muted-foreground">
-          Notes
+          {a.canChange ? <label htmlFor="appointment-notes">Notes</label> : "Notes"}
         </h3>
         {a.canChange ? (
           <form method="post" onSubmit={saveNotes} className="flex flex-col gap-2">
-            <TextAreaField key={a.id} label="Notes" id="appointment-notes" defaultValue={a.notes ?? ""} rows={3} maxLength={2000} hint={BOARD_WORDS.notesHint} error={notesSave.error} />
+            <textarea
+              key={a.id}
+              id="appointment-notes"
+              name="appointment-notes"
+              defaultValue={a.notes ?? ""}
+              rows={3}
+              maxLength={2000}
+              aria-describedby={notesSave.error ? "appointment-notes-error appointment-notes-hint" : "appointment-notes-hint"}
+              aria-invalid={notesSave.error ? true : undefined}
+              className={`py-2 ${control}`}
+            />
+            <p id="appointment-notes-hint" className="meta">{BOARD_WORDS.notesHint}</p>
+            <FormError id="appointment-notes-error" message={notesSave.error} />
             <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={notesSave.busy}>
               Save note
             </Button>

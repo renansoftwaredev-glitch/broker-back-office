@@ -15,7 +15,7 @@ const ZONE = "America/Chicago";
 let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
-let ids: { owner: string; staff: string; kim: number; dee: number; deal: number; tex: number; d1: string; d2: string; closed: string };
+let ids: { owner: string; staff: string; kim: number; dee: number; deal: number; tex: number; thread: number; d1: string; d2: string; closed: string };
 
 const sql = <T>(query: string) => localQuery<T>(query);
 const chicagoDay = (days: number) => sql<{ d: string }>(`select ((now() at time zone '${ZONE}')::date + ${days})::text as d`)[0]!.d;
@@ -78,13 +78,13 @@ test.describe.serial("calendar page", () => {
       `insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
        select client_id, pipeline_id, id, ${dee}, 'Furnace swap: Dealer' from pipeline_stages where client_id = ${clientId} order by pipeline_id, position limit 1 returning id`,
     )[0]!.id;
-    sql(`insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id, status)
-         select ${clientId}, ${ana}, 'Install estimate', ${at(d1, "10:00")}, ${at(d1, "11:00")}, id, '${s}', 'booked' from calendars where client_id = ${clientId} and slug = 'install-estimate'
-         union all
-         select ${clientId}, ${otto}, 'Diagnostic visit', ${at(d1, "13:00")}, ${at(d1, "14:00")}, id, '${o}', 'confirmed' from calendars where client_id = ${clientId} and slug = 'diagnostic-visit'
-         returning id`);
+    const visit = (contact: number, title: string, from: string, to: string, person: string, status: string, slug: string) =>
+      sql(`insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id, status)
+           select ${clientId}, ${contact}, '${title}', ${at(d1, from)}, ${at(d1, to)}, id, '${person}', '${status}' from calendars where client_id = ${clientId} and slug = '${slug}' returning id`);
+    visit(ana, "Install estimate", "10:00", "11:00", s, "booked", "install-estimate");
+    visit(otto, "Diagnostic visit", "13:00", "14:00", o, "confirmed", "diagnostic-visit");
     sql(`insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body) values (${clientId}, ${tex}, 'sms', 'in', 'received', 'twilio', 'SMe2ecal${clientId}', 'Can someone come Friday?') returning id`);
-    ids = { owner: o, staff: s, kim, dee, deal, tex: await conversationOf(tex), d1, d2, closed };
+    ids = { owner: o, staff: s, kim, dee, deal, tex, thread: await conversationOf(tex), d1, d2, closed };
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);
@@ -130,8 +130,8 @@ test.describe.serial("calendar page", () => {
     await clickFree(page, new RegExp(`^Book ${longDay(ids.d1)} at 3:00 PM: .*Install estimate with ${staffEmail}`));
     const dialog = bookDialog(page);
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel("Calendar").selectOption({ label: "Install estimate" });
-    await expect(dialog.getByRole("radio", { name: "3:00 PM" })).toBeChecked();
+    await dialog.getByLabel("Calendar", { exact: true }).selectOption({ label: "Install estimate" });
+    await expect(dialog.getByRole("radio", { name: "3:00 PM", exact: true })).toBeChecked();
     await pickContact(dialog, "Kim Booker");
     await axe(page);
     await dialog.getByRole("button", { name: "Book 3:00 PM" }).click();
@@ -146,8 +146,8 @@ test.describe.serial("calendar page", () => {
     await open(page, `${base()}?view=week&date=${ids.d1}`);
     await main(page).getByRole("button", { name: "Book appointment" }).click();
     const dialog = bookDialog(page);
-    await dialog.getByLabel("Calendar").selectOption({ label: "Install estimate" });
-    await dialog.getByLabel("Day").fill(ids.d1);
+    await dialog.getByLabel("Calendar", { exact: true }).selectOption({ label: "Install estimate" });
+    await dialog.getByLabel("Day", { exact: true }).fill(ids.d1);
     await dialog.getByRole("radio", { name: "Another time" }).check({ force: true });
     await dialog.getByLabel("Time", { exact: true }).fill("10:00");
     await pickContact(dialog, "Kim Booker");
@@ -180,7 +180,7 @@ test.describe.serial("calendar page", () => {
     await panel.getByLabel("Status").selectOption("completed");
     await panel.getByRole("button", { name: "Save status" }).click();
     await expect(said(page)).toHaveText("Otto Ownercal: completed.");
-    await panel.getByLabel("Notes").fill("Side gate; dog in the yard.");
+    await panel.getByRole("textbox", { name: "Notes" }).fill("Side gate; dog in the yard.");
     await panel.getByRole("button", { name: "Save note" }).click();
     await expect(said(page)).toHaveText("Otto Ownercal: note saved.");
 
@@ -188,7 +188,7 @@ test.describe.serial("calendar page", () => {
     const ana = main(page).getByRole("complementary", { name: "Ana Staffcal" });
     await ana.getByRole("button", { name: "Move" }).click();
     const move = page.getByRole("dialog", { name: "Move Ana Staffcal's appointment" });
-    await move.getByRole("radio", { name: "4:00 PM" }).check({ force: true }); // the same day, so it stays in this week
+    await move.getByRole("radio", { name: "4:00 PM", exact: true }).check({ force: true }); // the same day, so it stays in this week
     await axe(page);
     await move.getByRole("button", { name: "Move to 4:00 PM" }).click();
     await expect(move).toBeHidden();
@@ -251,7 +251,7 @@ test.describe.serial("calendar page", () => {
     await axe(page);
     await main(page).getByRole("button", { name: "Back to the calendar" }).click();
     await expect(main(page).getByRole("complementary")).toHaveCount(0);
-    await main(page).getByLabel("Calendar").selectOption({ label: "Install estimate" });
+    await main(page).getByLabel("Calendar", { exact: true }).selectOption({ label: "Install estimate" });
     await expect(page).toHaveURL(/cal=\d+/);
     await expect(main(page).getByRole("button", { name: /^Otto Ownercal, / })).toHaveCount(0);
   });
@@ -262,9 +262,9 @@ test.describe.serial("calendar page", () => {
     const bookFirstFree = async (calendar: string) => {
       const dialog = bookDialog(page);
       await expect(dialog).toBeVisible();
-      await dialog.getByLabel("Calendar").selectOption({ label: calendar });
-      await dialog.getByLabel("Day").fill(ids.d2);
-      await dialog.getByRole("radio", { name: "11:00 AM" }).check({ force: true });
+      await dialog.getByLabel("Calendar", { exact: true }).selectOption({ label: calendar });
+      await dialog.getByLabel("Day", { exact: true }).fill(ids.d2);
+      await dialog.getByRole("radio", { name: "11:00 AM", exact: true }).check({ force: true });
       await axe(page);
       await dialog.getByRole("button", { name: "Book 11:00 AM" }).click();
       await expect(dialog).toBeHidden();
@@ -286,12 +286,12 @@ test.describe.serial("calendar page", () => {
     await appointment(page, "Dee Dealer").click();
     await expect(main(page).getByRole("complementary", { name: "Dee Dealer" }).getByRole("link", { name: "Furnace swap: Dealer" })).toBeVisible(); // the deal link
 
-    await open(page, `/clients/${clientId}/conversations?c=${ids.tex}`);
+    await open(page, `/clients/${clientId}/conversations?c=${ids.thread}`);
     await page.getByRole("complementary", { name: "About Tex Threader" }).getByRole("button", { name: "Book appointment" }).click();
     await expect(bookDialog(page)).toHaveAccessibleName("Book an appointment for Tex Threader");
-    await page.getByRole("dialog").getByLabel("Day").fill(ids.d2);
-    await page.getByRole("dialog").getByRole("radio", { name: "2:00 PM" }).check({ force: true });
-    await page.getByRole("dialog").getByRole("button", { name: "Book 2:00 PM" }).click();
+    await bookDialog(page).getByLabel("Day", { exact: true }).fill(ids.d2);
+    await bookDialog(page).getByRole("radio", { name: "2:00 PM", exact: true }).check({ force: true });
+    await bookDialog(page).getByRole("button", { name: "Book 2:00 PM" }).click();
     await expect(bookDialog(page)).toBeHidden();
     expect(appointmentsOf(ids.tex)).toEqual([{ calendar: "Diagnostic visit", opportunity_id: null, status: "booked" }]);
   });
@@ -306,7 +306,7 @@ test.describe.serial("calendar page", () => {
     await expect(main(page).getByRole("button", { name: /^Otto Ownercal, / })).toHaveCount(0);
     await expect(main(page).getByRole("link", { name: "Calendar settings" })).toHaveCount(0);
     await main(page).getByRole("button", { name: "Book appointment" }).click();
-    await expect(bookDialog(page).getByLabel("Calendar").getByRole("option")).toHaveText(["Install estimate"]);
+    await expect(bookDialog(page).getByLabel("Calendar", { exact: true }).getByRole("option")).toHaveText(["Install estimate"]);
     await axe(page);
   });
 
@@ -331,18 +331,18 @@ test.describe.serial("calendar page", () => {
       for (let i = 0; i < 25 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
       await expect(target).toBeFocused();
     };
-    await tabTo(dialog.getByLabel("Calendar"));
+    await tabTo(dialog.getByLabel("Calendar", { exact: true }));
     await page.keyboard.press("I"); // Install estimate
-    await expect(dialog.getByLabel("Calendar")).toHaveValue(/\d+/);
-    await tabTo(dialog.getByLabel("Day"));
+    await expect(dialog.getByLabel("Calendar", { exact: true })).toHaveValue(/\d+/);
+    await tabTo(dialog.getByLabel("Day", { exact: true }));
     await page.keyboard.type(ids.d2.slice(5, 7) + ids.d2.slice(8, 10) + ids.d2.slice(0, 4)); // the date field reads month, day, year
-    await expect(dialog.getByLabel("Day")).toHaveValue(ids.d2);
-    await tabTo(dialog.getByRole("radio", { name: "8:00 AM" }));
+    await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue(ids.d2);
+    await tabTo(dialog.getByRole("radio", { name: "8:00 AM", exact: true }));
     await page.keyboard.press("Space");
-    await expect(dialog.getByRole("radio", { name: "8:00 AM" })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: "8:00 AM", exact: true })).toBeChecked();
     await tabTo(dialog.getByLabel("Find a contact"));
     await page.keyboard.type("Kim");
-    await expect(dialog.getByRole("radio", { name: /Kim Booker/ })).toBeVisible();
+    await expect(dialog.getByText("1 contact shown.")).toBeVisible(); // the search has answered
     await page.keyboard.press("Tab");
     await page.keyboard.press("ArrowDown"); // "A new contact" first, then the matches
     await expect(dialog.getByRole("radio", { name: /Kim Booker/ })).toBeChecked();
