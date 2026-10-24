@@ -1,0 +1,217 @@
+// The one-page report (Audit Task 12; spec §3, §6, §8; plan refresh §T12). Pure: the review action builds it on the server from the stored
+// findings and freezes it once; the report page renders it, and the live Google part is added at render (spec §7), never stored here.
+//  * What you lack: the open gaps, highest severity first, then check order; up to 6, the rest counted.
+//  * What you need: the industry's need over the finding's default; one line per need with every gap number it answers.
+//  * What you could save: each tool seen and priced in the catalog, at its lowest listed price. Counted only when that lowest row is a
+//    proposal source (isProposalSource) and every module it needs is live (spec §3 rule 2); otherwise one reason. "If you pay for it".
+//  * What you could gain: the industry's estimates for the gaps shown, on the pack's benchmarks (no business figures), never summed;
+//    one resting on an assumption stays hidden unless the reviewer shows it, and then reads "Assumption" (PG5b).
+//  * Sources: one numbered list in reading order, one entry per name and address. A source whose name or address names AI or a tool is
+//    dropped and its fact reads as an assumption (Ruling EN374).
+// auditFactsCheck refuses a report with an unlabelled number, a sourced number without its source, a gap without a source, a sentence the
+// claims check refuses, a gain without both ends, a headline gain that is not one shown, or a rate made from test calls.
+import { claimProblems } from "@/lib/funding/claims";
+import { BASIS_WORDS, type CatalogRow, isProposalSource, priceLabel } from "@/lib/proposals/catalog";
+import type { RoiPack } from "@/lib/proposals/draft";
+import { type Cite, computeEstimate, estimateShown, type Labelled, type Range, resolveInputs, type SourceRef } from "@/lib/proposals/figures";
+import { isLive, type ModuleRegistry } from "@/lib/proposals/modules";
+import { CHECK_KEYS, CHECK_LABELS, FINDINGS, isFindingKey } from "./checks";
+import type { AuditBlock } from "./industries";
+import type { AuditDetail, AuditEvidence, AuditFinding } from "./load";
+
+export const REPORT_CAPS = { lacks: 6, needs: 6, save: 4, gain: 3, nearby: 3, sources: 10 } as const;
+
+export type AuditReport = {
+  v: 1;
+  business: string;
+  url: string;
+  city: string | null;
+  checked_on: string;
+  prepared_by: string;
+  glance: { gaps: number; save: Labelled | null; largest_gain: Range | null };
+  lacks: { n: number; key: string; sentence: string; source: number }[];
+  needs: { lacks: number[]; sentence: string }[];
+  save: { tool: string; seen_on: string; price: Labelled | null; price_label: string; counted: boolean; reason: string | null }[];
+  save_total: Labelled | null;
+  gains: { lack: number; key: string; need: string; estimate: Range; formula: string; label: "Estimate" | "Assumption" }[];
+  not_checked: string[];
+  more: number;
+  sources: SourceRef[];
+  method: string;
+};
+
+export type ReportInput = {
+  audit: AuditDetail;
+  pack: RoiPack | null;
+  audit_block: AuditBlock | null;
+  catalog: readonly CatalogRow[];
+  modules: ModuleRegistry;
+  prepared_by: string;
+  show_estimates: Record<string, boolean>;
+  today: string;
+};
+
+const OBSERVED = "what we observed";
+const TEST_KEYS = new Set(["call_not_answered", "no_callback", "after_hours_not_answered", "text_no_reply", "text_slow_reply"]);
+// a skipped check's reason, as a prospect may read it (the staff words can name tools or the account's AI limit)
+const PROSPECT_REASONS: Record<string, string> = {
+  ROBOTS_DISALLOWED: "your site asks automated readers not to read it",
+  NO_PLACE: "no Google listing was chosen",
+  OPTED_OUT: "you asked us not to read your site",
+};
+const day = (iso: string) => iso.slice(0, 10);
+const shortUrl = (url: string) => (URL.canParse(url) ? `${new URL(url).host}${new URL(url).pathname === "/" ? "" : new URL(url).pathname}` : url);
+
+// A source of what we saw, from a gap's first piece of evidence.
+function observed(e: AuditEvidence, business: string): SourceRef {
+  const date = day(e.capturedAt);
+  if (e.kind === "page" || e.kind === "pages_read") return { name: e.kind === "page" ? "A page of your site we read" : "The pages of your site we read", url: e.url, date, kind: OBSERVED };
+  if (e.kind === "api") return { name: e.note ?? "A public speed test of your site", url: e.url, date, kind: OBSERVED };
+  if (e.kind === "quote") return { name: "The answers to the questions we asked online", url: null, date, kind: OBSERVED };
+  if (e.kind === "screenshot") return { name: "Google's mobile speed test of your site", url: e.url, date, kind: OBSERVED };
+  return { name: `What we saw ourselves (${business})`, url: null, date, kind: OBSERVED };
+}
+
+export function buildAuditReport(input: ReportInput): { report: AuditReport | null; warnings: string[]; blockers: string[] } {
+  const { audit, pack, audit_block: block, catalog, modules, show_estimates: show } = input;
+  const warnings: string[] = [];
+  const blockers: string[] = [];
+  const sources: SourceRef[] = [];
+  // EN374: a name or address the claims check refuses is never listed; the caller then reads its fact as an assumption
+  const cite = (ref: SourceRef): number | null => {
+    if (claimProblems(`${ref.name} ${ref.url ?? ""}`).length > 0) return null;
+    const at = sources.findIndex((s) => s.name === ref.name && s.url === ref.url);
+    if (at >= 0) return at + 1;
+    return sources.push(ref);
+  };
+
+  const order = (f: AuditFinding) => CHECK_KEYS.indexOf(f.check);
+  const open = audit.parts.flatMap((p) => p.findings);
+  const allLacks = open.filter((f) => f.kind === "lack").sort((a, b) => b.severity - a.severity || order(a) - order(b) || a.id - b.id);
+  for (const f of allLacks) if (f.evidence.length === 0) blockers.push(`A gap has no evidence: ${f.sentence}`);
+  const shown = allLacks.slice(0, REPORT_CAPS.lacks);
+  const lacks = shown.map((f, i) => ({ n: i + 1, key: f.key, sentence: f.sentence, source: f.evidence[0] ? (cite(observed(f.evidence[0], audit.company)) ?? 0) : 0 }));
+
+  // needs: the industry's own over the finding's default; a pack signal carries its own need
+  const needOf = (key: string) => block?.needs?.[key] ?? (isFindingKey(key) ? FINDINGS[key].need : block?.signals.find((s) => s.key === key)?.need ?? null);
+  const needs: AuditReport["needs"] = [];
+  for (const l of lacks) {
+    const sentence = needOf(l.key);
+    if (!sentence) continue;
+    const same = needs.find((n) => n.sentence === sentence);
+    if (same) same.lacks.push(l.n);
+    else if (needs.length < REPORT_CAPS.needs) needs.push({ lacks: [l.n], sentence });
+  }
+
+  // save: each tool seen, at the lowest price the catalog lists for it
+  const save: AuditReport["save"] = [];
+  for (const f of open.filter((x) => x.key === "tool_seen" && x.tool)) {
+    const t = f.tool!;
+    if (save.some((s) => s.tool === t.name)) continue;
+    const seenOn = f.evidence[0]?.url ? shortUrl(f.evidence[0].url) : "your site";
+    const rows = t.catalog ? catalog.filter((r) => r.tool === t.catalog && r.price_cents !== null) : [];
+    const lowest = rows.reduce<CatalogRow | null>((low, r) => (low === null || r.price_cents! < low.price_cents! ? r : low), null);
+    if (!lowest || lowest.basis === "NP") {
+      save.push({ tool: t.name, seen_on: seenOn, price: null, price_label: "Not in our price list", counted: false, reason: "price not published" });
+      continue;
+    }
+    const source = cite({ name: `${lowest.tool} ${lowest.plan}, list price`, url: lowest.url, date: lowest.checked, kind: "catalog price" });
+    const price: Labelled = source === null ? { value: lowest.price_cents!, unit: "money", kind: "assumption" } : { value: lowest.price_cents!, unit: "money", kind: "sourced", source };
+    const planned = lowest.modules.filter((m) => modules[m].status !== "live");
+    const reason = lowest.fit !== "replace" ? "kept: we connect to it"
+      : !isProposalSource(lowest) || source === null ? "price not verified"
+      : !isLive(modules, lowest.modules) ? `Replaced when ${planned.map((m) => modules[m].roadmap).join(" and ")} ship`
+      : null;
+    save.push({ tool: t.name, seen_on: seenOn, price, price_label: `${priceLabel(lowest)}, ${lowest.unit} (${BASIS_WORDS[lowest.basis]}, checked ${lowest.checked})`, counted: reason === null, reason });
+  }
+  save.sort((a, b) => Number(b.counted) - Number(a.counted));
+  const saveShown = save.slice(0, REPORT_CAPS.save);
+  const counted = saveShown.filter((s) => s.counted && s.price);
+  const save_total: Labelled | null = counted.length === 0 ? null
+    : { value: counted.reduce((sum, s) => sum + s.price!.value, 0), unit: "money", kind: "computed", formula: counted.map((s) => s.tool).join(" + ") };
+
+  // gains: the pack's estimates for the gaps shown, on its benchmarks only
+  const gains: AuditReport["gains"] = [];
+  if (pack && block) {
+    const { inputs } = resolveInputs(pack.roi, {}, ((ref: SourceRef) => cite({ ...ref, kind: "sourced" }) ?? 0) as Cite);
+    for (const l of lacks) {
+      for (const key of block.gains.find((g) => g.finding === l.key)?.estimates ?? []) {
+        if (gains.length >= REPORT_CAPS.gain || gains.some((g) => g.key === key)) continue;
+        const est = pack.roi.estimates.find((e) => e.key === key);
+        if (!est || est.section !== "money") continue;
+        const computed = computeEstimate(est, pack.roi, inputs);
+        if (!computed.ok) {
+          warnings.push(computed.why);
+          continue;
+        }
+        if (!estimateShown(computed.estimate, show)) continue;
+        const { conservative, base } = computed.estimate;
+        gains.push({ lack: l.n, key, need: est.need, estimate: { conservative, base }, formula: `${conservative.formula} to ${base.formula}`, label: computed.estimate.assumption ? "Assumption" : "Estimate" });
+      }
+    }
+  }
+  const largest = gains.reduce<AuditReport["gains"][number] | null>((max, g) => (max === null || g.estimate.base.value > max.estimate.base.value ? g : max), null);
+
+  const not_checked = audit.checks.flatMap((c) => {
+    if (c.status === "person" || c.status === "failed" || c.status === "queued" || c.status === "running") return [`${CHECK_LABELS[c.key]}: not checked`];
+    if (c.status !== "skipped") return [];
+    const code = c.reasonCode ?? null;
+    if (code === "LIVE") return [];
+    return [`${CHECK_LABELS[c.key]}: not checked${code && PROSPECT_REASONS[code] ? ` (${PROSPECT_REASONS[code]})` : ""}`];
+  });
+
+  const checkedOn = day(audit.startedAt);
+  const parts = [
+    audit.people.pagesRead > 0 ? `we read ${audit.people.pagesRead} public ${audit.people.pagesRead === 1 ? "page" : "pages"} of your site, following its robots.txt` : null,
+    audit.checks.some((c) => c.key === "speed" && c.status === "done") ? "ran Google's mobile speed test" : null,
+    audit.people.tests.length > 0 ? `a person placed ${audit.people.tests.length === 1 ? "the test call" : "the test calls and texts"} from an ordinary phone` : null,
+  ].filter(Boolean);
+  const method = parts.length > 0 ? `How we checked: ${parts.join("; ")}.` : "How we checked: what each gap names.";
+  if (sources.length > REPORT_CAPS.sources) warnings.push(`The report lists ${sources.length} sources; the page has room for ${REPORT_CAPS.sources}.`);
+  if (!pack || !block) warnings.push("No industry is set, so no gains are estimated.");
+
+  const report: AuditReport = {
+    v: 1, business: audit.company || shortUrl(audit.url), url: audit.url, city: audit.city, checked_on: checkedOn, prepared_by: input.prepared_by,
+    glance: { gaps: allLacks.length, save: save_total, largest_gain: largest?.estimate ?? null },
+    lacks, needs, save: saveShown, save_total, gains, not_checked, more: Math.max(0, allLacks.length - shown.length), sources, method,
+  };
+  blockers.push(...auditFactsCheck(report));
+  return { report: blockers.length > 0 ? null : report, warnings, blockers };
+}
+
+const KINDS = new Set(["business", "sourced", "assumption", "computed"]);
+
+/** Every reason the report may not be frozen, in words; [] when it may. */
+export function auditFactsCheck(report: AuditReport): string[] {
+  const problems: string[] = [];
+  const inRange = (n: number | undefined) => n !== undefined && Number.isInteger(n) && n >= 1 && n <= report.sources.length;
+  const labelled = (l: Labelled | null, what: string) => {
+    if (!l) return;
+    if (!KINDS.has(l.kind as string)) problems.push(`${what} has no label.`);
+    else if (l.kind === "sourced" && !inRange(l.source)) problems.push(`A sourced ${what.replace(/^An? /, "").toLowerCase()} has no source.`);
+    else if (l.kind === "computed" && !l.formula) problems.push(`${what} has no formula.`);
+  };
+  report.save.forEach((s) => labelled(s.price, "A price"));
+  labelled(report.save_total, "The savings total");
+  for (const g of report.gains) {
+    if (!g.estimate?.conservative || !g.estimate?.base) problems.push(`The gain for gap ${g.lack} needs both ends of its range.`);
+    else {
+      labelled(g.estimate.conservative, "A gain");
+      labelled(g.estimate.base, "A gain");
+    }
+  }
+  const head = report.glance.largest_gain;
+  if (head && !report.gains.some((g) => g.estimate.conservative.value === head.conservative.value && g.estimate.base.value === head.base.value)) {
+    problems.push("The headline gain is not one of the gains shown.");
+  }
+  for (const l of report.lacks) {
+    if (!inRange(l.source)) problems.push(`Gap ${l.n} has no source.`);
+    if (TEST_KEYS.has(l.key) && /%|percent|\brate\b/i.test(l.sentence)) problems.push(`Gap ${l.n} makes a rate from test calls.`);
+  }
+  const words = [
+    ...report.lacks.map((l) => l.sentence), ...report.needs.map((n) => n.sentence), ...report.gains.map((g) => g.need), ...report.not_checked, report.method,
+    ...report.save.map((s) => `${s.seen_on} ${s.price_label} ${s.reason ?? ""}`), ...report.sources.map((s) => `${s.name} ${s.url ?? ""}`),
+  ];
+  for (const text of words) for (const p of claimProblems(text)) problems.push(`${p}: ${text}`);
+  return problems;
+}

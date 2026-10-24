@@ -23,6 +23,10 @@ export type AuditListRow = {
 
 type Company = { name: string; domain: string | null } | { name: string; domain: string | null }[] | null;
 const one = <T>(embed: T | T[] | null): T | null => (Array.isArray(embed) ? (embed[0] ?? null) : embed);
+const toolOf = (raw: unknown): AuditFinding["tool"] => {
+  const t = (raw ?? null) as { name?: unknown; catalog?: unknown } | null;
+  return t && typeof t.name === "string" ? { name: t.name, catalog: typeof t.catalog === "string" ? t.catalog : null } : null;
+};
 const fail = (what: string, error: { code?: string }) => new Error(`could not load ${what} (database error ${error.code ?? "unknown"})`);
 
 /** The client's audits, newest first, with each one's open gaps and how many automated checks have finished. */
@@ -55,6 +59,7 @@ export async function listAudits(supabase: Supabase, clientId: number): Promise<
 export type AuditEvidence = { id: number; kind: string; url: string | null; pages: string[]; capturedAt: string; quote: string | null; note: string | null; file: boolean };
 export type AuditFinding = {
   id: number;
+  check: CheckKey;
   key: string;
   kind: "lack" | "ok" | "info";
   severity: number;
@@ -62,8 +67,9 @@ export type AuditFinding = {
   measuredAt: string;
   reason: string | null; // why it was dismissed
   evidence: AuditEvidence[];
+  tool: { name: string; catalog: string | null } | null; // tool_seen only: the tool, kept out of the sentence
 };
-export type AuditCheck = { key: CheckKey; label: string; status: CheckStatus; reason: string | null };
+export type AuditCheck = { key: CheckKey; label: string; status: CheckStatus; reason: string | null; reasonCode: string | null };
 // A person's test as the audit page lists it (Task 10), and what the site showed that the person checks start from.
 export type AuditTest = {
   id: number; channel: "call" | "text" | "form"; toNumber: string | null; placedAt: string; outsideHours: boolean | null; outcome: string;
@@ -75,6 +81,7 @@ export type AuditPeople = {
   phones: string[]; // the site's published numbers (E.164), from the search check
   texting: boolean; // the site offers texting (the booking check)
   profiles: { network: string; url: string }[]; // the social profiles the site links (the social check)
+  pagesRead: number; // how many pages the site read took in (the search check)
 };
 export type AuditDetail = {
   id: number;
@@ -108,7 +115,7 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
     supabase.from("business_audit_checks").select("check_key, status, reason_code, result").eq("client_id", clientId).eq("audit_id", auditId),
     supabase
       .from("business_audit_findings")
-      .select("id, check_key, key, kind, severity, sentence, status, dismissed_reason, evidence_ids, measured_at")
+      .select("id, check_key, key, kind, severity, sentence, status, dismissed_reason, evidence_ids, measured_at, tool")
       .eq("client_id", clientId)
       .eq("audit_id", auditId)
       .order("severity", { ascending: false })
@@ -133,19 +140,20 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
   const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
   const allChecks: AuditCheck[] = CHECK_KEYS.map((key) => {
     const c = stored.get(key);
-    return { key, label: CHECK_LABELS[key], status: c?.status ?? "queued", reason: reasonWords(c?.reason_code ?? null) };
+    return { key, label: CHECK_LABELS[key], status: c?.status ?? "queued", reason: reasonWords(c?.reason_code ?? null), reasonCode: c?.reason_code ?? null };
   });
   const automated = allChecks.filter((c) => AUTOMATED.has(c.key));
 
   const byId = new Map(((evidence.data ?? []) as { id: number; kind: string; url: string | null; pages: string[] | null; captured_at: string; quote: string | null; note: string | null; storage_path: string | null }[])
     .map((e): [number, AuditEvidence] => [e.id, { id: e.id, kind: e.kind, url: e.url, pages: e.pages ?? [], capturedAt: e.captured_at, quote: e.quote, note: e.note, file: e.storage_path !== null }]));
-  const shaped = ((findings.data ?? []) as { id: number; check_key: CheckKey; key: string; kind: AuditFinding["kind"]; severity: number; sentence: string; status: string; dismissed_reason: string | null; evidence_ids: number[]; measured_at: string }[])
+  const shaped = ((findings.data ?? []) as { id: number; check_key: CheckKey; key: string; kind: AuditFinding["kind"]; severity: number; sentence: string; status: string; dismissed_reason: string | null; evidence_ids: number[]; measured_at: string; tool: unknown }[])
     .map((f) => ({
       check: f.check_key,
       open: f.status === "open",
       finding: {
-        id: f.id, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: f.dismissed_reason,
+        id: f.id, check: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: f.dismissed_reason,
         evidence: f.evidence_ids.flatMap((id) => byId.get(id) ?? []),
+        tool: toolOf(f.tool),
       } satisfies AuditFinding,
     }));
   const parts = CHECK_KEYS.map((key) => ({ key, label: CHECK_LABELS[key], findings: shaped.filter((f) => f.open && f.check === key).map((f) => f.finding) }))
@@ -177,6 +185,7 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
       observations: Object.fromEntries(((observations.data ?? []) as { field: string; value: unknown; seen_at: string }[]).map((o) => [o.field, { value: o.value, seenAt: o.seen_at }])),
       phones: strings(resultOf("search").phones),
       texting: resultOf("booking").texting === true,
+      pagesRead: Array.isArray(resultOf("search").read) ? (resultOf("search").read as { code?: unknown }[]).filter((r) => r?.code === null).length : 0,
       profiles: (Array.isArray(resultOf("social").profiles) ? (resultOf("social").profiles as unknown[]) : []).flatMap((p) => {
         const r = (p ?? {}) as Record<string, unknown>;
         return typeof r.network === "string" && typeof r.url === "string" && r.url.startsWith("https://") ? [{ network: r.network, url: r.url }] : [];

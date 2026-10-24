@@ -1,0 +1,149 @@
+import { expect, test } from "vitest";
+import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import type { AuditCheck, AuditDetail, AuditFinding } from "@/lib/business-audit/load";
+import { auditFactsCheck, type AuditReport, buildAuditReport, REPORT_CAPS } from "@/lib/business-audit/report";
+import { CATALOG } from "@/lib/proposals/catalog";
+import { live, roiPack } from "../../fixtures/proposal";
+
+// Audit Task 12 (spec §3, §6, §8): the one-page report from the stored findings. A registry fixture, never MODULES (the calendar module
+// went live with R5a-3, and others follow).
+let nextId = 1;
+const evidence = (kind = "pages_read") => ({ id: nextId++, kind, url: "https://lumen.example/", pages: ["https://lumen.example/"], capturedAt: "2026-10-10T15:00:00Z", quote: null, note: null, file: false });
+const finding = (key: string, check: AuditFinding["check"], severity: number, sentence = `Sentence for ${key}.`, over: Partial<AuditFinding> = {}): AuditFinding => ({
+  id: nextId++, check, key, kind: "lack", severity, sentence, measuredAt: "2026-10-10T15:00:00Z", reason: null, evidence: [evidence()], tool: null, ...over,
+});
+const tool = (name: string, catalog: string | null) =>
+  finding("tool_seen", "tools", 1, "We saw a booking tool on your home page on Oct 10, 2026.", { kind: "info", tool: { name, catalog }, evidence: [evidence("page")] });
+const checks = (over: Partial<Record<string, AuditCheck["status"]>> = {}): AuditCheck[] =>
+  ["speed", "search", "answers", "booking", "response", "reviews", "profile", "ads", "social", "competitors", "tools", "offers", "basics", "industry"]
+    .map((key) => ({ key: key as AuditCheck["key"], label: key, status: over[key] ?? "done", reason: null, reasonCode: null }));
+
+function audit(findings: AuditFinding[], over: Partial<AuditDetail> = {}): AuditDetail {
+  return {
+    id: 9, url: "https://lumen.example/", status: "review", packKey: "med-spa", placeId: null, city: "Austin, TX", startedAt: "2026-10-10T15:00:00Z", reviewedAt: null,
+    requestedBy: null, company: "Lumen Aesthetics", domain: "lumen.example", deal: null, checks: checks(), automated: { done: 9, total: 9 },
+    parts: [{ key: "booking", label: "booking", findings }], dismissed: [],
+    people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 9 },
+    ...over,
+  };
+}
+const build = (a: AuditDetail, over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean> } = {}) =>
+  buildAuditReport({
+    audit: a, pack: roiPack("med-spa"), audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: over.modules ?? live("crm"),
+    prepared_by: "Dana", show_estimates: over.show ?? {}, today: "2026-10-12",
+  });
+const report = (r: ReturnType<typeof build>): AuditReport => {
+  if (!r.report) throw new Error(`no report: ${r.blockers.join("; ")}`);
+  return r.report;
+};
+
+test("lacks are capped at 6 by severity, and the rest are counted as more", () => {
+  const lacks = [
+    finding("no_title", "search", 2), finding("call_not_answered", "response", 4), finding("no_online_booking", "booking", 3), finding("no_web_form", "booking", 2),
+    finding("no_privacy_policy", "basics", 2), finding("no_callback", "response", 4), finding("no_faq", "answers", 2), finding("no_description", "search", 2),
+  ];
+  const r = report(build(audit(lacks)));
+  expect(r.lacks).toHaveLength(REPORT_CAPS.lacks);
+  expect(r.lacks.map((l) => l.key).slice(0, 3)).toEqual(["call_not_answered", "no_callback", "no_online_booking"]);
+  expect(r.lacks.map((l) => l.n)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(r.more).toBe(2);
+  expect(r.glance.gaps).toBe(8);
+});
+
+test("a need shared by two lacks is shown once with both lack numbers", () => {
+  const r = report(build(audit([finding("call_not_answered", "response", 4), finding("after_hours_not_answered", "response", 4)])));
+  expect(r.needs).toEqual([{ lacks: [1, 2], sentence: "Every call answered or returned within minutes, day and night" }]);
+});
+
+test("a T, NP or unverified lowest price counts nothing", () => {
+  const r = report(build(audit([tool("Podium", "Podium"), tool("Tidio", "Tidio")]), { modules: live(...(["crm", "inbox", "campaigns", "calendar", "ai_agents"] as const)) }));
+  expect(r.save.map((s) => [s.tool, s.counted, s.reason])).toEqual([["Podium", false, "price not verified"], ["Tidio", false, "price not verified"]]);
+  expect(r.save_total).toBeNull();
+});
+
+test("a tool whose cheaper plan is unverified counts nothing", () => {
+  const r = report(build(audit([tool("HubSpot", "HubSpot")]), { modules: live("crm", "inbox", "campaigns", "website_forms") }));
+  expect(r.save[0]).toMatchObject({ tool: "HubSpot", counted: false, reason: "price not verified", price: { value: 2000, unit: "money" } });
+});
+
+test("a tool on a planned module is listed, not counted", () => {
+  const r = report(build(audit([tool("Calendly", "Calendly")]), { modules: live("crm") }));
+  expect(r.save[0]).toMatchObject({ tool: "Calendly", counted: false, reason: "Replaced when calendar and booking ship" });
+});
+
+test("a V tool on a live module counts its lowest price, labelled if you pay for it", () => {
+  const r = report(build(audit([tool("Calendly", "Calendly")]), { modules: live("crm", "calendar") }));
+  expect(r.save[0]).toMatchObject({ tool: "Calendly", counted: true, reason: null, price: { value: 1000, unit: "money", kind: "sourced" } });
+  expect(r.save[0]!.price_label).toMatch(/List price/);
+  expect(r.save_total).toMatchObject({ value: 1000, kind: "computed" });
+  expect(r.sources[r.save[0]!.price!.source! - 1]).toMatchObject({ kind: "catalog price", url: expect.stringMatching(/^https:\/\//) });
+  // a tool the catalog does not price is listed as not published
+  expect(report(build(audit([tool("Vagaro", null)]))).save[0]).toMatchObject({ counted: false, reason: "price not published", price: null });
+});
+
+test("gains are never summed and assumption-based gains stay hidden until shown", () => {
+  const lacks = [finding("call_not_answered", "response", 4), finding("no_callback", "response", 4), finding("no_online_booking", "booking", 3)];
+  const hidden = report(build(audit(lacks)));
+  const shown = report(build(audit(lacks), { show: { faster_lead_response: true, no_show_savings: true, reactivation_revenue: true } }));
+  expect(shown.gains.length).toBeGreaterThanOrEqual(hidden.gains.length);
+  expect(shown.gains.length).toBeLessThanOrEqual(REPORT_CAPS.gain);
+  for (const g of hidden.gains) expect(g.label).toBe("Estimate");
+  expect(shown.gains.some((g) => g.label === "Assumption")).toBe(true);
+  expect(new Set(shown.gains.map((g) => g.need)).size).toBe(shown.gains.length); // one estimate once
+  // the glance shows the single largest range, never a sum
+  const largest = Math.max(...shown.gains.map((g) => g.estimate.base.value));
+  expect(shown.glance.largest_gain?.base.value).toBe(largest);
+  expect(auditFactsCheck(shown)).toEqual([]);
+});
+
+test("med spa: the faster-replies gain shows $1,166–$4,663 with its formula when shown", () => {
+  const r = report(build(audit([finding("call_not_answered", "response", 4)]), { show: { faster_lead_response: true } }));
+  const g = r.gains.find((x) => x.key === "faster_lead_response")!;
+  expect([g.estimate.conservative.value, g.estimate.base.value]).toEqual([116_600, 466_300]);
+  expect(g.formula).toMatch(/\$1,398,833/);
+});
+
+test("checks a person never logged are listed as not checked", () => {
+  const r = report(build(audit([finding("no_title", "search", 2)], { checks: checks({ response: "person", ads: "person", reviews: "skipped", speed: "failed" }) })));
+  expect(r.not_checked).toEqual(expect.arrayContaining(["Test call and text: not checked", "Ads running: not checked", "Reviews: not checked", "Site speed and mobile: not checked"]));
+});
+
+test("auditFactsCheck fails on a lack without evidence", () => {
+  const r = report(build(audit([finding("no_title", "search", 2)])));
+  expect(auditFactsCheck({ ...r, lacks: [{ ...r.lacks[0]!, source: 0 }] })).toEqual(['Gap 1 has no source.']);
+  // and the builder blocks a lack whose evidence rows are gone
+  const blocked = build(audit([finding("no_title", "search", 2, "No title.", { evidence: [] })]));
+  expect(blocked.report).toBeNull();
+  expect(blocked.blockers).toContain("A gap has no evidence: No title.");
+});
+
+test("auditFactsCheck fails on an unlabelled number", () => {
+  const r = report(build(audit([tool("Calendly", "Calendly")]), { modules: live("crm", "calendar") }));
+  const bad = { ...r, save: [{ ...r.save[0]!, price: { value: 1000, unit: "money" } as never }] };
+  expect(auditFactsCheck(bad)).toContain("A price has no label.");
+  const unsourced = { ...r, save: [{ ...r.save[0]!, price: { value: 1000, unit: "money" as const, kind: "sourced" as const, source: 99 } }] };
+  expect(auditFactsCheck(unsourced)).toContain("A sourced price has no source.");
+});
+
+test("auditFactsCheck fails on a sentence that names AI or a tool, and on a percentage made from test calls", () => {
+  const r = report(build(audit([finding("no_title", "search", 2)])));
+  expect(auditFactsCheck({ ...r, lacks: [{ ...r.lacks[0]!, sentence: "Your AI chatbot did not answer." }] })[0]).toMatch(/AI/);
+  expect(auditFactsCheck({ ...r, lacks: [{ ...r.lacks[0]!, key: "call_not_answered", sentence: "50% of our calls rang out." }] })).toContain("Gap 1 makes a rate from test calls.");
+  expect(auditFactsCheck({ ...r, glance: { ...r.glance, largest_gain: { conservative: { value: 1, unit: "money", kind: "computed", formula: "a" }, base: { value: 2, unit: "money", kind: "computed", formula: "b" } } } }))
+    .toContain("The headline gain is not one of the gains shown.");
+});
+
+test("a source whose address or name names AI or a tool is dropped, and its fact reads as an assumption (EN374)", () => {
+  const r = report(build(audit([tool("HighLevel (GoHighLevel)", "HighLevel (GoHighLevel)")]), { modules: live(...(["crm", "automations", "inbox", "campaigns", "calendar", "website_forms"] as const)) }));
+  for (const s of r.sources) expect(`${s.name} ${s.url ?? ""}`).not.toMatch(/highlevel|leadconnector/i);
+  expect(r.save[0]).toMatchObject({ counted: false });
+  expect(auditFactsCheck(r)).toEqual([]);
+});
+
+test("the report holds no Google Places field", () => {
+  const r = report(build(audit([finding("no_title", "search", 2)], { placeId: "ChIJ_x" })));
+  const text = JSON.stringify(r);
+  for (const field of ["ChIJ_x", "rating", "userRatingCount", "googleMapsUri", "nationalPhoneNumber", "regularOpeningHours", "businessStatus"]) expect(text).not.toContain(field);
+  expect(r).toMatchObject({ v: 1, business: "Lumen Aesthetics", city: "Austin, TX", checked_on: "2026-10-10", prepared_by: "Dana" });
+  expect(r.method).toMatch(/9 public pages/);
+});
