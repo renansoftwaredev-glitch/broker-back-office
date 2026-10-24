@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(61);
+select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -151,7 +151,9 @@ delete from connections;
 select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 15::bigint, 'no Google connection: they do not count');
 insert into connections (client_id, provider, status, scopes)
   select a, 'google', 'connected', array['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/calendar.events.freebusy'] from fx;
-select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 12::bigint, 'connected again with the scope: they count again');
+select is((select count(*) from calendar_busy), 0::bigint, 'fix round 1, m4: the disconnect took the saved busy times with it');
+select pg_temp.busy(pg_temp.at((select mon from fx), '11:00'), pg_temp.at((select mon from fx), '12:00'));
+select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 12::bigint, 'connected again with the scope, Google''s busy times count again');
 update calendar_busy set user_id = '44444444-4444-4444-4444-444444444444';
 select is((select count(*) from pg_temp.slots((select cal from fx), (select mon from fx))), 15::bigint, 'another person''s busy time takes nothing');
 delete from calendar_busy;
@@ -308,6 +310,30 @@ delete from calendar_busy;
 select private.health_check();
 select is((select count(*) from health_problems where key like 'google_busy:%' and resolved_at is null), 0::bigint,
   'a connection never given the busy scope (nothing saved) has no problem');
+
+-- ---------------------------------------------------------------- fix round 1, m4: saved busy times never outlive their source
+
+create function pg_temp.kept() returns text language sql as $$
+  select coalesce(string_agg(u.email, ', ' order by u.email), '') from calendar_busy b join auth.users u on u.id = b.user_id
+$$;
+update connections set status = 'connected', scopes = array['https://www.googleapis.com/auth/calendar.events.freebusy'], account_ref = 'm@a.test' where provider = 'google';
+insert into calendar_busy (client_id, user_id, seen) select a, u, true from fx, unnest(array['11111111-1111-1111-1111-111111111111', '44444444-4444-4444-4444-444444444444']::uuid[]) u;
+update connections set account_ref = 'm@a.test', status = 'invalid' where provider = 'google';
+select is(pg_temp.kept(), 'm@a.test, S@A.test', 'the same Google account (a status change) keeps them');
+delete from client_assignments where user_id = '44444444-4444-4444-4444-444444444444';
+select is(pg_temp.kept(), 'm@a.test', 'a person taken off the client loses theirs');
+insert into calendar_busy (client_id, user_id, seen) select a, '44444444-4444-4444-4444-444444444444', true from fx;
+delete from agency_members where user_id = '44444444-4444-4444-4444-444444444444';
+select is(pg_temp.kept(), 'm@a.test', 'a person who leaves the agency loses theirs');
+update connections set account_ref = 'other@b.test' where provider = 'google';
+select is(pg_temp.kept(), '', 'another Google account connected in its place: the client''s go');
+insert into calendar_busy (client_id, user_id, seen) select a, '11111111-1111-1111-1111-111111111111', true from fx;
+delete from connections where provider = 'google';
+select is(pg_temp.kept(), '', 'Google disconnected: they go');
+select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p
+           where p.proname in ('google_busy_forget_connection', 'google_busy_forget_person'))
+          and not has_function_privilege('authenticated', 'private.google_busy_forget_person()', 'execute'),
+  'the clean-up triggers are definers with an empty search_path, nobody''s to call');
 
 select * from finish();
 rollback;

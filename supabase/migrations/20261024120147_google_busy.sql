@@ -561,6 +561,44 @@ $$;
 revoke execute on function public.engine_busy_alert_sent(bigint) from public, anon, authenticated, service_role;
 grant execute on function public.engine_busy_alert_sent(bigint) to service_role;
 
+-- ---------------------------------------------------------------- 6. saved busy times never outlive their source (fix round 1, m4)
+
+-- A client's busy times go when its Google connection goes (Disconnect, the client's purge) or another Google account is connected in its
+-- place (account_ref changes); a person's go when they leave the client (their assignment or their agency membership is removed). Definer
+-- triggers: the rows are the service role's, whoever removes the connection, the assignment or the member.
+create function private.google_busy_forget_connection() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if old.provider = 'google' and (tg_op = 'DELETE' or old.account_ref is distinct from new.account_ref) then
+    delete from public.calendar_busy b where b.client_id = old.client_id;
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function private.google_busy_forget_connection() from public, anon, authenticated, service_role;
+create trigger google_busy_forget after delete or update of account_ref on public.connections
+  for each row execute function private.google_busy_forget_connection();
+
+create function private.google_busy_forget_person() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if tg_table_name = 'client_assignments' then
+    delete from public.calendar_busy b where b.client_id = old.client_id and b.user_id = old.user_id;
+  else
+    delete from public.calendar_busy b
+    where b.user_id = old.user_id and b.client_id in (select c.id from public.clients c where c.agency_id = old.agency_id);
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function private.google_busy_forget_person() from public, anon, authenticated, service_role;
+create trigger google_busy_forget after delete on public.client_assignments
+  for each row execute function private.google_busy_forget_person();
+create trigger google_busy_forget after delete on public.agency_members
+  for each row execute function private.google_busy_forget_person();
+
 -- Re-created from its newest body (20261024010300_business_audit_worker.sql); new: the "google_busy:<client>" problem.
 create or replace function private.health_check() returns integer
 language plpgsql security definer set search_path = ''
