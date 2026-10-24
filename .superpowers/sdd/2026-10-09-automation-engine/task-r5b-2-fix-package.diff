@@ -1,0 +1,947 @@
+diff --git a/src/components/booking/booking-flow.tsx b/src/components/booking/booking-flow.tsx
+index 77837f07..426f6ea5 100644
+--- a/src/components/booking/booking-flow.tsx
++++ b/src/components/booking/booking-flow.tsx
+@@ -41,12 +41,9 @@ type Booked = Extract<BookAnswer, { ok: true }>["booked"];
+ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+ const input = "h-11 w-full rounded-md border border-input bg-card px-3 text-base placeholder:text-muted-foreground aria-invalid:border-destructive";
+ 
+-export function BookingFlow(props: Props) {
+-  // a new month or zone is a new page of times: nothing chosen carries over
+-  return <Flow key={`${props.month}|${props.zone}`} {...props} />;
+-}
+-
+-function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, times, today, stamp, consent }: Props) {
++// Fix round 1 (I2): a new month or zone is new props, never a re-mount, so keyboard focus stays where it was: on the month arrow used, or on
++// "change" once the zone chosen is applied (with its button or Enter, never on each arrow key a closed select passes through).
++export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, times, today, stamp, consent }: Props) {
+   const router = useRouter();
+   const openDays = useMemo(() => Object.keys(times.days).sort(), [times.days]);
+   const [step, setStep] = useState<Step>("pick");
+@@ -57,7 +54,19 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
+   const [gone, setGone] = useState<string[]>([]); // times found taken since the page loaded: no longer offered
+   const [said, setSaid] = useState("");
+   const [zoneOpen, setZoneOpen] = useState(false);
+-  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", notes: "", reminders: false, offers: false, website: "" });
++  const [zoneChoice, setZoneChoice] = useState(zone);
++  // a new month or zone is a new page of times: no day, time or taken-times notice carries over (state set from the new props, React's
++  // "adjusting state when a prop changes")
++  const [shownKey, setShownKey] = useState(`${month}|${zone}`);
++  if (shownKey !== `${month}|${zone}`) {
++    setShownKey(`${month}|${zone}`);
++    setDay(openDays[0] ?? null);
++    setFocusDay(openDays[0] ?? `${month}-01`);
++    setSlot(null);
++    setTaken(null);
++    setZoneChoice(zone);
++  }
++  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", notes: "", reminders: false, offers: false, trap: "" });
+   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
+   const [errors, setErrors] = useState<Record<string, string>>({});
+   const [problem, setProblem] = useState<string | null>(null);
+@@ -68,6 +77,11 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
+   const leadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+   const leadSent = useRef("");
+   const shownStep = useRef<Step>("pick");
++  const focusAfter = useRef<"zone" | "prev" | "next" | null>(null);
++  const prevButton = useRef<HTMLButtonElement>(null);
++  const nextButton = useRef<HTMLButtonElement>(null);
++  const changeButton = useRef<HTMLButtonElement>(null);
++  const monthTitle = useRef<HTMLHeadingElement>(null);
+ 
+   const go = (params: { month?: string; tz?: string }, replace = false) => {
+     const q = new URLSearchParams({ month: params.month ?? month, tz: params.tz ?? zone });
+@@ -86,6 +100,28 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
+     shownStep.current = step;
+   }, [step]);
+   useEffect(() => () => clearTimeout(leadTimer.current), []);
++  // the new month or zone has come: focus back on the control used (the other arrow, or the month's title, when that one is now off)
++  useEffect(() => {
++    const target = focusAfter.current;
++    focusAfter.current = null;
++    if (target === "zone") changeButton.current?.focus();
++    else if (target) [target === "prev" ? prevButton.current : nextButton.current, target === "prev" ? nextButton.current : prevButton.current, monthTitle.current].find((el) => el && !(el as HTMLButtonElement).disabled)?.focus();
++  }, [month, zone]);
++  const toMonth = (to: string | null, which: "prev" | "next") => {
++    if (!to) return;
++    focusAfter.current = which;
++    go({ month: to });
++  };
++  const applyZone = () => {
++    setZoneOpen(false);
++    if (!isZone(zoneChoice) || zoneChoice === zone) {
++      requestAnimationFrame(() => changeButton.current?.focus());
++      return;
++    }
++    focusAfter.current = "zone";
++    setSaid(`Times shown in ${zoneTitle(zoneChoice)}.`);
++    go({ tz: zoneChoice });
++  };
+ 
+   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+   const choose = (start: string) => {
+@@ -126,7 +162,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
+     clearTimeout(leadTimer.current);
+     leadTimer.current = setTimeout(() => {
+       leadSent.current = key;
+-      void startedBooking({ ...link, stamp, website: form.website, name: form.name.trim(), phone, email }).catch(() => undefined);
++      void startedBooking({ ...link, stamp, trap: form.trap, name: form.name.trim(), phone, email }).catch(() => undefined);
+     }, 800);
+   }
+ 
+@@ -212,12 +248,12 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
+             )}
+             <div>
+               <div className="mb-1 flex items-center justify-between">
+-                <h3 id="month-title" className="font-semibold">{MONTH_TITLE(month)}</h3>
++                <h3 id="month-title" ref={monthTitle} tabIndex={-1} className="font-semibold outline-none">{MONTH_TITLE(month)}</h3>
+                 <div className="flex gap-1">
+-                  <Button variant="ghost" size="icon" aria-label="Previous month" disabled={!prevMonth} onClick={() => prevMonth && go({ month: prevMonth })}>
++                  <Button ref={prevButton} variant="ghost" size="icon" aria-label="Previous month" disabled={!prevMonth} onClick={() => toMonth(prevMonth, "prev")}>
+                     <ChevronLeft aria-hidden="true" className="size-4" />
+                   </Button>
+-                  <Button variant="ghost" size="icon" aria-label="Next month" disabled={!nextMonth} onClick={() => nextMonth && go({ month: nextMonth })}>
++                  <Button ref={nextButton} variant="ghost" size="icon" aria-label="Next month" disabled={!nextMonth} onClick={() => toMonth(nextMonth, "next")}>
+                     <ChevronRight aria-hidden="true" className="size-4" />
+                   </Button>
+                 </div>
+@@ -279,21 +315,37 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
+               {!zoneOpen && (
+                 <>
+                   <span aria-hidden="true">·</span>
+-                  <button type="button" className="min-h-6 rounded px-0.5 font-medium underline underline-offset-4" aria-label={`Change the time zone, now ${zoneTitle(zone)}`} onClick={() => setZoneOpen(true)}>
++                  <button ref={changeButton} type="button" className="min-h-6 rounded px-0.5 font-medium underline underline-offset-4" aria-label={`Change the time zone, now ${zoneTitle(zone)}`} onClick={() => setZoneOpen(true)}>
+                     {BOOKING_WORDS.changeZone}
+                   </button>
+                 </>
+               )}
+               {zoneOpen && (
+-                <label className="flex w-full min-w-0 flex-col gap-1.5 pt-1">
+-                  <span className="font-medium">{BOOKING_WORDS.zoneLabel}</span>
+-                  <select className={cn(input, "h-10 text-sm")} value={zone} autoFocus onChange={(e) => isZone(e.target.value) && go({ tz: e.target.value })}>
+-                    {!zones.some((z) => z.z === zone) && <option value={zone}>{zoneLabel(zone)}</option>}
+-                    {zones.map((z) => (
+-                      <option key={z.z} value={z.z}>{z.label}</option>
+-                    ))}
+-                  </select>
+-                </label>
++                <div className="flex w-full min-w-0 flex-wrap items-end gap-2 pt-1">
++                  <label className="flex min-w-0 flex-1 basis-56 flex-col gap-1.5">
++                    <span className="font-medium">{BOOKING_WORDS.zoneLabel}</span>
++                    <select
++                      className={cn(input, "h-10 text-sm")}
++                      value={zoneChoice}
++                      autoFocus
++                      onChange={(e) => setZoneChoice(e.target.value)}
++                      onKeyDown={(e) => {
++                        if (e.key === "Enter") {
++                          e.preventDefault();
++                          applyZone();
++                        }
++                      }}
++                    >
++                      {!zones.some((z) => z.z === zone) && <option value={zone}>{zoneLabel(zone)}</option>}
++                      {zones.map((z) => (
++                        <option key={z.z} value={z.z}>{z.label}</option>
++                      ))}
++                    </select>
++                  </label>
++                  <Button type="button" variant="outline" className="h-10" onClick={applyZone}>
++                    {BOOKING_WORDS.showTimes}
++                  </Button>
++                </div>
+               )}
+             </div>
+             {day && (
+@@ -366,10 +418,11 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
+               <Field id="notes" label={BOOKING_WORDS.notes} optional error={err("notes")}>
+                 <textarea id="notes" className={cn(input, "h-auto min-h-[5.5rem] py-2.5 leading-[1.375rem]")} value={form.notes} aria-invalid={!!err("notes") || undefined} aria-describedby={described("notes")} onChange={(e) => set({ notes: e.target.value })} />
+               </Field>
+-              {/* the honeypot: hidden from people and from assistive tech; a bot that fills it gets the booked answer and nothing is kept */}
++              {/* the honeypot: hidden from people and from assistive tech, out of the tab order, and named so that no browser or password
++                  manager fills it (fix round 1, m8); a bot that fills it gets the booked answer and nothing is kept */}
+               <div aria-hidden="true" className="absolute -left-[10000px] h-px w-px overflow-hidden">
+-                <label htmlFor="website">Website</label>
+-                <input id="website" name="website" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set({ website: e.target.value })} />
++                <label htmlFor="bk-leave-empty">Leave this field empty</label>
++                <input id="bk-leave-empty" name="bk-leave-empty" type="text" tabIndex={-1} autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other" value={form.trap} onChange={(e) => set({ trap: e.target.value })} />
+               </div>
+               <fieldset className="flex flex-col gap-2" aria-describedby="consent-note">
+                 <legend className="mb-0.5 text-sm font-semibold">
+diff --git a/src/lib/automation/redact.ts b/src/lib/automation/redact.ts
+index 784afa42..7fd2ce42 100644
+--- a/src/lib/automation/redact.ts
++++ b/src/lib/automation/redact.ts
+@@ -33,6 +33,12 @@ const LINKS: [RegExp, string][] = [
+   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)r(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
+   [/https?:\/\/\S{0,255}\/pay\/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"], // Task 41's pay page (EN233)
+   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)pay(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"],
++  // Task R5b-2 fix round 1 (R1): the booking page's confirmation link and R5b-3's one-time booking link (the slugs "confirm" and "t" are
++  // reserved, so no calendar's public link /b/<client>/<calendar> is one of these)
++  [/https?:\/\/\S{0,255}\/b\/confirm\/[A-Za-z0-9_-]{43}/gi, "[confirmation link]"],
++  [/https?:\/\/\S{0,255}\/b\/t\/[A-Za-z0-9_-]{43}/gi, "[booking link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)confirm(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[confirmation link]"],
++  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)t(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[booking link]"],
+ ];
+ 
+ export function redact(value: Json): Json {
+diff --git a/src/lib/booking/server.ts b/src/lib/booking/server.ts
+index 9ea0af1d..6fc7f864 100644
+--- a/src/lib/booking/server.ts
++++ b/src/lib/booking/server.ts
+@@ -8,7 +8,9 @@ import { appUrl } from "@/lib/app-url";
+ import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
+ import { busyBeforeBooking } from "@/lib/connectors/google/busy";
+ import { normalizePhone } from "@/lib/contacts/phone";
++import { findSensitive } from "@/lib/funding/sensitive";
+ import type { Json } from "@/lib/database.types";
++import { fold } from "@/lib/proposals/modules";
+ import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
+ import { isRecord } from "@/lib/record";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+@@ -170,6 +172,10 @@ async function caller(): Promise<{ sameOrigin: boolean; ip: string; userAgent: s
+   };
+ }
+ 
++// Fix round 1 (I1): a card or SSN shape in a typed field (read folded, as messages are: other scripts' digits, dashes, hidden characters),
++// refused before anything is matched or counted, so the answer is the same whoever the booker is
++const holdsSensitive = (texts: string[]) => texts.some((t) => findSensitive(fold(t)) !== null);
++
+ const consentSha = (words: { title: string; detail: string }) => createHash("sha256").update(consentText(words), "utf8").digest("hex");
+ 
+ // ---------------------------------------------------------------- booking
+@@ -189,7 +195,7 @@ export const bookSchema = z.object({
+   reminders: z.boolean().default(false),
+   offers: z.boolean().default(false),
+   stamp: z.string().max(100),
+-  website: z.string().max(200).default(""), // the honeypot: people never see it
++  trap: z.string().max(200).default(""), // the honeypot: people never see it, and nothing fills it for them (fix round 1, m8)
+ });
+ export type BookInput = z.input<typeof bookSchema>;
+ 
+@@ -227,7 +233,8 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
+   const endsAt = new Date(Date.parse(input.startsAt) + view.durationMin * 60_000).toISOString();
+   const booked: BookAnswer = { ok: true, booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email" } };
+   // a filled hidden field (a bot) gets the booked answer, and nothing is stored or counted
+-  if (input.website !== "") return booked;
++  if (input.trap !== "") return booked;
++  if (holdsSensitive([input.name, input.email, input.address, input.notes, ...Object.values(input.answers).flat()])) return refused(BOOKING_WORDS.sensitive);
+   if (!stampOk(input.stamp, view.calendarId)) return refused(BOOKING_WORDS.stale);
+   const fieldErrors: Record<string, string> = {};
+   if (view.locationKind === "customer_address" && input.address === "") fieldErrors.address = "Enter the address for the visit";
+@@ -265,7 +272,10 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
+   if (error) return failed(error.code);
+   const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null } | null;
+   // the confirmation link (Confirm new bookers) goes after the answer, so no booker waits on it or can time it
+-  if (made?.confirm && made.contact_id) after(() => sendConfirm(admin, view, made.contact_id!, made.confirm!, confirm.token, input.startsAt, input.timeZone));
++  if (made?.confirm && made.contact_id && made.appointment_id) {
++    const link = { contactId: made.contact_id, appointmentId: made.appointment_id, channel: made.confirm, token: confirm.token };
++    after(() => sendConfirm(admin, view, link, input.startsAt, input.timeZone));
++  }
+   return booked;
+ }
+ 
+@@ -287,10 +297,12 @@ async function nextTimes(view: BookingView, taken: string, zone: string): Promis
+ }
+ 
+ // The confirmation link, through the send gate and quiet hours like any message (sendOneOff): by text when the booker ticked the reminders
+-// box (the gate needs that consent), else by email; a text the gate holds or refuses goes by email instead. The link is masked in the
+-// stored copy (EN14). Never throws.
+-async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: BookingView, contactId: number, channel: "sms" | "email", token: string,
+-                           startsAt: string, zone: string): Promise<void> {
++// box (the gate needs that consent), else by email. Fix round 1 (m3): a text goes by email instead only when the gate offers it (emailInstead,
++// as other callers), never after a text that may have gone (SEND_UNKNOWN); whether the link went, and how, is recorded (booking_confirm_sent:
++// one that did not go leaves a line on the contact's timeline). The link is masked in the stored copy (EN14). Never throws.
++type ConfirmLink = { contactId: number; appointmentId: number; channel: "sms" | "email"; token: string };
++async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: BookingView, link: ConfirmLink, startsAt: string, zone: string): Promise<void> {
++  const { contactId, appointmentId, channel, token } = link;
+   try {
+     const to = await readRecipient(admin, contactId);
+     if (!to || to.clientId !== view.clientId) return;
+@@ -312,9 +324,19 @@ async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view:
+         contentClass: "appointment",
+         sendAnyway: false,
+       });
++    let used = channel;
+     let sent = await send(channel);
+-    if (!sent.ok && channel === "sms") sent = await send("email");
++    if (!sent.ok && channel === "sms" && sent.emailInstead) {
++      used = "email";
++      sent = await send("email");
++    }
+     if (!sent.ok) console.error("booking page: the confirmation link did not go", { code: sent.code, clientId: view.clientId });
++    const { error } = await db.rpc("booking_confirm_sent", {
++      p_appointment_id: appointmentId,
++      p_channel: (sent.ok ? used : null) as string,
++      p_code: (sent.ok ? null : sent.code.slice(0, 64)) as string,
++    });
++    if (error) console.error("booking page: whether the confirmation link went was not recorded", { code: error.code, clientId: view.clientId });
+   } catch (error) {
+     console.error("booking page: the confirmation link did not go", { code: (error as { code?: string })?.code ?? "UNEXPECTED", clientId: view.clientId });
+   }
+@@ -325,7 +347,7 @@ async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view:
+ export const leadSchema = z.object({
+   ...link,
+   stamp: z.string().max(100),
+-  website: z.string().max(200).default(""),
++  trap: z.string().max(200).default(""),
+   name: z.string().trim().max(200).default(""),
+   phone: z.string().trim().max(40).default(""),
+   email: z.string().trim().max(254).default(""),
+@@ -335,8 +357,9 @@ export const leadSchema = z.object({
+ export async function leadOnPage(raw: unknown): Promise<void> {
+   const request = await caller();
+   const parsed = leadSchema.safeParse(raw);
+-  if (!request.sameOrigin || !parsed.success || parsed.data.website !== "") return;
++  if (!request.sameOrigin || !parsed.success || parsed.data.trap !== "") return;
+   const input = parsed.data;
++  if (holdsSensitive([input.name, input.email])) return; // fix round 1 (I1): never kept
+   const phone = input.phone ? normalizePhone(input.phone) : null;
+   const email = input.email && z.email().safeParse(input.email).success ? input.email : null;
+   if (!phone && !email) return;
+diff --git a/src/lib/booking/words.ts b/src/lib/booking/words.ts
+index 85d2f8c8..080cc85b 100644
+--- a/src/lib/booking/words.ts
++++ b/src/lib/booking/words.ts
+@@ -15,6 +15,7 @@ export const BOOKING_WORDS = {
+   timesIn: "Times shown in",
+   changeZone: "change",
+   zoneLabel: "Time zone",
++  showTimes: "Show times",
+   change: "Change",
+   name: "Full name",
+   phone: "Mobile phone",
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index a39448ee..f2499ece 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3727,6 +3727,9 @@ isOneToOne: false
+ "billing_payment_received":
+ { Args: { "p_customer_id": string,"p_invoice_id": string }; Returns: undefined
+                            },
++"booking_confirm_sent":
++{ Args: { "p_appointment_id": number,"p_channel": string,"p_client_id": number,"p_code": string }; Returns: undefined
++                           },
+ "booking_confirm_use":
+ { Args: { "p_hash": string }; Returns: boolean
+                            },
+diff --git a/supabase/migrations/20261024174755_booking_page.sql b/supabase/migrations/20261024174755_booking_page.sql
+index 90cc7643..d6432020 100644
+--- a/supabase/migrations/20261024174755_booking_page.sql
++++ b/supabase/migrations/20261024174755_booking_page.sql
+@@ -19,7 +19,14 @@
+ --  7. Health: "Booking spike" when a calendar's page took more than 5 times its 7-day daily average [A] of bookings and partial leads in the
+ --     last day, and at least 10 [A] (private.health_check re-created from its newest body, 20261024120147_google_busy.sql). The counters
+ --     older than 8 days go there too.
+--- Codes: BK002 not bookable here; BK024 the page takes no more bookings today; BK005 the booker's details; 22023 anything else malformed.
++--  8. Fix round 1 (task-r5b-2-review.md, Ruling EN399; edited in place, unpushed): R1 private.redact_text masks /b/confirm/<token> and
++--     /b/t/<token> (re-created from 20261017014903_redact_text_cap.sql); I1 a card or SSN shape in any typed field is CR020 for every booker
++--     before any matching (and a partial lead with one saves nothing); m3 booking_confirm_sent records whether the link went; m4 a ticked
++--     box never overrides an opt-out (the referral rule): the row keeps the evidence but stays revoked; m6 the link part is made by the server
++--     only, under a lock per name, so no conflict reaches a member; m7 a lead's mark and task clear on booking (every lead the booker
++--     matches) or after 30 days [A].
++-- Codes: BK002 not bookable here; BK024 the page takes no more bookings today; BK005 the booker's details; CR020 a sensitive number in a
++-- typed field; 22023 anything else malformed.
+ 
+ -- ---------------------------------------------------------------- 1. the client's part of the link
+ 
+@@ -46,16 +53,26 @@ alter table public.clients
+                                                    and booking_slug not in ('t', 'confirm')),
+   add constraint clients_booking_slug_key unique (booking_slug);
+ 
+--- A new client's part of the link. Security definer: whoever makes the client (a member, through row-level security) must see every
+--- client's slug to pick a free one; it reads slugs only.
++-- A client's part of the link, made by the server only (fix round 1, m6). Security definer: whoever makes the client (a member, through
++-- row-level security) must see every client's slug to pick a free one; it reads slugs only. Made from the name under a lock per name, so
++-- two clients of one name made at once wait for each other and the second gets "-<id>": no conflict reaches anyone. A member's own value
++-- (on insert or update) is never used; the service role's (tests, a later rename tool) is.
+ create function private.client_booking_slug() returns trigger
+ language plpgsql security definer set search_path = ''
+ as $$
+ declare
+   v text;
++  v_member boolean := coalesce(current_setting('role', true), '') in ('authenticated', 'anon');
+ begin
+-  if coalesce(new.booking_slug, '') = '' then
++  if tg_op = 'UPDATE' then
++    if v_member then
++      new.booking_slug := old.booking_slug;
++    end if;
++    return new;
++  end if;
++  if v_member or coalesce(new.booking_slug, '') = '' then
+     v := private.booking_slug_of(new.name);
++    perform pg_advisory_xact_lock(hashtextextended('client_booking_slug:' || v, 0));
+     if v in ('t', 'confirm') or exists (select 1 from public.clients c where c.booking_slug = v) then
+       v := left(v, 40) || '-' || new.id;
+     end if;
+@@ -65,7 +82,8 @@ begin
+ end;
+ $$;
+ revoke execute on function private.client_booking_slug() from public, anon, authenticated, service_role;
+-create trigger client_booking_slug before insert on public.clients for each row execute function private.client_booking_slug();
++create trigger client_booking_slug before insert or update of booking_slug on public.clients
++  for each row execute function private.client_booking_slug();
+ 
+ -- ---------------------------------------------------------------- 2. the calendar's booking page settings
+ 
+@@ -314,6 +332,10 @@ begin
+      or coalesce(char_length(v_email) <= 254 and v_email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$', true) is false then
+     raise exception 'a phone or an email' using errcode = 'BK005';
+   end if;
++  -- fix round 1 (I1): a card or SSN shape typed in is never kept, and says nothing back
++  if exists (select 1 from unnest(array[v_name, v_email]) t (x) where x is not null and private.mask_sensitive(x) <> x) then
++    return;
++  end if;
+   if not c.started_leads then
+     return;
+   end if;
+@@ -369,6 +391,8 @@ create table private.booking_confirms (
+   token_hash bytea not null unique check (octet_length(token_hash) = 32),
+   expires_at timestamptz not null,
+   used_at timestamptz,
++  sent_via text check (sent_via in ('sms', 'email')), -- fix round 1 (m3): how the link went, or null
++  send_code text check (char_length(send_code) <= 64), -- why it did not
+   created_at timestamptz not null default now()
+ );
+ create index booking_confirms_client_id_idx on private.booking_confirms (client_id);
+@@ -417,6 +441,11 @@ begin
+      or char_length(v_notes) > 2000 then
+     raise exception 'a name, a phone, an email and the address' using errcode = 'BK005';
+   end if;
++  -- fix round 1 (I1): a card or SSN shape in any typed field is refused for every booker, before any matching (the same answer whoever
++  -- the booker is), and never reaches a contact's name or a timeline line
++  if exists (select 1 from unnest(array[v_name, v_email, v_address, v_notes]) t (x) where x is not null and private.mask_sensitive(x) <> x) then
++    raise exception 'Sensitive number: store it in the vault' using errcode = 'CR020';
++  end if;
+   if (v_reminders and coalesce(p_booker ->> 'reminders_sha256', '') !~ '^[0-9a-f]{64}$')
+      or (v_offers and coalesce(p_booker ->> 'offers_sha256', '') !~ '^[0-9a-f]{64}$')
+      or (p_confirm_hash is not null and octet_length(p_confirm_hash) <> 32) then
+@@ -447,26 +476,34 @@ begin
+     update public.appointments a set location_text = v_address where a.id = v_id;
+   end if;
+ 
+-  -- the partial lead is done: its tasks for this calendar close
++  -- the partial lead is done (fix round 1, m7: every lead of this calendar the booker matches by phone or email, not only the contact
++  -- booked): its tasks close, and a contact a lead made loses the mark (contact.created comes only for the contact booked, above)
++  update public.contacts k set tags = array_remove(k.tags, 'Started a booking')
++  where k.client_id = c.client_id and k.id <> v_contact and (k.phone = v_phone or k.email_key = lower(v_email))
++    and private.booking_lead_made(c.client_id, k.id);
+   update public.tasks t set done_at = now()
+-  from private.booking_leads l
+-  where l.calendar_id = c.id and l.contact_id = v_contact and t.id = l.task_id and t.done_at is null;
+-  delete from private.booking_leads l where l.calendar_id = c.id and l.contact_id = v_contact;
++  from private.booking_leads l join public.contacts k on k.id = l.contact_id
++  where l.calendar_id = c.id and (l.contact_id = v_contact or k.phone = v_phone or k.email_key = lower(v_email))
++    and t.id = l.task_id and t.done_at is null;
++  delete from private.booking_leads l using public.contacts k
++  where k.id = l.contact_id and l.calendar_id = c.id and (l.contact_id = v_contact or k.phone = v_phone or k.email_key = lower(v_email));
+ 
+   -- each ticked box is a new consent row with its evidence (always new, whoever the booker matched)
+   v_evidence := jsonb_build_object('appointment_id', v_id, 'calendar_id', c.id, 'ip', coalesce(left(nullif(btrim(p_evidence ->> 'ip'), ''), 100), 'unknown'),
+                                    'user_agent', left(coalesce(p_evidence ->> 'user_agent', ''), 500), 'at', now());
+-  if v_reminders then
+-    insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
+-    values (c.client_id, v_contact, 'sms', 'transactional', 'granted', 'booking_page',
+-            (v_evidence || jsonb_build_object('wording_sha256', p_booker ->> 'reminders_sha256'))::text);
+-  end if;
+-  if v_offers then
+-    -- funding and credit repair clients (status-only texts): offers never by text
+-    insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
+-    select c.client_id, v_contact, ch, 'marketing', 'granted', 'booking_page', (v_evidence || jsonb_build_object('wording_sha256', p_booker ->> 'offers_sha256'))::text
+-    from unnest(case when private.status_only_sms(c.client_id) then array['email'] else array['sms', 'email'] end) ch;
+-  end if;
++  -- fix round 1 (m4, the referral rule): a channel whose newest row (any purpose) is revoked stays revoked; the row keeps what was asked
++  insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
++  select c.client_id, v_contact, b.ch, b.purpose, case when o.status = 'revoked' then 'revoked' else 'granted' end, 'booking_page',
++         (v_evidence || jsonb_build_object('wording_sha256', b.sha)
++                     || case when o.status = 'revoked' then '{"asked": "granted", "kept": "an earlier opt-out stands"}'::jsonb else '{}'::jsonb end)::text
++  from (select 'sms' as ch, 'transactional' as purpose, p_booker ->> 'reminders_sha256' as sha, 1 as n where v_reminders
++        union all
++        -- funding and credit repair clients (status-only texts): offers never by text
++        select x.ch, 'marketing', p_booker ->> 'offers_sha256', 2
++        from unnest(case when private.status_only_sms(c.client_id) then array['email'] else array['sms', 'email'] end) x (ch) where v_offers) b
++  left join lateral (select y.status from public.consents y where y.client_id = c.client_id and y.contact_id = v_contact and y.channel = b.ch
++                     order by y.captured_at desc, y.id desc limit 1) o on true
++  order by b.n, b.ch desc;
+ 
+   -- Confirm new bookers: a booker with no other appointment and no message gets a link (by text only with the reminders box ticked)
+   if c.confirm_new_bookers and p_confirm_hash is not null
+@@ -529,6 +566,31 @@ $$;
+ revoke execute on function public.booking_confirm_use(bytea) from public, anon, authenticated, service_role;
+ grant execute on function public.booking_confirm_use(bytea) to service_role;
+ 
++-- Fix round 1 (m3): whether the confirmation link went (p_channel) or not (p_code, a code). Not sent: the contact's timeline says so, so the
++-- team can confirm the booking with the customer. Once per link.
++create function public.booking_confirm_sent(p_client_id bigint, p_appointment_id bigint, p_channel text, p_code text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  a public.appointments;
++begin
++  if (p_channel is null) = (p_code is null) or coalesce(p_channel, 'sms') not in ('sms', 'email') then
++    raise exception 'a channel or a code' using errcode = '22023';
++  end if;
++  update private.booking_confirms b set sent_via = p_channel, send_code = left(p_code, 64)
++  where b.client_id = p_client_id and b.appointment_id = p_appointment_id and b.sent_via is null and b.send_code is null;
++  if not found or p_code is null then
++    return;
++  end if;
++  select * into a from public.appointments x where x.client_id = p_client_id and x.id = p_appointment_id;
++  insert into public.activities (client_id, contact_id, type, body)
++  values (p_client_id, a.contact_id, 'system',
++          jsonb_build_object('text', format('The link to confirm the booking "%s" could not be sent. Confirm it with the customer.', a.title)));
++end;
++$$;
++revoke execute on function public.booking_confirm_sent(bigint, bigint, text, text) from public, anon, authenticated, service_role;
++grant execute on function public.booking_confirm_sent(bigint, bigint, text, text) to service_role;
++
+ -- ---------------------------------------------------------------- 7. Health: Booking spike
+ 
+ -- As in 20261024120147_google_busy.sql, with the Booking spike problem and the counters' trim (8 days, the spike's window).
+@@ -553,6 +615,14 @@ begin
+     and not exists (select 1 from public.connections c where c.client_id::text = w.account and c.provider = w.provider);
+   -- Task R5b-2: the booking page's counters live 8 days (the Booking spike's window)
+   delete from private.booking_hits h where h.at < now() - interval '8 days';
++  -- fix round 1 (m7): a partial lead that never booked loses its mark and its task after 30 days [A]
++  update public.tasks t set done_at = now()
++  from private.booking_leads l where l.at < now() - interval '30 days' and t.id = l.task_id and t.done_at is null;
++  update public.contacts k set tags = array_remove(k.tags, 'Started a booking')
++  from private.booking_leads l
++  where l.at < now() - interval '30 days' and l.made_contact and k.id = l.contact_id and 'Started a booking' = any (k.tags)
++    and not exists (select 1 from private.booking_leads n where n.contact_id = l.contact_id and n.at >= now() - interval '30 days');
++  delete from private.booking_leads l where l.at < now() - interval '30 days';
+   for v_found in
+     with jobs as (
+       select j.jobname, j.schedule, private.cron_interval(j.schedule) as every,
+@@ -700,3 +770,39 @@ begin
+ end;
+ $$;
+ revoke execute on function private.health_check() from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- 9. fix round 1, R1: booking links never kept
++
++-- As in 20261017014903_redact_text_cap.sql (its newest body), with the confirmation link (/b/confirm/<token>, this task) and the one-time
++-- link (/b/t/<token>, reserved for R5b-3) after the others, scheme and bare forms, as the TypeScript twin (src/lib/automation/redact.ts).
++-- Same signature, so no overload; the revoke is restated.
++create or replace function private.redact_text(p_text text) returns text
++language sql immutable strict parallel safe set search_path = ''
++as $$
++  select private.mask_sensitive(
++    regexp_replace(regexp_replace(regexp_replace(regexp_replace(
++    regexp_replace(regexp_replace(
++    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
++    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(p_text,
++      'https?://\S{0,255}/d/[A-Za-z0-9_-]{43}', '[document link]', 'gi'),
++      'https?://\S{0,255}/p/[A-Za-z0-9_-]{43}', '[proposal link]', 'gi'),
++      'https?://\S{0,255}/s/[A-Za-z0-9_-]{43}', '[signing link]', 'gi'),
++      'https?://\S{0,255}/i/[A-Za-z0-9_-]{43}', '[invoice link]', 'gi'),
++      'https?://\S{0,255}/e/[A-Za-z0-9_-]{43}', '[estimate link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)d(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[document link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)p(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[proposal link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)s(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[signing link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)i(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[invoice link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)e(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[estimate link]', 'gi'),
++      'https?://\S{0,255}/u/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[unsubscribe link]', 'gi'),
++      'https?://\S{0,255}/r/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[review link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)u(?:/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[unsubscribe link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)r(?:/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}', '[review link]', 'gi'),
++      'https?://\S{0,255}/pay/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}', '[payment link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)pay(?:/|%(?:25)*2f)[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}', '[payment link]', 'gi'),
++      'https?://\S{0,255}/b/confirm/[A-Za-z0-9_-]{43}', '[confirmation link]', 'gi'),
++      'https?://\S{0,255}/b/t/[A-Za-z0-9_-]{43}', '[booking link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)b(?:/|%(?:25)*2f)confirm(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[confirmation link]', 'gi'),
++      '[^[:space:]/]{0,253}(?:/|%(?:25)*2f)b(?:/|%(?:25)*2f)t(?:/|%(?:25)*2f)[A-Za-z0-9_-]{43}', '[booking link]', 'gi'));
++$$;
++revoke execute on function private.redact_text(text) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/booking_page.test.sql b/supabase/tests/booking_page.test.sql
+index 4a6c6bcc..943f5aad 100644
+--- a/supabase/tests/booking_page.test.sql
++++ b/supabase/tests/booking_page.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(73);
++select plan(94);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -317,6 +317,133 @@ set local role service_role;
+ select is(booking_confirm_view(sha256('token-flo'::bytea)) ->> 'state', 'done', 'a booking the team confirmed first reads confirmed on its link');
+ reset role;
+ 
++-- ---------------------------------------------------------------- 8. fix round 1 (task-r5b-2-review.md, Ruling EN399)
++
++-- R1: the confirmation link and the one-time link keep no token (the TypeScript twin's cases, tests/unit/automation/redact.test.ts)
++select is(private.redact_text('a https://x.test/b/confirm/' || repeat('C', 43) || ' b x.test/b/confirm/' || repeat('D', 43) || ' c x.test%2Fb%2Fconfirm%2F' || repeat('E', 43)
++                              || ' d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Fconfirm%252F' || repeat('F', 43) || ' e x.test/b/confirm/short'),
++  'a [confirmation link] b [confirmation link] c [confirmation link] d login.test/[confirmation link] e x.test/b/confirm/short',
++  'R1: a confirmation link keeps no token, with or without its scheme, encoded once or twice');
++select is(private.redact_text('a https://x.test/b/t/' || repeat('C', 43) || ' b x.test/b/t/' || repeat('D', 43) || ' c x.test%2Fb%2Ft%2F' || repeat('E', 43)
++                              || ' d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Ft%252F' || repeat('F', 43) || ' e https://x.test/b/northside/diagnostic-visit'),
++  'a [booking link] b [booking link] c [booking link] d login.test/[booking link] e https://x.test/b/northside/diagnostic-visit',
++  'R1: a one-time booking link (R5b-3) too; a calendar''s public link stays as it is');
++select is((select array_agg(private.redact_text('https://' || repeat('h', w.n) || '/b/' || v.k || '/' || repeat('T', 43)) order by v.k, w.n)
++           from (values ('confirm'), ('t')) v (k) cross join (values (255), (256)) w (n)),
++  array['[confirmation link]', 'https://hhh[confirmation link]', '[booking link]', 'https://hhh[booking link]'],
++  'R1: their scheme links are capped at 255 characters before the marker, as the other kinds');
++
++-- I1: a card or SSN shape in a typed field is the same CR020 for a booker who matches a contact and one who does not; nothing is kept
++set local role service_role;
++select throws_ok($$select booking_page_book((select cal from fx), pg_temp.at(9, 2), pg_temp.booker('Pat 4111 1111 1111 1111', '+13125550111', 'pat@example.test'),
++                                            'America/Chicago', '{}', null)$$, 'CR020', null, 'I1: a card number typed by a booker who matches a contact: CR020');
++select throws_ok($$select booking_page_book((select cal from fx), pg_temp.at(9, 2), pg_temp.booker('Nia 4111 1111 1111 1111', '+13125550301', 'nia@example.test'),
++                                            'America/Chicago', '{}', null)$$, 'CR020', null, 'I1: and by a new booker: the same answer');
++select throws_ok($$select booking_page_book((select cal from fx), pg_temp.at(9, 2), pg_temp.booker('Nia Moss', '+13125550301', 'nia@example.test')
++                                              || '{"notes": "SSN 123-45-6789"}', 'America/Chicago', '{}', null)$$, 'CR020', null, 'I1: in the notes too');
++select booking_page_lead((select cal from fx), '{"name": "Lou 4111 1111 1111 1111", "phone": "+13125550302"}', '198.51.100.40');
++reset role;
++select is((select count(*) from contacts where phone in ('+13125550301', '+13125550302'))
++          + (select count(*) from appointments where starts_at = pg_temp.at(9, 2))
++          + (select count(*) from activities a where a.contact_id = (select pat from fx) and a.body ->> 'text' like '%4111%'), 0::bigint,
++  'I1: nothing is stored: no contact, no appointment, no timeline line, and a partial lead with a card number saves nothing');
++
++-- m2 (MA): a contact with a message but no appointment has history: no confirmation link
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, phone, email) select a, 'Mo', '+13125550303', 'mo@example.test' from fx;
++insert into contacts (client_id, first_name, phone) select a, 'Nell', '+13125550304' from fx;
++set local engine.bulk = off;
++insert into messages (client_id, contact_id, channel, direction, status, body) select client_id, id, 'sms', 'in', 'received', 'Hi' from contacts where phone = '+13125550303';
++set local role service_role;
++select is((booking_page_book((select cal from fx), pg_temp.at(10, 2), pg_temp.booker('Mo', '+13125550303', 'mo@example.test'), 'America/Chicago', '{}',
++                             sha256('token-mo'::bytea))) ->> 'confirm', null, 'm2 (MA): a contact with a message gets no confirmation link');
++-- m2 (MB): a contact no lead made, with empty fields, is never filled and gets no second contact.created
++select booking_page_book((select cal from fx), pg_temp.at(11, 2), pg_temp.booker('Nell Park', '+13125550304', 'nell@example.test'), 'America/Chicago', '{}', null);
++reset role;
++select is((select row(last_name, email, (select count(*) from private.automation_events e where e.contact_id = k.id and e.kind = 'contact.created'))::text
++           from contacts k where phone = '+13125550304'), row(null::text, null::text, 0::bigint)::text,
++  'm2 (MB): a matched contact with empty fields stays as it was, with no contact.created');
++-- m2 (MC): a link of a cancelled booking confirms nothing
++set local role service_role;
++select booking_page_book((select cal from fx), pg_temp.at(12, 2), pg_temp.booker('Ola Ray', '+13125550308', 'ola@example.test'), 'America/Chicago', '{}', sha256('token-ola'::bytea));
++reset role;
++update appointments set status = 'cancelled' where starts_at = pg_temp.at(12, 2);
++set local role service_role;
++select is(booking_confirm_use(sha256('token-ola'::bytea)), false, 'm2 (MC): the link of a cancelled booking confirms nothing');
++reset role;
++select is((select status from appointments where starts_at = pg_temp.at(12, 2)), 'cancelled', 'm2 (MC): it stays cancelled');
++-- m2 (MD): 9 page bookings in a day with no history is no spike; the 10th is
++set local engine.bulk = on;
++insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, booked_via)
++  select fx.a, fx.pat, 'Spike', now() - make_interval(days => g + 200), now() - make_interval(days => g + 200) + interval '1 hour', k.id, 'booking_page'
++  from fx, calendars k, generate_series(1, 9) g where k.slug = 'nobody';
++set local engine.bulk = off;
++select private.health_check();
++select is((select count(*) from health_problems where key = 'booking_spike:' || (select id from calendars where slug = 'nobody') and resolved_at is null), 0::bigint,
++  'm2 (MD): 9 bookings in a day: under the floor of 10, no spike');
++insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, booked_via)
++  select fx.a, fx.pat, 'Spike', now() - interval '300 days', now() - interval '300 days' + interval '1 hour', k.id, 'booking_page' from fx, calendars k where k.slug = 'nobody';
++select private.health_check();
++select is((select count(*) from health_problems where key = 'booking_spike:' || (select id from calendars where slug = 'nobody') and resolved_at is null), 1::bigint,
++  'm2 (MD): the 10th is a spike');
++delete from appointments where title = 'Spike';
++
++-- m3: whether the link went is recorded; one that did not go leaves a line on the timeline, once
++set local role service_role;
++select booking_confirm_sent((select a from fx), (select id from appointments where starts_at = pg_temp.at(9, 1)), 'email', null);
++select booking_confirm_sent((select a from fx), (select id from appointments where starts_at = pg_temp.at(10, 1)), null, 'NO_CONSENT');
++select booking_confirm_sent((select a from fx), (select id from appointments where starts_at = pg_temp.at(10, 1)), null, 'NO_CONSENT');
++select throws_ok($$select booking_confirm_sent((select a from fx), 1, null, null)$$, '22023', null, 'm3: a channel or a code');
++reset role;
++select is((select array_agg(row(sent_via, send_code)::text order by appointment_id) from private.booking_confirms
++           where appointment_id in (select id from appointments where starts_at in (pg_temp.at(9, 1), pg_temp.at(10, 1)))),
++  array[row('email', null::text)::text, row(null::text, 'NO_CONSENT')::text], 'm3: the link went by email, or did not and why');
++select is((select count(*) from activities a join appointments x on x.contact_id = a.contact_id
++           where x.starts_at = pg_temp.at(10, 1) and a.body ->> 'text' like 'The link to confirm the booking%could not be sent. Confirm it with the customer.'), 1::bigint,
++  'm3: one line on the timeline for the link that did not go');
++select ok(not has_function_privilege('authenticated', 'public.booking_confirm_sent(bigint, bigint, text, text)', 'execute')
++          and has_function_privilege('service_role', 'public.booking_confirm_sent(bigint, bigint, text, text)', 'execute'), 'm3: the service role''s only');
++
++-- m4: a ticked box never undoes an opt-out (a STOP, the unsubscribe link): the row keeps what was asked and stays revoked
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, phone, email) select a, 'Rae', '+13125550305', 'rae@example.test' from fx;
++set local engine.bulk = off;
++insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
++  select client_id, id, v.ch, v.p, 'revoked', v.src, now() - interval '1 day' from contacts, (values ('sms', 'transactional', 'sms_stop'), ('email', 'marketing', 'unsubscribe_link')) v (ch, p, src)
++  where phone = '+13125550305';
++set local role service_role;
++select booking_page_book((select cal from fx), pg_temp.at(13, 2), pg_temp.booker('Rae', '+13125550305', 'rae@example.test', true, true), 'America/Chicago', '{}', null);
++reset role;
++select is((select array_agg(c.channel || ' ' || c.purpose || ' ' || c.status || ' ' || (c.evidence::jsonb ->> 'asked') order by c.channel, c.purpose)
++           from consents c join contacts k on k.id = c.contact_id where k.phone = '+13125550305' and c.source = 'booking_page'),
++  '{"email marketing revoked granted","sms marketing revoked granted","sms transactional revoked granted"}'::text[],
++  'm4: each ticked box on a channel opted out of stays revoked, with what was asked kept as evidence');
++
++-- m6: a member's own link part is never used, on insert or on update
++set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
++set local role authenticated;
++insert into clients (agency_id, name, booking_slug) select id, 'Chosen Name', 'taken-by-me' from agencies where name = 'agency-2';
++update clients set booking_slug = 'a' where name = 'Chosen Name';
++reset role;
++select is((select booking_slug from clients where name = 'Chosen Name'), 'chosen-name', 'm6: the server makes a member''s client''s link part, and keeps it');
++
++-- m7: a lead whose booker booked on an older contact (matched by email) loses its mark and its task; one that never books, after 30 days
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, email) select a, 'Olga', 'olga@example.test' from fx;
++set local engine.bulk = off;
++set local role service_role;
++select booking_page_lead((select cal from fx), '{"phone": "+13125550306"}', '198.51.100.41');
++select booking_page_lead((select cal from fx), '{"phone": "+13125550307"}', '198.51.100.41');
++select booking_page_book((select cal from fx), pg_temp.at(14, 2), pg_temp.booker('Olga Berg', '+13125550306', 'olga@example.test'), 'America/Chicago', '{}', null);
++reset role;
++select is((select row(k.tags, (select count(*) from tasks t where t.contact_id = k.id and t.done_at is null))::text from contacts k where k.phone = '+13125550306'),
++  row('{}'::text[], 0::bigint)::text, 'm7: the lead the booker matched by phone loses its mark and its task, though the booking went to the older contact');
++update private.booking_leads set at = now() - interval '31 days' where contact_id = (select id from contacts where phone = '+13125550307');
++select private.health_check();
++select is((select row(k.tags, (select count(*) from tasks t where t.contact_id = k.id and t.done_at is null),
++                      (select count(*) from private.booking_leads l where l.contact_id = k.id))::text from contacts k where k.phone = '+13125550307'),
++  row('{}'::text[], 0::bigint, 0::bigint)::text, 'm7: a lead that never booked loses its mark and its task after 30 days');
++
+ -- ---------------------------------------------------------------- 2b. Settings saves the switches and questions
+ 
+ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+diff --git a/tests/e2e/booking-page.spec.ts b/tests/e2e/booking-page.spec.ts
+index 7b11ae2e..6fe70697 100644
+--- a/tests/e2e/booking-page.spec.ts
++++ b/tests/e2e/booking-page.spec.ts
+@@ -54,13 +54,13 @@ async function fillDetails(page: Page, who: { name: string; phone: string; email
+   await page.getByLabel("Email", { exact: true }).fill(who.email);
+   await page.getByLabel("Address for the visit").fill("2930 W Fenmore St, Chicago");
+ }
+-// presses Tab until the focused element matches, at most `max` times
+-async function tabTo(page: Page, matches: (el: { tag: string; text: string; day: string | null; id: string }) => boolean, max = 60) {
++// presses Tab (or `key`) until the focused element matches, at most `max` times
++async function tabTo(page: Page, matches: (el: { tag: string; text: string; day: string | null; id: string; label: string }) => boolean, max = 60, key = "Tab") {
+   for (let i = 0; i < max; i++) {
+-    await page.keyboard.press("Tab");
++    await page.keyboard.press(key);
+     const el = await page.evaluate(() => {
+       const a = document.activeElement as HTMLElement | null;
+-      return { tag: a?.tagName ?? "", text: (a?.innerText ?? "").trim(), day: a?.getAttribute("data-day") ?? null, id: a?.id ?? "" };
++      return { tag: a?.tagName ?? "", text: (a?.innerText ?? "").trim(), day: a?.getAttribute("data-day") ?? null, id: a?.id ?? "", label: a?.getAttribute("aria-label") ?? "" };
+     });
+     if (matches(el)) return;
+   }
+@@ -102,7 +102,7 @@ test.describe.serial("the public booking page", () => {
+     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diagnostic visit");
+     await expect(page.getByText("$89, nothing to pay now")).toBeVisible();
+     await expect(page.getByText("At your address")).toBeVisible();
+-    await expect(page.getByText("Times shown in Eastern Time")).toBeVisible();
++    await expect(page.getByText("Times shown in Eastern Time", { exact: true })).toBeVisible();
+     await expect(page.getByRole("link", { name: "Call E2E Booking page, (312) 555-0100" })).toBeVisible();
+     await axe(page);
+     await plainWords(page);
+@@ -111,15 +111,48 @@ test.describe.serial("the public booking page", () => {
+     await wholeDay(page).click();
+     await expect(page.getByRole("group", { name: "Morning" }).getByRole("button").first()).toHaveText("9:00 AM");
+ 
+-    // the zone changed by hand: Chicago's own clock
++    // the zone changed by hand: Chicago's own clock, applied with Show times
+     await page.getByRole("button", { name: "Change the time zone, now Eastern Time" }).click();
+     await page.getByLabel("Time zone").selectOption("America/Chicago");
++    await expect(page).toHaveURL(/tz=America%2FNew_York/); // choosing is not applying (WCAG 3.2.2)
++    await page.getByRole("button", { name: "Show times" }).click();
+     await expect(page).toHaveURL(/tz=America%2FChicago/);
+-    await expect(page.getByText("Times shown in Central Time")).toBeVisible();
++    await expect(page.getByText("Times shown in Central Time", { exact: true })).toBeVisible();
+     await hydrated(page);
+     await wholeDay(page).click();
+     await expect(page.getByRole("group", { name: "Morning" }).getByRole("button").first()).toHaveText("8:00 AM");
+ 
++    // fix round 1 (I2), the keyboard only: "change", two arrow keys through the zones (each a change event on Windows: nothing moves yet),
++    // Show times; focus comes back to "change" and the zone is the new one. Then Next month and Previous month: focus stays on the arrow.
++    await page.goto(`${link}?tz=America%2FNew_York`);
++    await hydrated(page);
++    await tabTo(page, (el) => el.text === "change");
++    await page.keyboard.press("Enter");
++    await expect(page.getByLabel("Time zone")).toBeFocused();
++    await page.keyboard.press("ArrowDown");
++    await page.keyboard.press("ArrowDown");
++    await expect(page.getByLabel("Time zone")).toBeFocused();
++    await expect(page).toHaveURL(/tz=America%2FNew_York/);
++    const chosen = await page.getByLabel("Time zone").inputValue();
++    expect(chosen).not.toBe("America/New_York");
++    await page.keyboard.press("Tab");
++    await expect(page.getByRole("button", { name: "Show times" })).toBeFocused();
++    await page.keyboard.press("Enter");
++    await expect(page).toHaveURL(new RegExp(`tz=${encodeURIComponent(chosen)}`));
++    await expect(page.getByRole("button", { name: /^Change the time zone, now / })).toBeFocused();
++    const shown = await page.getByRole("heading", { level: 3 }).first().innerText();
++    const focusedArrow = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
++    await tabTo(page, (el) => el.label === "Next month", 10, "Shift+Tab"); // back past the month's day
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("heading", { level: 3 }).first()).not.toHaveText(shown);
++    await expect.poll(focusedArrow).toMatch(/^(Next|Previous) month$/); // the arrow used, or the other when Next is now off
++    const previous = page.getByRole("button", { name: "Previous month" });
++    if (!(await previous.evaluate((el) => el === document.activeElement))) await page.keyboard.press("Shift+Tab"); // Next is still on
++    await expect(previous).toBeFocused();
++    await page.keyboard.press("Enter");
++    await expect(page.getByRole("heading", { level: 3 }).first()).toHaveText(shown);
++    await expect.poll(focusedArrow).toMatch(/^(Next|Previous) month$/); // the arrow used, or the other when Next is now off
++
+     // the keyboard only: Tab to the month's day, a week down with the arrow (when that day is in the month), Enter, Tab to its first time,
+     // Enter, then Continue
+     await page.goto(`${link}?tz=America%2FNew_York`);
+@@ -139,6 +172,12 @@ test.describe.serial("the public booking page", () => {
+     await tabTo(page, (el) => el.text.startsWith("Continue with"));
+     await page.keyboard.press("Enter");
+     await expect(page.getByRole("heading", { name: "Your details" })).toBeFocused();
++    // fix round 1 (m8): the honeypot is hidden from assistive tech, out of the tab order, and named so that nothing fills it
++    const trap = page.locator("#bk-leave-empty");
++    await expect(trap).toHaveAttribute("tabindex", "-1");
++    await expect(trap).toHaveAttribute("autocomplete", "off");
++    expect(await trap.evaluate((el) => el.closest('[aria-hidden="true"]') !== null)).toBe(true);
++    expect(await trap.getAttribute("name")).not.toMatch(/web|url|site|name|mail|phone|address/i);
+     await axe(page);
+     await plainWords(page);
+     await at375(page, "the details");
+diff --git a/tests/integration/booking-page.test.ts b/tests/integration/booking-page.test.ts
+index b8bfd53d..a085663f 100644
+--- a/tests/integration/booking-page.test.ts
++++ b/tests/integration/booking-page.test.ts
+@@ -5,7 +5,9 @@
+ // contact with a task, no event and no message, and its booking closes it. A filled honeypot and a page sent back too soon store nothing.
+ // The try is counted per IP before Google is asked (the mock of Google counts its freeBusy requests), and busy times switched off ask
+ // Google nothing. "Confirm new bookers" sends a link (its token masked in the stored copy) whose button confirms the appointment.
++import { execFile } from "node:child_process";
+ import { randomUUID } from "node:crypto";
++import { promisify } from "node:util";
+ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+ 
+ const state = vi.hoisted(() => ({
+@@ -216,11 +218,27 @@ test("a partial lead: a marked contact with a task and no event or message; book
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", quiet.clientId), "no lead")).toEqual([]);
+ });
+ 
++// Fix round 1 (I1): a card or SSN shape typed in is refused the same way for a booker who matches a contact and one who does not, before
++// anything is matched or counted; nothing of it is kept, and a partial lead with one saves nothing.
++test("a card number typed in: the same refusal for a known and a new booker, nothing kept, nothing counted", { timeout: 60_000 }, async () => {
++  const page = await bookingPage("Page sensitive");
++  ok(await admin.from("contacts").insert({ client_id: page.clientId, first_name: "Pat", phone: "+17735550210", email: "pat@example.test" }).select("id"), "make Pat");
++  const card = "4111 1111 1111 1111";
++  const known = await bookOnPage(booker(page, hourAhead(3), { name: `Pat ${card}`, phone: "(773) 555-0210", email: "pat@example.test" }));
++  const fresh = await bookOnPage(booker(page, hourAhead(3), { name: `Nia ${card}`, phone: "(773) 555-0211", email: "nia@example.test" }));
++  const notes = await bookOnPage(booker(page, hourAhead(3), { name: "Nia Moss", phone: "(773) 555-0211", email: "nia@example.test" }, { notes: "SSN 123-45-6789" }));
++  for (const answer of [known, fresh, notes]) expect(answer).toEqual({ ok: false, error: BOOKING_WORDS.sensitive });
++  await leadOnPage({ ...page.link, stamp: stampFor(page.calendarId), name: `Lou ${card}`, phone: "(773) 555-0212" });
++  expect(ok(await admin.from("contacts").select("first_name").eq("client_id", page.clientId), "the contacts")).toEqual([{ first_name: "Pat" }]);
++  expect(await appointments(page.clientId)).toEqual([]);
++  expect(hits(page.calendarId)).toBe(0);
++});
++
+ test("a filled honeypot gets the booked answer and nothing is kept; a page sent back too soon, a forged stamp or another site's post is refused", { timeout: 60_000 }, async () => {
+   const page = await bookingPage("Page spam");
+   const start = hourAhead(3);
+   const who = { name: "Bot Person", phone: "(773) 555-0180", email: "bot@example.test" };
+-  expect(await bookOnPage(booker(page, start, who, { website: "https://spam.example" }))).toMatchObject({ ok: true });
++  expect(await bookOnPage(booker(page, start, who, { trap: "https://spam.example" }))).toMatchObject({ ok: true });
+   expect(await bookOnPage(booker(page, start, who, { stamp: stampFor(page.calendarId, 1_000) }))).toEqual({ ok: false, error: BOOKING_WORDS.stale });
+   expect(await bookOnPage(booker(page, start, who, { stamp: `${Date.now() - 10_000}.${"A".repeat(43)}` }))).toEqual({ ok: false, error: BOOKING_WORDS.stale });
+   state.headers = { ...state.headers, origin: "https://elsewhere.example" };
+@@ -288,3 +306,78 @@ test("Confirm new bookers: a first-time booker's link, masked in the stored copy
+     ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency as it was");
+   }
+ });
++
++// Fix round 1 (m3): the link by text for a booker who ticked the reminders box; by email instead only when the gate offers it (texting not
++// approved yet); one that cannot go anywhere is recorded with a line on the timeline. The contact's zone is set to one where it is now
++// 1 to 7 PM, inside the texting window every day of the week (Monday to Saturday 9 to 8, Sunday 12 to 8), so quiet hours never decide it.
++const ZONES_AROUND = ["Pacific/Kiritimati", "Pacific/Auckland", "Australia/Sydney", "Asia/Tokyo", "Asia/Shanghai", "Asia/Kolkata", "Asia/Dubai", "Europe/Moscow",
++  "Europe/Berlin", "Europe/London", "Atlantic/Azores", "America/Sao_Paulo", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
++  "America/Anchorage", "Pacific/Honolulu"];
++const daytimeZone = () =>
++  ZONES_AROUND.find((zone) => {
++    const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: zone }).format(new Date()));
++    return hour >= 13 && hour < 19;
++  })!;
++const confirmRows = (clientId: number) =>
++  superuserQuery(`select sent_via, send_code from private.booking_confirms where client_id = ${Number(clientId)} order by appointment_id`) as { sent_via: string | null; send_code: string | null }[];
++
++test("Confirm new bookers by text, by email when the gate offers it, and recorded when it cannot go", { timeout: 90_000 }, async () => {
++  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "a demo agency: messages are recorded, never sent");
++  try {
++    const page = await bookingPage("Page confirm text", { confirmNewBookers: true });
++    const book = async (who: { name: string; phone: string; email: string }, at: number) => {
++      state.afters = [];
++      expect(await bookOnPage(booker(page, at, who, { reminders: true }))).toMatchObject({ ok: true });
++      const contact = ok(await admin.from("contacts").select("id").eq("client_id", page.clientId).eq("email", who.email).single(), "the booker").id;
++      ok(await admin.from("contacts").update({ timezone: daytimeZone() }).eq("id", contact).select("id"), "a daytime zone");
++      expect(state.afters).toHaveLength(1);
++      await state.afters[0]!();
++      return ok(await admin.from("messages").select("channel, status, body").eq("contact_id", contact).order("id"), "the messages");
++    };
++    // the reminders box ticked and texting approved: by text
++    const texted = await book({ name: "Tex Ann", phone: "(773) 555-0220", email: "tex@example.test" }, hourAhead(3));
++    expect(texted.map((m) => [m.channel, m.status])).toEqual([["sms", "demo"]]);
++    expect(texted[0]!.body).toContain("[confirmation link]");
++    // texting not approved: the gate offers the email, which goes instead
++    ok(await admin.from("messaging_settings").update({ a2p_status: "submitted" }).eq("client_id", page.clientId).select("client_id"), "texting not approved");
++    const emailed = await book({ name: "Em Bee", phone: "(773) 555-0221", email: "em@example.test" }, hourAhead(4));
++    expect(emailed.map((m) => [m.channel, m.status])).toEqual([["email", "demo"]]);
++    // the email bounced for good before: nowhere to go, recorded, and a line for the team
++    superuserQuery(`insert into private.email_suppressions (client_id, email_sha256, source) values (${page.clientId}, private.email_hash('no@example.test'), 'bounce') returning client_id`);
++    const nowhere = await book({ name: "No Way", phone: "(773) 555-0222", email: "no@example.test" }, hourAhead(5));
++    expect(nowhere).toEqual([]);
++    expect(confirmRows(page.clientId)).toEqual([
++      { sent_via: "sms", send_code: null },
++      { sent_via: "email", send_code: null },
++      { sent_via: null, send_code: "EMAIL_BOUNCED" },
++    ]);
++    const lines = ok(await admin.from("activities").select("body").eq("client_id", page.clientId).eq("type", "system"), "the timeline");
++    expect(lines.map((l) => (l.body as { text: string }).text).filter((text) => text.startsWith("The link to confirm"))).toEqual([
++      "The link to confirm the booking \"Diagnostic visit\" could not be sent. Confirm it with the customer.",
++    ]);
++  } finally {
++    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency as it was");
++  }
++});
++
++// Fix round 1 (m6): two clients of one name made at the same moment (one held open in its own session, the other through the API) both get
++// a link part, the second with its id: no conflict reaches whoever made it. (The trigger and its lock are the same whoever inserts.)
++test("two clients of one name made at once: both made, the second's link part with its id", { timeout: 60_000 }, async () => {
++  const name = `Page Race ${randomUUID().slice(0, 6)}`;
++  const marker = `slug-race-${randomUUID().slice(0, 8)}`;
++  const held = promisify(execFile)(process.execPath, [
++    "node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json",
++    `do $$ begin insert into public.clients (agency_id, name) values (${Number(fx.agencyId)}, '${name}'); perform pg_sleep(4); end $$ /* ${marker} */`,
++  ]);
++  for (let i = 0; i < 60; i++) {
++    const asleep = superuserQuery(`select 1 from pg_stat_activity where wait_event = 'PgSleep' and query like '%${marker}%' and query not like '%pg_stat_activity%'`);
++    if (asleep.length > 0) break;
++    await new Promise((resolve) => setTimeout(resolve, 100));
++  }
++  const second = await admin.from("clients").insert({ agency_id: fx.agencyId, name }).select("id, booking_slug").single();
++  await held;
++  expect(second.error).toBeNull();
++  const slugs = ok(await admin.from("clients").select("id, booking_slug").eq("name", name).order("id"), "the two clients");
++  const plain = name.toLowerCase().replaceAll(" ", "-");
++  expect(slugs.map((c) => c.booking_slug)).toEqual([plain, `${plain}-${slugs[1]!.id}`]);
++});
+diff --git a/tests/unit/automation/redact.test.ts b/tests/unit/automation/redact.test.ts
+index c53799a1..152617a0 100644
+--- a/tests/unit/automation/redact.test.ts
++++ b/tests/unit/automation/redact.test.ts
+@@ -83,9 +83,23 @@ test("each kind's scheme link is capped at 255 characters before its marker", ()
+     ["u", `eyJjIjoxfQ.${tag}`, "[unsubscribe link]"],
+     ["r", `eyJjIjoxfQ.${tag}`, "[review link]"],
+     ["pay", `TjEy.${tag}`, "[payment link]"],
++    ["b/confirm", tag, "[confirmation link]"], // Task R5b-2 fix round 1 (R1)
++    ["b/t", tag, "[booking link]"],
+   ];
+   for (const [kind, token, words] of kinds) {
+     expect(redact(`https://${"h".repeat(255)}/${kind}/${token}`), `${kind} at 255`).toBe(words);
+     expect(redact(`https://${"h".repeat(256)}/${kind}/${token}`), `${kind} at 256`).toBe(`https://hhh${words}`);
+   }
+ });
++
++// Task R5b-2 fix round 1 (R1, EN399): the booking page's confirmation link (/b/confirm/<token>) and the one-time link R5b-3 adds
++// (/b/t/<token>) keep no token, as the SQL twin (supabase/tests/booking_page.test.sql); a calendar's public link stays as it is.
++test("a confirmation link and a one-time booking link are redacted", () => {
++  const t = (c: string) => c.repeat(43);
++  expect(redact(`a https://x.test/b/confirm/${t("C")} b x.test/b/confirm/${t("D")} c x.test%2Fb%2Fconfirm%2F${t("E")} d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Fconfirm%252F${t("F")} e x.test/b/confirm/short`)).toBe(
++    "a [confirmation link] b [confirmation link] c [confirmation link] d login.test/[confirmation link] e x.test/b/confirm/short",
++  );
++  expect(redact(`a https://x.test/b/t/${t("C")} b x.test/b/t/${t("D")} c x.test%2Fb%2Ft%2F${t("E")} d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Ft%252F${t("F")} e https://x.test/b/northside/diagnostic-visit`)).toBe(
++    "a [booking link] b [booking link] c [booking link] d login.test/[booking link] e https://x.test/b/northside/diagnostic-visit",
++  );
++});
