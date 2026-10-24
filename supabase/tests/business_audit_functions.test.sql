@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(62);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -148,6 +148,27 @@ select lives_ok($$select business_audit_findings_replace((select a from fx), (se
 select is((select status from business_audit_checks where audit_id = (select id from started) and check_key = 'response'), 'done', 'and the check is done once a test is logged');
 select throws_ok($$select business_audit_findings_replace((select a from fx), (select id from started), 'ads', '[{"key": "no_ads_seen", "kind": "lack", "severity": 2, "sentence": "x", "values": [], "evidence_ids": [], "measured_at": "2026-10-22T00:00:00Z"}]')$$,
   'BA005', 'Every gap needs its evidence.', 'a person''s lack without evidence is refused');
+-- fix round 1, M6: a person finding is stored under its own check (the after-hours call is the booking check's), and rebuilding the test
+-- calls replaces only the person findings, never the worker's booking findings
+create temp table person_rows as select jsonb_build_object('key', 'call_not_answered', 'kind', 'lack', 'severity', 4, 'sentence', 'Our call rang out.', 'values', '[]'::jsonb,
+    'check_key', 'response', 'evidence_ids', (select jsonb_agg(id) from business_audit_evidence where audit_id = (select id from started) and check_key = 'response'), 'measured_at', now()) as call,
+  jsonb_build_object('key', 'after_hours_not_answered', 'kind', 'lack', 'severity', 4, 'sentence', 'Our call after business hours went to voicemail.', 'values', '[]'::jsonb,
+    'check_key', 'booking', 'evidence_ids', (select jsonb_agg(id) from business_audit_evidence where audit_id = (select id from started) and check_key = 'response'), 'measured_at', now()) as late;
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select a.client_id, a.id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online.',
+         array(select id from business_audit_evidence where audit_id = a.id and check_key = 'response'), now()
+  from business_audits a where a.id = (select id from started);
+select business_audit_findings_replace((select a from fx), (select id from started), 'response', jsonb_build_array((select call from person_rows), (select late from person_rows)));
+select is((select check_key from business_audit_findings where audit_id = (select id from started) and key = 'after_hours_not_answered'), 'booking',
+  'the after-hours call is stored under the booking check');
+select business_audit_findings_replace((select a from fx), (select id from started), 'response', jsonb_build_array((select call from person_rows)));
+select is((select string_agg(check_key || ':' || key, ',' order by key) from business_audit_findings where audit_id = (select id from started) and check_key in ('booking', 'response')),
+  'response:call_not_answered,booking:no_online_booking', 'rebuilding the test calls drops the after-hours gap and keeps the worker''s booking gap');
+select throws_ok($$select business_audit_findings_replace((select a from fx), (select id from started), 'response',
+    '[{"key": "speed_poor_lab", "kind": "lack", "severity": 2, "sentence": "x", "check_key": "speed", "values": [], "evidence_ids": [], "measured_at": "2026-10-22T00:00:00Z"}]')$$,
+  '22023', null, 'a person check cannot store a finding under another check');
+delete from business_audit_findings where audit_id = (select id from started) and key = 'no_online_booking';
+select is((select count(*) from business_audit_findings where audit_id = (select id from started) and check_key = 'response'), 1::bigint, 'the call gap stays');
 reset role;
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
 set local role authenticated;
