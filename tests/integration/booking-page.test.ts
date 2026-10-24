@@ -5,7 +5,9 @@
 // contact with a task, no event and no message, and its booking closes it. A filled honeypot and a page sent back too soon store nothing.
 // The try is counted per IP before Google is asked (the mock of Google counts its freeBusy requests), and busy times switched off ask
 // Google nothing. "Confirm new bookers" sends a link (its token masked in the stored copy) whose button confirms the appointment.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -356,4 +358,26 @@ test("Confirm new bookers by text, by email when the gate offers it, and recorde
   } finally {
     ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency as it was");
   }
+});
+
+// Fix round 1 (m6): two clients of one name made at the same moment (one held open in its own session, the other through the API) both get
+// a link part, the second with its id: no conflict reaches whoever made it. (The trigger and its lock are the same whoever inserts.)
+test("two clients of one name made at once: both made, the second's link part with its id", { timeout: 60_000 }, async () => {
+  const name = `Page Race ${randomUUID().slice(0, 6)}`;
+  const marker = `slug-race-${randomUUID().slice(0, 8)}`;
+  const held = promisify(execFile)(process.execPath, [
+    "node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json",
+    `do $$ begin insert into public.clients (agency_id, name) values (${Number(fx.agencyId)}, '${name}'); perform pg_sleep(4); end $$ /* ${marker} */`,
+  ]);
+  for (let i = 0; i < 60; i++) {
+    const asleep = superuserQuery(`select 1 from pg_stat_activity where wait_event = 'PgSleep' and query like '%${marker}%' and query not like '%pg_stat_activity%'`);
+    if (asleep.length > 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const second = await admin.from("clients").insert({ agency_id: fx.agencyId, name }).select("id, booking_slug").single();
+  await held;
+  expect(second.error).toBeNull();
+  const slugs = ok(await admin.from("clients").select("id, booking_slug").eq("name", name).order("id"), "the two clients");
+  const plain = name.toLowerCase().replaceAll(" ", "-");
+  expect(slugs.map((c) => c.booking_slug)).toEqual([plain, `${plain}-${slugs[1]!.id}`]);
 });
