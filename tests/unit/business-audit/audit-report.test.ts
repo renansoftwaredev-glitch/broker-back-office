@@ -55,8 +55,8 @@ test("the four parts render in order with lack numbers linked to needs and gains
 test("an over-long sentence keeps its full text on screen and gets a print-only cut", () => {
   expect(LONG.length).toBeGreaterThan(PRINT_CUT);
   const html = render(report);
-  expect(html).toContain(`<span data-full="true">${LONG}</span>`);
-  const cut = /<span data-cut="true" hidden="">([^<]+)<\/span>/.exec(html)![1]!;
+  expect(html).toContain(`<span data-full="true" class="print:hidden">${LONG}</span>`);
+  const cut = /<span data-cut="true" class="hidden print:inline">([^<]+)<\/span>/.exec(html)![1]!;
   expect(cut.endsWith("…")).toBe(true);
   expect(cut.length).toBeLessThanOrEqual(PRINT_CUT);
   expect(LONG.startsWith(cut.slice(0, -1))).toBe(true);

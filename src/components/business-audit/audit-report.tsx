@@ -15,7 +15,7 @@ export const PRINT_CUT = 110; // [A] characters of a sentence on paper before it
 export const AUDIT_PRINT_CSS = [
   "@page { size: letter; margin: 0 }",
   "@media print { html { font-size: 10.5px; } body { display: block; background: #fff; } [data-proposal] { background: #fff; }",
-  "  [data-print-hide] { display: none !important; } [data-full] { display: none; } [data-cut] { display: inline !important; }",
+  "  [data-print-hide] { display: none !important; }",
   "  [data-sheet] { border: 0 !important; box-shadow: none !important; padding: 0 !important; } [data-paper] { max-width: none !important; padding: 0.45in 0.5in !important; }",
   "  [data-evidence-page] { break-before: page; } }",
 ].join("\n");
@@ -26,8 +26,8 @@ export function Sentence({ text }: { text: string }) {
   const cut = text.slice(0, text.lastIndexOf(" ", PRINT_CUT - 2) > 0 ? text.lastIndexOf(" ", PRINT_CUT - 2) : PRINT_CUT - 1);
   return (
     <>
-      <span data-full>{text}</span>
-      <span data-cut hidden>{`${cut}…`}</span>
+      <span data-full className="print:hidden">{text}</span>
+      <span data-cut className="hidden print:inline">{`${cut}…`}</span>
     </>
   );
 }
