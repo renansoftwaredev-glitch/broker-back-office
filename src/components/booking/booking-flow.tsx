@@ -9,9 +9,9 @@ import {
   type BookAnswer, type BookingQuestion, BOOKING_WORDS, type ConsentWords, dayName, groupTimes, isZone, minutesWords, MONTH_TITLE, monthWeeks, placeWords,
   priceAmount, priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
-import { clock, dayLong } from "@/lib/calendars/board";
+import { clock, dayLong, dayShort } from "@/lib/calendars/board";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
-import { addDays } from "@/lib/time";
+import { addDays, localDate } from "@/lib/time";
 import { cn } from "cn";
 
 // The public booking page's three steps (Task R5b-2, the approved mockup): 1 pick a day (a month of buttons, arrow keys move between days)
@@ -54,6 +54,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
   const [focusDay, setFocusDay] = useState<string>(openDays[0] ?? `${month}-01`);
   const [slot, setSlot] = useState<string | null>(null);
   const [taken, setTaken] = useState<string[] | null>(null);
+  const [gone, setGone] = useState<string[]>([]); // times found taken since the page loaded: no longer offered
   const [said, setSaid] = useState("");
   const [zoneOpen, setZoneOpen] = useState(false);
   const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", notes: "", reminders: false, offers: false, website: "" });
@@ -149,6 +150,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
         return;
       }
       if (answer.taken) {
+        setGone((g) => [...g, slot]);
         setTaken(answer.taken);
         setSlot(null);
         setStep("pick");
@@ -168,7 +170,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
     { icon: MapPin, text: placeWords(service.locationKind, service.locationText) },
   ];
   const zones = useMemo(() => (zoneOpen ? [...ZONES].map((z) => ({ z, label: zoneLabel(z) })).sort((a, b) => a.label.localeCompare(b.label)) : []), [zoneOpen]);
-  const shown = day ? (times.days[day] ?? []) : [];
+  const shown = day ? (times.days[day] ?? []).filter((s) => !gone.includes(s)) : [];
   const err = (key: string) => errors[key] ?? null;
   const described = (key: string, hint?: string) => [errors[key] ? `${key}-error` : null, hint].filter(Boolean).join(" ") || undefined;
 
@@ -201,7 +203,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
                   <div className="grid grid-cols-2 gap-2 max-[360px]:grid-cols-1">
                     {taken.map((s) => (
                       <button key={s} type="button" onClick={() => choose(s)} className="min-h-11 rounded-md border border-input bg-card px-2 text-sm font-semibold text-primary tabular-nums hover:border-primary">
-                        {whenWords(s, zone).replace(/^(\w+), /, "$1 ")}
+                        {`${dayShort(localDate(new Date(s), zone))}, ${clock(s, zone)}`}
                       </button>
                     ))}
                   </div>
