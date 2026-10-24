@@ -83,6 +83,7 @@ export const INVALID_WORDS: Readonly<Record<string, string>> = {
   // busy times (Task R5b-1): Google refused the access token for them; connected without "keep busy times ... out of booking times"
   BUSY_HTTP_401: "Connect Google again and allow keeping busy times in Google Calendar out of booking times.",
   BUSY_SCOPE_MISSING: "Connect Google again and allow keeping busy times in Google Calendar out of booking times.",
+  BUSY_HTTP_403: "Connect Google again and allow keeping busy times in Google Calendar out of booking times.",
 };
 
 // Carry 8b (Task 21 review M5): a failure that takes away one permission (Gmail's or Calendar's) is that permission's, not the connection's.
@@ -98,6 +99,8 @@ export const SCOPE_FAILURES: Readonly<Record<string, string>> = {
   GBP_HTTP_401: GOOGLE_SCOPES.gbp,
   BUSY_SCOPE_MISSING: GOOGLE_SCOPES.busy,
   BUSY_HTTP_401: GOOGLE_SCOPES.busy,
+  // any other refusal of busy times (an admin's restriction, the Calendar API off): busy times stop, Gmail and calendar events go on
+  BUSY_HTTP_403: GOOGLE_SCOPES.busy,
 };
 
 // Google's own steps (Task 31 adds the Business Profile's). Gmail sends through the core "Send an email" step; the appointment triggers are core

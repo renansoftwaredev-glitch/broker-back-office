@@ -100,6 +100,8 @@ test("a Gmail or Calendar permission failure takes away that permission only (ca
   expect(SCOPE_FAILURES.GMAIL_HTTP_401).toBe(GOOGLE_SCOPES.gmail);
   expect(SCOPE_FAILURES.CALENDAR_SCOPE_MISSING).toBe(GOOGLE_SCOPES.calendar);
   expect(SCOPE_FAILURES.CALENDAR_HTTP_401).toBe(GOOGLE_SCOPES.calendar);
+  // Task R5b-1: a refusal of busy times takes only the busy permission away, never Gmail or calendar events
+  for (const code of ["BUSY_SCOPE_MISSING", "BUSY_HTTP_401", "BUSY_HTTP_403"]) expect(SCOPE_FAILURES[code]).toBe(GOOGLE_SCOPES.busy);
   // a refresh token Google stopped is the whole connection's
   expect(SCOPE_FAILURES.GOOGLE_AUTH_REVOKED).toBeUndefined();
 });
