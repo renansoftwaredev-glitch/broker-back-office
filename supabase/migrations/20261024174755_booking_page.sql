@@ -500,7 +500,8 @@ begin
   -- each ticked box is a new consent row with its evidence (always new, whoever the booker matched)
   v_evidence := jsonb_build_object('appointment_id', v_id, 'calendar_id', c.id, 'ip', coalesce(left(nullif(btrim(p_evidence ->> 'ip'), ''), 100), 'unknown'),
                                    'user_agent', left(coalesce(p_evidence ->> 'user_agent', ''), 500), 'at', now());
-  -- fix round 1 (m4, the referral rule): a channel whose newest row (any purpose) is revoked stays revoked; the row keeps what was asked
+  -- fix round 1 (m4): a box on an opt-out stays revoked; the row keeps what was asked. Fix round 2 (n1): each purpose is judged by its own
+  -- newest row, so a marketing-only revoke never turns appointment texts off (a STOP and the unsubscribe link revoke what they cover)
   insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
   select c.client_id, v_contact, b.ch, b.purpose, case when o.status = 'revoked' then 'revoked' else 'granted' end, 'booking_page',
          (v_evidence || jsonb_build_object('wording_sha256', b.sha)
@@ -511,6 +512,7 @@ begin
         select x.ch, 'marketing', p_booker ->> 'offers_sha256', 2
         from unnest(case when private.status_only_sms(c.client_id) then array['email'] else array['sms', 'email'] end) x (ch) where v_offers) b
   left join lateral (select y.status from public.consents y where y.client_id = c.client_id and y.contact_id = v_contact and y.channel = b.ch
+                       and y.purpose = b.purpose
                      order by y.captured_at desc, y.id desc limit 1) o on true
   order by b.n, b.ch desc;
 

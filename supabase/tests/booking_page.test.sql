@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(95);
+select plan(96);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -409,7 +409,8 @@ set local engine.bulk = on;
 insert into contacts (client_id, first_name, phone, email) select a, 'Rae', '+13125550305', 'rae@example.test' from fx;
 set local engine.bulk = off;
 insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
-  select client_id, id, v.ch, v.p, 'revoked', v.src, now() - interval '1 day' from contacts, (values ('sms', 'transactional', 'sms_stop'), ('email', 'marketing', 'unsubscribe_link')) v (ch, p, src)
+  select client_id, id, v.ch, v.p, 'revoked', v.src, now() - interval '1 day' from contacts,
+         (values ('sms', 'transactional', 'sms_stop'), ('sms', 'marketing', 'sms_stop'), ('email', 'marketing', 'unsubscribe_link')) v (ch, p, src)
   where phone = '+13125550305';
 set local role service_role;
 select booking_page_book((select cal from fx), pg_temp.at(13, 2), pg_temp.booker('Rae', '+13125550305', 'rae@example.test', true, true), 'America/Chicago', '{}', null);
@@ -418,6 +419,19 @@ select is((select array_agg(c.channel || ' ' || c.purpose || ' ' || c.status || 
            from consents c join contacts k on k.id = c.contact_id where k.phone = '+13125550305' and c.source = 'booking_page'),
   '{"email marketing revoked granted","sms marketing revoked granted","sms transactional revoked granted"}'::text[],
   'm4: each ticked box on a channel opted out of stays revoked, with what was asked kept as evidence');
+-- fix round 2 (n1, EN401): each purpose is judged on its own: a marketing-only revoke never turns appointment texts off
+set local engine.bulk = on;
+insert into contacts (client_id, first_name, phone, email) select a, 'Pia', '+13125550309', 'pia@example.test' from fx;
+set local engine.bulk = off;
+insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+  select client_id, id, v.ch, v.p, v.st, 'staff', now() - v.ago from contacts,
+         (values ('sms', 'transactional', 'granted', interval '2 days'), ('sms', 'marketing', 'revoked', interval '1 day')) v (ch, p, st, ago)
+  where phone = '+13125550309';
+set local role service_role;
+select booking_page_book((select cal from fx), pg_temp.at(15, 2), pg_temp.booker('Pia', '+13125550309', 'pia@example.test', true), 'America/Chicago', '{}', null);
+reset role;
+select is((select c.status from consents c join contacts k on k.id = c.contact_id where k.phone = '+13125550309' and c.source = 'booking_page'), 'granted',
+  'n1: a ticked reminders box after a marketing-only revoke grants appointment texts (its own purpose was never revoked)');
 
 -- m6: a member's own link part is never used, on insert or on update
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
