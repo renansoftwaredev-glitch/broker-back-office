@@ -70,3 +70,22 @@ test("the fourteen checks have prospect-facing names that pass the claims check;
   for (const label of Object.values(CHECK_LABELS)) expect(claimProblems(label), label).toEqual([]);
   expect(CHECK_LABELS.answers).toBe("Assistant answers");
 });
+
+// Audit Task 15 (spec §11): the finding contract outbound reads (business_audit_findings_for_company, version 1) promises stable keys. A
+// key here is never renamed, removed, moved to another check or given a new meaning while the contract is version 1: a new finding gets a
+// new key (add it below), and a change of meaning is a new contract version.
+const CONTRACT_V1: Record<string, string> = {
+  speed_poor_field: "speed", speed_poor_lab: "speed", no_mobile_viewport: "speed", speed_lab_fair: "speed", speed_no_field_data: "speed", no_title: "search",
+  no_description: "search", not_indexable: "search", no_local_data: "search", phone_not_on_site: "search", seo_score: "search", not_named_in_answers: "answers",
+  no_faq: "answers", no_online_booking: "booking", no_web_form: "booking", no_chat_or_text: "booking", after_hours_not_answered: "booking",
+  call_not_answered: "response", no_callback: "response", text_no_reply: "response", text_slow_reply: "response", reviews_unreplied: "reviews",
+  reviews_stale: "reviews", reviews_fewer_than_nearby: "reviews", profile_not_found: "profile", profile_no_hours: "profile", profile_no_website: "profile",
+  profile_phone_mismatch: "profile", profile_not_operational: "profile", ads_running: "ads", no_ads_seen: "ads", social_inactive: "social",
+  no_social_links: "social", tool_seen: "tools", no_prices_shown: "offers", no_financing_shown: "offers", no_membership_shown: "offers", no_https: "basics",
+  certificate_problem: "basics", no_privacy_policy: "basics", accessibility_low: "basics", no_hsts: "basics", no_https_redirect: "basics", mixed_content: "basics",
+  accessibility_score: "basics", site_not_readable: "basics",
+};
+test("the finding contract's keys are stable: every version 1 key is still in the registry, under the same check", () => {
+  expect(Object.fromEntries(Object.keys(CONTRACT_V1).map((k) => [k, isFindingKey(k) ? FINDINGS[k].check : null]))).toEqual(CONTRACT_V1);
+  expect(Object.keys(FINDINGS).filter((k) => !(k in CONTRACT_V1)), "a new key: add it to CONTRACT_V1").toEqual([]);
+});

@@ -1,13 +1,15 @@
 import { auditServices } from "@/lib/business-audit/services";
-import { runAuditWorker } from "@/lib/business-audit/server";
+import { removeListedEvidence, retentionHour, runAuditWorker } from "@/lib/business-audit/server";
 import { ProviderError } from "@/lib/automation/errors";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { bearerMatches, failureCode } from "@/lib/sync/worker";
 
 // The audit worker (Audit Task 7; spec §4.2). pg_cron calls it every minute (migration business_audit_worker) with
 // `Authorization: Bearer <WORKER_SECRET>`. It is outside the proxy's session check (src/proxy.ts leaves every api/ path out), so the secret
-// is the only thing that guards it. A run works AUDIT_BUDGET_MS (90 s): Google's speed test alone can take a minute (refresh §T7).
+// is the only thing that guards it. A run works AUDIT_BUDGET_MS (90 s): Google's speed test alone can take a minute (refresh §T7). In the
+// 03:00 UTC hour a run then removes the evidence files the database listed, for up to 10 s more (Audit Task 15, the daily pass).
 export const maxDuration = 120;
+const REMOVE_BUDGET_MS = 10_000;
 
 const reply = (error: string, status: number) => Response.json({ error }, { status });
 
@@ -17,7 +19,13 @@ export async function POST(request: Request) {
   if (!secret) return reply("Audit worker not configured", 500); // nothing more: not which variable, not what the caller sent
   if (!bearerMatches(request.headers.get("authorization"), secret)) return reply("Unauthorized", 401);
   try {
-    return Response.json(await runAuditWorker({ admin: createAdminSupabase(), services: auditServices() }));
+    const result = await runAuditWorker({ admin: createAdminSupabase(), services: auditServices() });
+    if (retentionHour(Date.now())) {
+      // a failed listing is logged and left for the next run: it never fails the checks this run did
+      await removeListedEvidence({ admin: createAdminSupabase(), deadline: Date.now() + REMOVE_BUDGET_MS })
+        .catch((error: unknown) => console.error("audit evidence removal failed", { code: failureCode(error) }));
+    }
+    return Response.json(result);
   } catch (error) {
     console.error("audit worker failed", { code: error instanceof ProviderError ? error.code : failureCode(error) }); // the code only
     return reply("Audit worker failed", 500);

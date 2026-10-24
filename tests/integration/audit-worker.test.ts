@@ -1,12 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GET, POST } from "@/app/api/audit-worker/route";
 import { ProviderError } from "@/lib/automation/errors";
 import { createReader } from "@/lib/business-audit/reader";
 import { auditServices } from "@/lib/business-audit/services";
-import { runAuditWorker } from "@/lib/business-audit/server";
+import { removeListedEvidence, runAuditWorker } from "@/lib/business-audit/server";
 import { parseSpeed } from "@/lib/business-audit/speed";
-import { Fixture, localAdmin, ok } from "./db";
+import { Fixture, localAdmin, ok, superuserExec } from "./db";
 import { type SiteMock, startSiteMock } from "./mocks/site";
 
 // Audit Task 7 (spec §4.2, §14): the worker claims an audit's automated checks, reads the site once through the reader (the site mock, behind
@@ -235,4 +236,61 @@ test("POST /api/audit-worker: 500 unconfigured, 401 without the secret, 405 on G
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ claimed: 9, saved: 9 });
   expect((await checks(id)).speed).toBe("skipped:NOT_SET_UP");
+});
+
+// Audit Task 15 (spec §9; plan refresh §T15): the daily pass. The database lists the files to remove (audit-evidence-retention: the 13-month
+// expiry and the orphans); the worker removes them through the Storage API and drops them for each client through scopedDb.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const bucket = () => admin.storage.from("audit-evidence");
+async function files(folder: string): Promise<string[]> {
+  return ok(await bucket().list(folder), "list the folder").map((f) => `${folder}/${f.name}`).sort();
+}
+const due = async () => ok(await admin.rpc("business_audit_removals_due", { p_limit: 1000 }), "list the due files").map((r) => r.storage_path);
+
+test("the daily pass deletes expired screenshots and orphaned objects and keeps the evidence rows; a second pass removes nothing", { timeout: 60_000 }, async () => {
+  const id = await audit("https://lumen.example/");
+  const [old, kept, orphan] = [`${clientId}/${id}/${randomUUID()}.png`, `${clientId}/${id}/${randomUUID()}.png`, `${clientId}/${id + 100_000}/${randomUUID()}.png`];
+  for (const path of [old, kept, orphan]) ok(await bucket().upload(path, PNG, { contentType: "image/png" }), "upload a screenshot");
+  stored.push(old, kept, orphan); // afterAll removes whatever is left
+  const fourteenMonths = new Date(Date.now() - 14 * 31 * 86_400_000).toISOString();
+  const rows = ok(await admin.from("business_audit_evidence").insert([
+    { client_id: clientId, audit_id: id, check_key: "speed", kind: "screenshot", storage_path: old, quote: "An old quote", captured_at: fourteenMonths },
+    { client_id: clientId, audit_id: id, check_key: "speed", kind: "screenshot", storage_path: kept, captured_at: new Date().toISOString() },
+  ]).select("id, storage_path"), "add the evidence");
+  superuserExec("select private.business_audit_retention()"); // the nightly listing
+  expect(await due()).toEqual(expect.arrayContaining([old, orphan]));
+
+  expect(await removeListedEvidence({ admin, deadline: Date.now() + 10_000 })).toBeGreaterThanOrEqual(2);
+  expect(await files(`${clientId}/${id}`)).toEqual([kept]); // the expired screenshot is gone, this week's stays
+  expect(await files(`${clientId}/${id + 100_000}`)).toEqual([]); // the orphan is gone
+  expect(await due()).not.toEqual(expect.arrayContaining([old]));
+  // the evidence rows stay, with their dates: the expired one has no file and no quote any more
+  const after = ok(await admin.from("business_audit_evidence").select("id, storage_path, quote, captured_at").in("id", rows.map((r) => r.id)).order("id"), "read the evidence");
+  expect(after.map((e) => [e.storage_path, e.quote])).toEqual([[null, null], [kept, null]]);
+  expect(Date.parse(after[0]!.captured_at)).toBe(Date.parse(fourteenMonths));
+  // nothing is left to remove, so a second pass removes nothing
+  expect(await removeListedEvidence({ admin, deadline: Date.now() + 10_000 })).toBe(0);
+});
+
+test("a Storage error keeps the listed files for the next run, which removes them", { timeout: 60_000 }, async () => {
+  const id = await audit("https://lumen.example/");
+  const orphan = `${clientId}/${id + 100_000}/${randomUUID()}.png`;
+  ok(await bucket().upload(orphan, PNG, { contentType: "image/png" }), "upload a screenshot");
+  stored.push(orphan);
+  superuserExec("select private.business_audit_retention()");
+  // Storage refuses: the rows stay listed and the object stays
+  const refusing = new Proxy(admin, {
+    get: (target, prop) => (prop === "storage" ? { from: () => ({ remove: async () => ({ data: null, error: { name: "StorageApiError", message: "down", status: 503 } }) }) } : Reflect.get(target, prop)),
+  });
+  const lines: unknown[] = [];
+  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void lines.push(args));
+  expect(await removeListedEvidence({ admin: refusing, deadline: Date.now() + 10_000 })).toBe(0);
+  expect(await due()).toContain(orphan);
+  expect(await files(`${clientId}/${id + 100_000}`)).toEqual([orphan]);
+  expect(JSON.stringify(lines)).toContain("audit evidence files not removed");
+  expect(JSON.stringify(lines)).not.toContain(orphan); // a code or a status, never a path
+  // the next run removes it
+  expect(await removeListedEvidence({ admin, deadline: Date.now() + 10_000 })).toBeGreaterThanOrEqual(1);
+  expect(await due()).not.toContain(orphan);
+  expect(await files(`${clientId}/${id + 100_000}`)).toEqual([]);
 });

@@ -3782,6 +3782,11 @@ isOneToOne: false
 "business_audit_finding_dismiss":
 { Args: { "p_client_id": number,"p_dismiss": boolean,"p_finding_id": number,"p_reason": string }; Returns: undefined
                            },
+"business_audit_findings_for_company":
+{ Args: { "p_client_id": number,"p_company_id": number }; Returns: {
+              "audit_id": number,"check_key": string,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"sentence": string,"severity": number,"stale": boolean,"v": number
+            }[]
+                           },
 "business_audit_findings_replace":
 { Args: { "p_audit_id": number,"p_check_key": string,"p_client_id": number,"p_findings": Json }; Returns: undefined
                            },
@@ -3790,6 +3795,14 @@ isOneToOne: false
                            },
 "business_audit_optout_set":
 { Args: { "p_agency_id": number,"p_domain": string,"p_on": boolean,"p_reason": string }; Returns: undefined
+                           },
+"business_audit_removals_done":
+{ Args: { "p_client_id": number,"p_paths": (string)[] }; Returns: number
+                           },
+"business_audit_removals_due":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"storage_path": string
+            }[]
                            },
 "business_audit_review":
 { Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json,"p_user_id": string }; Returns: undefined

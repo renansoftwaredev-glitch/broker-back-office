@@ -6,6 +6,7 @@
 //  * speed asks Google's speed test only for a page the reader reads (robots.txt open, not refused), and keeps its screenshot in the
 //    audit's own folder.
 // Logs carry codes and ids only: no address, no page text, no key (spec §14).
+// Task 15: the cron's runs in the 03:00 UTC hour also remove the evidence files the database listed (removeListedEvidence).
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -30,6 +31,7 @@ import { type AuditServices, auditServices } from "./services";
 import { findWords } from "./signals";
 import { siteFindings, socialProfiles } from "./site-rules";
 import { speedFindings } from "./speed";
+import { REMOVE_BATCH, RETENTION_HOUR_UTC } from "./thresholds";
 
 type Admin = SupabaseClient<Database>;
 type Claimed = Database["public"]["Functions"]["business_audit_claim"]["Returns"][number];
@@ -302,6 +304,43 @@ export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_
   for (const [c, outcome] of done) if (outcome.status === "failed") console.error("audit check failed", { audit: c.audit_id, check: c.check_key, code: outcome.reason });
   const saved = await Promise.all(done.map(([c, outcome]) => save(scopedDb(admin, c.client_id), c, outcome)));
   return { claimed: done.length, saved: saved.filter(Boolean).length };
+}
+
+// ---------------------------------------------------------------- the daily retention pass (Audit Task 15; spec §9)
+
+/** True in the UTC hour whose worker runs remove the listed evidence files: after audit-evidence-retention (03:05) and the purge (03:41). */
+export const retentionHour = (at: number): boolean => new Date(at).getUTCHours() === RETENTION_HOUR_UTC;
+
+/**
+ * Removes the evidence files the database listed (business_audit_removals_due: the 13-month expiry, a purged client's folder, the orphans)
+ * through the Storage API, then drops them for each client through scopedDb (business_audit_removals_done drops a path only once its
+ * object is gone, so a missing object counts as removed). A Storage error leaves every row listed for the next run; running twice removes
+ * nothing twice. Stops at `deadline`. Logs carry a client id, a status or a code, never a path. Returns how many paths were dropped.
+ */
+export async function removeListedEvidence({ admin, deadline, now = Date.now }: { admin: Admin; deadline: number; now?: () => number }): Promise<number> {
+  let removed = 0;
+  while (now() <= deadline) {
+    const { data: due, error } = await admin.rpc("business_audit_removals_due", { p_limit: REMOVE_BATCH });
+    if (error) throw new Error(`audit evidence removals: could not list the files (database error ${error.code})`);
+    const byClient = new Map<number, string[]>();
+    // a listed path is in its own client's folder (the list's own check); anything else is skipped, never removed
+    for (const { client_id, storage_path } of due ?? []) if (storage_path.startsWith(`${client_id}/`)) byClient.set(client_id, [...(byClient.get(client_id) ?? []), storage_path]);
+    if (byClient.size === 0) break;
+    const { error: removeError } = await admin.storage.from("audit-evidence").remove([...byClient.values()].flat());
+    if (removeError) {
+      console.error("audit evidence files not removed", { status: "status" in removeError ? removeError.status : undefined });
+      break;
+    }
+    let dropped = 0;
+    for (const [clientId, paths] of byClient) {
+      const { data, error: doneError } = await scopedDb(admin, clientId).rpc("business_audit_removals_done", { p_paths: paths });
+      if (doneError) console.error("audit evidence removals not dropped", { client: clientId, code: doneError.code });
+      else dropped += data ?? 0;
+    }
+    removed += dropped;
+    if (dropped === 0 || (due ?? []).length < REMOVE_BATCH) break; // nothing moved, or nothing more listed: the next run goes on
+  }
+  return removed;
 }
 
 /**

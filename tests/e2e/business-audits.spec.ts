@@ -198,9 +198,9 @@ test.describe.serial("audits", () => {
     await loginWithMfa(page, owner);
     await open(page, auditPath);
     await menuAction(page, "More actions for this audit", "Delete audit");
-    // fix round 1, M9: the question says what goes now and what stays (stored screenshot files stay until the retention pass, Task 15)
+    // fix round 1, M9: the question says what goes now and what stays; Task 15: the nightly pass lists its files and the 03:00 UTC worker runs remove them
     await expect(page.getByRole("dialog")).toContainText(
-      "Its checks, findings and proof go now. Any screenshot files it saved stay in storage for now. The company and its deal stay.",
+      "Its checks, findings and proof go now, and any screenshot files it saved leave storage within two days. The company and its deal stay.",
     );
     await page.getByRole("dialog").getByRole("button", { name: "Delete audit" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/business-audits$`));
@@ -380,5 +380,29 @@ test.describe.serial("audits", () => {
     await expect(section.getByRole("link", { name: "Open the audit" })).toHaveAttribute("href", glowPath);
     await expect(section.getByRole("link", { name: "Run again" })).toHaveAttribute("href", `/clients/${clientId}/business-audits/new?deal=${glowDeal}`);
     await axe(page);
+  });
+  // Audit Task 15 (spec §12): the cost panel on the audits list, for owners and admins only. The counts are the agency's this month (other
+  // runs of this spec this month count too), so the words are checked, not the numbers.
+  test("owner sees the cost panel with audits this month and Google calls per SKU; staff do not", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/business-audits`);
+    const panel = page.getByRole("region", { name: "Costs this month" });
+    await expect(panel).toContainText(/Audits started \d+ of 200/);
+    await expect(panel).toContainText(/Assistant answers, per audit (About \$\d+\.\d\d|None ran yet)/);
+    await expect(panel).toContainText(/AI use on this account \$\d+\.\d\d/);
+    for (const name of ["Finding the listing (Text Search Pro)", "Listing details (Place Details Enterprise)", "Nearby places (Text Search Enterprise)"]) {
+      await expect(panel.getByRole("listitem").filter({ hasText: name })).toContainText(/\d[\d,]* of [\d,]+ free calls; then \$\d+\.00 per 1,000\./);
+    }
+    // the place step and Show Google data above were counted
+    await expect(panel.getByRole("listitem").filter({ hasText: "Listing details (Place Details Enterprise)" })).not.toContainText(/^Listing details \(Place Details Enterprise\)0 of/);
+    await expect(panel.getByRole("link", { name: "Google's Maps pricing page" })).toHaveAttribute("href", "https://developers.google.com/maps/billing-and-pricing/pricing");
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.context().clearCookies();
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${clientId}/business-audits`);
+    await expect(page.getByRole("heading", { level: 1, name: "Audits" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Costs this month" })).toHaveCount(0);
   });
 });

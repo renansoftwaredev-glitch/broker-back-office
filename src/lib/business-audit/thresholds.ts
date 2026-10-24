@@ -40,3 +40,13 @@ export const TEXT_SLOW_MINUTES = 60;
 export const REVIEWS_REPLY_SHARE_MIN = 0.5;
 export const REVIEWS_STALE_DAYS = 90;
 export const SOCIAL_INACTIVE_DAYS = 30;
+
+// [A] spec §9 and §11 (Audit Task 15): screenshots and quotes older than 13 months leave (the engine keeps run logs 13 months, EN Decision
+// 5), and outbound checks a gap again before quoting it once it was measured more than 30 days ago (OB's own assumption). The migration
+// business_audit_contract holds the same numbers in SQL (business_audit_retention, business_audit_findings_for_company).
+export const RETENTION_MONTHS = 13;
+export const FINDING_RECHECK_DAYS = 30;
+// [A] the worker's runs in this UTC hour remove the evidence files the database listed (audit-evidence-retention lists them at 03:05,
+// the client purge at 03:41), up to 200 a call, as the vault's daily run does.
+export const RETENTION_HOUR_UTC = 3;
+export const REMOVE_BATCH = 200;

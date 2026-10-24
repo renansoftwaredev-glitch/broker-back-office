@@ -1,13 +1,15 @@
 import { CircleAlert, CircleCheck, LoaderCircle, Plus, ScanSearch } from "lucide-react";
 import Link from "next/link";
+import { CostPanel } from "@/components/business-audit/cost-panel";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
+import { loadAuditCosts } from "@/lib/business-audit/costs";
 import { auditClient } from "@/lib/business-audit/gate";
 import { type AuditListRow, listAudits } from "@/lib/business-audit/load";
-import { parseId } from "@/lib/data/load";
+import { canManageBilling, getMemberRoles, parseId } from "@/lib/data/load";
 import { dayWords, formatDateTime } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -23,11 +25,13 @@ function AuditState({ audit }: { audit: AuditListRow }) {
   return <Chip tone="danger"><CircleAlert aria-hidden="true" />Could not finish</Chip>;
 }
 
-// The audits of Trifecta's own account (Audit Task 8; spec §9): every audit by company, newest first, with its state and its open gaps.
+// The audits of Trifecta's own account (Audit Task 8; spec §9): every audit by company, newest first, with its state and its open gaps; for
+// owners and admins, this month's costs (Audit Task 15).
 export default async function AuditsPage({ params }: PageProps<"/clients/[clientId]/business-audits">) {
   const clientId = parseId((await params).clientId);
-  const client = await auditClient(clientId);
-  const audits = await listAudits(await createServerSupabase(), clientId);
+  const [client, roles, supabase] = await Promise.all([auditClient(clientId), getMemberRoles(), createServerSupabase()]);
+  const admin = canManageBilling(roles, client.agency_id);
+  const [audits, costs] = await Promise.all([listAudits(supabase, clientId), admin ? loadAuditCosts(supabase, clientId, client.agency_id) : null]);
   const base = `/clients/${clientId}/business-audits`;
   return (
     <div className="flex flex-col gap-6">
@@ -60,6 +64,7 @@ export default async function AuditsPage({ params }: PageProps<"/clients/[client
           ]}
         />
       )}
+      {costs && <CostPanel costs={costs} />}
     </div>
   );
 }

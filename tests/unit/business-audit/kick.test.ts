@@ -79,3 +79,11 @@ test("a failed second claim saves the first claim's checks as failed", async () 
   await expect(runAuditWorker({ admin: { rpc, from } as never, services })).resolves.toEqual({ claimed: SITE_CHECKS.length, saved: SITE_CHECKS.length });
   expect(saved()).toEqual(SITE_CHECKS.map(() => ["failed", "DB_40001"]));
 });
+
+// Audit Task 15: the worker's runs in the 03:00 UTC hour remove the listed evidence files (after audit-evidence-retention at 03:05 and the
+// purge at 03:41); no other hour's.
+test("the removal pass belongs to the 03:00 UTC hour only", async () => {
+  const { retentionHour } = await import("@/lib/business-audit/server");
+  expect([Date.UTC(2026, 9, 24, 2, 59, 59), Date.UTC(2026, 9, 24, 3, 0), Date.UTC(2026, 9, 24, 3, 59, 59), Date.UTC(2026, 9, 24, 4, 0)].map(retentionHour))
+    .toEqual([false, true, true, false]);
+});
