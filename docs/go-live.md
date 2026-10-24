@@ -121,7 +121,7 @@ The audit worker (job `audit-worker`, every minute; Audit Task 7) calls `POST /a
 select vault.create_secret('https://<app>/api/audit-worker', 'audit_worker_url');
 ```
 
-While `audit_worker_url` is missing the job does nothing: an audit's automated checks then run only for 20 seconds after it starts (the kick, site checks only), and its speed check never runs. Once the secret is set, Health raises "The audit worker is behind" when audit checks wait more than 10 minutes. Check, after the first audit: Vercel's logs show `POST /api/audit-worker` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Audit worker not configured" means `WORKER_SECRET` is not set). The route declares `maxDuration = 120` (Google's speed test alone can take a minute); the Vercel plan must allow a 120-second function (Hobby and Pro both do, with Fluid compute).
+While `audit_worker_url` is missing the job does nothing: an audit's automated checks then run only once, right after it starts (the kick, site checks only, for at most 90 seconds), and its speed check never runs. Once the secret is set, Health raises "The audit worker is behind" when audit checks wait more than 10 minutes. Check, after the first audit: Vercel's logs show `POST /api/audit-worker` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Audit worker not configured" means `WORKER_SECRET` is not set). The route declares `maxDuration = 120` (Google's speed test alone can take a minute), and so does the New audit page, whose start runs the kick after its answer; the Vercel plan must allow a 120-second function (Hobby and Pro both do, with Fluid compute).
 
 ## 4. Deleting a client deletes its secrets (hosted check)
 

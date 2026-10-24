@@ -1,0 +1,57 @@
+import { beforeEach, expect, test, vi } from "vitest";
+import type { PageResult } from "@/lib/business-audit/reader";
+import { SITE_CHECKS } from "@/lib/business-audit/server";
+
+// Fix round 1, M4: the kick after a start reads the whole site, not what fits a short window. The site here has a home page linking 14
+// pages; with robots.txt and the plain address (and its robots.txt) that is 18 requests a second apart, about 17 s of turns. A fake reader
+// counts the turns as the real one gives them (one a second from the first) and defers any whose turn comes after the run's deadline.
+
+const after = vi.fn();
+const rpc = vi.fn();
+const page = vi.fn<(url: string, notAfter?: number) => Promise<PageResult>>();
+const robots = vi.fn(async () => ({ rules: { all: "allow" as const, groups: [], sitemaps: [] }, status: 200, code: null }));
+
+vi.mock("next/server", () => ({ after: (callback: () => unknown) => after(callback) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({ rpc }) }));
+vi.mock("@/lib/business-audit/services", () => ({ auditServices: () => ({ reader: { robots, page }, speed: null }) }));
+
+const { kickAuditWorker } = await import("@/lib/business-audit/server");
+
+const TEXT = "<p>Lumen Aesthetics cares for every client with skill. Our team of nurses and aestheticians welcomes you to our Austin studio.</p>";
+const LINKS = Array.from({ length: 14 }, (_, i) => `<a href="/p${i + 1}">Page ${i + 1}</a>`).join("");
+const answer = (url: string, over: Partial<PageResult> = {}): PageResult => ({
+  url, final_url: url, status: 200, fetched_at: new Date().toISOString(), html: `<html><body>${TEXT}</body></html>`, sha256: "00", hsts: true, code: null, ...over,
+});
+
+beforeEach(() => {
+  after.mockReset();
+  rpc.mockReset().mockImplementation(async (name: string) => ({
+    data: name === "business_audit_claim"
+      ? SITE_CHECKS.map((check_key, i) => ({ id: i + 1, client_id: 7, audit_id: 41, check_key, locked_until: "2026-10-23T12:00:00Z", url: "https://lumen.example/", pack_key: null }))
+      : null,
+    error: null,
+  }));
+  let first: number | null = null;
+  let turns = 1; // robots.txt took the first turn
+  page.mockReset().mockImplementation(async (url, notAfter) => {
+    first ??= Date.now();
+    if (url.startsWith("http://")) turns += 1; // the plain address's own robots.txt
+    if (notAfter !== undefined && first + turns * 1_000 > notAfter) return answer(url, { status: 0, html: null, sha256: null, code: "READER_DEFERRED" });
+    turns += 1;
+    if (url === "http://lumen.example/") return answer(url, { final_url: "https://lumen.example/" }); // sends visitors to the secure one
+    return answer(url, url === "https://lumen.example/" ? { html: `<html><body><h1>Lumen</h1>${TEXT}${LINKS}</body></html>` } : {});
+  });
+});
+
+test("the kick after a start reads every picked page and the plain address, none deferred", async () => {
+  kickAuditWorker();
+  await (after.mock.calls[0]![0] as () => Promise<void>)();
+  const results = await Promise.all(page.mock.results.map((r) => r.value as Promise<PageResult>));
+  expect(results.filter((r) => r.code === "READER_DEFERRED").map((r) => r.url)).toEqual([]);
+  expect(page.mock.calls.map(([url]) => url)).toEqual([
+    "https://lumen.example/", ...Array.from({ length: 14 }, (_, i) => `https://lumen.example/p${i + 1}`), "http://lumen.example/",
+  ]);
+  // every site check is saved done (these pages link no social profile, so social is done with that information finding)
+  const saves = rpc.mock.calls.filter(([name]) => name === "business_audit_check_save").map(([, args]) => (args as { p_status: string }).p_status);
+  expect(saves).toEqual(SITE_CHECKS.map(() => "done"));
+});

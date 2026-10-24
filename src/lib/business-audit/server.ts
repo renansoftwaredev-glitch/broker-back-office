@@ -33,10 +33,10 @@ type Claimed = Database["public"]["Functions"]["business_audit_claim"]["Returns"
 
 export const SITE_CHECKS = ["search", "booking", "tools", "offers", "basics", "industry", "social"] as const;
 export const SLOW_CHECKS = ["speed", "answers"] as const;
-// [A] refresh §T7: the route works 90 s of its 120; the kick after a start 20 s, site checks only. A request starts no later than the budget
-// less 10 s (a request takes at most READER_TIMEOUT_MS, 10 s).
+// [A] refresh §T7: the route works 90 s of its 120. A request starts no later than the budget less 10 s (a request takes at most
+// READER_TIMEOUT_MS, 10 s). The kick after a start takes the site checks only, with the same budget (fix round 1, M4): a whole site read
+// is up to 18 requests a second apart, so refresh §T7's 20 s left a 10 s window that cut it short; it ends as soon as the read is done.
 export const AUDIT_BUDGET_MS = 90_000;
-export const KICK_BUDGET_MS = 20_000;
 const LAST_REQUEST_MS = 10_000;
 const SITE_AUDITS = 2; // [A] audits whose site checks one run takes
 const SLOW_AUDITS = 1; // [A] and whose slow checks: Google's speed test alone takes 20 to 60 s (refresh §T6)
@@ -229,13 +229,16 @@ export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_
   return { claimed: done.length, saved: saved.filter(Boolean).length };
 }
 
-/** A short run after an audit starts (site checks only, 20 s), so its first results show within the minute; the cron run does the rest. */
+/**
+ * A run after an audit starts (site checks only), so its first results show within the minute; the cron run does the rest. It runs in
+ * after(), within the start page's maxDuration (business-audits/new/page.tsx).
+ */
 export function kickAuditWorker(): void {
   const failedKick = (error: unknown) => console.error("audit kick failed", { code: codeOf(error) });
   try {
     after(async () => {
       try {
-        await runAuditWorker({ admin: createAdminSupabase(), services: auditServices(), budgetMs: KICK_BUDGET_MS, slow: false });
+        await runAuditWorker({ admin: createAdminSupabase(), services: auditServices(), slow: false });
       } catch (error) {
         failedKick(error);
       }

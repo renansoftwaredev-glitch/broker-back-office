@@ -7,6 +7,9 @@ import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "New audit" };
+// The start's kick (kickAuditWorker) reads the site in after(), which runs within this page's maxDuration (it sets its Server Actions'
+// too): AUDIT_BUDGET_MS (90 s) and the last request, as the worker route's 120.
+export const maxDuration = 120;
 
 // New audit (Audit Task 8; spec §4.1). `?deal=<id>`: started from a deal, whose company is the business and whose website is filled in.
 // The industries are those with audit content (src/lib/business-audit/industries.ts), named as their packs are.
