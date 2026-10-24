@@ -74,8 +74,11 @@ test("the city and Not on Google go to the start; a listing and Not on Google to
   expect(fake.calls).toEqual([]);
 });
 
-const ownAccount = (demo = false, over: Record<string, unknown> = {}) =>
-  fake.ok("clients.select", { pack_key: "ai-agency", agencies: { is_demo: demo }, client_plans: { internal: true }, ...over });
+// the agency's own account: the ai-agency pack with every module on (client_entitlements), as staff read it too
+const ownAccount = (demo = false, own = true) => {
+  fake.ok("clients.select", { pack_key: "ai-agency", agencies: { is_demo: demo } });
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: own, modules: [], usage: {} }]);
+};
 
 test("Find on Google searches with the name and city, for the agency's own account only, and never for a demo agency", async () => {
   google.findPlaces.mockReset().mockResolvedValue([{ id: "ChIJ_1", name: "Lumen", address: "1 Main St" }]);
@@ -86,7 +89,7 @@ test("Find on Google searches with the name and city, for the agency's own accou
   expect(google.findPlaces).toHaveBeenCalledWith(expect.objectContaining({ clientId: 7 }), { name: "Lumen", city: "Austin, TX" });
   ownAccount(true);
   expect(await findBusinessPlaces({ clientId: 7, name: "Lumen", city: "Austin" })).toEqual({ ok: true, data: { demo: true, places: [] } });
-  ownAccount(false, { client_plans: { internal: false } });
+  ownAccount(false, false);
   expect(await findBusinessPlaces({ clientId: 7, name: "Lumen", city: "Austin" })).toEqual({ ok: false, error: CODE_MESSAGES.BA001 });
   expect(google.findPlaces).toHaveBeenCalledOnce();
 });

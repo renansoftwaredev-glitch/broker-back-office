@@ -21,6 +21,8 @@ import { reportInput } from "@/lib/business-audit/review";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { normaliseAuditUrl } from "@/lib/business-audit/parse";
 import { kickAuditWorker } from "@/lib/business-audit/server";
+import { hasAudits } from "@/lib/nav";
+import { getEntitlements } from "@/lib/plans/entitlements";
 import { perMinute } from "@/lib/rate-limit";
 import { attempt, begin, blankText, dbFailure, fail, phone, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
@@ -89,14 +91,18 @@ const shows = liveLookups; // shared with the printed report's live strip (googl
 const TOO_MANY = "That is 10 Google lookups this minute. Try again in a minute.";
 const NOT_SET_UP = "Google's data is not set up yet.";
 
-// Google is asked only for the agency's own ai-agency account (as business_audit_start's BA001), and never for a demo agency.
+// Google is asked only for the agency's own ai-agency account (hasAudits, the audit pages' own door; business_audit_start's BA001), and never
+// for a demo agency. Read with the member's session: staff assigned to the account read its entitlements (not its plan row).
 async function googleTarget(supabase: Supabase, clientId: number): Promise<"demo" | "ok"> {
-  const { data, error } = await supabase.from("clients").select("pack_key, agencies!clients_agency_id_fkey(is_demo), client_plans(internal)").eq("id", clientId).maybeSingle();
+  const [{ data, error }, access] = await Promise.all([
+    supabase.from("clients").select("pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
+    getEntitlements(clientId),
+  ]);
   if (error) throw dbFailure(error, "load the account");
   const one = <T>(embed: T | T[] | null | undefined) => (Array.isArray(embed) ? (embed[0] ?? null) : (embed ?? null));
-  const row = data as { pack_key: string | null; agencies: { is_demo: boolean } | { is_demo: boolean }[] | null; client_plans: { internal: boolean } | { internal: boolean }[] | null } | null;
+  const row = data as { pack_key: string | null; agencies: { is_demo: boolean } | { is_demo: boolean }[] | null } | null;
   if (!row) throw dbFailure({ code: "42501" }, "load the account");
-  if (row.pack_key !== "ai-agency" || !one(row.client_plans)?.internal) throw dbFailure({ code: "BA001" }, "load the account");
+  if (!hasAudits(row.pack_key, access)) throw dbFailure({ code: "BA001" }, "load the account");
   return one(row.agencies)?.is_demo ? "demo" : "ok";
 }
 

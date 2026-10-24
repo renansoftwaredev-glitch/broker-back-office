@@ -65,14 +65,20 @@ const PROSPECT_REASONS: Record<string, string> = {
 const day = (iso: string) => iso.slice(0, 10);
 const shortUrl = (url: string) => (URL.canParse(url) ? `${new URL(url).host}${new URL(url).pathname === "/" ? "" : new URL(url).pathname}` : url);
 
+// What a person saw, by the check it belongs to (spec §4.4: the person's log is the source).
+const PERSON_SOURCES: Partial<Record<string, string>> = {
+  response: "Our test calls and texts", booking: "Our test calls and texts", reviews: "What we saw on your Google listing", ads: "What we saw in the public ad libraries",
+  social: "What we saw on your social profiles", profile: "Our search of Google Maps",
+};
+
 // A source of what we saw, from a gap's first piece of evidence.
-function observed(e: AuditEvidence, business: string): SourceRef {
+function observed(e: AuditEvidence, check: string): SourceRef {
   const date = day(e.capturedAt);
   if (e.kind === "page" || e.kind === "pages_read") return { name: e.kind === "page" ? "A page of your site we read" : "The pages of your site we read", url: e.url, date, kind: OBSERVED };
   if (e.kind === "api") return { name: e.note ?? "A public speed test of your site", url: e.url, date, kind: OBSERVED };
   if (e.kind === "quote") return { name: "The answers to the questions we asked online", url: null, date, kind: OBSERVED };
   if (e.kind === "screenshot") return { name: "Google's mobile speed test of your site", url: e.url, date, kind: OBSERVED };
-  return { name: `What we saw ourselves (${business})`, url: null, date, kind: OBSERVED };
+  return { name: PERSON_SOURCES[check] ?? "What we saw ourselves", url: null, date, kind: OBSERVED };
 }
 
 export function buildAuditReport(input: ReportInput): { report: AuditReport | null; warnings: string[]; blockers: string[] } {
@@ -93,7 +99,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   const allLacks = open.filter((f) => f.kind === "lack").sort((a, b) => b.severity - a.severity || order(a) - order(b) || a.id - b.id);
   for (const f of allLacks) if (f.evidence.length === 0) blockers.push(`A gap has no evidence: ${f.sentence}`);
   const shown = allLacks.slice(0, REPORT_CAPS.lacks);
-  const sourceOf = (f: AuditFinding) => (f.evidence[0] ? (cite(observed(f.evidence[0], audit.company)) ?? 0) : 0);
+  const sourceOf = (f: AuditFinding) => (f.evidence[0] ? (cite(observed(f.evidence[0], f.check)) ?? 0) : 0);
   const lacks = shown.map((f, i) => ({ n: i + 1, key: f.key, sentence: f.sentence, source: sourceOf(f) }));
 
   // needs: the industry's own over the finding's default; a pack signal carries its own need
