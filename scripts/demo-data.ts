@@ -14,8 +14,14 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, walkNodes, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
 import { failureTitle } from "@/lib/automation/describe";
 import { type PlaceholderContext, renderText } from "@/lib/automation/placeholders";
+import { CHECK_KEYS, type CheckKey, type DraftEvidence, type DraftFinding } from "@/lib/business-audit/checks";
+import { detect } from "@/lib/business-audit/fingerprints";
+import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import { parsePage } from "@/lib/business-audit/parse";
+import { type ObservationRow, personFindings, type TestRow } from "@/lib/business-audit/people";
+import { siteFindings } from "@/lib/business-audit/site-rules";
 import { checklistTasks } from "@/lib/checklists";
-import type { TablesInsert } from "@/lib/database.types";
+import type { Json, TablesInsert } from "@/lib/database.types";
 import type { ReadinessInputs } from "@/lib/funding/readiness";
 import type { PackDefinition } from "@/lib/packs/schema";
 import { clientCap, offerSetup, type UsageMetric } from "@/lib/plans/setup";
@@ -23,6 +29,7 @@ import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
 import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
+import AUDIT_FIXTURE from "./demo-audit.json" with { type: "json" }; // the attribute lets Node load it too
 
 // ---------------------------------------------------------------- the plan
 
@@ -1753,5 +1760,117 @@ export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan |
     ownServices: [{ name: "Emergency call", durationMin: 60, priceCents: 14900 }],
     calendars,
     appointments,
+  };
+}
+
+// ---------------------------------------------------------------- the demo prospect's audit (Audit Task 16; refresh G6)
+
+export type DemoAuditEvidence = {
+  check_key: CheckKey; kind: "page" | "pages_read" | "person"; url: string | null; pages: string[] | null; quote: string | null; note: string | null;
+  captured_at: string; screenshot: boolean; // a person's screenshot: the seed stores the demo's placeholder picture for it
+};
+export type DemoAuditFinding = {
+  check_key: CheckKey; key: string; kind: "lack" | "ok" | "info"; severity: number; sentence: string; values: Json; tool: Json | null;
+  evidence: number[]; // indexes into `evidence`
+  measured_at: string;
+};
+export type DemoAuditPlan = {
+  company: { name: string; domain: string };
+  contact: { firstName: string; lastName: string; email: string; phone: string };
+  deal: { name: string; pipeline: string; stage: string; valueCents: number; custom: Record<string, unknown>; createdAt: string };
+  audit: { url: string; city: string; placeId: string; packKey: string; startedAt: string };
+  checks: { key: CheckKey; status: "done" | "skipped" | "person"; reason: string | null; result: Record<string, Json> }[];
+  evidence: DemoAuditEvidence[];
+  findings: DemoAuditFinding[];
+  tests: { channel: "call"; toNumber: string; placedAt: string; outsideHours: boolean; outcome: string; answerSeconds: number | null; checkedUntil: string | null; note: string; evidence: number }[];
+  observations: { check_key: "reviews"; field: string; value: Json; seen_at: string; evidence: number }[];
+};
+
+/**
+ * Trifecta (Demo)'s prospect "Lumen Aesthetics (Demo)", a fictional med spa (scripts/demo-audit.json): its company, a contact and a deal at
+ * Discovery held, and an audit as the worker and a person would have left it for review, with no service called. The site checks run the
+ * real rules on the fixture's three pages (two tools seen: a CRM script and a chat widget); the speed test and the assistant answers read
+ * "not set up" (demo agencies never call them); a Google listing is chosen but never read (demo agencies get no Google data); a person
+ * logged two test calls (one rang out and was not called back, one was answered), one with a placeholder screenshot, and the Google
+ * reviews; the ads check waits on a person. The seed freezes the report from these rows (buildAuditReport) and saves a proposal draft that
+ * uses it. Other clients have none (null).
+ */
+export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
+  if (client.key !== "trifecta") return null;
+  const f = AUDIT_FIXTURE;
+  const zone = client.timezone;
+  const today = localDate(now, zone);
+  const at = (daysAgo: number, time: string) => wallClockToIso(`${addDays(today, -daysAgo)}T${time}`, zone) ?? fail(`no ${time} ${daysAgo} days ago`);
+  const startedAt = at(f.daysAgo, "09:00");
+  const read = new Date(Date.parse(startedAt) + 60_000).toISOString(); // the site read, a minute after the start
+  const pages = f.pages.map((p) => parsePage(p.url, p.html));
+  const site = siteFindings({
+    pages, partial: [], capturedAt: read, detections: detect(pages, []), pack: INDUSTRY_AUDITS["med-spa"] ?? null,
+    https: { used: true, certificate_ok: true, redirects_to_https: true, hsts: true }, googlebotBlocked: false, zone,
+  });
+
+  // the worker's rows: each piece of evidence once (server.ts toRows), a page by its address (its HTML is never kept)
+  const evidence: DemoAuditEvidence[] = [];
+  const index = new Map<string, number>();
+  const saved = (check: CheckKey, e: DraftEvidence): number => {
+    const row: DemoAuditEvidence =
+      e.kind === "page" ? { check_key: check, kind: "page", url: e.url, pages: null, quote: e.quote ?? null, note: null, captured_at: e.captured_at, screenshot: false }
+      : e.kind === "pages_read" ? { check_key: check, kind: "pages_read", url: null, pages: e.pages, quote: null, note: null, captured_at: e.captured_at, screenshot: false }
+      : fail(`the demo site gave ${e.kind} evidence`);
+    const key = JSON.stringify(row);
+    if (!index.has(key)) index.set(key, evidence.push(row) - 1);
+    return index.get(key)!;
+  };
+  const findings: DemoAuditFinding[] = site.map((d: DraftFinding) => ({
+    check_key: d.check_key, key: d.key, kind: d.kind, severity: d.severity, sentence: d.sentence, values: d.values as unknown as Json,
+    tool: d.tool ? ({ ...d.tool } as unknown as Json) : null, evidence: d.evidence.map((e) => saved(d.check_key, e)), measured_at: d.evidence[0]?.captured_at ?? read,
+  }));
+
+  // what a person logged from an ordinary phone and on the public Google listing: a person evidence row each, as the functions store them
+  const person = (check: CheckKey, capturedAt: string, note: string, screenshot = false) =>
+    evidence.push({ check_key: check, kind: "person", url: null, pages: null, quote: null, note, captured_at: capturedAt, screenshot }) - 1;
+  const tests = f.tests.map((t) => {
+    const placedAt = at(t.daysAgo, t.time);
+    // a missed call is checked for a call back (CALLBACK_WINDOW_HOURS, 48 hours): here 50 hours after it
+    const checkedUntil = t.outcome === "answered_live" ? null : new Date(Date.parse(placedAt) + 50 * 3_600_000).toISOString();
+    const note = t.screenshot ? `${t.note} Demo placeholder: the screenshot is a sample picture, not a real call log.` : t.note;
+    return {
+      channel: "call" as const, toNumber: f.contact.phone, placedAt, outsideHours: t.outsideHours, outcome: t.outcome, answerSeconds: t.answerSeconds, checkedUntil, note,
+      evidence: person("response", placedAt, note, t.screenshot),
+    };
+  });
+  const seenAt = at(f.reviews.daysAgo, "16:30");
+  const reviewsEvidence = person("reviews", seenAt, "Seen on the public Google listing.");
+  const seen: [string, Json][] = [["rating", f.reviews.rating], ["review_count", f.reviews.review_count], ["replies_in_newest_10", f.reviews.replies_in_newest_10],
+    ["newest_review_on", addDays(today, -f.reviews.newestReviewDaysAgo)]];
+  const observations = seen.map(([field, value]) => ({ check_key: "reviews" as const, field, value, seen_at: seenAt, evidence: reviewsEvidence }));
+  const testRows: TestRow[] = tests.map((t, i) => ({
+    id: i + 1, channel: t.channel, placed_at: t.placedAt, outside_hours: t.outsideHours, outcome: t.outcome, answer_seconds: t.answerSeconds, reply_at: null,
+    checked_until: t.checkedUntil, evidence_id: t.evidence,
+  }));
+  const observationRows: ObservationRow[] = observations.map((o) => ({ check_key: o.check_key, field: o.field, value: o.value, seen_at: o.seen_at, evidence_id: o.evidence }));
+  for (const check of ["response", "reviews"] as const) {
+    for (const p of personFindings(check, { tests: testRows, observations: observationRows }, now, zone)) {
+      findings.push({ check_key: p.check_key, key: p.key, kind: p.kind, severity: p.severity, sentence: p.sentence, values: p.values as unknown as Json, tool: null, evidence: p.evidence_ids, measured_at: p.measured_at });
+    }
+  }
+
+  const check = (key: CheckKey): DemoAuditPlan["checks"][number] => {
+    if (key === "speed" || key === "answers") return { key, status: "skipped", reason: "NOT_SET_UP", result: {} };
+    if (key === "ads") return { key, status: "person", reason: null, result: {} };
+    const result: Record<string, Json> = key === "search" ? { read: f.pages.map((p) => ({ url: p.url, status: 200, code: null })), phones: [f.contact.phone] }
+      : key === "booking" ? { texting: false } : key === "social" ? { profiles: [] } : {};
+    return { key, status: "done", reason: null, result };
+  };
+  return {
+    company: f.company,
+    contact: f.contact,
+    deal: { name: f.deal.name, pipeline: f.deal.pipeline, stage: f.deal.stage, valueCents: Math.round(GROWTH * 100), custom: { industry: "Med spa" }, createdAt: at(f.daysAgo + 2, "11:00") },
+    audit: { url: f.url, city: f.city, placeId: f.placeId, packKey: "med-spa", startedAt },
+    checks: CHECK_KEYS.map(check),
+    evidence,
+    findings,
+    tests,
+    observations,
   };
 }

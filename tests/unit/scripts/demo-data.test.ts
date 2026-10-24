@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { clientCopyProblem } from "@/lib/automation/content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { CHECK_KEYS, CHECK_LABELS } from "@/lib/business-audit/checks";
+import { applyAuditToDraft, auditForProposal } from "@/lib/business-audit/for-proposal";
+import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import type { AuditDetail, AuditEvidence, AuditFinding } from "@/lib/business-audit/load";
+import { auditFactsCheck, buildAuditReport } from "@/lib/business-audit/report";
 import { type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { checklistTasks } from "@/lib/checklists";
@@ -15,6 +20,9 @@ import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clientFlags, FLAG_LABELS, type FlagInput } from "@/lib/hq/flags";
 import { loadAllPacks } from "@/lib/packs/load";
 import { clientCap, offerSetup, usageNotice, usageState } from "@/lib/plans/setup";
+import { CATALOG } from "@/lib/proposals/catalog";
+import { draftSchema, prefillDraft } from "@/lib/proposals/draft";
+import { MODULES } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER } from "@/lib/proposals/offer";
 import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
 import { generateDataKey, unseal } from "@/lib/vault/crypto";
@@ -27,6 +35,7 @@ import {
   type DemoClient,
   type DemoRunStep,
   type DemoRunTask,
+  demoAudit,
   demoCalendars,
   demoConversations,
   demoFolders,
@@ -920,5 +929,101 @@ describe("demoCalendars", () => {
       expect(overlap, `${a.startsAt} overlaps another visit of the same person`).toBe(false);
     }
     expect(cal.appointments.filter((a) => a.status === "confirmed")).toHaveLength(4);
+  });
+});
+
+// Audit Task 16 (refresh G6): Trifecta (Demo)'s prospect Lumen Aesthetics (Demo), a fictional med spa, with an audit built from the JSON
+// fixture by the real rules and no service; the seed freezes its report and saves a proposal draft that uses it. Here the plan is read as
+// the review reads the stored rows (an AuditDetail), so the report and the draft are the ones the seed makes.
+describe("demoAudit", () => {
+  const now = new Date("2026-10-24T16:00:00Z");
+  const clients = generateDemo({ seed: 2026, now, packs });
+  const trifecta = client(clients, "trifecta");
+  const a = demoAudit(trifecta, now)!;
+  const zone = trifecta.timezone;
+  // the rows as getAudit shapes them: the evidence by its index as its id
+  const detail = (): AuditDetail => {
+    const ev = (i: number): AuditEvidence => {
+      const e = a.evidence[i]!;
+      return { id: i + 1, kind: e.kind, url: e.url, pages: e.pages ?? [], capturedAt: e.captured_at, quote: e.quote, note: e.note, file: e.screenshot };
+    };
+    const findings: AuditFinding[] = a.findings.map((f, i) => ({
+      id: i + 1, check: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: null,
+      evidence: f.evidence.map(ev), tool: f.tool ? { name: (f.tool as { name: string }).name, catalog: (f.tool as { catalog: string | null }).catalog } : null,
+    }));
+    return {
+      id: 1, url: a.audit.url, status: "review", packKey: a.audit.packKey, placeId: a.audit.placeId, city: a.audit.city, startedAt: a.audit.startedAt, reviewedAt: null,
+      requestedBy: null, company: a.company.name, domain: a.company.domain, deal: { id: 1, name: a.deal.name },
+      checks: a.checks.map((c) => ({ key: c.key, label: CHECK_LABELS[c.key], status: c.status, reason: null, reasonCode: c.reason })),
+      automated: { done: 9, total: 9 },
+      parts: CHECK_KEYS.map((key) => ({ key, label: CHECK_LABELS[key], findings: findings.filter((f) => f.check === key) })).filter((p) => p.findings.length > 0),
+      dismissed: [],
+      people: { tests: [], observations: {}, phones: [a.contact.phone], texting: false, profiles: [], pagesRead: 3 },
+      report: null,
+    };
+  };
+  const roi = (() => {
+    const p = packs.find((x) => x.key === "med-spa")!;
+    return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
+  })();
+  const built = buildAuditReport({
+    audit: detail(), pack: roi, audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: MODULES, prepared_by: "Trifecta Demo", show_estimates: {},
+    today: localDate(now, zone), zone,
+  });
+
+  test("the demo Trifecta account has Lumen Aesthetics (Demo) with a reviewed audit and a proposal draft that uses it", () => {
+    expect(clients.filter((c) => c.key !== "trifecta").map((c) => demoAudit(c, now))).toEqual(clients.filter((c) => c.key !== "trifecta").map(() => null));
+    expect([a.company.name, a.deal.name, a.deal.stage, a.deal.custom.industry, a.audit.packKey]).toEqual(["Lumen Aesthetics (Demo)", "Lumen Aesthetics (Demo): Growth plan", "discovery_held", "Med spa", "med-spa"]);
+    // two logged test calls (one rang out, one answered), a reviews check, two tools seen, a placeholder screenshot
+    expect(a.tests.map((t) => t.outcome)).toEqual(["rang_out", "answered_live"]);
+    expect(a.observations.map((o) => o.field).sort()).toEqual(["newest_review_on", "rating", "replies_in_newest_10", "review_count"]);
+    expect(a.findings.filter((f) => f.key === "tool_seen").map((f) => (f.tool as { name: string }).name).sort()).toEqual(["HubSpot", "Tidio"]);
+    expect(a.evidence.filter((e) => e.screenshot).map((e) => e.note)).toEqual([expect.stringContaining("Demo placeholder")]);
+    expect(a.findings.map((f) => f.key)).toEqual(expect.arrayContaining(["call_not_answered", "no_callback", "reviews_unreplied", "no_online_booking"]));
+    // no service is called for a demo: the speed test and the assistant answers are not set up; the ads check waits on a person
+    expect(a.checks.filter((c) => c.status !== "done").map((c) => `${c.key}:${c.status}:${c.reason}`)).toEqual(["speed:skipped:NOT_SET_UP", "answers:skipped:NOT_SET_UP", "ads:person:null"]);
+    // the report the seed freezes passes its check, and the draft that uses it leads with its gaps and lists both tools
+    expect(built.blockers).toEqual([]);
+    const report = built.report!;
+    expect(auditFactsCheck(report)).toEqual([]);
+    expect(report.lacks.length).toBeGreaterThanOrEqual(4);
+    const tools = a.findings.filter((f) => f.key === "tool_seen").map((f) => f.tool);
+    const feed = auditForProposal(1, now.toISOString(), report, tools, CATALOG)!;
+    const draft = applyAuditToDraft(prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, [roi]), feed, CATALOG);
+    expect(draft.pack_key).toBe("med-spa");
+    expect(draft.audit).toEqual({ id: 1, found: report.lacks.map((l) => l.n) });
+    expect(draft.tools.map((t) => CATALOG.find((r) => r.id === t.catalog_id)?.tool).sort()).toEqual(["HubSpot", "Tidio"]);
+    expect(draftSchema.safeParse(draft).success).toBe(true);
+  });
+
+  test("every demo audit sentence passes the claims check and every lack has evidence", () => {
+    for (const f of a.findings) {
+      expect(claimProblems(f.sentence), f.sentence).toEqual([]);
+      if (f.kind === "lack") expect(f.evidence.length, f.key).toBeGreaterThan(0);
+      for (const i of f.evidence) expect(a.evidence[i], `${f.key} evidence ${i}`).toBeDefined();
+    }
+    for (const t of a.tests) expect(a.evidence[t.evidence]!.kind).toBe("person");
+    const keys = a.findings.filter((f) => f.key !== "tool_seen").map((f) => f.key);
+    expect(new Set(keys).size).toBe(keys.length); // one finding of each kind, but a tool_seen per tool
+  });
+
+  test("the demo audit names no real business: every domain ends in .example, the email is example.com and the phone is fictional", () => {
+    const urls = [a.audit.url, ...a.evidence.flatMap((e) => [e.url, ...(e.pages ?? [])]).filter((u): u is string => u !== null)];
+    for (const url of urls) expect(new URL(url).hostname, url).toMatch(/\.example$/);
+    expect(a.company.domain).toMatch(/\.example$/);
+    expect(a.contact.email).toMatch(/@example\.com$/);
+    expect(a.contact.phone).toMatch(/^\+1\d{3}5550(1\d\d)$/);
+    for (const t of a.tests) expect(t.toNumber).toBe(a.contact.phone);
+    for (const f of a.findings) expect(f.sentence).not.toMatch(/https?:\/\/(?![a-z-]+\.example\b)/);
+  });
+
+  test("every date is relative to now, in the account's zone: the start before the calls, the calls before the review", () => {
+    for (const iso of NOWS) {
+      const later = demoAudit(client(generateDemo({ seed: 2026, now: iso, packs }), "trifecta"), iso)!;
+      expect(Date.parse(later.audit.startedAt)).toBeLessThan(Math.min(...later.tests.map((t) => Date.parse(t.placedAt))));
+      for (const t of later.tests) expect(Date.parse(t.placedAt)).toBeLessThan(iso.getTime());
+      for (const t of later.tests) if (t.checkedUntil) expect(Date.parse(t.checkedUntil)).toBeLessThanOrEqual(iso.getTime());
+      for (const o of later.observations) expect(Date.parse(o.seen_at)).toBeLessThan(iso.getTime());
+    }
   });
 });

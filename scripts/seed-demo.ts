@@ -15,13 +15,17 @@
 // their sample runs (demoWorkflows) are written with the service role, every message as "Demo: not sent". Last, the seed reads Agency HQ as
 // the demo owner and stops unless "Workflow failing" is on exactly the client with the failed sample run.
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import { addLenderDirectory } from "@/lib/data/lenders";
 import { parseDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { applyAuditToDraft, loadAuditForProposal } from "@/lib/business-audit/for-proposal";
+import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import { getAudit } from "@/lib/business-audit/load";
+import { buildAuditReport } from "@/lib/business-audit/report";
 import { connectionProviders, neededConnectors, type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
 import type { Database, Json } from "@/lib/database.types";
@@ -31,6 +35,9 @@ import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
 import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { loadAllPacks } from "@/lib/packs/load";
+import { CATALOG } from "@/lib/proposals/catalog";
+import { prefillDraft, type RoiPack } from "@/lib/proposals/draft";
+import { MODULES } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER } from "@/lib/proposals/offer";
 import { newLinkToken } from "@/lib/proposals/token";
 import { localDate } from "@/lib/time";
@@ -44,6 +51,7 @@ import {
   type DemoClient,
   type DemoRunStep,
   type DemoWorkflowPlan,
+  demoAudit,
   demoCalendars,
   demoConversations,
   demoSendingRules,
@@ -764,6 +772,112 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
   return `${cal.calendars.length} calendars (and Book a visit, off), ${cal.people.length} people, ${cal.appointments.length} visits in the next two weeks`;
 }
 
+// ---------------------------------------------------------------- the demo prospect's audit (Audit Task 16)
+
+// A 1 x 1 PNG: the demo's placeholder for a person's screenshot of their phone's call log (its evidence note says so).
+const PLACEHOLDER_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+// Trifecta (Demo)'s prospect Lumen Aesthetics (Demo) (demoAudit; docs/demo.md "Audit"): the company, a contact and the deal at Discovery
+// held, then the audit's rows as the worker and a person would have left them, written with the service role as sample records are (a
+// demo agency's audits are never claimed, so no worker or service runs). The report is built from those rows read back as the owner (the
+// review's own builder and check) and frozen with business_audit_review, as Freeze report does; then a proposal draft that uses its gaps.
+async function seedAudit(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, now: Date): Promise<string> {
+  const a = demoAudit(plan, now);
+  if (!a) return "none";
+  const clientId = ids.clientId;
+  const company = must(await db.from("companies").insert({ client_id: clientId, name: a.company.name, domain: a.company.domain }).select("id").single(), "add the audit's company");
+  const { id: locationId } = must(await db.from("locations").select("id").eq("client_id", clientId).order("id").limit(1).single(), "read the location");
+  const contact = must(
+    await db.from("contacts").insert({
+      client_id: clientId, location_id: locationId, company_id: company.id, first_name: a.contact.firstName, last_name: a.contact.lastName, email: a.contact.email,
+      phone: a.contact.phone, source: "Referral", tags: ["prospect"], created_at: a.deal.createdAt, updated_at: a.deal.createdAt,
+    }).select("id").single(),
+    "add the audit's contact",
+  );
+  const pipelines = must(await db.from("pipelines").select("id, key").eq("client_id", clientId).eq("key", a.deal.pipeline), "read the pipeline");
+  const defs = must(await db.from("field_definitions").select("object, key, type, options, required").eq("client_id", clientId).eq("object", "opportunity"), "read the deal fields");
+  const deal = must(
+    await db.from("opportunities").insert({
+      client_id: clientId, pipeline_id: pipelines[0]?.id ?? missing(`the pipeline ${a.deal.pipeline}`), stage_id: ids.stage(a.deal.pipeline, a.deal.stage), company_id: company.id,
+      contact_id: contact.id, name: a.deal.name, value_cents: a.deal.valueCents, custom: stored(defs as FieldDefinition[], a.deal.custom, "the audit's deal"), owner_user_id: owner.userId,
+      created_at: a.deal.createdAt, updated_at: a.deal.createdAt,
+    }).select("id").single(),
+    "add the audit's deal",
+  );
+
+  const audit = must(
+    await db.from("business_audits").insert({
+      client_id: clientId, company_id: company.id, opportunity_id: deal.id, url: a.audit.url, pack_key: a.audit.packKey, place_id: a.audit.placeId, city: a.audit.city,
+      status: "review", requested_by: owner.userId, started_at: a.audit.startedAt,
+    }).select("id").single(),
+    "add the audit",
+  );
+  must(
+    await db.from("business_audit_checks").insert(a.checks.map((c) => ({ client_id: clientId, audit_id: audit.id, check_key: c.key, status: c.status, reason_code: c.reason, result: c.result }))).select("id"),
+    "add the audit's checks",
+  );
+  // the placeholder screenshot, in the audit's own folder of the private bucket, as a person's upload lands
+  const paths = a.evidence.map((e) => (e.screenshot ? `${clientId}/${audit.id}/${randomUUID()}.png` : null));
+  for (const path of paths) {
+    if (!path) continue;
+    const { error } = await db.storage.from("audit-evidence").upload(path, PLACEHOLDER_PNG, { contentType: "image/png", upsert: false });
+    if (error) throw new Error(`Could not store the audit's placeholder screenshot: ${error.message}`);
+  }
+  const evidenceIds = inOrder(
+    must(
+      await db.from("business_audit_evidence").insert(a.evidence.map((e, i) => ({
+        client_id: clientId, audit_id: audit.id, check_key: e.check_key, kind: e.kind, url: e.url, pages: e.pages, quote: e.quote, note: e.note, captured_at: e.captured_at,
+        storage_path: paths[i], recorded_by: e.kind === "person" ? owner.userId : null,
+      }))).select("id"),
+      "add the audit's evidence",
+    ),
+    a.evidence.length,
+    "audit evidence",
+  );
+  const evidence = (i: number) => evidenceIds[i] ?? missing(`evidence ${i}`);
+  must(
+    await db.from("business_audit_findings").insert(a.findings.map((f) => ({
+      client_id: clientId, audit_id: audit.id, company_id: company.id, check_key: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence,
+      values: f.values ?? [], tool: f.tool, evidence_ids: f.evidence.map(evidence), measured_at: f.measured_at,
+    }))).select("id"),
+    "add the audit's findings",
+  );
+  must(
+    await db.from("business_audit_tests").insert(a.tests.map((t) => ({
+      client_id: clientId, audit_id: audit.id, channel: t.channel, to_number: t.toNumber, placed_at: t.placedAt, placed_by: owner.userId, outside_hours: t.outsideHours,
+      outcome: t.outcome, answer_seconds: t.answerSeconds, checked_until: t.checkedUntil, note: t.note, evidence_id: evidence(t.evidence),
+    }))).select("id"),
+    "add the audit's test calls",
+  );
+  must(
+    await db.from("business_audit_observations").insert(a.observations.map((o) => ({
+      client_id: clientId, audit_id: audit.id, check_key: o.check_key, field: o.field, value: o.value as NonNullable<Json>, seen_at: o.seen_at, seen_by: owner.userId, evidence_id: evidence(o.evidence),
+    }))).select("id"),
+    "add the audit's Google reviews check",
+  );
+
+  // Freeze report, as the review does (freezeAuditReport): built from the rows read back with the owner's own session, refused on any problem
+  const detail = (await getAudit(owner.session, clientId, audit.id)) ?? missing("the audit, read as the owner");
+  const pack = loadAllPacks().find((p) => p.key === a.audit.packKey);
+  const roi: RoiPack | null = pack?.roi ? { key: pack.key, name: pack.name, version: pack.version, roi: pack.roi } : null;
+  const built = buildAuditReport({
+    audit: detail, pack: roi, audit_block: INDUSTRY_AUDITS[a.audit.packKey] ?? null, catalog: CATALOG, modules: MODULES, prepared_by: AGENCY_NAME, show_estimates: {},
+    today: localDate(now, plan.timezone), include_evidence_page: false, zone: plan.timezone,
+  });
+  if (!built.report) throw new Error(`The demo audit's report does not pass its check: ${built.blockers.join("; ")}`);
+  done(await db.rpc("business_audit_review", { p_client_id: clientId, p_audit_id: audit.id, p_report: built.report as unknown as Json, p_user_id: owner.userId }), "freeze the demo audit's report");
+
+  // the deal's proposal draft, as "Use audit findings" leaves it once saved (Audit Task 14): read back through the owner's own session
+  const feed = (await loadAuditForProposal(owner.session, clientId, deal.id, CATALOG)) ?? missing("the reviewed audit, read for the proposal");
+  const prefill = prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, roi ? [roi] : []);
+  const draft = applyAuditToDraft(prefill, feed, CATALOG);
+  must(
+    await owner.session.from("proposals").insert({ client_id: clientId, opportunity_id: deal.id, draft: draft as unknown as NonNullable<Json>, created_by: owner.userId }).select("id").single(),
+    "save the proposal draft that uses the audit",
+  );
+  return `${a.company.name}: a reviewed audit (${built.report.lacks.length} gaps on the page, ${a.tests.length} test calls, ${feed.tools.length} tools priced) and a proposal draft that uses it`;
+}
+
 async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
   const folders = demoFolders(plan);
   if (folders.length === 0) return "none";
@@ -1108,11 +1222,20 @@ async function main() {
       await db.from("vault_documents").select("storage_path, clients!inner(agency_id)").in("clients.agency_id", existing.map((a) => a.id)),
       "find the demo's vault files",
     );
+    // and the demo audit's placeholder screenshots (Audit Task 16), removed the same way
+    const shots = must(
+      await db.from("business_audit_evidence").select("storage_path, clients!inner(agency_id)").in("clients.agency_id", existing.map((a) => a.id)).not("storage_path", "is", null),
+      "find the demo's audit screenshots",
+    );
     const { error: deleteError } = await db.from("agencies").delete().eq("is_demo", true);
     if (deleteError) throw deleteError;
     if (files.length > 0) {
       const { error: storageError } = await db.storage.from("vault").remove(files.map((file) => file.storage_path));
       if (storageError) throw new Error(`Could not remove the demo's vault files: ${storageError.message}`);
+    }
+    if (shots.length > 0) {
+      const { error: storageError } = await db.storage.from("audit-evidence").remove(shots.map((shot) => shot.storage_path!));
+      if (storageError) throw new Error(`Could not remove the demo's audit screenshots: ${storageError.message}`);
     }
     console.log(`Deleted ${existing.length} demo workspace(s) and ${files.length} vault file(s).`);
   }
@@ -1162,6 +1285,7 @@ async function main() {
     console.log(`  Workflows: ${await seedWorkflows(db, owner, plan, workflows.get(plan.key)!, counts.ids)}`);
     console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
     console.log(`  Calendars: ${await seedCalendars(db, owner, agency.id, plan, counts.ids, now)}`);
+    console.log(`  Audit: ${await seedAudit(db, owner, plan, counts.ids, now)}`);
     console.log(`  Conversations: ${await seedConversations(db, owner, plan, counts.ids, now)}`);
     // Ruling EN284: texting approved (demoSendingRules), set last, so the pack's workflows were published as before; nothing is connected
     const rules = demoSendingRules(plan);

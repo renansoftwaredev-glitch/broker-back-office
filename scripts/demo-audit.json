@@ -1,0 +1,29 @@
+{
+  "note": "The demo prospect's audit (Audit Task 16, refresh G6): a fictional med spa's site and what a person logged. Read by scripts/demo-data.ts demoAudit only; no service is called.",
+  "company": { "name": "Lumen Aesthetics (Demo)", "domain": "lumen-aesthetics.example" },
+  "contact": { "firstName": "Maya", "lastName": "Lin", "email": "maya.lin@example.com", "phone": "+15125550142" },
+  "deal": { "name": "Lumen Aesthetics (Demo): Growth plan", "pipeline": "sales", "stage": "discovery_held" },
+  "url": "https://lumen-aesthetics.example/",
+  "city": "Austin, TX",
+  "placeId": "demo_lumen_aesthetics",
+  "daysAgo": 3,
+  "pages": [
+    {
+      "url": "https://lumen-aesthetics.example/",
+      "html": "<html><head><title>Lumen Aesthetics (Demo)</title><meta name=\"description\" content=\"A fictional med spa in Austin, made for the demo.\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><script src=\"https://js.hs-scripts.com/demo.js\"></script><script src=\"https://code.tidio.co/demo.js\"></script></head><body><h1>Lumen Aesthetics</h1><p>Lumen Aesthetics is a fictional med spa made for the demo. Our nurses and aestheticians welcome you to our Austin studio for facials, injectables and laser care, six days a week.</p><p>Call <a href=\"tel:+15125550142\">(512) 555-0142</a> to ask about a consultation.</p><p><a href=\"/services\">Our services</a> <a href=\"/about\">About us</a></p></body></html>"
+    },
+    {
+      "url": "https://lumen-aesthetics.example/services",
+      "html": "<html><head><title>Services | Lumen Aesthetics (Demo)</title></head><body><h1>Our services</h1><p>Facials, injectables, chemical peels, laser hair removal and skin care plans. Every treatment starts with a consultation with one of our nurses, who explains what suits your skin and what aftercare it needs.</p></body></html>"
+    },
+    {
+      "url": "https://lumen-aesthetics.example/about",
+      "html": "<html><head><title>About | Lumen Aesthetics (Demo)</title></head><body><h1>About us</h1><p>Our team of licensed nurses and aestheticians has cared for clients in Austin for years. We keep our studio calm, clean and welcoming, and we take time to answer every question before a treatment.</p></body></html>"
+    }
+  ],
+  "tests": [
+    { "channel": "call", "daysAgo": 3, "time": "14:10", "outsideHours": false, "outcome": "rang_out", "answerSeconds": null, "screenshot": true, "note": "Rang about 30 seconds, then ended. No voicemail." },
+    { "channel": "call", "daysAgo": 1, "time": "10:05", "outsideHours": false, "outcome": "answered_live", "answerSeconds": 12, "screenshot": false, "note": "Answered by the front desk." }
+  ],
+  "reviews": { "daysAgo": 1, "rating": 4.6, "review_count": 38, "replies_in_newest_10": 2, "newestReviewDaysAgo": 9 }
+}

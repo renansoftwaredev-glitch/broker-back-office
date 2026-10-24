@@ -52,7 +52,7 @@ All six have 24 to 31 contacts (some created this week by hand, some imported ea
 | Clearflow Plumbing (Demo) | Plumbing, Chicago | **A payment problem and a failing workflow.** Billing past due and a task six days overdue, so HQ shows "Payment problem" and "Overdue work"; Speed to lead is on, the owner set its first message to stop the run when it cannot go out, and one run stopped that way, so HQ also shows "Workflow failing". 25 contacts (one a web lead who came in through its lead webhook with only a phone number), 25 deals across Service calls (one made by that run), Large-ticket jobs (camera inspection, repipe, financing), Job delivery and Maintenance memberships. |
 | Summit Roofing (Demo) | Roofing, Denver | **A custom build on top of the pack: "we build your CRM around you".** An extra pipeline "Insurance supplements" (Supplement needed, Photos and measurements sent, Adjuster reviewing, Approved, Denied) with eight deals, three extra fields (Supplement claim number, Carrier as a dropdown, Approved supplement amount in dollars) and two extra tags (supplement in progress, supplement approved), next to the pack's own Retail sales, Production and Insurance claim pipelines. Also **a renewal coming up**: the billing term ends in 20 days, so HQ shows "Renewal due". 30 contacts, 32 deals. |
 | Hartley & Cole Law (Demo) | Law firm, New York | **A client still onboarding.** Billing started 15 business days ago and there is no go-live date, so HQ shows "Onboarding slow". 24 contacts, 22 deals: all nine open stages of Intake (conflict check, consultation, engagement letter), plus Long-cycle nurture, Past client / referral and Referral partners. Practice area, fee type, conflict status and statute-of-limitations dates. |
-| Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists on four deals (Discovery held, Proposal sent and Contract out in Sales, and Hartley & Cole's onboarding in Build), added by its two stage-checklist workflows, which are on, when each deal entered its stage. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. |
+| Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists on four deals (Discovery held, Proposal sent and Contract out in Sales, and Hartley & Cole's onboarding in Build), added by its two stage-checklist workflows, which are on, when each deal entered its stage. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. Plus **an audited prospect**, Lumen Aesthetics (Demo) (a contact and a deal at Discovery held, with a reviewed audit and a proposal draft that uses it; see "Audit"). |
 | Trifecta Funding (Demo) | Funding, New York | **The funding brokerage, end to end.** See "The funding client" below. 26 contacts, 24 deals. No billing record (Trifecta's own business), so HQ shows "No billing record" and one flag: "Funding files stuck". |
 
 On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, one workflow failing (Clearflow), four clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
@@ -117,6 +117,28 @@ visit" (a service menu) has all three people and is turned off. Twelve visits fi
 The two personal calendars have their public booking pages (Task R5b-2), with no sign-in: `/b/northside-heating-air-demo/install-estimate`
 and `/b/northside-heating-air-demo/maintenance` (Settings → Calendars shows and copies each link). Round robin and service menu calendars
 get theirs with R5c.
+
+## Audit
+
+Trifecta (Demo), the agency's own account, has one audited prospect (Audit Task 16): **Lumen Aesthetics (Demo)**, a fictional med spa in
+Austin at `lumen-aesthetics.example`, with its contact Maya Lin and the deal "Lumen Aesthetics (Demo): Growth plan" at Discovery held
+(industry Med spa). The business, its site, its people, its reviews and every figure are made up; no outside service is called to build it.
+
+- **The audit** (Audits, or the deal's Audit section) is reviewed, so its report is frozen and Print report opens the one-page report. It
+  was built from a fixture (`scripts/demo-audit.json`) by the app's own rules: the site checks read the fixture's three pages (home,
+  services, about) and found the gaps there (no online booking or consultation booking, no contact form, no financing or membership
+  shown, no privacy policy, and more) and two tools on the site (a CRM script and a chat widget; the report prices them from the catalog and counts neither, because their prices were not read on
+  the vendors' pages). A person "logged" two test calls from an ordinary phone, one that rang out and was not called back within 48
+  hours, one answered by the front desk, and the Google reviews (38 reviews, 2 of the 10 newest with a reply). The first call's
+  screenshot is a placeholder picture, and its note says "Demo placeholder". The ads check still waits on a person.
+- **Not checked, on purpose:** the speed test and the assistant answers read "Not set up yet", and the Google listing is chosen but never
+  read: a demo agency never calls Google's speed test, Google Maps or the AI, so "On Google Maps now" reads "Demo: Google data is not
+  fetched for demo prospects".
+- **The proposal draft** on the deal (Proposal) already uses the audit: its gaps lead as "What we found", each labelled Seen with its source,
+  and both tools sit in Current tools, each asking for the prospect's own figure, as any tool without a price we can cite does.
+  Nothing is sent.
+- The audits list shows the owner this month's **costs** (audits against the 200 limit, the answer sample's cost, Google calls against the
+  free amounts); the demo spends nothing on Google or the AI, so those read zero.
 
 ## The team
 
