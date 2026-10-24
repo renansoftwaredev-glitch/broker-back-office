@@ -260,14 +260,24 @@ export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_
     return data ?? [];
   };
   const site = await claim(SITE_CHECKS, SITE_AUDITS);
-  const slowOnes = slow ? await claim(SLOW_CHECKS, SLOW_AUDITS) : [];
-  // each claimed client's time zone, so every sentence's date is the account's day (fix round 1, I1): one read of the claimed clients only
-  const ids = [...new Set([...site, ...slowOnes].map((c) => c.client_id))];
+  let slowOnes: Claimed[] = [];
   const zones = new Map<number, string>();
-  if (ids.length > 0) {
-    const { data, error } = await admin.from("clients").select("id, timezone").in("id", ids);
-    if (error) throw new Error(`Could not read the accounts' time zones (database error ${error.code})`);
-    for (const row of data ?? []) zones.set(row.id, row.timezone || "UTC");
+  try {
+    slowOnes = slow ? await claim(SLOW_CHECKS, SLOW_AUDITS) : [];
+    // each claimed client's time zone, so every sentence's date is the account's day (fix round 1, I1): one read of the claimed clients only
+    const ids = [...new Set([...site, ...slowOnes].map((c) => c.client_id))];
+    if (ids.length > 0) {
+      const { data, error } = await admin.from("clients").select("id, timezone").in("id", ids);
+      if (error) throw new Error(`Could not read the accounts' time zones (database error ${error.code})`);
+      for (const row of data ?? []) zones.set(row.id, row.timezone || "UTC");
+    }
+  } catch (error) {
+    // a failure after a claim saves every claimed check as failed, so check_save requeues each once (fix round 2, R-M2); a throw left them
+    // locked until the next claim marked them CHECK_LOST, a final failure
+    const claimed = [...site, ...slowOnes];
+    console.error("audit checks not run", { checks: claimed.length, code: codeOf(error) });
+    const saved = await Promise.all(claimed.map((c) => save(scopedDb(admin, c.client_id), c, failed(codeOf(error)))));
+    return { claimed: claimed.length, saved: saved.filter(Boolean).length };
   }
   const zoneOf = (clientId: number) => zones.get(clientId) ?? "UTC";
   const byAudit = new Map<number, Claimed[]>();

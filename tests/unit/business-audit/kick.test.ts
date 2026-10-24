@@ -17,7 +17,7 @@ const from = () => ({ select: () => ({ in: async () => ({ data: [{ id: 7, timezo
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({ rpc, from }) }));
 vi.mock("@/lib/business-audit/services", () => ({ auditServices: () => ({ reader: { robots, page }, speed: null }) }));
 
-const { kickAuditWorker } = await import("@/lib/business-audit/server");
+const { kickAuditWorker, runAuditWorker } = await import("@/lib/business-audit/server");
 
 const TEXT = "<p>Lumen Aesthetics cares for every client with skill. Our team of nurses and aestheticians welcomes you to our Austin studio.</p>";
 const LINKS = Array.from({ length: 14 }, (_, i) => `<a href="/p${i + 1}">Page ${i + 1}</a>`).join("");
@@ -56,4 +56,26 @@ test("the kick after a start reads every picked page and the plain address, none
   // every site check is saved done (these pages link no social profile, so social is done with that information finding)
   const saves = rpc.mock.calls.filter(([name]) => name === "business_audit_check_save").map(([, args]) => (args as { p_status: string }).p_status);
   expect(saves).toEqual(SITE_CHECKS.map(() => "done"));
+});
+
+// fix round 2, R-M2: a failure after the claim saves every claimed check as failed, so check_save requeues each once. A throw left them
+// locked until the next claim marked them CHECK_LOST, a final failure.
+const saved = () => rpc.mock.calls.filter(([name]) => name === "business_audit_check_save")
+  .map(([, args]) => [(args as { p_status: string }).p_status, (args as { p_reason_code: string }).p_reason_code]);
+const services = { reader: { robots, page }, speed: null } as never;
+
+test("a failed read of the claimed clients' time zones saves the claimed checks as failed, so they are tried again", async () => {
+  const broken = () => ({ select: () => ({ in: async () => ({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } }) }) });
+  await expect(runAuditWorker({ admin: { rpc, from: broken } as never, services, slow: false })).resolves.toEqual({ claimed: SITE_CHECKS.length, saved: SITE_CHECKS.length });
+  expect(saved()).toEqual(SITE_CHECKS.map(() => ["failed", "DB_57014"]));
+  expect(page).not.toHaveBeenCalled();
+});
+
+test("a failed second claim saves the first claim's checks as failed", async () => {
+  let claims = 0;
+  const site = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (name: string, args: unknown) =>
+    name === "business_audit_claim" && ++claims === 2 ? { data: null, error: { code: "40001", message: "could not serialize access" } } : site(name, args));
+  await expect(runAuditWorker({ admin: { rpc, from } as never, services })).resolves.toEqual({ claimed: SITE_CHECKS.length, saved: SITE_CHECKS.length });
+  expect(saved()).toEqual(SITE_CHECKS.map(() => ["failed", "DB_40001"]));
 });
