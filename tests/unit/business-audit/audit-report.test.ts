@@ -22,7 +22,7 @@ const report: Report = {
     { tool: "Vagaro", seen_on: "your home page", price: null, unit: "", per_user: false, price_label: "Not in our price list", counted: false, reason: "price not published" },
   ],
   save_total: { value: 1000, unit: "money", kind: "computed", formula: "Calendly" },
-  save_total_per_user: true,
+  save_total_unit: "per seat",
   gains: [{ lack: 1, key: "faster_lead_response", need: "Faster replies to new leads", estimate: {
     conservative: { value: 116_600, unit: "money", kind: "computed", formula: "$1,398,833 × 1% ÷ 12" }, base: { value: 466_300, unit: "money", kind: "computed", formula: "$1,398,833 × 4% ÷ 12" } },
     formula: "$1,398,833 × 1% ÷ 12 to $1,398,833 × 4% ÷ 12", label: "Assumption", sources: [2] }],
@@ -35,6 +35,15 @@ const report: Report = {
 };
 const render = (r: Report, live?: unknown) => renderToStaticMarkup(createElement(AuditReport, { report: r, live: live as never }));
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
+
+// fix round 2, R-M1: with counted prices in different units the glance says so plainly, and a single price's unit is its own words
+test("the glance's savings words are true to the counted units", () => {
+  const seat = (tool: string) => ({ ...report.save[0]!, tool });
+  const two = text(render({ ...report, glance: { ...report.glance, save: null }, save: [seat("Calendly"), seat("Zoom")], save_total: null, save_total_unit: null }));
+  expect(two).toMatch(/2 tools counted priced in different units: see What you could save/);
+  expect(two).not.toMatch(/per plan/);
+  expect(text(render({ ...report, save_total_unit: "per location" }))).toMatch(/\$10 a month per location/);
+});
 
 test("the four parts render in order with lack numbers linked to needs and gains", () => {
   const html = render(report);

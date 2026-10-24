@@ -105,6 +105,9 @@ export function LiveStrip({ data, zone }: { data: LiveGoogle; zone: string }) {
   );
 }
 
+// The glance total's unit in the catalog's own words: " per seat", or " (Personal flat; others per user)" when it does not start with "per".
+const unitWords = (unit: string | null) => (!unit ? "" : /^per /i.test(unit) ? ` ${unit}` : ` (${unit})`);
+
 // `headingLevel` 1 on the printed page (its one h1); 3 inside the audit page, under its own h1 and the section's h2.
 export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { report: Report; live?: ReactNode; actions?: ReactNode; headingLevel?: Level }) {
   const Title = HEADINGS[headingLevel];
@@ -133,9 +136,9 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
         <div className="rounded-md border bg-muted px-4 py-3"><b className="block font-heading text-[1.375rem] leading-7 font-semibold">{`${r.glance.gaps} ${r.glance.gaps === 1 ? "gap" : "gaps"}`}</b>we saw</div>
         <div className="rounded-md border bg-muted px-4 py-3">
           <b className="block font-heading text-[1.375rem] leading-7 font-semibold">
-            {r.glance.save ? `${money(r.glance.save)} a month${r.save_total_per_user ? " per seat" : ""}` : countedTools > 0 ? `${countedTools} tools counted` : "No savings counted"}
+            {r.glance.save ? `${money(r.glance.save)} a month${unitWords(r.save_total_unit)}` : countedTools > 0 ? `${countedTools} tools counted` : "No savings counted"}
           </b>
-          {r.glance.save ? "counted savings, if you pay for it" : countedTools > 0 ? "priced per seat and per plan: see What you could save" : "from the tools we saw"}
+          {r.glance.save ? "counted savings, if you pay for it" : countedTools > 0 ? "priced in different units: see What you could save" : "from the tools we saw"}
           {notCounted > 0 ? ` (${notCounted} ${notCounted === 1 ? "tool" : "tools"} listed, not counted)` : ""}
         </div>
         <div className="rounded-md border bg-muted px-4 py-3">

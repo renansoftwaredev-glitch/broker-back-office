@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { type AuditBlock, INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import type { AuditCheck, AuditDetail, AuditFinding } from "@/lib/business-audit/load";
 import { auditFactsCheck, type AuditReport, buildAuditReport, REPORT_CAPS } from "@/lib/business-audit/report";
-import { CATALOG } from "@/lib/proposals/catalog";
+import { CATALOG, type CatalogRow } from "@/lib/proposals/catalog";
 import { live, roiPack } from "../../fixtures/proposal";
 
 // Audit Task 12 (spec §3, §6, §8): the one-page report from the stored findings. A registry fixture, never MODULES (the calendar module
@@ -27,9 +27,12 @@ function audit(findings: AuditFinding[], over: Partial<AuditDetail> = {}): Audit
     ...over,
   };
 }
-const build = (a: AuditDetail, over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean>; pack?: ReturnType<typeof roiPack>; block?: AuditBlock } = {}) =>
+const build = (
+  a: AuditDetail,
+  over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean>; pack?: ReturnType<typeof roiPack>; block?: AuditBlock; catalog?: CatalogRow[] } = {},
+) =>
   buildAuditReport({
-    audit: a, pack: over.pack ?? roiPack("med-spa"), audit_block: over.block ?? INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: over.modules ?? live("crm"),
+    audit: a, pack: over.pack ?? roiPack("med-spa"), audit_block: over.block ?? INDUSTRY_AUDITS["med-spa"] ?? null, catalog: over.catalog ?? CATALOG, modules: over.modules ?? live("crm"),
     prepared_by: "Dana", show_estimates: over.show ?? {}, today: "2026-10-12", zone: "America/Chicago",
   });
 const report = (r: ReturnType<typeof build>): AuditReport => {
@@ -89,7 +92,8 @@ test("counted savings are added only when their units match; a per-seat price is
   expect(flat.save_total).toMatchObject({ value: 1600 });
   const seat = report(build(audit([tool("Calendly", "Calendly")]), { modules }));
   expect(seat.save_total).toMatchObject({ value: 1000 });
-  expect(seat.save_total_per_user).toBe(true);
+  expect(seat.save_total_unit).toBe("per seat");
+  expect(flat.save_total_unit).toBeNull();
   const mixed = report(build(audit([tool("Calendly", "Calendly"), tool("Acuity Scheduling", "Acuity Scheduling")]), { modules }));
   expect(mixed.save.filter((s) => s.counted)).toHaveLength(2);
   expect(mixed.save_total).toBeNull(); // shown apart, no single sum
@@ -98,6 +102,22 @@ test("counted savings are added only when their units match; a per-seat price is
   const forced = { ...mixed, save_total: { value: 2600, unit: "money" as const, kind: "computed" as const, formula: "Calendly + Acuity Scheduling" } };
   expect(auditFactsCheck(forced)).toContain("The savings total adds prices of different units.");
   expect(auditFactsCheck({ ...flat, save_total: { ...flat.save_total!, value: 999 } })).toContain("The savings total is not the sum of the counted prices.");
+});
+
+// fix round 2, R-M1: units are compared by the whole unit, not per_user alone: a per-location price (per_user false) is its own unit too
+test("a per-location price is never added to a flat one, and alone it keeps its unit", () => {
+  const modules = live("crm", "calendar", "automations", "inbox", "campaigns", "website_forms", "billing");
+  const acuity = CATALOG.filter((r) => r.tool === "Acuity Scheduling" && r.price_cents !== null).sort((a, b) => a.price_cents! - b.price_cents!)[0]!;
+  const branch: CatalogRow = { ...acuity, id: "branch-booker-basic", tool: "Branch Booker", plan: "Basic", unit: "per location", per_user: false, price_cents: 3000 };
+  const catalog = [...CATALOG, branch];
+  const both = report(build(audit([tool("Acuity Scheduling", "Acuity Scheduling"), tool("Branch Booker", "Branch Booker")]), { modules, catalog }));
+  expect(both.save.filter((s) => s.counted).map((s) => s.unit).sort()).toEqual(["flat, 1 calendar", "per location"]);
+  expect(both.save_total).toBeNull();
+  expect(auditFactsCheck({ ...both, save_total: { value: 4600, unit: "money", kind: "computed", formula: "Acuity Scheduling + Branch Booker" } }))
+    .toContain("The savings total adds prices of different units.");
+  const alone = report(build(audit([tool("Branch Booker", "Branch Booker")]), { modules, catalog }));
+  expect(alone.save_total).toMatchObject({ value: 3000 });
+  expect(alone.save_total_unit).toBe("per location");
 });
 
 test("gains are never summed and assumption-based gains stay hidden until shown", () => {

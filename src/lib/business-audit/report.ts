@@ -35,9 +35,10 @@ export type AuditReport = {
   needs: { lacks: number[]; sentence: string }[];
   // `unit` and `per_user` are the lowest row's: a price per seat or user, or one price for the plan (fix round 1, I2)
   save: { tool: string; seen_on: string; price: Labelled | null; unit: string; per_user: boolean; price_label: string; counted: boolean; reason: string | null }[];
-  // the counted prices added up only when they share a unit (EN396 (7)): one per-seat price, or flat prices; null when they differ
+  // the counted prices added up only when they share a unit (EN396 (7)): flat prices, or one price per seat, user, location or other unit;
+  // null when they differ. `save_total_unit` is that one price's unit ("per seat", "per location"), null for flat prices (fix round 2, R-M1).
   save_total: Labelled | null;
-  save_total_per_user: boolean;
+  save_total_unit: string | null;
   // `sources`: the Sources numbers of the gain's sourced figures (fix round 1, I3); "Assumption" when a figure is ours or its source was dropped
   gains: { lack: number; key: string; need: string; estimate: Range; formula: string; label: "Estimate" | "Assumption"; sources: number[] }[];
   not_checked: string[];
@@ -201,7 +202,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   const report: AuditReport = {
     v: 1, business: audit.company || shortUrl(audit.url), url: audit.url, city: audit.city, checked_on: checkedOn, prepared_by: input.prepared_by,
     glance: { gaps: allLacks.length, save: save_total, largest_gain: largest?.estimate ?? null },
-    lacks, needs, save: saveShown, save_total, save_total_per_user: save_total !== null && counted[0]!.per_user, gains, not_checked, more: Math.max(0, allLacks.length - shown.length), sources, method,
+    lacks, needs, save: saveShown, save_total, save_total_unit: save_total !== null && perUnit(counted[0]!) ? counted[0]!.unit : null, gains, not_checked, more: Math.max(0, allLacks.length - shown.length), sources, method,
     evidence_page: input.include_evidence_page ? allLacks.slice(REPORT_CAPS.lacks).map((f) => ({ sentence: f.sentence, source: sourceOf(f) })) : null,
   };
   blockers.push(...auditFactsCheck(report));
@@ -209,10 +210,13 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
 }
 
 const KINDS = new Set(["business", "sourced", "assumption", "computed"]);
-// Prices that may be added up: flat prices (one for the plan), or a single per-seat price (two per-seat prices of different tools are seats of
-// different things).
+// A price per seat, user, location or other unit, by its whole unit and not per_user alone (fix round 2, R-M1): "per location" and
+// "per sub-account (location)" rows are per_user false. "Per plan" and "per month" are one price for the plan.
+const perUnit = (s: AuditReport["save"][number]): boolean => s.per_user || /\bper (?!plan\b|month\b)/i.test(s.unit);
+// Prices that may be added up: flat prices (one for the plan), or a single per-unit price (two per-unit prices of different tools are seats
+// or locations of different things).
 function sameUnit(rows: AuditReport["save"]): boolean {
-  return rows.every((s) => !s.per_user) || (rows.length === 1 && rows[0]!.per_user);
+  return rows.length === 1 || rows.every((s) => !perUnit(s));
 }
 
 /** Every reason the report may not be frozen, in words; [] when it may. */
