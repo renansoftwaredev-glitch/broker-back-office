@@ -191,6 +191,15 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK012: "Choose a schedule of this person or of the business.",
   // Task R5a-2 fix round 1 (I1): schedule_save does not give a schedule to a person while a calendar books someone else on it
   BK013: "A calendar books someone else on this schedule. Give them another schedule on that calendar first, or keep whose hours these are.",
+  // Task R5a-3: a member's booking of a time the calendar does not offer (BK014 to BK018; the Book dialog asks "Book anyway?", EN373), a
+  // cancelled appointment whose time was booked again (BK019, carry C181), and a time that has passed (BK020)
+  BK014: "That time is outside the hours this calendar takes bookings.",
+  BK015: "The business is closed that day.",
+  BK016: "That is sooner than this calendar's notice allows.",
+  BK017: "That is further ahead than this calendar takes bookings.",
+  BK018: "This calendar is fully booked that day.",
+  BK019: "That time was booked again after this appointment was cancelled. Book a new time instead.",
+  BK020: "That time has passed. Choose a time from now on.",
   // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
   BA001: "Audits run in the agency's own account.",
   BA002: "This site asked not to be read.",

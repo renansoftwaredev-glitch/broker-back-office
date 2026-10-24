@@ -14,7 +14,8 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh; no page here
 
-import { bookAppointment, calendarSlots, cancelAppointment, moveAppointment, saveCalendar, saveSchedule, saveService, setCalendarMembers } from "@/lib/actions/calendars";
+import { markAppointment } from "@/lib/actions/appointments";
+import { bookAppointment, calendarSlots, cancelAppointment, moveAppointment, saveAppointmentNotes, saveCalendar, saveSchedule, saveService, setCalendarMembers } from "@/lib/actions/calendars";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -131,6 +132,35 @@ test("set up, read the free times, book, move and cancel through the actions; th
   expect(freed.slots.map((s) => s.startsAt)).toEqual([iso(later)]);
 });
 
+// Task R5a-3: Book from a deal links the deal; a time outside the person's hours is asked about (EN373) and booked only on "Book anyway";
+// a status changes through appointment_status_set, which refuses to set a cancelled appointment on again over its rebooked time (C181).
+test("book from a deal, Book anyway outside the hours, notes, and no revival over a rebooked time", { timeout: 120_000 }, async () => {
+  const calendarId = await personalCalendar(`record-${stamp}`, "09:00", "17:00");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: `p${stamp}`, name: "Sales" }).select("id").single(), "add a pipeline");
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: "new", name: "New" }).select("id").single(), "add a stage");
+  const deal = ok(
+    await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: ana, name: "AC repair" }).select("id").single(),
+    "add a deal",
+  ).id;
+  const ten = at(10, "10:00");
+  const { id } = must(await as(owner, () => bookAppointment({ calendarId, startsAt: ten, contactId: ana, dealId: deal, timeZone: ZONE })));
+  expect(ok(await admin.from("appointments").select("opportunity_id").eq("id", id).single(), "read it").opportunity_id).toBe(deal);
+
+  const evening = at(10, "19:00");
+  expect(await as(owner, () => bookAppointment({ calendarId, startsAt: evening, contactId: ana }))).toEqual({ ok: false, error: CODE_MESSAGES.BK014, anyway: "BK014" });
+  expect(await overlapping(evening, iso(Date.parse(evening) + HOUR))).toBe(0);
+  const late = must(await as(owner, () => bookAppointment({ calendarId, startsAt: evening, contactId: ana, anyway: true })));
+  expect(ok(await admin.from("appointments").select("assigned_user_id, starts_at").eq("id", late.id).single(), "read it")).toMatchObject({ assigned_user_id: staff.id });
+
+  expect(await as(staff, () => saveAppointmentNotes({ id, notes: " Side gate " }))).toEqual({ ok: true, data: true });
+  expect(await as(staff, () => markAppointment({ id, status: "confirmed" }))).toEqual({ ok: true, data: { id } });
+  expect(await as(staff, () => markAppointment({ id, status: "cancelled" }))).toEqual({ ok: true, data: { id } });
+  must(await as(owner, () => bookAppointment({ calendarId, startsAt: ten, contactId: ana })));
+  expect(await as(owner, () => markAppointment({ id, status: "booked" }))).toEqual({ ok: false, error: CODE_MESSAGES.BK019 });
+  expect(ok(await admin.from("appointments").select("status, notes").eq("id", id).single(), "read it")).toEqual({ status: "cancelled", notes: "Side gate" });
+  expect(await overlapping(ten, iso(Date.parse(ten) + HOUR))).toBe(1);
+});
+
 // ---------------------------------------------------------------- races (the pattern of Task 92-9's races)
 //
 // The first call runs in its own session (the superuser, through the CLI, in the background) and holds its transaction open for a few
@@ -232,7 +262,8 @@ test("m1: two people on a calendar capped at 1 a day, booked at once on the same
     "race-cap",
     () => book(calendarId, at(8, "12:00"), owner.id),
   );
-  expect(result).toEqual(TAKEN);
+  // Task R5a-3: the second person is free, so the member is told the day is at its cap and may book anyway (EN373); nothing is written
+  expect(result).toEqual({ ok: false, error: CODE_MESSAGES.BK018, anyway: "BK018" });
   expect(waited, "the second person's booking waited for the calendar's day lock").toBeGreaterThan(1000);
   expect(ok(await admin.from("appointments").select("id").eq("calendar_id", calendarId), "read the bookings")).toHaveLength(1);
 });

@@ -1,0 +1,316 @@
+"use client";
+
+import { CalendarPlus, ChevronLeft, ChevronRight } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { AppLink } from "@/components/app-link";
+import { ContactPicker, type PickedContact } from "@/components/contact-picker";
+import { FormError, SelectField, TextAreaField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { bookAppointment, calendarSlots, moveAppointment } from "@/lib/actions/calendars";
+import { anywayQuestion, BOARD_WORDS, type BookCalendar, clock, dayLong, localSpot } from "@/lib/calendars/board";
+import { addDays, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
+import { cn } from "cn";
+import { Modal, openModal } from "./shared";
+
+// Book (Task R5a-3, spec R5a "Booking from the record", D13; Ruling EN373): one dialog for the Calendar page, the contact page, the deal page
+// and the Conversations thread. Pick a calendar (and its service on a service menu), a day and one of its free times from the slot engine,
+// the contact (fixed on a record; else picked or typed), then Book. A booking from a deal links the deal. A time the calendar does not
+// offer ("Another time") is asked about with the reason named, and booked only on "Book anyway"; a taken time is never booked (the free
+// times are read again). Move (from the Calendar's panel) is the same dialog on the appointment's own calendar and person, free times only.
+
+export type BookContext = {
+  clientId: number;
+  timeZone: string;
+  business: string;
+  calendars: BookCalendar[];
+  contact?: { id: number; name: string } | null; // a record's contact; none: the dialog picks one or takes a new one
+  dealId?: number | null;
+};
+export type MoveTarget = { id: number; who: string; calendarId: number; member: string; serviceId: number | null; startsAt: string };
+type Slot = { startsAt: string; member: string; label: string };
+
+export function BookDialog({ ctx, preset, move, onClose, onDone }: {
+  ctx: BookContext;
+  preset?: { calendarId?: number; startsAt?: string };
+  move?: MoveTarget;
+  onClose: () => void;
+  onDone: (words: string) => void;
+}) {
+  const { clientId, timeZone, business, calendars } = ctx;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const anywayButton = useRef<HTMLButtonElement>(null);
+  const today = localDate(new Date(), timeZone);
+  const [calendarId, setCalendarId] = useState(move?.calendarId ?? preset?.calendarId ?? calendars[0]?.id ?? 0);
+  const cal = calendars.find((c) => c.id === calendarId);
+  const [serviceId, setServiceId] = useState<number | null>(move?.serviceId ?? cal?.services[0]?.id ?? null);
+  const startAt = move?.startsAt ?? preset?.startsAt;
+  const [day, setDay] = useState(startAt ? localSpot(startAt, timeZone).day : today);
+  const [slots, setSlots] = useState<Slot[] | null>(null);
+  const [reason, setReason] = useState("");
+  const [chosen, setChosen] = useState<string>(preset?.startsAt ?? ""); // a free start, or "other"
+  const [other, setOther] = useState(preset?.startsAt ? isoToWallClock(preset.startsAt, timeZone).slice(11, 16) : ""); // "HH:MM" on `day`
+  const [picked, setPicked] = useState<PickedContact | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ask, setAsk] = useState<string | null>(null);
+  const reads = useRef(0);
+
+  useEffect(() => openModal(dialog), []);
+  useEffect(() => {
+    if (ask) anywayButton.current?.focus();
+  }, [ask]);
+
+  // the day's free times, read again whenever the calendar, the service or the day changes (only the newest answer is shown)
+  // `first`: the dialog's first read, whose preset time (a free time clicked on the Calendar) becomes Another time if it is no longer free
+  async function load(first = false) {
+    if (!cal) return;
+    const ticket = ++reads.current;
+    setSlots(null);
+    const result = await calendarSlots({
+      calendarId: cal.id,
+      from: wallClockToIso(`${day}T00:00`, timeZone)!,
+      to: wallClockToIso(`${addDays(day, 1)}T00:00`, timeZone)!,
+      timeZone,
+      memberId: move?.member ?? null,
+      serviceId: cal.services.length > 0 ? serviceId : null,
+    }).catch(() => null);
+    if (ticket !== reads.current) return;
+    if (!result || !result.ok) {
+      setSlots([]);
+      setReason(result ? result.error : "Could not reach the server. Check your connection and try again.");
+      return;
+    }
+    const order = cal.members.map((m) => m.userId);
+    const byStart = new Map<string, Slot>();
+    for (const s of [...result.data.slots].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || order.indexOf(a.member) - order.indexOf(b.member)))
+      if (!byStart.has(s.startsAt) && s.startsAt !== move?.startsAt) byStart.set(s.startsAt, { startsAt: s.startsAt, member: s.member, label: clock(s.startsAt, timeZone) });
+    const list = [...byStart.values()];
+    setSlots(list);
+    setReason(list.length === 0 ? (result.data.reasons[0]?.reason ?? "No free times") : "");
+    setChosen((now) => (now === "other" || list.some((s) => s.startsAt === now) ? now : first && now && !move ? "other" : ""));
+  }
+  const firstRead = useRef(true);
+  useEffect(() => {
+    void load(firstRead.current);
+    firstRead.current = false;
+  }, [calendarId, serviceId, day]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const close = () => dialog.current?.close();
+  const slot = slots?.find((s) => s.startsAt === chosen);
+  const email = (userId: string) => cal?.members.find((m) => m.userId === userId)?.email ?? "";
+  const when = chosen === "other" ? (other ? wallClockToIso(`${day}T${other}`, timeZone) : null) : slot?.startsAt;
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>, anyway = false) {
+    event.preventDefault();
+    if (busy || !cal) return;
+    setError(null);
+    if (!anyway) setAsk(null);
+    if (!when) return setError(chosen === "other" ? "Enter the time." : "Choose a time.");
+    const data = new FormData(event.currentTarget);
+    const text = (field: string) => String(data.get(field) ?? "").trim();
+    const typed = [text("nc-first_name"), text("nc-last_name")].filter(Boolean).join(" ");
+    const who = move
+      ? { name: move.who }
+      : ctx.contact
+        ? { name: ctx.contact.name, contactId: ctx.contact.id }
+        : picked?.kind === "contact"
+          ? { name: picked.row.name, contactId: picked.row.id }
+          : picked?.kind === "new"
+            ? { name: typed || text("nc-email") || text("nc-phone"), newContact: { name: typed, phone: text("nc-phone"), email: text("nc-email") } }
+            : null;
+    if (!who) return setError("Choose a contact, or A new contact.");
+    const { name, ...booker } = who;
+    setBusy(true);
+    try {
+      const result = move
+        ? await moveAppointment({ id: move.id, startsAt: when })
+        : await bookAppointment({
+            calendarId: cal.id, startsAt: when, ...booker, serviceId: cal.services.length > 0 ? serviceId : null,
+            memberId: chosen === "other" ? null : (slot?.member ?? null), notes: text("book-notes"), dealId: ctx.dealId ?? null, timeZone, anyway,
+          });
+      if (result.ok) {
+        close();
+        onDone(`${move ? "Moved" : "Booked"} ${name}: ${dayLong(localSpot(when, timeZone).day)} at ${clock(when, timeZone)}.`);
+        return;
+      }
+      if (result.anyway) return setAsk(anywayQuestion(result.anyway, cal, business));
+      setError(Object.values(result.fieldErrors ?? {})[0] ?? result.error);
+      void load(); // a taken time (BK001): the free times as they are now, the next ones among them
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const title = move ? `Move ${move.who}'s appointment` : ctx.contact ? `Book an appointment for ${ctx.contact.name}` : "Book an appointment";
+  return (
+    <Modal dialog={dialog} title={title} sub={move ? `${cal?.name ?? ""} with ${email(move.member)}. Free times only.` : "Pick a calendar, a day and a free time."} onClose={onClose} wide>
+      <form
+        method="post"
+        noValidate
+        onSubmit={(e) => onSubmit(e, (e.nativeEvent as SubmitEvent).submitter?.dataset.anyway === "yes")}
+        className="flex flex-col gap-4 px-5 pb-5 max-md:px-4"
+      >
+        {!move && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SelectField
+              label="Calendar"
+              id="book-calendar"
+              value={calendarId}
+              onChange={(e) => {
+                const next = calendars.find((c) => c.id === Number(e.target.value));
+                setCalendarId(Number(e.target.value));
+                setServiceId(next?.services[0]?.id ?? null);
+                setAsk(null);
+              }}
+            >
+              {calendars.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </SelectField>
+            {cal && cal.services.length > 0 && (
+              <SelectField label="Service" id="book-service" value={serviceId ?? ""} onChange={(e) => (setServiceId(Number(e.target.value)), setAsk(null))}>
+                {cal.services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {`${s.name} (${s.durationMin} min)`}
+                  </option>
+                ))}
+              </SelectField>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="book-day" className="text-sm font-medium">
+            Day
+          </label>
+          <div className="flex items-center gap-1.5">
+            <Button type="button" variant="outline" size="icon-sm" aria-label="The day before" onClick={() => (setDay(addDays(day, -1)), setAsk(null))}>
+              <ChevronLeft aria-hidden="true" />
+            </Button>
+            <input
+              id="book-day"
+              type="date"
+              value={day}
+              min={move ? today : undefined}
+              onChange={(e) => e.target.value && (setDay(e.target.value), setAsk(null))}
+              className="h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-3 text-sm"
+            />
+            <Button type="button" variant="outline" size="icon-sm" aria-label="The day after" onClick={() => (setDay(addDays(day, 1)), setAsk(null))}>
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-sm font-medium">{`Free times on ${dayLong(day)}`}</legend>
+          <p aria-live="polite" className="meta empty:hidden">
+            {slots === null ? "Finding free times…" : slots.length === 0 ? `No free times: ${reason}.` : ""}
+          </p>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {(slots ?? []).map((s) => (
+              <SlotChoice key={s.startsAt} value={s.startsAt} checked={chosen === s.startsAt} label={s.label} name={cal && cal.members.length > 1 ? `${s.label} with ${email(s.member)}` : s.label} onPick={(v) => (setChosen(v), setAsk(null))} />
+            ))}
+            {!move && <SlotChoice value="other" checked={chosen === "other"} label="Another time" name="Another time" onPick={(v) => (setChosen(v), setAsk(null))} />}
+          </div>
+          {slot && cal && cal.members.length > 1 && <p className="meta">{`With ${email(slot.member)}`}</p>}
+          {chosen === "other" && (
+            <div className="flex max-w-56 flex-col gap-1.5">
+              <label htmlFor="book-time" className="text-sm font-medium">
+                Time
+              </label>
+              <input
+                id="book-time"
+                type="time"
+                step={300}
+                value={other}
+                onChange={(e) => (setOther(e.target.value), setAsk(null))}
+                aria-describedby="book-time-hint"
+                className="h-9 rounded-md border border-input bg-card px-3 text-sm"
+              />
+              <p id="book-time-hint" className="meta">
+                A time the calendar does not offer asks you to confirm first.
+              </p>
+            </div>
+          )}
+        </fieldset>
+
+        {!move &&
+          (ctx.contact ? (
+            <p className="text-sm">
+              <span className="font-medium">Contact: </span>
+              {ctx.contact.name}
+            </p>
+          ) : (
+            <ContactPicker clientId={clientId} create onPick={setPicked} />
+          ))}
+        {!move && <TextAreaField label="Notes (optional)" id="book-notes" rows={2} maxLength={2000} hint={BOARD_WORDS.notesHint} />}
+
+        <FormError id="book-error" message={error} />
+        {ask && (
+          <div role="alert" className="flex flex-col gap-2 rounded-md border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm">
+            <p className="font-medium">{ask}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button ref={anywayButton} type="submit" size="sm" data-anyway="yes" disabled={busy}>
+                Book anyway
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setAsk(null)}>
+                Choose another time
+              </Button>
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy || !!ask}>
+            {when ? `${move ? "Move to" : "Book"} ${clock(when, timeZone)}` : move ? "Move" : "Book"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function SlotChoice({ value, checked, label, name, onPick }: { value: string; checked: boolean; label: string; name: string; onPick: (v: string) => void }) {
+  return (
+    <label
+      className={cn(
+        "flex min-h-9 cursor-pointer items-center justify-center rounded-md border px-2 text-sm font-medium tabular-nums has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--ring)]",
+        checked ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-accent",
+      )}
+    >
+      <input type="radio" name="book-slot" value={value} checked={checked} onChange={() => onPick(value)} aria-label={name} className="sr-only" />
+      {label}
+    </label>
+  );
+}
+
+/** The record pages' Book (contact, deal, Conversations): the button, the dialog, and the line that says what was booked. */
+export function BookButton({ ctx, admin, className }: { ctx: BookContext; admin: boolean; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState("");
+  return (
+    <div className={cn("flex flex-col items-start gap-1.5", className)}>
+      {ctx.calendars.length === 0 ? (
+        <p className="meta">
+          {admin ? "No calendar takes bookings yet. " : BOARD_WORDS.noCalendars}
+          {admin && <AppLink href={`/clients/${ctx.clientId}/settings/calendars`}>Set one up in Settings, Calendars</AppLink>}
+        </p>
+      ) : (
+        <Button type="button" variant="outline" size="sm" onClick={() => (setDone(""), setOpen(true))}>
+          <CalendarPlus aria-hidden="true" />
+          {BOARD_WORDS.book}
+        </Button>
+      )}
+      <p role="status" className="text-sm empty:sr-only">
+        {done}
+      </p>
+      {open && <BookDialog ctx={ctx} onClose={() => setOpen(false)} onDone={setDone} />}
+    </div>
+  );
+}

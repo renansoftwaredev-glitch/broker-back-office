@@ -48,6 +48,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { callReadiness } from "@/lib/calls/ready";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
+import { getBookingCalendars } from "@/lib/data/calendar-board";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
 import { loadOffer } from "@/lib/proposals/load";
@@ -111,7 +112,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // (Task 85a), own the deal or take a task (Task 86); the contracts the send form offers.
   const teamRead = getClientTeam(clientId);
   const contractsRead = Promise.all([getClientPowers(clientId), getUserId()]).then(([p, user]) => signingContracts(supabase, clientId, p.vault, user));
-  for (const read of [teamRead, contractsRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
+  const bookingRead = getBookingCalendars(clientId); // Book appointment's calendars (Task R5a-3)
+  for (const read of [teamRead, contractsRead, bookingRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
   const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates, callReady] = await Promise.all([
@@ -145,13 +147,14 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const historyRows = rows(history, "load the history");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
   // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
-  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars] = await Promise.all([
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
     // Task 35: the installments (they carry no deal) and repeating invoices behind the listed invoices
     withPlanRows(supabase, invoiceList),
     teamRead,
     contractsRead,
+    bookingRead,
   ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);
@@ -559,10 +562,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
           <Section id="appointments" title="Appointments">
             <ContactAppointments
-              clientId={clientId}
-              contactId={deal.contact_id}
-              opportunityId={id}
-              timeZone={client.timezone}
+              booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, dealId: id, admin: payPowers.admin }}
+              contact={deal.contact_id && contact ? { id: deal.contact_id, name: contactName(contact) } : null}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
             />
           </Section>

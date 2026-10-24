@@ -1,0 +1,278 @@
+// The Calendar page (Task R5a-3; spec R5a; the approved mockup design/mocks/r5/calendar-week.html): the days each view shows, the range and
+// times in words, overlapping blocks side by side, the half-hour cells a free time books from, the business's closed hours, and the words
+// of the page and of "Book anyway" (EN373). Pure, so the server page and the client board share it; every string passes claimProblems
+// (tests/unit/calendars/board.test.ts).
+import { addDays, isoToWallClock } from "@/lib/time";
+import { durationWords, swatchOf } from "./words";
+
+export type View = "day" | "week" | "month" | "list";
+export const VIEWS: { key: View; words: string }[] = [
+  { key: "day", words: "Day" },
+  { key: "week", words: "Week" },
+  { key: "month", words: "Month" },
+  { key: "list", words: "List" },
+];
+export const isView = (value: string): value is View => VIEWS.some((v) => v.key === value);
+
+export const BOARD_WORDS = {
+  title: "Calendar",
+  settings: "Calendar settings",
+  book: "Book appointment",
+  today: "Today",
+  gridHint: "Arrow keys move between times and days. Enter opens an appointment or books a free time.",
+  monthHint: "Arrow keys move between days. Enter opens the day.",
+  legendUp: "Coming up",
+  legendDone: "Done",
+  legendNoShow: "No-show",
+  legendClosed: "Closed (business hours)",
+  legendColor: "Colour shows the calendar",
+  closed: "Closed",
+  noneDay: "No appointments",
+  noneRange: "No appointments in these dates.",
+  noCalendar: "No calendar",
+  everyone: "Everyone",
+  allCalendars: "All calendars",
+  earlierWeek: "Earlier this week",
+  earlierMonth: "Earlier this month",
+  back: "Back to the calendar",
+  close: "Close this appointment",
+  notesHint: "Only your team sees notes.",
+  noCalendars: "You are not on any calendar of this business yet. An owner or admin adds people in Settings, Calendars.",
+  roundRobinSoon: "Round robin and class calendars take bookings here soon.",
+} as const;
+
+export const STATUS_WORDS: Record<string, string> = { booked: "Booked", confirmed: "Confirmed", completed: "Completed", no_show: "No-show", cancelled: "Cancelled" };
+
+const utc = (date: string) => new Date(`${date}T00:00:00Z`);
+const weekday = (date: string) => utc(date).getUTCDay();
+const fmt = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" });
+const LONG = /* @__PURE__ */ fmt({ weekday: "long", month: "long", day: "numeric" });
+const SHORT = /* @__PURE__ */ fmt({ weekday: "short", month: "short", day: "numeric" });
+const MD = /* @__PURE__ */ fmt({ month: "short", day: "numeric" });
+const MONTH = /* @__PURE__ */ fmt({ month: "long", year: "numeric" });
+
+/** "Thursday, October 22" */
+export const dayLong = (date: string) => LONG.format(utc(date));
+/** "Thu, Oct 22" */
+export const dayShort = (date: string) => SHORT.format(utc(date));
+
+/** The days `view` shows around `date` (YYYY-MM-DD): the day; the week from `weekStart` (0 Sunday, 1 Monday); the month in whole weeks. */
+export function viewDays(view: View, date: string, weekStart: number): string[] {
+  if (view === "day") return [date];
+  const back = (d: string) => (weekday(d) - weekStart + 7) % 7;
+  if (view === "week" || view === "list") return Array.from({ length: 7 }, (_, i) => addDays(date, i - back(date)));
+  const first = `${date.slice(0, 8)}01`;
+  const next = stepDate("month", date, 1);
+  const start = addDays(first, -back(first));
+  const weeks = Math.ceil((back(first) + (utc(next).getTime() - utc(first).getTime()) / 86_400_000) / 7);
+  return Array.from({ length: weeks * 7 }, (_, i) => addDays(start, i));
+}
+
+/** The date a step back or forward goes to: a day, a week, or the first of the month before or after. */
+export function stepDate(view: View, date: string, dir: 1 | -1): string {
+  if (view === "day") return addDays(date, dir);
+  if (view !== "month") return addDays(date, 7 * dir);
+  const d = utc(date);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + dir, 1)).toISOString().slice(0, 10);
+}
+
+/** Two dates as the mockup writes a range: "Oct 18 – 24, 2026", "Sep 27 – Oct 3, 2026", "Dec 27, 2026 – Jan 2, 2027". */
+export function spanWords(from: string, to: string): string {
+  const [y1, y2] = [from.slice(0, 4), to.slice(0, 4)];
+  if (y1 !== y2) return `${MD.format(utc(from))}, ${y1} – ${MD.format(utc(to))}, ${y2}`;
+  if (from.slice(5, 7) === to.slice(5, 7)) return `${MD.format(utc(from))} – ${Number(to.slice(8))}, ${y2}`;
+  return `${MD.format(utc(from))} – ${MD.format(utc(to))}, ${y2}`;
+}
+
+export function rangeTitle(view: View, days: string[], date: string): string {
+  if (view === "day") return `${dayLong(date)}, ${date.slice(0, 4)}`;
+  if (view === "month") return MONTH.format(utc(date));
+  return spanWords(days[0]!, days.at(-1)!);
+}
+
+/** An instant as the client's local day and its minute of that day. */
+export function localSpot(iso: string, timeZone: string): { day: string; min: number } {
+  const wall = isoToWallClock(iso, timeZone);
+  return { day: wall.slice(0, 10), min: Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16)) };
+}
+
+const CLOCK = (timeZone: string) => new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+/** "8:00 AM" */
+export const clock = (iso: string, timeZone: string) => CLOCK(timeZone).format(new Date(iso));
+/** "8:00 to 9:00 AM", or "11:30 AM to 12:15 PM" across noon. */
+export function timeRange(startIso: string, endIso: string, timeZone: string): string {
+  const [a, b] = [clock(startIso, timeZone), clock(endIso, timeZone)];
+  return a.slice(-2) === b.slice(-2) ? `${a.slice(0, -3)} to ${b}` : `${a} to ${b}`;
+}
+
+/** Blocks of one day side by side where they overlap: each one's lane and how many lanes its cluster has. In start order. */
+export function lanes<T extends { startMin: number; endMin: number }>(items: T[]): (T & { lane: number; lanes: number })[] {
+  const sorted = [...items].sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
+  const out: (T & { lane: number; lanes: number })[] = [];
+  let cluster: (T & { lane: number; lanes: number })[] = [];
+  let ends: number[] = [];
+  let clusterEnd = -1;
+  const flush = () => {
+    for (const placed of cluster) placed.lanes = ends.length;
+    cluster = [];
+    ends = [];
+  };
+  for (const item of sorted) {
+    if (item.startMin >= clusterEnd) {
+      flush();
+      clusterEnd = -1;
+    }
+    let lane = ends.findIndex((end) => end <= item.startMin);
+    if (lane < 0) lane = ends.push(item.endMin) - 1;
+    else ends[lane] = item.endMin;
+    const placed = { ...item, lane, lanes: 0 };
+    cluster.push(placed);
+    out.push(placed);
+    clusterEnd = Math.max(clusterEnd, item.endMin);
+  }
+  flush();
+  return out;
+}
+
+export type FreeSlot = { day: string; min: number; startsAt: string; calendarId: number; member: string };
+export type FreeCell = { day: string; min: number; startsAt: string; options: { calendarId: number; member: string }[] };
+const CELL = 30; // minutes: a free time's cell is half an hour tall (24 px at 48 px an hour: the WCAG 2.2 target size)
+
+/**
+ * The cells a free time books from: one per half hour that holds a free start (its earliest), with every calendar and person free at that
+ * start, and none where an appointment shown that day overlaps the cell (that time still books from the Book dialog).
+ */
+export function freeCells(slots: FreeSlot[], blocks: { day: string; startMin: number; endMin: number }[]): FreeCell[] {
+  const cells = new Map<string, FreeCell>();
+  for (const s of [...slots].sort((a, b) => a.day.localeCompare(b.day) || a.min - b.min)) {
+    const min = Math.floor(s.min / CELL) * CELL;
+    if (blocks.some((b) => b.day === s.day && b.startMin < min + CELL && b.endMin > min)) continue;
+    const key = `${s.day} ${min}`;
+    const cell = cells.get(key) ?? cells.set(key, { day: s.day, min, startsAt: s.startsAt, options: [] }).get(key)!;
+    if (cell.startsAt === s.startsAt && !cell.options.some((o) => o.calendarId === s.calendarId && o.member === s.member))
+      cell.options.push({ calendarId: s.calendarId, member: s.member });
+  }
+  return [...cells.values()];
+}
+
+const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+/** The business's closed hours of a weekday between `start` and `end` (minutes), or the whole span when it does not open that day. None
+ *  when the business has set no hours at all. */
+export function offHours(hours: { weekday: number; opens: string; closes: string }[], day: number, start: number, end: number) {
+  if (hours.length === 0) return { closed: false, blocks: [] as { from: number; to: number }[] };
+  const open = hours.filter((h) => h.weekday === day).map((h) => ({ from: minutes(h.opens), to: minutes(h.closes) })).sort((a, b) => a.from - b.from);
+  if (open.length === 0) return { closed: true, blocks: [{ from: start, to: end }] };
+  const blocks: { from: number; to: number }[] = [];
+  let at = start;
+  for (const o of open) {
+    if (o.from > at) blocks.push({ from: at, to: Math.min(o.from, end) });
+    at = Math.max(at, o.to);
+  }
+  if (at < end) blocks.push({ from: at, to: end });
+  return { closed: false, blocks: blocks.filter((b) => b.to > b.from) };
+}
+
+/** "Book anyway?" naming why the calendar does not offer the time (EN373), with the calendar's own notice and window. */
+export function anywayQuestion(code: string, cal: { name: string; minNoticeMin: number; maxDaysAhead: number }, business: string): string {
+  const why: Record<string, string> = {
+    BK014: `That time is outside ${cal.name}'s booking hours.`,
+    BK015: `${business} is closed that day.`,
+    BK016: `That is sooner than ${cal.name}'s ${durationWords(cal.minNoticeMin)} of notice.`,
+    BK017: `That is more than ${cal.maxDaysAhead} days ahead, further than ${cal.name} takes bookings.`,
+    BK018: `${cal.name} is fully booked that day.`,
+  };
+  return `${why[code] ?? "The calendar does not offer that time."} Book anyway?`;
+}
+
+const VIA: Record<string, string> = {
+  staff: "Booked by the team",
+  booking_page: "Booked on the booking page",
+  ai: "Booked in a conversation",
+  google: "From Google Calendar",
+  microsoft: "From Outlook",
+  calendly: "From Calendly",
+  calcom: "From Cal.com",
+};
+/** How and when it was booked: "Booked by the team on Tue, Oct 20." */
+export function bookedWords(via: string, createdAt: string, timeZone: string): string {
+  const day = dayShort(localSpot(createdAt, timeZone).day);
+  const words = VIA[via] ?? "Booked";
+  return words.startsWith("From") ? `${words}, ${day}.` : `${words} on ${day}.`;
+}
+
+// ---------------------------------------------------------------- what the server hands the board and the Book dialog
+
+/** A calendar the signed-in member may book on (owners and admins: every one that is on; staff: theirs). Round robin and class wait for R5c. */
+export type BookCalendar = {
+  id: number;
+  name: string;
+  color: string;
+  type: string;
+  minNoticeMin: number;
+  maxDaysAhead: number;
+  lengthMin: number;
+  services: { id: number; name: string; durationMin: number }[]; // a service menu's (each its own length); none: the calendar's length
+  members: { userId: string; email: string }[]; // by priority
+};
+
+export type BoardAppointment = {
+  id: number;
+  title: string;
+  status: string;
+  startsAt: string;
+  endsAt: string;
+  day: string; // the client's local day of its start
+  startMin: number;
+  endMin: number; // clipped to the end of its day
+  when: string; // "8:00 to 9:00 AM"
+  minutes: number;
+  contact: { id: number; name: string; phone: string | null; email: string | null } | null;
+  deal: { id: number; name: string } | null;
+  calendar: { id: number; name: string; color: string } | null;
+  person: { userId: string; email: string } | null;
+  service: { id: number; name: string; price: string } | null;
+  location: string | null;
+  notes: string | null;
+  cancelReason: string | null;
+  booked: string; // bookedWords
+  canChange: boolean; // the member may change it (staff: their own calendars', EN pattern; the database checks again)
+  canMove: boolean; // booked or confirmed, on a calendar with its person: moves to that person's free times
+};
+
+// ---------------------------------------------------------------- the page's address
+
+export type BoardParams = { view: View; date: string; cal: string[]; who: string[]; status?: string; from?: string; to?: string };
+/** The Calendar page's address for these choices (the filters ride along between views and weeks). */
+export function boardHref(base: string, p: BoardParams): string {
+  const q = new URLSearchParams();
+  q.set("view", p.view);
+  if (p.view !== "list") q.set("date", p.date);
+  for (const c of p.cal) q.append("cal", c);
+  for (const w of p.who) q.append("who", w);
+  if (p.view === "list") for (const key of ["status", "from", "to"] as const) if (p[key]) q.set(key, p[key]!);
+  return `${base}?${q}`;
+}
+
+/** The hours a day or week grid shows: 7 AM to 7 PM, wider when an appointment, a free time or the business's hours fall outside. */
+export function gridHours(blocks: { startMin: number; endMin: number }[], cells: { min: number }[], hours: { opens: string; closes: string }[]) {
+  const starts = [7 * 60, ...blocks.map((b) => b.startMin), ...cells.map((c) => c.min), ...hours.map((h) => minutes(h.opens))];
+  const ends = [19 * 60, ...blocks.map((b) => b.endMin), ...cells.map((c) => c.min + CELL), ...hours.map((h) => minutes(h.closes))];
+  return { start: Math.floor(Math.min(...starts) / 60), end: Math.min(24, Math.ceil(Math.max(...ends) / 60)) };
+}
+
+/** "Terrence S." for a block too narrow for the whole name. */
+export const shortName = (name: string) => {
+  const [first, ...rest] = name.trim().split(/\s+/);
+  return rest.length > 0 && !name.includes("@") ? `${first} ${rest.at(-1)![0]}.` : name;
+};
+
+/** A calendar's soft fill, hairline and ink, mixed from its swatch with the theme's card and text colours (so both themes read; the ink on the
+ *  fill is about 7:1 in the light theme). `done`: a finished one keeps the card's fill. */
+export function tint(color: string, done = false): Record<string, string> {
+  return {
+    "--c-sw": swatchOf(color),
+    background: done ? "var(--card)" : "color-mix(in oklch, var(--c-sw) 12%, var(--card))",
+    borderColor: "color-mix(in oklch, var(--c-sw) 45%, var(--card))",
+    color: "color-mix(in oklch, var(--c-sw) 55%, var(--foreground))",
+  };
+}

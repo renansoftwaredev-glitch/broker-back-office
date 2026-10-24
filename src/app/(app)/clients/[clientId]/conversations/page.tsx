@@ -2,6 +2,7 @@ import { MessageSquareText } from "lucide-react";
 import Link from "next/link";
 import { cn } from "cn";
 import { AppLink } from "@/components/app-link";
+import { BookButton, type BookContext } from "@/components/calendars/book-dialog";
 import { DetailsPane, InboxDetails } from "@/components/conversations/details";
 import { InboxList } from "@/components/conversations/inbox-list";
 import type { ComposerProps } from "@/components/conversations/composer";
@@ -21,6 +22,7 @@ import { replyBlocked, suggestionProof } from "@/lib/conversations/suggest";
 import { EMPTY_WORDS, inboxHref, INTRO, readFilters } from "@/lib/conversations/words";
 import { canManageBilling, getClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
+import { getBookingCalendars } from "@/lib/data/calendar-board";
 import { formatDateTime, humanize } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -45,7 +47,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const base = `/clients/${client.id}/conversations`;
   const supabase = await createServerSupabase();
   const now = new Date();
-  const [list, counts, thread, team, roles, sending, userId, callReady, aiReplies] = await Promise.all([
+  const [list, counts, thread, team, roles, sending, userId, callReady, aiReplies, bookingCalendars] = await Promise.all([
     readInbox(supabase, client.id, filters, { timeZone: client.timezone, now }),
     readCounts(supabase, client.id),
     selected ? readThread(supabase, client.id, selected) : null,
@@ -59,6 +61,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
     getUserId(),
     selected ? callReadiness(supabase, client.id) : null, // the Call button (Task R4b-1)
     supabase.from("client_ai_replies").select("auto_pilot").eq("client_id", client.id).maybeSingle(), // Auto-pilot's pause note and menu (Task R4c-2)
+    selected ? getBookingCalendars(client.id) : [], // Book appointment in the contact pane (Task R5a-3)
   ]);
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
   const setup = row(sending, "load the texting setup");
@@ -155,7 +158,15 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
           </section>
           {thread && (
             <DetailsPane label={`About ${contactName(thread.contact)}`}>
-              <ContactPane key={thread.conversation.id} clientId={client.id} thread={thread} team={teamOptions} timeZone={client.timezone} now={now} />
+              <ContactPane
+                key={thread.conversation.id}
+                clientId={client.id}
+                thread={thread}
+                team={teamOptions}
+                timeZone={client.timezone}
+                now={now}
+                book={{ ctx: { clientId: client.id, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, contact: { id: thread.contact.id, name: contactName(thread.contact) } }, admin }}
+              />
             </DetailsPane>
           )}
         </div>
@@ -236,7 +247,14 @@ async function suggestOn(clientId: number, excluded: boolean): Promise<boolean> 
 
 // The contact (GHL's right pane): phone, email, tags, the owner (the contact page's OwnerForm, which is how a conversation is assigned), the
 // open deals with their stages, the open tasks, and the way to the contact page.
-function ContactPane({ clientId, thread, team, timeZone, now }: { clientId: number; thread: Thread; team: { userId: string; email: string }[]; timeZone: string; now: Date }) {
+function ContactPane({ clientId, thread, team, timeZone, now, book }: {
+  clientId: number;
+  thread: Thread;
+  team: { userId: string; email: string }[];
+  timeZone: string;
+  now: Date;
+  book: { ctx: BookContext; admin: boolean };
+}) {
   const { contact } = thread;
   const contactHref = `/clients/${clientId}/contacts/${contact.id}`;
   return (
@@ -283,6 +301,8 @@ function ContactPane({ clientId, thread, team, timeZone, now }: { clientId: numb
           </ul>
         )}
       </section>
+      {/* Task R5a-3: book for this contact, from the thread */}
+      <BookButton ctx={book.ctx} admin={book.admin} />
       <section aria-labelledby="pane-tasks" className="flex flex-col gap-2">
         <h3 id="pane-tasks" className="text-xs font-semibold text-muted-foreground">
           Open tasks

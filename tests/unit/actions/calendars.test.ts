@@ -22,6 +22,7 @@ import {
   listCalendars,
   moveAppointment,
   reorderServices,
+  saveAppointmentNotes,
   saveCalendar,
   saveCalendarPreferences,
   saveOverride,
@@ -185,6 +186,38 @@ test("bookAppointment books as staff, a new booker's phone in E.164; a taken tim
     fake.fail("rpc.appointment_book", failure(code));
     expect(await bookAppointment({ calendarId: 9, startsAt: at, contactId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES[code] });
   }
+});
+
+// Task R5a-3 (EN373): a time the calendar does not offer comes back with its code, for the dialog's "Book anyway?"; Book anyway sends
+// p_anyway. A taken time, or one that has passed, is never booked anyway: those come back in words only.
+test("bookAppointment: a time outside the calendar's rules comes back with its reason to confirm, and Book anyway sends p_anyway", async () => {
+  const at = "2026-11-02T19:00:00-06:00";
+  for (const code of ["BK014", "BK015", "BK016", "BK017", "BK018"]) {
+    fake.fail("rpc.appointment_book", failure(code));
+    expect(await bookAppointment({ calendarId: 9, startsAt: at, contactId: 5 })).toEqual({ ok: false, error: CODE_MESSAGES[code], anyway: code });
+  }
+  for (const code of ["BK001", "BK020"]) {
+    fake.fail("rpc.appointment_book", failure(code));
+    expect(await bookAppointment({ calendarId: 9, startsAt: at, contactId: 5, anyway: true })).toEqual({ ok: false, error: CODE_MESSAGES[code] });
+  }
+  fake.reset();
+  fake.ok("rpc.appointment_book", 78);
+  expect(await bookAppointment({ calendarId: 9, startsAt: at, contactId: 5, dealId: 21, anyway: true })).toEqual({ ok: true, data: { id: 78 } });
+  expect(fake.one("rpc.appointment_book").payload).toEqual({ p_calendar: 9, p_starts_at: at, p_contact: 5, p_booked_via: "staff", p_deal: 21, p_anyway: true });
+});
+
+test("saveAppointmentNotes sends the id and the note, trimmed (empty clears it); staff on another's appointment read in words", async () => {
+  fake.ok("rpc.appointment_notes_set", null);
+  expect(await saveAppointmentNotes({ id: 77, notes: "  Side gate  " })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.appointment_notes_set").payload).toEqual({ p_id: 77, p_notes: "Side gate" });
+  expect(refresh).toHaveBeenCalledOnce();
+  fake.reset();
+  fake.ok("rpc.appointment_notes_set", null);
+  expect(await saveAppointmentNotes({ id: 77, notes: "   " })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.appointment_notes_set").payload).toEqual({ p_id: 77, p_notes: "" });
+  expect(await saveAppointmentNotes({ id: 77, notes: "x".repeat(2001) })).toMatchObject({ ok: false, fieldErrors: { notes: expect.any(String) } });
+  fake.fail("rpc.appointment_notes_set", failure("CR007"));
+  expect(await saveAppointmentNotes({ id: 77, notes: "x" })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
 });
 
 test("moveAppointment and cancelAppointment send the id with the new time or the reason; an unknown one reads as not found", async () => {

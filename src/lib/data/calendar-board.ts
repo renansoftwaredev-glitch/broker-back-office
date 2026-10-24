@@ -1,0 +1,218 @@
+import "server-only";
+import {
+  type BoardAppointment,
+  type BookCalendar,
+  bookedWords,
+  dayLong,
+  type FreeCell,
+  freeCells,
+  type FreeSlot,
+  localSpot,
+  timeRange,
+  type View,
+  viewDays,
+} from "@/lib/calendars/board";
+import { priceWords } from "@/lib/calendars/words";
+import { contactName, formatPhone } from "@/lib/contacts/phone";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
+import { getClientPowers, getUserId, row, rows } from "./load";
+import { getClientTeam } from "./team";
+
+// The Calendar page and the Book dialog (Task R5a-3). Every read is the member's own (row-level security); what staff see is narrowed here
+// too (the brief's rule, as the database's): owners and admins see and book every calendar of the client; staff see the calendars they are
+// on, their appointments and any appointment assigned to them, and book only on their own calendars (appointment_book refuses others, CR007).
+type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
+const BOOKABLE = new Set(["personal", "service_menu"]); // round robin and class book in R5c (BK003)
+const ROWS = 1000; // [A] appointments a grid view reads; the list says when there are more
+export const LIST_ROWS = 500;
+const FORMER = "Someone no longer on this client";
+
+async function readCalendars(supabase: Supabase, clientId: number) {
+  const [calendars, members, services, team, powers, me] = await Promise.all([
+    supabase.from("calendars").select("id, name, color, type, active, service_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead").eq("client_id", clientId).order("name"),
+    supabase.from("calendar_members").select("calendar_id, user_id, priority, id").eq("client_id", clientId).order("priority").order("id"),
+    supabase.from("services").select("id, name, duration_min, price_cents, active, sort").eq("client_id", clientId).order("sort").order("name"),
+    getClientTeam(clientId),
+    getClientPowers(clientId),
+    getUserId(),
+  ]);
+  const people = rows(members, "load who takes bookings");
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const all = rows(calendars, "load the calendars").map((c) => ({ ...c, members: people.filter((m) => m.calendar_id === c.id).map((m) => m.user_id) }));
+  // staff: the calendars they are on
+  const visible = powers.admin ? all : all.filter((c) => c.members.includes(me));
+  return { all, visible, services: rows(services, "load the services"), emails, admin: powers.admin, me };
+}
+
+function bookable(read: Awaited<ReturnType<typeof readCalendars>>): BookCalendar[] {
+  const active = read.services.filter((s) => s.active);
+  return read.visible
+    .filter((c) => c.active && BOOKABLE.has(c.type) && c.members.length > 0)
+    .map((c) => {
+      const own = active.find((s) => s.id === c.service_id);
+      return {
+        id: c.id,
+        name: c.name,
+        color: c.color,
+        type: c.type,
+        minNoticeMin: c.min_notice_min,
+        maxDaysAhead: c.max_days_ahead,
+        lengthMin: own?.duration_min ?? c.duration_min,
+        services: c.type === "service_menu" ? active.map((s) => ({ id: s.id, name: s.name, durationMin: s.duration_min })) : [],
+        members: c.members.map((userId) => ({ userId, email: read.emails.get(userId) || FORMER })),
+      };
+    });
+}
+
+/** The calendars the Book dialog offers this member on the client (contact, deal and Conversations pages). */
+export async function getBookingCalendars(clientId: number): Promise<BookCalendar[]> {
+  return bookable(await readCalendars(await createServerSupabase(), clientId));
+}
+
+export type BoardQuery = { view: View; date: string; cal: string[]; who: string[]; status: string; from: string; to: string };
+
+/** Everything the Calendar page draws for `query`, in the client's zone `timeZone`. */
+export async function getCalendarBoard(clientId: number, timeZone: string, query: BoardQuery, now: Date) {
+  const supabase = await createServerSupabase();
+  const [read, prefs, hours] = await Promise.all([
+    readCalendars(supabase, clientId),
+    supabase.from("clients").select("calendar_week_start").eq("id", clientId).single(),
+    supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId).order("weekday").order("opens"),
+  ]);
+  const weekStart = row(prefs, "load the calendar preferences")?.calendar_week_start === 1 ? 1 : 0;
+  const list = query.view === "list";
+  const days = list ? [] : viewDays(query.view, query.date, weekStart);
+  const firstDay = list ? query.from : days[0]!;
+  const lastDay = list ? query.to : days.at(-1)!;
+  const from = wallClockToIso(`${firstDay}T00:00`, timeZone)!;
+  const to = wallClockToIso(`${addDays(lastDay, 1)}T00:00`, timeZone)!;
+
+  const visibleIds = read.visible.map((c) => c.id);
+  const chosenCalendars = query.cal.length > 0 ? read.visible.filter((c) => query.cal.includes(String(c.id))) : read.visible;
+  const noCalendar = read.admin && (query.cal.length === 0 || query.cal.includes("none"));
+
+  let ask = supabase
+    .from("appointments")
+    .select("id, title, status, starts_at, ends_at, calendar_id, assigned_user_id, service_id, location_text, notes, cancel_reason, booked_via, created_at, contact_id, opportunity_id")
+    .eq("client_id", clientId)
+    .gte("starts_at", from)
+    .lt("starts_at", to)
+    .order("starts_at")
+    .order("id")
+    .limit(list ? LIST_ROWS + 1 : ROWS);
+  // the calendars asked for (owners and admins: "No calendar" too); staff with none asked for: their calendars' and their own appointments
+  const ids = chosenCalendars.map((c) => c.id);
+  const allowed =
+    query.cal.length > 0
+      ? [ids.length > 0 && `calendar_id.in.(${ids.join(",")})`, noCalendar && "calendar_id.is.null"]
+      : read.admin
+        ? []
+        : [visibleIds.length > 0 && `calendar_id.in.(${visibleIds.join(",")})`, `assigned_user_id.eq.${read.me}`];
+  if (query.cal.length > 0 || !read.admin) ask = ask.or(allowed.filter(Boolean).join(",") || "id.eq.0");
+  // "-" marks a choice from the chips (none ticked: none shown)
+  const whoIds = query.who.filter((w) => w !== "-");
+  if (query.who.length > 0) ask = whoIds.length > 0 ? ask.in("assigned_user_id", whoIds) : ask.eq("id", 0);
+  if (!list) ask = ask.neq("status", "cancelled"); // the grid shows the time people hold; the list shows every status
+  else if (query.status) ask = ask.eq("status", query.status);
+  const found = rows(await ask, "load the appointments");
+  const more = list && found.length > LIST_ROWS;
+  const appointments = found.slice(0, list ? LIST_ROWS : ROWS);
+
+  const contactIds = [...new Set(appointments.map((a) => a.contact_id))];
+  const dealIds = [...new Set(appointments.flatMap((a) => (a.opportunity_id ? [a.opportunity_id] : [])))];
+  const [contacts, deals] = await Promise.all([
+    contactIds.length ? supabase.from("contacts").select("id, first_name, last_name, phone, email").eq("client_id", clientId).in("id", contactIds) : null,
+    dealIds.length ? supabase.from("opportunities").select("id, name").eq("client_id", clientId).in("id", dealIds) : null,
+  ]);
+  const contactById = new Map((contacts ? rows(contacts, "load the contacts") : []).map((k) => [k.id, k]));
+  const dealById = new Map((deals ? rows(deals, "load the deals") : []).map((d) => [d.id, d]));
+  const calendarById = new Map(read.all.map((c) => [c.id, c]));
+  const serviceById = new Map(read.services.map((s) => [s.id, s]));
+  const email = (id: string) => read.emails.get(id) || FORMER;
+
+  const board: BoardAppointment[] = appointments.map((a) => {
+    const start = localSpot(a.starts_at, timeZone);
+    const end = localSpot(a.ends_at, timeZone);
+    const k = contactById.get(a.contact_id);
+    const cal = a.calendar_id ? calendarById.get(a.calendar_id) : undefined;
+    const service = a.service_id ? serviceById.get(a.service_id) : undefined;
+    const deal = a.opportunity_id ? dealById.get(a.opportunity_id) : undefined;
+    const open = a.status === "booked" || a.status === "confirmed";
+    const canChange =
+      read.admin || a.assigned_user_id === read.me || (!a.calendar_id && !a.assigned_user_id) || (!!cal && cal.members.includes(read.me));
+    return {
+      id: a.id,
+      title: a.title,
+      status: a.status,
+      startsAt: a.starts_at,
+      endsAt: a.ends_at,
+      day: start.day,
+      startMin: start.min,
+      endMin: end.day === start.day ? Math.max(end.min, start.min + 15) : 1440,
+      when: timeRange(a.starts_at, a.ends_at, timeZone),
+      minutes: Math.round((Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60_000),
+      contact: k ? { id: k.id, name: contactName(k), phone: k.phone ? formatPhone(k.phone) : null, email: k.email } : null,
+      deal: deal ? { id: deal.id, name: deal.name } : null,
+      calendar: cal ? { id: cal.id, name: cal.name, color: cal.color } : null,
+      person: a.assigned_user_id ? { userId: a.assigned_user_id, email: email(a.assigned_user_id) } : null,
+      service: service ? { id: service.id, name: service.name, price: priceWords(service.price_cents) } : null,
+      location: a.location_text,
+      notes: a.notes,
+      cancelReason: a.cancel_reason,
+      booked: bookedWords(a.booked_via, a.created_at, timeZone),
+      canChange,
+      canMove: canChange && open && !!cal && !!a.assigned_user_id && cal.active,
+    };
+  });
+
+  // the free times of the shown calendars that take bookings here, for the days shown (none in the list)
+  const booking = bookable(read);
+  const shown = booking.filter((b) => chosenCalendars.some((c) => c.id === b.id));
+  const today = localDate(now, timeZone);
+  const slotFrom = new Date(Math.max(Date.parse(from), now.getTime())).toISOString();
+  const reads = list || Date.parse(slotFrom) >= Date.parse(to) ? [] : await Promise.all(
+    shown.map(async (c) => ({ id: c.id, name: c.name, read: await supabase.rpc("calendar_slots", { p_calendar: c.id, p_from: slotFrom, p_to: to, p_tz: timeZone }) })),
+  );
+  const slots: FreeSlot[] = [];
+  const reasons = new Map<string, { name: string; reason: string }[]>();
+  for (const r of reads) {
+    for (const s of rows(r.read, "load the free times")) {
+      if (s.starts_at && s.member) {
+        if (query.who.length > 0 && !query.who.includes(s.member)) continue;
+        const spot = localSpot(s.starts_at, timeZone);
+        slots.push({ day: spot.day, min: spot.min, startsAt: new Date(s.starts_at).toISOString(), calendarId: r.id, member: s.member });
+      } else if (s.reason && s.reason !== "Past") reasons.set(s.day, [...(reasons.get(s.day) ?? []), { name: r.name, reason: s.reason }]);
+    }
+  }
+  const cells: FreeCell[] = freeCells(slots, board.map((a) => ({ day: a.day, startMin: a.startMin, endMin: a.endMin })));
+  // a day of the month with no free time on any shown calendar says why (the slot engine's reasons), from today on
+  const emptyDays: Record<string, string> = {};
+  for (const [day, list] of reasons) {
+    if (day < today || list.length < shown.length) continue;
+    const same = list.every((x) => x.reason === list[0]!.reason);
+    emptyDays[day] = same ? list[0]!.reason : list.map((x) => `${x.name}: ${x.reason.toLowerCase()}`).join(". ");
+  }
+
+  const peopleIds = [...new Set([...read.visible.flatMap((c) => c.members), ...board.flatMap((a) => (a.person ? [a.person.userId] : []))])];
+  return {
+    weekStart,
+    days,
+    from,
+    to,
+    today,
+    appointments: board,
+    more,
+    cells,
+    emptyDays,
+    hours: rows(hours, "load the business hours"),
+    booking,
+    calendars: read.visible.map((c) => ({ id: c.id, name: c.name, color: c.color })),
+    noCalendar: read.admin,
+    people: peopleIds.map((userId) => ({ userId, email: email(userId) })).sort((a, b) => a.email.localeCompare(b.email)),
+    emails: Object.fromEntries(peopleIds.map((id) => [id, email(id)])),
+    admin: read.admin,
+    dayWords: Object.fromEntries(days.map((d) => [d, dayLong(d)])),
+  };
+}
+export type CalendarBoardData = Awaited<ReturnType<typeof getCalendarBoard>>;

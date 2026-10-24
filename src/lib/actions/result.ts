@@ -3,7 +3,8 @@
 export type ActionResult<T> =
   | { ok: true; data: T }
   // emailInstead: a refused text whose email may go now (Task 38); the form offers "Send it by email" in one click
-  | { ok: false; error: string; fieldErrors?: Record<string, string>; emailInstead?: boolean };
+  // anyway: a booking outside what the calendar offers (Task R5a-3, EN373): its code (BK014 to BK018); the dialog asks "Book anyway?"
+  | { ok: false; error: string; fieldErrors?: Record<string, string>; emailInstead?: boolean; anyway?: string };
 
 type Failure = Extract<ActionResult<never>, { ok: false }>;
 

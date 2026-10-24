@@ -389,10 +389,17 @@ const bookSchema = z
     notes: optionalText(2000),
     dealId: recordId().nullish(),
     timeZone: timeZone.nullish(),
+    anyway: z.boolean().optional(), // the member's "Book anyway" (EN373), after the dialog named why the calendar does not offer the time
   })
   .refine((b) => !b.contactId !== !b.newContact, { error: "Choose a contact, or enter a new one", path: ["contactId"] });
 
-/** Books a free start on a calendar for a contact (or a new booker, matched to a contact by phone or email). Returns the appointment's id. */
+// Task R5a-3 (EN373): why a time is not offered, which a member may confirm. A taken time (BK001) or one that has passed (BK020) never is.
+const ASK_ANYWAY = new Set(["BK014", "BK015", "BK016", "BK017", "BK018"]);
+
+/**
+ * Books a start on a calendar for a contact (or a new booker, matched to a contact by phone or email). Returns the appointment's id. A time
+ * the calendar does not offer comes back with `anyway` (its code) for the dialog to ask "Book anyway?"; `anyway: true` books it all the same.
+ */
 export async function bookAppointment(input: z.input<typeof bookSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(bookSchema, input);
@@ -407,7 +414,9 @@ export async function bookAppointment(input: z.input<typeof bookSchema>): Promis
       p_notes: data.notes ?? undefined,
       p_deal: data.dealId ?? undefined,
       p_timezone: data.timeZone ?? undefined,
+      ...(data.anyway && { p_anyway: true }),
     });
+    if (error?.code && ASK_ANYWAY.has(error.code)) return { ok: false, error: CODE_MESSAGES[error.code]!, anyway: error.code };
     if (error) throw dbFailure(error, "book the appointment");
     return done({ id: id as number });
   });
@@ -433,6 +442,18 @@ export async function cancelAppointment(input: z.input<typeof cancelSchema>): Pr
     const { data, supabase } = await begin(cancelSchema, input);
     const { error } = await supabase.rpc("appointment_cancel", { p_id: data.id, p_reason: data.reason ?? undefined });
     if (error) throw dbFailure(error, "cancel the appointment");
+    return done(true as const);
+  });
+}
+
+const notesSchema = z.object({ id: recordId(), notes: z.string().trim().max(2000, "Use 2,000 characters or fewer") });
+
+/** The team's notes on an appointment (Task R5a-3, the Calendar's panel); empty clears them. Staff: their own calendars' appointments. */
+export async function saveAppointmentNotes(input: z.input<typeof notesSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(notesSchema, input);
+    const { error } = await supabase.rpc("appointment_notes_set", { p_id: data.id, p_notes: data.notes });
+    if (error) throw dbFailure(error, "save the note");
     return done(true as const);
   });
 }

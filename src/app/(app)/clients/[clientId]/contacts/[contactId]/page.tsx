@@ -36,6 +36,7 @@ import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
+import { getBookingCalendars } from "@/lib/data/calendar-board";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
 import { dayWords, formatDateTime, formatMoney, humanize } from "@/lib/format";
@@ -82,7 +83,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const callRead = callReadiness(supabase, clientId); // the Call button (Task R4b-1)
   callRead.catch(() => {}); // awaited below; a contact that is not found returns first
   const contractsRead = Promise.all([getClientPowers(clientId), getUserId()]).then(([p, user]) => signingContracts(supabase, clientId, p.vault, user));
-  for (const read of [teamRead, contractsRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
+  const bookingRead = getBookingCalendars(clientId); // Book appointment's calendars (Task R5a-3)
+  for (const read of [teamRead, contractsRead, bookingRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
   const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates] = await Promise.all([
@@ -131,7 +133,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
@@ -140,6 +142,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     teamRead,
     contractsRead,
     callRead,
+    bookingRead,
   ]);
   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
   const dndTeam = new Map(signTeam.map((m) => [m.userId, m.email]));
@@ -427,10 +430,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
           <Section id="appointments" title="Appointments">
             <ContactAppointments
-              clientId={clientId}
-              contactId={contactId}
-              opportunityId={null}
-              timeZone={client.timezone}
+              booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, admin: clientPowers.admin }}
+              contact={{ id: contactId, name }}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
             />
           </Section>
