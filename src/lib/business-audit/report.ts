@@ -132,11 +132,14 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
       save.push({ tool: t.name, seen_on: seenOn, price: null, unit: "", per_user: false, price_label: "Not in our price list", counted: false, reason: "price not published" });
       continue;
     }
-    const source = cite({ name: `${lowest.tool} ${lowest.plan}, list price`, url: lowest.url, date: dayWords(lowest.checked), kind: "catalog price" });
+    // only a price read on the vendor's own page is cited to it (fix round 2, R-M3); the rest carry their basis words in the label, no source
+    const verified = isProposalSource(lowest);
+    const source = verified ? cite({ name: `${lowest.tool} ${lowest.plan}, list price`, url: lowest.url, date: dayWords(lowest.checked), kind: "catalog price" }) : null;
     const price: Labelled = source === null ? { value: lowest.price_cents!, unit: "money", kind: "assumption" } : { value: lowest.price_cents!, unit: "money", kind: "sourced", source };
     const planned = lowest.modules.filter((m) => modules[m].status !== "live");
     const reason = lowest.fit !== "replace" ? "kept: we connect to it"
-      : !isProposalSource(lowest) || source === null ? "price not verified"
+      : !verified ? "not checked on the vendor's page"
+      : source === null ? "price not verified"
       : !isLive(modules, lowest.modules) ? `Replaced when ${planned.map((m) => modules[m].roadmap).join(" and ")} ship`
       : null;
     save.push({

@@ -351,7 +351,8 @@ test.describe.serial("audits", () => {
     // the save table has its row, with the price's unit and label (fix round 1, I2 and M11)
     const tools = report.getByRole("region", { name: "Tools and prices" });
     await expect(tools.getByRole("row", { name: /HubSpot/ })).toContainText(/per seat/);
-    await expect(tools.getByRole("row", { name: /HubSpot/ })).toContainText("Not counted: price not verified");
+    await expect(tools.getByRole("row", { name: /HubSpot/ })).toContainText("Not counted: not checked on the vendor's page"); // fix round 2, R-M3
+    await expect(tools.getByRole("row", { name: /HubSpot/ })).not.toContainText(/\[\d+\]/); // and no source number
     expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
     await expect(page.getByRole("button", { name: "Download PDF" })).toBeVisible();
     await axe(page);

@@ -60,13 +60,19 @@ test("a need shared by two lacks is shown once with both lack numbers", () => {
 
 test("a T, NP or unverified lowest price counts nothing", () => {
   const r = report(build(audit([tool("Podium", "Podium"), tool("Tidio", "Tidio")]), { modules: live(...(["crm", "inbox", "campaigns", "calendar", "ai_agents"] as const)) }));
-  expect(r.save.map((s) => [s.tool, s.counted, s.reason])).toEqual([["Podium", false, "price not verified"], ["Tidio", false, "price not verified"]]);
+  const notChecked = "not checked on the vendor's page";
+  expect(r.save.map((s) => [s.tool, s.counted, s.reason])).toEqual([["Podium", false, notChecked], ["Tidio", false, notChecked]]);
   expect(r.save_total).toBeNull();
 });
 
-test("a tool whose cheaper plan is unverified counts nothing", () => {
+// fix round 2, R-M3: a price our catalog did not read on the vendor's own page is never cited to that page; its label keeps the basis words
+test("a tool whose cheaper plan is unverified counts nothing and cites no source", () => {
   const r = report(build(audit([tool("HubSpot", "HubSpot")]), { modules: live("crm", "inbox", "campaigns", "website_forms") }));
-  expect(r.save[0]).toMatchObject({ tool: "HubSpot", counted: false, reason: "price not verified", price: { value: 2000, unit: "money" } });
+  expect(r.save[0]).toMatchObject({ tool: "HubSpot", counted: false, reason: "not checked on the vendor's page", price: { value: 2000, unit: "money", kind: "assumption" } });
+  expect(r.save[0]!.price!.source).toBeUndefined();
+  expect(r.save[0]!.price_label).toMatch(/not verified on the vendor page/);
+  expect(r.sources.filter((s) => s.kind === "catalog price")).toEqual([]);
+  expect(auditFactsCheck(r)).toEqual([]);
 });
 
 test("a tool on a planned module is listed, not counted", () => {
