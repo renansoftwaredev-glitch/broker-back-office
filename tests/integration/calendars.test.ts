@@ -3,7 +3,8 @@
 // template answers unchanged (the confirmation goes, the run waits for the visit), and a move moves its waits; the assigned person is told
 // in the app. Last, races between two real sessions (one held open, one a member's call): two bookings of the day's only time; one person's
 // calendars on schedules in two time zones (review I2); a move, and a cancellation, against a booking; two people on one capped calendar; and
-// two bookings either side of midnight UTC (fix round 1, m1).
+// two bookings either side of midnight UTC (fix round 1, m1). Task R5a-2 fix round 2 (EN380): a person put on a schedule while it is given
+// to someone else, both ways round.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -244,4 +245,51 @@ test("m1: two overlapping bookings either side of midnight UTC, at once: one boo
   expect(result).toEqual(TAKEN);
   expect(waited, "the second booking waited for the person's lock").toBeGreaterThan(1000);
   expect(await overlapping(before, iso(midnight + HOUR))).toBe(1);
+});
+
+// ---------------------------------------------------------------- who books on a schedule, against whose it is (Task R5a-2 fix round 2, EN380)
+//
+// calendar_members_set holds each schedule it names (for share) from before its BK012 check to its end; schedule_save holds the schedule
+// (for update) from before its BK013 check. Whichever runs second waits, then sees the other's change: a person never ends up booking on
+// someone else's hours. The held-open call runs as the owner (its claims), as a member's call would.
+const asOwner = () => `perform set_config('request.jwt.claims', '{"sub":"${owner.id}","aal":"aal2","role":"authenticated"}', true)`;
+async function teamOnBusinessHours(slug: string): Promise<{ scheduleId: number; calendarId: number }> {
+  return as(owner, async () => {
+    const schedule = must(await saveSchedule({ clientId, name: `Team ${slug}`, timeZone: ZONE, rules: ALL_WEEK("09:00", "17:00") }));
+    const calendar = must(
+      await saveCalendar({
+        clientId, name: "Team", slug, type: "service_menu", durationMin: 60, slotIntervalMin: 60, bufferBeforeMin: 0, bufferAfterMin: 0, minNoticeMin: 0,
+        maxDaysAhead: 60, locationKind: "in_person", active: false, color: "blue",
+      }),
+    );
+    return { scheduleId: schedule.id, calendarId: calendar.id };
+  });
+}
+const ownerOf = async (scheduleId: number) => ok(await admin.from("availability_schedules").select("owner_user_id").eq("id", scheduleId), "read the schedule")[0]!.owner_user_id;
+const bookersOn = async (scheduleId: number) => ok(await admin.from("calendar_members").select("user_id").eq("schedule_id", scheduleId), "read who books on it").map((m) => m.user_id);
+
+test("fix round 2: a person put on the business's hours while they are given to the owner waits, then is refused (BK012)", { timeout: 120_000 }, async () => {
+  const slug = `lock-a-${stamp}`;
+  const { scheduleId, calendarId } = await teamOnBusinessHours(slug);
+  const toOwner = JSON.stringify({ name: `Team ${slug}`, timezone: ZONE, owner_user_id: owner.id, rules: [] });
+  const { result, waited } = await race(`${asOwner()}; perform public.schedule_save(${clientId}, ${scheduleId}, '${toOwner}'::jsonb)`, "lock-owner", () =>
+    as(owner, () => setCalendarMembers({ calendarId, members: [{ userId: staff.id, scheduleId }] })),
+  );
+  expect(result).toEqual({ ok: false, error: CODE_MESSAGES.BK012 });
+  expect(waited, "putting the person on waited for the owner change").toBeGreaterThan(1000);
+  expect(await ownerOf(scheduleId)).toBe(owner.id);
+  expect(await bookersOn(scheduleId)).toEqual([]);
+});
+
+test("fix round 2: the business's hours given to the owner while a person is put on them waits, then is refused (BK013)", { timeout: 120_000 }, async () => {
+  const slug = `lock-b-${stamp}`;
+  const { scheduleId, calendarId } = await teamOnBusinessHours(slug);
+  const people = JSON.stringify([{ user_id: staff.id, schedule_id: scheduleId }]);
+  const { result, waited } = await race(`${asOwner()}; perform public.calendar_members_set(${calendarId}, '${people}'::jsonb)`, "lock-people", () =>
+    as(owner, () => saveSchedule({ clientId, id: scheduleId, name: `Team ${slug}`, timeZone: ZONE, ownerUserId: owner.id, rules: [] })),
+  );
+  expect(result).toEqual({ ok: false, error: CODE_MESSAGES.BK013 });
+  expect(waited, "the owner change waited for the people").toBeGreaterThan(1000);
+  expect(await ownerOf(scheduleId)).toBeNull();
+  expect(await bookersOn(scheduleId)).toEqual([staff.id]);
 });

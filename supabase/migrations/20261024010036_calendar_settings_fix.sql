@@ -4,6 +4,11 @@
 --      person's schedule (BK012); without this, changing "Whose hours" moved those members onto the new person's hours, and the next save
 --      of their calendar failed. Giving it to the business stays allowed (anyone may book on the business's hours), as does a save that
 --      keeps the owner.
+--      Fix round 2 (EN380; this file edited in place while unpushed and on no shared database): the race between the two is closed.
+--      calendar_members_set (newest body: 20261023021619_calendar_settings.sql, same signature, grants restated, no overload) holds each
+--      schedule it names (for share) from before its BK012 check to its end, and schedule_save holds the schedule (for update) from before
+--      its BK013 check; whichever runs second waits, then sees the other's change. (The foreign key's own lock on an inserted member is
+--      taken only at the insert, after BK012 was checked against the old owner.)
 --  m1. private.audit_settings (newest body: 20261022144221_call_abroad.sql, revoke and comment restated) also drops location_text: a
 --      calendar's address, phone number or meeting link (which may carry a passcode) is a contact value, as a location's address and phone.
 --  m2. private.calendar_people_audit_row (newest body: 20261023021619_calendar_settings.sql) lists the people by user id, in order, as the
@@ -12,7 +17,8 @@
 -- ---------------------------------------------------------------- I1
 
 -- As in 20261023021619_calendar_settings.sql, except: a change of owner to a person is refused (BK013) while a calendar books someone
--- else on this schedule.
+-- else on this schedule. The schedule is held (for update, as before) from before that check, so calendar_members_set, which holds it
+-- for share, cannot put someone on it in between.
 create or replace function public.schedule_save(p_client_id bigint, p_id bigint, p_schedule jsonb) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
@@ -80,6 +86,49 @@ end;
 $$;
 revoke execute on function public.schedule_save(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.schedule_save(bigint, bigint, jsonb) to authenticated;
+
+-- As in 20261023021619_calendar_settings.sql, except (fix round 2, EN380): the schedules named are held (for share, in id order) from
+-- before the BK012 check to the end, so schedule_save cannot give one to someone else between the check and the insert.
+create or replace function public.calendar_members_set(p_calendar bigint, p_members jsonb) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v public.calendars;
+  v_before jsonb;
+begin
+  select * into v from public.calendars k where k.id = p_calendar for update;
+  if not found or not private.has_client_access(v.client_id) then
+    raise exception 'calendar not found' using errcode = 'BK002';
+  end if;
+  perform private.calendar_may_edit(v.client_id, case when v.type = 'personal' then v.owner_user_id end);
+  if jsonb_typeof(p_members) is distinct from 'array' or jsonb_array_length(p_members) > 50
+     or exists (select 1 from jsonb_array_elements(p_members) e where jsonb_typeof(e) <> 'object') then
+    raise exception 'members are a list of up to 50' using errcode = '22023';
+  end if;
+  if v.type = 'personal' and exists (select 1 from jsonb_array_elements(p_members) e where (e ->> 'user_id')::uuid is distinct from v.owner_user_id) then
+    raise exception 'a personal calendar has its person only' using errcode = 'BK007';
+  end if;
+  perform 1 from public.availability_schedules s
+  where s.client_id = v.client_id and s.id in (select (e ->> 'schedule_id')::bigint from jsonb_array_elements(p_members) e)
+  order by s.id
+  for share;
+  if exists (select 1 from jsonb_array_elements(p_members) e
+             where not exists (select 1 from public.availability_schedules s
+                               where s.client_id = v.client_id and s.id = (e ->> 'schedule_id')::bigint
+                                 and (s.owner_user_id is null or s.owner_user_id = (e ->> 'user_id')::uuid))) then
+    raise exception 'a schedule of this person or of the business' using errcode = 'BK012';
+  end if;
+  v_before := private.calendar_people_audit_row(p_calendar);
+  delete from public.calendar_members m where m.calendar_id = p_calendar;
+  insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id, priority, daily_max)
+  select v.client_id, p_calendar, (e ->> 'user_id')::uuid, (e ->> 'schedule_id')::bigint, coalesce((e ->> 'priority')::smallint, 1),
+         (e ->> 'daily_max')::int
+  from jsonb_array_elements(p_members) e;
+  perform private.calendar_audit(v.client_id, 'settings.calendar_members.update', 'calendars', p_calendar, v_before, private.calendar_people_audit_row(p_calendar));
+end;
+$$;
+revoke execute on function public.calendar_members_set(bigint, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.calendar_members_set(bigint, jsonb) to authenticated;
 
 -- ---------------------------------------------------------------- m1
 
