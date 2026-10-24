@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import { type AuditBlock, INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import type { AuditCheck, AuditDetail, AuditFinding } from "@/lib/business-audit/load";
 import { auditFactsCheck, type AuditReport, buildAuditReport, REPORT_CAPS } from "@/lib/business-audit/report";
 import { CATALOG } from "@/lib/proposals/catalog";
@@ -27,9 +27,9 @@ function audit(findings: AuditFinding[], over: Partial<AuditDetail> = {}): Audit
     ...over,
   };
 }
-const build = (a: AuditDetail, over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean>; pack?: ReturnType<typeof roiPack> } = {}) =>
+const build = (a: AuditDetail, over: { modules?: ReturnType<typeof live>; show?: Record<string, boolean>; pack?: ReturnType<typeof roiPack>; block?: AuditBlock } = {}) =>
   buildAuditReport({
-    audit: a, pack: over.pack ?? roiPack("med-spa"), audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: over.modules ?? live("crm"),
+    audit: a, pack: over.pack ?? roiPack("med-spa"), audit_block: over.block ?? INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: over.modules ?? live("crm"),
     prepared_by: "Dana", show_estimates: over.show ?? {}, today: "2026-10-12", zone: "America/Chicago",
   });
 const report = (r: ReturnType<typeof build>): AuditReport => {
@@ -113,6 +113,17 @@ test("gains are never summed and assumption-based gains stay hidden until shown"
   const largest = Math.max(...shown.gains.map((g) => g.estimate.base.value));
   expect(shown.glance.largest_gain?.base.value).toBe(largest);
   expect(auditFactsCheck(shown)).toEqual([]);
+});
+
+// fix round 1, M8: with two gains shown, the headline is the larger one, never their sum (kills the review's mutant H in the builder)
+test("with two gains shown, the headline is the larger one and never their sum", () => {
+  const block: AuditBlock = { ...INDUSTRY_AUDITS["med-spa"]!, gains: [{ finding: "call_not_answered", estimates: ["faster_lead_response", "no_show_savings"] }] };
+  const r = report(build(audit([finding("call_not_answered", "response", 4)]), { block, show: { faster_lead_response: true, no_show_savings: true } }));
+  expect(r.gains.map((g) => g.key)).toEqual(["faster_lead_response", "no_show_savings"]);
+  const bases = r.gains.map((g) => g.estimate.base.value);
+  expect(r.glance.largest_gain!.base.value).toBe(Math.max(...bases));
+  expect(r.glance.largest_gain!.base.value).not.toBe(bases[0]! + bases[1]!);
+  expect(auditFactsCheck(r)).toEqual([]);
 });
 
 test("med spa: the faster-replies gain shows $1,166–$4,663 with its formula when shown", () => {
