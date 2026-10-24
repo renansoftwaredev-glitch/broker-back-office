@@ -24,8 +24,8 @@ export const READABLE_TEXT_MIN = 100;
 // [A] spec §5.13 and Decision 8: a Google accessibility score under 90 is a gap, worded as our threshold.
 export const ACCESSIBILITY_MIN = 90;
 
-// [A] spec §12 and Decision 5 (the "5 choices" of 2026-10-12): at most 200 audits a month per agency (BA003, business_audit_start), about
-// $40 to $70 a month at list prices in the worst case (refresh §4).
+// [A] spec §12 and Decision 5 (the "5 choices" of 2026-10-12): at most 200 audits a month per agency (BA003, business_audit_start; a
+// deleted audit still counts, fix round 1 M8), about $40 to $70 a month at list prices in the worst case (refresh §4).
 export const AUDIT_MONTHLY_CAP = 200;
 // [A] spec §4.3: the after-hours test call is due at the next 7:30 pm in the account's time zone, tomorrow's when the audit starts after it
 // (the tester checks the business's own hours first),

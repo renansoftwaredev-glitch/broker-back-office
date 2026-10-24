@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(51);
+select plan(52);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -195,6 +195,14 @@ select is((select string_agg(domain, ',' order by domain) from business_audit_op
 select is((select string_agg(action || ':' || object_id, ',' order by id) from audit_log where action like 'business_audit.%' or action like 'audit_optout.%'),
   format('business_audit.deleted:%s,audit_optout.added:quiet.example,audit_optout.removed:optedout.example', (select id from second_start)),
   'a deleted audit and opt-out changes are in the audit log');
+
+-- fix round 1, M8: this month's audits are 1 kept, 198 more (as superuser) and the one the admin deleted, which still counts: 200
+insert into business_audits (client_id, company_id, url, status) select (select a from fx), (select co from fx), 'https://lumen.example/', 'review' from generate_series(1, 198);
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+set local role authenticated;
+select throws_ok($$select business_audit_start((select a from fx), 'https://new.example/', null, 'N', null, null, null)$$, 'BA003', null,
+  'a deleted audit still counts toward the month''s 200: deleting audits frees no room under the cap');
+reset role;
 
 -- every new public function: members call it, anon never
 select is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'business_audit%'
