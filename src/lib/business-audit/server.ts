@@ -3,7 +3,8 @@
 // scopedDb for its own client (business_audit_check_save, under the claim's lease). One run takes the site checks of up to two audits and
 // the slow checks (speed, answers) of one:
 //  * the site checks read the site once per audit (robots.txt, the home page, the pages picked from its links), then siteFindings;
-//  * speed asks Google's speed test unless robots.txt closes the page to us, and keeps its screenshot in the audit's own folder.
+//  * speed asks Google's speed test only for a page the reader reads (robots.txt open, not refused), and keeps its screenshot in the
+//    audit's own folder.
 // Logs carry codes and ids only: no address, no page text, no key (spec §14).
 import "server-only";
 import { randomUUID } from "node:crypto";
@@ -161,11 +162,10 @@ async function runSite(checks: Claimed[], reader: Reader, notAfter: number): Pro
 async function runSlow(check: Claimed, services: AuditServices, notAfter: number, store: Store): Promise<Outcome> {
   if (check.check_key !== "speed") return skipped("NOT_SET_UP"); // the answer check comes with Task 11
   if (!services.speed) return skipped("NOT_SET_UP");
-  const page = new URL(check.url);
-  // never ask Google to load a page robots.txt closes to us (spec §3 rule 4); robots.txt that does not answer closes the site
-  const robots = await services.reader.robots(page.origin, notAfter);
-  if (robots.code === "READER_DEFERRED") return failed("READER_DEFERRED");
-  if (robots.code || !isAllowed(robots.rules, page.pathname)) return skipped("ROBOTS_DISALLOWED");
+  // never ask Google to load a page our reader would not read: robots.txt closes it (spec §3 rule 4), or the reader refuses it, such as a
+  // home page that sends readers to another site (review M3). The same rules as the site checks: closed is skipped, anything else failed.
+  const home = await services.reader.page(check.url, notAfter);
+  if (!home.html) return home.code === "ROBOTS_DISALLOWED" ? skipped(home.code) : failed(home.code ?? `READER_HTTP_${home.status}`);
   const facts = await services.speed(check.url);
   const { screenshot, ...measured } = facts;
   const extra: Saved[] = [];

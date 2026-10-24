@@ -79,10 +79,11 @@ test("the worker runs every automated check of an audit, reads the site once, an
   });
   expect(ok(await admin.from("business_audits").select("status").eq("id", id).single(), "read the audit").status).toBe("review");
   // the site is read once, with the bot's own agent: robots.txt, the home page and its picked pages; then the plain address, to see it send
-  // visitors to the secure one (its robots.txt and the home page it leads to are asked again)
+  // visitors to the secure one (its robots.txt and the home page it leads to are asked again); the speed check asks the home page once
+  // more, to see the reader may read it (fix round 1, M3)
   expect(site.asked.map((a) => a.url).sort()).toEqual([
-    "http://lumen.example/", "http://lumen.example/robots.txt", "https://lumen.example/", "https://lumen.example/", "https://lumen.example/about",
-    "https://lumen.example/book", "https://lumen.example/robots.txt", "https://lumen.example/robots.txt",
+    "http://lumen.example/", "http://lumen.example/robots.txt", "https://lumen.example/", "https://lumen.example/", "https://lumen.example/",
+    "https://lumen.example/about", "https://lumen.example/book", "https://lumen.example/robots.txt", "https://lumen.example/robots.txt",
   ]);
   expect(new Set(site.asked.map((a) => a.agent.split(" ")[0]))).toEqual(new Set(["TrifectaAuditBot/1.0"]));
   expect(speed).toHaveBeenCalledExactlyOnceWith("https://lumen.example/");
@@ -135,6 +136,19 @@ test("a robots-closed home page gets no page fetch and no speed call", { timeout
   for (const key of ["speed", "search", "booking", "tools", "offers", "basics", "industry", "social"]) expect(states[key], key).toBe("skipped:ROBOTS_DISALLOWED");
 });
 
+// Fix round 1, M3: Google would follow the home page to the other site, so the speed test is not asked for a page the reader refused.
+test("a home page that sends readers to another site gets no speed call", { timeout: 60_000 }, async () => {
+  lumen();
+  site.pages.set("https://lumen.example/", { status: 301, headers: { location: "https://elsewhere.example/" } });
+  const id = await audit("https://lumen.example/");
+  const speed = vi.fn(async () => parseSpeed(PSI));
+  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  expect(speed).not.toHaveBeenCalled();
+  const states = await checks(id);
+  for (const key of ["speed", "search", "booking", "basics"]) expect(states[key], key).toBe("queued:READER_REDIRECT_REFUSED"); // failed once, tried again
+  expect(site.asked.map((a) => a.url)).not.toContain("https://elsewhere.example/");
+});
+
 test("an internal address is refused before connecting: the checks fail with READER_ADDRESS_REFUSED, after one more try", { timeout: 60_000 }, async () => {
   const id = await audit("https://127.0.0.1/");
   const services = { reader: createReader(), speed: null };
@@ -164,8 +178,9 @@ test("a demo agency's audit is never claimed, so no service is called for it", a
 });
 
 test("no log line carries a page's text, an address or a key", { timeout: 60_000 }, async () => {
-  lumen();
-  site.pages.set("https://lumen.example/", { status: 500, headers: { "content-type": "text/html" }, body: `<p>${TEXT} secret-page-words</p>` });
+  // the home page is read (the speed test runs only on a page the reader reads, fix round 1 M3); the page it links to fails
+  lumen(`<html><body><p>${TEXT} secret-page-words</p><a href="/about">About</a></body></html>`);
+  site.pages.set("https://lumen.example/about", { status: 500, headers: { "content-type": "text/html" }, body: `<p>${TEXT} secret-page-words</p>` });
   await audit("https://lumen.example/?visitor=lena");
   const lines: unknown[] = [];
   for (const level of ["error", "warn", "log", "info"] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args));
