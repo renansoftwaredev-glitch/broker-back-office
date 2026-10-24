@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { bookTime, startedBooking } from "@/lib/booking/actions";
 import {
   type BookAnswer, type BookingQuestion, BOOKING_WORDS, type ConsentWords, dayName, groupTimes, isZone, minutesWords, MONTH_TITLE, monthWeeks, placeWords,
-  priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
+  priceAmount, priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
 import { clock, dayLong } from "@/lib/calendars/board";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
@@ -66,7 +66,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
   const grid = useRef<HTMLTableElement>(null);
   const leadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const leadSent = useRef("");
-  const moved = useRef(false);
+  const shownStep = useRef<Step>("pick");
 
   const go = (params: { month?: string; tz?: string }, replace = false) => {
     const q = new URLSearchParams({ month: params.month ?? month, tz: params.tz ?? zone });
@@ -81,8 +81,8 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
   }, []);
   // a new step's heading takes focus (not on the first load)
   useEffect(() => {
-    if (moved.current) heading.current?.focus();
-    moved.current = true;
+    if (shownStep.current !== step) heading.current?.focus();
+    shownStep.current = step;
   }, [step]);
   useEffect(() => () => clearTimeout(leadTimer.current), []);
 
@@ -412,7 +412,7 @@ function Flow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, tim
                 {spanTimes(booked.startsAt, booked.endsAt, booked.timeZone)}
                 <span className="meta block font-normal">{zoneTitle(booked.timeZone)}</span>
               </Row>
-              <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceWords(service.priceCents)?.split(",")[0]].filter(Boolean).join(", ")}</Row>
+              <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceAmount(service.priceCents)].filter(Boolean).join(", ")}</Row>
               <Row term={BOOKING_WORDS.whereLabel}>{service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}</Row>
               <Row term={BOOKING_WORDS.remindersLabel}>{booked.reminders === "text" ? BOOKING_WORDS.remindersText : BOOKING_WORDS.remindersEmail}</Row>
             </dl>

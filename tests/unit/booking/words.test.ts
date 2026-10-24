@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { answerLines, bookSchema, loadStamp, MIN_FILL_MS, parseView, stampAge } from "@/lib/booking/server";
 import {
-  BOOKING_WORDS, consentText, consentWords, dayName, groupTimes, isMonth, isZone, minutesWords, monthSpan, monthWeeks, placeWords, priceWords, stepMonth,
+  BOOKING_WORDS, consentText, consentWords, dayName, groupTimes, isMonth, isZone, minutesWords, monthSpan, monthWeeks, placeWords, priceAmount, priceWords, stepMonth,
   whenWords,
 } from "@/lib/booking/words";
 import { claimProblems } from "@/lib/funding/claims";
@@ -35,6 +35,7 @@ test("the two boxes: reminders by text, offers by text and email; a status-only 
 
 test("the service's facts", () => {
   expect([priceWords(null), priceWords(0), priceWords(8900), priceWords(8950)]).toEqual([null, "Free", "$89, nothing to pay now", "$89.50, nothing to pay now"]);
+  expect([priceAmount(108900), priceAmount(8950), priceAmount(0), priceAmount(null)]).toEqual(["$1,089", "$89.50", "Free", null]);
   expect([placeWords("customer_address", "x"), placeWords("phone", null), placeWords("video", null), placeWords("in_person", "12 Main St"), placeWords("in_person", null)]).toEqual([
     "At your address", "By phone", "Video call", "12 Main St", "In person",
   ]);

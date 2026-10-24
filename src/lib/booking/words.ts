@@ -79,11 +79,14 @@ export const consentText = (box: { title: string; detail: string }) => `${box.ti
 
 // ---------------------------------------------------------------- the service
 
-export function priceWords(cents: number | null): string | null {
+/** "$89", "$89.50", "$1,089" or "Free"; null for a service with no price. */
+export function priceAmount(cents: number | null): string | null {
   if (cents === null) return null;
   if (cents === 0) return "Free";
-  return `${cents % 100 === 0 ? formatMoneyShort(cents) : formatMoney(cents)}, nothing to pay now`;
+  return cents % 100 === 0 ? formatMoneyShort(cents) : formatMoney(cents);
 }
+
+export const priceWords = (cents: number | null): string | null => (cents === null || cents === 0 ? priceAmount(cents) : `${priceAmount(cents)}, nothing to pay now`);
 
 export function placeWords(kind: string, text: string | null): string {
   if (kind === "customer_address") return "At your address";

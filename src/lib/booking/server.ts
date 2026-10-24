@@ -152,9 +152,10 @@ export function stampAge(stamp: unknown, calendarId: number, now = Date.now()): 
   return expected.length === given.length && timingSafeEqual(expected, given) ? now - at : null;
 }
 
-const stampOk = (stamp: unknown, calendarId: number) => {
+// a booking: at least 3 s after the load, and the page not left open for half a day; a partial lead: a genuine stamp of this calendar's page
+const stampOk = (stamp: unknown, calendarId: number, min = MIN_FILL_MS) => {
   const age = stampAge(stamp, calendarId);
-  return age !== null && age >= MIN_FILL_MS && age <= MAX_FILL_MS;
+  return age !== null && age >= min && age <= MAX_FILL_MS;
 };
 
 // ---------------------------------------------------------------- the request
@@ -340,7 +341,7 @@ export async function leadOnPage(raw: unknown): Promise<void> {
   const email = input.email && z.email().safeParse(input.email).success ? input.email : null;
   if (!phone && !email) return;
   const view = await bookingView(input.client, input.calendar);
-  if (!view?.startedLeads || !stampOk(input.stamp, view.calendarId)) return;
+  if (!view?.startedLeads || !stampOk(input.stamp, view.calendarId, 0)) return;
   const admin = createAdminSupabase();
   const { error } = await admin.rpc("booking_page_lead", { p_calendar: view.calendarId, p_lead: { name: input.name, phone, email } as Json, p_ip: request.ip });
   if (error) console.error("booking page: the started booking was not saved", { code: error.code });
