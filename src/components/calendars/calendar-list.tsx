@@ -179,9 +179,9 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
               <Search aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
               <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={CALENDAR_WORDS.search} aria-label={CALENDAR_WORDS.search} className="h-9 w-full rounded-md border border-input bg-card pr-3 pl-8 text-sm placeholder:text-muted-foreground" />
             </div>
-            <Filter label="Status" value={status} onChange={setStatus} options={[["active", "Active"], ["off", "Off"]]} />
-            <Filter label="Type" value={type} onChange={setType} options={CALENDAR_TYPES.map((t) => [t.key, t.label])} />
-            <Filter label="Owner" value={owner} onChange={setOwner} options={owners.map((m) => [m.userId, m.email])} />
+            <Filter label="Status" all="All statuses" value={status} onChange={setStatus} options={[["active", "Active"], ["off", "Off"]]} />
+            <Filter label="Type" all="All types" value={type} onChange={setType} options={CALENDAR_TYPES.map((t) => [t.key, t.label])} />
+            <Filter label="Owner" all="Anyone" value={owner} onChange={setOwner} options={owners.map((m) => [m.userId, m.email])} />
           </div>
           {shown.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">{CALENDAR_WORDS.noMatch}</p>
@@ -228,10 +228,12 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
   );
 }
 
-function Filter({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: (readonly [string, string])[] }) {
+// Named by `label`; the empty choice says it shows them all (`all`), so it is never read as "Status, Status" (fix round 1, m5). Two to a
+// row on a phone, where "All statuses" would not fit three to a row.
+function Filter({ label, all, value, onChange, options }: { label: string; all: string; value: string; onChange: (value: string) => void; options: (readonly [string, string])[] }) {
   return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 w-auto min-w-33 rounded-md border border-input bg-card px-3 text-sm max-md:min-w-0 max-md:flex-1">
-      <option value="">{label}</option>
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 w-auto min-w-33 rounded-md border border-input bg-card px-3 text-sm max-md:min-w-0 max-md:flex-[1_1_calc(50%-0.25rem)]">
+      <option value="">{all}</option>
       {options.map(([key, words]) => (
         <option key={key} value={key}>{words}</option>
       ))}
