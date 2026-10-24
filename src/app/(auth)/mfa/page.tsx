@@ -1,12 +1,20 @@
 "use client";
 
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, Suspense, useEffect, useState } from "react";
+import { type FormEvent, Suspense, useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SignOutButton } from "@/components/sign-out-button";
 import { FormError, TextField } from "@/components/text-field";
 import { codeErrorMessage } from "@/lib/auth/messages";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
+
+// The authenticator to check the code against (totp lists verified factors only). `unanswered`: the read got no answer (a dropped connection,
+// a busy Auth server), which is not a sign-out.
+async function readFactor() {
+  const { data, error } = await createBrowserSupabase().auth.mfa.listFactors();
+  return { id: data?.totp[0]?.id ?? null, signedIn: !!data, unanswered: !data && isAuthRetryableFetchError(error) };
+}
 
 function CodeForm() {
   const router = useRouter();
@@ -16,23 +24,34 @@ function CodeForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Only an answer moves the person on: no authenticator yet to /mfa/enroll, not signed in to /login. Without one they stay, and Verify reads
+  // again (C172: a read that got no answer sent them back to an empty sign-in form with no word of why).
+  const settle = useCallback(
+    (read: Awaited<ReturnType<typeof readFactor>>) => {
+      if (read.id) setFactorId(read.id);
+      else if (read.signedIn) router.replace("/mfa/enroll");
+      else if (!read.unanswered) router.replace("/login");
+      return read;
+    },
+    [router],
+  );
+
   useEffect(() => {
-    createBrowserSupabase()
-      .auth.mfa.listFactors()
-      .then(({ data }) => {
-        const factor = data?.totp[0]; // totp lists verified factors only
-        if (factor) setFactorId(factor.id);
-        else router.replace(data ? "/mfa/enroll" : "/login"); // no data: not signed in
-      });
-  }, [router]);
+    readFactor().then(settle);
+  }, [settle]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!factorId) return;
     const code = String(new FormData(event.currentTarget).get("code")).trim();
     setBusy(true);
     setError(null);
-    const { error: verifyError } = await createBrowserSupabase().auth.mfa.challengeAndVerify({ factorId, code });
+    const read = factorId ? { id: factorId, signedIn: true, unanswered: false } : settle(await readFactor());
+    if (!read.id) {
+      if (read.unanswered) setError("Could not check the code right now. Try again.");
+      setBusy(false);
+      return;
+    }
+    const { error: verifyError } = await createBrowserSupabase().auth.mfa.challengeAndVerify({ factorId: read.id, code });
     if (verifyError) {
       setError(codeErrorMessage(verifyError));
       setBusy(false);
@@ -54,7 +73,7 @@ function CodeForm() {
         errorId={error ? "form-error" : undefined}
       />
       <FormError id="form-error" message={error} />
-      <Button type="submit" disabled={busy || !factorId}>
+      <Button type="submit" disabled={busy}>
         Verify
       </Button>
     </form>

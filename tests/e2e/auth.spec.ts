@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { hydrated, owner, savePassword, script, signIn, submitCode } from "./helpers";
+import { hydrated, owner, PAGE_LOAD_MS, savePassword, script, signIn, submitCode } from "./helpers";
 import { clearMail, createMember, deleteUserByEmail, enrollTotp, randomPassword, totp, waitForTokenLink } from "./users";
 
 test("unauthenticated visits to /clients and /set-password land on /login", async ({ page }) => {
@@ -45,6 +45,29 @@ test("a wrong code shows an error and stays on /mfa", async ({ page }) => {
   await expect(page).toHaveURL(/\/mfa$/);
 });
 
+// C172: a request to the Auth server that gets no answer (a dropped connection) while the code page reads the authenticator is not a
+// sign-out. It sent the person back to an empty sign-in form with no word of why; three full e2e runs lost a sign-in that way.
+test("a failed authenticator read keeps the code page, and Verify reads it again", async ({ page }) => {
+  const { email, password, totpSecret } = owner();
+  let drop = true;
+  let dropped = 0;
+  await page.route(/\/auth\/v1\/user$/, (route) => {
+    if (!drop || route.request().method() !== "GET") return route.continue();
+    dropped++;
+    return route.abort("connectionreset");
+  });
+  await signIn(page, email, password);
+  await expect(page).toHaveURL(/\/mfa$/);
+  await expect.poll(() => dropped).toBeGreaterThan(0);
+  await submitCode(page, totp(totpSecret).generate());
+  await expect(page.getByRole("alert").filter({ hasText: "Could not check the code right now. Try again." })).toBeVisible();
+  await expect(page).toHaveURL(/\/mfa$/);
+  drop = false;
+  await page.getByLabel("6-digit code").fill(totp(totpSecret).generate());
+  await page.getByRole("button", { name: /^Verify/ }).click();
+  await expect(page).toHaveURL(/\/hq$/, { timeout: PAGE_LOAD_MS });
+});
+
 test("Sign out on the code page ends the session", async ({ page }) => {
   const { email, password } = owner();
   await signIn(page, email, password);
@@ -52,6 +75,9 @@ test("Sign out on the code page ends the session", async ({ page }) => {
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.goto("/set-password");
+  await expect(page).toHaveURL(/\/login$/);
+  // the code page itself (no proxy there) still sends a signed-out visitor to /login: no session is an answer (C172)
+  await page.goto("/mfa");
   await expect(page).toHaveURL(/\/login$/);
 });
 
