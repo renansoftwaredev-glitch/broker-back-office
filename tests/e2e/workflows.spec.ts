@@ -1595,6 +1595,10 @@ test.describe.serial("workflows", () => {
     await said(page, "Moved 2 workflows to Leads › Website form.");
 
     // a drag onto the tree: a mouse shortcut for Move to…
+    // C183: the sentence comes before the list's refresh, which adds "In Website form" under the two moved rows and so moves Speed to lead
+    // 65 px down (its row is 77 px). Chrome picks what a drag carries when the pointer starts to move, at the point it was pressed: a refresh
+    // landing in between dragged Service due, the row above. So the drag waits for the refreshed list.
+    await expect(page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Not by hand/ }) }).getByRole("rowheader")).toContainText("In Website form");
     const speed = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
     await speed.dragTo(treeItem(page, "Leads"));
     await said(page, "Moved “Speed to lead” to Leads.");
