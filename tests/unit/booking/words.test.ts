@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { answerLines, bookSchema, loadStamp, MIN_FILL_MS, parseView, stampAge } from "@/lib/booking/server";
+import { answerLines, bookSchema, loadStamp, MIN_FILL_MS, parseGroupView, parseView, stampAge, timesOf } from "@/lib/booking/server";
 import {
   BOOKING_WORDS, consentText, consentWords, dayName, groupTimes, isMonth, isZone, minutesWords, monthSpan, monthWeeks, placeWords, priceAmount, priceWords, stepMonth,
   whenWords,
@@ -108,4 +108,33 @@ test("the view is read strictly; the booking needs a name, a mobile number we ca
   const bad = bookSchema.safeParse({ ...base, phone: "555", email: "" });
   expect(bad.success ? [] : bad.error.issues.map((i) => i.path.join("."))).toEqual(["phone", "email"]);
   expect(bookSchema.safeParse({ ...base, client: "../x", phone: "(773) 555-0142", email: "m@example.test" }).success).toBe(false);
+});
+
+// Task R5c-1: a round robin calendar's free times are its members' union: one start once, whoever is free then (the page never names them)
+test("the free times: each start once, in order, and the reasons by day", () => {
+  const rows = [
+    { day: "2026-11-02", starts_at: "2026-11-02T15:00:00+00:00", member: "b", reason: null },
+    { day: "2026-11-02", starts_at: "2026-11-02T14:00:00+00:00", member: "a", reason: null },
+    { day: "2026-11-02", starts_at: "2026-11-02T14:00:00+00:00", member: "b", reason: null },
+    { day: "2026-11-03", starts_at: null, member: null, reason: "Fully booked" },
+  ];
+  expect(timesOf(rows)).toEqual({ days: { "2026-11-02": ["2026-11-02T14:00:00.000Z", "2026-11-02T15:00:00.000Z"] }, reasons: { "2026-11-03": "Fully booked" } });
+});
+
+// Task R5c-1: a group's page reads its business and the calendars it books; anything else is the same "not available"
+test("a group's view: the business, the group and each calendar it books, with a personal calendar's first name", () => {
+  expect(parseGroupView(null)).toBeNull();
+  expect(parseGroupView({ business: "Northside", name: "Book with us", calendars: [] })).toBeNull();
+  expect(
+    parseGroupView({
+      client_id: 7, business: "Northside", timezone: "America/Chicago", logo_url: null, phone: "+13125550100", name: "Book with us", description: null,
+      calendars: [{ slug: "diagnostic-visit", name: "Diagnostic visit", description: null, duration_min: 60, price_cents: 8900, person: null }, { slug: "x", name: "" }, { slug: "install", name: "Install estimate", duration_min: 45, price_cents: null, person: "Dana" }],
+    }),
+  ).toEqual({
+    business: "Northside", phone: "+13125550100", logoUrl: null, name: "Book with us", description: null,
+    calendars: [
+      { slug: "diagnostic-visit", name: "Diagnostic visit", description: null, durationMin: 60, priceCents: 8900, person: null },
+      { slug: "install", name: "Install estimate", description: null, durationMin: 45, priceCents: null, person: "Dana" },
+    ],
+  });
 });

@@ -97,6 +97,18 @@ export const bookingView = cache(async (client: string, calendar: string): Promi
 
 export type MonthTimes = { days: Record<string, string[]>; reasons: Record<string, string> };
 
+/** The slot engine's rows by the visitor's days: each free start once and in order (Task R5c-1: a round robin calendar has a row for each
+ *  member free then; the page never says who), and why a day has none. */
+export function timesOf(rows: { day: string; starts_at: string | null; reason: string | null }[]): MonthTimes {
+  const starts: Record<string, Set<string>> = {};
+  const reasons: Record<string, string> = {};
+  for (const row of rows) {
+    if (row.starts_at) (starts[row.day] ??= new Set()).add(new Date(row.starts_at).toISOString());
+    else if (row.reason) reasons[row.day] = row.reason;
+  }
+  return { days: Object.fromEntries(Object.entries(starts).map(([day, set]) => [day, [...set].sort()])), reasons };
+}
+
 /** The calendar's free starts from `from` to `to` (at most 62 days, the engine's bound), by the visitor's days, and why a day has none.
  *  Task R5b-3: with a change link's token, the times its booking may move to (its own person and length, its own time not taken). */
 export async function freeTimes(view: BookingView, from: string, to: string, zone: string, change?: string): Promise<MonthTimes> {
@@ -105,14 +117,33 @@ export async function freeTimes(view: BookingView, from: string, to: string, zon
     ? await admin.rpc("booking_change_slots", { p_hash: tokenHash(change), p_from: from, p_to: to, p_tz: zone })
     : await admin.rpc("calendar_slots_service", { p_calendar: view.calendarId, p_from: from, p_to: to, p_tz: zone });
   if (error) throw Object.assign(new Error("Could not read the free times"), { code: error.code });
-  const days: Record<string, string[]> = {};
-  const reasons: Record<string, string> = {};
-  for (const row of data ?? []) {
-    if (row.starts_at) (days[row.day] ??= []).push(new Date(row.starts_at).toISOString());
-    else if (row.reason) reasons[row.day] = row.reason;
-  }
-  return { days, reasons };
+  return timesOf(data ?? []);
 }
+
+// ---------------------------------------------------------------- a group's page (/b/<client>/g/<group>, Task R5c-1)
+
+export type GroupCalendar = { slug: string; name: string; description: string | null; durationMin: number; priceCents: number | null; person: string | null };
+export type GroupView = { business: string; phone: string | null; logoUrl: string | null; name: string; description: string | null; calendars: GroupCalendar[] };
+
+export function parseGroupView(v: unknown): GroupView | null {
+  if (!isRecord(v) || !text(v.business) || !text(v.name) || !Array.isArray(v.calendars)) return null;
+  const calendars = v.calendars.flatMap((c): GroupCalendar[] =>
+    isRecord(c) && text(c.slug) && SLUG.test(c.slug as string) && text(c.name)
+      ? [{ slug: c.slug as string, name: c.name as string, description: text(c.description), durationMin: whole(c.duration_min) ?? 30, priceCents: whole(c.price_cents), person: text(c.person) }]
+      : [],
+  );
+  if (calendars.length === 0) return null;
+  return { business: v.business as string, phone: text(v.phone), logoUrl: text(v.logo_url), name: v.name as string, description: text(v.description), calendars };
+}
+
+/** A group's page by the link's two parts, or null for anything else (the same "not available" page as any link that books nothing). */
+export const groupView = cache(async (client: string, group: string): Promise<GroupView | null> => {
+  if (!SLUG.test(client) || !SLUG.test(group) || client.length > 60 || group.length > 60) return null;
+  const admin = createAdminSupabase();
+  const { data, error } = await admin.rpc("booking_group_view", { p_client: client, p_group: group });
+  if (error) throw Object.assign(new Error("Could not read the booking page"), { code: error.code });
+  return parseGroupView(data);
+});
 
 export type PageMonth = { month: string; prevMonth: string | null; nextMonth: string | null; today: string; times: MonthTimes };
 
@@ -242,9 +273,10 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   const view = input.once ? await onceBookingView(input.once) : await bookingView(input.client, input.calendar);
   if (!view) return refused(BOOKING_WORDS.unavailable, { gone: true });
   const endsAt = new Date(Date.parse(input.startsAt) + view.durationMin * 60_000).toISOString();
-  const booked = (change: string | null): BookAnswer => ({
+  // Task R5c-1: with, the first name of whoever took it (a round robin calendar's person is chosen at booking; nothing names them before)
+  const booked = (change: string | null, withWhom: string | null = null): BookAnswer => ({
     ok: true,
-    booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email", change, uid: eventUid(change ?? newLinkToken().token), sequence: 0 },
+    booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email", change, uid: eventUid(change ?? newLinkToken().token), sequence: 0, with: withWhom },
   });
   // a filled hidden field (a bot) gets the booked answer (with links that read expired), and nothing is stored or counted
   if (input.trap !== "") return booked(newLinkToken().token);
@@ -286,7 +318,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   if (error?.code === "CR020") return refused(BOOKING_WORDS.sensitive);
   if (error?.code === "BK025") return refused(BOOKING_WORDS.expired, { gone: true }); // a one-time link spent or out of date meanwhile
   if (error) return failed(error.code);
-  const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null } | null;
+  const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null; with?: string | null } | null;
   // Task R5b-3: the booking's reschedule and cancel links, shown on the booked step (the same links its messages carry)
   const change = made?.appointment_id ? await changeTokenFor(scopedDb(admin, view.clientId), view.clientId, made.appointment_id) : null;
   // the confirmation link (Confirm new bookers) goes after the answer, so no booker waits on it or can time it
@@ -294,7 +326,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
     const link = { contactId: made.contact_id, appointmentId: made.appointment_id, channel: made.confirm, token: confirm.token };
     after(() => sendConfirm(admin, view, link, input.startsAt, input.timeZone));
   }
-  return booked(change);
+  return booked(change, text(made?.with));
 }
 
 // The appointment's change token, or null (logged by its code) when it could not be kept: the booked step then shows no change links.
@@ -505,7 +537,7 @@ export async function moveOnPage(raw: unknown): Promise<BookAnswer> {
   if (error) return moveFailed(error.code);
   if (data) return refused(BOOKING_WORDS.moveFailed, { gone: true }); // closed or expired meanwhile
   const endsAt = new Date(Date.parse(startsAt) + (Date.parse(now.endsAt) - Date.parse(now.startsAt))).toISOString();
-  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token), sequence: moveSequence() } };
+  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token), sequence: moveSequence(), with: null } };
 }
 
 export type CancelOutcome = "cancelled" | "gone" | "ip" | "failed";

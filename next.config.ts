@@ -102,6 +102,7 @@ const nextConfig: NextConfig = {
       { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
       { source: "/b/:path*", headers: BOOKING_PAGES }, // the public booking page and its posts (Task R5b-2)
       { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/:calendar", headers: EMBEDDED_BOOKING }, // Task R5b-3: the embed
+      { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/g/:group", headers: EMBEDDED_BOOKING }, // Task R5c-1: a group's page
       // the token pages (one-time, confirmation, reschedule and cancel links) are never indexed and never framed
       { source: TOKEN_PAGES, headers: [...BOOKING_PAGES, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
     ];

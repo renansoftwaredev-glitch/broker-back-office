@@ -75,6 +75,9 @@ export const BOOKING_WORDS = {
   cancelInstead: "Cancel instead",
   closed: "This booking can no longer be changed online",
   closedText: "To change or cancel it now, contact the business.",
+  // Task R5c-1: the confirmation says who took the booking (never named before); a group's page lists what it books
+  withLabel: "With",
+  groupPick: "What would you like to book?",
   expired: "This link has expired",
   expiredText: "To change or confirm a booking, contact the business.",
 } as const;
@@ -157,7 +160,7 @@ export type BookingQuestion = { key: string; label: string; type: string; option
 // id in a calendar file; a move answers the same with no `reminders`. Fix round 1 (m7): `sequence`, the calendar file's (0 when booked,
 // moveSequence when moved).
 export type BookAnswer =
-  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number } }
+  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number; with: string | null } }
   | { ok: false; error: string; fieldErrors?: Record<string, string>; taken?: string[]; gone?: boolean };
 
 // ---------------------------------------------------------------- consent (D15): two separate boxes, never ticked for the visitor

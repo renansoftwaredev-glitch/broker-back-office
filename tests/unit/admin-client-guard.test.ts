@@ -480,6 +480,7 @@ const BOOKING_DIRECT_CALLS = [
   "src/lib/booking/server.ts: rpc booking_change_view",
   "src/lib/booking/server.ts: rpc booking_confirm_use",
   "src/lib/booking/server.ts: rpc booking_confirm_view",
+  "src/lib/booking/server.ts: rpc booking_group_view", // Task R5c-1: a group's page
   "src/lib/booking/server.ts: rpc booking_once_view",
   "src/lib/booking/server.ts: rpc booking_page_book",
   "src/lib/booking/server.ts: rpc booking_page_lead",

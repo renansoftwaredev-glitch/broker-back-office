@@ -515,6 +515,8 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
                 <span className="meta block font-normal">{zoneTitle(booked.timeZone)}</span>
               </Row>
               <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceAmount(service.priceCents)].filter(Boolean).join(", ")}</Row>
+              {/* Task R5c-1: who took it, said only now (a round robin calendar's person is chosen at booking) */}
+              {booked.with && <Row term={BOOKING_WORDS.withLabel}>{booked.with}</Row>}
               <Row term={BOOKING_WORDS.whereLabel}>{service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}</Row>
               {booked.reminders && <Row term={BOOKING_WORDS.remindersLabel}>{booked.reminders === "text" ? BOOKING_WORDS.remindersText : BOOKING_WORDS.remindersEmail}</Row>}
             </dl>
