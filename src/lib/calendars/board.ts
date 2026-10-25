@@ -38,7 +38,13 @@ export const BOARD_WORDS = {
   close: "Close this appointment",
   notesHint: "Only your team sees notes.",
   noCalendars: "You are not on any calendar of this business yet. An owner or admin adds people in Settings, Calendars.",
-  roundRobinSoon: "Round robin and class calendars take bookings here soon.",
+  roundRobinSoon: "Class calendars take bookings here soon.",
+  // Task R5c-1: round robin, and C193 (an appointment whose person left the account keeps them, flagged, with Reassign)
+  roundRobinNext: "The next free person in line takes it.",
+  left: "Assigned to someone who left this account",
+  reassign: "Reassign",
+  reassignTo: "Give it to",
+  reassignNone: "Nobody else is on this calendar yet. Add people in Settings, Calendars.",
   record: "Record a past visit", // fix round 1 (EN386 (1))
 } as const;
 
@@ -250,14 +256,19 @@ export type BoardAppointment = {
   canChange: boolean; // the member may change it (staff: their own calendars', EN pattern; the database checks again)
   canMove: boolean; // booked or confirmed, on a calendar with its person: moves to that person's free times
   google: string | null; // Task R5b-4: googleSyncWords ("Added to Google Calendar"), null while write-back is off for it
+  left: boolean; // Task R5c-1 (C193): its person no longer reaches the client (the team does not have them)
+  reassign: { userId: string; email: string }[] | null; // owners and admins: who it may go to (a round robin one, or a flagged one ahead); else null
 };
 
 // ---------------------------------------------------------------- names, counts and reads (fix round 1: M2, M5)
 
-type Named = Pick<BoardAppointment, "title" | "status" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person">;
-/** An appointment's full name for assistive tech, starting with the name the block shows (WCAG 2.5.3). */
+type Named = Pick<BoardAppointment, "title" | "status" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person"> & { left?: boolean };
+/** An appointment's full name for assistive tech, starting with the name the block shows (WCAG 2.5.3); Task R5c-1: flagged when its person left. */
 export const appointmentName = (a: Named) =>
-  [a.contact?.name ?? a.title, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`, a.person && `with ${a.person.email}`, (STATUS_WORDS[a.status] ?? a.status).toLowerCase()]
+  [
+    a.contact?.name ?? a.title, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`,
+    a.person && (a.left ? BOARD_WORDS.left.toLowerCase() : `with ${a.person.email}`), (STATUS_WORDS[a.status] ?? a.status).toLowerCase(),
+  ]
     .filter(Boolean)
     .join(", ");
 /** The phone agenda's row shows its time first, so its name does too. */

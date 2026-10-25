@@ -15,15 +15,18 @@ import {
   calendarSlots,
   cancelAppointment,
   deleteCalendar,
+  deleteCalendarGroup,
   deleteOverride,
   deleteSchedule,
   deleteService,
   duplicateCalendar,
   listCalendars,
   moveAppointment,
+  reassignAppointment,
   reorderServices,
   saveAppointmentNotes,
   saveCalendar,
+  saveCalendarGroup,
   saveCalendarPreferences,
   saveOverride,
   saveSchedule,
@@ -58,6 +61,8 @@ test("saveCalendar sends the settings by their column names, a new one with no i
       search_listed: false, confirm_new_bookers: false, started_leads: true, questions: [],
       // Task R5b-3: the customer's changes, left out: reschedule and cancel online until 24 hours before [A], no message of its own
       allow_cancel: true, allow_reschedule: true, change_hours: 24, change_message: null,
+      // Task R5c-1: round robin's mode, left out: by priority
+      rr_mode: "availability",
     },
   });
   expect(refresh).toHaveBeenCalledOnce();
@@ -254,12 +259,13 @@ test("moveAppointment and cancelAppointment send the id with the new time or the
 });
 
 test("listCalendars puts each calendar's members, and each schedule's hours and dates, with it", async () => {
-  fake.ok("calendars.select", [{ id: 9, name: "Visit" }]);
+  fake.ok("calendars.select", [{ id: 9, name: "Visit", group_id: 2 }]);
   fake.ok("calendar_members.select", [{ calendar_id: 9, user_id: SAM, schedule_id: 3, priority: 1, daily_max: null }, { calendar_id: 8, user_id: SAM, schedule_id: 3, priority: 1, daily_max: null }]);
   fake.ok("services.select", [{ id: 5, name: "Diagnostic visit" }]);
   fake.ok("availability_schedules.select", [{ id: 3, name: "My week", timezone: "America/Chicago", owner_user_id: SAM }]);
   fake.ok("availability_rules.select", [{ schedule_id: 3, weekday: 1, opens: "09:00:00", closes: "17:00:00" }]);
   fake.ok("availability_overrides.select", [{ id: 4, schedule_id: 3, starts_on: "2026-12-24" }]);
+  fake.ok("calendar_groups.select", [{ id: 2, name: "Book with us", slug: "book" }]); // Task R5c-1: each group with its calendars
   const listed = await listCalendars({ clientId: 7 });
   expect(listed).toMatchObject({
     ok: true,
@@ -267,6 +273,7 @@ test("listCalendars puts each calendar's members, and each schedule's hours and 
       calendars: [{ id: 9, members: [{ calendar_id: 9, user_id: SAM }] }],
       services: [{ id: 5 }],
       schedules: [{ id: 3, rules: [{ weekday: 1 }], overrides: [{ id: 4 }] }],
+      groups: [{ id: 2, calendarIds: [9] }],
     },
   });
   expect(fake.one("calendars.select").filters).toContainEqual(["eq", "client_id", 7]);
@@ -374,4 +381,56 @@ test("duplicateCalendar makes the copy, then gives it the same people; a copy wh
   expect(fake.all("rpc.calendar_members_set")).toHaveLength(0);
   fake.fail("rpc.calendar_save", failure("23505"));
   expect(await duplicateCalendar({ calendar, members })).toEqual({ ok: false, error: "That link name is already used by another calendar of this business." });
+});
+
+// ---------------------------------------------------------------- Task R5c-1: round robin, groups, reassign
+
+test("saveCalendar sends round robin's mode: by priority or equal turns", async () => {
+  fake.ok("rpc.calendar_save", 31);
+  await saveCalendar({ ...calendar, rrMode: "equal" });
+  expect(fake.one("rpc.calendar_save").payload).toMatchObject({ p_calendar: { rr_mode: "equal" } });
+  expect(await saveCalendar({ ...calendar, rrMode: "fastest" as never })).toMatchObject({ ok: false, fieldErrors: { rrMode: "Choose who gets each booking" } });
+});
+
+test("setCalendarMembers sends each person's priority and daily max", async () => {
+  fake.ok("rpc.calendar_members_set", null);
+  await setCalendarMembers({ calendarId: 9, members: [{ userId: SAM, scheduleId: 4, priority: 3, dailyMax: 6 }] });
+  expect(fake.one("rpc.calendar_members_set").payload).toEqual({ p_calendar: 9, p_members: [{ user_id: SAM, schedule_id: 4, priority: 3, daily_max: 6 }] });
+});
+
+test("saveCalendarGroup sends the group by its column names and its calendars; a taken link part and staff read in words", async () => {
+  fake.ok("rpc.calendar_group_save", 12);
+  const group = { clientId: 7, name: " Book with us ", slug: "book", description: "", active: true, calendarIds: [3, 4] };
+  expect(await saveCalendarGroup(group)).toEqual({ ok: true, data: { id: 12 } });
+  expect(fake.one("rpc.calendar_group_save").payload).toEqual({
+    p_client_id: 7, p_id: null, p_group: { name: "Book with us", slug: "book", description: null, active: true }, p_calendars: [3, 4],
+  });
+  expect(refresh).toHaveBeenCalledOnce();
+  fake.fail("rpc.calendar_group_save", failure("23505"));
+  expect(await saveCalendarGroup({ ...group, id: 12 })).toEqual({ ok: false, error: "That link name is already used by another group of this business." });
+  fake.fail("rpc.calendar_group_save", failure("CR007"));
+  expect(await saveCalendarGroup(group)).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  fake.reset();
+  expect(await saveCalendarGroup({ ...group, slug: "Book Now" })).toMatchObject({ ok: false, fieldErrors: { slug: "Use lower-case letters, numbers and dashes" } });
+  expect(await saveCalendarGroup({ ...group, calendarIds: [3, 3] })).toMatchObject({ ok: false, fieldErrors: { calendarIds: "Choose each calendar once" } });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test("deleteCalendarGroup sends the id", async () => {
+  fake.ok("rpc.calendar_group_delete", null);
+  expect(await deleteCalendarGroup({ id: 12 })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.calendar_group_delete").payload).toEqual({ p_id: 12 });
+});
+
+test("reassignAppointment sends the appointment and the person; someone not free then, or not on the calendar, reads in words", async () => {
+  fake.ok("rpc.appointment_reassign", null);
+  expect(await reassignAppointment({ id: 41, memberId: SAM })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.appointment_reassign").payload).toEqual({ p_id: 41, p_member: SAM });
+  for (const code of ["BK026", "BK007", "CR038", "CR007", "BK006"]) {
+    fake.fail("rpc.appointment_reassign", failure(code));
+    expect(await reassignAppointment({ id: 41, memberId: SAM })).toEqual({ ok: false, error: CODE_MESSAGES[code] });
+  }
+  fake.reset();
+  expect(await reassignAppointment({ id: 41, memberId: "Sam" })).toMatchObject({ ok: false, fieldErrors: { memberId: "Choose a team member" } });
+  expect(fake.calls).toHaveLength(0);
 });

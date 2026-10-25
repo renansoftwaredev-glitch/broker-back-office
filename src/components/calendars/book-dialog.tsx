@@ -130,7 +130,8 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
         ? await moveAppointment({ id: move.id, startsAt: when })
         : await bookAppointment({
             calendarId: cal.id, startsAt: when, ...booker, serviceId: cal.services.length > 0 ? serviceId : null,
-            memberId: chosen === "other" ? null : (slot?.member ?? null), notes: text("book-notes"), dealId: ctx.dealId ?? null, timeZone, anyway,
+            // Task R5c-1: a round robin calendar chooses its person itself (its order, at booking)
+            memberId: chosen === "other" || cal.type === "round_robin" ? null : (slot?.member ?? null), notes: text("book-notes"), dealId: ctx.dealId ?? null, timeZone, anyway,
           });
       if (result.ok) {
         close();
@@ -216,11 +217,11 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
           </p>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {(slots ?? []).map((s) => (
-              <SlotChoice key={s.startsAt} value={s.startsAt} checked={chosen === s.startsAt} label={s.label} name={cal && cal.members.length > 1 ? `${s.label} with ${email(s.member)}` : s.label} onPick={(v) => (setChosen(v), setAsk(null))} />
+              <SlotChoice key={s.startsAt} value={s.startsAt} checked={chosen === s.startsAt} label={s.label} name={cal && cal.members.length > 1 && cal.type !== "round_robin" ? `${s.label} with ${email(s.member)}` : s.label} onPick={(v) => (setChosen(v), setAsk(null))} />
             ))}
             {!move && <SlotChoice value="other" checked={chosen === "other"} label="Another time" name="Another time" onPick={(v) => (setChosen(v), setAsk(null))} />}
           </div>
-          {slot && cal && cal.members.length > 1 && <p className="meta">{`With ${email(slot.member)}`}</p>}
+          {slot && cal && cal.members.length > 1 && (cal.type === "round_robin" && !move ? <p className="meta">{BOARD_WORDS.roundRobinNext}</p> : <p className="meta">{`With ${email(slot.member)}`}</p>)}
           {chosen === "other" && (
             <div className="flex max-w-56 flex-col gap-1.5">
               <label htmlFor="book-time" className="text-sm font-medium">

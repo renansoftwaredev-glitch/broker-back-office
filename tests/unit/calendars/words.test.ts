@@ -4,7 +4,12 @@ import {
   CALENDAR_TYPES,
   CALENDAR_WORDS,
   LOCATION_KINDS,
+  PRIORITIES,
+  RR_MODES,
   bookingSoon,
+  hasBookingPage,
+  nextUpWords,
+  priorityLabel,
   clockWords,
   durationWords,
   overrideWords,
@@ -17,10 +22,24 @@ import { claimProblems } from "@/lib/funding/claims";
 
 // Settings → Calendars (Task R5a-2): the words the screens show, in one place, each passing claimProblems.
 describe("calendar words", () => {
-  it("names the four types with one plain line each; round robin and class say their booking opens soon (R5c)", () => {
+  it("names the four types with one plain line each; class says its booking opens soon (R5c-2), round robin books (R5c-1)", () => {
     expect(CALENDAR_TYPES.map((t) => t.label)).toEqual(["Personal", "Round robin", "Class", "Service menu"]);
     expect(CALENDAR_TYPES.find((t) => t.key === "round_robin")?.explain).toBe("A team shares one link. Each booking goes to the next free person.");
-    expect(["personal", "round_robin", "class", "service_menu"].filter((t) => bookingSoon(t))).toEqual(["round_robin", "class"]);
+    expect(["personal", "round_robin", "class", "service_menu"].filter((t) => bookingSoon(t))).toEqual(["class"]);
+    expect(["personal", "round_robin", "class", "service_menu"].filter((t) => hasBookingPage(t))).toEqual(["personal", "round_robin"]);
+  });
+
+  // Task R5c-1: round robin's priorities, its two modes (one plain sentence each) and who gets the next booking
+  it("says a member's priority, the two round robin modes and who gets the next booking", () => {
+    expect(PRIORITIES).toEqual([{ value: 1, label: "High" }, { value: 2, label: "Medium" }, { value: 3, label: "Low" }]);
+    expect([1, 2, 3, 7].map(priorityLabel)).toEqual(["High", "Medium", "Low", "Low"]);
+    expect(RR_MODES.map((m) => m.key)).toEqual(["availability", "equal"]);
+    expect(RR_MODES[0]!.explain).toBe("The person with the highest priority who is free at that time gets it. A tie goes to whoever had fewer bookings here in the last 30 days.");
+    expect(RR_MODES[1]!.explain).toBe("Everyone gets the same number of bookings over time. Someone who joins starts level with the person who has the fewest.");
+    expect(nextUpWords(["Marcus Bell", "Luis Ortega"])).toBe("Who gets the next booking: Marcus Bell, if free at the time booked; then Luis Ortega.");
+    expect(nextUpWords(["Marcus Bell", "Luis Ortega", "Dana Reyes"])).toBe("Who gets the next booking: Marcus Bell, if free at the time booked; then Luis Ortega, then Dana Reyes.");
+    expect(nextUpWords(["Dana Reyes"])).toBe("Who gets the next booking: Dana Reyes, if free at the time booked.");
+    expect(nextUpWords([])).toBe("Who gets the next booking: nobody yet. Add people first.");
   });
 
   it("makes a link name from a name, and a free one for a copy", () => {
@@ -78,6 +97,9 @@ describe("calendar words", () => {
       ...CALENDAR_TYPES.flatMap((t) => [t.label, t.explain]),
       ...LOCATION_KINDS.map((k) => k.label),
       ...CALENDAR_COLORS.map((c) => c.label),
+      ...PRIORITIES.map((p) => p.label),
+      ...RR_MODES.flatMap((m) => [m.label, m.explain]),
+      nextUpWords(["Ana", "Bo"]),
     ];
     expect(all.length).toBeGreaterThan(20);
     for (const text of all) expect(claimProblems(text), text).toEqual([]);

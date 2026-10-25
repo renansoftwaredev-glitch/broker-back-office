@@ -65,6 +65,7 @@ const calendarSchema = z
     allowReschedule: z.boolean().default(true),
     changeHours: whole(0, 720).default(24),
     changeMessage: optionalText(500),
+    rrMode: z.enum(["availability", "equal"], "Choose who gets each booking").default("availability"), // Task R5c-1: round robin's mode
   })
   .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
 
@@ -77,6 +78,7 @@ const calendarRow = (data: z.output<typeof calendarSchema>) => ({
   location_text: data.locationText ?? null, active: data.active, color: data.color, search_listed: data.searchListed,
   confirm_new_bookers: data.confirmNewBookers, started_leads: data.startedLeads, questions: data.questions,
   allow_cancel: data.allowCancel, allow_reschedule: data.allowReschedule, change_hours: data.changeHours, change_message: data.changeMessage ?? null,
+  rr_mode: data.rrMode,
 });
 const calendarSaveFailure = (error: { code?: string; message?: string }) =>
   error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
@@ -192,21 +194,60 @@ export async function duplicateCalendar(input: z.input<typeof duplicateSchema>):
   });
 }
 
+// ---------------------------------------------------------------- groups (Task R5c-1, D7: one link for several calendars)
+
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const groupSchema = z.object({
+  clientId: recordId(),
+  id: recordId().nullish(),
+  name: requiredText("Name the group", 80),
+  slug: z.string().trim().min(1, "Enter the link name").max(60, "Use 60 characters or fewer").regex(SLUG, "Use lower-case letters, numbers and dashes"),
+  description: optionalText(1000),
+  active: z.boolean(),
+  calendarIds: z.array(recordId()).max(50, "Choose 50 calendars or fewer").refine((ids) => new Set(ids).size === ids.length, "Choose each calendar once"),
+});
+
+/** Creates a group (no id) or saves it, with exactly these calendars (owners and admins). Returns its id. */
+export async function saveCalendarGroup(input: z.input<typeof groupSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(groupSchema, input);
+    const { data: id, error } = await supabase.rpc("calendar_group_save", {
+      p_client_id: data.clientId,
+      p_id: idOrNew(data.id),
+      p_group: { name: data.name, slug: data.slug, description: data.description ?? null, active: data.active },
+      p_calendars: data.calendarIds,
+    });
+    if (error) throw error.code === "23505" ? fail("That link name is already used by another group of this business.") : dbFailure(error, "save the group");
+    return done({ id: id as number });
+  });
+}
+
+/** Deletes a group: its link stops working, its calendars stay. */
+export async function deleteCalendarGroup(input: z.input<typeof idOnly>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { error } = await supabase.rpc("calendar_group_delete", { p_id: data.id });
+    if (error) throw dbFailure(error, "delete the group");
+    return done(true as const);
+  });
+}
+
 const clientOnly = z.object({ clientId: recordId() });
 
 /** The client's calendars (with their members), services and schedules (with their hours and overrides), as the member may read them. */
 export async function listCalendars(input: z.input<typeof clientOnly>) {
   return attempt(async () => {
     const { data, supabase } = await begin(clientOnly, input);
-    const [calendars, members, services, schedules, rules, overrides] = await Promise.all([
+    const [calendars, members, services, schedules, rules, overrides, groups] = await Promise.all([
       supabase.from("calendars").select("*").eq("client_id", data.clientId).order("name"),
-      supabase.from("calendar_members").select("calendar_id, user_id, schedule_id, priority, daily_max").eq("client_id", data.clientId).order("priority"),
+      supabase.from("calendar_members").select("calendar_id, user_id, schedule_id, priority, daily_max").eq("client_id", data.clientId).order("priority").order("id"),
       supabase.from("services").select("*").eq("client_id", data.clientId).order("sort").order("name"),
       supabase.from("availability_schedules").select("id, name, timezone, owner_user_id").eq("client_id", data.clientId).order("name"),
       supabase.from("availability_rules").select("schedule_id, weekday, opens, closes").eq("client_id", data.clientId).order("weekday").order("opens"),
       supabase.from("availability_overrides").select("*").eq("client_id", data.clientId).order("starts_on"),
+      supabase.from("calendar_groups").select("id, name, slug, description, active, sort, updated_at").eq("client_id", data.clientId).order("sort").order("name"), // Task R5c-1
     ]);
-    for (const read of [calendars, members, services, schedules, rules, overrides]) if (read.error) throw dbFailure(read.error, "load the calendars");
+    for (const read of [calendars, members, services, schedules, rules, overrides, groups]) if (read.error) throw dbFailure(read.error, "load the calendars");
     return {
       ok: true as const,
       data: {
@@ -217,6 +258,7 @@ export async function listCalendars(input: z.input<typeof clientOnly>) {
           rules: rules.data!.filter((r) => r.schedule_id === s.id),
           overrides: overrides.data!.filter((o) => o.schedule_id === s.id),
         })),
+        groups: groups.data!.map((g) => ({ ...g, calendarIds: calendars.data!.filter((c) => c.group_id === g.id).map((c) => c.id) })),
       },
     };
   });
@@ -476,6 +518,19 @@ export async function moveAppointment(input: z.input<typeof moveSchema>): Promis
     if (appointment?.calendar_id) await freshBusy(supabase, userId, appointment.calendar_id, data.startsAt);
     const { error } = await supabase.rpc("appointment_move", { p_id: data.id, p_starts_at: data.startsAt });
     if (error) throw dbFailure(error, "move the appointment");
+    return done(true as const);
+  });
+}
+
+const reassignSchema = z.object({ id: recordId(), memberId: person });
+
+/** Task R5c-1: gives a booked appointment ahead to someone else who is free then (owners and admins; the database checks the time again).
+ *  The new person is told, and the Google Calendar event follows. */
+export async function reassignAppointment(input: z.input<typeof reassignSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(reassignSchema, input);
+    const { error } = await supabase.rpc("appointment_reassign", { p_id: data.id, p_member: data.memberId });
+    if (error) throw dbFailure(error, "reassign the appointment");
     return done(true as const);
   });
 }

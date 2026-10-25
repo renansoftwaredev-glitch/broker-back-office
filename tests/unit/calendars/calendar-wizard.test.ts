@@ -63,3 +63,37 @@ test("the booking rules step: the page's switches and its questions", () => {
   expect(saved.match(/<input type="checkbox"[^>]*checked=""[^>]*>Field \d/g)).toHaveLength(5);
   expect(saved).toMatch(/<input type="checkbox"[^>]*disabled=""[^>]*>Field 5/);
 });
+
+// Task R5c-1: a round robin calendar's people step: each person's priority (High, Medium, Low) and daily max, the mode switch with one
+// plain sentence on each mode, and the "Who gets the next booking" line (the saved order, from calendar_next_up).
+test("round robin: priorities, daily max, the two modes and who gets the next booking", () => {
+  const ana = "11111111-1111-1111-1111-111111111111";
+  const bo = "22222222-2222-2222-2222-222222222222";
+  const data = {
+    clientId: 7, services: [], businessHours: [], defaultZone: "America/Chicago", defaultInterval: 30, fields: [],
+    schedules: [{ id: 4, name: "Ana's hours", timezone: "America/Chicago", owner_user_id: ana, rules: [], overrides: [] }, { id: 5, name: "Bo's hours", timezone: "America/Chicago", owner_user_id: bo, rules: [], overrides: [] }],
+    team: [{ userId: ana, email: "ana@example.test", role: "owner" as const }, { userId: bo, email: "bo@example.test", role: "staff" as const }],
+    busy: { client: "none" as const, seen: [], account: null },
+    nextUp: { 9: [bo, ana] },
+  };
+  const calendar = {
+    id: 9, name: "Visits", slug: "visits", type: "round_robin", owner_user_id: null, color: "blue", active: true, description: null, service_id: null,
+    duration_min: 60, location_kind: "in_person", location_text: null, slot_interval_min: 30, buffer_before_min: 0, buffer_after_min: 0, min_notice_min: 0,
+    max_days_ahead: 60, daily_cap: null, rr_mode: "equal",
+    members: [{ calendar_id: 9, user_id: ana, schedule_id: 4, priority: 1, daily_max: null }, { calendar_id: 9, user_id: bo, schedule_id: 5, priority: 3, daily_max: 4 }],
+  } as never;
+  const html = renderToStaticMarkup(createElement(CalendarWizard, { dialog: { current: null }, calendar, startStep: 3, data, onDone: () => undefined, onClose: () => undefined }));
+  // the mode: two radios, each with its sentence, equal chosen
+  expect(html).toMatch(/<input type="radio"[^>]*name="rr-mode" checked="" value="equal"/);
+  expect(html).toContain("Everyone gets the same number of bookings over time.");
+  expect(html).toContain("The person with the highest priority who is free at that time gets it.");
+  // each person's priority and daily max, named for them
+  expect(html).toMatch(/<select id="cal-priority-22222222-2222-2222-2222-222222222222"[^>]*aria-label="Priority of bo@example.test"/);
+  expect(html).toMatch(/<option value="3" selected="">Low<\/option>/);
+  expect(html).toMatch(/<input[^>]*id="cal-max-22222222-2222-2222-2222-222222222222"[^>]*value="4"/);
+  expect(html).toContain("Who gets the next booking: bo@example.test, if free at the time booked; then ana@example.test.");
+  expect(html).toContain("The booking page never names who will take a booking; the confirmation says who.");
+  // a new round robin calendar: the order from its priorities (nobody has a booking yet)
+  const fresh = renderToStaticMarkup(createElement(CalendarWizard, { dialog: { current: null }, calendar: null, startStep: 3, data, onDone: () => undefined, onClose: () => undefined }));
+  expect(fresh).not.toContain("Who gets the next booking");
+});

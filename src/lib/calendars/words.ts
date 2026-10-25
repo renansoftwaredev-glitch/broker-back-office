@@ -45,8 +45,23 @@ export const CALENDAR_WORDS = {
   questions: "Questions the booking page asks",
   questionsHint: "Up to 5 of this business's contact fields. Answers are optional and go into the booking's notes.",
   noFields: "This business has no contact fields to ask about.",
-  // R5c: round robin and class booking
+  // R5c-2: class booking (round robin books since R5c-1)
   typeSoon: "Booking for this type opens soon",
+  // Task R5c-1: round robin
+  rrMode: "Who gets each booking",
+  priority: "Priority",
+  dailyMax: "Most a day",
+  dailyMaxHint: "Leave empty for the calendar's own limit.",
+  rrPage: "The booking page never names who will take a booking; the confirmation says who.",
+  // Task R5c-1 (D7): groups, one link for several calendars
+  groupsIntro: "One link where customers pick a calendar first: a service, a person or a team. Then they book it as on its own page.",
+  newGroup: "New group",
+  noGroups: "No groups yet. A group puts several calendars behind one link.",
+  groupCalendars: "Calendars in this group",
+  groupCalendarsHint: "Customers see the ones that take bookings. A calendar is in one group at most; ticking it here moves it from another.",
+  groupOff: "Off: its link shows that the page is not available.",
+  groupEmpty: "No calendar of this group takes bookings yet, so its link shows that the page is not available.",
+  groupDeleteBody: "Its link stops working. Its calendars stay, with their own links.",
   // carry from R5a-1: a calendar no one takes bookings on shows no times
   noPeople: "Add people so customers can book this calendar",
   addPeople: "Add people",
@@ -89,6 +104,7 @@ export const TABS = [
   { key: "calendars", words: "Calendars" },
   { key: "services", words: "Services" },
   { key: "availability", words: "Availability" },
+  { key: "groups", words: "Groups" }, // Task R5c-1 (D7)
   { key: "preferences", words: "Preferences" },
 ] as const;
 export type Tab = (typeof TABS)[number]["key"];
@@ -100,10 +116,33 @@ export const CALENDAR_TYPES: { key: CalendarType; label: string; explain: string
   { key: "service_menu", label: "Service menu", explain: "Customers pick a service first, then a time." },
 ];
 export const typeLabel = (type: string): string => CALENDAR_TYPES.find((t) => t.key === type)?.label ?? type;
-/** Round robin and class calendars can be made now; booking on them comes with R5c. */
-export const bookingSoon = (type: string): boolean => type === "round_robin" || type === "class";
-/** Task R5b-2: the calendars the public booking page books today (R5c adds round robin, class and service menu). */
-export const hasBookingPage = (type: string): boolean => type === "personal";
+/** Class calendars can be made now; booking on them comes with R5c-2 (round robin books since R5c-1). */
+export const bookingSoon = (type: string): boolean => type === "class";
+/** The calendars the public booking page books: personal (Task R5b-2) and round robin (Task R5c-1); class and service menu come later. */
+export const hasBookingPage = (type: string): boolean => type === "personal" || type === "round_robin";
+
+// Task R5c-1: a round robin member's priority (the database keeps 1 to 10, 1 the highest; the screens write 1, 2 and 3) and the two modes.
+export const PRIORITIES = [
+  { value: 1, label: "High" },
+  { value: 2, label: "Medium" },
+  { value: 3, label: "Low" },
+] as const;
+export const priorityLabel = (priority: number): string => (priority <= 1 ? "High" : priority === 2 ? "Medium" : "Low");
+export type RoundRobinMode = "availability" | "equal";
+export const RR_MODES: { key: RoundRobinMode; label: string; explain: string }[] = [
+  {
+    key: "availability",
+    label: "By priority",
+    explain: "The person with the highest priority who is free at that time gets it. A tie goes to whoever had fewer bookings here in the last 30 days.",
+  },
+  { key: "equal", label: "Equal turns", explain: "Everyone gets the same number of bookings over time. Someone who joins starts level with the person who has the fewest." },
+];
+/** Settings' preview line: the people in the order the next booking tries them (calendar_next_up). */
+export function nextUpWords(names: string[]): string {
+  const [first, ...rest] = names;
+  if (!first) return "Who gets the next booking: nobody yet. Add people first.";
+  return `Who gets the next booking: ${first}, if free at the time booked${rest.length ? `; then ${rest.join(", then ")}` : ""}.`;
+}
 
 // Task R5b-3: "Copy embed code": the calendar's own page in an iframe for the business's site (any site may frame /b/<client>/<calendar>),
 // named for screen readers and as wide as its place.

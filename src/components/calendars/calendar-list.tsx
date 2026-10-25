@@ -17,8 +17,8 @@ import { CalendarsHead, CalendarTabs, type CalendarRow, ConfirmDelete, emailOf, 
 
 // The Calendars tab (Task R5a-2, the approved mockup): search and filters (status, type, owner), then each calendar with its booking link,
 // type and people, length, status, last change and its actions: Edit, Copy link, Copy embed and ⋮ (Duplicate, Turn off or on, Delete).
-// Task R5b-2: a personal calendar's line under its name is its booking link (/b/<client>/<calendar>), which Copy link copies; round robin,
-// class and service menu calendars get theirs with R5c, so those say so instead of copying a dead link. Task R5b-3: Copy embed code copies
+// Task R5b-2: a personal calendar's line under its name is its booking link (/b/<client>/<calendar>), which Copy link copies (Task R5c-1:
+// a round robin one too); class and service menu calendars get theirs later, so those say so instead of copying a dead link. Task R5b-3: Copy embed code copies
 // an iframe of the calendar's page for the business's site, and ⋮ Copy one-time link a link that books it once within 7 days.
 
 type Open = { calendar: CalendarRow | null; step: number; n: number } | null;
@@ -27,8 +27,8 @@ const UPDATED = (timeZone: string) => new Intl.DateTimeFormat("en-US", { month: 
 const people = (c: CalendarRow) => (c.type === "personal" ? (c.owner_user_id ? [c.owner_user_id] : []) : c.members.map((m) => m.user_id));
 
 // The page's title, its line (`intro`) and the tabs are drawn here, so the New calendar button sits beside the title, as in the mockup.
-export function CalendarList({ calendars, data, timeZone, now, intro, base, servicesCount, notice, bookingBase }: {
-  calendars: CalendarRow[]; data: WizardData; timeZone: string; now: string; intro: string; base: string; servicesCount: number;
+export function CalendarList({ calendars, data, timeZone, now, intro, base, servicesCount, groupsCount, notice, bookingBase }: {
+  calendars: CalendarRow[]; data: WizardData; timeZone: string; now: string; intro: string; base: string; servicesCount: number; groupsCount?: number;
   notice?: ReactNode; // Task R5b-1: the Google busy times line or banner, under the title
   bookingBase: string; // Task R5b-2: the client's booking links' start, "https://<app>/b/<client>/"
 }) {
@@ -111,6 +111,7 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
           searchListed: c.search_listed, confirmNewBookers: c.confirm_new_bookers, startedLeads: c.started_leads,
           questions: c.questions.filter((k) => data.fields.some((f) => f.key === k)),
           allowCancel: c.allow_cancel, allowReschedule: c.allow_reschedule, changeHours: c.change_hours, changeMessage: c.change_message ?? "",
+          rrMode: c.rr_mode === "equal" ? "equal" : "availability",
         },
         members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })),
       }),
@@ -206,7 +207,7 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
         </Button>
       </CalendarsHead>
       {notice}
-      <CalendarTabs base={base} current="calendars" counts={{ calendars: calendars.length, services: servicesCount }} />
+      <CalendarTabs base={base} current="calendars" counts={{ calendars: calendars.length, services: servicesCount, groups: groupsCount }} />
       <Panel tab="calendars">
       {calendars.length === 0 ? (
         <EmptyState icon={CalendarPlus} title="No calendars yet">{CALENDAR_WORDS.none}</EmptyState>

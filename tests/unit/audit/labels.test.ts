@@ -54,6 +54,7 @@ const CODES = [
   ...["calendars", "services", "availability_schedules", "availability_overrides"].flatMap((table) => ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`)),
   "settings.calendar_members.update", "calendar.turned_off", "calendar.turned_on",
   "appointment.recorded", // Task R5a-3 fix round 1: appointment_record (a past visit)
+  ...["insert", "update", "delete"].map((op) => `settings.calendar_groups.${op}`), // Task R5c-1: the settings trigger on calendar_groups
   "business_audit.deleted", "audit_optout.added", "audit_optout.removed", // Audit Task 3: business_audit_delete and business_audit_optout_set
 ];
 
@@ -135,7 +136,7 @@ test("plan actions read in words", () => {
 test("a code without a label never shows a dotted code (Task 98-4c), and the Settings area is settings, client, ghl and connection", () => {
   expect(auditLabel("grant.created")).toBe("Another change");
   expect(auditLabel("grant.created")).not.toContain(".");
-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(54); // Task 85b: signing templates and their fields, 3 each; Task 71: scoring rules, 3; Task 92-11: client.files_removed; Task R5a-2: 4 calendar tables, 3 each, and a calendar's people
+  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(57); // Task 85b: signing templates and their fields, 3 each; Task 71: scoring rules, 3; Task 92-11: client.files_removed; Task R5a-2: 4 calendar tables, 3 each, and a calendar's people; Task R5c-1: calendar groups, 3
   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);
@@ -194,4 +195,8 @@ test("calendar settings read in words, and About names the calendar, service, sc
   expect(auditPlace("calendars", 7)).toBe("/clients/7/settings/calendars");
   expect(auditPlace("services", 7)).toBe("/clients/7/settings/calendars?tab=services");
   expect(auditPlace("availability_overrides", 7)).toBe("/clients/7/settings/calendars?tab=availability");
+  // Task R5c-1: a group
+  expect(auditLabel("settings.calendar_groups.insert")).toBe("Added a calendar group");
+  expect(aboutWords("calendar_groups", [{ name: "Book with us" }])).toBe("Calendar group: Book with us");
+  expect(auditPlace("calendar_groups", 7)).toBe("/clients/7/settings/calendars?tab=groups");
 });

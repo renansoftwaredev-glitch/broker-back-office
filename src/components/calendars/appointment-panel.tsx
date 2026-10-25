@@ -1,13 +1,13 @@
 "use client";
 
-import { ArrowLeft, CalendarClock, CalendarSync, CircleCheck, Clock, MapPin, User, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, CalendarSync, CircleCheck, Clock, MapPin, TriangleAlert, User, UserRoundCog, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { control, FormError, SelectField, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markAppointment } from "@/lib/actions/appointments";
-import { cancelAppointment, saveAppointmentNotes } from "@/lib/actions/calendars";
+import { cancelAppointment, reassignAppointment, saveAppointmentNotes } from "@/lib/actions/calendars";
 import { BOARD_WORDS, type BoardAppointment, dayShort, STATUS_WORDS, tint } from "@/lib/calendars/board";
 import { Modal, openModal } from "./shared";
 
@@ -15,7 +15,8 @@ import { Modal, openModal } from "./shared";
 // (Save status; a cancelled one can be set on again unless its time was booked since, BK019); Move (the Book dialog on its own calendar and
 // person) and Cancel (with a reason, appointment_cancel); the contact's phone and email, the service and its price; the deal; the team's
 // notes; how it was booked, and whether it is in Google Calendar (Task R5b-4); and the contact page. Staff see the buttons only on
-// appointments they may change (the database checks again).
+// appointments they may change (the database checks again). Task R5c-1: an appointment whose person left the account is flagged; owners and
+// admins Reassign it (or any round robin booking ahead) to someone free then (appointment_reassign checks; the new person is told).
 // From 1280 px it is the board's right-hand column, below the board under that, and on a phone it takes the screen with a way back.
 export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCancelled, say }: {
   a: BoardAppointment;
@@ -117,6 +118,13 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCa
         </p>
       )}
       {a.cancelReason && <p className="meta">{`Cancelled: ${a.cancelReason}`}</p>}
+      {a.left && (
+        <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2.5 text-[0.8125rem] leading-5 text-warning">
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {BOARD_WORDS.left}
+        </p>
+      )}
+      {a.reassign && <Reassign key={a.id} a={a} name={name} say={say} />}
       {a.canChange && open && (
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="outline" disabled={!a.canMove} onClick={onMove}>
@@ -220,6 +228,32 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCa
         />
       )}
     </aside>
+  );
+}
+
+// Task R5c-1: Reassign, a person and a button (a plain form; the database checks the person is free then, BK026 otherwise).
+function Reassign({ a, name, say }: { a: BoardAppointment; name: string; say: (words: string) => void }) {
+  const choices = a.reassign ?? [];
+  const [to, setTo] = useState(choices[0]?.userId ?? "");
+  const { busy, error, submit } = useSubmit();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if ((await submit(() => reassignAppointment({ id: a.id, memberId: to }))) === null) return;
+    say(`${name}: given to ${choices.find((c) => c.userId === to)?.email ?? "them"}.`);
+  }
+  if (choices.length === 0) return <p className="meta">{BOARD_WORDS.reassignNone}</p>;
+  return (
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
+      <SelectField label={BOARD_WORDS.reassignTo} id="appointment-reassign" value={to} onChange={(e) => setTo(e.target.value)} error={error}>
+        {choices.map((c) => (
+          <option key={c.userId} value={c.userId}>{c.email}</option>
+        ))}
+      </SelectField>
+      <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={busy}>
+        <UserRoundCog aria-hidden="true" />
+        {BOARD_WORDS.reassign}
+      </Button>
+    </form>
   );
 }
 

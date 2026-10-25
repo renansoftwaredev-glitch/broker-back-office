@@ -18,6 +18,7 @@ export type Listed = Extract<Awaited<ReturnType<typeof listCalendars>>, { ok: tr
 export type CalendarRow = Listed["calendars"][number];
 export type ServiceRow = Listed["services"][number];
 export type ScheduleRow = Listed["schedules"][number];
+export type GroupRow = Listed["groups"][number]; // Task R5c-1
 export type HoursRow = { weekday: number; opens: string; closes: string };
 export type Team = TeamMember[];
 

@@ -179,7 +179,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // same as one that does not exist (no oracle).
   BK001: "That time was just taken. Pick another time.",
   BK002: "This calendar was not found, or it is turned off.",
-  BK003: "Round robin and class calendars cannot take bookings yet.",
+  BK003: "Class calendars cannot take bookings yet.",
   BK004: "Choose a range of 62 days or fewer.",
   BK005: "Choose a contact, or enter a name with a phone number or an email.",
   BK006: "This appointment was not found, or it is already cancelled or over.",
@@ -206,6 +206,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK022: "Only its person, people on its calendar, and owners and admins can change this appointment.",
   // Task R5b-1: a member's booking of a time busy in the person's Google Calendar (never booked anyway)
   BK023: "That time is busy in Google Calendar. Pick another time.",
+  // Task R5c-1: a reassign to someone who has another booking then, is busy in Google, is off or at their daily limit
+  BK026: "That person is not free then. Choose someone else.",
   // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
   BA001: "Audits run in the agency's own account.",
   BA002: "This site asked not to be read.",

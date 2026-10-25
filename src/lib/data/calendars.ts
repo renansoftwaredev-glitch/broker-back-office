@@ -9,7 +9,8 @@ import { getClientTeam } from "./team";
 // Settings → Calendars and My availability (Task R5a-2): the client's calendars, services and schedules (listCalendars, through row-level
 // security), its team, its business hours (a new schedule starts from them, EN372), its calendar preferences and the zones to choose from;
 // Task R5b-1: its Google busy times (the Google connection and whom it last showed), read through row-level security as well; Task
-// R5b-2: its contact fields (a booking page's questions) and its booking links' start; Task R5b-4: whether bookings go to Google Calendar.
+// R5b-2: its contact fields (a booking page's questions) and its booking links' start; Task R5b-4: whether bookings go to Google Calendar;
+// Task R5c-1: its groups (listCalendars) and who gets each round robin calendar's next booking.
 export async function getCalendarSettings(clientId: number) {
   const supabase = await createServerSupabase();
   const [listed, team, hours, prefs, google, seen, fields] = await Promise.all([
@@ -24,6 +25,10 @@ export async function getCalendarSettings(clientId: number) {
   ]);
   if (!listed.ok) throw new Error(`could not load the calendars (${listed.error})`);
   const client = row(prefs, "load the calendar preferences")!; // .single(): a client it reaches (getClient ran first)
+  // Task R5c-1: who gets each round robin calendar's next booking, in order (calendar_next_up counts its bookings)
+  const robins = listed.data.calendars.filter((c) => c.type === "round_robin");
+  const orders = await Promise.all(robins.map((c) => supabase.rpc("calendar_next_up", { p_calendar: c.id })));
+  const nextUp = Object.fromEntries(robins.map((c, i) => [c.id, (row(orders[i]!, "load who gets the next booking") as string[] | null) ?? []]));
   return {
     ...listed.data,
     team,
@@ -42,5 +47,7 @@ export async function getCalendarSettings(clientId: number) {
     write: writeOf(row(google, "load the Google connection")), // Task R5b-4: bookings added to Google Calendar
     fields: rows(fields, "load the contact fields"),
     bookingBase: appUrl(`/b/${client.booking_slug}/`), // Task R5b-2: the start of each personal calendar's booking link
+    nextUp, // Task R5c-1
+    groupBase: appUrl(`/b/${client.booking_slug}/g/`), // Task R5c-1: the start of each group's link
   };
 }

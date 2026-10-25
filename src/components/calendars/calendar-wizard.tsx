@@ -7,7 +7,10 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveCalendar, saveSchedule, setCalendarMembers } from "@/lib/actions/calendars";
 import { PERSON_BUSY_WORDS, personBusy, type Busy } from "@/lib/calendars/busy";
-import { bookingSoon, CALENDAR_COLORS, CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, durationWords, LOCATION_KINDS, type LocationKind, slugify } from "@/lib/calendars/words";
+import {
+  bookingSoon, CALENDAR_COLORS, CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, durationWords, LOCATION_KINDS, type LocationKind, nextUpWords,
+  PRIORITIES, RR_MODES, type RoundRobinMode, slugify,
+} from "@/lib/calendars/words";
 import { cn } from "cn";
 import { type CalendarRow, emailOf, type HoursRow, Modal, type ScheduleRow, type ServiceRow, startingHours, type Team } from "./shared";
 
@@ -15,16 +18,20 @@ import { type CalendarRow, emailOf, type HoursRow, Modal, type ScheduleRow, type
 // hours, and the booking rules. Nothing is saved until the last step (or Save, when editing); a refusal opens the step its field is on.
 // A person put on the calendar with "their own hours, new" gets a schedule of their own from the business hours first (EN372).
 
-type Person = { userId: string; scheduleId: string }; // scheduleId: a schedule's id, or "new"
+// Task R5c-1: a round robin calendar's people each have a priority (High, Medium, Low) and a daily max, and the calendar its mode (by
+// priority or equal turns, one sentence each) with who gets the next booking.
+// scheduleId: a schedule's id, or "new"; priority 1 (High) to 3 (Low), kept as saved for every type; dailyMax: "" for the calendar's own
+type Person = { userId: string; scheduleId: string; priority: number; dailyMax: string };
 type Draft = {
   type: CalendarType; name: string; slug: string; slugTouched: boolean; description: string; serviceId: string; durationMin: string;
   locationKind: LocationKind; locationText: string; color: CalendarColor; ownerUserId: string; people: Person[];
   slotIntervalMin: string; bufferBeforeMin: string; bufferAfterMin: string; minNoticeMin: string; maxDaysAhead: string; dailyCap: string; active: boolean;
   searchListed: boolean; confirmNewBookers: boolean; startedLeads: boolean; questions: string[]; // Task R5b-2: the booking page
   allowReschedule: boolean; allowCancel: boolean; changeHours: string; changeMessage: string; // Task R5b-3: changes by the customer
+  rrMode: RoundRobinMode; // Task R5c-1
 };
 const STEP_WORDS = ["", CALENDAR_WORDS.step1, CALENDAR_WORDS.step2, CALENDAR_WORDS.step3, CALENDAR_WORDS.step4];
-const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4, questions: 4, changeHours: 4, changeMessage: 4 };
+const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, rrMode: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4, questions: 4, changeHours: 4, changeMessage: 4 };
 const stepOf = (field: string) => FIELD_STEP[field.split(".")[0]!] ?? 2;
 const TYPE_ICONS: Record<CalendarType, LucideIcon> = { personal: User, round_robin: Users, class: UsersRound, service_menu: List };
 
@@ -32,6 +39,7 @@ export type WizardData = {
   clientId: number; services: ServiceRow[]; schedules: ScheduleRow[]; team: Team; businessHours: HoursRow[]; defaultZone: string; defaultInterval: number;
   busy: Busy; // Task R5b-1: each person's Google busy times, in words on the people step
   fields: { key: string; label: string }[]; // Task R5b-2: the client's contact fields, the questions a booking page may ask
+  nextUp?: Record<number, string[]>; // Task R5c-1: each saved round robin calendar's people in the order the next booking tries them
 };
 
 /** The schedules a person can book on: their own and the business's. */
@@ -45,17 +53,18 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
       type: "personal", name: "", slug: "", slugTouched: false, description: "", serviceId: "", durationMin: "60", locationKind: "in_person", locationText: "",
       color: "blue", ownerUserId: "", people: [], slotIntervalMin: String(data.defaultInterval), bufferBeforeMin: "0", bufferAfterMin: "0", minNoticeMin: "120",
       maxDaysAhead: "60", dailyCap: "", active: true, searchListed: false, confirmNewBookers: false, startedLeads: true, questions: [],
-      allowReschedule: true, allowCancel: true, changeHours: "24", changeMessage: "",
+      allowReschedule: true, allowCancel: true, changeHours: "24", changeMessage: "", rrMode: "availability",
     };
   return {
     type: calendar.type as CalendarType, name: calendar.name, slug: calendar.slug, slugTouched: true, description: calendar.description ?? "",
     serviceId: text(calendar.service_id), durationMin: String(calendar.duration_min), locationKind: calendar.location_kind as LocationKind,
     locationText: calendar.location_text ?? "", color: calendar.color as CalendarColor, ownerUserId: calendar.owner_user_id ?? "",
-    people: calendar.members.map((m) => ({ userId: m.user_id, scheduleId: String(m.schedule_id) })),
+    people: calendar.members.map((m) => ({ userId: m.user_id, scheduleId: String(m.schedule_id), priority: m.priority, dailyMax: text(m.daily_max) })),
     slotIntervalMin: String(calendar.slot_interval_min), bufferBeforeMin: String(calendar.buffer_before_min), bufferAfterMin: String(calendar.buffer_after_min),
     minNoticeMin: String(calendar.min_notice_min), maxDaysAhead: String(calendar.max_days_ahead), dailyCap: text(calendar.daily_cap), active: calendar.active,
     searchListed: calendar.search_listed, confirmNewBookers: calendar.confirm_new_bookers, startedLeads: calendar.started_leads, questions: calendar.questions,
     allowReschedule: calendar.allow_reschedule, allowCancel: calendar.allow_cancel, changeHours: String(calendar.change_hours), changeMessage: calendar.change_message ?? "",
+    rrMode: calendar.rr_mode === "equal" ? "equal" : "availability",
   };
 }
 
@@ -81,7 +90,14 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const set = (patch: Partial<Draft>) => setD((now) => ({ ...now, ...patch }));
   const service = data.services.find((s) => String(s.id) === d.serviceId);
-  const people: Person[] = d.type === "personal" ? (d.ownerUserId ? [{ userId: d.ownerUserId, scheduleId: d.people.find((p) => p.userId === d.ownerUserId)?.scheduleId ?? firstHours(data.schedules, d.ownerUserId) }] : []) : d.people;
+  const owner = d.people.find((p) => p.userId === d.ownerUserId);
+  const people: Person[] =
+    d.type === "personal"
+      ? d.ownerUserId ? [{ userId: d.ownerUserId, scheduleId: owner?.scheduleId ?? firstHours(data.schedules, d.ownerUserId), priority: owner?.priority ?? 1, dailyMax: owner?.dailyMax ?? "" }] : []
+      : d.people;
+  const roundRobin = d.type === "round_robin";
+  const newPerson = (userId: string): Person => ({ userId, scheduleId: firstHours(data.schedules, userId), priority: 1, dailyMax: "" });
+  const setPerson = (userId: string, patch: Partial<Person>) => set({ people: d.people.map((p) => (p.userId === userId ? { ...p, ...patch } : p)) });
 
   // once the step with a refused field is drawn, focus goes to the first field in error
   useEffect(() => {
@@ -89,7 +105,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
   }, [step, fieldErrors, formRef]);
 
   async function save() {
-    const members: { userId: string; scheduleId: number }[] = [];
+    const members: { userId: string; scheduleId: number; priority: number; dailyMax: number | null }[] = [];
     for (const person of people) {
       let scheduleId = Number(person.scheduleId);
       if (person.scheduleId === "new") {
@@ -100,9 +116,9 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         if (!made) return setStep(3);
         scheduleId = made.id;
         // a retry books on the schedule just made, not a second one
-        setD((now) => ({ ...now, people: [...now.people.filter((p) => p.userId !== person.userId), { userId: person.userId, scheduleId: String(made.id) }] }));
+        setD((now) => ({ ...now, people: [...now.people.filter((p) => p.userId !== person.userId), { ...person, scheduleId: String(made.id) }] }));
       }
-      members.push({ userId: person.userId, scheduleId });
+      members.push({ userId: person.userId, scheduleId, priority: person.priority, dailyMax: person.dailyMax.trim() === "" ? null : Number(person.dailyMax) });
     }
     let refused: string[] = [];
     const saved = await submit(async () => {
@@ -114,7 +130,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         locationKind: d.locationKind, locationText: d.locationKind === "customer_address" ? "" : d.locationText, active: d.active, color: d.color,
         // a question whose field was deleted since is dropped (the database refuses a key the client has no field for)
         searchListed: d.searchListed, confirmNewBookers: d.confirmNewBookers, startedLeads: d.startedLeads, questions: d.questions.filter((k) => data.fields.some((f) => f.key === k)),
-        allowReschedule: d.allowReschedule, allowCancel: d.allowCancel, changeHours: Number(d.changeHours), changeMessage: d.changeMessage,
+        allowReschedule: d.allowReschedule, allowCancel: d.allowCancel, changeHours: Number(d.changeHours), changeMessage: d.changeMessage, rrMode: d.rrMode,
       });
       if (!result.ok) refused = Object.keys(result.fieldErrors ?? {});
       return result;
@@ -287,7 +303,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                       label="Their hours"
                       schedules={data.schedules}
                       person={people[0]!}
-                      onChange={(scheduleId) => set({ people: [{ userId: d.ownerUserId, scheduleId }] })}
+                      onChange={(scheduleId) => set({ people: [{ ...people[0]!, scheduleId }] })}
                     />
                   )}
                 </div>
@@ -306,7 +322,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                               aria-describedby={`cal-busy-${m.userId}`} // fix round 1, m7: their Google busy times, read with the checkbox
                               checked={!!on}
                               onChange={(e) =>
-                                set({ people: e.target.checked ? [...d.people, { userId: m.userId, scheduleId: firstHours(data.schedules, m.userId) }] : d.people.filter((p) => p.userId !== m.userId) })
+                                set({ people: e.target.checked ? [...d.people, newPerson(m.userId)] : d.people.filter((p) => p.userId !== m.userId) })
                               }
                             />
                             {m.email}
@@ -318,8 +334,36 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                               hideLabel
                               schedules={data.schedules}
                               person={on}
-                              onChange={(scheduleId) => set({ people: d.people.map((p) => (p.userId === m.userId ? { ...p, scheduleId } : p)) })}
+                              onChange={(scheduleId) => setPerson(m.userId, { scheduleId })}
                             />
+                          )}
+                          {on && roundRobin && (
+                            <>
+                              <select
+                                id={`cal-priority-${m.userId}`}
+                                aria-label={`Priority of ${m.email}`}
+                                value={String(Math.min(on.priority, 3))}
+                                onChange={(e) => setPerson(m.userId, { priority: Number(e.target.value) })}
+                                className="h-9 rounded-md border border-input bg-card px-3 text-sm"
+                              >
+                                {PRIORITIES.map((p) => (
+                                  <option key={p.value} value={p.value}>{p.label}</option>
+                                ))}
+                              </select>
+                              <input
+                                id={`cal-max-${m.userId}`}
+                                type="number"
+                                inputMode="numeric"
+                                min={1}
+                                max={200}
+                                placeholder={CALENDAR_WORDS.dailyMax}
+                                aria-label={`${CALENDAR_WORDS.dailyMax} for ${m.email}`}
+                                aria-describedby="cal-max-hint"
+                                value={on.dailyMax}
+                                onChange={(e) => setPerson(m.userId, { dailyMax: e.target.value })}
+                                className="h-9 w-28 rounded-md border border-input bg-card px-3 text-sm"
+                              />
+                            </>
                           )}
                           <span id={`cal-busy-${m.userId}`} className="meta basis-full pl-6">{PERSON_BUSY_WORDS[personBusy(data.busy, m.userId)]}</span>
                         </li>
@@ -328,6 +372,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                   </ul>
                 </fieldset>
               )}
+              {roundRobin && <RoundRobin d={d} saved={calendar ? data.nextUp?.[calendar.id] : undefined} team={data.team} onMode={(rrMode) => set({ rrMode })} />}
               {people.some((p) => p.scheduleId === "new") && <p className="meta">{CALENDAR_WORDS.newHoursHint}</p>}
               {people.length === 0 && <Note warn>{CALENDAR_WORDS.noPeople}</Note>}
               <FormError id="cal-members-error" message={err("members")} />
@@ -463,6 +508,30 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         </div>
       </form>
     </Modal>
+  );
+}
+
+// Task R5c-1: the mode switch, each with its sentence; the daily max's hint; who gets the next booking (the saved calendar's order, read
+// from calendar_next_up, which counts its bookings; a new calendar shows it once made) and that the booking page names nobody before.
+function RoundRobin({ d, saved, team, onMode }: { d: Draft; saved: string[] | undefined; team: Team; onMode: (mode: RoundRobinMode) => void }) {
+  return (
+    <>
+      <p id="cal-max-hint" className="meta">{CALENDAR_WORDS.dailyMaxHint}</p>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-sm font-medium">{CALENDAR_WORDS.rrMode}</legend>
+        {RR_MODES.map((m) => (
+          <label key={m.key} className="flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 has-checked:border-primary has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
+            <input type="radio" name="rr-mode" value={m.key} checked={d.rrMode === m.key} onChange={() => onMode(m.key)} className="mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline-none" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-medium">{m.label}</span>
+              <span className="meta">{m.explain}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {saved && <p className="text-sm [overflow-wrap:anywhere]">{nextUpWords(saved.filter((id) => d.people.some((p) => p.userId === id)).map((id) => emailOf(team, id)))}</p>}
+      <p className="meta">{CALENDAR_WORDS.rrPage}</p>
+    </>
   );
 }
 

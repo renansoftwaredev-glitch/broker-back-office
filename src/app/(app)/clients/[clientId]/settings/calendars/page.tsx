@@ -1,6 +1,7 @@
 import { AppLink } from "@/components/app-link";
 import { CalendarList } from "@/components/calendars/calendar-list";
 import { GoogleBusyNotice, GoogleWriteNotice } from "@/components/calendars/google-busy";
+import { Groups } from "@/components/calendars/groups";
 import { CalendarPreferences } from "@/components/calendars/preferences";
 import { Schedules } from "@/components/calendars/schedules";
 import { Services } from "@/components/calendars/services";
@@ -14,6 +15,7 @@ export const metadata = { title: "Calendars" };
 // Settings → Business → Calendars (Task R5a-2; spec R5a; Rulings EN368, EN372; the approved mockup design/mocks/r5/settings-calendars.html):
 // the Calendars, Services, Availability and Preferences tabs, each its own address (?tab=). Owners and admins manage them; the database
 // refuses anyone else (the calendar functions and clients' update policy). Staff are pointed to My availability, their own hours.
+// Task R5c-1: the Groups tab (one link for several calendars), and round robin's "Who gets the next booking" (nextUp) in the wizard.
 export default async function CalendarsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/calendars">) {
   const clientId = parseId((await params).clientId);
   const asked = param((await searchParams).tab);
@@ -48,6 +50,7 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
           data={{
             clientId, services: settings.services, schedules: settings.schedules, team: settings.team, businessHours: settings.businessHours,
             defaultZone: settings.defaultZone, defaultInterval: settings.preferences.slotIntervalMin, busy: settings.busy, fields: settings.fields,
+            nextUp: settings.nextUp,
           }}
           bookingBase={settings.bookingBase}
           notice={busy}
@@ -56,14 +59,16 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
           intro={intro}
           base={base}
           servicesCount={settings.services.length}
+          groupsCount={settings.groups.length}
         />
       ) : (
         <>
           <CalendarsHead intro={intro} />
           {busy}
-          <CalendarTabs base={base} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length }} />
+          <CalendarTabs base={base} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length, groups: settings.groups.length }} />
           <Panel tab={tab}>
             {tab === "services" && <Services clientId={clientId} services={settings.services} calendars={settings.calendars} />}
+            {tab === "groups" && <Groups clientId={clientId} groups={settings.groups} calendars={settings.calendars} groupBase={settings.groupBase} />}
             {tab === "availability" && (
               <Schedules
                 clientId={clientId}

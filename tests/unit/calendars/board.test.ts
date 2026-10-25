@@ -135,6 +135,8 @@ describe("calendar board", () => {
     };
     expect(appointmentName(a)).toBe("Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, booked");
     expect(agendaName(a, "America/Chicago")).toBe("8:00 AM, Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, booked");
+    // Task R5c-1 (C193): an appointment whose person left the account is flagged in its name too
+    expect(appointmentName({ ...a, left: true })).toBe("Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, assigned to someone who left this account, booked");
   });
 
   it("reads ids in chunks, and says when a view stopped at its cap (fix round 1, M5)", () => {

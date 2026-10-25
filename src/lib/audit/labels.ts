@@ -27,6 +27,7 @@ const SETTINGS = {
   services: "a service",
   availability_schedules: "a schedule",
   availability_overrides: "a special date",
+  calendar_groups: "a calendar group", // Task R5c-1 (D7)
 } as const;
 const VERBS = { insert: "Added", update: "Changed", delete: "Deleted" } as const;
 
@@ -222,6 +223,7 @@ const OBJECTS: Record<string, { words: string; page?: string; name?: string }> =
   services: { words: "Service", page: "settings/calendars?tab=services", name: "name" },
   availability_schedules: { words: "Schedule", page: "settings/calendars?tab=availability", name: "name" },
   availability_overrides: { words: "Special date", page: "settings/calendars?tab=availability", name: "label" },
+  calendar_groups: { words: "Calendar group", page: "settings/calendars?tab=groups", name: "name" }, // Task R5c-1
   appointments: { words: "Appointment", page: "calendar?view=list", name: "title" },
 };
 export const objectWords = (type: string | null): string => (type ? (OBJECTS[type]?.words ?? humanize(type)) : "");

@@ -28,7 +28,7 @@ import { getClientTeam } from "./team";
 // too (the brief's rule, as the database's): owners and admins see and book every calendar of the client; staff see the calendars they are
 // on, their appointments and any appointment assigned to them, and book only on their own calendars (appointment_book refuses others, CR007).
 type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
-const BOOKABLE = new Set(["personal", "service_menu"]); // round robin and class book in R5c (BK003)
+const BOOKABLE = new Set(["personal", "service_menu", "round_robin"]); // Task R5c-1: round robin books; class in R5c-2 (BK003)
 const ROWS = 1000; // [A] appointments a grid view reads; the list says when there are more
 export const LIST_ROWS = 500;
 const ID_CHUNK = 200; // [A] ids an `in (...)` read takes at once
@@ -164,6 +164,14 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
     const deal = a.opportunity_id ? dealById.get(a.opportunity_id) : undefined;
     const open = a.status === "booked" || a.status === "confirmed";
     const canChange = mayChange({ calendarId: a.calendar_id, assignedUserId: a.assigned_user_id }, viewer);
+    // Task R5c-1 (C193): its person left the account (the team no longer has them); owners and admins reassign a round robin booking ahead,
+    // or a flagged one: to someone on its calendar while it is on, else to anyone on the client (appointment_reassign checks they are free)
+    const left = !!a.assigned_user_id && !read.emails.has(a.assigned_user_id);
+    const ahead = open && Date.parse(a.starts_at) > now.getTime();
+    const choices = cal?.active ? cal.members.filter((m) => read.emails.has(m)) : [...read.emails.keys()];
+    const reassign = read.admin && ahead && (left || cal?.type === "round_robin")
+      ? choices.filter((m) => m !== a.assigned_user_id).map((userId) => ({ userId, email: email(userId) }))
+      : null;
     return {
       id: a.id,
       title: a.title,
@@ -187,6 +195,8 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       canChange,
       canMove: canChange && open && !!cal && !!a.assigned_user_id && cal.active,
       google: googleSyncWords(a, read.admin),
+      left,
+      reassign,
     };
   });
 
