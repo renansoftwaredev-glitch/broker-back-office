@@ -897,6 +897,9 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
         change = { reschedule: open.reschedule === "open" ? links.reschedule : null, cancel: open.cancel === "open" ? links.cancel : null };
       } catch (error) {
         if (linkFailure(error)) throw error; // no app address or link secret: the step holds as for the other links
+        // fix round 1 (M1): the read above showed a change open on the client's own appointment, so a refused token write is the database's
+        // (an outage, a conflict): the retry ladder, never the message without its open links
+        throw new DbError("make the change links", (error as { code?: string }).code);
       }
     }
   }
@@ -1270,6 +1273,12 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   const rendered = await render(ctx, texts, true);
   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel, task: rendered.code === "DRAFT_NOT_APPROVED" });
   const out = { ...(rendered.values as Texts) };
+  // Task C200 fix round 1 (M2, EN422): every line was the sentence of a link it cannot give (a closed change link, no payment link) and
+  // was left out: skipped with its reason, never sent empty
+  if (!out.body.trim()) {
+    line(ctx, "skipped", "NOTHING_LEFT", {});
+    return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  }
   const gate = { channel, purpose, firstSms: false, businessName: ctx.client.name };
   for (const text of sender.fromName === undefined ? Object.values(out) : [...Object.values(out), sender.fromName]) {
     const check = contentCheck(text, gate);

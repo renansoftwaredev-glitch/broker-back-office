@@ -164,6 +164,8 @@ export const REASON_TEXT: Record<string, string> = {
   CLIENT_DELETED: "the client was deleted", // a run paused and an event set aside by Delete client (EN102); a person resumes the run
   WAIT_PASSED: "the date had already passed",
   VISIT_STARTS_FIRST: "the visit starts before texts may go", // a visit's text that quiet hours would hold past its start (Task 30, EN146)
+  // Task C200 fix round 1 (M2, EN422): every line was the sentence of a link it cannot give (a closed change link, no payment link)
+  NOTHING_LEFT: "nothing is left to send once the sentences with links it cannot give are left out",
   WAIT_MAX: "the wait would be longer than its limit",
   WAIT_TIMEOUT: "the time to wait ran out",
   CONDITION_WAIT: "waiting until its conditions are met",
@@ -765,7 +767,7 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
     case "retried":
       return "Retried by a person";
     case "skipped":
-      if (e.reason_code === "VISIT_STARTS_FIRST") return `Skipped: ${reason}`; // this step itself, not the next one
+      if (e.reason_code === "VISIT_STARTS_FIRST" || e.reason_code === "NOTHING_LEFT") return `Skipped: ${reason}`; // this step itself, not the next one
       return e.reason_code ? `Skipped the next step: ${reason}` : "Step skipped by a person";
     case "removed": {
       if (e.reason_code !== "REMOVED_BY_WORKFLOW") return "Removed by a person";

@@ -415,6 +415,8 @@ describe("describeEvent", () => {
       "Could not add them to the other workflow: turn it on and give it a 'Started from a contact' trigger",
     );
     expect(describeEvent(event({ kind: "skipped", reason_code: "WAIT_PASSED" }), ctx)).toBe("Skipped the next step: the date had already passed");
+    // Task C200 fix round 1 (M2): the step itself was skipped
+    expect(describeEvent(event({ kind: "skipped", reason_code: "NOTHING_LEFT" }), ctx)).toBe("Skipped: nothing is left to send once the sentences with links it cannot give are left out");
   });
 
   test("no line ever shows a code", () => {

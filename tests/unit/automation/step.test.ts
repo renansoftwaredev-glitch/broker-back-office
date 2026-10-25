@@ -1578,3 +1578,59 @@ test("a message held because the contact's tags are full holds TAGS_FULL and mak
     { table: "tasks", row: { contact_id: 21, title: "Ana has 50 tags, the most a contact can hold. Remove one so this message can go.", due_at: iso(NOW), engine_key: "tags_full:21" } },
   ]);
 });
+
+// ---------------------------------------------------------------- Task C200 fix round 1: the change links in a message
+
+describe("the change links in a message (Task C200 fix round 1)", () => {
+  const forAppointment = { subject_type: "appointment", subject_id: 9 } as const;
+  const visit = {
+    appointments: (filters: Record<string, unknown>) => ({
+      data: filters.id === 9 ? { id: 9, contact_id: 21, title: "Visit", starts_at: iso(NOW + 3 * 86_400_000), ends_at: iso(NOW + 3 * 86_400_000 + 3_600_000), status: "booked", source: "booking_page", external_id: null } : null,
+    }),
+  };
+  const states = (reschedule: string, cancel: string) => () => ({ data: { reschedule, cancel } });
+  const linked = (id: string, body: string): WorkflowNode => ({ id, type: "action", kind: "send_email", params: { subject: "Your visit", body }, purpose: "transactional" });
+  const text = (id: string, body: string): WorkflowNode => ({ id, type: "action", kind: "send_sms", params: { body }, purpose: "transactional" });
+
+  beforeEach(() => {
+    vi.stubEnv("LINK_TOKEN_SECRET", "unit-step-link-secret-0123456789-abcdef");
+    vi.stubEnv("APP_URL", "https://app.example.test");
+    email.send.mockReset();
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+    sms.send.mockReset();
+    sms.send.mockImplementation(async () => ({ providerId: "p-2" }));
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  // M1: the open link's token could not be written (a short outage): the email never goes without it, the run takes the retry ladder
+  test("a refused read of the change states or write of the change token holds the step on the ladder, and nothing is sent", async () => {
+    const body = "See you soon.\nTo pick a new time online: {{appointment.reschedule_link}}";
+    for (const answers of [
+      { booking_change_states: () => ({ error: { code: "40001" } }) },
+      { booking_change_states: states("open", "open"), booking_change_issue: () => ({ error: { code: "40001" } }) },
+    ]) {
+      const db = stub(answers, null, null, visit);
+      await runStep(context(db.db, [linked("n_mail0001", body), after], forAppointment));
+      expect(email.send).not.toHaveBeenCalled();
+      expect(db.names()).not.toContain("engine_begin");
+      expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1, p_detail: { code: "40001" } });
+    }
+  });
+
+  // M2 (EN422): a message whose every line was a closed change link's sentence is skipped with its reason, never sent empty
+  test("a message left with nothing once the closed links' sentences drop is skipped, with a line that says so", async () => {
+    for (const node of [linked("n_mail0001", "To pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"), text("n_text0001", "Pick a new time here: {{appointment.reschedule_link}}")]) {
+      const db = stub({ booking_change_states: states("closed", "expired") }, null, null, visit);
+      await runStep(context(db.db, [node, after], forAppointment));
+      expect(email.send).not.toHaveBeenCalled();
+      expect(sms.send).not.toHaveBeenCalled();
+      expect(db.names()).not.toContain("engine_begin");
+      expect(db.lines).toEqual([expect.objectContaining({ kind: "skipped", reason_code: "NOTHING_LEFT" })]);
+      expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+    }
+    // one line left: it goes, without the closed one
+    const db = stub({ booking_change_states: states("closed", "expired") }, null, null, visit);
+    await runStep(context(db.db, [linked("n_mail0001", "See you soon.\nTo cancel online: {{appointment.cancel_link}}"), after], forAppointment));
+    expect(email.send.mock.calls.map((c) => (c as unknown as [{ body: string }])[0].body)).toEqual(["See you soon."]);
+  });
+});

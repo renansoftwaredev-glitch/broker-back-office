@@ -154,7 +154,9 @@ function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders)
   const values = message.values ?? {};
   const out = message.rendered ? { ok: true as const, ...texts } : render(texts, context(to, values));
   if (!out.ok) return refused(out.code, { key: out.key });
-  const stored = message.masked ? render(texts, context(to, { ...values, ...message.masked })) : out;
+  // Task C200 fix round 1 (M2, EN422): every line was the sentence of a link it has not got, and was left out: never sent empty
+  if (!out.body.trim()) return refused("NOTHING_LEFT");
+  const stored =message.masked ? render(texts, context(to, { ...values, ...message.masked })) : out;
   if (!stored.ok) return refused(stored.code, { key: stored.key });
   const gate = { channel, purpose: "transactional" as const, firstSms: false, businessName: to.client.name };
   for (const text of [out.subject, out.body]) {

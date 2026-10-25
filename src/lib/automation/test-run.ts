@@ -225,7 +225,12 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
     const authored = fromName === undefined ? Object.values(texts) : [...Object.values(texts), fromName];
     if (lookups.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel, rendered: shown });
     if (renderFailure) return fail(node, spec, renderFailure.code, /^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(renderFailure.key) ? { key: renderFailure.key } : {}, { channel });
-    const gateInput = { channel, purpose: node.purpose, firstSms: false, businessName: lookups.context.client.name };
+    // Task C200 fix round 1 (M2, EN422): nothing left once the sentences of links it cannot give drop: skipped, as the engine skips it
+    if (!rendered.body.trim()) {
+      steps.push({ nodeId: node.id, kind: "skipped", reason: "NOTHING_LEFT", text: `Skipped: ${reasonText("NOTHING_LEFT")}.` });
+      return next;
+    }
+    const gateInput ={ channel, purpose: node.purpose, firstSms: false, businessName: lookups.context.client.name };
     for (const text of fromName === undefined ? Object.values(rendered) : [...Object.values(rendered), fromName]) {
       const check = contentCheck(text, gateInput);
       if (!check.ok) return fail(node, spec, check.code, {}, { task: true, channel, rendered });
