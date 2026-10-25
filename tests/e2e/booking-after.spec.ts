@@ -302,6 +302,10 @@ test.describe.serial("after a booking", () => {
     await bookFirst(frame, { name: "Dee Frame", phone: "(773) 555-0184", email: "dee.frame@example.test" }, Date.now());
     expect(await site.cookies()).toEqual([]);
     expect(sql<{ n: number }>(`select count(*)::int as n from appointments a join contacts k on k.id = a.contact_id where k.email = 'dee.frame@example.test'`)[0]!.n).toBe(1);
+    // fix round 1 (I1): the booked step's change links open in a new tab (their pages are never framed), so they work from the embed too
+    const [moving] = await Promise.all([site.waitForEvent("page"), frame.getByRole("region", { name: "Changes" }).getByRole("link", { name: "Reschedule" }).click()]);
+    await expect(moving).toHaveURL(new RegExp(`/b/reschedule/${TOKEN.source}`));
+    await expect(moving.getByRole("heading", { name: "Pick a new day and time" })).toBeVisible();
     await site.close();
   });
 });

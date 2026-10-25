@@ -564,8 +564,9 @@ function AfterBooking({ booked, service, place }: { booked: Booked; service: Ser
           <h3 id="change-title" className="text-sm font-semibold">{BOOKING_WORDS.changeLabel}</h3>
           <p className="meta">{until(service.changeHours)}</p>
           <div className="flex flex-wrap gap-2">
-            {service.allowReschedule && <a href={links.reschedule} className={link}>{BOOKING_WORDS.reschedule}</a>}
-            {service.allowCancel && <a href={links.cancel} className={link}>{BOOKING_WORDS.cancel}</a>}
+            {/* fix round 1 (I1): a new tab, so they work from the embed too (the token pages are never framed) */}
+            {service.allowReschedule && <a href={links.reschedule} target="_blank" rel="noopener" className={link}>{BOOKING_WORDS.reschedule}</a>}
+            {service.allowCancel && <a href={links.cancel} target="_blank" rel="noopener" className={link}>{BOOKING_WORDS.cancel}</a>}
           </div>
         </section>
       )}
