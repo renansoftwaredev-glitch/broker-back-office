@@ -346,7 +346,7 @@ async function roundRobin(slug: string, people: Member[]): Promise<number> {
 
 test("Task R5c-1: two bookings of one round robin start at once land on two different people", { timeout: 120_000 }, async () => {
   const calendarId = await roundRobin(`rr-race-${stamp}`, [owner, staff]);
-  const when = at(5, "10:00");
+  const when = at(12, "10:00"); // a day no other test of this file books
   const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${when}'::timestamptz, p_contact => ${ana})`, "race-rr", () => book(calendarId, when));
   expect(result).toMatchObject({ ok: true });
   expect(waited, "the second booking waited for the people's locks").toBeGreaterThan(1000);
@@ -356,7 +356,7 @@ test("Task R5c-1: two bookings of one round robin start at once land on two diff
 
 test("Task R5c-1: with one person on it, the second booking of the start is SLOT_TAKEN", { timeout: 120_000 }, async () => {
   const calendarId = await roundRobin(`rr-one-${stamp}`, [staff]);
-  const when = at(6, "10:00");
+  const when = at(13, "10:00");
   const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${when}'::timestamptz, p_contact => ${ana})`, "race-rr-one", () => book(calendarId, when));
   expect(result).toEqual(TAKEN);
   expect(waited).toBeGreaterThan(1000);
