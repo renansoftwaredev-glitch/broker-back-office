@@ -185,15 +185,17 @@ comment on column public.clients.calendar_default_id is
   'The default booking page {{business.booking_link}} points to (Task R5b-3); none or one that takes no bookings: the first one that does.';
 
 -- The path of the booking page {{business.booking_link}} points to ("/b/<client>/<calendar>"): the chosen calendar when its page takes
--- bookings, else the oldest calendar whose page does; null when none does (the caller then uses clients.booking_url). Members read their
--- own clients' only (the same null for any other); the service role (the engine) any client's.
+-- bookings, else the oldest calendar whose page does; null when none does (the caller then uses clients.booking_url). Fix round 1 (m5,
+-- EN410): a client with a booking link saved in Settings, Connections (Calendly, say) keeps it until the owner picks a calendar here: then
+-- only the picked one, while its page takes bookings. Members read their own clients' only (the same null for any other); the service
+-- role (the engine) any client's.
 create function public.client_booking_path(p_client_id bigint) returns text
 language sql stable security definer set search_path = ''
 as $$
   select '/b/' || c.booking_slug || '/' || k.slug
   from public.clients c
   cross join lateral (select x.slug from public.calendars x
-                      where x.client_id = c.id and private.booking_page_open(x)
+                      where x.client_id = c.id and private.booking_page_open(x) and (c.booking_url is null or x.id = c.calendar_default_id)
                       order by (x.id = c.calendar_default_id) desc nulls last, x.id
                       limit 1) k
   where c.id = p_client_id and c.deleted_at is null
@@ -236,13 +238,17 @@ alter table private.booking_confirms add column held boolean not null default fa
 
 -- As in 20261024031503_calendar_page.sql. New: an appointment booked while trifecta.booking_hold is on (booking_page_book, for a new booker
 -- of a calendar that confirms new bookers) emits no appointment.booked, and no appointment.changed while it waits; once it is confirmed
--- (the link, or the team), its appointment.booked goes, then appointment.confirmed. Every other event and line is unchanged.
+-- (the link, or the team), its appointment.booked goes, then appointment.confirmed. Fix round 1 (m1): while it waits it emits no
+-- appointment event at all (a cancel or a no-show of a booking nobody confirmed starts no workflow; the timeline lines stay), a team's
+-- "confirmed" after a cancel releases it too (appointment.booked once), and an unused confirmation link follows a move (until the new
+-- start, or 14 days after it was made, as when it was made). Every other event and line is unchanged.
 create or replace function private.engine_appointment_events() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_words text;
   v_held boolean;
+  v_released boolean := false;
 begin
   if tg_op = 'INSERT' then
     if new.status in ('booked', 'confirmed') and coalesce(current_setting('trifecta.booking_hold', true), '') <> 'on' then
@@ -250,29 +256,38 @@ begin
     end if;
     return null;
   end if;
+  if new.starts_at is distinct from old.starts_at then
+    update private.booking_confirms b set expires_at = least(new.starts_at, b.created_at + interval '14 days')
+    where b.appointment_id = new.id and b.used_at is null;
+  end if;
   v_held := exists (select 1 from private.booking_confirms b where b.appointment_id = new.id and b.held);
-  if v_held and old.status = 'booked' and new.status = 'confirmed' then
+  if v_held and new.status = 'confirmed' and old.status <> 'confirmed' then
     update private.booking_confirms b set held = false where b.appointment_id = new.id;
     perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {}}');
     v_held := false;
+    v_released := true;
   end if;
   if new.starts_at is distinct from old.starts_at and not v_held then
     perform private.engine_emit(new.client_id, 'appointment.changed', 'appointment', new.id, new.contact_id, '{"match": {}}');
   end if;
   if old.status = 'cancelled' and new.status in ('booked', 'confirmed') then
     -- fix round 2 (m4): marked again, so lead scoring (private.apply_scoring) does not count the booking twice; a trigger with no params
-    -- still matches it
-    perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {"again": true}}');
+    -- still matches it. Fix round 1 (m1): none while it waits, nor when it was just released (its appointment.booked went above)
+    if not v_held and not v_released then
+      perform private.engine_emit(new.client_id, 'appointment.booked', 'appointment', new.id, new.contact_id, '{"match": {"again": true}}');
+    end if;
     insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
     values (new.client_id, new.contact_id, new.opportunity_id, 'system',
             jsonb_build_object('text', format('Appointment "%s" booked again%s', new.title, case when new.status = 'confirmed' then ' and confirmed' end)),
             (select auth.uid()));
   end if;
   if new.status is distinct from old.status and new.status <> 'booked' then
-    perform private.engine_emit(new.client_id, 'appointment.' || new.status, 'appointment', new.id, new.contact_id,
-                                case when new.status = 'cancelled'
-                                     then jsonb_build_object('match', jsonb_build_object('late', new.starts_at > now() and new.starts_at <= now() + interval '48 hours'))
-                                     else '{"match": {}}'::jsonb end);
+    if not v_held then -- fix round 1 (m1)
+      perform private.engine_emit(new.client_id, 'appointment.' || new.status, 'appointment', new.id, new.contact_id,
+                                  case when new.status = 'cancelled'
+                                       then jsonb_build_object('match', jsonb_build_object('late', new.starts_at > now() and new.starts_at <= now() + interval '48 hours'))
+                                       else '{"match": {}}'::jsonb end);
+    end if;
     v_words := case new.status when 'no_show' then 'no-show' else new.status end;
     if not (old.status = 'cancelled' and new.status = 'confirmed') then -- that change's one line is "booked again and confirmed" (m4)
       insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
@@ -528,7 +543,8 @@ grant execute on function public.booking_once_view(bytea) to service_role;
 
 -- As in 20261024223817_booking_page.sql, with p_once_hash (a one-time link's sha256, or null: the calendar's own link): the link must be of
 -- this calendar, unused and in date (BK025 otherwise); it is spent with the booking. And Confirm new bookers' hold (section 6): for a new
--- booker, the appointment's events wait for its confirmation. A new signature, so the old one is dropped first (no overload).
+-- booker, the appointment's events wait for its confirmation. Fix round 1 (m6): a contact the booking makes takes the booker's zone. A new
+-- signature, so the old one is dropped first (no overload).
 drop function public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea);
 create function public.booking_page_book(p_calendar bigint, p_starts_at timestamptz, p_booker jsonb, p_timezone text, p_evidence jsonb,
                                          p_confirm_hash bytea, p_once_hash bytea default null) returns jsonb
@@ -551,6 +567,7 @@ declare
   v_bulk text;
   v_hold boolean;
   v_once private.booking_once;
+  v_new boolean;
 begin
   select * into c from public.calendars k where k.id = p_calendar;
   if not private.booking_page_open(c) then
@@ -600,6 +617,7 @@ begin
   select k.id into v_contact from public.contacts k
   where k.client_id = c.client_id and (k.phone = v_phone or k.email_key = lower(v_email))
   order by k.id limit 1;
+  v_new := v_contact is null; -- appointment_book makes the contact (fix round 1, m6)
   -- Confirm new bookers: a booker with no other appointment and no message (the contact appointment_book will match, the same rule, or
   -- none) gets a link, and the appointment's events wait for it (Task R5b-3)
   v_hold := c.confirm_new_bookers and p_confirm_hash is not null
@@ -623,6 +641,11 @@ begin
                                   'booking_page', v_notes, null, p_timezone);
   perform set_config('trifecta.booking_hold', '', true);
   select a.contact_id into v_contact from public.appointments a where a.id = v_id;
+  -- fix round 1 (m6): a contact this booking made takes the booker's zone, so the send gate's quiet hours are theirs; a contact it matched
+  -- keeps its own (EN368: never overwritten), and a zone the contacts check refuses (an offset such as '+05') is left out
+  if v_new and p_timezone in (select z.name from pg_catalog.pg_timezone_names z where z.name <> 'Factory') then
+    update public.contacts k set timezone = p_timezone where k.id = v_contact and k.timezone is null;
+  end if;
   if c.location_kind = 'customer_address' then
     update public.appointments a set location_text = v_address where a.id = v_id;
   end if;

@@ -184,28 +184,34 @@ const ZONES = ["Pacific/Kiritimati", "Pacific/Auckland", "Australia/Sydney", "As
   "Europe/London", "Atlantic/Azores", "America/Sao_Paulo", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"];
 const hourIn = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: zone }).format(new Date()));
 const zoneWhere = (night: boolean) => ZONES.find((z) => (night ? hourIn(z) >= 1 && hourIn(z) < 7 : hourIn(z) >= 13 && hourIn(z) < 19))!;
+const localAt = (zone: string, ms: number) =>
+  Object.fromEntries(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", weekday: "short", timeZone: zone }).formatToParts(ms).map((p) => [p.type, p.value]));
 
-test("the confirmation by text waits through the booker's quiet hours (never their email instead), then goes", { timeout: 90_000 }, async () => {
+// Fix round 1 (m6): each booker's zone is the one they booked in, stored on the contact the booking made (never set by hand here): one
+// booker's night holds her text to her morning, another's day sends his at once.
+test("the confirmation by text keeps to each booker's own hours, in the zone they booked in: held through her night (never by email instead), at once in his day", { timeout: 90_000 }, async () => {
   const page = await bookingPage("After quiet");
   const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
   const { workflowId } = await publishWorkflow(fx, { id: page.clientId }, hvac.workflows!.appointment_reminders!.definition as WorkflowDefinition);
-  await book(page, hourAhead(5), { name: "Mara Whitfield", phone: "(773) 555-0142", email: "mara.quiet@example.test" }, { reminders: true });
-  const [ap] = await appointment(page.clientId);
-  ok(await admin.from("contacts").update({ timezone: zoneWhere(true) }).eq("id", ap!.contact_id).select("id"), "Mara's night");
+  const night = zoneWhere(true);
+  const day = zoneWhere(false);
+  await book(page, hourAhead(5), { name: "Mara Whitfield", phone: "(773) 555-0142", email: "mara.quiet@example.test" }, { reminders: true, timeZone: night });
+  await book(page, hourAhead(5) + HOUR, { name: "Lee Park", phone: "(773) 555-0150", email: "lee.quiet@example.test" }, { reminders: true, timeZone: day });
+  const [mara, lee] = await appointment(page.clientId);
+  const zoneOf = async (contactId: number) => ok(await admin.from("contacts").select("timezone").eq("id", contactId).single(), "read the contact").timezone;
+  expect([await zoneOf(mara!.contact_id), await zoneOf(lee!.contact_id)]).toEqual([night, day]);
   const email = fakeEmail();
   const sms = fakeSms();
   await tick({ providers: { email: email.sender, sms: sms.sender } });
-  expect([sms.sent, email.sent]).toEqual([[], []]);
-  const run = ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", workflowId).single(), "read the run");
+  expect(sms.sent.map((s) => s.to)).toEqual(["+17735550150"]); // his day: at once
+  expect(sms.sent[0]!.body).toMatch(/^Hi Lee, your appointment with After quiet \w+ is booked for /);
+  expect(email.sent).toEqual([]); // never her email instead
+  const run = ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", workflowId).eq("subject_id", mara!.id).single(), "read her run");
   expect(run).toMatchObject({ status: "active", node_id: "n_confirm1" });
-  expect(Date.parse(run.next_run_at!)).toBeGreaterThan(Date.now()); // held until her morning
-  // her morning comes
-  ok(await admin.from("contacts").update({ timezone: zoneWhere(false) }).eq("id", ap!.contact_id).select("id"), "Mara's afternoon");
-  ok(await admin.from("enrollments").update({ next_run_at: new Date().toISOString() }).eq("workflow_id", workflowId).select("id"), "the hold is over");
-  await tick({ providers: { email: email.sender, sms: sms.sender } });
-  expect(sms.sent.map((s) => s.to)).toEqual(["+17735550142"]);
-  expect(sms.sent[0]!.body).toMatch(/^Hi Mara, your appointment with After quiet \w+ is booked for /);
-  expect(email.sent).toEqual([]);
+  const morning = Date.parse(run.next_run_at!);
+  expect(morning).toBeGreaterThan(Date.now()); // held until her morning: 9 AM in her stored zone (noon on a Sunday)
+  const local = localAt(night, morning);
+  expect(Number(local.hour)).toBe(local.weekday === "Sun" ? 12 : 9);
 });
 
 test("the calendar's policy: past its window the links change nothing; a switch turned off closes its link only", { timeout: 60_000 }, async () => {
@@ -277,7 +283,7 @@ test("Confirm new bookers: the confirmation and reminders go only once the booki
   expect(email.sent.filter((s) => s.to === "ivy@example.test").map((s) => s.subject)).toEqual([expect.stringMatching(/^Your appointment with /)]);
 });
 
-test("{{business.booking_link}}: the default booking page when one takes bookings, else the first that does, else the saved link", { timeout: 60_000 }, async () => {
+test("{{business.booking_link}}: a saved link until a calendar is picked (EN410), the picked one while it takes bookings, else the first that does", { timeout: 60_000 }, async () => {
   const page = await bookingPage("After link", {}, { booking_url: "https://book.example.test/old" });
   const second = must(
     await saveCalendar({
@@ -304,9 +310,14 @@ test("{{business.booking_link}}: the default booking page when one takes booking
     expect(email.sent).toHaveLength(n + 1);
     return email.sent.at(-1)!.body;
   };
-  expect(await send()).toBe(`Book here: ${APP}/b/${page.slug}/diagnostic-visit`); // none chosen: the oldest that takes bookings
-  must(await saveCalendarPreferences({ clientId: page.clientId, timeZone: null, weekStart: 0, slotIntervalMin: 30, defaultCalendarId: second.id }));
-  expect(await send()).toBe(`Book here: ${APP}/b/${page.slug}/second`);
-  ok(await admin.from("calendars").update({ active: false }).eq("client_id", page.clientId).select("id"), "turn both off");
-  expect(await send()).toBe("Book here: https://book.example.test/old"); // none takes bookings: the saved link, as before
+  // fix round 1 (m5, EN410): the saved link stays the booking link until the owner picks a calendar
+  expect(await send()).toBe("Book here: https://book.example.test/old");
+  const prefs = { clientId: page.clientId, timeZone: null, weekStart: 0 as const, slotIntervalMin: 30 };
+  must(await saveCalendarPreferences({ ...prefs, defaultCalendarId: second.id }));
+  expect(await send()).toBe(`Book here: ${APP}/b/${page.slug}/second`); // picked: it takes over
+  ok(await admin.from("calendars").update({ active: false }).eq("id", second.id).select("id"), "turn the picked one off");
+  expect(await send()).toBe("Book here: https://book.example.test/old"); // the saved link again, never another calendar
+  ok(await admin.from("clients").update({ booking_url: null }).eq("id", page.clientId).select("id"), "no saved link");
+  must(await saveCalendarPreferences({ ...prefs, defaultCalendarId: null }));
+  expect(await send()).toBe(`Book here: ${APP}/b/${page.slug}/diagnostic-visit`); // no saved link, none picked: the oldest that takes bookings
 });

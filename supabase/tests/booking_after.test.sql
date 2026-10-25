@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(95);
+select plan(117);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -135,6 +135,21 @@ select is((select calendar_default_id from clients where id = (select a from fx)
 update clients set calendar_default_id = (select cc from fx) where id = (select c from fx);
 select lives_ok($$delete from clients where id = (select c from fx)$$, 'a client with a default calendar is deleted as before');
 select is((select count(*) from calendars where slug = 'cc'), 0::bigint, 'with its calendars');
+-- fix round 1 (m5, EN410): a booking link saved in Settings, Connections (Calendly, say) stays the link until the owner picks a calendar
+update clients set booking_url = 'https://calendly.com/a-test', calendar_default_id = null where id = (select a from fx);
+set local role service_role;
+select is(client_booking_path((select a from fx)), null, 'a saved link and no calendar picked: the saved link stays (no path)');
+reset role;
+update clients set calendar_default_id = (select cal2 from fx) where id = (select a from fx);
+set local role service_role;
+select is(client_booking_path((select a from fx)), '/b/a/cal2', 'a calendar picked: it takes over');
+reset role;
+update calendars set active = false where slug = 'cal2';
+set local role service_role;
+select is(client_booking_path((select a from fx)), null, 'the picked one turned off: the saved link again, never another calendar');
+reset role;
+update calendars set active = true where slug = 'cal2';
+update clients set booking_url = null, calendar_default_id = null where id = (select a from fx);
 
 -- ---------------------------------------------------------------- 4. change links
 
@@ -142,8 +157,19 @@ set local role service_role;
 create temp table ap on commit drop as select pg_temp.book((select cal from fx), pg_temp.at(9), 'Ann Doe', '+13125550120', 'ann@example.test') as id;
 reset role;
 grant select on ap to service_role;
+-- fix round 1 (m2, S08): an appointment of another client (D, agency 2)
+insert into clients (agency_id, name, timezone) select id, 'D', 'America/Chicago' from agencies where name = 'agency-2';
+set local engine.bulk = on;
+insert into contacts (client_id, first_name, phone) select id, 'Dee', '+13125550190' from clients where name = 'D';
+insert into appointments (client_id, contact_id, title, starts_at, ends_at, status)
+  select k.client_id, k.id, 'D''s visit', pg_temp.at(9, 4), pg_temp.at(10, 4), 'booked' from contacts k join clients c on c.id = k.client_id where c.name = 'D';
+set local engine.bulk = off;
+create temp table other on commit drop as select id from appointments where title = 'D''s visit';
+grant select on other to service_role;
 set local role service_role;
 select lives_ok($$select booking_change_issue((select a from fx), (select id from ap), sha256('chg-ann'::bytea))$$, 'the server keeps the link''s hash');
+select throws_ok($$select booking_change_issue((select a from fx), (select id from other), sha256('chg-other'::bytea))$$, 'BK006', null,
+                 'another client''s appointment is never this client''s link');
 select lives_ok($$select booking_change_issue((select a from fx), (select id from ap), sha256('chg-ann'::bytea))$$, 'again: the same link');
 select throws_ok($$select booking_change_issue((select a from fx), (select pat from fx), sha256('x'::bytea))$$, 'BK006', null,
                  'not an appointment of that client');
@@ -177,6 +203,14 @@ set local role service_role;
 create temp table ap2 on commit drop as select pg_temp.book((select cal from fx), pg_temp.at(14), 'Bo Ray', '+13125550121', 'bo@example.test') as id;
 select throws_ok($$select booking_change_move(sha256('chg-ann'::bytea), pg_temp.at(14))$$, 'BK001', null, 'a taken time is not booked');
 reset role;
+-- fix round 1 (m2, S04): the calendar turned off under a live link: its page books nothing, so no reschedule; the cancel stays open
+update calendars set active = false where slug = 'cal';
+set local role service_role;
+select is((select row(v ->> 'cancel', v ->> 'reschedule')::text from booking_change_view(sha256('chg-ann'::bytea)) v), row('open', 'closed')::text,
+          'the calendar turned off: reschedule closed, cancel still open');
+select is(booking_change_move(sha256('chg-ann'::bytea), pg_temp.at(15)), 'closed', 'and a move changes nothing');
+reset role;
+update calendars set active = true where slug = 'cal';
 -- the policy
 update calendars set allow_reschedule = false where slug = 'cal';
 set local role service_role;
@@ -227,12 +261,17 @@ set local role service_role;
 select is(booking_change_view(sha256('chg-past'::bytea)) ->> 'cancel', 'expired', 'a link expires at its visit''s start');
 reset role;
 -- a client in Deleted: nothing, as for a token nobody holds
+insert into private.booking_changes (appointment_id, client_id, token_hash) select id, (select a from fx), sha256('chg-bo'::bytea) from ap2;
 update clients set deleted_at = now(), deleted_from_status = 'active' where id = (select a from fx);
 set local role service_role;
 select is(booking_change_view(sha256('chg-past'::bytea)), null, 'a client in Deleted: the same as unknown');
 select is(booking_change_cancel(sha256('chg-past'::bytea)), 'expired', 'and changes nothing');
+-- fix round 1 (m2, S06): a booking still to come, its link open before the client went to Deleted
+select is(booking_change_cancel(sha256('chg-bo'::bytea)), 'expired', 'a Deleted client''s booking still to come: its cancel link changes nothing');
+select is(booking_change_move(sha256('chg-bo'::bytea), pg_temp.at(16)), 'expired', 'nor its reschedule link');
 reset role;
 update clients set deleted_at = null, deleted_from_status = null where id = (select a from fx);
+select is((select row(status, starts_at)::text from appointments where id = (select id from ap2)), row('booked', pg_temp.at(14))::text, 'still booked, at its time');
 -- staff own appointments without a calendar (made before calendars): never changed online
 set local engine.bulk = on;
 insert into appointments (client_id, contact_id, title, starts_at, ends_at, status)
@@ -300,6 +339,7 @@ update calendars set active = true where slug = 'cal2';
 -- ---------------------------------------------------------------- 6. Confirm new bookers: the events wait
 
 update calendars set confirm_new_bookers = true where slug = 'cal';
+update contacts set timezone = 'America/Denver' where id = (select pat from fx); -- a zone of the contact's own (m6, below)
 set local role service_role;
 create temp table ap4 on commit drop as
   select pg_temp.book((select cal from fx), pg_temp.at(9, 2), 'Ed Moss', '+13125550124', 'ed@example.test', sha256('cf-ed'::bytea)) as id;
@@ -336,6 +376,44 @@ set local role authenticated;
 select lives_ok($$select appointment_status_set((select id from ap6), 'confirmed')$$, 'the owner sets it confirmed');
 reset role;
 select is(pg_temp.events('appointment.booked', (select id from ap6)), 1::bigint, 'its appointment.booked goes then');
+-- fix round 1 (m1): while it waits, no appointment event at all (a cancel or a no-show of a booking nobody confirmed starts no workflow),
+-- and its confirmation link follows a move
+set local role service_role;
+create temp table ap7 on commit drop as
+  select pg_temp.book((select cal from fx), pg_temp.at(16, 2), 'Gus Hale', '+13125550126', 'gus@example.test', sha256('cf-gus'::bytea)) as id;
+create temp table ap8 on commit drop as
+  select pg_temp.book((select cal from fx), pg_temp.at(17, 2), 'Hal Ive', '+13125550127', 'hal@example.test', sha256('cf-hal'::bytea)) as id;
+reset role;
+insert into private.booking_changes (appointment_id, client_id, token_hash) select id, (select a from fx), sha256('chg-gus'::bytea) from ap7;
+set local role service_role;
+select is(booking_change_move(sha256('chg-gus'::bytea), pg_temp.at(8)), null, 'a waiting booking moved earlier');
+reset role;
+select is((select expires_at from private.booking_confirms where appointment_id = (select id from ap7)), pg_temp.at(8),
+          'its confirmation link now ends at the new start');
+set local role service_role;
+select is(booking_change_cancel(sha256('chg-gus'::bytea)), null, 'then cancelled by the customer, never confirmed');
+reset role;
+select is(pg_temp.events('appointment.cancelled', (select id from ap7)), 0::bigint, 'no appointment.cancelled for a booking nobody confirmed');
+update appointments set status = 'no_show' where id = (select id from ap8);
+select is(pg_temp.events('appointment.no_show', (select id from ap8)), 0::bigint, 'nor appointment.no_show');
+select is((select count(*) from activities a join ap8 on a.body ->> 'text' = format('Appointment "%s" marked no-show', (select title from appointments where id = ap8.id))),
+          1::bigint, 'the timeline still says so');
+update appointments set status = 'confirmed' where id = (select id from ap7);
+select is(row(pg_temp.events('appointment.booked', (select id from ap7)), pg_temp.events('appointment.confirmed', (select id from ap7)))::text,
+          row(1, 1)::text, 'confirmed by the team after the cancel: appointment.booked once, then appointment.confirmed');
+-- fix round 1 (m6): the booker's zone goes on a contact the booking makes, never on one it matched
+select is((select timezone from contacts where email = 'ann@example.test'), 'America/New_York', 'a new booker''s contact gets the zone they booked in');
+select is((select timezone from contacts where id = (select pat from fx)), 'America/Denver', 'a matched contact keeps its own zone');
+set local engine.bulk = on;
+insert into contacts (client_id, first_name, phone, email) select a, 'Quinn', '+13125550128', 'quinn@example.test' from fx;
+set local engine.bulk = off;
+set local role service_role;
+select ok(pg_temp.book((select cal from fx), pg_temp.at(18, 2), 'Quinn Ash', '+13125550128', 'quinn@example.test') is not null, 'a known booker with no zone books');
+select ok(booking_page_book((select cal from fx), pg_temp.at(19, 2), pg_temp.booker('Rae Vo', '+13125550129', 'rae@example.test'), '+05', '{}', null) is not null,
+          'a booker whose zone is only an offset books');
+reset role;
+select is((select timezone from contacts where email = 'quinn@example.test'), null, 'a matched contact with no zone is left with none');
+select is((select timezone from contacts where email = 'rae@example.test'), null, 'an offset is no contact''s zone (the contacts check refuses it): none');
 
 -- ---------------------------------------------------------------- 7. grants and shapes
 
