@@ -1,6 +1,6 @@
 {
   "key": "med-spa",
-  "version": 2,
+  "version": 3,
   "name": "Med spa",
   "base": "appointment",
   "compliance_flags": ["hipaa", "before_after_media"],

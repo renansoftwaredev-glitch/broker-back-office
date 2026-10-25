@@ -198,6 +198,32 @@ describe("renderText", () => {
       expect(render("Due now. Pay here: {{invoice.pay_link}}. Thanks!")).toEqual({ ok: true, text: "Due now. Pay here: https://invoice.example/i/123. Thanks!" }));
   });
 
+  // Task C200 (EN408): the engine gives a change link only while that change is open for the appointment (a calendar of ours, its switch on,
+  // before its window closes), so the line that holds a closed one is taken out, as the pay link's is, and the rest still goes
+  describe("appointment.reschedule_link and appointment.cancel_link", () => {
+    const mail = "Hi {{contact.first_name}}, you are booked. Call us at {{business.phone}}.\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}";
+    const links = ctx().links!;
+    const R = "https://app.example/b/reschedule/" + "r".repeat(43);
+    const C = "https://app.example/b/cancel/" + "c".repeat(43);
+
+    test("both open: both lines", () =>
+      expect(render(mail)).toEqual({ ok: true, text: `Hi Ana, you are booked. Call us at (312) 555-0147.\n\nTo pick a new time online: ${R}\nTo cancel online: ${C}` }));
+
+    test("each closed one's line is taken out on its own", () => {
+      expect(render(mail, { links: { ...links, cancel: null } })).toEqual({ ok: true, text: `Hi Ana, you are booked. Call us at (312) 555-0147.\n\nTo pick a new time online: ${R}` });
+      expect(render(mail, { links: { ...links, reschedule: null } })).toEqual({ ok: true, text: `Hi Ana, you are booked. Call us at (312) 555-0147.\n\nTo cancel online: ${C}` });
+    });
+
+    test("none open (no calendar, both switches off, or past the window): the message reads as it did before the links", () => {
+      const before = "Hi Ana, you are booked. Call us at (312) 555-0147.";
+      expect(render(mail, { links: { ...links, reschedule: null, cancel: null } })).toEqual({ ok: true, text: before });
+      expect(render(mail, { links: undefined })).toEqual({ ok: true, text: before });
+    });
+
+    test("a closed link's sentence goes, the other sentences of its line stay", () =>
+      expect(render("You are booked. To cancel, use {{appointment.cancel_link}} today. See you!", { links: { ...links, cancel: null } })).toEqual({ ok: true, text: "You are booked. See you!" }));
+  });
+
   describe("draft.<name> and event.<name>", () => {
     test("draft.<name> is an earlier AI step's text", () => expect(render("{{draft.reply}}", { drafts: { reply: "Thanks for the kind words!" } })).toEqual({ ok: true, text: "Thanks for the kind words!" }));
 

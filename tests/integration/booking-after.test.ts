@@ -188,8 +188,9 @@ const localAt = (zone: string, ms: number) =>
   Object.fromEntries(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", weekday: "short", timeZone: zone }).formatToParts(ms).map((p) => [p.type, p.value]));
 
 // Fix round 1 (m6): each booker's zone is the one they booked in, stored on the contact the booking made (never set by hand here): one
-// booker's night holds her text to her morning, another's day sends his at once.
-test("the confirmation by text keeps to each booker's own hours, in the zone they booked in: held through her night (never by email instead), at once in his day", { timeout: 90_000 }, async () => {
+// booker's night holds her text to her morning, another's day sends his at once. Task C200 (R5b-3 review m3, EN408): the email
+// confirmation goes to both at once as well (quiet hours are for texts), and the text still waits for her morning.
+test("the confirmation: an email at once to both, and the text in each booker's own hours, in the zone they booked in: held through her night, at once in his day", { timeout: 90_000 }, async () => {
   const page = await bookingPage("After quiet");
   const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
   const { workflowId } = await publishWorkflow(fx, { id: page.clientId }, hvac.workflows!.appointment_reminders!.definition as WorkflowDefinition);
@@ -210,13 +211,78 @@ test("the confirmation by text keeps to each booker's own hours, in the zone the
   await tick({ providers: { email: email.sender, sms: sms.sender } });
   expect(sms.sent.map((s) => s.to)).toEqual(["+17735550150"]); // his day: at once
   expect(sms.sent[0]!.body).toMatch(/^Hi Lee, your appointment with After quiet \w+ is booked for /);
-  expect(email.sent).toEqual([]); // never her email instead
+  // the email confirmation, at once to both, whatever the hour where they are
+  expect(email.sent.map((s) => s.to).sort()).toEqual(["lee.quiet@example.test", "mara.quiet@example.test"]);
+  expect(email.sent.map((s) => s.subject)).toEqual([expect.stringMatching(/^Your appointment with After quiet /), expect.stringMatching(/^Your appointment with After quiet /)]);
   const run = ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", workflowId).eq("subject_id", maraAt!.id).single(), "read her run");
-  expect(run).toMatchObject({ status: "active", node_id: "n_confirm1" });
+  expect(run).toMatchObject({ status: "active", node_id: "n_conftext" }); // her text, after her email
   const morning = Date.parse(run.next_run_at!);
   expect(morning).toBeGreaterThan(Date.now()); // held until her morning: 9 AM in her stored zone (noon on a Sunday)
   const local = localAt(night, morning);
   expect(Number(local.hour)).toBe(local.weekday === "Sun" ? 12 : 9);
+});
+
+// Task C200 (EN408): the pack's confirmation and 3-day reminder emails carry each change link while that change is open for the
+// appointment, and leave its line out when it is not: a switch off, both off, past the calendar's window, or a visit made by the team (no
+// calendar of ours: Calendly, Google and staff-made ones alike). The texts never carry them.
+test("the pack's confirmation and 3-day reminder emails carry each change link while it is open, and leave its line out otherwise", { timeout: 180_000 }, async () => {
+  const reminders = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.appointment_reminders!.definition as WorkflowDefinition;
+  const email = fakeEmail();
+  const sms = fakeSms();
+  const RESCHEDULE = "\nTo pick a new time online: ";
+  const CANCEL = "\nTo cancel online: ";
+  const cases = [
+    { name: "Links open", patch: {}, reschedule: true, cancel: true },
+    { name: "Links one", patch: { allowCancel: false }, reschedule: true, cancel: false },
+    { name: "Links other", patch: { allowReschedule: false }, reschedule: false, cancel: true },
+    { name: "Links none", patch: { allowCancel: false, allowReschedule: false }, reschedule: false, cancel: false },
+    { name: "Links late", patch: { changeHours: 720 }, reschedule: false, cancel: false },
+  ];
+  let staffMade: { clientId: number; workflowId: number } | null = null;
+  for (const c of cases) {
+    const page = await bookingPage(c.name, c.patch);
+    const { workflowId } = await publishWorkflow(fx, { id: page.clientId }, reminders);
+    staffMade ??= { clientId: page.clientId, workflowId };
+    const to = `bo.${c.name.split(" ")[1]!.toLowerCase()}@example.test`;
+    const start = hourAhead(5);
+    const { change } = await book(page, start, { name: "Bo Ray", phone: "(773) 555-0143", email: to }); // no texts box: email only
+    const T0 = Date.now();
+    await tick({ now: () => T0, providers: { email: email.sender, sms: sms.sender } });
+    const reschedule = `${RESCHEDULE}${APP}${changePaths(change!).reschedule}`;
+    const cancel = `${CANCEL}${APP}${changePaths(change!).cancel}`;
+    const lines = (body: string) => [body.includes(reschedule), body.includes(cancel), body.includes(RESCHEDULE), body.includes(CANCEL)];
+    const confirmation = email.sent.filter((s) => s.to === to);
+    expect(confirmation.map((s) => s.subject), c.name).toEqual([expect.stringMatching(/^Your appointment with /)]);
+    expect(lines(confirmation[0]!.body), c.name).toEqual([c.reschedule, c.cancel, c.reschedule, c.cancel]);
+    if (!c.reschedule && !c.cancel) expect(confirmation[0]!.body, c.name).toMatch(/call us at \+13125550100\.$/); // as it read before the links
+    // 3 days before: the reminder's email (no texts box) carries the same lines
+    const run = ok(await admin.from("enrollments").select("id, node_id").eq("workflow_id", workflowId).single(), "read the run");
+    expect(run.node_id, c.name).toBe("n_wait72h1");
+    ok(await admin.from("enrollments").update({ next_run_at: iso(Date.now() - 1_000) }).eq("id", run.id).select("id"), "make the run due");
+    await tick({ now: () => start - 3 * DAY, providers: { email: email.sender, sms: sms.sender } });
+    const reminder = email.sent.filter((s) => s.to === to).slice(1);
+    expect(reminder.map((s) => s.subject), c.name).toEqual([expect.stringMatching(/ is in 3 days$/)]);
+    expect(lines(reminder[0]!.body), c.name).toEqual([c.reschedule, c.cancel, c.reschedule, c.cancel]);
+    if (c.reschedule && c.cancel) {
+      // the stored copies keep no token
+      const kept = ok(await admin.from("messages").select("body").eq("client_id", page.clientId).eq("channel", "email").order("id"), "read the stored copies");
+      expect(kept.map((m) => [m.body?.includes("To pick a new time online: [reschedule link]"), m.body?.includes("To cancel online: [cancel link]"), m.body?.includes(change!)])).toEqual([
+        [true, true, false],
+        [true, true, false],
+      ]);
+    }
+  }
+  expect(sms.sent).toEqual([]); // nobody ticked the texts box
+
+  // a visit the team made (no calendar of ours), on the business whose calendar allows both: no line at all
+  const zoe = ok(await admin.from("contacts").insert({ client_id: staffMade!.clientId, first_name: "Zoe", email: "zoe.staff@example.test" }).select("id").single(), "make Zoe").id;
+  const at = hourAhead(6);
+  ok(await admin.from("appointments").insert({ client_id: staffMade!.clientId, contact_id: zoe, title: "Diagnostic visit", starts_at: iso(at), ends_at: iso(at + HOUR) }).select("id"), "the team books Zoe");
+  await tick({ providers: { email: email.sender, sms: sms.sender } });
+  const hers = email.sent.filter((s) => s.to === "zoe.staff@example.test");
+  expect(hers.map((s) => s.subject)).toEqual([expect.stringMatching(/^Your appointment with /)]);
+  expect([hers[0]!.body.includes(RESCHEDULE), hers[0]!.body.includes(CANCEL)]).toEqual([false, false]);
+  expect(hers[0]!.body).toMatch(/call us at \+13125550100\.$/);
 });
 
 test("the calendar's policy: past its window the links change nothing; a switch turned off closes its link only", { timeout: 60_000 }, async () => {

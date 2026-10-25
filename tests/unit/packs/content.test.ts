@@ -905,14 +905,34 @@ test("appointment reminders: a confirmation, reminders 3 days and a day before, 
   expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }, { on: "appointment.reschedule_requested", then: { exit: true } }]);
   // fix round 2 (N2): the first step ends a run for a visit that is not booked or confirmed, or not ahead
   expect(shape("appointment_reminders")).toEqual([
-    "0:if_else", "1:exit", "0:send_sms", "0:wait", "0:send_sms", "0:wait", "0:send_sms", "0:if_else", "1:create_task", "1:wait", "2:create_task", "0:wait", "0:send_sms",
+    "0:if_else", "1:exit", "0:if_else", "1:send_email", "1:send_sms", "1:send_sms", "0:wait", "0:send_sms", "0:wait", "0:send_sms", "0:if_else", "1:create_task", "1:wait", "2:create_task", "0:wait", "0:send_sms",
   ]);
   const [open, confirm, days3, held, day, remind, risk, hours, soon] = def.nodes;
   const ahead = (status: string) => ({ all: [{ field: "appointment.status", op: "eq", value: status }, { field: "appointment.starts_at", op: "gte", value: "now" }] });
   expect(open).toMatchObject({ type: "if_else", branches: [{ when: { any: [ahead("booked"), ahead("confirmed")] }, nodes: [] }], else: [{ type: "exit" }] });
-  expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("Reply STOP to opt out."), email_fallback: { body: expect.stringContaining("{{appointment.when}}") } } });
+  // Task C200 (EN408, R5b-3 review m3): someone with an email gets the confirmation by email at once (email has no quiet hours) and the
+  // text as well, which keeps to their quiet hours and goes only with their consent to texts (nothing else in its place); someone with no
+  // email gets the text, with its email in its place as before. The emails carry the change links (a line each, left out when not open).
+  const LINKS = "\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}";
+  const text = "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out.";
+  const mail = { subject: "Your appointment with {{business.name}}", body: `Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.${LINKS}` };
+  expect(confirm).toMatchObject({
+    type: "if_else",
+    branches: [
+      {
+        when: { any: [{ all: [{ field: "contact.email", op: "not_empty" }] }] },
+        nodes: [
+          { kind: "send_email", purpose: "transactional", params: mail, on_fail: { mode: "task" } },
+          { kind: "send_sms", purpose: "transactional", params: { body: text }, on_fail: { mode: "continue" } },
+        ],
+      },
+    ],
+    else: [{ kind: "send_sms", purpose: "transactional", params: { body: text, email_fallback: mail }, on_fail: { mode: "task" } }],
+  });
+  expect(confirm!.type === "if_else" && confirm!.branches[0]!.nodes[1]).not.toHaveProperty("params.email_fallback"); // the email went just before it
   expect(days3).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -3 * 1440 }, if_passed: "skip" });
-  expect(held).toMatchObject({ params: { body: expect.stringContaining("so someone else can have it") } });
+  expect(held).toMatchObject({ params: { body: expect.not.stringContaining("_link}}") } }); // texts carry no link (EN408: "Reply R" stays)
+  expect(held).toMatchObject({ params: { body: expect.stringContaining("so someone else can have it"), email_fallback: { body: expect.stringMatching(new RegExp(`so someone else can have it\\.${LINKS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)) } } });
   expect(day).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1440 }, if_passed: "skip" });
   expect(remind).toMatchObject({
     params: {
@@ -1273,9 +1293,10 @@ test("no pack's never list asks the AI to take card numbers", () => {
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
     expect(p.tags, p.key).toContain("web_lead");
-    // Audit Task 1: med-spa is new at version 1, with the appointment base's templates; EN405 (Audit D fix round 1) makes it version 2.
+    // Audit Task 1: med-spa is new at version 1, with the appointment base's templates; EN405 (Audit D fix round 1) makes it version 2;
+    // Task C200 (the change links and the email confirmation in the shared appointment reminders) version 3.
     if (p.key === "med-spa") {
-      expect(p.version).toBe(2);
+      expect(p.version).toBe(3);
       continue;
     }
     // Task 100 fix round 2: appointment, visit and roofing again (visit's review, appointment's rebook, roofing's storm check-in);
@@ -1286,7 +1307,8 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
     const before = p.key === "ai-agency" ? 16 /* audit Task 1: Med spa in the industry list */ : p.key === "roofing" ? 14 : ["appointment", "visit", "funding"].includes(p.key) || JOB_ESTIMATE(p.key) ? 13 : 12;
     // Task R5a-1: every pack that lists services once more; Audit D fix round 1 (EN405): the four whose vendor sources were dropped
     const en405 = ["job-estimate", "hvac", "plumbing", "membership"].includes(p.key) ? 1 : 0;
-    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    const c200 = 1; // Task C200: every pack (the shared appointment reminders: the change links, the email confirmation beside the text)
+    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405 + c200); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
   }
 });
 

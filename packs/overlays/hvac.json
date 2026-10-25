@@ -1,6 +1,6 @@
 {
   "key": "hvac",
-  "version": 17,
+  "version": 18,
   "services": [
     { "name": "Diagnostic visit", "duration_min": 60 },
     { "name": "Maintenance tune-up", "duration_min": 90 },

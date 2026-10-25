@@ -269,19 +269,56 @@
           "else": [{"id": "n_ended001", "type": "exit"}]
         },
         {
-          "id": "n_confirm1",
-          "type": "action",
-          "kind": "send_sms",
-          "purpose": "transactional",
-          "content_class": "appointment",
-          "params": {
-            "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out.",
-            "email_fallback": {
-              "subject": "Your appointment with {{business.name}}",
-              "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}."
+          "id": "n_hasmail1",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "Has an email",
+              "when": {"any": [{"all": [{"field": "contact.email", "op": "not_empty"}]}]},
+              "nodes": [
+                {
+                  "id": "n_confmail",
+                  "type": "action",
+                  "kind": "send_email",
+                  "purpose": "transactional",
+                  "content_class": "appointment",
+                  "params": {
+                    "subject": "Your appointment with {{business.name}}",
+                    "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
+                  },
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_conftext",
+                  "type": "action",
+                  "kind": "send_sms",
+                  "purpose": "transactional",
+                  "content_class": "appointment",
+                  "params": {
+                    "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out."
+                  },
+                  "on_fail": {"mode": "continue"}
+                }
+              ]
             }
-          },
-          "on_fail": {"mode": "task"}
+          ],
+          "else": [
+            {
+              "id": "n_confirm1",
+              "type": "action",
+              "kind": "send_sms",
+              "purpose": "transactional",
+              "content_class": "appointment",
+              "params": {
+                "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out.",
+                "email_fallback": {
+                  "subject": "Your appointment with {{business.name}}",
+                  "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
+                }
+              },
+              "on_fail": {"mode": "task"}
+            }
+          ]
         },
         {
           "id": "n_wait72h1",
@@ -300,7 +337,7 @@
             "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your appointment is on {{appointment.when}}. Your time is held for you; if you cannot make it, call {{business.phone}} early so someone else can have it.",
             "email_fallback": {
               "subject": "Your appointment with {{business.name}} is in 3 days",
-              "body": "Hi {{contact.first_name}}, a reminder that your appointment with {{business.name}} is on {{appointment.when}}. Your time is held for you. If you cannot make it, call us at {{business.phone}} early so someone else can have it."
+              "body": "Hi {{contact.first_name}}, a reminder that your appointment with {{business.name}} is on {{appointment.when}}. Your time is held for you. If you cannot make it, call us at {{business.phone}} early so someone else can have it.\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
             }
           },
           "on_fail": {"mode": "task"}

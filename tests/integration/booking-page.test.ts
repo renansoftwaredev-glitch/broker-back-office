@@ -153,15 +153,18 @@ test("a booking from the page: the appointment and contact, a consent row per ti
   expect(JSON.parse(consents[0]!.evidence!)).toMatchObject({ ip: "203.0.113.20", user_agent: "Integration browser", wording_sha256: expect.stringMatching(/^[0-9a-f]{64}$/), appointment_id: a!.id });
   expect(fx.automationEvents({ id: page.clientId }, "appointment.booked")).toBe(2);
 
-  // the engine answers both bookings with the template's confirmation: Bo, with no reminders box, by email; Mara by text (or, at night,
-  // the text waits for the morning: either way, never her email)
+  // the engine answers both bookings with the template's confirmation: Bo, with no reminders box, by email only; Mara by email at once and
+  // by text (Task C200, R5b-3 review m3: at night her text waits for the morning, her email does not)
   const email = fakeEmail();
   const sms = fakeSms();
   await tick({ providers: { email: email.sender, sms: sms.sender } });
-  expect(email.sent.map((s) => s.to)).toEqual(["bo@example.test"]);
+  expect(email.sent.map((s) => s.to).sort()).toEqual(["bo@example.test", "mara@example.test"]);
   expect(sms.sent.every((s) => s.to === "+17735550142")).toBe(true);
-  const mine = ok(await admin.from("messages").select("channel, status, contact_id").eq("client_id", page.clientId).eq("contact_id", a!.contact_id), "read Mara's messages");
-  expect(mine.every((m) => m.channel === "sms")).toBe(true);
+  const mine = ok(await admin.from("messages").select("channel, status, contact_id").eq("client_id", page.clientId).eq("contact_id", a!.contact_id).order("id"), "read Mara's messages");
+  expect(mine[0]!.channel).toBe("email");
+  expect(mine.slice(1).every((m) => m.channel === "sms")).toBe(true);
+  const bos = ok(await admin.from("messages").select("channel").eq("client_id", page.clientId).eq("contact_id", b!.contact_id), "read Bo's messages");
+  expect(bos.map((m) => m.channel)).toEqual(["email"]);
   expect(b!.contact_id).not.toBe(a!.contact_id);
 });
 

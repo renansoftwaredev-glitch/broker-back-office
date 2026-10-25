@@ -1,6 +1,6 @@
 {
   "key": "consult",
-  "version": 15,
+  "version": 16,
   "services": [
     { "name": "Consultation", "duration_min": 30 }
   ],

@@ -884,12 +884,20 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
   // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}}); Task R5b-3: its reschedule and
   // cancel links, made only when a text asks for them (one token per appointment, so every message gives the same links)
   const appointment = keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null;
-  let change: { reschedule: string; cancel: string } | null = null;
+  let change: { reschedule: string | null; cancel: string | null } | null = null;
   if (appointment && (keys.includes("appointment.reschedule_link") || keys.includes("appointment.cancel_link"))) {
-    try {
-      change = await changeLinks(ctx.db, run.client_id, appointment.id);
-    } catch (error) {
-      if (linkFailure(error)) throw error; // no app address or link secret: the step holds as for the other links
+    // Task C200 (EN408): each link only while that change is open for the appointment, by the change pages' own rule (no calendar of ours,
+    // its switch off or past its window: none, and renderText leaves its sentence out); no token is kept for an appointment with none open
+    const { data, error } = await ctx.db.rpc("booking_change_states", { p_appointment_id: appointment.id });
+    if (error) throw new DbError("read what the change links may do", error.code);
+    const open = (data ?? {}) as { reschedule?: string; cancel?: string };
+    if (open.reschedule === "open" || open.cancel === "open") {
+      try {
+        const links = await changeLinks(ctx.db, run.client_id, appointment.id);
+        change = { reschedule: open.reschedule === "open" ? links.reschedule : null, cancel: open.cancel === "open" ? links.cancel : null };
+      } catch (error) {
+        if (linkFailure(error)) throw error; // no app address or link secret: the step holds as for the other links
+      }
     }
   }
   // the event's values copied into the run at its start, and what earlier steps wrote

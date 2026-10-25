@@ -119,16 +119,20 @@ function lookup(key: string, ctx: PlaceholderContext): string | null | undefined
 
 // Task 26 review M8 (carried to Task 34a): the sentence that holds {{invoice.pay_link}}, taken out, for an invoice with no payment link
 // (Manual makes none), so a reminder still goes, without the link. A sentence starts after the previous ". ", "! ", "? " or line break
-// and ends at the next one or at the end of the line; a line left empty goes with it.
-export function dropPayLinkSentence(text: string): string {
+// and ends at the next one or at the end of the line; a line left empty goes with it. Task C200 (EN408): the same for a change link the
+// appointment does not offer now (the engine gives one only while that change is open).
+function dropSentence(text: string, key: RegExp): string {
   const lines = text.split("\n").flatMap((line) => {
-    if (!PAY_LINK.test(line)) return [line];
-    const kept = line.split(/(?<=[.!?])\s+/).filter((sentence) => !PAY_LINK.test(sentence)).join(" ");
+    if (!key.test(line)) return [line];
+    const kept = line.split(/(?<=[.!?])\s+/).filter((sentence) => !key.test(sentence)).join(" ");
     return kept.trim() ? [kept] : [];
   });
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
 }
-const PAY_LINK = /\{\{\s*invoice\.pay_link\s*\}\}/;
+const DROPPED_WHEN_EMPTY = ["invoice.pay_link", "appointment.reschedule_link", "appointment.cancel_link"].map((key) => ({
+  key,
+  pattern: new RegExp(`\\{\\{\\s*${key.replace(".", "\\.")}\\s*\\}\\}`),
+}));
 
 // The author's text comes back exactly as typed apart from the placeholders (never trimmed). A placeholder whose value is empty or only
 // spaces fails the whole text, so nothing ever sends "Hi ,". Braces that do not make a value fail it as UNKNOWN_PLACEHOLDER (the broken
@@ -136,8 +140,8 @@ const PAY_LINK = /\{\{\s*invoice\.pay_link\s*\}\}/;
 export function renderText(text: string, ctx: PlaceholderContext): { ok: true; text: string } | { ok: false; code: "MISSING_VALUE" | "UNKNOWN_PLACEHOLDER"; key: string } {
   const stray = strayBraces(text);
   if (stray !== null) return { ok: false, code: "UNKNOWN_PLACEHOLDER", key: stray };
-  // M8: no payment link (Manual), no sentence about one
-  if (PAY_LINK.test(text) && !lookup("invoice.pay_link", ctx)?.trim()) text = dropPayLinkSentence(text);
+  // M8: no payment link (Manual), no sentence about one; C200: no change open, no sentence about it
+  for (const { key, pattern } of DROPPED_WHEN_EMPTY) if (pattern.test(text) && !lookup(key, ctx)?.trim()) text = dropSentence(text, pattern);
   let failure: { ok: false; code: "MISSING_VALUE" | "UNKNOWN_PLACEHOLDER"; key: string } | undefined;
   // A function replacement, so a value holding "$&" is not read as a replacement pattern.
   const rendered = text.replace(PLACEHOLDER, (_match, inner: string) => {

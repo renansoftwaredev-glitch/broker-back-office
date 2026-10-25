@@ -228,13 +228,15 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   const { workflowId } = await publishWorkflow(fx, c, template("appointment_reminders"));
   const ana = await contact(c.id);
   const sms = fakeSms();
+  const email = fakeEmail();
   const T0 = minute(Date.now());
   const start = T0 + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
   const visit = await appointment(c.id, ana, start);
 
-  // booked: the confirmation is a text; a day before, the reminder asks for C or R
-  await tick({ now: () => T0, providers: { sms: sms.sender } });
+  // booked: the confirmation is an email and a text (Task C200); a day before, the reminder asks for C or R
+  await tick({ now: () => T0, providers: { sms: sms.sender, email: email.sender } });
   expect(sms.sent).toHaveLength(1);
+  expect(email.sent.map((m) => m.subject)).toEqual([expect.stringMatching(/^Your appointment with /)]);
   let run = await runOf(workflowId);
   await due(run.id);
   await tick({ now: () => start - DAY, providers: { sms: sms.sender } });
@@ -272,11 +274,12 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   // staff move the visit: one new run, whose confirmation states the new time
   const later = start + DAY;
   ok(await admin.from("appointments").update({ starts_at: iso(later), ends_at: iso(later + HOUR) }).eq("id", visit).select("id"), "move the visit");
-  await tick({ now: () => start - DAY + 3 * MINUTE, providers: { sms: sms.sender } });
+  await tick({ now: () => start - DAY + 3 * MINUTE, providers: { sms: sms.sender, email: email.sender } });
   const runs = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).order("id"), "read the runs");
   expect(runs.map((r) => r.status)).toEqual(["exited", "active"]);
   expect(sms.sent).toHaveLength(3);
   expect(sms.sent[2]!.body).toContain("is booked for");
+  expect(email.sent).toHaveLength(2); // and its email
 });
 
 // Fix round 2 (N2): a move of a visit that is cancelled, done or behind us starts no reminders (the template's first step ends such a run
@@ -310,13 +313,14 @@ test("moving a cancelled, completed or past visit sends nothing", async () => {
   await tick({ now: () => T0 + 4 * MINUTE, providers });
 
   expect(sms.sent).toHaveLength(1);
-  expect(email.sent).toEqual([]);
+  expect(email.sent).toHaveLength(1); // the first visit's confirmation went by email too (Task C200)
   const runs = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId), "read the runs");
   expect(runs.filter((r) => r.status === "active")).toEqual([]);
 });
 
 // Fix round 1 (EN146): booked late at night for early the next morning, the texts would wait for 9:00 (quiet hours), after the visit has
-// started: the confirmation and the 2-hour reminder go by email at once instead, and no text goes late
+// started: the confirmation and the 2-hour reminder go by email at once instead, and no text goes late. Task C200: the confirmation's
+// email goes first anyway, so its text is just left out
 test("a visit that starts before texts may go gets its confirmation and reminder by email at once, and no late text", async () => {
   const c = await client("Reminders early");
   const { workflowId } = await publishWorkflow(fx, c, template("appointment_reminders"));
@@ -330,10 +334,9 @@ test("a visit that starts before texts may go gets its confirmation and reminder
   expect(email.sent.map((m) => m.subject)).toEqual([expect.stringMatching(/^Your appointment with /), expect.stringMatching(/^Reminder: your appointment with /)]);
   const run = await runOf(workflowId);
   expect(run.status).toBe("completed");
-  expect((await blocked(run.id)).filter(([reason]) => reason === "VISIT_STARTS_FIRST")).toEqual([
-    ["VISIT_STARTS_FIRST", "email"],
-    ["VISIT_STARTS_FIRST", "email"],
-  ]);
+  expect((await blocked(run.id)).filter(([reason]) => reason === "VISIT_STARTS_FIRST")).toEqual([["VISIT_STARTS_FIRST", "email"]]); // the 2-hour reminder
+  const skipped = ok(await admin.from("enrollment_events").select("reason_code").eq("enrollment_id", run.id).eq("kind", "skipped"), "read the skips");
+  expect(skipped.map((e) => e.reason_code)).toContain("VISIT_STARTS_FIRST"); // the confirmation's text, after its email
   // the moment passes: nothing is left waiting to text
   await tick({ providers: { sms: sms.sender, email: email.sender } });
   expect(sms.sent).toEqual([]);

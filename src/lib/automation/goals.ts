@@ -31,7 +31,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Keep appointments",
     title: "Cut no-shows",
     when: "When an appointment is booked or moved",
-    rest: ", confirm it, then remind them 3 days before, the day before and 2 hours before, with a call task when they do not answer.",
+    rest: ", confirm it by email and text, then remind them 3 days before, the day before and 2 hours before, with a call task when they do not answer.",
   },
   no_show_rebook: {
     goal: "Keep appointments",
