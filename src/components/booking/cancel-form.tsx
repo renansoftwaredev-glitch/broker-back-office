@@ -34,7 +34,7 @@ export function CancelForm({ token, when, business, reschedule }: { token: strin
       </span>
       <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">{BOOKING_WORDS.cancelTitle}</h1>
       <p className="text-[0.9375rem] leading-6">{when}</p>
-      <form method="post" action={action} className="flex w-full flex-col gap-3">
+      <form action={action} className="flex w-full flex-col gap-3">
         {state.error && (
           <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2.5 text-sm text-destructive">
             {state.error}
