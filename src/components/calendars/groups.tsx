@@ -233,13 +233,13 @@ function GroupDialog({ dialog, clientId, group, calendars, taken, onClose, onDon
           </ul>
           <FormError id="group-calendars-error" message={err("calendarIds")} />
         </fieldset>
-        <label className="flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm">
-          <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={active} aria-describedby="group-active-hint" onChange={(e) => setActive(e.target.checked)} />
-          <span className="flex flex-col gap-0.5">
-            <span className="font-medium">On</span>
-            <span id="group-active-hint" className="meta">{CALENDAR_WORDS.groupOff}</span>
-          </span>
-        </label>
+        <div className="flex items-start gap-2.5 rounded-lg border px-3 py-2.5">
+          <input id="group-active" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={active} aria-describedby="group-active-hint" onChange={(e) => setActive(e.target.checked)} />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <label htmlFor="group-active" className="text-sm font-medium">On</label>
+            <p id="group-active-hint" className="meta">{CALENDAR_WORDS.groupOff}</p>
+          </div>
+        </div>
         <FormError id="group-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>

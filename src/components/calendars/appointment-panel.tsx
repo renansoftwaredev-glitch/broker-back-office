@@ -124,7 +124,7 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCa
           {BOARD_WORDS.left}
         </p>
       )}
-      {a.reassign && <Reassign key={a.id} a={a} name={name} say={say} />}
+      {a.reassign && <Reassign key={`${a.id}:${a.person?.userId ?? ""}`} a={a} name={name} say={say} />}
       {a.canChange && open && (
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="outline" disabled={!a.canMove} onClick={onMove}>

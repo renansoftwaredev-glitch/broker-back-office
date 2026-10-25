@@ -375,7 +375,8 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
               {roundRobin && <RoundRobin d={d} saved={calendar ? data.nextUp?.[calendar.id] : undefined} team={data.team} onMode={(rrMode) => set({ rrMode })} />}
               {people.some((p) => p.scheduleId === "new") && <p className="meta">{CALENDAR_WORDS.newHoursHint}</p>}
               {people.length === 0 && <Note warn>{CALENDAR_WORDS.noPeople}</Note>}
-              <FormError id="cal-members-error" message={err("members")} />
+              {/* Task R5c-1: a person's daily max out of range reads here too (its key is members.<n>.dailyMax) */}
+              <FormError id="cal-members-error" message={err("members") ?? Object.entries(fieldErrors).find(([k]) => k.startsWith("members."))?.[1] ?? null} />
             </>
           )}
 
