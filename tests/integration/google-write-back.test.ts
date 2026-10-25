@@ -59,7 +59,20 @@ type Setup = { clientId: number; ownerCalendar: number; staffCalendar: number; a
 // week, a contact Ana (with a phone and an email that must never reach Google), and Google connected by the owner (Gmail, Calendar and busy
 // times) through the app's own action, the mock's sign-in page and the callback. The Google poll is put a day off, so only the write job
 // talks to Google unless a test runs the poll.
-async function writeClient(name: string): Promise<Setup> {
+// Connect Google as the owner with these scopes (the mock grants what is asked).
+async function connect(clientId: number, scopes: ("gmail" | "calendar" | "busy")[]) {
+  session.client = owner.client;
+  session.redirectedTo = null;
+  const refused = await startGoogleConnect({ client_id: clientId, scopes }).catch((error: Error) => {
+    if (error.message !== "NEXT_REDIRECT") throw error;
+    return null;
+  });
+  if (refused) throw new Error(`Connect Google was refused: ${JSON.stringify(refused)}`);
+  const back = (await fetch(session.redirectedTo!, { redirect: "manual" })).headers.get("location")!;
+  await googleCallback(new NextRequest(back));
+  ok(await admin.from("connections").update({ next_poll_at: iso(Date.now() + DAY) }).eq("client_id", clientId).select("id"), "put the poll off");
+}
+async function writeClient(name: string, scopes: ("gmail" | "calendar" | "busy")[] = ["gmail", "calendar", "busy"]): Promise<Setup> {
   const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: ZONE }).select("id").single(), "make a client").id;
   ok(await admin.from("client_assignments").insert({ agency_id: fx.agencyId, client_id: clientId, user_id: staff.id }).select("client_id"), "assign the staff member");
   const ana = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Lopez", phone: "+15550104455", email: "ana@example.test" }).select("id").single(), "make a contact").id;
@@ -77,16 +90,7 @@ async function writeClient(name: string): Promise<Setup> {
     });
   const ownerCalendar = await personal(owner, "owner");
   const staffCalendar = await personal(staff, "staff");
-  session.client = owner.client;
-  session.redirectedTo = null;
-  const refused = await startGoogleConnect({ client_id: clientId, scopes: ["gmail", "calendar", "busy"] }).catch((error: Error) => {
-    if (error.message !== "NEXT_REDIRECT") throw error;
-    return null;
-  });
-  if (refused) throw new Error(`Connect Google was refused: ${JSON.stringify(refused)}`);
-  const back = (await fetch(session.redirectedTo!, { redirect: "manual" })).headers.get("location")!;
-  await googleCallback(new NextRequest(back));
-  ok(await admin.from("connections").update({ next_poll_at: iso(Date.now() + DAY) }).eq("client_id", clientId).select("id"), "put the poll off");
+  await connect(clientId, scopes);
   return { clientId, ownerCalendar, staffCalendar, ana };
 }
 const appointmentOf = async (id: number) =>
@@ -289,4 +293,77 @@ test("the poll never takes our own event back in: not as a booking, not as a can
   ok(await admin.from("connections").update({ next_poll_at: iso(Date.now() - 1_000) }).eq("client_id", clientId).select("id"), "make the poll due");
   await tick();
   expect((await appointmentOf(id)).status).toBe("booked");
+});
+
+// ---------------------------------------------------------------- fix round 1 (task-r5b-4-review.md, EN433)
+
+test("fix round 1 (I1): cancelled after an insert whose answer was lost, the event Google stored is deleted by our id", async () => {
+  const { clientId, ownerCalendar, ana } = await writeClient("Write lost cancel");
+  const event = (id: number) => writtenId(clientId, id);
+  calendar.loseNextInsert = true; // stored at Google, the answer never arrives
+  const id = await book(ownerCalendar, hourAhead(8), ana);
+  await tick();
+  expect(await appointmentOf(id)).toMatchObject({ google_sync: "pending", google_event_id: null });
+  expect(calendar.events.get(event(id))?.status).toBe("confirmed");
+  must(await as(owner, () => cancelAppointment({ id })));
+  await tick();
+  expect(calendar.deletes).toEqual([{ id: event(id), query: { sendUpdates: "none" } }]);
+  expect(calendar.events.get(event(id))!.status).toBe("cancelled");
+  expect(await appointmentOf(id)).toMatchObject({ status: "cancelled", google_sync: "synced", google_event_id: null });
+});
+
+test("fix round 1 (M3): a delete Google answers 404 (not there) or 410 (deleted already) is done", async () => {
+  const { clientId, ownerCalendar, staffCalendar, ana } = await writeClient("Write delete gone");
+  const first = await book(ownerCalendar, hourAhead(9), ana);
+  const second = await book(staffCalendar, hourAhead(9), ana);
+  await tick();
+  calendar.events.delete(writtenId(clientId, first)); // gone from Google: 404
+  calendar.remove(writtenId(clientId, second)); // deleted in Google already: 410
+  must(await as(owner, () => cancelAppointment({ id: first })));
+  must(await as(owner, () => cancelAppointment({ id: second })));
+  await tick();
+  expect(calendar.deletes.map((d) => d.id).sort()).toEqual([writtenId(clientId, first), writtenId(clientId, second)].sort());
+  for (const id of [first, second]) expect(await appointmentOf(id)).toMatchObject({ google_sync: "synced", google_event_id: null, google_sync_code: null });
+});
+
+test("fix round 1 (concern 4): an appointment deleted with its contact has its event deleted from Google", async () => {
+  const { clientId, ownerCalendar, ana } = await writeClient("Write contact gone");
+  const id = await book(ownerCalendar, hourAhead(10), ana);
+  await tick();
+  ok(await admin.from("contacts").delete().eq("id", ana).select("id"), "delete the contact (and its appointment)");
+  await tick();
+  expect(calendar.deletes.map((d) => d.id)).toEqual([writtenId(clientId, id)]);
+  expect(calendar.events.get(writtenId(clientId, id))!.status).toBe("cancelled");
+  expect(superuserQuery(`select appointment_id from private.google_event_jobs where appointment_id = ${id}`)).toEqual([]);
+});
+
+test("fix round 1 (concern 2): Google connected again with calendar access writes the bookings made while it had none", async () => {
+  calendar.newAccount(); // an account that never allowed calendar events before (include_granted_scopes adds nothing)
+  const { clientId, ownerCalendar, ana } = await writeClient("Write granted later", ["gmail", "busy"]);
+  const id = await book(ownerCalendar, hourAhead(11), ana);
+  expect(await appointmentOf(id)).toMatchObject({ google_sync: "off", google_sync_code: "NO_SCOPE" });
+  await tick();
+  expect(calendar.inserts).toEqual([]);
+  await connect(clientId, ["gmail", "calendar", "busy"]);
+  expect(await appointmentOf(id)).toMatchObject({ google_sync: "pending" });
+  await tick();
+  expect(calendar.inserts.map((i) => i.body.id)).toEqual([writtenId(clientId, id)]);
+  expect(await appointmentOf(id)).toMatchObject({ google_sync: "synced", google_event_id: writtenId(clientId, id) });
+});
+
+test("fix round 1 (M4): Google's Retry-After is honoured, and one access token serves a client's writes in a tick", async () => {
+  const { ownerCalendar, staffCalendar, ana } = await writeClient("Write slow");
+  const id = await book(ownerCalendar, hourAhead(12), ana);
+  calendar.failNext.push({ ...failure(429, "rateLimitExceeded"), headers: { "retry-after": "3600" } });
+  await tick();
+  expect(await appointmentOf(id)).toMatchObject({ google_sync: "pending", google_sync_code: "CALENDAR_RATE_LIMIT" });
+  expect(Date.parse(dueOf(id)!)).toBeGreaterThan(Date.now() + 59 * 60_000); // not the ladder's first minute
+
+  makeDue(id);
+  await book(staffCalendar, hourAhead(12), ana);
+  const refreshes = () => calendar.tokenRequests.filter((r) => r.grant_type === "refresh_token").length;
+  const before = refreshes();
+  await tick();
+  expect(calendar.inserts).toHaveLength(3); // the try Google slowed down, then both written
+  expect(refreshes() - before).toBe(1);
 });

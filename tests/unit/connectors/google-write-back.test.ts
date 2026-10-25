@@ -90,7 +90,14 @@ test("eventBody: the person booked is a guest only when the claim gave their add
 });
 
 test("eventBody carries nothing else of the contact: these keys only", () => {
-  expect(Object.keys(eventBody(job())).sort()).toEqual(["attendees", "description", "end", "extendedProperties", "location", "start", "status", "summary"]);
+  expect(Object.keys(eventBody(job())).sort()).toEqual(["attendees", "description", "end", "extendedProperties", "location", "start", "status", "summary", "transparency"]);
+});
+
+// Fix round 1 (I2): someone else's booking on the connected owner's calendar shows as free there, so it never blocks the owner's own
+// booking times (freeBusy and busy.ts both leave transparent events out); the owner's own booking is busy
+test("eventBody: transparent for someone else's booking, opaque for the connected account's own", () => {
+  expect(eventBody(job()).transparency).toBe("transparent");
+  expect(eventBody(job({ own: true })).transparency).toBe("opaque");
 });
 
 test("writeError: slow down is a rate limit; a refused permission takes calendar events away (carry 8b); 409 is our id already there", () => {

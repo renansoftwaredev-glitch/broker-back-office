@@ -15,7 +15,7 @@ export function reviewSubject(review: { reviewed_at: string | null; rating: numb
 }
 
 // A done step that did nothing, and why (the step's reason code).
-const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER", "ALREADY_REPLIED", "REVIEW_CONSENT", "REVIEW_GONE"]);
+const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "BOOKINGS_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER", "ALREADY_REPLIED", "REVIEW_CONSENT", "REVIEW_GONE"]);
 
 // A "Turn Do not disturb off" step that removed a switch the contact set by opting out (Task 28b, EN128): which one, from its history.
 export const DND_REMOVED: Readonly<Record<string, string>> = {
@@ -244,6 +244,7 @@ export const REASON_TEXT: Record<string, string> = {
   NO_APPOINTMENT: "there is no upcoming appointment to work from",
   APPOINTMENT_CLOSED: "the appointment was cancelled or is already over",
   ALREADY_IN_CALENDAR: "the appointment came from the calendar, so it is there already",
+  BOOKINGS_IN_CALENDAR: "bookings made here go to Google Calendar already, so a second event was not added", // Task R5b-4 fix round 1
   // payments (Task 24)
   CREDIT_REPAIR_CHARGE_ONLY: "credit repair billing is not available yet",
   NO_PAY_LINKS: "the client's payment provider does not make payment links (Manual records cash and checks only)",

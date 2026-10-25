@@ -21,7 +21,7 @@ import type { PaymentRegistry } from "@/lib/payments/provider";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
-import { classify, DbError, retryDelayMs } from "./errors";
+import { classify, DbError, ProviderError, retryDelayMs } from "./errors";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner, resendHeld, sendBulkItem } from "@/lib/signing/mail";
@@ -407,9 +407,12 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     } catch (error) {
       return log.error("engine: Google Calendar writes could not be claimed", { code: failureCode(error) });
     }
+    // fix round 1 (M4): one scoped client per client, so its access token (cached per ScopedDb, oauth.ts) is fetched once a tick
+    const dbs = new Map<number, ScopedDb>();
     for (const job of due) {
       if (Date.now() >= deadline) break; // the rest wait for their lease to run out
-      const db = scopedDb(admin, job.client_id);
+      if (!dbs.has(job.client_id)) dbs.set(job.client_id, scopedDb(admin, job.client_id));
+      const db = dbs.get(job.client_id)!;
       const ids = { clientId: job.client_id, appointmentId: job.appointment_id };
       const held = { eventId: job.event_id };
       let outcome: { p_outcome: "synced" } | { p_outcome: "failed" | "retry"; p_code: string; p_retry_at?: string } = { p_outcome: "synced" };
@@ -419,7 +422,9 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         const code = failureCode(error);
         log.error("engine: a booking was not written to Google Calendar", { code, ...ids });
         const kind = classify(error, "idempotent_key");
-        const wait = kind === "rate_limit" || kind === "transient" ? retryDelayMs(job.tries - 1, null, now(), random) : null;
+        const ladder = kind === "rate_limit" || kind === "transient" ? retryDelayMs(job.tries - 1, null, now(), random) : null;
+        // fix round 1 (M4): never sooner than Google's Retry-After (as a step's retry, step.ts)
+        const wait = ladder === null ? null : Math.max(ladder, error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0);
         if (kind === "auth" && Object.hasOwn(SCOPE_FAILURES, code)) {
           const marked = await connectionFailed(db, "google", code);
           if (marked.error) log.error("engine: a refused Google Calendar write could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });

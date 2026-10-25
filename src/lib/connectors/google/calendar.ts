@@ -285,12 +285,24 @@ export function eventBody(job: WriteJob) {
     ...(job.location && { location: job.location }),
     description: [job.first_name && `Customer: ${job.first_name}`, `Service: ${job.service}`, `Open the appointment: ${link}`].filter(Boolean).join("\n"),
     attendees: job.person_email ? [{ email: job.person_email }] : [], // an array overwrites on a patch, so a guest the invite no longer wants goes
+    // fix round 1 (I2): someone else's booking shows as free on the connected owner's calendar, so it never blocks the owner's own booking
+    // times (freeBusy and busy.ts leave transparent events out); the owner's own booking is busy
+    transparency: job.own ? "opaque" : "transparent",
     status: "confirmed",
     extendedProperties: { private: { trifecta_appointment_id: String(job.appointment_id) } },
   };
 }
 
 const gone = (error: unknown) => error instanceof ProviderError && (error.status === 404 || error.status === 410);
+
+/** Fix round 1 (concern 1): the client of `db` has its bookings written to Google Calendar: its Google connection is connected with
+ *  calendar events (as private.google_write_off; a demo agency's client is the caller's to leave out). */
+export async function writeBackOn(db: ScopedDb): Promise<boolean> {
+  const { data, error } = await db.select("connections", "status, scopes").eq("provider", "google").maybeSingle();
+  if (error) throw new DbError("read the Google connection", error.code);
+  const connection = data as { status: string; scopes: string[] | null } | null;
+  return connection?.status === "connected" && (connection.scopes ?? []).includes(GOOGLE_SCOPES.calendar);
+}
 
 /**
  * Google brought to the app's own appointment (one job), as v3/reference/events/{insert,patch,delete} document it: a cancelled one's
@@ -305,10 +317,11 @@ export async function writeAppointment(db: ScopedDb, job: WriteJob, held: { even
   const send = (method: string, path: string, body?: object) =>
     providerFetch("calendar", googleUrl(CALENDAR, `${path}?${updates}`), { method, headers, ...(body && { body: JSON.stringify(body) }) }, { mapError: writeError }).catch(asSlowDown);
   if (job.status === "cancelled") {
-    if (held.eventId)
-      await send("DELETE", `${EVENTS}/${held.eventId}`).catch((error: unknown) => {
-        if (!gone(error)) throw error;
-      });
+    // fix round 1 (I1): by the id stored, else ours, since an insert whose answer was lost may have stored it all the same (the claim gives
+    // a cancel only for one that was in Google or on its way there)
+    await send("DELETE", `${EVENTS}/${held.eventId ?? writtenId(job.client_id, job.appointment_id)}`).catch((error: unknown) => {
+      if (!gone(error)) throw error;
+    });
     held.eventId = null;
     return;
   }

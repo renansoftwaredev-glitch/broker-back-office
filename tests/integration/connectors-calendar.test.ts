@@ -189,23 +189,26 @@ test("create event makes one event and is unknown on a lost outcome", async () =
   const c = await calendarClient("Creates");
   const ana = await contact(c);
   const { workflowId } = await publishWorkflow(fx, { id: c }, flow([{ id: "n_event001", type: "action", kind: "calendar.create_event", params: {} }, tag("n_tag00001", "after")]));
+  // Task R5b-4 fix round 1 (concern 1): a booking tool's appointment, which the step still adds (write-back adds the app's own bookings,
+  // and the step leaves those alone: the next test)
   const book = async (title: string) =>
     ok(
-      await admin.from("appointments").insert({ client_id: c, contact_id: ana, title, starts_at: iso(minute(Date.now() + 2 * DAY)), ends_at: iso(minute(Date.now() + 2 * DAY) + HOUR) }).select("id").single(),
+      await admin
+        .from("appointments")
+        .insert({ client_id: c, contact_id: ana, title, starts_at: iso(minute(Date.now() + 2 * DAY)), ends_at: iso(minute(Date.now() + 2 * DAY) + HOUR), source: "calendly", external_id: randomUUID() })
+        .select("id")
+        .single(),
       "book an appointment",
     ).id;
   const stepOf = async (runId: number) => ok(await admin.from("step_runs").select("status, provider_ref, error_code").eq("enrollment_id", runId).eq("node_id", "n_event001").single(), "read the step");
-  // Task R5b-4: write-back adds its own event for each booking (trb…); the step's are these
-  const stepInserts = () => calendar.inserts.filter((insert) => String(insert.body.id).startsWith("trc"));
-  const stepEvents = () => [...calendar.events.keys()].filter((key) => key.startsWith("trc"));
 
   const first = await book("Estimate");
   await tick();
   const id = `trc${c}a${first}`;
-  expect(stepEvents()).toEqual([id]);
-  expect(stepInserts()).toHaveLength(1);
-  expect(stepInserts()[0]!.query).toEqual({ sendUpdates: "none" }); // EN106: no Google invite email
-  expect(stepInserts()[0]!.body).toMatchObject({
+  expect([...calendar.events.keys()]).toEqual([id]);
+  expect(calendar.inserts).toHaveLength(1);
+  expect(calendar.inserts[0]!.query).toEqual({ sendUpdates: "none" }); // EN106: no Google invite email
+  expect(calendar.inserts[0]!.body).toMatchObject({
     id,
     summary: "Estimate",
     attendees: [{ email: "ana@example.test" }],
@@ -224,13 +227,34 @@ test("create event makes one event and is unknown on a lost outcome", async () =
   expect(runs[1]!.status).toBe("completed");
   expect(await stepOf(runs[1]!.id)).toMatchObject({ status: "unknown", error_code: "CALENDAR_NETWORK" });
   await tick();
-  expect(stepInserts()).toHaveLength(2);
-  expect(stepEvents()).toEqual([id, `trc${c}a${second}`]);
+  expect(calendar.inserts).toHaveLength(2);
+  expect([...calendar.events.keys()]).toEqual([id, `trc${c}a${second}`]);
 
   // a person's retry is safe: the same id is refused by Google (409) and read back, never a second event
   const again = await googleCalendar(scopedDb(admin, c)).createEvent({ clientId: c, appointmentId: second, title: "Follow-up", startsAt: iso(Date.now() + DAY), endsAt: iso(Date.now() + DAY + HOUR), attendeeEmail: null });
   expect(again).toEqual({ providerId: `trc${c}a${second}` });
-  expect(stepEvents()).toHaveLength(2);
+  expect(calendar.events.size).toBe(2);
+});
+
+// Task R5b-4 fix round 1 (concern 1, EN433): while write-back is on for the client, the app's own booking is added by write-back, so the
+// step adds nothing (it would be a second event) and the run log says why
+test("while bookings go to Google Calendar, Create a calendar event adds nothing for a booking made here", async () => {
+  const c = await calendarClient("Step and write-back");
+  const ana = await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([{ id: "n_event001", type: "action", kind: "calendar.create_event", params: {} }, tag("n_tag00001", "after")]));
+  const id = ok(
+    await admin.from("appointments").insert({ client_id: c, contact_id: ana, title: "Estimate", starts_at: iso(minute(Date.now() + 2 * DAY)), ends_at: iso(minute(Date.now() + 2 * DAY) + HOUR) }).select("id").single(),
+    "book an appointment",
+  ).id;
+  await tick();
+  const [run] = await runOf(workflowId);
+  expect(run!.status).toBe("completed");
+  expect(ok(await admin.from("step_runs").select("status, provider_ref, error_code").eq("enrollment_id", run!.id).eq("node_id", "n_event001").single(), "read the step")).toEqual({
+    status: "done",
+    provider_ref: null,
+    error_code: "BOOKINGS_IN_CALENDAR",
+  });
+  expect(calendar.inserts.map((insert) => insert.body.id)).toEqual([`trb${c}a${id}`]); // write-back's only
 });
 
 test("a poll stops at its deadline and the next one goes on from where it got to (carry 3)", async () => {

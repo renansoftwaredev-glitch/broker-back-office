@@ -4,7 +4,7 @@
 import "server-only";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
-import { googleCalendar } from "@/lib/connectors/google/calendar";
+import { googleCalendar, writeBackOn } from "@/lib/connectors/google/calendar";
 import { keepGoogleReply, postReply, replyProblem } from "@/lib/connectors/google/gbp";
 import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
 import { sendWebhook } from "@/lib/connectors/webhooks/send";
@@ -219,12 +219,15 @@ const digestSend: Executor = async (ctx, _node, _key, step) => sendToTeam(ctx, s
 // instead of adding a second. A failure names the Google connection, so a reconnect wakes a step held for it. Review I2: an appointment
 // that came from Google Calendar (re-review N3: that source only; a booking tool's still gets its event) is in that calendar already, so
 // the step is done with nothing added and the run log says so; a cancelled or finished one gets no event (APPOINTMENT_CLOSED, permanent).
+// Task R5b-4 fix round 1 (concern 1, EN433): while the client's bookings go to Google Calendar (write-back), the app's own booking is
+// written there already, so the step adds nothing (a second event) and the run log says so (BOOKINGS_IN_CALENDAR).
 const createEvent: Executor = async (ctx, _node, _key, step) => {
   step.connection = "google";
   const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
   if (!appointment) throw new ProviderError("NO_APPOINTMENT", 400, false, null);
   if (!appointmentOpen(appointment)) throw new ProviderError("APPOINTMENT_CLOSED", 400, false, null);
   if (appointment.source === "google") return { status: "done", code: "ALREADY_IN_CALENDAR", ...(appointment.external_id && { providerRef: appointment.external_id }) };
+  if (appointment.source === "manual" && !ctx.demo && (await writeBackOn(ctx.db))) return { status: "done", code: "BOOKINGS_IN_CALENDAR" };
   const { data, error } = await ctx.db.select("contacts", "email").eq("id", appointment.contact_id).maybeSingle();
   if (error) throw new DbError("read the guest's address", error.code);
   const attendeeEmail = (data as { email: string | null } | null)?.email?.trim() || null;

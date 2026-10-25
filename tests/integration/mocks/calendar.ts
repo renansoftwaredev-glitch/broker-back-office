@@ -45,7 +45,7 @@ export type CalendarMock = GoogleMock & {
   /** The next insert is stored, then the connection drops before Google answers (a lost outcome). */
   loseNextInsert: boolean;
   /** The next answers to a list, an insert, a patch or a delete, instead of the real one (status and Google's error body), in order. */
-  failNext: { status: number; body: unknown }[];
+  failNext: { status: number; body: unknown; headers?: Record<string, string> }[]; // headers: Task R5b-4 fix round 1 (M4), Retry-After
   /** An event someone adds or changes in Google Calendar (a new booking, a move). */
   put(event: Event): void;
   /** Task R5b-1: the busy ranges Google holds per calendar id (an address); an id not here is a calendar it cannot see (notFound). */
@@ -75,12 +75,12 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
   const route = async (request: IncomingMessage, response: ServerResponse, path: string): Promise<boolean> => {
     if (!path.startsWith(PATH) && path !== FREE_BUSY) return false;
     const mock = holder.mock!;
-    const json = (status: number, body: unknown) => {
-      response.writeHead(status, { "content-type": "application/json; charset=UTF-8" });
+    const json = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      response.writeHead(status, { "content-type": "application/json; charset=UTF-8", ...headers });
       response.end(JSON.stringify(body));
     };
-    const answer = (status: number, body: unknown) => {
-      json(status, body);
+    const answer = (status: number, body: unknown, headers?: Record<string, string>) => {
+      json(status, body, headers);
       return true;
     };
     const token = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
@@ -119,7 +119,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       mock.lists.push(query);
       if (mock.listDelayMs) await new Promise((resolve) => setTimeout(resolve, mock.listDelayMs));
       const fail = mock.failNext.shift();
-      if (fail) return answer(fail.status, fail.body);
+      if (fail) return answer(fail.status, fail.body, fail.headers);
       if (query.syncToken !== undefined && FORBIDDEN_WITH_SYNC.some((name) => name in query)) {
         return answer(400, error(400, "invalid", "Invalid sync token value."));
       }
@@ -177,7 +177,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
       mock.inserts.push({ query, body });
       const fail = mock.failNext.shift();
-      if (fail) return answer(fail.status, fail.body);
+      if (fail) return answer(fail.status, fail.body, fail.headers);
       const id = typeof body.id === "string" ? body.id : `ev${++serial}`;
       if (!/^[a-v0-9]{5,1024}$/.test(id)) return answer(400, error(400, "invalid", "Invalid resource id value."));
       if (mock.events.has(id)) return answer(409, error(409, "duplicate", "The requested identifier already exists."));
@@ -206,7 +206,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
       mock.patches.push({ id, query, body });
       const fail = mock.failNext.shift();
-      if (fail) return answer(fail.status, fail.body);
+      if (fail) return answer(fail.status, fail.body, fail.headers);
       const event = mock.events.get(id);
       if (!event) return answer(404, error(404, "notFound", "Not Found"));
       const patched: Event = { ...event, ...body, id };
@@ -217,7 +217,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       const id = decodeURIComponent(one[1]!);
       mock.deletes.push({ id, query });
       const fail = mock.failNext.shift();
-      if (fail) return answer(fail.status, fail.body);
+      if (fail) return answer(fail.status, fail.body, fail.headers);
       const event = mock.events.get(id);
       if (!event) return answer(404, error(404, "notFound", "Not Found"));
       if (event.status === "cancelled") return answer(410, error(410, "deleted", "Resource has been deleted"));
@@ -239,7 +239,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
     pageSize: 250,
     listDelayMs: 0,
     loseNextInsert: false,
-    failNext: [] as { status: number; body: unknown }[],
+    failNext: [] as { status: number; body: unknown; headers?: Record<string, string> }[],
     busy: new Map<string, { start: string; end: string }[]>(),
     freeBusyQueries: [] as Record<string, unknown>[],
     freeBusyFail: [] as { status: number; body: unknown }[],
