@@ -59,9 +59,11 @@ export function Groups({ clientId, groups, calendars, groupBase }: { clientId: n
       phone: "title",
       cell: (g) => (
         <div className="flex min-w-0 flex-col">
-          <button type="button" className="row-link w-fit text-left [overflow-wrap:anywhere]" onClick={() => edit(g)}>
-            {g.name}
-          </button>
+          <span className="flex min-w-0 items-center gap-2">
+            <button type="button" className="row-link min-h-6 text-left [overflow-wrap:anywhere]" onClick={() => edit(g)}>
+              {g.name}
+            </button>
+          </span>
           <a href={linkOf(g)} target="_blank" rel="noopener" className="relative z-10 w-fit text-[0.8125rem] font-normal text-muted-foreground underline-offset-4 [overflow-wrap:anywhere] hover:underline max-md:text-xs">
             {linkOf(g).replace(/^https?:\/\//, "")}
           </a>

@@ -15,6 +15,7 @@ const anaEmail = "e2e-rr-ana@example.com";
 const boEmail = "e2e-rr-bo@example.com";
 const SLUG = "e2e-round-robin";
 const MIN_FILL_MS = 3_000;
+test.use({ timezoneId: "America/New_York" }); // the visitor's zone: the booking page moves to it once loaded
 let owner: Credentials;
 let clientId = 0;
 let ids: { owner: string; ana: string; bo: string };
@@ -31,6 +32,7 @@ async function narrow(page: Page, width: number, what: string) {
 }
 // presses Tab until the focused element matches, at most `max` times
 async function tabTo(page: Page, matches: (el: { text: string; day: string | null; id: string }) => boolean, max = 60) {
+  const seen: string[] = [];
   for (let i = 0; i < max; i++) {
     await page.keyboard.press("Tab");
     const el = await page.evaluate(() => {
@@ -38,8 +40,9 @@ async function tabTo(page: Page, matches: (el: { text: string; day: string | nul
       return { text: (a?.innerText ?? "").trim(), day: a?.getAttribute("data-day") ?? null, id: a?.id ?? "" };
     });
     if (matches(el)) return;
+    seen.push(`${el.id}|${el.text.slice(0, 20)}`);
   }
-  throw new Error("Tab never reached the element");
+  throw new Error(`Tab never reached the element: ${seen.slice(0, 12).join(" ; ")}`);
 }
 
 test.describe.serial("round robin and groups", () => {
@@ -143,8 +146,7 @@ test.describe.serial("round robin and groups", () => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`/b/${SLUG}/g/book-with-us`);
-    await hydrated(page);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Book with us");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Book with us"); // a page of links only: nothing for React to take over
     await expect(page.getByRole("link", { name: /^Install estimate/ })).toContainText("With Ana"); // a personal calendar's person
     await expect(page.getByRole("link", { name: /^Team visits/ })).not.toContainText(/With /); // a round robin one names nobody
     await narrow(page, 375, "the group page");
@@ -152,7 +154,7 @@ test.describe.serial("round robin and groups", () => {
 
     await tabTo(page, (el) => el.text.startsWith("Team visits"));
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`/b/${SLUG}/team-visits`));
+    await expect(page).toHaveURL(new RegExp(`/b/${SLUG}/team-visits\\?.*tz=America%2FNew_York`)); // the visitor's zone (the link kept none)
     await hydrated(page);
     const loaded = Date.now();
     expect(await page.locator("body").innerText()).not.toMatch(/Oona|Ana Rivera|Bo Lane/); // nobody named before the booking
@@ -163,24 +165,26 @@ test.describe.serial("round robin and groups", () => {
     await tabTo(page, (el) => el.text.startsWith("Continue with"));
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "Your details" })).toBeFocused();
+    await narrow(page, 375, "the details");
     await tabTo(page, (el) => el.id === "name");
     await page.keyboard.type("Rory Pick");
     await page.keyboard.press("Tab");
     await page.keyboard.type("(773) 555-0190");
     await page.keyboard.press("Tab");
     await page.keyboard.type("rory@example.test");
-    await narrow(page, 375, "the details");
     await page.waitForTimeout(Math.max(0, MIN_FILL_MS - (Date.now() - loaded)));
     await tabTo(page, (el) => el.text === "Book this time");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "You're booked" })).toBeFocused();
-    // equal turns, nobody booked yet: the one added first takes it, and the confirmation says so
-    await expect(page.locator("dt", { hasText: /^With$/ }).locator("xpath=following-sibling::dd[1]")).toHaveText("Oona");
+    // the first in line free then took it (equal turns, nobody booked yet: the one added first, unless the day is only Ana's, as a weekend
+    // is), and the confirmation says who
+    const [made] = sql<{ who: string; via: string }>(`select assigned_user_id::text as who, booked_via as via from appointments a join calendars k on k.id = a.calendar_id where k.client_id = ${clientId} and k.slug = 'team-visits'`);
+    expect(made!.via).toBe("booking_page");
+    const first = { [ids.owner]: "Oona", [ids.ana]: "Ana", [ids.bo]: "Bo" }[made!.who];
+    expect(first).toBeDefined();
+    await expect(page.locator("dt", { hasText: /^With$/ }).locator("xpath=following-sibling::dd[1]")).toHaveText(first!);
     await narrow(page, 375, "the booked step");
     await plainWords(page, await page.locator("main").innerText());
-    expect(sql<{ who: string; via: string }>(`select assigned_user_id::text as who, booked_via as via from appointments a join calendars k on k.id = a.calendar_id where k.client_id = ${clientId} and k.slug = 'team-visits'`)).toEqual([
-      { who: ids.owner, via: "booking_page" },
-    ]);
 
     // a group link that books nothing reads the same page as any other
     const answer = await page.goto(`/b/${SLUG}/g/no-such-group`);

@@ -70,6 +70,9 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
     setSlot(null);
     setTaken(null);
     setZoneChoice(zone);
+    // Task R5c-1 (found by its e2e): the visitor's zone can arrive after they chose a time; the details step has no time then, so back to
+    // the times (never past the booked step)
+    setStep((now) => (now === "booked" ? now : "pick"));
   }
   const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", notes: "", reminders: false, offers: false, trap: "" });
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
