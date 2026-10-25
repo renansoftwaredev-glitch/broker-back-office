@@ -35,6 +35,7 @@ const report: Report = {
 };
 const render = (r: Report, live?: unknown) => renderToStaticMarkup(createElement(AuditReport, { report: r, live: live as never }));
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const between = (html: string, from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 
 // fix round 2, R-M1: with counted prices in different units the glance says so plainly, and a single price's unit is its own words
 test("the glance's savings words are true to the counted units", () => {
@@ -43,6 +44,13 @@ test("the glance's savings words are true to the counted units", () => {
   expect(two).toMatch(/2 tools counted priced in different units: see What you could save/);
   expect(two).not.toMatch(/per plan/);
   expect(text(render({ ...report, save_total_unit: "per location" }))).toMatch(/\$10 a month per location/);
+});
+
+// Audit D re-review R-2 (EN397, EN407): a person's checks are logged on later days, so the header names the day the checks began
+test("the header reads Checked from the first day, true when checks are logged later", () => {
+  const header = text(between(render(report), "<header", "</header>"));
+  expect(header).toContain("Checked from Oct 10, 2026");
+  expect(header).not.toMatch(/Checked Oct/);
 });
 
 test("the four parts render in order with lack numbers linked to needs and gains", () => {

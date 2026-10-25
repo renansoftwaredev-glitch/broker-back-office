@@ -127,7 +127,8 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
           <p className="text-muted-foreground [overflow-wrap:anywhere]">{[r.url.replace(/^https?:\/\//, "").replace(/\/$/, ""), r.city].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="sm:text-right">
-          <p>{`Checked ${day(r.checked_on)}`}</p>
+          {/* the day the checks began: a person's checks are logged on later days, each dated in Sources (re-review R-2, EN407) */}
+          <p>{`Checked from ${day(r.checked_on)}`}</p>
           <p className="text-muted-foreground">{`Prepared by ${r.prepared_by}`}</p>
         </div>
       </header>
