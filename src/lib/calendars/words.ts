@@ -21,10 +21,11 @@ export const CALENDAR_WORDS = {
   onceLink: "Copy one-time link",
   changes: "Changes by the customer",
   allowReschedule: "Customers can reschedule online",
-  // fix round 1 (R1, EN408): what is true; Task C200: the Appointment reminders confirmation and 3-day reminder emails carry the links too
-  allowRescheduleHint: "After booking, the customer's confirmation page, confirmation email and 3-day reminder email link to a page with this calendar's open times. Add the Reschedule link to another workflow's message to send it there too.",
+  // fix round 1 (R1, EN408): what is true; Task C200: the Appointment reminders confirmation and 3-day reminder emails carry the links too;
+  // its fix round 1 (M4): each only while that change is open, and the 3-day one only when it goes by email
+  allowRescheduleHint: "After booking, the customer's confirmation page links to a page with this calendar's open times. The Appointment reminders emails (the confirmation, and the 3-day reminder when it goes by email) carry the link only while the booking can still be rescheduled online. Add the Reschedule link to another workflow's message to send it there too.",
   allowCancel: "Customers can cancel online",
-  allowCancelHint: "After booking, the customer's confirmation page, confirmation email and 3-day reminder email link to a page to cancel it; the person on the booking is told, and its reminders stop. Add the Cancel link to another workflow's message to send it there too.",
+  allowCancelHint: "After booking, the customer's confirmation page links to a page to cancel it; the person on the booking is told, and its reminders stop. The Appointment reminders emails (the confirmation, and the 3-day reminder when it goes by email) carry the link only while the booking can still be cancelled online. Add the Cancel link to another workflow's message to send it there too.",
   changeHours: "Online changes allowed until",
   changeUntilStart: "It starts",
   changeMessage: "Message when it is too late to change online (optional)",

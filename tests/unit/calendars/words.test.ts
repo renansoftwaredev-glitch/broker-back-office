@@ -61,6 +61,17 @@ describe("calendar words", () => {
     );
   });
 
+  // Task C200 fix round 1 (M4, EN408): the hints are true. The links are in the Appointment reminders emails (the confirmation, and the
+  // 3-day reminder when it goes by email), and each only while that change is open.
+  it("the reschedule and cancel hints name the Appointment reminders emails and say each link is there only while that change is open", () => {
+    expect(CALENDAR_WORDS.allowRescheduleHint).toBe(
+      "After booking, the customer's confirmation page links to a page with this calendar's open times. The Appointment reminders emails (the confirmation, and the 3-day reminder when it goes by email) carry the link only while the booking can still be rescheduled online. Add the Reschedule link to another workflow's message to send it there too.",
+    );
+    expect(CALENDAR_WORDS.allowCancelHint).toBe(
+      "After booking, the customer's confirmation page links to a page to cancel it; the person on the booking is told, and its reminders stop. The Appointment reminders emails (the confirmation, and the 3-day reminder when it goes by email) carry the link only while the booking can still be cancelled online. Add the Cancel link to another workflow's message to send it there too.",
+    );
+  });
+
   it("every word on the screens passes claimProblems", () => {
     const all = [
       ...Object.values(CALENDAR_WORDS),
