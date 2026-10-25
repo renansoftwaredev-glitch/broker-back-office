@@ -56,7 +56,7 @@ export function notAllowedLine(scopes: readonly string[]): string | null {
 export const googleCard: ConnectorCard = {
   key: "google",
   label: "Google",
-  does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite. Times that are busy in Google Calendar are left out of booking times; only busy or free is read, never what an event is.",
+  does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite. Times that are busy in Google Calendar are left out of booking times; only busy or free is read, never what an event is. Bookings made in the app are added to the connected Google Calendar, with only the contact's first name.",
   outsideWait: null,
   billedBy: "Google does not charge for this.",
   // Task 26 (EN28 16): the saved refresh token is deleted here and revoked at Google (Task 20's carry); the person's Google account still

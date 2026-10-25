@@ -294,6 +294,8 @@ describe("the Google card", () => {
     expect(html).toContain("Sends workflow emails from the client&#x27;s own Gmail.</p>");
     expect(html).toContain("Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client&#x27;s Google Calendar come in as appointments within about 5 minutes when a guest is one of the client&#x27;s contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.");
     expect(html).toContain("Google does not charge for this.");
+    // Task R5b-4: bookings made in the app go to Google Calendar, with nothing of the contact but the first name
+    expect(html).toContain("Bookings made in the app are added to the connected Google Calendar, with only the contact&#x27;s first name.");
     expect(html).toMatch(/<form[^>]*method="post"/);
     expect(html).toMatch(/<button[^>]*>Connect Google<\/button>/);
     expect(card(panel([], false))).not.toMatch(/<button[^>]*>(?!Details<)/); // staff read the card only
