@@ -14,7 +14,7 @@ import { providerFetch } from "@/lib/connectors/http";
 import type { Json } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { wallClockToIso } from "@/lib/time";
-import { calendarError, ownEvent } from "./calendar";
+import { calendarError, ownEvent, SLOW_DOWN } from "./calendar";
 import { googleAccessToken, googleUrl } from "./oauth";
 import { GOOGLE_SCOPES } from "./spec";
 
@@ -46,10 +46,9 @@ export const busyAllowed = (connection: { status: string; scopes: string[] | nul
 // Only a real refusal of the permission (403 insufficientPermissions, any other 401 or 403) takes the busy scope away (carry 8b), and
 // that raises the Health problem and the daily email (private.google_busy_broken).
 type ErrorBody = { error?: { errors?: { reason?: unknown }[] } };
-const SLOW_DOWN = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"]);
 export function busyError(status: number, body: unknown): string | null {
   const reason = (typeof body === "object" && body !== null ? (body as ErrorBody).error?.errors?.[0]?.reason : undefined) ?? null;
-  if (status === 403 && typeof reason === "string" && SLOW_DOWN.has(reason)) return "CALENDAR_RATE_LIMIT";
+  if (status === 403 && SLOW_DOWN.has(reason)) return "CALENDAR_RATE_LIMIT";
   if (status === 403 && reason === "insufficientPermissions") return "BUSY_SCOPE_MISSING";
   return calendarError(status, body) === "CALENDAR_RATE_LIMIT" ? "CALENDAR_RATE_LIMIT" : null;
 }

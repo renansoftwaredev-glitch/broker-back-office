@@ -77,6 +77,8 @@ export const INVALID_WORDS: Readonly<Record<string, string>> = {
   // Calendar (Task 22): Calendar refused the access token; connected without "add events"
   CALENDAR_HTTP_401: "Connect Google again and allow adding events to Google Calendar.",
   CALENDAR_SCOPE_MISSING: "Connect Google again and allow adding events to Google Calendar.",
+  // Task R5b-4: Google refused to add or change a booking's event (no write access to the calendar, an admin's restriction)
+  CALENDAR_WRITE_403: "Connect Google again and allow adding events to Google Calendar.",
   // Business Profile (Task 31): Google refused the access token for it; connected without "manage the Business Profile"
   GBP_HTTP_401: "Connect Business Profile again to bring in reviews.",
   GBP_SCOPE_MISSING: "Connect Business Profile again to bring in reviews.",
@@ -95,6 +97,9 @@ export const SCOPE_FAILURES: Readonly<Record<string, string>> = {
   GOOGLE_EMAIL_MISSING: GOOGLE_SCOPES.gmail,
   CALENDAR_SCOPE_MISSING: GOOGLE_SCOPES.calendar,
   CALENDAR_HTTP_401: GOOGLE_SCOPES.calendar,
+  // Task R5b-4: any other refusal of a booking's event takes only calendar events away (write-back and the Calendar poll stop; Gmail and
+  // busy times go on), never the whole connection
+  CALENDAR_WRITE_403: GOOGLE_SCOPES.calendar,
   GBP_SCOPE_MISSING: GOOGLE_SCOPES.gbp,
   GBP_HTTP_401: GOOGLE_SCOPES.gbp,
   BUSY_SCOPE_MISSING: GOOGLE_SCOPES.busy,

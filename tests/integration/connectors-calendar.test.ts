@@ -195,14 +195,17 @@ test("create event makes one event and is unknown on a lost outcome", async () =
       "book an appointment",
     ).id;
   const stepOf = async (runId: number) => ok(await admin.from("step_runs").select("status, provider_ref, error_code").eq("enrollment_id", runId).eq("node_id", "n_event001").single(), "read the step");
+  // Task R5b-4: write-back adds its own event for each booking (trb…); the step's are these
+  const stepInserts = () => calendar.inserts.filter((insert) => String(insert.body.id).startsWith("trc"));
+  const stepEvents = () => [...calendar.events.keys()].filter((key) => key.startsWith("trc"));
 
   const first = await book("Estimate");
   await tick();
   const id = `trc${c}a${first}`;
-  expect([...calendar.events.keys()]).toEqual([id]);
-  expect(calendar.inserts).toHaveLength(1);
-  expect(calendar.inserts[0]!.query).toEqual({ sendUpdates: "none" }); // EN106: no Google invite email
-  expect(calendar.inserts[0]!.body).toMatchObject({
+  expect(stepEvents()).toEqual([id]);
+  expect(stepInserts()).toHaveLength(1);
+  expect(stepInserts()[0]!.query).toEqual({ sendUpdates: "none" }); // EN106: no Google invite email
+  expect(stepInserts()[0]!.body).toMatchObject({
     id,
     summary: "Estimate",
     attendees: [{ email: "ana@example.test" }],
@@ -221,13 +224,13 @@ test("create event makes one event and is unknown on a lost outcome", async () =
   expect(runs[1]!.status).toBe("completed");
   expect(await stepOf(runs[1]!.id)).toMatchObject({ status: "unknown", error_code: "CALENDAR_NETWORK" });
   await tick();
-  expect(calendar.inserts).toHaveLength(2);
-  expect([...calendar.events.keys()]).toEqual([id, `trc${c}a${second}`]);
+  expect(stepInserts()).toHaveLength(2);
+  expect(stepEvents()).toEqual([id, `trc${c}a${second}`]);
 
   // a person's retry is safe: the same id is refused by Google (409) and read back, never a second event
   const again = await googleCalendar(scopedDb(admin, c)).createEvent({ clientId: c, appointmentId: second, title: "Follow-up", startsAt: iso(Date.now() + DAY), endsAt: iso(Date.now() + DAY + HOUR), attendeeEmail: null });
   expect(again).toEqual({ providerId: `trc${c}a${second}` });
-  expect(calendar.events.size).toBe(2);
+  expect(stepEvents()).toHaveLength(2);
 });
 
 test("a poll stops at its deadline and the next one goes on from where it got to (carry 3)", async () => {

@@ -296,6 +296,10 @@ export const REASON_TEXT: Record<string, string> = {
   // Google busy times (Task R5b-1): the poll's part, as its connection's last error
   BUSY_SCOPE_MISSING: "Google was connected without permission to see busy times: connect Google again and allow it",
   BUSY_ANSWER_INVALID: "Google Calendar's busy times could not be read",
+  // Bookings added to Google Calendar (Task R5b-4): why a booking was not, as the appointment shows it
+  CALENDAR_WRITE_403: "Google Calendar refused the booking: connect Google again and allow adding calendar events",
+  NO_GOOGLE: "Google is not connected",
+  NO_SCOPE: "Google was connected without permission to add calendar events", // DEMO (a demo agency's client) has its words above
   // Google Business Profile reviews (Task 31)
   REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page), so nothing was posted",
   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",

@@ -12,6 +12,11 @@
 //                                                     calendar's timeZone, paged like a full sync
 //   POST /calendar/v3/freeBusy                        (Task R5b-1, .../v3/reference/freebusy/query, read 2026-10-24) each asked calendar's
 //                                                     busy ranges inside [timeMin, timeMax), or errors [notFound] for one it cannot see
+//   PATCH  /calendar/v3/calendars/primary/events/{id} (Task R5b-4, .../v3/reference/events/patch, read 2026-10-25) the fields sent replace
+//                                                     the event's (an array too); 404 notFound for an id it does not hold
+//   DELETE /calendar/v3/calendars/primary/events/{id} (Task R5b-4, .../events/delete and guides/errors) 204 and the event is cancelled (its
+//                                                     details kept, as on the organizer's calendar); 410 deleted when it was already;
+//                                                     404 notFound for an id it does not hold
 // A deleted event keeps only its id and status "cancelled" (row 3b). An access token the token endpoint never gave is 401. Anything else is
 // the Google mock's 404. Port 0, GOOGLE_BASE_URL set until closed.
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -29,13 +34,17 @@ export type CalendarMock = GoogleMock & {
   lists: Record<string, string>[];
   /** Every insert's query and body, accepted or not. */
   inserts: { query: Record<string, string>; body: Record<string, unknown> }[];
+  /** Task R5b-4: every patch's event id, query and body, accepted or not. */
+  patches: { id: string; query: Record<string, string>; body: Record<string, unknown> }[];
+  /** Task R5b-4: every delete's event id and query, accepted or not. */
+  deletes: { id: string; query: Record<string, string> }[];
   /** Events per page (Google's maxResults; default 250). */
   pageSize: number;
   /** Milliseconds each list answer waits. */
   listDelayMs: number;
   /** The next insert is stored, then the connection drops before Google answers (a lost outcome). */
   loseNextInsert: boolean;
-  /** The next answers to a list or an insert, instead of the real one (status and Google's error body), in order. */
+  /** The next answers to a list, an insert, a patch or a delete, instead of the real one (status and Google's error body), in order. */
   failNext: { status: number; body: unknown }[];
   /** An event someone adds or changes in Google Calendar (a new booking, a move). */
   put(event: Event): void;
@@ -55,7 +64,7 @@ export type CalendarMock = GoogleMock & {
 
 const error = (code: number, reason: string, message: string) => ({ error: { code, message, errors: [{ domain: "global", reason, message }] } });
 
-export async function startCalendarMock(options: { clientId: string; clientSecret: string }): Promise<CalendarMock> {
+export async function startCalendarMock(options: { clientId: string; clientSecret: string; port?: number }): Promise<CalendarMock> {
   const holder: { mock?: CalendarMock } = {};
   let version = 0; // every change gets the next number; a sync token remembers the number it was given at
   const changedAt = new Map<string, number>();
@@ -190,6 +199,33 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       json(200, event);
       return true;
     }
+    if (request.method === "PATCH" && one) {
+      const id = decodeURIComponent(one[1]!);
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      mock.patches.push({ id, query, body });
+      const fail = mock.failNext.shift();
+      if (fail) return answer(fail.status, fail.body);
+      const event = mock.events.get(id);
+      if (!event) return answer(404, error(404, "notFound", "Not Found"));
+      const patched: Event = { ...event, ...body, id };
+      mock.put(patched);
+      return answer(200, patched);
+    }
+    if (request.method === "DELETE" && one) {
+      const id = decodeURIComponent(one[1]!);
+      mock.deletes.push({ id, query });
+      const fail = mock.failNext.shift();
+      if (fail) return answer(fail.status, fail.body);
+      const event = mock.events.get(id);
+      if (!event) return answer(404, error(404, "notFound", "Not Found"));
+      if (event.status === "cancelled") return answer(410, error(410, "deleted", "Resource has been deleted"));
+      mock.put({ ...event, status: "cancelled" });
+      response.writeHead(204);
+      response.end();
+      return true;
+    }
     return false;
   };
 
@@ -198,6 +234,8 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
     events: new Map<string, Event>(),
     lists: [] as Record<string, string>[],
     inserts: [] as { query: Record<string, string>; body: Record<string, unknown> }[],
+    patches: [] as { id: string; query: Record<string, string>; body: Record<string, unknown> }[],
+    deletes: [] as { id: string; query: Record<string, string> }[],
     pageSize: 250,
     listDelayMs: 0,
     loseNextInsert: false,

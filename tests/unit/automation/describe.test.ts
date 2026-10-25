@@ -22,6 +22,7 @@ test("every reason code has a sentence with no codes in it", () => {
 const NOT_REASONS: Record<string, string> = {
   POST: "an HTTP method",
   GET: "an HTTP method",
+  PATCH: "an HTTP method (Task R5b-4: a booking's Google event changed)",
   SMS: "the word in a task title (no SMS consent)",
   UTC: "a time zone",
   USD: "a currency code",

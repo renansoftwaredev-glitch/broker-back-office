@@ -12,10 +12,12 @@
 //  * Personal events are never read into the CRM: an event comes in only when this app made it or a guest is one of the client's contacts
 //    (carry 7). No title or guest's address goes into an error or a log.
 import "server-only";
+import { appUrl } from "@/lib/app-url";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { PollSpec } from "@/lib/automation/polls";
 import { providerFetch } from "@/lib/connectors/http";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { localDate } from "@/lib/time";
 import { bookingTitle } from "../booking";
 import type { AppointmentUpsert, CalendarProvider } from "../calendar";
 import { googleAccessToken, googleUrl } from "./oauth";
@@ -31,8 +33,14 @@ const MAX_PAGES = 40; // a hard bound per poll, whatever the deadline: 10,000 ev
 /** The id of the event this app adds for an appointment (EN105): base32hex (a-v, 0-9), 5 to 1024 characters, from the ids alone. */
 export const eventId = (clientId: number, appointmentId: number): string => `trc${clientId}a${appointmentId}`;
 const OURS = /^trc([1-9][0-9]{0,17})a([1-9][0-9]{0,17})$/;
-/** Whether `id` is the event this app added for an appointment of client `clientId` (Task R5b-1: its busy time is the appointment's own). */
-export const ownEvent = (id: unknown, clientId: number): boolean => typeof id === "string" && OURS.exec(id)?.[1] === String(clientId);
+/** Task R5b-4: the id of the event write-back writes for the app's own appointment, its own prefix (base32hex, from the ids alone), so a
+ *  retry finds it (409) and the poll knows it from its id alone, even cancelled. */
+export const writtenId = (clientId: number, appointmentId: number): string => `trb${clientId}a${appointmentId}`;
+const WRITTEN = /^trb([1-9][0-9]{0,17})a([1-9][0-9]{0,17})$/;
+/** Whether `id` is an event this app added for an appointment of client `clientId`, by the step (EN105) or by write-back (Task R5b-1:
+ *  its busy time is the appointment's own). */
+export const ownEvent = (id: unknown, clientId: number): boolean =>
+  typeof id === "string" && (OURS.exec(id)?.[1] ?? WRITTEN.exec(id)?.[1]) === String(clientId);
 
 type Cursor = { s?: string; p?: string };
 /** The poll's cursor (connections.poll_cursor): Google's sync token (s) and the page it got to (p). Anything else starts a full sync. */
@@ -77,6 +85,7 @@ export function mapCalendarEvent(event: unknown, contactsByEmail: ReadonlyMap<st
   if (typeof event !== "object" || event === null) return null;
   const e = event as GoogleEvent;
   if (typeof e.id !== "string" || e.id === "" || e.id.length > 1024) return null;
+  if (WRITTEN.test(e.id)) return null; // Task R5b-4: write-back's own event is the appointment itself, never an import (a cancel too)
   const ours = OURS.exec(e.id);
   const mine = ours ? { client_id: Number(ours[1]), appointment_id: Number(ours[2]) } : null;
   if (e.status === "cancelled") return { external_id: e.id, ...mine, cancelled: true };
@@ -110,6 +119,20 @@ export function calendarError(status: number, body: unknown): string | null {
   if (status === 403 && reason === "quotaExceeded") return "CALENDAR_QUOTA_EXCEEDED";
   if (status === 409) return "CALENDAR_EXISTS";
   return null;
+}
+
+// Google's usage limits as a 403's reason (guides/errors; dailyLimitExceeded is the project's own), "slow down" like a 429 (Task R5b-1
+// fix round 1, m1; busy.ts reads them too).
+export const SLOW_DOWN: ReadonlySet<unknown> = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"]);
+
+/** Task R5b-4: write-back's errors. Slow down is a rate limit (retried on the ladder). Any other 403 is a refusal of the write (a missing
+ *  permission: insufficientPermissions; no write access to the calendar, or an admin's block), which carry 8b answers by taking calendar
+ *  events away from the connection, never the whole connection. 409 is our own id already used (calendarError). */
+export function writeError(status: number, body: unknown): string | null {
+  const reason = (typeof body === "object" && body !== null ? (body as ErrorBody).error?.errors?.[0]?.reason : undefined) ?? null;
+  if (status === 403 && SLOW_DOWN.has(reason)) return "CALENDAR_RATE_LIMIT";
+  if (status === 403) return reason === "insufficientPermissions" ? "CALENDAR_SCOPE_MISSING" : "CALENDAR_WRITE_403";
+  return calendarError(status, body);
 }
 
 // Being told to slow down is a 429 to the engine, whatever status Google used: the ladder for a step, the next slot for a poll; never "auth".
@@ -221,6 +244,92 @@ export function googleCalendar(db: ScopedDb): CalendarProvider {
       return { cursor: writeCursor(cursor) };
     },
   };
+}
+
+// ---------------------------------------------------------------- Task R5b-4: the app's own appointments written to Google
+
+/** One claimed job (google_events_claim): the app's own appointment as Google should hold it. */
+export type WriteJob = {
+  client_id: number;
+  appointment_id: number;
+  event_id: string | null;
+  status: string;
+  starts_at: string;
+  ends_at: string;
+  time_zone: string; // the appointment's zone, else the client's
+  client_zone: string; // the Calendar page's day is the client's
+  service: string; // the appointment's title: its service, else its calendar
+  location: string | null;
+  first_name: string | null;
+  person: string | null; // the person booked: their name, else their sign-in address
+  person_email: string | null; // only when the client invites them and they are not the connected account's own (EN412)
+  own: boolean; // the person booked is the connected account's own
+  invite: boolean;
+};
+
+/**
+ * The event for the app's own appointment (EN412), on the connected account's primary calendar: its title the service, the person booked
+ * (left out when the event is their own) and the contact's first name; the appointment's times in its zone; the location when it has one;
+ * a description with the contact's first name, the service and the way back to the appointment (the Calendar's day, opened on it).
+ * Nothing else of the contact goes (no phone, email or notes: Google is outside the app's redaction). The person booked is a guest only
+ * when the claim gave their address. `status: confirmed` brings back an event that was deleted (Google keeps the organizer's cancelled
+ * events, which can be undeleted: v3/reference/events, "status").
+ */
+export function eventBody(job: WriteJob) {
+  const day = localDate(new Date(job.starts_at), job.client_zone);
+  const link = appUrl(`/clients/${job.client_id}/calendar?view=day&date=${day}&open=${job.appointment_id}`);
+  return {
+    summary: [job.service, job.own ? null : job.person, job.first_name].filter(Boolean).join(" — "),
+    start: { dateTime: new Date(job.starts_at).toISOString(), timeZone: job.time_zone },
+    end: { dateTime: new Date(job.ends_at).toISOString(), timeZone: job.time_zone },
+    ...(job.location && { location: job.location }),
+    description: [job.first_name && `Customer: ${job.first_name}`, `Service: ${job.service}`, `Open the appointment: ${link}`].filter(Boolean).join("\n"),
+    attendees: job.person_email ? [{ email: job.person_email }] : [], // an array overwrites on a patch, so a guest the invite no longer wants goes
+    status: "confirmed",
+    extendedProperties: { private: { trifecta_appointment_id: String(job.appointment_id) } },
+  };
+}
+
+const gone = (error: unknown) => error instanceof ProviderError && (error.status === 404 || error.status === 410);
+
+/**
+ * Google brought to the app's own appointment (one job), as v3/reference/events/{insert,patch,delete} document it: a cancelled one's
+ * event deleted; any other's event patched, or inserted with our id (writtenId), so a retry is a 409 and is patched instead: never a
+ * second event. A 404 or 410 means the event is gone (guides/errors: 410 "deleted" when it was deleted already): a delete is done, and a
+ * patch writes it again. sendUpdates is "all" only when the person booked is a guest (Google emails them, EN412), else "none".
+ * `held.eventId` follows what Google holds as each call lands, also when a later one fails. Throws ProviderError.
+ */
+export async function writeAppointment(db: ScopedDb, job: WriteJob, held: { eventId: string | null }): Promise<void> {
+  const headers = { authorization: `Bearer ${await accessToken(db)}`, accept: "application/json", "content-type": "application/json" };
+  const updates = `sendUpdates=${job.person_email ? "all" : "none"}`;
+  const send = (method: string, path: string, body?: object) =>
+    providerFetch("calendar", googleUrl(CALENDAR, `${path}?${updates}`), { method, headers, ...(body && { body: JSON.stringify(body) }) }, { mapError: writeError }).catch(asSlowDown);
+  if (job.status === "cancelled") {
+    if (held.eventId)
+      await send("DELETE", `${EVENTS}/${held.eventId}`).catch((error: unknown) => {
+        if (!gone(error)) throw error;
+      });
+    held.eventId = null;
+    return;
+  }
+  const body = eventBody(job);
+  if (held.eventId) {
+    try {
+      await send("PATCH", `${EVENTS}/${held.eventId}`, body);
+      return;
+    } catch (error) {
+      if (!gone(error)) throw error;
+      held.eventId = null; // gone (another Google account connected since, or removed for good): written again below
+    }
+  }
+  const id = writtenId(job.client_id, job.appointment_id);
+  try {
+    await send("POST", EVENTS, { id, ...body });
+  } catch (error) {
+    if (!(error instanceof ProviderError && error.code === "CALENDAR_EXISTS")) throw error;
+    await send("PATCH", `${EVENTS}/${id}`, body); // ours already: a lost answer, or an appointment booked again after a cancel
+  }
+  held.eventId = id;
 }
 
 /** The calendar poll of a Google connection (polls.ts). A connection without the Calendar permission has nothing to poll. */

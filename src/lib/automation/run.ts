@@ -4,7 +4,8 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim, engine_due_alerts, signing_due_reminders, signing_held_due, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim, results_email_claim) and the read of the run's
+// engine_claim, engine_due_alerts, signing_due_reminders, signing_held_due, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim, results_email_claim,
+// google_events_claim) and the read of the run's
 // client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
 import type Anthropic from "@anthropic-ai/sdk";
@@ -12,13 +13,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
 import { bookingLink } from "@/lib/booking/links";
 import type { CalendarProvider } from "@/lib/connectors/calendar";
+import { writeAppointment, type WriteJob } from "@/lib/connectors/google/calendar";
+import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
 import type { EmailSender } from "@/lib/connectors/email";
 import type { SmsSender } from "@/lib/connectors/sms";
 import type { PaymentRegistry } from "@/lib/payments/provider";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
-import { classify, DbError } from "./errors";
+import { classify, DbError, retryDelayMs } from "./errors";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner, resendHeld, sendBulkItem } from "@/lib/signing/mail";
@@ -51,6 +54,8 @@ const BULK_MS = 1_000; // the budget one bulk-send item is given [A]
 export const INVOICE_SEND_BATCH = 10; // repeating invoices sent per tick [A] (Task 35)
 const INVOICE_SEND_TRIES = 3; // [A] claims of one invoice that end with no outcome before its owners are told to send it
 export const RESULTS_EMAIL_BATCH = 10; // monthly results emails claimed per tick [A] (Task 91)
+export const GOOGLE_WRITE_BATCH = 20; // bookings written to Google Calendar per tick [A] (Task R5b-4)
+const GOOGLE_WRITE_MS = 1_000; // the budget one is given [A]: a tick claims no more than its time left allows
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
@@ -73,6 +78,7 @@ export type EngineDeps = {
 };
 
 type Version = { def: WorkflowDefinition; number: number };
+type ClaimedWrite = WriteJob & { locked_until: string; gen: number; tries: number }; // google_events_claim's row (Task R5b-4)
 
 const dbError = (what: string, error: { code?: string }) => new DbError(what, error.code);
 
@@ -218,6 +224,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await invoiceSends();
   if (Date.now() < deadline) await drainScheduled(admin, { providers, deadline, log }); // Send later (Task R4a-2)
   if (Date.now() < deadline) await drainAiReplies(admin, { providers, deadline, log }); // Auto-pilot and auto-suggest (Task R4c-2)
+  if (Date.now() < deadline) await googleWrites();
   if (alertEmails) await alerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await busyAlerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
@@ -382,6 +389,47 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         log.error("engine: a repeating invoice send stopped", { code: failureCode(error), ...ids });
         if (row.tries >= INVOICE_SEND_TRIES) await done(true);
       }
+    }
+  }
+
+  // Bookings into Google Calendar (Task R5b-4, EN392): the app's own appointments Google does not match yet, claimed across clients with a
+  // 120 s lease each (google_events_claim; never a demo agency's, never without calendar.events), then each written through its client's
+  // own scoped client (writeAppointment: insert, patch or delete). Done under the lease with what Google holds now: synced; a rate limit,
+  // a 5xx or a lost answer tried again on the retry ladder (the id is ours, so a repeat is never a second event), failed past it; a refused
+  // write takes only calendar events away from the connection (carry 8b, connectionFailed), never the whole connection; anything else
+  // failed with its code. A booking never waits on this. One job never fails the tick; logs are codes and ids.
+  async function googleWrites() {
+    const limit = Math.min(GOOGLE_WRITE_BATCH, Math.floor((deadline - Date.now()) / GOOGLE_WRITE_MS));
+    if (limit < 1) return;
+    let due: ClaimedWrite[];
+    try {
+      due = (await rows(admin.rpc("google_events_claim", { p_limit: limit }), "claim the Google Calendar writes")) as ClaimedWrite[];
+    } catch (error) {
+      return log.error("engine: Google Calendar writes could not be claimed", { code: failureCode(error) });
+    }
+    for (const job of due) {
+      if (Date.now() >= deadline) break; // the rest wait for their lease to run out
+      const db = scopedDb(admin, job.client_id);
+      const ids = { clientId: job.client_id, appointmentId: job.appointment_id };
+      const held = { eventId: job.event_id };
+      let outcome: { p_outcome: "synced" } | { p_outcome: "failed" | "retry"; p_code: string; p_retry_at?: string } = { p_outcome: "synced" };
+      try {
+        await writeAppointment(db, job, held);
+      } catch (error) {
+        const code = failureCode(error);
+        log.error("engine: a booking was not written to Google Calendar", { code, ...ids });
+        const kind = classify(error, "idempotent_key");
+        const wait = kind === "rate_limit" || kind === "transient" ? retryDelayMs(job.tries - 1, null, now(), random) : null;
+        if (kind === "auth" && Object.hasOwn(SCOPE_FAILURES, code)) {
+          const marked = await connectionFailed(db, "google", code);
+          if (marked.error) log.error("engine: a refused Google Calendar write could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
+        }
+        outcome = wait === null ? { p_outcome: "failed", p_code: code } : { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + wait).toISOString() };
+      }
+      // the generated types call every argument a string; the event id may be null
+      const done = await db.rpc("google_event_done", { p_appointment_id: job.appointment_id, p_lock: job.locked_until, p_gen: job.gen, p_event_id: held.eventId as string, ...outcome });
+      if (done.error) log.error("engine: a Google Calendar write could not be recorded", { code: `DB_${done.error.code}`, ...ids });
+      else if (done.data === false) log.error("engine: a Google Calendar write's lease ran out", { code: "STALE", ...ids });
     }
   }
 

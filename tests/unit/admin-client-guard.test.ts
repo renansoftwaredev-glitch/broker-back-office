@@ -288,6 +288,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
   "src/lib/automation/run.ts: rpc engine_fire_schedules",
   "src/lib/automation/run.ts: rpc engine_match_round",
+  "src/lib/automation/run.ts: rpc google_events_claim", // bookings to write to Google Calendar across clients (Task R5b-4; a lease each)
   "src/lib/automation/run.ts: rpc invoice_send_claim", // repeating invoices to send across clients (Task 35; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc results_email_claim", // the monthly results emails queued across clients (Task 91; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc signing_bulk_claim", // the bulk sends' items due across clients (Task 87; the CTE claim, a lease each)
