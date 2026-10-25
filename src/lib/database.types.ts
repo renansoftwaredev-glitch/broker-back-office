@@ -3767,6 +3767,9 @@ isOneToOne: false
               "day": string,"member": string,"reason": string,"starts_at": string
             }[]
                            },
+"booking_change_states":
+{ Args: { "p_appointment_id": number,"p_client_id": number }; Returns: Json
+                           },
 "booking_change_take":
 { Args: { "p_hash": string,"p_ip": string,"p_what": string }; Returns: string
                            },
