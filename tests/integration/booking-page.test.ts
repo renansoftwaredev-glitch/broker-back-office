@@ -132,7 +132,11 @@ test("a booking from the page: the appointment and contact, a consent row per ti
   const [first, second] = [hourAhead(4), hourAhead(5)];
   from("203.0.113.20");
   const texted = await bookOnPage(booker(page, first, { name: "Mara Whitfield", phone: "(773) 555-0142", email: "mara@example.test" }, { reminders: true, offers: true, notes: "Side gate" }));
-  expect(texted).toEqual({ ok: true, booked: { startsAt: iso(first), endsAt: iso(first + HOUR), timeZone: "America/New_York", reminders: "text" } });
+  // Task R5b-3: with the booking's change token (its reschedule and cancel links) and its calendar event's id
+  expect(texted).toEqual({
+    ok: true,
+    booked: { startsAt: iso(first), endsAt: iso(first + HOUR), timeZone: "America/New_York", reminders: "text", change: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), uid: expect.stringMatching(/^[0-9a-f]{32}@app\.example\.test$/) },
+  });
   const emailed = await bookOnPage(booker(page, second, { name: "Bo Ray", phone: "(773) 555-0143", email: "bo@example.test" }));
   expect(emailed).toMatchObject({ ok: true, booked: { reminders: "email" } });
 
@@ -183,7 +187,8 @@ test("a known contact and a new booker get the same answer; the known one is nev
   const [one, two] = [hourAhead(3), hourAhead(4)];
   const known = await bookOnPage(booker(page, one, { name: "Someone Else", phone: "(773) 555-0160", email: "else@example.test" }, { reminders: true }));
   const fresh = await bookOnPage(booker(page, two, { name: "New Person", phone: "(773) 555-0161", email: "new@example.test" }, { reminders: true }));
-  const shape = (answer: typeof known) => (answer.ok ? { ...answer.booked, startsAt: "", endsAt: "" } : answer);
+  // Task R5b-3: each booking's own change token and event id, of the same shape
+  const shape = (answer: typeof known) => (answer.ok ? { ...answer.booked, startsAt: "", endsAt: "", change: answer.booked.change?.length, uid: answer.booked.uid.length } : answer);
   expect(shape(known)).toEqual(shape(fresh));
   expect(ok(await admin.from("contacts").select("first_name, last_name, phone, email").eq("id", pat).single(), "read Pat")).toEqual({
     first_name: "Pat", last_name: "Lee", phone: "+17735550160", email: "pat@example.test",

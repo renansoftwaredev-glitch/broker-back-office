@@ -13,7 +13,8 @@ afterEach(() => vi.unstubAllEnvs());
 
 test("every word the page shows passes claimProblems, and names no tool", () => {
   const words = [
-    ...Object.values(BOOKING_WORDS).map((w) => (typeof w === "function" ? w("Northside Heating & Air") : w)),
+    // Task R5b-3: the policy's words take its hours, the rest the business or a time
+    ...Object.values(BOOKING_WORDS).map((w) => (typeof w === "function" ? (w as (a: never) => string)((/Until$/.test(w.name) ? 24 : "Northside Heating & Air") as never) : w)),
     ...[false, true].flatMap((statusOnly) => {
       const c = consentWords("Northside Heating & Air", statusOnly);
       return [consentText(c.reminders), consentText(c.offers), c.note];

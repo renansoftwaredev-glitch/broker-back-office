@@ -17,7 +17,8 @@ export type PlaceholderContext = {
   event: Record<string, string>; // the values the trigger's event carried, copied into the run at start
   vars: Record<string, string>; // values earlier steps wrote (invoice.pay_link reads vars.pay_link)
   // the run's contact's own public links (Task 21), made by the engine only when a text asks for them; the builder has none
-  links?: { review: string | null; unsubscribe: string | null; invoice?: string | null; estimate?: string | null };
+  // Task R5b-3: the run's appointment's reschedule and cancel links (/b/reschedule/, /b/cancel/), made only when a text asks for them
+  links?: { review: string | null; unsubscribe: string | null; invoice?: string | null; estimate?: string | null; reschedule?: string | null; cancel?: string | null };
 };
 
 export type Placeholder = { label: string; resolve(ctx: PlaceholderContext): string | null };
@@ -64,6 +65,9 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "opportunity.name": { label: "Deal name", resolve: (ctx) => ctx.opportunity?.name ?? null },
   "opportunity.value": { label: "Deal value", resolve: (ctx) => (ctx.opportunity?.value_cents == null ? null : formatMoney(ctx.opportunity.value_cents)) },
   "appointment.when": { label: "Appointment date and time", resolve: (ctx) => (ctx.appointment ? when(ctx.appointment.starts_at, ctx.client.timezone) : null) },
+  // Task R5b-3: the appointment's own reschedule and cancel pages (the calendar's policy applies there)
+  "appointment.reschedule_link": { label: "Reschedule link", resolve: (ctx) => ctx.links?.reschedule ?? null },
+  "appointment.cancel_link": { label: "Cancel link", resolve: (ctx) => ctx.links?.cancel ?? null },
   "invoice.pay_link": { label: "Invoice payment link", resolve: (ctx) => ctx.vars.pay_link ?? ctx.invoice?.hosted_url ?? null },
   "invoice.number": { label: "Invoice number", resolve: (ctx) => ctx.invoice?.number ?? null }, // Task 26: the chaser names the invoice
   // Task 34a carry (34b): the invoice's own page (/i/), with its lines and the Pay button when the provider hosts one; it works under Manual

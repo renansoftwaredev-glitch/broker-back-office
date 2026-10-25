@@ -15,12 +15,27 @@ export const CALENDAR_WORDS = {
   bookingSoon: "Booking page coming soon",
   linkCopied: "booking link copied.",
   copyFailed: "Could not copy. Copy the link under its name instead.",
-  embedSoon: "embed code coming soon",
+  // Task R5b-3: the embed code, one-time links, the customer's changes and the default booking page
+  embedCopied: "embed code copied. Paste it into a page of the business's website.",
+  onceCopied: "one-time link copied. It books one time within 7 days.",
+  onceLink: "Copy one-time link",
+  changes: "Changes by the customer",
+  allowReschedule: "Customers can reschedule online",
+  allowRescheduleHint: "Their confirmation and reminders link to a page with this calendar's open times.",
+  allowCancel: "Customers can cancel online",
+  allowCancelHint: "The person on the booking is told, and its reminders stop.",
+  changeHours: "Online changes allowed until",
+  changeUntilStart: "It starts",
+  changeMessage: "Message when it is too late to change online (optional)",
+  changeMessageHint: "Shown with the business's Call button. Left empty: \"To change or cancel it now, contact the business.\"",
+  defaultPage: "Default booking page",
+  defaultPageHint: "Where the booking link in messages and workflows points. A calendar that is off or has nobody on it is skipped; with none, the booking link in Settings, Connections is used.",
+  defaultFirst: "The first calendar that takes bookings",
   pageSettings: "The booking page",
   searchListed: "Let search engines list this page",
   searchListedHint: "Off: search engines are asked to leave this booking page out.",
   confirmNewBookers: "Confirm new bookers",
-  confirmNewBookersHint: "Someone booking for the first time gets a link to confirm, by email, or by text when they agree to texts. The booking stays unconfirmed until they use it.",
+  confirmNewBookersHint: "Someone booking for the first time gets a link to confirm, by email, or by text when they agree to texts. Their confirmation and reminders go once they use it.",
   startedLeads: "Save people who start a booking as leads",
   startedLeadsHint: "When someone types their phone or email and leaves without booking, they become a contact marked \"Started a booking\" with a follow-up task. Nothing is sent to them.",
   questions: "Questions the booking page asks",
@@ -85,6 +100,12 @@ export const typeLabel = (type: string): string => CALENDAR_TYPES.find((t) => t.
 export const bookingSoon = (type: string): boolean => type === "round_robin" || type === "class";
 /** Task R5b-2: the calendars the public booking page books today (R5c adds round robin, class and service menu). */
 export const hasBookingPage = (type: string): boolean => type === "personal";
+
+// Task R5b-3: "Copy embed code": the calendar's own page in an iframe for the business's site (any site may frame /b/<client>/<calendar>),
+// named for screen readers and as wide as its place.
+const attribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const embedCode = (link: string, title: string): string =>
+  `<iframe src="${attribute(link)}" title="${attribute(title)}" loading="lazy" style="width:100%;min-height:760px;border:0"></iframe>`;
 
 export const LOCATION_KINDS: { key: LocationKind; label: string }[] = [
   { key: "in_person", label: "At the business" },

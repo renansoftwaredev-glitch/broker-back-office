@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { BookingFlow } from "@/components/booking/booking-flow";
 import { BusinessBar } from "@/components/booking/business-bar";
-import { bookingView, loadStamp, pageMonth } from "@/lib/booking/server";
+import { bookingView, loadStamp, pageMonth, serviceOf } from "@/lib/booking/server";
 import { consentWords, isZone } from "@/lib/booking/words";
 
 // /b/<client>/<calendar> (Task R5b-2; spec R5b; the approved mockup design/mocks/r5/booking-page.html): a customer picks a day and a time
@@ -34,11 +34,7 @@ export default async function BookingPage({ params, searchParams }: PageProps<"/
       <BusinessBar business={view.business} phone={view.phone} logoUrl={view.logoUrl} />
       <BookingFlow
         link={{ client, calendar }}
-        service={{
-          name: view.name, description: view.description, durationMin: view.durationMin, priceCents: view.priceCents, locationKind: view.locationKind,
-          locationText: view.locationText, business: view.business, phone: view.phone, questions: view.questions, startedLeads: view.startedLeads,
-          confirmNewBookers: view.confirmNewBookers,
-        }}
+        service={serviceOf(view)}
         {...shown}
         zone={zone}
         zoneAsked={isZone(asked)}

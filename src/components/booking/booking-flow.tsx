@@ -1,13 +1,13 @@
 "use client";
 
-import { CalendarDays, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Globe, Info, LockKeyhole, Mail, MapPin, Phone, Receipt } from "lucide-react";
+import { CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Globe, Info, LockKeyhole, Mail, MapPin, Phone, Receipt } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { bookTime, startedBooking } from "@/lib/booking/actions";
+import { bookTime, moveTime, startedBooking } from "@/lib/booking/actions";
 import {
-  type BookAnswer, type BookingQuestion, BOOKING_WORDS, type ConsentWords, dayName, groupTimes, isZone, minutesWords, MONTH_TITLE, monthWeeks, placeWords,
-  priceAmount, priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
+  type BookAnswer, bookingEvent, type BookingQuestion, BOOKING_WORDS, CALENDAR_APPS, changePaths, type ConsentWords, dayName, googleCalendarUrl, groupTimes, icsText,
+  isZone, minutesWords, MONTH_TITLE, monthWeeks, placeWords, priceAmount, priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
 import { clock, dayLong, dayShort } from "@/lib/calendars/board";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
@@ -18,13 +18,17 @@ import { cn } from "cn";
 // and a time in the visitor's zone; 2 the details, the calendar's questions and the two unticked consent boxes; 3 "You're booked". One step
 // shows at a time, its heading takes focus, and a status line says what changed. A valid phone or email, once its field is left, saves a
 // "Started a booking" lead (debounced, when the calendar keeps them). The page never shows or fills in anything about a known contact.
+// Task R5b-3: the booked step adds "Add to calendar" (Google Calendar's link and a calendar file) and the booking's reschedule and cancel
+// links as the calendar allows; with `change` (a reschedule link's page) the same steps move a booking: pick a new time, check it, moved.
 
 type Service = {
   name: string; description: string | null; durationMin: number; priceCents: number | null; locationKind: string; locationText: string | null;
   business: string; phone: string | null; questions: BookingQuestion[]; startedLeads: boolean; confirmNewBookers: boolean;
+  allowCancel: boolean; allowReschedule: boolean; changeHours: number;
 };
+type Change = { token: string; startsAt: string; endsAt: string; cancelHref: string | null };
 type Props = {
-  link: { client: string; calendar: string };
+  link: { client: string; calendar: string; once?: string };
   service: Service;
   month: string;
   prevMonth: string | null;
@@ -35,6 +39,7 @@ type Props = {
   today: string;
   stamp: string;
   consent: ConsentWords;
+  change?: Change; // Task R5b-3: a reschedule link's booking
 };
 type Step = "pick" | "details" | "booked";
 type Booked = Extract<BookAnswer, { ok: true }>["booked"];
@@ -43,7 +48,7 @@ const input = "h-11 w-full rounded-md border border-input bg-card px-3 text-base
 
 // Fix round 1 (I2): a new month or zone is new props, never a re-mount, so keyboard focus stays where it was: on the month arrow used, or on
 // "change" once the zone chosen is applied (with its button or Enter, never on each arrow key a closed select passes through).
-export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, times, today, stamp, consent }: Props) {
+export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, zoneAsked, times, today, stamp, consent, change }: Props) {
   const router = useRouter();
   const openDays = useMemo(() => Object.keys(times.days).sort(), [times.days]);
   const [step, setStep] = useState<Step>("pick");
@@ -129,7 +134,7 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
     setTaken(null);
     setProblem(null);
     setStep("details");
-    setSaid(`${whenWords(start, zone)} chosen. ${BOOKING_WORDS.details}.`);
+    setSaid(`${whenWords(start, zone)} chosen. ${change ? BOOKING_WORDS.confirmMove : BOOKING_WORDS.details}.`);
   };
 
   // ------------------------------------------------------------ the month's keys (WAI-ARIA date grid)
@@ -175,14 +180,16 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
     start(async () => {
       let answer: BookAnswer;
       try {
-        answer = await bookTime({ ...link, startsAt: slot, timeZone: zone, ...form, answers, stamp });
+        answer = change
+          ? await moveTime({ token: change.token, startsAt: slot, timeZone: zone })
+          : await bookTime({ ...link, startsAt: slot, timeZone: zone, ...form, answers, stamp });
       } catch {
-        answer = { ok: false, error: BOOKING_WORDS.failed };
+        answer = { ok: false, error: change ? BOOKING_WORDS.moveFailed : BOOKING_WORDS.failed };
       }
       if (answer.ok) {
         setBooked(answer.booked);
         setStep("booked");
-        setSaid(BOOKING_WORDS.booked);
+        setSaid(change ? BOOKING_WORDS.moved : BOOKING_WORDS.booked);
         return;
       }
       if (answer.taken) {
@@ -231,7 +238,13 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               {service.description && <p className="mt-2.5 max-w-[60ch] text-muted-foreground">{service.description}</p>}
             </div>
             <hr />
-            <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.1875rem] leading-6 font-semibold outline-none">{BOOKING_WORDS.pick}</h2>
+            {change && (
+              <div className="rounded-lg border bg-surface-2 p-3">
+                <span className="meta block">{BOOKING_WORDS.yourBooking}</span>
+                <b className="block font-semibold tabular-nums">{`${whenWords(change.startsAt, zone)} (${zoneTitle(zone)})`}</b>
+              </div>
+            )}
+            <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.1875rem] leading-6 font-semibold outline-none">{change ? BOOKING_WORDS.newTime : BOOKING_WORDS.pick}</h2>
             {taken && (
               <div role="alert" className="flex flex-col gap-3 rounded-lg border border-warning/30 bg-warning-soft p-3.5">
                 <p className="font-medium text-warning">{taken.length > 0 ? BOOKING_WORDS.takenTitle : BOOKING_WORDS.takenNone}</p>
@@ -379,10 +392,44 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               {slot ? `Continue with ${clock(slot, zone)}` : "Choose a time"}
               <ChevronRight aria-hidden="true" className="size-4" />
             </Button>
+            {change?.cancelHref && (
+              <a href={change.cancelHref} className="self-center rounded px-0.5 text-sm font-medium underline underline-offset-4">
+                {BOOKING_WORDS.cancelInstead}
+              </a>
+            )}
           </>
         )}
 
-        {step === "details" && slot && (
+        {step === "details" && slot && change && (
+          <>
+            <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border bg-surface-2 p-3">
+              <span className="flex size-10 items-center justify-center rounded-lg border bg-card">
+                <CalendarDays aria-hidden="true" className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <b className="block font-semibold tabular-nums">{whenWords(slot, zone)}</b>
+                <span className="meta block">{`${service.name} · ${minutesWords(service.durationMin)} · ${zoneTitle(zone)}`}</span>
+              </div>
+              <button type="button" className="min-h-6 rounded px-0.5 font-medium underline underline-offset-4" aria-label="Change the day or time" onClick={() => setStep("pick")}>
+                {BOOKING_WORDS.change}
+              </button>
+            </div>
+            <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.1875rem] leading-6 font-semibold outline-none">{BOOKING_WORDS.confirmMove}</h2>
+            <p className="text-muted-foreground">{`${BOOKING_WORDS.yourBooking}: ${whenWords(change.startsAt, zone)}.`}</p>
+            <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-4">
+              {problem && (
+                <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2.5 text-sm text-destructive">
+                  {problem}
+                </p>
+              )}
+              <Button type="submit" size="lg" className="h-12 w-full text-base font-semibold" disabled={pending}>
+                {pending ? BOOKING_WORDS.moving : BOOKING_WORDS.move(clock(slot, zone))}
+              </Button>
+            </form>
+          </>
+        )}
+
+        {step === "details" && slot && !change && (
           <>
             <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border bg-surface-2 p-3">
               <span className="flex size-10 items-center justify-center rounded-lg border bg-card">
@@ -457,8 +504,8 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               <CircleCheck aria-hidden="true" className="size-6" />
             </span>
             <div>
-              <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.625rem] leading-8 font-medium tracking-[-0.012em] outline-none">{BOOKING_WORDS.booked}</h2>
-              <p className="mt-1.5 text-muted-foreground">{BOOKING_WORDS.bookedHas(service.business)}</p>
+              <h2 id="step-title" ref={heading} tabIndex={-1} className="font-heading text-[1.625rem] leading-8 font-medium tracking-[-0.012em] outline-none">{change ? BOOKING_WORDS.moved : BOOKING_WORDS.booked}</h2>
+              <p className="mt-1.5 text-muted-foreground">{change ? BOOKING_WORDS.movedHas(service.business) : BOOKING_WORDS.bookedHas(service.business)}</p>
             </div>
             <dl className="flex flex-col rounded-lg border">
               <Row term={BOOKING_WORDS.whenLabel}>
@@ -469,9 +516,10 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               </Row>
               <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceAmount(service.priceCents)].filter(Boolean).join(", ")}</Row>
               <Row term={BOOKING_WORDS.whereLabel}>{service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}</Row>
-              <Row term={BOOKING_WORDS.remindersLabel}>{booked.reminders === "text" ? BOOKING_WORDS.remindersText : BOOKING_WORDS.remindersEmail}</Row>
+              {booked.reminders && <Row term={BOOKING_WORDS.remindersLabel}>{booked.reminders === "text" ? BOOKING_WORDS.remindersText : BOOKING_WORDS.remindersEmail}</Row>}
             </dl>
-            {service.confirmNewBookers && <p className="flex items-start gap-2 rounded-lg bg-info-soft p-3.5 text-sm leading-[1.375rem] text-info"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{BOOKING_WORDS.confirmMaybe}</p>}
+            <AfterBooking booked={booked} service={service} place={service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)} />
+            {service.confirmNewBookers && !change && <p className="flex items-start gap-2 rounded-lg bg-info-soft p-3.5 text-sm leading-[1.375rem] text-info"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{BOOKING_WORDS.confirmMaybe}</p>}
             {service.phone && (
               <a href={`tel:${service.phone}`} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 w-full")}>
                 <Phone aria-hidden="true" className="size-4" />
@@ -486,6 +534,42 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
         {service.phone && <a href={`tel:${service.phone}`} className="underline underline-offset-[3px]">{formatPhone(service.phone)}</a>}
       </footer>
     </main>
+  );
+}
+
+// "Add to calendar" and the booking's change links (as the calendar allows). The calendar file is made here, from the booked step's own facts.
+function AfterBooking({ booked, service, place }: { booked: Booked; service: Service; place: string }) {
+  const event = bookingEvent({ uid: booked.uid, startsAt: booked.startsAt, endsAt: booked.endsAt, service: service.name, business: service.business, place, phone: service.phone });
+  const links = booked.change ? changePaths(booked.change) : null;
+  const until = service.allowReschedule && service.allowCancel ? BOOKING_WORDS.changeUntil : service.allowReschedule ? BOOKING_WORDS.rescheduleUntil : BOOKING_WORDS.cancelUntil;
+  const link = cn(buttonVariants({ variant: "outline" }), "h-auto min-h-11 min-w-0 flex-1 basis-40 whitespace-normal text-center");
+  return (
+    <>
+      <section aria-labelledby="add-title" className="flex flex-col gap-2">
+        <h3 id="add-title" className="flex items-center gap-2 text-sm font-semibold">
+          <CalendarPlus aria-hidden="true" className="size-4 text-muted-foreground" />
+          {BOOKING_WORDS.addToCalendar}
+        </h3>
+        <div className="flex flex-wrap gap-2">
+          <a href={googleCalendarUrl(event)} target="_blank" rel="noopener noreferrer" className={link}>
+            {CALENDAR_APPS.google}
+          </a>
+          <a href={`data:text/calendar;charset=utf-8,${encodeURIComponent(icsText(event))}`} download="booking.ics" className={link}>
+            {CALENDAR_APPS.file}
+          </a>
+        </div>
+      </section>
+      {links && (service.allowReschedule || service.allowCancel) && (
+        <section aria-labelledby="change-title" className="flex flex-col gap-2">
+          <h3 id="change-title" className="text-sm font-semibold">{BOOKING_WORDS.changeLabel}</h3>
+          <p className="meta">{until(service.changeHours)}</p>
+          <div className="flex flex-wrap gap-2">
+            {service.allowReschedule && <a href={links.reschedule} className={link}>{BOOKING_WORDS.reschedule}</a>}
+            {service.allowCancel && <a href={links.cancel} className={link}>{BOOKING_WORDS.cancel}</a>}
+          </div>
+        </section>
+      )}
+    </>
   );
 }
 

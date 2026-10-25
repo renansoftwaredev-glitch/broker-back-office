@@ -10,6 +10,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
+import { bookingLink } from "@/lib/booking/links";
 import type { CalendarProvider } from "@/lib/connectors/calendar";
 import type { EmailSender } from "@/lib/connectors/email";
 import type { SmsSender } from "@/lib/connectors/sms";
@@ -94,19 +95,20 @@ async function readVersion(db: ScopedDb, id: number): Promise<Version | null> {
 type ReadClient = ClientFacts & { demo: boolean; deleted: boolean; agencyName: string; alertClientId: number | null };
 async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ReadClient> {
   // clients has no client_id column for scopedDb to filter on: this reads the run's own client by its id, and nothing else
-  const [client, location, settings] = await Promise.all([
+  const [client, location, settings, page] = await Promise.all([
     admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, deleted_at, agencies!clients_agency_id_fkey(name, is_demo, alert_client_id)").eq("id", clientId).single(),
     db.select("locations", "phone, address").order("id").limit(1).maybeSingle(),
     db.select("messaging_settings", "*").maybeSingle(),
+    db.rpc("client_booking_path", {}), // Task R5b-3: {{business.booking_link}}, the client's default booking page
   ]);
-  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings]] as const) {
+  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page]] as const) {
     if (result.error) throw dbError(`read ${what}`, result.error);
   }
   const row = client.data!;
   return {
     name: row.name,
     timezone: row.timezone,
-    bookingUrl: row.booking_url,
+    bookingUrl: bookingLink(page.data as string | null, row.booking_url),
     reviewUrl: row.review_url,
     packKey: row.pack_key,
     location: location.data ?? null,

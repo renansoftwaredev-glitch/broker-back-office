@@ -18,7 +18,7 @@ const TWILIO_CONNECT = [
   ...["au1", "ie1", "us1"].map((region) => `https://eventgw.${region}.twilio.com`),
   "https://sdk.twilio.com",
 ].join(" ");
-const policy = (ancestors: "'none'" | "'self'", objects = "'none'", calls = false) =>
+const policy = (ancestors: "'none'" | "'self'" | "*", objects = "'none'", calls = false) =>
   [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
@@ -75,8 +75,14 @@ const PARTNER_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "Referrer-Policy"
 // The public booking pages (/b/<client>/<calendar> and the confirmation link /b/confirm/<token>, Task R5b-2): a private link's headers but
 // two. No X-Robots-Tag: a calendar may let search engines list its page (its own robots meta, noindex by default; a page that is not
 // available never is); the confirmation link keeps it. And same-origin, as the partner pages, so a form post keeps its Origin header.
-// R5b-3's embed code changes frame-ancestors for /b/ only.
 const BOOKING_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "X-Robots-Tag" && h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }];
+
+// Task R5b-3, the embed code: a calendar's own booking page (/b/<client>/<calendar>) may be shown inside any site's frame, because
+// businesses put it on their own sites; it needs no cookie and no top-level navigation. Never a token page (/b/t/, /b/confirm/,
+// /b/cancel/, /b/reschedule/: those link parts are kept from every client), a private link or the app. Browsers that know frame-ancestors
+// ignore X-Frame-Options when it is set (CSP 3), so the DENY stays for those that do not, which then show the page on its own.
+const EMBEDDED_BOOKING = BOOKING_PAGES.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("*") } : h));
+const TOKEN_PAGES = "/b/:kind(t|confirm|cancel|reschedule)/:token";
 
 const nextConfig: NextConfig = {
   // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
@@ -95,7 +101,9 @@ const nextConfig: NextConfig = {
       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
       { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
       { source: "/b/:path*", headers: BOOKING_PAGES }, // the public booking page and its posts (Task R5b-2)
-      { source: "/b/confirm/:token", headers: [...BOOKING_PAGES, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
+      { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/:calendar", headers: EMBEDDED_BOOKING }, // Task R5b-3: the embed
+      // the token pages (one-time, confirmation, reschedule and cancel links) are never indexed and never framed
+      { source: TOKEN_PAGES, headers: [...BOOKING_PAGES, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
     ];
   },
   // No "X-Powered-By: Next.js": a client's page says nothing about how it is built (spec §7).

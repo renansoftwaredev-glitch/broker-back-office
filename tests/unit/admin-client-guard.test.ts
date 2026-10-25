@@ -466,11 +466,20 @@ test("the ruling 53 scan catches what it must", () => {
 
 // Task R5b-2: the booking page's service-role uses, pinned as the engine's are, and the order of a booking (EN368 #2, R5b-1's concern): the
 // try is counted per IP in the database first, then Google's busy times are read again (a request), then appointment_book re-checks the slot.
+// Task R5b-3: the change links' definers (view, times, the try counted per IP before the move's Google read and before a cancel, the move
+// and the cancel, each re-checking the calendar's policy) and the one-time link's view.
 const BOOKING_DIRECT_CALLS = [
   "src/lib/booking/server.ts: handed to readRecipient", // the booking's contact for its confirmation link, checked against its client
   "src/lib/booking/server.ts: handed to sendConfirm", // the confirmation link, after the answer (readRecipient, then sendOneOff through scopedDb)
+  "src/lib/booking/server.ts: rpc booking_change_cancel",
+  "src/lib/booking/server.ts: rpc booking_change_move",
+  "src/lib/booking/server.ts: rpc booking_change_slots",
+  "src/lib/booking/server.ts: rpc booking_change_take", // the move's
+  "src/lib/booking/server.ts: rpc booking_change_take", // the cancel's
+  "src/lib/booking/server.ts: rpc booking_change_view",
   "src/lib/booking/server.ts: rpc booking_confirm_use",
   "src/lib/booking/server.ts: rpc booking_confirm_view",
+  "src/lib/booking/server.ts: rpc booking_once_view",
   "src/lib/booking/server.ts: rpc booking_page_book",
   "src/lib/booking/server.ts: rpc booking_page_lead",
   "src/lib/booking/server.ts: rpc booking_page_take",
@@ -487,6 +496,15 @@ test("the booking page calls the service-role client only for its definers, and 
   expect(take).toBeGreaterThan(-1);
   expect(busy).toBeGreaterThan(take);
   expect(booking).toBeGreaterThan(busy);
+  // Task R5b-3: a move in the same order (counted, then Google, then the move); a cancel counted before it is made
+  const move = text.slice(text.indexOf("export async function moveOnPage"));
+  const [moveTake, moveBusy, moved] = ["rpc(\"booking_change_take\"", "busyBeforeBooking(", "rpc(\"booking_change_move\""].map((call) => move.indexOf(call)) as [number, number, number];
+  expect(moveTake).toBeGreaterThan(-1);
+  expect(moveBusy).toBeGreaterThan(moveTake);
+  expect(moved).toBeGreaterThan(moveBusy);
+  const cancel = text.slice(text.indexOf("export async function cancelOnPage"));
+  expect(cancel.indexOf("rpc(\"booking_change_take\"")).toBeGreaterThan(-1);
+  expect(cancel.indexOf("rpc(\"booking_change_cancel\"")).toBeGreaterThan(cancel.indexOf("rpc(\"booking_change_take\""));
   // the pages, the actions and the components never hold the service role themselves
   for (const other of globSync("src/{app/(public)/b,components/booking}/**/*.tsx").concat(["src/lib/booking/actions.ts", "src/lib/booking/words.ts"])) {
     expect(SERVICE_ROLE.test(readFileSync(other, "utf8")), other).toBe(false);

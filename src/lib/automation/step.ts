@@ -31,6 +31,7 @@ import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor, renewalRetryState } from "./executors";
+import { changeLinks } from "@/lib/booking/links";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
@@ -880,6 +881,17 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
       if (linkFailure(error)) throw error; // no app address or link secret: the step holds as for the other links
     }
   }
+  // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}}); Task R5b-3: its reschedule and
+  // cancel links, made only when a text asks for them (one token per appointment, so every message gives the same links)
+  const appointment = keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null;
+  let change: { reschedule: string; cancel: string } | null = null;
+  if (appointment && (keys.includes("appointment.reschedule_link") || keys.includes("appointment.cancel_link"))) {
+    try {
+      change = await changeLinks(ctx.db, run.client_id, appointment.id);
+    } catch (error) {
+      if (linkFailure(error)) throw error; // no app address or link secret: the step holds as for the other links
+    }
+  }
   // the event's values copied into the run at its start, and what earlier steps wrote
   const vars: Record<string, string> = {};
   for (const [key, value] of Object.entries(objectOf(run.vars))) if (typeof value === "string" || typeof value === "number") vars[key] = String(value);
@@ -888,8 +900,7 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     location: client.location,
     contact,
     opportunity,
-    // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}})
-    appointment: keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null,
+    appointment,
     // the run's invoice (Task 24), read only when a text names one of its values ({{invoice.pay_link}})
     invoice,
     estimate: estimate && { number: estimate.number },
@@ -903,6 +914,8 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
       // {{invoice.link}} (Task 34b): the run's invoice's /i/ page, only for a sent invoice (a draft's page does not open; a void one has none)
       invoice: invoice && invoice.kind === "invoice" && !["draft", "void"].includes(invoice.status) && keys.includes("invoice.link") ? await invoicePage(ctx, invoice.id) : null,
       estimate: estimateLink,
+      reschedule: change?.reschedule ?? null,
+      cancel: change?.cancel ?? null,
     },
   };
 }

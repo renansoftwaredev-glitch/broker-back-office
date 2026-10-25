@@ -6,11 +6,14 @@
 // with a code (BK..., CR007), shown in words (CODE_MESSAGES). Lists are read through row-level security.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { appUrl } from "@/lib/app-url";
+import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import type { Json } from "@/lib/database.types";
+import { newLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, invalid, isDay, optionalDollars, optionalText, phone, recordId, requiredText, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const whole = (min: number, max: number) => z.int(`Enter a whole number from ${min} to ${max}`).min(min, `Enter a whole number from ${min} to ${max}`).max(max, `Enter a whole number from ${min} to ${max}`);
@@ -57,6 +60,11 @@ const calendarSchema = z
     confirmNewBookers: z.boolean().default(false),
     startedLeads: z.boolean().default(true),
     questions: z.array(z.string().max(60)).max(5, "Choose 5 questions or fewer").refine((q) => new Set(q).size === q.length, "Choose each question once").default([]),
+    // Task R5b-3: what customers may change through their booking's links, and until when (D18: two switches and one number)
+    allowCancel: z.boolean().default(true),
+    allowReschedule: z.boolean().default(true),
+    changeHours: whole(0, 720).default(24),
+    changeMessage: optionalText(500),
   })
   .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
 
@@ -68,6 +76,7 @@ const calendarRow = (data: z.output<typeof calendarSchema>) => ({
   max_days_ahead: data.maxDaysAhead, daily_cap: data.dailyCap ?? null, location_kind: data.locationKind,
   location_text: data.locationText ?? null, active: data.active, color: data.color, search_listed: data.searchListed,
   confirm_new_bookers: data.confirmNewBookers, started_leads: data.startedLeads, questions: data.questions,
+  allow_cancel: data.allowCancel, allow_reschedule: data.allowReschedule, change_hours: data.changeHours, change_message: data.changeMessage ?? null,
 });
 const calendarSaveFailure = (error: { code?: string; message?: string }) =>
   error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
@@ -112,6 +121,7 @@ const preferencesSchema = z.object({
   weekStart: z.union([z.literal(0), z.literal(1)], "Choose Sunday or Monday"),
   slotIntervalMin: whole(5, 720),
   googleBusy: z.boolean().optional(), // Task R5b-1 fix round 2 (R2): "Block busy times from Google"; left out: unchanged
+  defaultCalendarId: recordId().nullable().optional(), // Task R5b-3: the default booking page; null: the first that takes bookings
 });
 
 /** The Preferences tab (Task R5a-2): the zone new schedules start in, the day weeks start on and a new calendar's step; whether busy times
@@ -124,9 +134,11 @@ export async function saveCalendarPreferences(input: z.input<typeof preferencesS
       .update({
         calendar_timezone: data.timeZone, calendar_week_start: data.weekStart, calendar_slot_interval_min: data.slotIntervalMin,
         ...(data.googleBusy !== undefined && { calendar_google_busy: data.googleBusy }),
+        ...(data.defaultCalendarId !== undefined && { calendar_default_id: data.defaultCalendarId }),
       })
       .eq("id", data.clientId)
       .select("id");
+    if (error?.code === "23503") throw invalid({ defaultCalendarId: "Choose one of this business's calendars" }); // another client's
     if (error) throw dbFailure(error, "save the calendar preferences");
     if (!rows?.length) throw fail(CODE_MESSAGES.CR007!); // row-level security: only owners and admins change a client
     return done(true as const);
@@ -487,5 +499,57 @@ export async function saveAppointmentNotes(input: z.input<typeof notesSchema>): 
     const { error } = await supabase.rpc("appointment_notes_set", { p_id: data.id, p_notes: data.notes });
     if (error) throw dbFailure(error, "save the note");
     return done(true as const);
+  });
+}
+
+// ---------------------------------------------------------------- one-time links (Task R5b-3, D12)
+
+const onceSchema = z.object({ clientId: recordId(), calendarId: recordId("Choose a calendar"), contactId: recordId().nullish() });
+
+// A one-time link: the server makes the token (32 random bytes, 43 characters) and keeps only its hash, through the member's own session
+// (booking_once_make checks them: owners and admins, or someone on the calendar). One booking, or 7 days [A].
+async function makeOnce(supabase: Awaited<ReturnType<typeof begin>>["supabase"], data: z.output<typeof onceSchema>) {
+  const { token, hash } = newLinkToken();
+  const { data: until, error } = await supabase.rpc("booking_once_make", {
+    p_client_id: data.clientId, p_calendar: data.calendarId, p_hash: hash, p_contact: (data.contactId ?? null) as number,
+  });
+  if (error) throw dbFailure(error, "make the link");
+  return { url: appUrl(`/b/t/${token}`), expiresAt: until as string };
+}
+
+/** "Copy one-time link" (Settings, Calendars): a link that books this calendar once, within 7 days. */
+export async function makeOnceLink(input: z.input<typeof onceSchema>): Promise<ActionResult<{ url: string; expiresAt: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(onceSchema, input);
+    return { ok: true as const, data: await makeOnce(supabase, data) };
+  });
+}
+
+const onceSendSchema = onceSchema.extend({ contactId: recordId("Choose a contact"), channel: z.enum(["sms", "email"], "Choose text or email"), requestId: z.uuid("Open the form again") });
+
+// The message's words (the gate's content checks run on them as rendered); the link is masked in the stored copy (EN14).
+const ONCE_WORDS = {
+  sms: "{{business.name}}: pick a time that suits you here: {{event.link}} The link works for one booking.",
+  subject: "Book a time with {{business.name}}",
+  email: "Hello,\n\nYou can pick a time that suits you here: {{event.link}}\n\nThe link works for one booking within 7 days.\n\n{{business.name}}",
+} as const;
+
+/** "Send a one-time link" (the Book dialog of a contact, deal or thread): the link by text or email, through the send gate as any message. */
+export async function sendOnceLink(input: z.input<typeof onceSendSchema>): Promise<ActionResult<{ message_id: number; status: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(onceSendSchema, input);
+    const to = await recipientOf(supabase, data.contactId);
+    if (to.clientId !== data.clientId) throw fail("Contact not found.");
+    const { url } = await makeOnce(supabase, data);
+    return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
+      channel: data.channel,
+      subject: ONCE_WORDS.subject,
+      body: data.channel === "sms" ? ONCE_WORDS.sms : ONCE_WORDS.email,
+      requestId: data.requestId,
+      userId,
+      values: { link: url },
+      masked: { link: "[booking link]" },
+      contentClass: "appointment",
+    });
   });
 }

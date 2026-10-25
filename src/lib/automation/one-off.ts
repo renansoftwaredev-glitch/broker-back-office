@@ -7,6 +7,7 @@
 // service role, through the scopedDb the caller gives.
 import "server-only";
 import { dbFailure, fail } from "@/lib/actions/common";
+import { bookingLink } from "@/lib/booking/links";
 import type { ActionResult } from "@/lib/actions/result";
 import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
 import { type SmsSender, smsSenderFor } from "@/lib/connectors/sms";
@@ -45,12 +46,13 @@ export async function readRecipient(supabase: Supabase, contactId: number): Prom
   if (error) throw new DbError("read the contact", error.code);
   if (!contact) return null;
   const clientId = contact.client_id;
-  const [client, location, settings] = await Promise.all([
+  const [client, location, settings, page] = await Promise.all([
     supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("*").eq("client_id", clientId).maybeSingle(),
+    supabase.rpc("client_booking_path", { p_client_id: clientId }), // Task R5b-3: {{business.booking_link}}, the default booking page
   ]);
-  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings]] as const) {
+  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page]] as const) {
     if (result.error) throw new DbError(`read ${what}`, result.error.code);
   }
   if (!client.data) return null;
@@ -58,7 +60,7 @@ export async function readRecipient(supabase: Supabase, contactId: number): Prom
   return {
     clientId,
     contactId,
-    client: { ...rest, demo: agencies?.is_demo === true },
+    client: { ...rest, booking_url: bookingLink(page.data, rest.booking_url), demo: agencies?.is_demo === true },
     contact: { first_name: contact.first_name?.trim() || null, last_name: contact.last_name?.trim() || null, email: contact.email?.trim() || null },
     location: location.data ?? null,
     settings: settings.data ?? null,

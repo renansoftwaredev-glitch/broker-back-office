@@ -56,11 +56,21 @@ test("saveCalendar sends the settings by their column names, a new one with no i
       location_kind: "customer_address", location_text: null, active: true, color: "blue",
       // Task R5b-2: the booking page's switches, left out: search engines off, confirm new bookers off, started-booking leads on
       search_listed: false, confirm_new_bookers: false, started_leads: true, questions: [],
+      // Task R5b-3: the customer's changes, left out: reschedule and cancel online until 24 hours before [A], no message of its own
+      allow_cancel: true, allow_reschedule: true, change_hours: 24, change_message: null,
     },
   });
   expect(refresh).toHaveBeenCalledOnce();
   await saveCalendar({ ...calendar, id: 31 });
   expect(fake.all("rpc.calendar_save")[1]!.payload).toMatchObject({ p_id: 31 });
+});
+
+test("Task R5b-3: saveCalendar sends the customer's changes: two switches, the hours (0 to 720) and a message of at most 500 characters", async () => {
+  fake.ok("rpc.calendar_save", 31);
+  await saveCalendar({ ...calendar, allowCancel: false, allowReschedule: true, changeHours: 48, changeMessage: " Call us. " });
+  expect(fake.one("rpc.calendar_save").payload).toMatchObject({ p_calendar: { allow_cancel: false, allow_reschedule: true, change_hours: 48, change_message: "Call us." } });
+  expect(await saveCalendar({ ...calendar, changeHours: 721 })).toMatchObject({ ok: false, fieldErrors: { changeHours: "Enter a whole number from 0 to 720" } });
+  expect(await saveCalendar({ ...calendar, changeMessage: "x".repeat(501) })).toMatchObject({ ok: false, fieldErrors: { changeMessage: "Use 500 characters or fewer" } });
 });
 
 test("Task R5b-2: saveCalendar sends the booking page's switches and at most 5 questions, each once", async () => {
@@ -291,6 +301,19 @@ test("saveCalendarPreferences writes the client's calendar zone (blank: the busi
   expect(fake.all("clients.update")[1]!.payload).not.toHaveProperty("calendar_google_busy");
   await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30, googleBusy: false });
   expect(fake.all("clients.update")[2]!.payload).toMatchObject({ calendar_google_busy: false });
+  // Task R5b-3: the default booking page, written only when the form sends it (null: the first calendar that takes bookings)
+  expect(fake.all("clients.update")[2]!.payload).not.toHaveProperty("calendar_default_id");
+  await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30, defaultCalendarId: 12 });
+  expect(fake.all("clients.update")[3]!.payload).toMatchObject({ calendar_default_id: 12 });
+  await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30, defaultCalendarId: null });
+  expect(fake.all("clients.update")[4]!.payload).toMatchObject({ calendar_default_id: null });
+});
+
+test("Task R5b-3: another client's calendar as the default booking page is refused under its field", async () => {
+  fake.fail("clients.update", failure("23503"));
+  expect(await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30, defaultCalendarId: 99 })).toMatchObject({
+    ok: false, fieldErrors: { defaultCalendarId: "Choose one of this business's calendars" },
+  });
 });
 
 test("saveCalendarPreferences checks the fields first, and a member who may not change the client is told so", async () => {

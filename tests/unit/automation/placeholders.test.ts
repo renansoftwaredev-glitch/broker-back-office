@@ -14,7 +14,8 @@ const ctx = (): PlaceholderContext => ({
   drafts: {},
   event: {},
   vars: {},
-  links: { review: "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag", unsubscribe: "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag", invoice: "https://app.example/i/" + "t".repeat(43), estimate: "https://app.example/e/" + "e".repeat(43) },
+  links: { review: "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag", unsubscribe: "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag", invoice: "https://app.example/i/" + "t".repeat(43), estimate: "https://app.example/e/" + "e".repeat(43),
+           reschedule: "https://app.example/b/reschedule/" + "r".repeat(43), cancel: "https://app.example/b/cancel/" + "c".repeat(43) },
 });
 const render = (text: string, over: Partial<PlaceholderContext> = {}) => renderText(text, { ...ctx(), ...over });
 const when = (starts_at: string, timezone: string) => render("{{appointment.when}}", { appointment: { starts_at }, client: { ...ctx().client, timezone } });
@@ -24,6 +25,8 @@ describe("PLACEHOLDERS", () => {
     expect(Object.keys(PLACEHOLDERS).sort()).toEqual(
       [
         "appointment.when",
+        "appointment.reschedule_link", // Task R5b-3
+        "appointment.cancel_link", // Task R5b-3
         "business.address",
         "business.booking_link",
         "business.name",
@@ -69,6 +72,8 @@ describe("PLACEHOLDERS", () => {
       "opportunity.name": "Kitchen remodel",
       "opportunity.value": "$12,500.00",
       "appointment.when": "Tue, Oct 13 at 9:00 AM",
+      "appointment.reschedule_link": "https://app.example/b/reschedule/" + "r".repeat(43),
+      "appointment.cancel_link": "https://app.example/b/cancel/" + "c".repeat(43),
       "invoice.pay_link": "https://invoice.example/i/123",
       "invoice.number": "INV-0007",
       "invoice.link": "https://app.example/i/" + "t".repeat(43),

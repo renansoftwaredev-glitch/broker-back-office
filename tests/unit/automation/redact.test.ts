@@ -85,6 +85,8 @@ test("each kind's scheme link is capped at 255 characters before its marker", ()
     ["pay", `TjEy.${tag}`, "[payment link]"],
     ["b/confirm", tag, "[confirmation link]"], // Task R5b-2 fix round 1 (R1)
     ["b/t", tag, "[booking link]"],
+    ["b/reschedule", tag, "[reschedule link]"], // Task R5b-3
+    ["b/cancel", tag, "[cancel link]"],
   ];
   for (const [kind, token, words] of kinds) {
     expect(redact(`https://${"h".repeat(255)}/${kind}/${token}`), `${kind} at 255`).toBe(words);
@@ -102,4 +104,14 @@ test("a confirmation link and a one-time booking link are redacted", () => {
   expect(redact(`a https://x.test/b/t/${t("C")} b x.test/b/t/${t("D")} c x.test%2Fb%2Ft%2F${t("E")} d login.test/?next=https%253A%252F%252Fx.test%252Fb%252Ft%252F${t("F")} e https://x.test/b/northside/diagnostic-visit`)).toBe(
     "a [booking link] b [booking link] c [booking link] d login.test/[booking link] e https://x.test/b/northside/diagnostic-visit",
   );
+});
+
+// Task R5b-3: a booking's reschedule and cancel links keep no token either, as the SQL twin (supabase/tests/booking_after.test.sql)
+test("a reschedule link and a cancel link are redacted", () => {
+  const t = (c: string) => c.repeat(43);
+  for (const [kind, words] of [["reschedule", "[reschedule link]"], ["cancel", "[cancel link]"]] as const) {
+    expect(redact(`a https://x.test/b/${kind}/${t("C")} b x.test/b/${kind}/${t("D")} c x.test%2Fb%2F${kind}%2F${t("E")} d login.test/?next=https%253A%252F%252Fx.test%252Fb%252F${kind}%252F${t("F")} e x.test/b/${kind}/short`)).toBe(
+      `a ${words} b ${words} c ${words} d login.test/${words} e x.test/b/${kind}/short`,
+    );
+  }
 });

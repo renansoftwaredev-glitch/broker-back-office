@@ -6,6 +6,7 @@ import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime, relativeTime } from "@/lib/format";
 import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
+import { bookingLink } from "@/lib/booking/links";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
@@ -58,9 +59,9 @@ const payLinks = (provider: string, live: ReadonlySet<string>) => isPaymentProvi
 // its agency is a demo (sends are recorded, never made). One query (Task 99): the client with its first location, sending settings,
 // connections, webhooks and payment settings embedded, each through row-level security as before.
 export async function clientFacts(supabase: Supabase, clientId: number) {
-  const business =
-    row(
-      await supabase
+  // Task R5b-3: {{business.booking_link}} is the client's default booking page when one takes bookings (bookingLink)
+  const [read, page] = await Promise.all([
+    supabase
         .from("clients")
         .select(
           `name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo), locations(phone, address),
@@ -72,8 +73,10 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
         .limit(1, { referencedTable: "locations" })
         .order("name", { referencedTable: "webhook_endpoints" })
         .maybeSingle(),
-      "load the client",
-    ) ?? notFound();
+    supabase.rpc("client_booking_path", { p_client_id: clientId }),
+  ]);
+  const business = row(read, "load the client") ?? notFound();
+  const bookingPage = row(page, "load the booking link");
   const settingsRow = one(business.messaging_settings);
   const sending: Sending = settingsRow ? { email_provider: settingsRow.email_provider, sms_provider: settingsRow.sms_provider } : null;
   const connectionRows = business.connections ?? [];
@@ -95,7 +98,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     statusOnly: isStatusOnly(business.pack_key), // gate 2a's clients (Task 30 fix round 1, M1)
   };
   const context: PlaceholderContext = {
-    client: { name: business.name, timezone: business.timezone, booking_url: business.booking_url, review_url: business.review_url },
+    client: { name: business.name, timezone: business.timezone, booking_url: bookingLink(bookingPage, business.booking_url), review_url: business.review_url },
     location: one(business.locations),
     contact: null,
     appointment: null,

@@ -39,6 +39,11 @@ const LINKS: [RegExp, string][] = [
   [/https?:\/\/\S{0,255}\/b\/t\/[A-Za-z0-9_-]{43}/gi, "[booking link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)confirm(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[confirmation link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)t(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[booking link]"],
+  // Task R5b-3: a booking's reschedule and cancel links (the slugs "reschedule" and "cancel" are kept too)
+  [/https?:\/\/\S{0,255}\/b\/reschedule\/[A-Za-z0-9_-]{43}/gi, "[reschedule link]"],
+  [/https?:\/\/\S{0,255}\/b\/cancel\/[A-Za-z0-9_-]{43}/gi, "[cancel link]"],
+  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)reschedule(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[reschedule link]"],
+  [/[^\s/]{0,253}(?:\/|%(?:25)*2f)b(?:\/|%(?:25)*2f)cancel(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[cancel link]"],
 ];
 
 export function redact(value: Json): Json {

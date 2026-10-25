@@ -62,6 +62,9 @@ const SIGNING_DOCUMENT = [
 ];
 
 const BOOKING = [...PRIVATE.filter((h) => h.key !== "X-Robots-Tag" && h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }];
+// Task R5b-3: a calendar's own booking page may be shown inside any site's frame (the embed code); browsers that know frame-ancestors
+// ignore X-Frame-Options when it is set
+const EMBED = BOOKING.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("*") } : h));
 
 test("the /p/, /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
@@ -79,7 +82,9 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the priva
     // the booking pages (Task R5b-2): no X-Robots-Tag (the calendar's own robots meta: noindex unless it lets search engines list it), and
     // same-origin, as the partner pages; the confirmation link is never indexed
     { source: "/b/:path*", headers: BOOKING },
-    { source: "/b/confirm/:token", headers: [...BOOKING, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
+    // Task R5b-3: a calendar's own page may be framed by any site (never the token pages); the token pages are never indexed
+    { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/:calendar", headers: EMBED },
+    { source: "/b/:kind(t|confirm|cancel|reschedule)/:token", headers: [...BOOKING, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
   ]);
   expect(nextConfig.poweredByHeader).toBe(false);
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token
@@ -109,4 +114,18 @@ test("a hosted Supabase gets its secure Realtime socket", async () => {
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+test("the embed rule frames a calendar's own booking page only: never a token page, a private link or the app (Task R5b-3)", async () => {
+  // Next's own matcher for header sources (it has no types of its own)
+  const { pathToRegexp } = (await import("next/dist/compiled/path-to-regexp" as string)) as { pathToRegexp: (path: string, keys: unknown[], options: object) => RegExp };
+  const rules = await nextConfig.headers!();
+  const framed = rules.filter((r) => r.headers.some((h) => h.key === "Content-Security-Policy" && h.value.endsWith("frame-ancestors *")));
+  expect(framed.map((r) => r.source)).toEqual(["/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/:calendar"]);
+  const re = pathToRegexp(framed[0]!.source, [], {});
+  const token = "A".repeat(43);
+  expect(["/b/northside/diagnostic-visit", "/b/tt/x", "/b/cancelled/x"].map((p) => re.test(p))).toEqual([true, true, true]);
+  expect([`/b/t/${token}`, `/b/confirm/${token}`, `/b/cancel/${token}`, `/b/reschedule/${token}`, "/b/a/cal/extra", `/p/${token}`, "/clients/1"].map((p) => re.test(p))).toEqual(
+    [false, false, false, false, false, false, false],
+  );
 });

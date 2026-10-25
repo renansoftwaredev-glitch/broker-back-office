@@ -2,6 +2,7 @@
 // the server page, the browser page and the tests. Nothing here names a tool or AI, and every string passes claimProblems
 // (tests/unit/booking/words.test.ts). Times are always the visitor's zone.
 import { clock, dayLong, zoneName } from "@/lib/calendars/board";
+import { formatPhone } from "@/lib/contacts/phone";
 import { formatMoney, formatMoneyShort } from "@/lib/money";
 import { CONTACT_ZONES, localDate, wallClockToIso, zoneWords } from "@/lib/time";
 
@@ -48,13 +49,110 @@ export const BOOKING_WORDS = {
   full: "This page cannot take more bookings today. Please call the business.",
   sensitive: "Leave out card, bank and Social Security numbers, then press Book again.",
   checkFields: "Check the highlighted fields.",
+  // Task R5b-3: after a booking
+  addToCalendar: "Add to calendar",
+  changeLabel: "Changes",
+  reschedule: "Reschedule",
+  cancel: "Cancel booking",
+  changeUntil: (hours: number) => (hours === 0 ? "You can reschedule or cancel online until it starts." : `You can reschedule or cancel online until ${hoursWords(hours)} before.`),
+  rescheduleUntil: (hours: number) => (hours === 0 ? "You can reschedule online until it starts." : `You can reschedule online until ${hoursWords(hours)} before.`),
+  cancelUntil: (hours: number) => (hours === 0 ? "You can cancel online until it starts." : `You can cancel online until ${hoursWords(hours)} before.`),
+  newTime: "Pick a new day and time",
+  yourBooking: "Your booking now",
+  move: (time: string) => `Move my booking to ${time}`,
+  moving: "Moving…",
+  confirmMove: "Check the new time",
+  moved: "Your booking is moved",
+  movedHas: (business: string) => `${business} has your new time.`,
+  moveFailed: "This change did not go through. Please try again.",
+  cancelTitle: "Cancel your booking",
+  cancelButton: "Cancel my booking",
+  cancelling: "Cancelling…",
+  cancelled: "Your booking is cancelled",
+  cancelledHas: (business: string) => `${business} knows you will not be coming.`,
+  cancelFailed: "This booking was not cancelled. Please try again.",
+  pickInstead: "Pick a new time instead",
+  cancelInstead: "Cancel instead",
+  closed: "This booking can no longer be changed online",
+  closedText: "To change or cancel it now, contact the business.",
+  expired: "This link has expired",
+  expiredText: "To change or confirm a booking, contact the business.",
 } as const;
+
+/** "24 hours", "1 hour", "2 days" (whole days from 48 hours). */
+export function hoursWords(hours: number): string {
+  if (hours >= 48 && hours % 24 === 0) return `${hours / 24} days`;
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
+}
+
+// The customer's own calendar apps (Task R5b-3, "Add to calendar"): named because they are the customer's, not a tool this app uses.
+export const CALENDAR_APPS = { google: "Google Calendar", file: "Apple, Outlook or another calendar (.ics)" } as const;
+
+/** The change links of a booking's token (the server's, one per appointment). */
+export const changePaths = (token: string) => ({ reschedule: `/b/reschedule/${token}`, cancel: `/b/cancel/${token}` });
+
+export type CalendarEvent = { uid: string; startsAt: string; endsAt: string; summary: string; location: string; description: string };
+
+// "20261026T150000Z": a time in UTC, as calendar files and Google's link take it
+const utcStamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+
+// RFC 5545 §3.3.11 TEXT: backslash, semicolon, comma and line breaks escaped
+const icsEscape = (text: string) => text.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+
+// RFC 5545 §3.1: lines of at most 75 octets, longer ones folded with CRLF and one space; a character is never split
+function foldLine(line: string): string {
+  const out: string[] = [];
+  let current = "";
+  let bytes = 0;
+  for (const ch of line) {
+    const size = new TextEncoder().encode(ch).length;
+    if (bytes + size > (out.length === 0 ? 75 : 74)) {
+      out.push(current);
+      current = "";
+      bytes = 0;
+    }
+    current += ch;
+    bytes += size;
+  }
+  out.push(current);
+  return out.join("\r\n ");
+}
+
+/** The booking as a calendar file (.ics, RFC 5545): one event, its times in UTC, the business's name and the place; nothing of anyone but
+ *  the booker's own (their address, for a visit at it). */
+export function icsText(event: CalendarEvent, now = new Date()): string {
+  const lines = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Booking page//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VEVENT",
+    `UID:${event.uid}`, `DTSTAMP:${utcStamp(now.toISOString())}`, `DTSTART:${utcStamp(event.startsAt)}`, `DTEND:${utcStamp(event.endsAt)}`,
+    `SUMMARY:${icsEscape(event.summary)}`, `LOCATION:${icsEscape(event.location)}`, `DESCRIPTION:${icsEscape(event.description)}`,
+    "END:VEVENT", "END:VCALENDAR",
+  ];
+  return `${lines.map(foldLine).join("\r\n")}\r\n`;
+}
+
+/** Google Calendar's "add an event" link with the same facts (the customer opens it; nothing is sent from here). */
+export function googleCalendarUrl(event: Omit<CalendarEvent, "uid">): string {
+  const q = new URLSearchParams({ action: "TEMPLATE", text: event.summary, dates: `${utcStamp(event.startsAt)}/${utcStamp(event.endsAt)}`, details: event.description, location: event.location });
+  return `https://calendar.google.com/calendar/render?${q}`;
+}
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** The booking's event: "<service> with <business>", the place, and a line naming the business and its phone. */
+export function bookingEvent(b: { uid: string; startsAt: string; endsAt: string; service: string; business: string; place: string; phone: string | null }): CalendarEvent {
+  return {
+    uid: b.uid, startsAt: b.startsAt, endsAt: b.endsAt, summary: `${b.service} with ${b.business}`, location: b.place,
+    description: `${sentence(`Booked with ${b.business}`)}${b.phone ? ` To change it, call ${formatPhone(b.phone)}.` : ""}`,
+  };
+}
 
 export type BookingQuestion = { key: string; label: string; type: string; options: string[] };
 
 /** The booking's answer: the same whoever the booker is (unknown, matched or new), only their chosen time and how reminders come. */
+// Task R5b-3: `change`, the booking's token for its reschedule and cancel links (null when they could not be made), and `uid`, its event's
+// id in a calendar file; a move answers the same with no `reminders`.
 export type BookAnswer =
-  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" } }
+  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string } }
   | { ok: false; error: string; fieldErrors?: Record<string, string>; taken?: string[]; gone?: boolean };
 
 // ---------------------------------------------------------------- consent (D15): two separate boxes, never ticked for the visitor
