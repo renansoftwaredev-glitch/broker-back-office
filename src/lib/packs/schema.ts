@@ -59,8 +59,9 @@ export const ROI_UNITS = ["count", "share", "money", "hours"] as const;
 // The AI-agency deal fields an input can prefill from.
 export const DEAL_FIELDS = ["monthly_inbound_calls", "average_job_value"] as const;
 // The research file's basis code for a benchmark or an estimate's evidence: V = the source's own page was fetched and read; S = a search
-// excerpt only; 3P = a third party's reading of it; unverified = no record that anyone read it. Only V may be shown as a source (ledger PG5).
-export const RESEARCH_BASES = ["V", "S", "3P", "unverified"] as const;
+// excerpt only; 3P = a third party's reading of it; unverified = no record that anyone read it; vendor = read on a software vendor's own
+// page, which a prospect is never shown (Ruling EN405). Only V may be shown as a source (ledger PG5).
+export const RESEARCH_BASES = ["V", "S", "3P", "unverified", "vendor"] as const;
 
 export const httpsLink = z.string().regex(/^https:\/\/[^\s;,)]+$/); // stops before ; , ) so a link cut out of a sentence stays clean (F20)
 

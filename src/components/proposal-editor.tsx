@@ -262,7 +262,8 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
                   <li key={est.key}>
                     <span className="font-medium">{`${est.need}: `}</span>
                     {est.why}
-                    <span className="meta block">Not shown to the prospect: source not verified</span>
+                    {/* EN405, re-review R-3: a reason read on a software vendor's own page is true to say so; it is not unverified */}
+                    <span className="meta block">{`Not shown to the prospect: ${est.why_research_basis === "vendor" ? "a vendor's own figure, so not cited" : "source not verified"}`}</span>
                   </li>
                 ))}
               </ul>

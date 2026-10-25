@@ -464,15 +464,16 @@ test("the evidence behind each estimate is pinned: V (shown as a citation) or an
   expect(why("ai-agency")).toEqual(b2b);
   expect(why("funding")).toEqual(["partner_share_kept:business", "lender_matching_hours:V:V", "reply_logging_hours:V:V"]);
   expect(why("consult")).toEqual(["missed_calls_recovered:assumption", "extra_closings:assumption", "recurring_recapture:assumption", "hours_saved:assumption"]);
-  // EN405: the call-tracking, fitness-software and booking-software vendors' evidence is ours now (job-estimate, hvac, membership, med-spa)
-  expect(why("job-estimate")).toEqual(["missed_calls_recovered:assumption", "estimate_follow_up:assumption", "membership_retention:V:V", "staff_hours_saved:assumption"]);
-  expect(why("membership")).toEqual(["faster_lead_response:assumption", "failed_payment_recovery:assumption:unverified", "churn_saves:assumption:3P", "win_back:assumption", "staff_hours_saved:assumption"]);
+  // EN405: the call-tracking, fitness-software and booking-software vendors' evidence is ours now (job-estimate, hvac, membership,
+  // med-spa). It was read on the vendor's page, so its research basis is "vendor" (re-review R-3: the editor says "a vendor's own figure").
+  expect(why("job-estimate")).toEqual(["missed_calls_recovered:assumption:vendor", "estimate_follow_up:assumption", "membership_retention:V:V", "staff_hours_saved:assumption"]);
+  expect(why("membership")).toEqual(["faster_lead_response:assumption:vendor", "failed_payment_recovery:assumption:unverified", "churn_saves:assumption:3P", "win_back:assumption", "staff_hours_saved:assumption"]);
   expect(why("visit")).toEqual(["recovered_calls_or_carts:assumption", "catering_follow_up:assumption:3P", "second_purchase:assumption:S", "win_back:assumption"]);
-  expect(why("hvac")).toEqual(["missed_calls_recovered:assumption", "unsold_estimate_follow_up:V:V", "membership_renewals:V:V", "staff_hours_saved:assumption"]);
+  expect(why("hvac")).toEqual(["missed_calls_recovered:assumption:vendor", "unsold_estimate_follow_up:V:V", "membership_renewals:V:V", "staff_hours_saved:assumption"]);
   expect(why("plumbing")).toEqual(["missed_calls_recovered:assumption:3P", "large_ticket_follow_up:assumption", "membership_renewals:assumption", "staff_hours_saved:assumption"]);
   expect(why("roofing")).toEqual(["speed_to_lead:assumption:unverified", "unsold_proposal_follow_up:assumption:3P", "staff_hours_saved:assumption"]);
   expect(why("law-firm")).toEqual(["missed_calls_recovered:assumption:3P", "faster_form_and_chat_response:V:V", "intake_hours_saved:V:V"]);
-  expect(why("med-spa")).toEqual(["faster_lead_response:assumption", "no_show_savings:assumption", "reactivation_revenue:assumption", "staff_hours_saved:assumption"]);
+  expect(why("med-spa")).toEqual(["faster_lead_response:assumption:vendor", "no_show_savings:assumption", "reactivation_revenue:assumption", "staff_hours_saved:assumption"]);
   // The four the review named (Kemtai, GrowthSpree, ABC Fitness, Toast) are not V.
   for (const [key, estimate] of [["appointment", "no_show_savings"], ["b2b", "show_rate_lift"], ["membership", "failed_payment_recovery"], ["visit", "second_purchase"]] as const) {
     expect(pack(key).roi!.estimates.find((e) => e.key === estimate)!.why_basis, `${key}.${estimate}`).toBe("assumption");

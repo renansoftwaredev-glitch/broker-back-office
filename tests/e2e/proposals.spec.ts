@@ -465,6 +465,9 @@ test.describe.serial("proposals", () => {
       // PG16: the team sees a need's unverified reason, marked; the preview shows the prospect's words instead.
       await expect(page.getByRole("group", { name: "Needs without a published figure" })).toContainText("Hours saved are an assumption until your team logs them");
       await expect(page.getByRole("group", { name: "Needs without a published figure" })).toContainText("Not shown to the prospect: source not verified");
+      // re-review R-3: the calls reason was read on a call-tracking vendor's page (EN405), and the team is told so
+      await expect(page.getByRole("group", { name: "Needs without a published figure" }).getByRole("listitem").filter({ hasText: "52% of home-services callers reach a person" }))
+        .toContainText("Not shown to the prospect: a vendor's own figure, so not cited");
       await expect(preview.getByRole("cell", { name: "No published figure yet", exact: true })).toHaveCount(2); // hours, and calls since EN405
       // PG5b and PG8: every HVAC estimate rests on an assumption, so it stays out until it is switched on; the editor asks for the figures.
       const assumed = page.getByRole("group", { name: "Estimates on our assumptions" });
