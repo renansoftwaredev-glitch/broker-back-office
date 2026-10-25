@@ -496,13 +496,17 @@ export function ProposalView({
             "found",
             FOUND_TITLE,
             <>
-              <p>{`What we observed when we checked your business on ${day(found.checked_on)}.`}</p>
+              {/* EN407: each item carries its own day (its source's), since a person's checks can come days after the start */}
+              <p>What we observed when we checked your business.</p>
               <ul className="pv-found">
-                {found.items.map((item, i) => (
-                  <li key={i}>
-                    {item.sentence} <span className="pv-lb">Seen</span> {cite(item.source)}
-                  </li>
-                ))}
+                {found.items.map((item, i) => {
+                  const seen = c.sources[item.source - 1]?.date;
+                  return (
+                    <li key={i}>
+                      {item.sentence} <span className="pv-lb">Seen</span> {seen ? `${day(seen)} ` : ""}{cite(item.source)}
+                    </li>
+                  );
+                })}
               </ul>
             </>,
             "pv-first",

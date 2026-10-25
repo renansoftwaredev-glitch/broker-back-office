@@ -1856,7 +1856,7 @@ export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
   }
 
   const check = (key: CheckKey): DemoAuditPlan["checks"][number] => {
-    if (key === "speed" || key === "answers") return { key, status: "skipped", reason: "NOT_SET_UP", result: {} };
+    if (key === "speed" || key === "answers") return { key, status: "skipped", reason: "DEMO", result: {} }; // "Demo prospects call no outside service" (review M-7)
     if (key === "ads") return { key, status: "person", reason: null, result: {} };
     const result: Record<string, Json> = key === "search" ? { read: f.pages.map((p) => ({ url: p.url, status: 200, code: null })), phones: [f.contact.phone] }
       : key === "booking" ? { texting: false } : key === "social" ? { profiles: [] } : {};

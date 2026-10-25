@@ -413,8 +413,8 @@ test("found renders as section 01 What we found, each gap labelled Seen with its
   const markup = render(contentOf({ draft: { ...draft, audit: { id: 9, found: [1] } }, audit }));
   expect(numbered(markup).slice(0, 4)).toEqual(["At a glance", "01 What we found", "02 What you need and why", "03 Money you could recover (estimate)"]);
   const found = text(between(markup, 'id="found"', "</section>"));
-  expect(found).toContain("What we observed when we checked your business on Oct 8, 2026.");
-  expect(found).toContain("We did not find a way to book online on the 9 pages we read. Seen Source 1");
+  expect(found).toContain("What we observed when we checked your business.");
+  expect(found).toContain("We did not find a way to book online on the 9 pages we read. Seen Oct 8, 2026 Source 1");
   expect(text(between(markup, 'id="sources"', "</ol>"))).toContain("The pages of your site we read, what we observed, Oct 8, 2026");
   expect(text(markup)).toContain("Seensomething we observed on your site, in a test or on a public listing.");
   expect(markup).toContain("The figures in section 3 are estimates");
@@ -422,4 +422,18 @@ test("found renders as section 01 What we found, each gap labelled Seen with its
   expect(markup).not.toMatch(/<section aria-labelledby="needs" class="[^"]*pv-first/);
   // without it, no Seen in the legend
   expect(text(html)).not.toContain("Seensomething we observed");
+});
+
+// Review M-8, Ruling EN407: the observation sentence is true for every item. A person's checks come days after the start, so the sentence
+// names no day, and each item reads its own day (its source's), never the audit's start day.
+test("each found item reads the day it was observed, and the sentence names none (EN407)", () => {
+  const observed = (date: string, name: string) => ({ name, url: null, date, kind: "what we observed" });
+  const audit = { id: 9, checked_on: "2026-10-08", reviewed_at: "2026-10-12T20:00:00Z", tools: [], findings: [
+    { id: 1, sentence: "We did not find a way to book online on the 9 pages we read.", source: { ...observed("Oct 8, 2026", "The pages of your site we read"), url: "https://hartley.example/" } },
+    { id: 2, sentence: "Our call on Oct 10, 2026 at 2:14 pm rang out.", source: observed("Oct 10, 2026", "Our test calls and texts") },
+  ] };
+  const found = text(between(render(contentOf({ draft: { ...draft, audit: { id: 9, found: [1, 2] } }, audit })), 'id="found"', "</section>"));
+  expect(found).not.toMatch(/when we checked your business on/);
+  expect(found).toContain("rang out. Seen Oct 10, 2026 Source 2");
+  expect(found).toContain("pages we read. Seen Oct 8, 2026 Source 1");
 });

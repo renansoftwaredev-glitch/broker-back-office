@@ -42,7 +42,7 @@ const seven = () => [
 ];
 const toolsOf = (findings: AuditFinding[]) => findings.filter((f) => f.tool).map((f) => f.tool);
 
-test("the feed is the frozen report's gaps, by gap number, each with the source the report printed; tools only from its priced save rows", () => {
+test("the feed is the frozen report's gaps, by gap number, each with the source the report printed; tools: every catalog tool the audit saw", () => {
   const findings = [...seven(), tool("HubSpot", "HubSpot"), tool("Calendly", "Calendly"), tool("Vagaro", null)];
   const report = frozen(findings);
   const feed = auditForProposal(9, "2026-10-12T16:00:00Z", report, toolsOf(findings), CATALOG)!;
@@ -50,9 +50,22 @@ test("the feed is the frozen report's gaps, by gap number, each with the source 
   expect(feed.findings.map((f) => f.sentence)).toEqual(report.lacks.map((l) => l.sentence));
   expect(feed.findings[0]!.source).toEqual({ name: "Our test calls and texts", url: null, date: "Oct 10, 2026", kind: "what we observed" });
   expect(feed.findings[1]!.source).toMatchObject({ name: "The pages of your site we read", url: "https://lumen.example/", kind: "what we observed" });
-  // each priced tool's lowest row (HubSpot's is the unverified $20 starter, so the proposal asks for their figure); Vagaro has no price
+  // each tool's lowest priced row (HubSpot's is the unverified $20 starter, so the proposal asks for their figure); Vagaro is not in the catalog
   expect(feed.tools).toEqual(["hubspot-customer-platform-starter", "calendly-standard"]);
   expect([feed.id, feed.checked_on, feed.reviewed_at]).toEqual([9, "2026-10-10", "2026-10-12T16:00:00Z"]);
+});
+
+// Review M-6, Ruling EN406 (spec §10.2): every detected catalog tool, not only those the report priced within its save cap of 4. ServiceTitan
+// and the Podium rows the report could not price join at a row with no citable price, so the editor reads "Price not checked".
+test("the feed lists every detected catalog tool: unpriced ones and those past the report's save cap too", () => {
+  const seen = [tool("HubSpot", "HubSpot"), tool("Calendly", "Calendly"), tool("Jobber", "Jobber"), tool("Tidio", "Tidio"), tool("Podium", "Podium"), tool("ServiceTitan", "ServiceTitan")];
+  const report = frozen([...seven(), ...seen]);
+  expect(report.save.map((s) => s.tool)).toHaveLength(4); // the report's cap
+  const feed = auditForProposal(9, "2026-10-12T16:00:00Z", report, toolsOf(seen), CATALOG)!;
+  expect(feed.tools.map((id) => CATALOG.find((r) => r.id === id)!.tool)).toEqual(["HubSpot", "Calendly", "Jobber", "Tidio", "Podium", "ServiceTitan"]);
+  expect(feed.tools.slice(-2)).toEqual(["podium-core", "servicetitan-starter-essentials-the-works"]); // Podium's lowest price is a T row; ServiceTitan has none
+  const { draft: next, leftOut } = applyAuditToDraft(draft, feed, CATALOG);
+  expect([next.tools.length, leftOut]).toEqual([6, 0]);
 });
 
 test("a stored report that does not read feeds nothing", () => {
@@ -79,31 +92,35 @@ const feed: AuditForProposal = {
 };
 
 test("applyAuditToDraft takes the report's gaps and appends each catalog tool once, at the catalog price", () => {
-  const next = applyAuditToDraft(draft, feed, CATALOG);
+  const { draft: next, leftOut } = applyAuditToDraft(draft, feed, CATALOG);
   expect(next.audit).toEqual({ id: 9, found: [1, 2, 3] });
   expect(next.tools).toEqual([
     { catalog_id: "hubspot-customer-platform-starter", name: "", plan: "", quantity: 1, monthly: null, modules: [] },
     { catalog_id: "calendly-standard", name: "", plan: "", quantity: 1, monthly: null, modules: [] },
   ]);
+  expect(leftOut).toBe(0);
   // again: nothing is added twice; the draft is not changed in place
-  expect(applyAuditToDraft(next, feed, CATALOG).tools).toHaveLength(2);
+  expect(applyAuditToDraft(next, feed, CATALOG).draft.tools).toHaveLength(2);
   expect(draft.tools).toEqual([]);
 });
 
-test("a tool already listed, by another plan of it or by its name typed in, is skipped; the 30-tool cap holds", () => {
+test("a tool already listed, by another plan of it or by its name typed in, is skipped; the 30-tool cap holds and counts what it left out", () => {
   const listed: ProposalDraft = { ...draft, tools: [
     { catalog_id: "hubspot-sales-hub-professional", name: "", plan: "", quantity: 2, monthly: null, modules: [] },
     { catalog_id: null, name: " calendly ", plan: "Pro", quantity: 1, monthly: "12", modules: ["calendar"] },
   ] };
-  expect(applyAuditToDraft(listed, feed, CATALOG).tools).toEqual(listed.tools);
-  const full: ProposalDraft = { ...draft, tools: Array.from({ length: 30 }, (_, i) => ({ catalog_id: null, name: `Tool ${i}`, plan: "", quantity: 1, monthly: "1", modules: [] })) };
-  expect(applyAuditToDraft(full, feed, CATALOG).tools).toHaveLength(30);
+  expect(applyAuditToDraft(listed, feed, CATALOG)).toEqual({ draft: expect.objectContaining({ tools: listed.tools }), leftOut: 0 }); // listed, not left out
+  const tools = (n: number) => Array.from({ length: n }, (_, i) => ({ catalog_id: null, name: `Tool ${i}`, plan: "", quantity: 1, monthly: "1", modules: [] }));
+  const full = applyAuditToDraft({ ...draft, tools: tools(30) }, feed, CATALOG);
+  expect([full.draft.tools.length, full.leftOut]).toEqual([30, 2]);
+  const room = applyAuditToDraft({ ...draft, tools: tools(29) }, feed, CATALOG);
+  expect([room.draft.tools.length, room.leftOut, room.draft.tools[29]!.catalog_id]).toEqual([30, 1, "hubspot-customer-platform-starter"]);
 });
 
 test("the missed-call test is never filled from the audit's test calls (no rate from one or two calls), and a filled one stays", () => {
-  expect(applyAuditToDraft(draft, feed, CATALOG).missed_call_test).toEqual({ date: "", placed: "", answered: "", recording_url: "" });
+  expect(applyAuditToDraft(draft, feed, CATALOG).draft.missed_call_test).toEqual({ date: "", placed: "", answered: "", recording_url: "" });
   const filled: ProposalDraft = { ...draft, missed_call_test: { date: "2026-10-01", placed: "10", answered: "4", recording_url: "" } };
-  expect(applyAuditToDraft(filled, feed, CATALOG).missed_call_test).toEqual(filled.missed_call_test);
+  expect(applyAuditToDraft(filled, feed, CATALOG).draft.missed_call_test).toEqual(filled.missed_call_test);
 });
 
 beforeEach(() => fake.reset());
@@ -120,8 +137,8 @@ test("the loader reads with the member's session: the deal's company, then a rev
   expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([
     ["eq", "client_id", 7], ["eq", "status", "done"], ["or", "company_id.eq.31,opportunity_id.eq.21"], ["eq", "id", 9],
   ]));
-  // a dismissed tool finding is not a tool the audit saw
-  expect(got!.tools).toEqual([]);
+  // the open tool joins (EN406: priced in the report or not); a dismissed tool finding is not a tool the audit saw
+  expect(got!.tools).toEqual(["calendly-standard"]);
 });
 
 test("the loader answers null for a deal it cannot read, a deal with no company reads only the deal's own audits, and no audit is null", async () => {

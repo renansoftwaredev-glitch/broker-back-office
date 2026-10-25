@@ -980,8 +980,8 @@ describe("demoAudit", () => {
     expect(a.findings.filter((f) => f.key === "tool_seen").map((f) => (f.tool as { name: string }).name).sort()).toEqual(["HubSpot", "Tidio"]);
     expect(a.evidence.filter((e) => e.screenshot).map((e) => e.note)).toEqual([expect.stringContaining("Demo placeholder")]);
     expect(a.findings.map((f) => f.key)).toEqual(expect.arrayContaining(["call_not_answered", "no_callback", "reviews_unreplied", "no_online_booking"]));
-    // no service is called for a demo: the speed test and the assistant answers are not set up; the ads check waits on a person
-    expect(a.checks.filter((c) => c.status !== "done").map((c) => `${c.key}:${c.status}:${c.reason}`)).toEqual(["speed:skipped:NOT_SET_UP", "answers:skipped:NOT_SET_UP", "ads:person:null"]);
+    // no service is called for a demo: the speed test and the assistant answers are skipped as a demo (DEMO, review M-7); the ads check waits on a person
+    expect(a.checks.filter((c) => c.status !== "done").map((c) => `${c.key}:${c.status}:${c.reason}`)).toEqual(["speed:skipped:DEMO", "answers:skipped:DEMO", "ads:person:null"]);
     // the report the seed freezes passes its check, and the draft that uses it leads with its gaps and lists both tools
     expect(built.blockers).toEqual([]);
     const report = built.report!;
@@ -989,7 +989,7 @@ describe("demoAudit", () => {
     expect(report.lacks.length).toBeGreaterThanOrEqual(4);
     const tools = a.findings.filter((f) => f.key === "tool_seen").map((f) => f.tool);
     const feed = auditForProposal(1, now.toISOString(), report, tools, CATALOG)!;
-    const draft = applyAuditToDraft(prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, [roi]), feed, CATALOG);
+    const { draft } = applyAuditToDraft(prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, [roi]), feed, CATALOG);
     expect(draft.pack_key).toBe("med-spa");
     expect(draft.audit).toEqual({ id: 1, found: report.lacks.map((l) => l.n) });
     expect(draft.tools.map((t) => CATALOG.find((r) => r.id === t.catalog_id)?.tool).sort()).toEqual(["HubSpot", "Tidio"]);

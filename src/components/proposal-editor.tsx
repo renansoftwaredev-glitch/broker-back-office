@@ -138,11 +138,13 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   };
   const question = (key: string) => `What is their figure for ${(inputs.get(key)?.label ?? key).toLowerCase()}?`;
 
-  // Audit Task 14 (spec §10.2): the audit's gaps lead as What we found and the tools it saw join Current tools; saved with the draft.
+  // Audit Task 14 (spec §10.2): the audit's gaps lead as What we found and every tool it saw joins Current tools, up to the draft's cap,
+  // saying so when the cap leaves some out (EN406); saved with the draft.
   function applyAudit(latest: AuditForProposal) {
-    const next = applyAuditToDraft(draft, latest, CATALOG);
+    const { draft: next, leftOut } = applyAuditToDraft(draft, latest, CATALOG);
     setAudit(latest);
-    setAuditStatus(`Added ${plural(next.audit!.found.length, "finding")} and ${plural(next.tools.length - draft.tools.length, "tool")} from the audit. Save to keep them.`);
+    const full = leftOut > 0 ? ` ${plural(leftOut, "tool")} it saw ${leftOut === 1 ? "was" : "were"} not added: a proposal lists at most ${MAX_TOOLS} tools.` : "";
+    setAuditStatus(`Added ${plural(next.audit!.found.length, "finding")} and ${plural(next.tools.length - draft.tools.length, "tool")} from the audit.${full} Save to keep them.`);
     moveRows((d) => {
       d.audit = next.audit;
       d.tools = next.tools;
@@ -345,7 +347,9 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
                   ? "Their own figure."
                   : row && prefill !== null
                     ? `${priceLabel(row)}, checked ${row.checked}. Change it to use their own figure.`
-                    : "Your figure needed: there is no price we can cite.";
+                    : row
+                      ? "Price not checked: enter what they pay." // EN406: a tool the catalog has no price for that we can cite
+                      : "Your figure needed: there is no price we can cite.";
               return (
                 <Row key={i} legend={`Tool ${i + 1}`}>
                   <SelectField

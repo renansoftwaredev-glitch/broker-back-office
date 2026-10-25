@@ -131,12 +131,12 @@ Austin at `lumen-aesthetics.example`, with its contact Maya Lin and the deal "Lu
   the vendors' pages). A person "logged" two test calls from an ordinary phone, one that rang out and was not called back within 48
   hours, one answered by the front desk, and the Google reviews (38 reviews, 2 of the 10 newest with a reply). The first call's
   screenshot is a placeholder picture, and its note says "Demo placeholder". The ads check still waits on a person.
-- **Not checked, on purpose:** the speed test and the assistant answers read "Not set up yet", and the Google listing is chosen but never
-  read: a demo agency never calls Google's speed test, Google Maps or the AI, so "On Google Maps now" reads "Demo: Google data is not
-  fetched for demo prospects".
-- **The proposal draft** on the deal (Proposal) already uses the audit: its gaps lead as "What we found", each labelled Seen with its source,
-  and both tools sit in Current tools, each asking for the prospect's own figure, as any tool without a price we can cite does.
-  Nothing is sent.
+- **Not checked, on purpose:** the speed test and the assistant answers read "Demo prospects call no outside service", and the Google
+  listing is chosen but never read: a demo agency never calls Google's speed test, Google Maps or the AI, so "On Google Maps now" reads
+  "Demo: Google data is not fetched for demo prospects".
+- **The proposal draft** on the deal (Proposal) already uses the audit: its gaps lead as "What we found", each labelled Seen with the day
+  it was seen and its source, and both tools sit in Current tools, each reading "Price not checked" and asking for the prospect's own
+  figure, as any catalog tool without a price we can cite does. Nothing is sent.
 - The audits list shows the owner this month's **costs** (audits against the 200 limit, the answer sample's cost, Google calls against the
   free amounts); the demo spends nothing on Google or the AI, so those read zero.
 

@@ -16,7 +16,9 @@ export type AuditForProposal = {
   reviewed_at: string;
   // the frozen report's gaps, by its gap number, each with the source the report printed for it ("what we observed")
   findings: { id: number; sentence: string; source: SourceRef }[];
-  tools: string[]; // the catalog row each priced tool of the report's save part starts from: its lowest priced row
+  // every catalog tool the audit saw (spec §10.2, Ruling EN406), as the catalog row it starts from: its lowest priced row, or its first row
+  // when the catalog prices none (the editor then reads "Price not checked" and asks for the prospect's figure)
+  tools: string[];
 };
 
 const MAX_TOOLS = 30; // draftSchema's cap
@@ -27,7 +29,6 @@ const frozenSchema = z.object({
   checked_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   lacks: z.array(z.object({ n: z.number().int().positive(), sentence: z.string().min(1).max(300), source: z.number().int().positive() })).max(REPORT_CAPS.lacks),
   sources: z.array(z.object({ name: z.string(), url: z.string().nullable(), date: z.string().nullable(), kind: z.string().nullable() })),
-  save: z.array(z.object({ tool: z.string(), price: z.unknown() })),
 });
 const toolSchema = z.object({ name: z.string(), catalog: z.string() });
 
@@ -35,17 +36,18 @@ const toolSchema = z.object({ name: z.string(), catalog: z.string() });
 export function auditForProposal(id: number, reviewedAt: string, report: unknown, toolsSeen: unknown[], catalog: readonly CatalogRow[]): AuditForProposal | null {
   const frozen = frozenSchema.safeParse(report);
   if (!frozen.success) return null;
-  const { checked_on, lacks, sources, save } = frozen.data;
+  const { checked_on, lacks, sources } = frozen.data;
   const findings = lacks.flatMap((l) => {
     const source = sources[l.source - 1];
     return source ? [{ id: l.n, sentence: l.sentence, source }] : [];
   });
-  const priced = new Set(save.filter((s) => s.price !== null && s.price !== undefined).map((s) => s.tool));
+  // EN406: every detected catalog tool, priced in the report or not, and past the report's save cap too; the proposal prices each by its
+  // own rule (spec §10.5)
   const tools: string[] = [];
   for (const raw of toolsSeen) {
     const seen = toolSchema.safeParse(raw);
-    if (!seen.success || !priced.has(seen.data.name)) continue;
-    const row = lowestRow(catalog, seen.data.catalog);
+    if (!seen.success) continue;
+    const row = lowestRow(catalog, seen.data.catalog) ?? catalog.find((r) => r.tool === seen.data.catalog);
     if (row && !tools.includes(row.id)) tools.push(row.id);
   }
   return { id, checked_on, reviewed_at: reviewedAt, findings, tools };
@@ -53,21 +55,27 @@ export function auditForProposal(id: number, reviewedAt: string, report: unknown
 
 /**
  * "Use audit findings" (spec §10.2): the draft takes the audit and every gap of its frozen report (the report's top gaps by severity, at
- * most 6), and each priced tool it saw as a catalog row at the catalog price (PG's prefill rule then decides what shows), skipping a tool
- * already listed by any plan or by name. The missed-call test is left as it is: one or two test calls are anecdotes, and the proposal's test
- * would print them as a share of calls not answered (spec §5.5; auditFactsCheck refuses a rate made from test calls). Pure.
+ * most 6), and each catalog tool it saw at the catalog price (PG's prefill rule then decides what shows: V and D rows prefill, the rest ask
+ * for the prospect's figure), skipping a tool already listed by any plan or by name. `leftOut` counts the tools not added because the draft
+ * already holds MAX_TOOLS (EN406: the editor says so). The missed-call test is left as it is: one or two test calls are anecdotes, and the
+ * proposal's test would print them as a share of calls not answered (spec §5.5; auditFactsCheck refuses a rate made from test calls). Pure.
  */
-export function applyAuditToDraft(draft: ProposalDraft, audit: AuditForProposal, catalog: readonly CatalogRow[]): ProposalDraft {
+export function applyAuditToDraft(draft: ProposalDraft, audit: AuditForProposal, catalog: readonly CatalogRow[]): { draft: ProposalDraft; leftOut: number } {
   const toolOf = (id: string | null) => catalog.find((r) => r.id === id)?.tool ?? null;
   const listed = new Set(draft.tools.map((t) => (toolOf(t.catalog_id) ?? t.name).trim().toLowerCase()).filter(Boolean));
   const tools = [...draft.tools];
+  let leftOut = 0;
   for (const id of audit.tools) {
     const name = toolOf(id)?.toLowerCase();
-    if (!name || listed.has(name) || tools.length >= MAX_TOOLS) continue;
+    if (!name || listed.has(name)) continue;
+    if (tools.length >= MAX_TOOLS) {
+      leftOut++;
+      continue;
+    }
     listed.add(name);
     tools.push({ catalog_id: id, name: "", plan: "", quantity: 1, monthly: null, modules: [] });
   }
-  return { ...draft, audit: { id: audit.id, found: audit.findings.map((f) => f.id).slice(0, REPORT_CAPS.lacks) }, tools };
+  return { draft: { ...draft, audit: { id: audit.id, found: audit.findings.map((f) => f.id).slice(0, REPORT_CAPS.lacks) }, tools }, leftOut };
 }
 
 /**

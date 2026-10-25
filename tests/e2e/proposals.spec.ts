@@ -624,16 +624,24 @@ test.describe.serial("proposals", () => {
                    select client_id, id, 'tools', 'page', 'https://bright-e2e.example/', now() - interval '1 day' from a returning id, client_id, audit_id)
         insert into public.business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, tool, evidence_ids, measured_at)
         select e.client_id, e.audit_id, a.company_id, 'tools', 'tool_seen', 'info', 1, 'We saw a booking tool on your home page.',
-               '{"name":"Calendly","catalog":"Calendly"}'::jsonb, array[e.id], now() - interval '1 day' from e, a returning id`);
+               '{"name":"Calendly","catalog":"Calendly"}'::jsonb, array[e.id], now() - interval '1 day' from e, a
+        union all
+        select e.client_id, e.audit_id, a.company_id, 'tools', 'tool_seen', 'info', 1, 'We saw a field-service tool on your home page.',
+               '{"name":"ServiceTitan","catalog":"ServiceTitan"}'::jsonb, array[e.id], now() - interval '1 day' from e, a returning id`);
       await loginWithMfa(page, owner);
       await page.goto(`/clients/${clientId}/opportunities/${deal}/proposal`);
       await hydrated(page);
       const check = page.getByRole("group", { name: "Business check" });
       await check.getByRole("button", { name: /^Use audit findings \(reviewed \w{3} \d{1,2}, \d{4}\)$/ }).click();
-      await expect(check.getByRole("status")).toHaveText("Added 2 findings and 1 tool from the audit. Save to keep them.");
+      // EN406: every tool it saw, the one the report did not price too, which asks for the prospect's figure
+      await expect(check.getByRole("status")).toHaveText("Added 2 findings and 2 tools from the audit. Save to keep them.");
       await expect(check.getByRole("button", { name: "Stop using the audit findings" })).toBeFocused(); // the button pressed is gone
       await expect(check).toContainText("Using 2 findings from the audit.");
       await expect(page.getByRole("group", { name: "Tool 1" }).getByLabel("Tool", { exact: true })).toHaveValue("calendly-standard");
+      const unpriced = page.getByRole("group", { name: "Tool 2" });
+      await expect(unpriced.getByLabel("Tool", { exact: true })).toHaveValue("servicetitan-starter-essentials-the-works");
+      await expect(unpriced).toContainText("Price not checked: enter what they pay.");
+      await unpriced.getByLabel("Monthly cost per unit ($)").fill("250");
       const preview = page.getByRole("region", { name: "Preview" });
       await expect(preview.getByRole("heading", { level: 3 }).nth(1)).toHaveText("01 What we found");
       await axe(page);
@@ -650,8 +658,9 @@ test.describe.serial("proposals", () => {
       await expect(headings.nth(1)).toHaveText("01 What we found");
       await expect(headings.nth(2)).toHaveText("02 What you need and why");
       const found = prospect.getByRole("region", { name: "01 What we found" });
-      await expect(found).toContainText("What we observed when we checked your business on Oct 20, 2026.");
-      await expect(found.getByRole("listitem")).toHaveText([`${CALL} Seen Source 1`, `${BOOK} Seen Source 2`]);
+      // EN407: each item reads its own day, the sentence none
+      await expect(found).toContainText("What we observed when we checked your business.");
+      await expect(found.getByRole("listitem")).toHaveText([`${CALL} Seen Oct 20, 2026 Source 1`, `${BOOK} Seen Oct 20, 2026 Source 2`]);
       await expect(prospect.getByRole("region", { name: "At a glance" }).getByRole("definition").filter({ hasText: "something we observed on your site, in a test or on a public listing." })).toBeVisible();
       await expect(prospect.locator("#source-1")).toContainText("Our test calls and texts, what we observed, Oct 20, 2026");
       await expect(prospect.getByText("The figures in section 3 are estimates", { exact: false })).toBeVisible();

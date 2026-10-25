@@ -30,6 +30,7 @@ import { connectionProviders, neededConnectors, type NeedsStatus, workflowNeeds 
 import { publishErrors } from "@/lib/automation/publish-check";
 import type { Database, Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
+import { plural } from "@/lib/format";
 import { STATE_RULES } from "@/lib/funding/rules";
 import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
 import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
@@ -870,12 +871,12 @@ async function seedAudit(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
   // the deal's proposal draft, as "Use audit findings" leaves it once saved (Audit Task 14): read back through the owner's own session
   const feed = (await loadAuditForProposal(owner.session, clientId, deal.id, CATALOG)) ?? missing("the reviewed audit, read for the proposal");
   const prefill = prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, roi ? [roi] : []);
-  const draft = applyAuditToDraft(prefill, feed, CATALOG);
+  const { draft } = applyAuditToDraft(prefill, feed, CATALOG);
   must(
     await owner.session.from("proposals").insert({ client_id: clientId, opportunity_id: deal.id, draft: draft as unknown as NonNullable<Json>, created_by: owner.userId }).select("id").single(),
     "save the proposal draft that uses the audit",
   );
-  return `${a.company.name}: a reviewed audit (${built.report.lacks.length} gaps on the page, ${a.tests.length} test calls, ${feed.tools.length} tools priced) and a proposal draft that uses it`;
+  return `${a.company.name}: a reviewed audit (${built.report.lacks.length} gaps on the page, ${a.tests.length} test calls, ${plural(feed.tools.length, "tool")} seen) and a proposal draft that uses it`;
 }
 
 async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
