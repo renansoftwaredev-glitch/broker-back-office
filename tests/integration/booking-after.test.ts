@@ -148,7 +148,7 @@ test("the booking's change links: in the engine's messages (masked when kept), a
   from("203.0.113.30");
   const later = start + DAY;
   expect(await moveOnPage({ token, startsAt: iso(later), timeZone: "America/New_York" })).toEqual({
-    ok: true, booked: { startsAt: iso(later), endsAt: iso(later + HOUR), timeZone: "America/New_York", reminders: null, change: token, uid: booked.uid, sequence: expect.any(Number) },
+    ok: true, booked: { startsAt: iso(later), endsAt: iso(later + HOUR), timeZone: "America/New_York", reminders: null, change: token, uid: booked.uid, sequence: expect.any(Number), with: null },
   });
   expect((await appointment(page.clientId))[0]).toMatchObject({ id: ap!.id, starts_at: expect.any(String), timezone: "America/New_York", status: "booked" });
   expect(Date.parse((await appointment(page.clientId))[0]!.starts_at)).toBe(later);

@@ -324,3 +324,41 @@ test("fix round 2: the business's hours given to the owner while a person is put
   expect(await ownerOf(scheduleId)).toBeNull();
   expect(await bookersOn(scheduleId)).toEqual([staff.id]);
 });
+
+// ---------------------------------------------------------------- Task R5c-1: two bookers racing for one round robin start
+//
+// A round robin calendar of the owner and the staff member (the business's hours, 60 minutes every hour). The first booking of the start is
+// held open (superuser, through the CLI: it takes the first in line); the second, the owner's own call, waits for the people's locks, then
+// counts the first booking and takes the other person. Never the same person twice; with one person, the second is SLOT_TAKEN.
+async function roundRobin(slug: string, people: Member[]): Promise<number> {
+  return as(owner, async () => {
+    const schedule = must(await saveSchedule({ clientId, name: `Round ${slug}`, timeZone: ZONE, rules: ALL_WEEK("09:00", "17:00") }));
+    const calendar = must(
+      await saveCalendar({
+        clientId, name: "Round", slug, type: "round_robin", durationMin: 60, slotIntervalMin: 60, bufferBeforeMin: 0, bufferAfterMin: 0, minNoticeMin: 0,
+        maxDaysAhead: 60, locationKind: "in_person", active: true, color: "blue",
+      }),
+    );
+    must(await setCalendarMembers({ calendarId: calendar.id, members: people.map((p) => ({ userId: p.id, scheduleId: schedule.id })) }));
+    return calendar.id;
+  });
+}
+
+test("Task R5c-1: two bookings of one round robin start at once land on two different people", { timeout: 120_000 }, async () => {
+  const calendarId = await roundRobin(`rr-race-${stamp}`, [owner, staff]);
+  const when = at(5, "10:00");
+  const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${when}'::timestamptz, p_contact => ${ana})`, "race-rr", () => book(calendarId, when));
+  expect(result).toMatchObject({ ok: true });
+  expect(waited, "the second booking waited for the people's locks").toBeGreaterThan(1000);
+  const booked = ok(await admin.from("appointments").select("assigned_user_id").eq("calendar_id", calendarId).neq("status", "cancelled"), "read the bookings");
+  expect(booked.map((b) => b.assigned_user_id).sort()).toEqual([owner.id, staff.id].sort());
+});
+
+test("Task R5c-1: with one person on it, the second booking of the start is SLOT_TAKEN", { timeout: 120_000 }, async () => {
+  const calendarId = await roundRobin(`rr-one-${stamp}`, [staff]);
+  const when = at(6, "10:00");
+  const { result, waited } = await race(`perform public.appointment_book(${calendarId}, '${when}'::timestamptz, p_contact => ${ana})`, "race-rr-one", () => book(calendarId, when));
+  expect(result).toEqual(TAKEN);
+  expect(waited).toBeGreaterThan(1000);
+  expect(ok(await admin.from("appointments").select("id").eq("calendar_id", calendarId), "read the bookings")).toHaveLength(1);
+});
