@@ -929,6 +929,8 @@ describe("demoCalendars", () => {
       expect(overlap, `${a.startsAt} overlaps another visit of the same person`).toBe(false);
     }
     expect(cal.appointments.filter((a) => a.status === "confirmed")).toHaveLength(4);
+    // Task R5c-1: the three calendars behind one link
+    expect(cal.group).toEqual({ name: "Book with Northside", slug: "book", description: "Pick a visit, then a time that suits you.", calendars: [0, 1, 2] });
   });
 });
 

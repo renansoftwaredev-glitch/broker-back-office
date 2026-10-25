@@ -1709,6 +1709,7 @@ export type DemoCalendarPlan = {
   ownServices: { name: string; durationMin: number; priceCents: number }[]; // services the client made itself (the mockups' Emergency call)
   calendars: DemoCalendar[];
   appointments: DemoAppointment[];
+  group: { name: string; slug: string; description: string; calendars: number[] }; // Task R5c-1: one link for the three calendars
 };
 
 const CALENDAR_PEOPLE: DemoCalendarPerson[] = [
@@ -1760,6 +1761,7 @@ export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan |
     ownServices: [{ name: "Emergency call", durationMin: 60, priceCents: 14900 }],
     calendars,
     appointments,
+    group: { name: "Book with Northside", slug: "book", description: "Pick a visit, then a time that suits you.", calendars: [0, 1, 2] },
   };
 }
 

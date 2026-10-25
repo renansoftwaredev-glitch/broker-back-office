@@ -709,7 +709,8 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
   const clientId = ids.clientId;
   const people: string[] = [];
   for (const person of cal.people) {
-    const { data, error } = await db.auth.admin.createUser({ email: person.email, email_confirm: true });
+    // Task R5c-1: their name, so a booking page's confirmation says who took the booking ("With Marcus")
+    const { data, error } = await db.auth.admin.createUser({ email: person.email, email_confirm: true, user_metadata: { full_name: person.name } });
     if (error) throw error;
     must(await db.rpc("add_agency_member", { p_agency_id: agencyId, p_user_id: data.user.id, p_role: "staff", p_client_ids: [clientId], p_actor: owner.userId }), `add ${person.name}`);
     people.push(data.user.id);
@@ -755,6 +756,14 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
   const { id: menu } = must(await db.from("calendars").select("id").eq("client_id", clientId).eq("slug", "book-a-visit").single(), "find Book a visit");
   done(await owner.session.rpc("calendar_members_set", { p_calendar: menu, p_members: members([0, 1, 2]) }), "staff Book a visit");
   done(await owner.session.rpc("calendar_archive", { p_id: menu, p_archived: true }), "turn Book a visit off");
+  // Task R5c-1: one link for the three calendars, as Settings → Calendars → Groups makes it
+  must(
+    await owner.session.rpc("calendar_group_save", {
+      p_client_id: clientId, p_id: null as unknown as number, p_group: { name: cal.group.name, slug: cal.group.slug, description: cal.group.description },
+      p_calendars: cal.group.calendars.map((i) => calendarIds[i]!),
+    }),
+    "make the calendars' group",
+  );
   must(
     await db
       .from("appointments")
@@ -770,7 +779,7 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
       .select("id"),
     "book the visits",
   );
-  return `${cal.calendars.length} calendars (and Book a visit, off), ${cal.people.length} people, ${cal.appointments.length} visits in the next two weeks`;
+  return `${cal.calendars.length} calendars (and Book a visit, off) in a group, ${cal.people.length} people, ${cal.appointments.length} visits in the next two weeks`;
 }
 
 // ---------------------------------------------------------------- the demo prospect's audit (Audit Task 16)

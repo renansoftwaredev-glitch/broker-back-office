@@ -114,9 +114,10 @@ carry example prices (Diagnostic visit $89, Maintenance tune-up $129, Install es
 a service of its own, Emergency call (60 minutes, $149), which only the service menu offers. Three calendars
 take bookings: Diagnostic visit (round robin, Marcus and Luis), Install estimate (Dana) and Maintenance (Luis); the pack's own "Book a
 visit" (a service menu) has all three people and is turned off. Twelve visits fill the next two weeks' weekdays, the first four confirmed.
-The two personal calendars have their public booking pages (Task R5b-2), with no sign-in: `/b/northside-heating-air-demo/install-estimate`
-and `/b/northside-heating-air-demo/maintenance` (Settings → Calendars shows and copies each link). Round robin and service menu calendars
-get theirs with R5c.
+The three calendars have their public booking pages (Tasks R5b-2 and R5c-1), with no sign-in: `/b/northside-heating-air-demo/diagnostic-visit`
+(round robin: Marcus and Luis by priority, the confirmation says who took it), `/b/northside-heating-air-demo/install-estimate` and
+`/b/northside-heating-air-demo/maintenance` (Settings → Calendars shows and copies each link). The group "Book with Northside" puts the three
+behind one link, `/b/northside-heating-air-demo/g/book` (Settings → Calendars → Groups). Service menu calendars get their page later.
 
 ## Audit
 
