@@ -1606,7 +1606,7 @@ describe("the change links in a message (Task C200 fix round 1)", () => {
   test("a refused read of the change states or write of the change token holds the step on the ladder, and nothing is sent", async () => {
     const body = "See you soon.\nTo pick a new time online: {{appointment.reschedule_link}}";
     for (const answers of [
-      { booking_change_states: () => ({ error: { code: "40001" } }) },
+      { booking_change_states: () => ({ error: { code: "40001" } }) } as Record<string, () => Answer>,
       { booking_change_states: states("open", "open"), booking_change_issue: () => ({ error: { code: "40001" } }) },
     ]) {
       const db = stub(answers, null, null, visit);
