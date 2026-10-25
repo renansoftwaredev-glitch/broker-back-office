@@ -6,8 +6,9 @@ import { AppLink } from "@/components/app-link";
 import { ContactPicker, type PickedContact } from "@/components/contact-picker";
 import { FormError, SelectField, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { bookAppointment, calendarSlots, moveAppointment } from "@/lib/actions/calendars";
+import { bookAppointment, calendarSlots, moveAppointment, sendOnceLink } from "@/lib/actions/calendars";
 import { anywayQuestion, BOARD_WORDS, type BookCalendar, clock, dayLong, localSpot, zoneName } from "@/lib/calendars/board";
+import { hasBookingPage } from "@/lib/calendars/words";
 import { addDays, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
 import { cn } from "cn";
 import { Modal, openModal } from "./shared";
@@ -17,6 +18,8 @@ import { Modal, openModal } from "./shared";
 // the contact (fixed on a record; else picked or typed), then Book. A booking from a deal links the deal. A time the calendar does not
 // offer ("Another time") is asked about with the reason named, and booked only on "Book anyway"; a taken time is never booked (the free
 // times are read again). Move (from the Calendar's panel) is the same dialog on the appointment's own calendar and person, free times only.
+// Task R5b-3 (D12): on a record's contact, "Send a one-time link" instead: the contact picks a time on the calendar's page themselves, by a
+// link that books once within 7 days, sent by text or email through the send gate.
 
 export type BookContext = {
   clientId: number;
@@ -273,7 +276,54 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
           </Button>
         </div>
       </form>
+      {!move && ctx.contact && cal && hasBookingPage(cal.type) && (
+        <OnceLink
+          clientId={clientId}
+          calendarId={cal.id}
+          contact={ctx.contact}
+          onSent={(words) => {
+            close();
+            onDone(words);
+          }}
+        />
+      )}
     </Modal>
+  );
+}
+
+// "Send a one-time link" (Task R5b-3): one request id per channel while the dialog is open, so a second press sends nothing twice.
+function OnceLink({ clientId, calendarId, contact, onSent }: { clientId: number; calendarId: number; contact: { id: number; name: string }; onSent: (words: string) => void }) {
+  const ids = useRef({ sms: crypto.randomUUID(), email: crypto.randomUUID() });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function send(channel: "sms" | "email") {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await sendOnceLink({ clientId, calendarId, contactId: contact.id, channel, requestId: ids.current[channel] });
+      if (result.ok) return onSent(`Sent ${contact.name} a one-time link by ${channel === "sms" ? "text" : "email"}. It books one time within 7 days.`);
+      setError(result.error);
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section aria-labelledby="once-title" className="flex flex-col gap-2 border-t px-5 py-4 max-md:px-4">
+      <h3 id="once-title" className="text-sm font-medium">Send a one-time link</h3>
+      <p className="meta">{`Or let ${contact.name} pick a time on this calendar's page: a link that books one time within 7 days.`}</p>
+      <FormError id="once-error" message={error} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void send("sms")}>
+          By text
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void send("email")}>
+          By email
+        </Button>
+      </div>
+    </section>
   );
 }
 

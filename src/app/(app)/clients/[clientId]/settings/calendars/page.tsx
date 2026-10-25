@@ -5,7 +5,7 @@ import { CalendarPreferences } from "@/components/calendars/preferences";
 import { Schedules } from "@/components/calendars/schedules";
 import { Services } from "@/components/calendars/services";
 import { CalendarsHead, CalendarTabs, Panel } from "@/components/calendars/shared";
-import { CALENDAR_WORDS, type Tab, TABS } from "@/lib/calendars/words";
+import { CALENDAR_WORDS, hasBookingPage, type Tab, TABS } from "@/lib/calendars/words";
 import { getCalendarSettings } from "@/lib/data/calendars";
 import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
 
@@ -70,7 +70,15 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
                 me={null}
               />
             )}
-            {tab === "preferences" && <CalendarPreferences clientId={clientId} businessZone={client.timezone} preferences={settings.preferences} timeZones={settings.timeZones} />}
+            {tab === "preferences" && (
+              <CalendarPreferences
+                clientId={clientId}
+                businessZone={client.timezone}
+                preferences={settings.preferences}
+                timeZones={settings.timeZones}
+                pages={settings.calendars.filter((c) => hasBookingPage(c.type)).map((c) => ({ id: c.id, name: c.name, active: c.active }))}
+              />
+            )}
           </Panel>
         </>
       )}

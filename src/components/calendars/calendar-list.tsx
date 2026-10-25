@@ -10,15 +10,16 @@ import { Chip } from "@/components/ui/chip";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { RowMenu } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
-import { archiveCalendar, deleteCalendar, duplicateCalendar } from "@/lib/actions/calendars";
-import { CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, hasBookingPage, type LocationKind, typeLabel, uniqueSlug } from "@/lib/calendars/words";
+import { archiveCalendar, deleteCalendar, duplicateCalendar, makeOnceLink } from "@/lib/actions/calendars";
+import { CALENDAR_TYPES, CALENDAR_WORDS, type CalendarColor, type CalendarType, embedCode, hasBookingPage, type LocationKind, typeLabel, uniqueSlug } from "@/lib/calendars/words";
 import { CalendarWizard, type WizardData } from "./calendar-wizard";
 import { CalendarsHead, CalendarTabs, type CalendarRow, ConfirmDelete, emailOf, openModal, Panel, Swatch } from "./shared";
 
 // The Calendars tab (Task R5a-2, the approved mockup): search and filters (status, type, owner), then each calendar with its booking link,
 // type and people, length, status, last change and its actions: Edit, Copy link, Copy embed and ⋮ (Duplicate, Turn off or on, Delete).
 // Task R5b-2: a personal calendar's line under its name is its booking link (/b/<client>/<calendar>), which Copy link copies; round robin,
-// class and service menu calendars get theirs with R5c, and the embed code with R5b-3, so those say so instead of copying a dead link.
+// class and service menu calendars get theirs with R5c, so those say so instead of copying a dead link. Task R5b-3: Copy embed code copies
+// an iframe of the calendar's page for the business's site, and ⋮ Copy one-time link a link that books it once within 7 days.
 
 type Open = { calendar: CalendarRow | null; step: number; n: number } | null;
 
@@ -70,14 +71,27 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
 
   const { error: rowError, submit } = useSubmit();
   const linkOf = (c: CalendarRow) => `${bookingBase}${c.slug}`;
-  async function copyLink(c: CalendarRow) {
-    if (!hasBookingPage(c.type)) return setSaid(`${c.name}: ${CALENDAR_WORDS.bookingSoon.toLowerCase()}.`);
+  async function copy(c: CalendarRow, text: string, words: string) {
     try {
-      await navigator.clipboard.writeText(linkOf(c));
-      setSaid(`${c.name}: ${CALENDAR_WORDS.linkCopied}`);
+      await navigator.clipboard.writeText(text);
+      setSaid(`${c.name}: ${words}`);
     } catch {
       setSaid(CALENDAR_WORDS.copyFailed); // no clipboard (an insecure page, some embedded browsers)
     }
+  }
+  async function copyLink(c: CalendarRow) {
+    if (!hasBookingPage(c.type)) return setSaid(`${c.name}: ${CALENDAR_WORDS.bookingSoon.toLowerCase()}.`);
+    await copy(c, linkOf(c), CALENDAR_WORDS.linkCopied);
+  }
+  async function copyEmbed(c: CalendarRow) {
+    if (!hasBookingPage(c.type)) return setSaid(`${c.name}: ${CALENDAR_WORDS.bookingSoon.toLowerCase()}.`);
+    await copy(c, embedCode(linkOf(c), `Book ${c.name}`), CALENDAR_WORDS.embedCopied);
+  }
+  async function copyOnce(c: CalendarRow) {
+    setSaid("");
+    if (!hasBookingPage(c.type)) return setSaid(`${c.name}: ${CALENDAR_WORDS.bookingSoon.toLowerCase()}.`);
+    const made = await submit(() => makeOnceLink({ clientId: data.clientId, calendarId: c.id }));
+    if (made) await copy(c, made.url, CALENDAR_WORDS.onceCopied);
   }
   async function turn(c: CalendarRow) {
     setSaid("");
@@ -96,6 +110,7 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
           locationKind: c.location_kind as LocationKind, locationText: c.location_text ?? "", active: false, color: c.color as CalendarColor,
           searchListed: c.search_listed, confirmNewBookers: c.confirm_new_bookers, startedLeads: c.started_leads,
           questions: c.questions.filter((k) => data.fields.some((f) => f.key === k)),
+          allowCancel: c.allow_cancel, allowReschedule: c.allow_reschedule, changeHours: c.change_hours, changeMessage: c.change_message ?? "",
         },
         members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })),
       }),
@@ -164,12 +179,13 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
           <Button variant="ghost" size="icon-sm" aria-label={`Copy link to ${c.name}`} title="Copy link" onClick={() => void copyLink(c)}>
             <Copy aria-hidden="true" />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Copy embed code for ${c.name}`} title="Copy embed code" onClick={() => setSaid(`${c.name}: ${hasBookingPage(c.type) ? CALENDAR_WORDS.embedSoon : CALENDAR_WORDS.bookingSoon.toLowerCase()}.`)}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Copy embed code for ${c.name}`} title="Copy embed code" onClick={() => void copyEmbed(c)}>
             <Code aria-hidden="true" />
           </Button>
           <RowMenu
             label={`More for ${c.name}`}
             items={[
+              { label: CALENDAR_WORDS.onceLink, run: () => void copyOnce(c) },
               { label: "Duplicate", run: () => void duplicate(c) },
               { label: c.active ? "Turn off" : "Turn on", run: () => void turn(c) },
               { label: "Delete", destructive: true, opens: true, run: () => setDeleting(c) },

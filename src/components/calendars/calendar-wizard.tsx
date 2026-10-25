@@ -21,9 +21,10 @@ type Draft = {
   locationKind: LocationKind; locationText: string; color: CalendarColor; ownerUserId: string; people: Person[];
   slotIntervalMin: string; bufferBeforeMin: string; bufferAfterMin: string; minNoticeMin: string; maxDaysAhead: string; dailyCap: string; active: boolean;
   searchListed: boolean; confirmNewBookers: boolean; startedLeads: boolean; questions: string[]; // Task R5b-2: the booking page
+  allowReschedule: boolean; allowCancel: boolean; changeHours: string; changeMessage: string; // Task R5b-3: changes by the customer
 };
 const STEP_WORDS = ["", CALENDAR_WORDS.step1, CALENDAR_WORDS.step2, CALENDAR_WORDS.step3, CALENDAR_WORDS.step4];
-const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4, questions: 4 };
+const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4, questions: 4, changeHours: 4, changeMessage: 4 };
 const stepOf = (field: string) => FIELD_STEP[field.split(".")[0]!] ?? 2;
 const TYPE_ICONS: Record<CalendarType, LucideIcon> = { personal: User, round_robin: Users, class: UsersRound, service_menu: List };
 
@@ -44,6 +45,7 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
       type: "personal", name: "", slug: "", slugTouched: false, description: "", serviceId: "", durationMin: "60", locationKind: "in_person", locationText: "",
       color: "blue", ownerUserId: "", people: [], slotIntervalMin: String(data.defaultInterval), bufferBeforeMin: "0", bufferAfterMin: "0", minNoticeMin: "120",
       maxDaysAhead: "60", dailyCap: "", active: true, searchListed: false, confirmNewBookers: false, startedLeads: true, questions: [],
+      allowReschedule: true, allowCancel: true, changeHours: "24", changeMessage: "",
     };
   return {
     type: calendar.type as CalendarType, name: calendar.name, slug: calendar.slug, slugTouched: true, description: calendar.description ?? "",
@@ -53,12 +55,14 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
     slotIntervalMin: String(calendar.slot_interval_min), bufferBeforeMin: String(calendar.buffer_before_min), bufferAfterMin: String(calendar.buffer_after_min),
     minNoticeMin: String(calendar.min_notice_min), maxDaysAhead: String(calendar.max_days_ahead), dailyCap: text(calendar.daily_cap), active: calendar.active,
     searchListed: calendar.search_listed, confirmNewBookers: calendar.confirm_new_bookers, startedLeads: calendar.started_leads, questions: calendar.questions,
+    allowReschedule: calendar.allow_reschedule, allowCancel: calendar.allow_cancel, changeHours: String(calendar.change_hours), changeMessage: calendar.change_message ?? "",
   };
 }
 
 const INTERVALS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 const BUFFERS = [0, 5, 10, 15, 20, 30, 45, 60];
 const NOTICES = [0, 15, 30, 60, 120, 240, 720, 1440, 2880, 10080];
+const CHANGE_HOURS = [0, 1, 2, 4, 12, 24, 48, 72, 168]; // [A] how long before the visit customers may still change it online
 const withCurrent = (list: number[], current: string) => (list.includes(Number(current)) || current === "" ? list : [...list, Number(current)].sort((a, b) => a - b));
 
 export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onClose }: {
@@ -110,6 +114,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         locationKind: d.locationKind, locationText: d.locationKind === "customer_address" ? "" : d.locationText, active: d.active, color: d.color,
         // a question whose field was deleted since is dropped (the database refuses a key the client has no field for)
         searchListed: d.searchListed, confirmNewBookers: d.confirmNewBookers, startedLeads: d.startedLeads, questions: d.questions.filter((k) => data.fields.some((f) => f.key === k)),
+        allowReschedule: d.allowReschedule, allowCancel: d.allowCancel, changeHours: Number(d.changeHours), changeMessage: d.changeMessage,
       });
       if (!result.ok) refused = Object.keys(result.fieldErrors ?? {});
       return result;
@@ -403,6 +408,29 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                   </ul>
                 )}
                 <FormError id="cal-questions-error" message={err("questions")} />
+              </fieldset>
+              {/* Task R5b-3 (D18): what customers may change through their booking's links, and until when */}
+              <fieldset className="flex flex-col gap-2 sm:col-span-2">
+                <legend className="mb-1 text-sm font-medium">{CALENDAR_WORDS.changes}</legend>
+                <Switch id="cal-reschedule" label={CALENDAR_WORDS.allowReschedule} hint={CALENDAR_WORDS.allowRescheduleHint} checked={d.allowReschedule} onChange={(v) => set({ allowReschedule: v })} />
+                <Switch id="cal-cancel" label={CALENDAR_WORDS.allowCancel} hint={CALENDAR_WORDS.allowCancelHint} checked={d.allowCancel} onChange={(v) => set({ allowCancel: v })} />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <SelectField label={CALENDAR_WORDS.changeHours} id="cal-change-hours" value={d.changeHours} error={err("changeHours")} onChange={(e) => set({ changeHours: e.target.value })}>
+                    {withCurrent(CHANGE_HOURS, d.changeHours).map((n) => (
+                      <option key={n} value={n}>{n === 0 ? CALENDAR_WORDS.changeUntilStart : `${durationWords(n * 60)} before`}</option>
+                    ))}
+                  </SelectField>
+                </div>
+                <TextAreaField
+                  label={CALENDAR_WORDS.changeMessage}
+                  id="cal-change-message"
+                  rows={2}
+                  maxLength={500}
+                  value={d.changeMessage}
+                  error={err("changeMessage")}
+                  hint={CALENDAR_WORDS.changeMessageHint}
+                  onChange={(e) => set({ changeMessage: e.target.value })}
+                />
               </fieldset>
             </div>
           )}

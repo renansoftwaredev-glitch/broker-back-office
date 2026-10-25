@@ -9,13 +9,16 @@ import { CALENDAR_WORDS, durationWords } from "@/lib/calendars/words";
 import { zoneWords } from "@/lib/time";
 
 // The Preferences tab (Task R5a-2): the zone new schedules start in (none: the business's own), the day weeks start on, and the step a new
-// calendar's times start at; Task R5b-1 fix round 2 (R2): whether busy times from Google block booking times. Owners and admins; the
-// database refuses anyone else (clients' update policy).
+// calendar's times start at; Task R5b-1 fix round 2 (R2): whether busy times from Google block booking times; Task R5b-3: the default
+// booking page {{business.booking_link}} points to. Owners and admins; the database refuses anyone else (clients' update policy).
 
-export type Preferences = { timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number; googleBusy: boolean };
+export type Preferences = { timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number; googleBusy: boolean; defaultCalendarId: number | null };
 const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 
-export function CalendarPreferences({ clientId, businessZone, preferences, timeZones }: { clientId: number; businessZone: string; preferences: Preferences; timeZones: string[] }) {
+export function CalendarPreferences({ clientId, businessZone, preferences, timeZones, pages }: {
+  clientId: number; businessZone: string; preferences: Preferences; timeZones: string[];
+  pages: { id: number; name: string; active: boolean }[]; // the calendars with a booking page (personal ones)
+}) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -26,7 +29,7 @@ export function CalendarPreferences({ clientId, businessZone, preferences, timeZ
     const saved = await submit(() =>
       saveCalendarPreferences({
         clientId, timeZone: text("pref-zone") || null, weekStart: Number(text("pref-week")) as 0 | 1, slotIntervalMin: Number(text("pref-step")),
-        googleBusy: form.get("pref-busy") === "on",
+        googleBusy: form.get("pref-busy") === "on", defaultCalendarId: text("pref-page") ? Number(text("pref-page")) : null,
       }),
     );
     if (saved) setStatus("Saved.");
@@ -52,6 +55,12 @@ export function CalendarPreferences({ clientId, businessZone, preferences, timeZ
           ))}
         </SelectField>
       </div>
+      <SelectField label={CALENDAR_WORDS.defaultPage} id="pref-page" defaultValue={preferences.defaultCalendarId ?? ""} hint={CALENDAR_WORDS.defaultPageHint} error={fieldErrors.defaultCalendarId ?? null}>
+        <option value="">{CALENDAR_WORDS.defaultFirst}</option>
+        {pages.map((c) => (
+          <option key={c.id} value={c.id}>{c.active ? c.name : `${c.name} (off)`}</option>
+        ))}
+      </SelectField>
       <div className="flex items-start gap-2">
         <input
           type="checkbox"
