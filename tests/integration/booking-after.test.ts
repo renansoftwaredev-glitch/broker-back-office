@@ -179,6 +179,35 @@ test("the booking's change links: in the engine's messages (masked when kept), a
   expect(await changeView("x".repeat(43))).toBeNull();
 });
 
+// The booker's own time of day: texts go 9 AM to 8 PM (Sunday from noon) in the contact's zone, by the default sending rules.
+const ZONES = ["Pacific/Kiritimati", "Pacific/Auckland", "Australia/Sydney", "Asia/Tokyo", "Asia/Shanghai", "Asia/Kolkata", "Asia/Dubai", "Europe/Moscow", "Europe/Berlin",
+  "Europe/London", "Atlantic/Azores", "America/Sao_Paulo", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"];
+const hourIn = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: zone }).format(new Date()));
+const zoneWhere = (night: boolean) => ZONES.find((z) => (night ? hourIn(z) >= 1 && hourIn(z) < 7 : hourIn(z) >= 13 && hourIn(z) < 19))!;
+
+test("the confirmation by text waits through the booker's quiet hours (never their email instead), then goes", { timeout: 90_000 }, async () => {
+  const page = await bookingPage("After quiet");
+  const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
+  const { workflowId } = await publishWorkflow(fx, { id: page.clientId }, hvac.workflows!.appointment_reminders!.definition as WorkflowDefinition);
+  await book(page, hourAhead(5), { name: "Mara Whitfield", phone: "(773) 555-0142", email: "mara.quiet@example.test" }, { reminders: true });
+  const [ap] = await appointment(page.clientId);
+  ok(await admin.from("contacts").update({ timezone: zoneWhere(true) }).eq("id", ap!.contact_id).select("id"), "Mara's night");
+  const email = fakeEmail();
+  const sms = fakeSms();
+  await tick({ providers: { email: email.sender, sms: sms.sender } });
+  expect([sms.sent, email.sent]).toEqual([[], []]);
+  const run = ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", workflowId).single(), "read the run");
+  expect(run).toMatchObject({ status: "active", node_id: "n_confirm1" });
+  expect(Date.parse(run.next_run_at!)).toBeGreaterThan(Date.now()); // held until her morning
+  // her morning comes
+  ok(await admin.from("contacts").update({ timezone: zoneWhere(false) }).eq("id", ap!.contact_id).select("id"), "Mara's afternoon");
+  ok(await admin.from("enrollments").update({ next_run_at: new Date().toISOString() }).eq("workflow_id", workflowId).select("id"), "the hold is over");
+  await tick({ providers: { email: email.sender, sms: sms.sender } });
+  expect(sms.sent.map((s) => s.to)).toEqual(["+17735550142"]);
+  expect(sms.sent[0]!.body).toMatch(/^Hi Mara, your appointment with After quiet \w+ is booked for /);
+  expect(email.sent).toEqual([]);
+});
+
 test("the calendar's policy: past its window the links change nothing; a switch turned off closes its link only", { timeout: 60_000 }, async () => {
   const page = await bookingPage("After policy", { changeHours: 720, changeMessage: "Changes this close: please call us." });
   const { change: token } = await book(page, hourAhead(4), { name: "Di Lo", phone: "(773) 555-0145", email: "di@example.test" });
