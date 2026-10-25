@@ -635,7 +635,7 @@ test.describe.serial("proposals", () => {
       await expect(check).toContainText("Using 2 findings from the audit.");
       await expect(page.getByRole("group", { name: "Tool 1" }).getByLabel("Tool", { exact: true })).toHaveValue("calendly-standard");
       const preview = page.getByRole("region", { name: "Preview" });
-      await expect(preview.getByRole("heading", { level: 3 }).first()).toHaveText("01 What we found");
+      await expect(preview.getByRole("heading", { level: 3 }).nth(1)).toHaveText("01 What we found");
       await axe(page);
       await page.getByRole("button", { name: "Save proposal" }).click();
       await expect(page.getByText("Saved.", { exact: true })).toBeVisible();

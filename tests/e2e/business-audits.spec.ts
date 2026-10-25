@@ -387,9 +387,9 @@ test.describe.serial("audits", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/business-audits`);
     const panel = page.getByRole("region", { name: "Costs this month" });
-    await expect(panel).toContainText(/Audits started \d+ of 200/);
-    await expect(panel).toContainText(/Assistant answers, per audit (About \$\d+\.\d\d|None ran yet)/);
-    await expect(panel).toContainText(/AI use on this account \$\d+\.\d\d/);
+    await expect(panel).toContainText(/Audits started\s*\d+ of 200/);
+    await expect(panel).toContainText(/Assistant answers, per audit\s*(About \$\d+\.\d\d|None ran yet)/);
+    await expect(panel).toContainText(/AI use on this account\s*\$\d+\.\d\d/);
     for (const name of ["Finding the listing (Text Search Pro)", "Listing details (Place Details Enterprise)", "Nearby places (Text Search Enterprise)"]) {
       await expect(panel.getByRole("listitem").filter({ hasText: name })).toContainText(/\d[\d,]* of [\d,]+ free calls; then \$\d+\.00 per 1,000\./);
     }

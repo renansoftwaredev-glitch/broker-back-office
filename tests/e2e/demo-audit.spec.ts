@@ -38,7 +38,7 @@ test.describe.serial("the demo audit", () => {
     await loginWithMfa(page, admin);
     await open(page, `/clients/${clientId}/business-audits`);
     await expect(page.getByRole("link", { name: "Lumen Aesthetics (Demo)" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Costs this month" })).toContainText(/Audits started \d+ of 200/);
+    await expect(page.getByRole("region", { name: "Costs this month" })).toContainText(/Audits started\s*\d+ of 200/);
     await axe(page);
     await open(page, `/clients/${clientId}/business-audits/${auditId}`);
     await expect(page.getByRole("heading", { level: 1, name: "Lumen Aesthetics (Demo)" })).toBeVisible();
@@ -62,7 +62,7 @@ test.describe.serial("the demo audit", () => {
     await axe(page);
     await open(page, `/clients/${clientId}/opportunities/${dealId}/proposal`);
     await expect(page.getByRole("group", { name: "Business check" })).toContainText(/^.*Using \d+ findings from the audit\./);
-    await expect(page.getByRole("region", { name: "Preview" }).getByRole("heading", { level: 3 }).first()).toHaveText("01 What we found");
+    await expect(page.getByRole("region", { name: "Preview" }).getByRole("heading", { level: 3 }).nth(1)).toHaveText("01 What we found");
     await expect(page.getByRole("button", { name: "Stop using the audit findings" })).toBeVisible();
     await axe(page);
     await page.setViewportSize({ width: 390, height: 844 });
