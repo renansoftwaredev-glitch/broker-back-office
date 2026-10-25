@@ -21,9 +21,10 @@ export const CALENDAR_WORDS = {
   onceLink: "Copy one-time link",
   changes: "Changes by the customer",
   allowReschedule: "Customers can reschedule online",
-  allowRescheduleHint: "Their confirmation and reminders link to a page with this calendar's open times.",
+  // fix round 1 (R1, EN408): what is true today; no pack template carries the change links yet (C200)
+  allowRescheduleHint: "After booking, the customer's confirmation page links to a page with this calendar's open times. Add the Reschedule link to a workflow's message to send it too.",
   allowCancel: "Customers can cancel online",
-  allowCancelHint: "The person on the booking is told, and its reminders stop.",
+  allowCancelHint: "After booking, the customer's confirmation page links to a page to cancel it; the person on the booking is told, and its reminders stop. Add the Cancel link to a workflow's message to send it too.",
   changeHours: "Online changes allowed until",
   changeUntilStart: "It starts",
   changeMessage: "Message when it is too late to change online (optional)",
