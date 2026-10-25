@@ -43,6 +43,11 @@ test.describe.serial("the demo audit", () => {
     await open(page, `/clients/${clientId}/business-audits/${auditId}`);
     await expect(page.getByRole("heading", { level: 1, name: "Lumen Aesthetics (Demo)" })).toBeVisible();
     await expect(page.getByText(/^Reviewed .+\. The report is frozen\.$/)).toBeVisible();
+    // review M-7: a demo's skipped checks give the demo's own reason, not "Not set up yet"
+    const checks = page.getByRole("region", { name: "Checks" });
+    for (const name of ["Site speed and mobile", "Assistant answers"]) {
+      await expect(checks.getByRole("listitem").filter({ hasText: name }), name).toContainText("Demo prospects call no outside service");
+    }
     const call = page.getByRole("region", { name: "Test call and text" }).getByRole("article").filter({ hasText: /^Our call on .+ rang out\./ });
     await call.getByText("Proof").click();
     await expect(call.getByRole("button", { name: "View screenshot" })).toBeVisible();

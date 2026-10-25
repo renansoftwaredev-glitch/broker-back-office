@@ -336,7 +336,7 @@ test.describe.serial("client settings and packs", () => {
     await page.getByRole("searchbox", { name: "Search packs" }).fill("");
 
     await hvac.getByRole("link", { name: "HVAC", exact: true }).click();
-    await expect(page).toHaveURL(/\/packs\/hvac\/16$/); // Task R5a-1 (services) to v16; Task 101 to v15; Task 93 bumped every pack (EN64); Task 35 took hvac to v7, Task 36 to v8, Task 37 to v9, Task 100 to v10, its fix round 1 to v11, fix round 3 to v12, Task 92-8 to v13, Task R4a-2 (saved replies) to v14
+    await expect(page).toHaveURL(/\/packs\/hvac\/17$/); // Audit D fix round 1 (EN405) to v17; Task R5a-1 (services) to v16; Task 101 to v15; Task 93 bumped every pack (EN64); Task 35 took hvac to v7, Task 36 to v8, Task 37 to v9, Task 100 to v10, its fix round 1 to v11, fix round 3 to v12, Task 92-8 to v13, Task R4a-2 (saved replies) to v14
     await expect(page.getByRole("heading", { level: 1, name: "HVAC" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to Industry packs" })).toHaveAttribute("href", "/packs");
     await expect(page.getByText(/· Built on Job \/ estimate business/)).toBeVisible();

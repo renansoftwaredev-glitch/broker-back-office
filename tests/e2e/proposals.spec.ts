@@ -271,8 +271,9 @@ test.describe.serial("proposals", () => {
       await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
       await expect(page.getByRole("heading", { name: "Accept" })).toBeHidden();
       for (const label of ["Your figure", "Assumption", "Computed"]) await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
-      // PG16: a need whose evidence is not verified keeps its row, with no reason text.
-      await expect(page.getByRole("cell", { name: "No published figure yet", exact: true })).toBeVisible();
+      // PG16: a need whose evidence is not verified keeps its row, with no reason text: the hours row, and the calls row since EN405
+      await expect(page.getByRole("cell", { name: "No published figure yet", exact: true })).toHaveCount(2);
+      await expect(page.getByRole("cell", { name: "No published figure yet", exact: true }).first()).toBeVisible();
       await expect(page.getByText("Hours saved are an assumption until your team logs them")).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Source 1", exact: true }).first()).toHaveAttribute("href", "#source-1");
       expect(await page.evaluate(() => [...document.scripts].filter((s) => s.src && new URL(s.src).origin !== location.origin).length)).toBe(0);
@@ -341,7 +342,7 @@ test.describe.serial("proposals", () => {
       await expect(page.getByRole("button", { name: "Download PDF" })).toBeHidden();
       await expect(page.getByRole("link", { name: "Book a call" })).toBeHidden();
       await expect(page.getByRole("link", { name: "Back to the text" }).first()).toBeHidden();
-      await expect(page.getByText("https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026").first()).toBeVisible();
+      await expect(page.getByText("https://www.homeadvisor.com/cost/heating-and-cooling", { exact: true }).first()).toBeVisible(); // Source 1 since EN405
       const accept = page.getByRole("region", { name: "Accept" });
       await expect(accept).toBeVisible();
       await expect(accept).toContainText("Tick one plan, sign and date this page, and send it back to E2E Agency.");
@@ -464,7 +465,7 @@ test.describe.serial("proposals", () => {
       // PG16: the team sees a need's unverified reason, marked; the preview shows the prospect's words instead.
       await expect(page.getByRole("group", { name: "Needs without a published figure" })).toContainText("Hours saved are an assumption until your team logs them");
       await expect(page.getByRole("group", { name: "Needs without a published figure" })).toContainText("Not shown to the prospect: source not verified");
-      await expect(preview.getByRole("cell", { name: "No published figure yet", exact: true })).toBeVisible();
+      await expect(preview.getByRole("cell", { name: "No published figure yet", exact: true })).toHaveCount(2); // hours, and calls since EN405
       // PG5b and PG8: every HVAC estimate rests on an assumption, so it stays out until it is switched on; the editor asks for the figures.
       const assumed = page.getByRole("group", { name: "Estimates on our assumptions" });
       await expect(assumed).toContainText("What is their figure for share of calls not reaching a person?");
@@ -493,6 +494,7 @@ test.describe.serial("proposals", () => {
       await expect(tool.getByText("$50 a month")).toBeVisible();
       await pick.selectOption("hubspot-customer-platform-starter");
       await expect(tool.getByText("Your figure needed", { exact: true })).toBeVisible();
+      await expect(tool).toContainText("Price not checked: enter what they pay."); // EN406: a catalog row with no price we can cite
       await expect(page.getByRole("list", { name: "Before you send" })).toContainText("Enter what they pay for HubSpot (Customer Platform Starter)");
       await tool.getByRole("button", { name: "Remove tool 1" }).click();
       await expect(page.getByRole("button", { name: "Add a tool" })).toBeFocused();
