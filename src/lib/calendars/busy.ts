@@ -85,8 +85,9 @@ export function clientWriteWords(state: ClientWrite, account: string | null, inv
 // a refused write or a stopped connection (the owner reconnects) rather than an answer Google gave about the event itself
 const REFUSED = new Set(["CALENDAR_WRITE_403", "CALENDAR_SCOPE_MISSING", "CALENDAR_HTTP_401"]);
 
-/** The opened appointment's Google line, or null while write-back is off for it (or it is not the app's own: it came from Google). */
-export function googleSyncWords(a: { google_sync: string | null; google_event_id: string | null; google_sync_code: string | null }): string | null {
+/** The opened appointment's Google line, or null while write-back is off for it (or it is not the app's own: it came from Google).
+ *  `admin`: the reader can connect Google (fix round 1, M5: staff are sent to an owner or admin). */
+export function googleSyncWords(a: { google_sync: string | null; google_event_id: string | null; google_sync_code: string | null }, admin = true): string | null {
   switch (a.google_sync) {
     case "synced":
       return a.google_event_id ? "Added to Google Calendar" : "Removed from Google Calendar";
@@ -94,7 +95,7 @@ export function googleSyncWords(a: { google_sync: string | null; google_event_id
       return a.google_event_id ? "Being updated in Google Calendar" : "Being added to Google Calendar";
     case "failed":
       return REFUSED.has(a.google_sync_code ?? "") || a.google_sync_code?.startsWith("GOOGLE_")
-        ? "Not in Google Calendar: Google refused it. Connect Google again with calendar access."
+        ? `Not in Google Calendar: Google refused it. ${admin ? "Connect Google again with calendar access." : "Ask an owner or admin to connect Google again."}`
         : "Not in Google Calendar: Google did not take it.";
     default:
       return null;

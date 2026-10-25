@@ -616,4 +616,10 @@ The connection guides in the app name menus from the providers' own help pages a
   - (c) book the same time again for a cancelled appointment (set it booked again): Google answers our insert with 409 (the documentation names 409 "duplicate" only in its errors guide) and the app's patch with `status: confirmed` brings the deleted event back (the documentation says the organizer's cancelled events can be undeleted). If Google refuses that patch, the appointment reads "Not in Google Calendar": report it;
   - (d) turn on Preferences → "Invite the person booked to the Google event": the person booked gets Google's invitation (`sendUpdates=all`), a move its update and a cancel its cancellation; with it off, nobody gets an email. In a Google Workspace, the invited person's calendar then shows the event as busy too, so their own appointment's time reads busy to busy times (moving that appointment onto an overlapping time is refused until the event moves): report whether that bites;
   - (e) a Google account without write access to its primary calendar (or a Workspace admin's restriction): the write's 403 takes only "add events to Google Calendar" away from the connection (Settings → Calendars shows Reconnect Google; Gmail and busy times go on);
-  - (f) a deleted event deleted again: Google answers 410 "deleted" (guides/errors), which the app treats as done.
+  - (f) a deleted event deleted again: Google answers 410 "deleted" (guides/errors), which the app treats as done;
+  - (g) someone else's booking is written as free (`transparency: transparent`) on the connected account's calendar: the account's own
+    freeBusy (and its booking times in the app) ignore it, and its own bookings stay busy. With the invite on, check that the person
+    booked's own copy still reads busy (they are at that appointment); if Google copies the organizer's transparency to the guest's copy,
+    report it (the event would then stay busy whenever the person booked is a guest);
+  - (h) delete a contact with a booking ahead: its event goes from Google within a minute; connect Google first without "add events to
+    Google Calendar", book, then connect again with it: the booking is added.

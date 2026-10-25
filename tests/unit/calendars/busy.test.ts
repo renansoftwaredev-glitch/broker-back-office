@@ -88,5 +88,10 @@ test("an appointment's Google line: added, on its way, removed, why not, and not
   );
   expect(googleSyncWords({ google_sync: "failed", google_event_id: null, google_sync_code: "CALENDAR_HTTP_400" })).toBe("Not in Google Calendar: Google did not take it.");
   expect(googleSyncWords({ google_sync: "off", google_event_id: null, google_sync_code: "NO_SCOPE" })).toBeNull();
+  // fix round 1 (M5): staff cannot connect Google, so they are sent to an owner or admin
+  expect(googleSyncWords({ google_sync: "failed", google_event_id: null, google_sync_code: "CALENDAR_WRITE_403" }, false)).toBe(
+    "Not in Google Calendar: Google refused it. Ask an owner or admin to connect Google again.",
+  );
+  expect(googleSyncWords({ google_sync: "failed", google_event_id: null, google_sync_code: "CALENDAR_HTTP_400" }, false)).toBe("Not in Google Calendar: Google did not take it.");
   expect(googleSyncWords({ google_sync: null, google_event_id: null, google_sync_code: null })).toBeNull();
 });

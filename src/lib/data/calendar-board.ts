@@ -186,7 +186,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       booked: bookedWords(a.booked_via, a.created_at, timeZone),
       canChange,
       canMove: canChange && open && !!cal && !!a.assigned_user_id && cal.active,
-      google: googleSyncWords(a),
+      google: googleSyncWords(a, read.admin),
     };
   });
 
