@@ -335,6 +335,20 @@ test("an email to a contact with no address is blocked in the test, as engine_be
   expect(result.ok && result.data.steps[0]).toMatchObject({ kind: "blocked", reason: "NO_EMAIL", detail: { channel: "email", then: "task" } });
 });
 
+// Task C200 fix round 1 (M3): a test run mints no change token, so it shows sample change links on the app's address, and the email shows
+// the lines a real send carries while each change is open
+test("a test run shows the reschedule and cancel link lines, with sample links on the app's address", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  const body = "See you soon.\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}";
+  testRunReads(draftOf([{ id: "n_email001", type: "action", kind: "send_email", params: { subject: "Your visit", body }, purpose: "transactional" }]));
+  const result = await runWorkflowTest({ id: 5, contact_id: 31 });
+  vi.unstubAllEnvs();
+  expect(result.ok && result.data.steps[0]).toMatchObject({
+    kind: "step_done",
+    rendered: { body: "See you soon.\nTo pick a new time online: https://app.example.test/b/reschedule/sample\nTo cancel online: https://app.example.test/b/cancel/sample" },
+  });
+});
+
 // Task 73 fix round 1: a deal workflow's run reads its own deal, whatever its status; the test takes the contact's most recently updated deal
 // (of any status), reads that deal as the run would, and names it.
 test("a deal workflow's test reads the contact's most recently updated deal of any status, and names it", async () => {

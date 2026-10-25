@@ -2,6 +2,8 @@
 
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
+import { appUrl } from "@/lib/app-url";
+import { changePaths } from "@/lib/booking/words";
 import { loadFacts } from "@/lib/automation/conditions";
 import { isStatusOnly } from "@/lib/automation/content";
 import { DEFINITION_MAX_BYTES, fitSubject, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
@@ -571,8 +573,9 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
         if (closedError) throw dbFailure(closedError, "read the closed days");
         return until ? new Date(until) : null;
       },
-      // the links a real send makes per contact (Task 21) read as words here: a test run mints no live link
-      context: { ...facts.context, contact: { first_name: contact.first_name?.trim() || null }, links: { review: "[review link]", unsubscribe: "[unsubscribe link]" } },
+      // the links a real send makes per contact (Task 21) read as words here: a test run mints no live link. Task C200 fix round 1 (M3): the
+      // change links are samples on the app's address, so the test shows the lines a real send carries while each change is open
+      context: { ...facts.context, contact: { first_name: contact.first_name?.trim() || null }, links: { review: "[review link]", unsubscribe: "[unsubscribe link]", ...sampleChangeLinks() } },
       zone: contact.timezone ?? facts.context.client.timezone,
       now,
       canSend: facts.demo ? { email: true, sms: true } : { email: facts.status.email, sms: facts.status.sms },
@@ -586,7 +589,17 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
   });
 }
 
-const runIds = z.object({ ids: z.array(recordId("Choose a run")).min(1, "Choose at least one run").max(100, "Choose 100 runs or fewer") });
+// A test run's sample reschedule and cancel links (Task C200 fix round 1, M3): no token is made; their words when the app has no address.
+function sampleChangeLinks(): { reschedule: string; cancel: string } {
+  const paths = changePaths("sample");
+  try {
+    return { reschedule: appUrl(paths.reschedule), cancel: appUrl(paths.cancel) };
+  } catch {
+    return { reschedule: "[reschedule link]", cancel: "[cancel link]" };
+  }
+}
+
+const runIds =z.object({ ids: z.array(recordId("Choose a run")).min(1, "Choose at least one run").max(100, "Choose 100 runs or fewer") });
 
 // Owners and admins (requireClientAdmin for each run's client, read through row-level security; the definers check again: CR007).
 // Retry and Skip go through enrollments_act, which never runs a step again that ran or may have (EN46).
