@@ -89,7 +89,8 @@ select ok((select prosecdef from pg_proc where oid = 'private.client_booking_slu
 -- ---------------------------------------------------------------- 2. what the page shows, and the same nothing for the rest
 
 set local role service_role;
-select is((select booking_page_view('a', 'cal') - 'calendar_id' - 'client_id'),
+-- Task R5b-3: the change policy is read by its own file (booking_after.test.sql)
+select is((select booking_page_view('a', 'cal') - 'calendar_id' - 'client_id' - 'allow_cancel' - 'allow_reschedule' - 'change_hours'),
           jsonb_build_object('business', 'A', 'timezone', 'America/Chicago', 'status_only', false, 'logo_url', 'https://logo.example.test/a.png',
                              'phone', '+13125550100', 'name', 'cal', 'description', null, 'duration_min', 60, 'price_cents', null,
                              'location_kind', 'customer_address', 'location_text', null, 'max_days_ahead', 365, 'search_listed', false,
@@ -110,11 +111,11 @@ select ok(not has_function_privilege('anon', 'public.booking_page_view(text, tex
           and not has_function_privilege('authenticated', 'public.booking_page_view(text, text)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_page_take(bigint, text)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_page_lead(bigint, jsonb, text)', 'execute')
-          and not has_function_privilege('authenticated', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea)', 'execute')
-          and not has_function_privilege('anon', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea)', 'execute')
+          and not has_function_privilege('authenticated', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea)', 'execute')
+          and not has_function_privilege('anon', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_confirm_view(bytea)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_confirm_use(bytea)', 'execute')
-          and has_function_privilege('service_role', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea)', 'execute'),
+          and has_function_privilege('service_role', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea)', 'execute'),
           'the page''s functions are the service role''s only');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in ('booking_page_view', 'booking_page_take', 'booking_page_lead', 'booking_page_book',
