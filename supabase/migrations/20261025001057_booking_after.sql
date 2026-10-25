@@ -179,6 +179,8 @@ alter table public.clients add column calendar_default_id bigint;
 alter table public.clients
   add constraint clients_calendar_default_fkey foreign key (id, calendar_default_id) references public.calendars (client_id, id)
     on delete set null (calendar_default_id);
+-- Every foreign key has an index led by its columns (schema.test.sql); only the clients that chose one are in it.
+create index clients_calendar_default_idx on public.clients (calendar_default_id, id) where calendar_default_id is not null;
 comment on column public.clients.calendar_default_id is
   'The default booking page {{business.booking_link}} points to (Task R5b-3); none or one that takes no bookings: the first one that does.';
 
