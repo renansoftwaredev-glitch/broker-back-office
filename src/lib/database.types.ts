@@ -1799,6 +1799,76 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"lead_facts": {
+                  Row: {
+                    "attribution": string | null,"client_id": number,"created_at": string,"expires_at": string | null,"fetched_at": string,"id": number,"kind": string,"lead_id": number,"personal": boolean,"recorded_by": string | null,"source_kind": string,"source_ref": string | null,"updated_at": string,"value": NonNullable<Json>
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attribution"?: string | null,"client_id": number,"created_at"?: string,"expires_at"?: string | null,"fetched_at"?: string,"id"?: never,"kind": string,"lead_id": number,"personal"?: boolean,"recorded_by"?: string | null,"source_kind": string,"source_ref"?: string | null,"updated_at"?: string,"value": NonNullable<Json>
+                  }
+                  Update: {
+                    "attribution"?: string | null,"client_id"?: number,"created_at"?: string,"expires_at"?: string | null,"fetched_at"?: string,"id"?: never,"kind"?: string,"lead_id"?: number,"personal"?: boolean,"recorded_by"?: string | null,"source_kind"?: string,"source_ref"?: string | null,"updated_at"?: string,"value"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lead_facts_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "lead_facts_client_id_lead_id_fkey"
+      columns: ["client_id","lead_id"]
+isOneToOne: false
+      referencedRelation: "outbound_leads"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"lead_signals": {
+                  Row: {
+                    "call_id": number | null,"client_id": number,"created_at": string,"expires_at": string | null,"finding_id": number | null,"id": number,"kind": string,"lead_id": number,"message_id": number | null,"seen_at": string,"strength": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "call_id"?: number | null,"client_id": number,"created_at"?: string,"expires_at"?: string | null,"finding_id"?: number | null,"id"?: never,"kind": string,"lead_id": number,"message_id"?: number | null,"seen_at"?: string,"strength": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "call_id"?: number | null,"client_id"?: number,"created_at"?: string,"expires_at"?: string | null,"finding_id"?: number | null,"id"?: never,"kind"?: string,"lead_id"?: number,"message_id"?: number | null,"seen_at"?: string,"strength"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lead_signals_client_id_call_id_fkey"
+      columns: ["client_id","call_id"]
+isOneToOne: false
+      referencedRelation: "calls"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "lead_signals_client_id_finding_id_fkey"
+      columns: ["client_id","finding_id"]
+isOneToOne: false
+      referencedRelation: "business_audit_findings"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "lead_signals_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "lead_signals_client_id_lead_id_fkey"
+      columns: ["client_id","lead_id"]
+isOneToOne: false
+      referencedRelation: "outbound_leads"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "lead_signals_client_id_message_id_fkey"
+      columns: ["client_id","message_id"]
+isOneToOne: false
+      referencedRelation: "messages"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"lender_agreements": {
                   Row: {
                     "auto_renew": boolean | null,"clawback_days": number | null,"clawback_returns_after_repayment": boolean | null,"client_id": number,"counsel_reviewed_on": string | null,"created_at": string,"data_security_duty": string | null,"ends_on": string | null,"exclusivity": string | null,"extra_client_fee_allowed": boolean | null,"id": number,"insurance_duty": string | null,"lender_id": number,"non_circumvention": string | null,"notice_days": number | null,"program_id": number | null,"prospect_protection": string | null,"renewal_check_days": number | null,"section_refs": Json | null,"signed_on": string | null,"status": string,"term_months": number | null,"updated_at": string,"vault_document_id": number | null,"volume_minimum_cents": number | null
@@ -2001,14 +2071,14 @@ isOneToOne: false
                   ]
                 },"messaging_settings": {
                   Row: {
-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"state_settings": NonNullable<Json>,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2119,6 +2189,114 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "pipeline_stages"
       referencedColumns: ["pipeline_id","id"]
+    }
+                  ]
+                },"outbound_leads": {
+                  Row: {
+                    "address_source": string | null,"audit_id": number | null,"client_id": number,"company_created_by_finder": boolean,"company_id": number | null,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string | null,"email_personal": boolean,"email_status": string,"expires_at": string | null,"id": number,"opportunity_id": number | null,"place_id": string | null,"place_record_ids": (number)[],"reason": string | null,"run_id": number,"source_refs": NonNullable<Json>,"state": string,"strength": number | null,"tier": string | null,"updated_at": string,"verdict": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id": number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"run_id": number,"source_refs"?: NonNullable<Json>,"state": string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                  }
+                  Update: {
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id"?: number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"run_id"?: number,"source_refs"?: NonNullable<Json>,"state"?: string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "outbound_leads_client_id_audit_id_fkey"
+      columns: ["client_id","audit_id"]
+isOneToOne: false
+      referencedRelation: "business_audits"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outbound_leads_client_id_company_id_fkey"
+      columns: ["client_id","company_id"]
+isOneToOne: false
+      referencedRelation: "companies"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outbound_leads_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outbound_leads_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outbound_leads_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outbound_leads_client_id_run_id_fkey"
+      columns: ["client_id","run_id"]
+isOneToOne: false
+      referencedRelation: "outbound_runs"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"outbound_runs": {
+                  Row: {
+                    "calendar_id": number | null,"client_id": number,"coverage_plan": NonNullable<Json>,"created_at": string,"created_by": string | null,"daily_cap": number | null,"email_mode": string,"ends_on": string | null,"id": number,"kind": string,"min_strength": number,"name": string,"paused_reason": string | null,"reviewers": (string)[],"sources": (string)[],"status": string,"trades": (string)[],"updated_at": string,"weekly_target": number | null,"workflow_id": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "calendar_id"?: number | null,"client_id": number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"id"?: never,"kind": string,"min_strength"?: number,"name": string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null
+                  }
+                  Update: {
+                    "calendar_id"?: number | null,"client_id"?: number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"id"?: never,"kind"?: string,"min_strength"?: number,"name"?: string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "outbound_runs_client_id_calendar_id_fkey"
+      columns: ["client_id","calendar_id"]
+isOneToOne: false
+      referencedRelation: "calendars"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outbound_runs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outbound_runs_client_id_workflow_id_fkey"
+      columns: ["client_id","workflow_id"]
+isOneToOne: false
+      referencedRelation: "workflows"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"outbound_seen": {
+                  Row: {
+                    "client_id": number,"created_at": string,"first_seen": string,"id": number,"key_hash": string,"key_kind": string,"lead_id": number | null,"note": string | null,"reason": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"first_seen"?: string,"id"?: never,"key_hash": string,"key_kind": string,"lead_id"?: number | null,"note"?: string | null,"reason": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"first_seen"?: string,"id"?: never,"key_hash"?: string,"key_kind"?: string,"lead_id"?: number | null,"note"?: string | null,"reason"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "outbound_seen_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outbound_seen_client_id_lead_id_fkey"
+      columns: ["client_id","lead_id"]
+isOneToOne: false
+      referencedRelation: "outbound_leads"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"packs": {
@@ -4546,6 +4724,21 @@ isOneToOne: false
 "offer_publish":
 { Args: { "p_disclosure_document_id": number,"p_expires_at"?: string,"p_no_disclosure_reason": string,"p_offer_id": number }; Returns: number
                            },
+"outbound_block_add":
+{ Args: { "p_client_id": number,"p_kind": string,"p_value": string }; Returns: undefined
+                           },
+"outbound_lead_decide":
+{ Args: { "p_client_id": number,"p_decision": string,"p_lead_id": number,"p_licence_board": string,"p_licence_number": string,"p_note": string,"p_reason": string }; Returns: undefined
+                           },
+"outbound_lead_erase":
+{ Args: { "p_client_id": number,"p_lead_id": number }; Returns: undefined
+                           },
+"outbound_run_move":
+{ Args: { "p_client_id": number,"p_run_id": number,"p_to": string }; Returns: undefined
+                           },
+"outbound_run_save":
+{ Args: { "p_client_id": number,"p_run": Json }; Returns: number
+                           },
 "override_delete":
 { Args: { "p_id": number }; Returns: undefined
                            },
@@ -4668,6 +4861,11 @@ isOneToOne: false
                            },
 "phone_number_label_set":
 { Args: { "p_label": string,"p_phone_number_id": number }; Returns: undefined
+                           },
+"place_records_for_area":
+{ Args: { "p_area": string,"p_client_id": number }; Returns: {
+              "category": string,"city": string,"id": number,"name": string,"operating_status": string,"phone_e164": string,"state": string,"website": string
+            }[]
                            },
 "program_mark_submitted":
 { Args: { "p_program_id": number }; Returns: number
@@ -4953,6 +5151,9 @@ isOneToOne: false
 { Args: { "p_client_id"?: number }; Returns: {
               "agency_id": number,"client_id": number,"client_name": string,"kind": string,"skipped_at": string,"skipped_by": string,"state": string,"state_name": string,"what": string
             }[]
+                           },
+"state_setting_save":
+{ Args: { "p_client_id": number,"p_document_id": number,"p_on": boolean,"p_setting": string }; Returns: undefined
                            },
 "stip_ask_client":
 { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number

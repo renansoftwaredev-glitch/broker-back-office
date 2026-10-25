@@ -267,6 +267,13 @@ insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients
 insert into client_plans (client_id, internal) select id, true from clients;
 -- AI use counted per client and month (written by usage_take only; read by owners and admins): one counter per client
 insert into usage_counters (client_id, metric, month, used) select id, 'ai_messages', date_trunc('month', now())::date, 1 from clients;
+-- the lead engine (Task R6a-1; written by its definer functions and the service role only): a run per client, a lead with a fact and a
+-- signal, and a seen key
+insert into outbound_runs (client_id, kind, name) select id, 'prospecting', 'Run' from clients;
+insert into outbound_leads (client_id, run_id, state) select client_id, id, 'check' from outbound_runs;
+insert into lead_facts (client_id, lead_id, kind, value, source_kind) select client_id, id, 'site', '{}', 'site' from outbound_leads;
+insert into lead_signals (client_id, lead_id, kind, strength) select client_id, id, 'no_booking', 3 from outbound_leads;
+insert into outbound_seen (client_id, key_kind, key_hash, lead_id, reason) select client_id, 'domain', sha256(('rls' || id)::bytea), id, 'not_finished' from outbound_leads;
 
 create temp table fx as
 select
@@ -572,6 +579,7 @@ select is(
                                  'calendar_busy', -- Task R5b-1: written by the service role only
                                  'business_audits', 'business_audit_checks', 'business_audit_evidence', 'business_audit_findings', 'business_audit_tests',
                                  'business_audit_observations', 'business_audit_optouts', 'business_audit_usage',
+                                 'outbound_runs', 'outbound_leads', 'lead_facts', 'lead_signals', 'outbound_seen', -- R6a-1: the lead engine's definers write
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

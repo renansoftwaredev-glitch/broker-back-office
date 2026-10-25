@@ -1,0 +1,9 @@
+[
+  { "input": "Joe@Example.COM.", "canonical": "joe@example.com" },
+  { "input": "  joe@example.com  ", "canonical": "joe@example.com" },
+  { "input": "\tJoe+Quotes@Acme-Plumbing.COM.\n", "canonical": "joe+quotes@acme-plumbing.com" },
+  { "input": "first.last@sub.example.org", "canonical": "first.last@sub.example.org" },
+  { "input": "OFFICE@EXAMPLE.NET", "canonical": "office@example.net" },
+  { "input": "Acme-Plumbing.example.", "canonical": "acme-plumbing.example" },
+  { "input": "   ", "canonical": null }
+]

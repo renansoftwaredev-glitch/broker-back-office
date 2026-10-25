@@ -215,6 +215,16 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Audit Task 1: the healthcare guard on clients (private.refuse_healthcare_pack): a hipaa pack waits for the healthcare cell
   BA006: "This pack needs the healthcare setup first.",
   BA007: "A test result cannot be in the future or before the test.",
+  // Task R6a-1 (lead engine spec rev 8): prospecting in the own account (OB001, the BA001 rule); the run moves (OB002-OB005, worded under
+  // EN429); Texas off until registration or counsel (OB017, EN416); open map data for Trifecta's own account only (OB018).
+  // OB006-OB009 are reserved (EN428 C30): never assigned, so do not use them.
+  OB001: "Prospecting runs in the agency's own account.",
+  OB002: "This run cannot make that move. Reload to see where it is now.",
+  OB003: "Clear Check these before starting the run.",
+  OB004: "This run cannot start yet: it needs a postal address, a valid sequence and, for email, an outreach mailbox that passed its latest seed test.",
+  OB005: "This run has finished and cannot change. Duplicate it to run again.",
+  OB017: "Texas is off: prospecting in Texas needs Trifecta's Texas registration or counsel's written confirmation first.",
+  OB018: "Open map data is available to Trifecta's own account only.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

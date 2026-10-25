@@ -254,6 +254,13 @@ insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients
 insert into client_plans (client_id, internal) select id, true from clients;
 -- AI use counted per client and month (written by usage_take only, read by owners and admins): one counter per client
 insert into usage_counters (client_id, metric, month, used) select id, 'ai_messages', date_trunc('month', now())::date, 1 from clients;
+-- the lead engine (Task R6a-1; written by its definer functions and the service role only, read by everyone who reaches the client): a
+-- run per client, a lead with a fact and a signal, and a seen key
+insert into outbound_runs (client_id, kind, name) select id, 'prospecting', 'Run' from clients;
+insert into outbound_leads (client_id, run_id, state) select client_id, id, 'check' from outbound_runs;
+insert into lead_facts (client_id, lead_id, kind, value, source_kind) select client_id, id, 'site', '{}', 'site' from outbound_leads;
+insert into lead_signals (client_id, lead_id, kind, strength) select client_id, id, 'no_booking', 3 from outbound_leads;
+insert into outbound_seen (client_id, key_kind, key_hash, lead_id, reason) select client_id, 'domain', sha256(('access' || id)::bytea), id, 'not_finished' from outbound_leads;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
