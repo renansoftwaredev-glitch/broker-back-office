@@ -91,7 +91,11 @@ export const CALENDAR_APPS = { google: "Google Calendar", file: "Apple, Outlook 
 /** The change links of a booking's token (the server's, one per appointment). */
 export const changePaths = (token: string) => ({ reschedule: `/b/reschedule/${token}`, cancel: `/b/cancel/${token}` });
 
-export type CalendarEvent = { uid: string; startsAt: string; endsAt: string; summary: string; location: string; description: string };
+export type CalendarEvent = { uid: string; sequence: number; startsAt: string; endsAt: string; summary: string; location: string; description: string };
+
+/** fix round 1 (m7): a calendar file's SEQUENCE (RFC 5546), so a moved booking's file (the same UID) replaces the first one: 0 when booked,
+ *  then the seconds from 2026-01-01 UTC to the move, which rise with every move and stay inside a 32-bit integer until 2094. */
+export const moveSequence = (at = Date.now()) => Math.max(1, Math.floor((at - Date.UTC(2026, 0, 1)) / 1000));
 
 // "20261026T150000Z": a time in UTC, as calendar files and Google's link take it
 const utcStamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
@@ -123,7 +127,7 @@ function foldLine(line: string): string {
 export function icsText(event: CalendarEvent, now = new Date()): string {
   const lines = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Booking page//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VEVENT",
-    `UID:${event.uid}`, `DTSTAMP:${utcStamp(now.toISOString())}`, `DTSTART:${utcStamp(event.startsAt)}`, `DTEND:${utcStamp(event.endsAt)}`,
+    `UID:${event.uid}`, `SEQUENCE:${event.sequence}`, `DTSTAMP:${utcStamp(now.toISOString())}`, `DTSTART:${utcStamp(event.startsAt)}`, `DTEND:${utcStamp(event.endsAt)}`,
     `SUMMARY:${icsEscape(event.summary)}`, `LOCATION:${icsEscape(event.location)}`, `DESCRIPTION:${icsEscape(event.description)}`,
     "END:VEVENT", "END:VCALENDAR",
   ];
@@ -131,7 +135,7 @@ export function icsText(event: CalendarEvent, now = new Date()): string {
 }
 
 /** Google Calendar's "add an event" link with the same facts (the customer opens it; nothing is sent from here). */
-export function googleCalendarUrl(event: Omit<CalendarEvent, "uid">): string {
+export function googleCalendarUrl(event: Omit<CalendarEvent, "uid" | "sequence">): string {
   const q = new URLSearchParams({ action: "TEMPLATE", text: event.summary, dates: `${utcStamp(event.startsAt)}/${utcStamp(event.endsAt)}`, details: event.description, location: event.location });
   return `https://calendar.google.com/calendar/render?${q}`;
 }
@@ -139,9 +143,9 @@ export function googleCalendarUrl(event: Omit<CalendarEvent, "uid">): string {
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 /** The booking's event: "<service> with <business>", the place, and a line naming the business and its phone. */
-export function bookingEvent(b: { uid: string; startsAt: string; endsAt: string; service: string; business: string; place: string; phone: string | null }): CalendarEvent {
+export function bookingEvent(b: { uid: string; sequence?: number; startsAt: string; endsAt: string; service: string; business: string; place: string; phone: string | null }): CalendarEvent {
   return {
-    uid: b.uid, startsAt: b.startsAt, endsAt: b.endsAt, summary: `${b.service} with ${b.business}`, location: b.place,
+    uid: b.uid, sequence: b.sequence ?? 0, startsAt: b.startsAt, endsAt: b.endsAt, summary: `${b.service} with ${b.business}`, location: b.place,
     description: `${sentence(`Booked with ${b.business}`)}${b.phone ? ` To change it, call ${formatPhone(b.phone)}.` : ""}`,
   };
 }
@@ -150,9 +154,10 @@ export type BookingQuestion = { key: string; label: string; type: string; option
 
 /** The booking's answer: the same whoever the booker is (unknown, matched or new), only their chosen time and how reminders come. */
 // Task R5b-3: `change`, the booking's token for its reschedule and cancel links (null when they could not be made), and `uid`, its event's
-// id in a calendar file; a move answers the same with no `reminders`.
+// id in a calendar file; a move answers the same with no `reminders`. Fix round 1 (m7): `sequence`, the calendar file's (0 when booked,
+// moveSequence when moved).
 export type BookAnswer =
-  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string } }
+  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number } }
   | { ok: false; error: string; fieldErrors?: Record<string, string>; taken?: string[]; gone?: boolean };
 
 // ---------------------------------------------------------------- consent (D15): two separate boxes, never ticked for the visitor

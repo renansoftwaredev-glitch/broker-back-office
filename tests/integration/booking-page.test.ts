@@ -135,7 +135,7 @@ test("a booking from the page: the appointment and contact, a consent row per ti
   // Task R5b-3: with the booking's change token (its reschedule and cancel links) and its calendar event's id
   expect(texted).toEqual({
     ok: true,
-    booked: { startsAt: iso(first), endsAt: iso(first + HOUR), timeZone: "America/New_York", reminders: "text", change: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), uid: expect.stringMatching(/^[0-9a-f]{32}@app\.example\.test$/) },
+    booked: { startsAt: iso(first), endsAt: iso(first + HOUR), timeZone: "America/New_York", reminders: "text", change: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), uid: expect.stringMatching(/^[0-9a-f]{32}@app\.example\.test$/), sequence: 0 },
   });
   const emailed = await bookOnPage(booker(page, second, { name: "Bo Ray", phone: "(773) 555-0143", email: "bo@example.test" }));
   expect(emailed).toMatchObject({ ok: true, booked: { reminders: "email" } });

@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { bookingLink, changeToken, eventUid } from "@/lib/booking/links";
-import { bookingEvent, BOOKING_WORDS, CALENDAR_APPS, changePaths, googleCalendarUrl, hoursWords, icsText } from "@/lib/booking/words";
+import { bookingEvent, BOOKING_WORDS, CALENDAR_APPS, changePaths, googleCalendarUrl, hoursWords, icsText, moveSequence } from "@/lib/booking/words";
 import { embedCode } from "@/lib/calendars/words";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -23,7 +23,7 @@ test("the calendar file: one event, its times in UTC, escaped text, CRLF lines o
   const lines = ics.split("\r\n").slice(0, -1);
   expect(lines.slice(0, 6)).toEqual(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Booking page//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VEVENT"]);
   const unfolded = ics.replace(/\r\n /g, "");
-  expect(unfolded).toContain("\r\nUID:0123456789abcdef0123456789abcdef@app.example.test\r\n");
+  expect(unfolded).toContain("\r\nUID:0123456789abcdef0123456789abcdef@app.example.test\r\nSEQUENCE:0\r\n");
   expect(unfolded).toContain("\r\nDTSTAMP:20261024T120000Z\r\nDTSTART:20261026T150000Z\r\nDTEND:20261026T163000Z\r\n");
   expect(unfolded).toContain("\r\nSUMMARY:Diagnostic visit with Northside Heating & Air\\, Inc.\r\n");
   expect(unfolded).toContain("\r\nLOCATION:2930 W Fenmore St\\; Unit 4\\, Chicago\r\n");
@@ -39,7 +39,22 @@ test("the calendar file: one event, its times in UTC, escaped text, CRLF lines o
 
 test("nothing of anyone but the business and the booker", () => {
   expect(bookingEvent({ uid: "u", startsAt: event.startsAt, endsAt: event.endsAt, service: "Visit", business: "A", place: "In person", phone: null }).description).toBe("Booked with A.");
-  expect(Object.keys(event).sort()).toEqual(["description", "endsAt", "location", "startsAt", "summary", "uid"]);
+  expect(Object.keys(event).sort()).toEqual(["description", "endsAt", "location", "sequence", "startsAt", "summary", "uid"]);
+});
+
+test("fix round 1 (m7): a moved booking's file keeps the UID and carries a higher SEQUENCE with every move", () => {
+  const first = moveSequence(Date.parse("2026-10-25T14:00:00.000Z"));
+  const second = moveSequence(Date.parse("2026-10-25T14:00:01.000Z"));
+  expect(first).toBe(25_711_200); // seconds since 2026-01-01 UTC
+  expect(second).toBe(first + 1);
+  expect(moveSequence(Date.UTC(2094, 0, 1))).toBeLessThan(2 ** 31); // a 32-bit integer, as calendar apps read it
+  expect(moveSequence(0)).toBe(1); // never 0 (the booking's own) nor below
+  const sequenceOf = (ics: string) => ics.match(/\r\nUID:([^\r]+)\r\nSEQUENCE:(\d+)\r\n/)!.slice(1);
+  const moved = { ...event, sequence: first, startsAt: "2026-10-27T15:00:00.000Z", endsAt: "2026-10-27T16:30:00.000Z" };
+  expect([sequenceOf(icsText(event)), sequenceOf(icsText(moved)), sequenceOf(icsText({ ...moved, sequence: second }))]).toEqual([
+    [event.uid, "0"], [event.uid, String(first)], [event.uid, String(second)],
+  ]);
+  expect(bookingEvent({ uid: "u", sequence: first, startsAt: event.startsAt, endsAt: event.endsAt, service: "Visit", business: "A", place: "In person", phone: null }).sequence).toBe(first);
 });
 
 test("Google Calendar's link carries the same facts, in UTC", () => {

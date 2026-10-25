@@ -539,7 +539,7 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
 
 // "Add to calendar" and the booking's change links (as the calendar allows). The calendar file is made here, from the booked step's own facts.
 function AfterBooking({ booked, service, place }: { booked: Booked; service: Service; place: string }) {
-  const event = bookingEvent({ uid: booked.uid, startsAt: booked.startsAt, endsAt: booked.endsAt, service: service.name, business: service.business, place, phone: service.phone });
+  const event = bookingEvent({ uid: booked.uid, sequence: booked.sequence, startsAt: booked.startsAt, endsAt: booked.endsAt, service: service.name, business: service.business, place, phone: service.phone });
   const links = booked.change ? changePaths(booked.change) : null;
   const until = service.allowReschedule && service.allowCancel ? BOOKING_WORDS.changeUntil : service.allowReschedule ? BOOKING_WORDS.rescheduleUntil : BOOKING_WORDS.cancelUntil;
   const link = cn(buttonVariants({ variant: "outline" }), "h-auto min-h-11 min-w-0 flex-1 basis-40 whitespace-normal text-center");

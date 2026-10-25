@@ -16,7 +16,7 @@ import { isRecord } from "@/lib/record";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { eventUid, issueChangeToken } from "./links";
-import { type BookAnswer, type BookingQuestion, BOOKING_WORDS, consentText, consentWords, isMonth, isZone, monthSpan, stepMonth, todayIn, whenWords, zoneTitle } from "./words";
+import { type BookAnswer, type BookingQuestion, BOOKING_WORDS, consentText, consentWords, isMonth, isZone, monthSpan, moveSequence, stepMonth, todayIn, whenWords, zoneTitle } from "./words";
 
 // Task R5b-2 (spec R5b; Rulings EN368 amendments 2 and 4, EN389, EN391): the public booking page's server side. Visitors have no session;
 // every read and write goes through a service-role definer that takes the link's parts or a calendar the page resolved and decides for
@@ -244,7 +244,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   const endsAt = new Date(Date.parse(input.startsAt) + view.durationMin * 60_000).toISOString();
   const booked = (change: string | null): BookAnswer => ({
     ok: true,
-    booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email", change, uid: eventUid(change ?? newLinkToken().token) },
+    booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email", change, uid: eventUid(change ?? newLinkToken().token), sequence: 0 },
   });
   // a filled hidden field (a bot) gets the booked answer (with links that read expired), and nothing is stored or counted
   if (input.trap !== "") return booked(newLinkToken().token);
@@ -505,7 +505,7 @@ export async function moveOnPage(raw: unknown): Promise<BookAnswer> {
   if (error) return moveFailed(error.code);
   if (data) return refused(BOOKING_WORDS.moveFailed, { gone: true }); // closed or expired meanwhile
   const endsAt = new Date(Date.parse(startsAt) + (Date.parse(now.endsAt) - Date.parse(now.startsAt))).toISOString();
-  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token) } };
+  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token), sequence: moveSequence() } };
 }
 
 export type CancelOutcome = "cancelled" | "gone" | "ip" | "failed";
