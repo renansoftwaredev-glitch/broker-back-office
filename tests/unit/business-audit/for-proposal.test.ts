@@ -68,6 +68,20 @@ test("the feed lists every detected catalog tool: unpriced ones and those past t
   expect([next.tools.length, leftOut]).toEqual([6, 0]);
 });
 
+// Audit D re-review R-1 (EN407): the call and the text are both "Our test calls and texts", logged two days apart; each gap carries the
+// source of its own day, so the proposal can show it
+test("a call and a text from the same source, two days apart, feed each gap with its own day's source", () => {
+  const at = (f: AuditFinding, capturedAt: string): AuditFinding => ({ ...f, evidence: f.evidence.map((e) => ({ ...e, capturedAt })) });
+  const findings = [
+    at(lack("call_not_answered", "response", 4, "Our call on Oct 10, 2026 at 2:14 pm rang out.", "person"), "2026-10-10T19:14:00Z"),
+    at(lack("text_no_reply", "response", 4, "Our text on Oct 13, 2026 at 10:02 am got no reply within a day.", "person"), "2026-10-13T15:02:00Z"),
+  ];
+  const feed = auditForProposal(9, "2026-10-14T16:00:00Z", frozen(findings), [], CATALOG)!;
+  expect(feed.findings.map((f) => [f.id, f.source.name, f.source.date])).toEqual([
+    [1, "Our test calls and texts", "Oct 10, 2026"], [2, "Our test calls and texts", "Oct 13, 2026"],
+  ]);
+});
+
 test("a stored report that does not read feeds nothing", () => {
   expect(auditForProposal(9, "2026-10-12T16:00:00Z", null, [], CATALOG)).toBeNull();
   expect(auditForProposal(9, "2026-10-12T16:00:00Z", { v: 2, lacks: [] }, [], CATALOG)).toBeNull();

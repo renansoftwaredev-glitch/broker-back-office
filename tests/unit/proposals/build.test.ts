@@ -605,10 +605,11 @@ test("found lists the chosen audit findings first, each citing what we observed,
   expect(blockers).toEqual([]);
   expect(warnings).not.toContain(AUDIT_GONE);
   expect(c!.found).toEqual({ checked_on: "2026-10-08", items: [
-    { sentence: audit.findings[0]!.sentence, source: 1 }, { sentence: audit.findings[1]!.sentence, source: 2 }, { sentence: audit.findings[2]!.sentence, source: 2 },
+    { sentence: audit.findings[0]!.sentence, source: 1 }, { sentence: audit.findings[1]!.sentence, source: 2 }, { sentence: audit.findings[2]!.sentence, source: 3 },
   ] });
-  // one entry per link: both pages of the site share the address, so the second and third gaps cite one source
-  expect(c!.sources.slice(0, 2)).toEqual([audit.findings[0]!.source, audit.findings[1]!.source]);
+  // what we observed is one entry per name, link and day, as the report lists it (re-review R-1): the second and third gaps share the
+  // address but not the name
+  expect(c!.sources.slice(0, 3)).toEqual(audit.findings.map((f) => f.source));
   expect(c!.guarantee!.not_promised).toBe(NOT_PROMISED_AFTER_FOUND); // money is section 3 once What we found leads
   expect(NOT_PROMISED_AFTER_FOUND).toContain("The figures in section 3 are estimates");
   expect(factsCheck(c!)).toEqual([]);

@@ -338,11 +338,14 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   }
   const demo_url = terms.demo_url || null;
 
-  // One Sources list in reading order, one entry per link (per name when there is none).
+  // One Sources list in reading order, one entry per link (per name when there is none). What we observed is one entry per name, link and
+  // day, so an item seen on a later day never reads the first day (re-review R-1, EN407).
   const sources: SourceRef[] = [];
   const at = (n: number): number => {
     const ref = refs[n - 1]!;
-    const i = sources.findIndex((s) => (ref.url === null ? s.url === null && s.name === ref.name : s.url === ref.url));
+    const i = sources.findIndex((s) =>
+      ref.kind === OBSERVED_KIND ? s.kind === OBSERVED_KIND && s.name === ref.name && s.url === ref.url && s.date === ref.date
+      : ref.url === null ? s.url === null && s.name === ref.name : s.url === ref.url);
     if (i >= 0) return i + 1;
     sources.push(ref);
     return sources.length;

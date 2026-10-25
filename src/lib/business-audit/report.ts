@@ -103,7 +103,8 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   // assumption. What we observed on the business's own site, and a catalog price of its own tool, are never checked (review I-2).
   const cite = (ref: SourceRef): number | null => {
     if (ref.kind === SOURCED && outsideSourceNamesTool(ref)) return null;
-    const at = sources.findIndex((s) => s.name === ref.name && s.url === ref.url);
+    // one entry per name, address and day: what we saw on two days is two observations, each with its own day (re-review R-1, EN407)
+    const at = sources.findIndex((s) => s.name === ref.name && s.url === ref.url && s.date === ref.date);
     if (at >= 0) return at + 1;
     return sources.push(ref);
   };

@@ -268,6 +268,27 @@ test("the report's date and its sources' dates are the account's day, in words",
   expect(priced.sources.find((s) => s.kind === "catalog price")!.date).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
 });
 
+// Audit D re-review R-1 (EN407): two observations of one source on different days are two sources, each with its own day. The call and
+// the text, logged two days apart, both read "Our test calls and texts"; one entry dated by the first made the text read the call's day.
+const callAndText = (): AuditFinding[] => {
+  const on = (f: AuditFinding, capturedAt: string) => ({ ...f, evidence: f.evidence.map((e) => ({ ...e, kind: "person", capturedAt })) });
+  return [
+    on(finding("call_not_answered", "response", 4, "Our call on Oct 10, 2026 at 2:14 pm rang out."), "2026-10-10T19:14:00Z"),
+    on(finding("text_no_reply", "response", 4, "Our text on Oct 13, 2026 at 10:02 am got no reply within a day."), "2026-10-13T15:02:00Z"),
+  ];
+};
+test("a call and a text from the same source, two days apart, each cite a source with its own day (R-1)", () => {
+  const r = report(build(audit(callAndText())));
+  expect(r.sources).toEqual([
+    { name: "Our test calls and texts", url: null, date: "Oct 10, 2026", kind: "what we observed" },
+    { name: "Our test calls and texts", url: null, date: "Oct 13, 2026", kind: "what we observed" },
+  ]);
+  expect(r.lacks.map((l) => [l.key, l.source])).toEqual([["call_not_answered", 1], ["text_no_reply", 2]]);
+  // the same source on the same day is still one entry
+  const twice = callAndText().map((f) => ({ ...f, evidence: f.evidence.map((e) => ({ ...e, capturedAt: "2026-10-10T19:14:00Z" })) }));
+  expect(report(build(audit(twice))).sources).toHaveLength(1);
+});
+
 test("the report holds no Google Places field", () => {
   const r = report(build(audit([finding("no_title", "search", 2)], { placeId: "ChIJ_x" })));
   const text = JSON.stringify(r);

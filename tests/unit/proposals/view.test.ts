@@ -437,3 +437,18 @@ test("each found item reads the day it was observed, and the sentence names none
   expect(found).toContain("rang out. Seen Oct 10, 2026 Source 2");
   expect(found).toContain("pages we read. Seen Oct 8, 2026 Source 1");
 });
+
+// Audit D re-review R-1: the call and the text share their source's name and address but not its day, so each is its own source entry and
+// the text never reads the call's day
+test("a call and a text from the same source, two days apart, each read their own day and cite their own entry (R-1)", () => {
+  const tests = (date: string) => ({ name: "Our test calls and texts", url: null, date, kind: "what we observed" });
+  const audit = { id: 9, checked_on: "2026-10-10", reviewed_at: "2026-10-14T20:00:00Z", tools: [], findings: [
+    { id: 1, sentence: "Our call on Oct 10, 2026 at 2:14 pm rang out.", source: tests("Oct 10, 2026") },
+    { id: 2, sentence: "Our text on Oct 13, 2026 at 10:02 am got no reply within a day.", source: tests("Oct 13, 2026") },
+  ] };
+  const c = contentOf({ draft: { ...draft, audit: { id: 9, found: [1, 2] } }, audit });
+  expect(c.sources.slice(0, 2)).toEqual([tests("Oct 10, 2026"), tests("Oct 13, 2026")]);
+  const found = text(between(render(c), 'id="found"', "</section>"));
+  expect(found).toContain("rang out. Seen Oct 10, 2026 Source 1");
+  expect(found).toContain("got no reply within a day. Seen Oct 13, 2026 Source 2");
+});
