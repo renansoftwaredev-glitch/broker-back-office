@@ -120,7 +120,7 @@ test.describe.serial("settings calendars", () => {
       await dialog.getByRole("checkbox", { name: staffEmail }).check();
       await dialog.getByRole("checkbox", { name: ownerEmail }).check();
       await expect(dialog.getByRole("combobox", { name: `Hours of ${staffEmail}` })).not.toHaveValue("new"); // Sam's hours exist now
-    }, true);
+    }, false); // Task R5c-1: round robin books
     await make(/^Class/, "Furnace basics class", async () => {
       await expect(dialog.getByText("Add people so customers can book this calendar")).toBeVisible();
     }, true);
