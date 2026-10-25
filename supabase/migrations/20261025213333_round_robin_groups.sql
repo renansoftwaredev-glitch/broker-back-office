@@ -255,8 +255,9 @@ begin
          (coalesce(v_low, 0) - (select count(*) from public.appointments a
                                 where a.client_id = v.client_id and a.calendar_id = p_calendar and a.assigned_user_id = (e ->> 'user_id')::uuid
                                   and (a.status <> 'cancelled' or a.cancelled_by_staff)))::int
-  from jsonb_array_elements(p_members) e
-  where not exists (select 1 from public.calendar_members m where m.calendar_id = p_calendar and m.user_id = (e ->> 'user_id')::uuid);
+  from jsonb_array_elements(p_members) with ordinality e (e, n)
+  where not exists (select 1 from public.calendar_members m where m.calendar_id = p_calendar and m.user_id = (e ->> 'user_id')::uuid)
+  order by e.n; -- in the list's order: "the one added first" breaks ties
   perform private.calendar_audit(v.client_id, 'settings.calendar_members.update', 'calendars', p_calendar, v_before, private.calendar_people_audit_row(p_calendar));
 end;
 $$;

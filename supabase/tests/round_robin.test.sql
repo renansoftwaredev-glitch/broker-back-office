@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(76);
+select plan(78);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -79,6 +79,7 @@ insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select client_id, id, '66666666-6666-6666-6666-666666666666', pg_temp.hours('66666666-6666-6666-6666-666666666666') from calendars where slug = 'dee';
 update calendars set rr_mode = 'equal' where slug = 'eq';
 insert into calendars (client_id, name, slug, type) select id, 'Theirs', 'theirs', 'round_robin' from clients where name = 'C';
+insert into calendars (client_id, name, slug, type, rr_mode) select id, 'Fresh', 'fresh', 'round_robin', 'equal' from clients where name = 'A';
 
 create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
@@ -235,6 +236,16 @@ select is((select cancelled_by_staff from appointments where calendar_id = pg_te
 select is(pg_temp.order_of('eq'), 'Sam, Tia, Mia', 'Sam is first by 1 now (1, 2, 3)');
 select is((select string_agg(p.prosrc, '') ~ 'round_robin_order' from pg_proc p where p.proname = 'appointment_book'), true,
   'appointment_book chooses by the calendar''s order');
+
+-- people put on in one save are added in the list's order (the e2e found a save's new rows in another order: the "added first" tie-break)
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select lives_ok($$select calendar_members_set(pg_temp.cal('fresh'), jsonb_build_array(
+    jsonb_build_object('user_id', '55555555-5555-5555-5555-555555555555', 'schedule_id', pg_temp.hours('55555555-5555-5555-5555-555555555555')),
+    jsonb_build_object('user_id', '44444444-4444-4444-4444-444444444444', 'schedule_id', pg_temp.hours('44444444-4444-4444-4444-444444444444'))))$$,
+  'Tia, then Sam, on a new equal calendar in one save');
+reset role;
+select is(pg_temp.order_of('fresh'), 'Tia, Sam', 'nobody has a booking: the first in the list is the one added first');
 
 -- ---------------------------------------------------------------- 5. two bookers for one start, and the preview
 
