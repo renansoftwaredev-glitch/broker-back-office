@@ -184,7 +184,15 @@ set local role service_role;
 select is((select string_agg(storage_path || ':' || client_id, ',' order by storage_path) from business_audit_removals_due(1000)), (select listed from want),
   'due: everything listed');
 select is((select count(*) from business_audit_removals_due(1)), 1::bigint, 'in batches of p_limit');
-select is((select count(*) from business_audit_removals_due(100000)), 4::bigint, 'and at most 1000 a call');
+-- at most 1000 a call, with more than 1000 listed (review M-4: four listed rows could not show the cap); the extra rows go again after
+reset role;
+create temp table bulk as select a || '/' || au1 || '/' || gen_random_uuid() || '.png' as storage_path, a as client_id from fx, generate_series(1, 1001);
+insert into private.audit_evidence_removals (storage_path, client_id) select storage_path, client_id from bulk;
+set local role service_role;
+select is((select count(*) from business_audit_removals_due(100000)), 1000::bigint, 'and at most 1000 a call, with 1,005 listed');
+reset role;
+delete from private.audit_evidence_removals where storage_path in (select storage_path from bulk);
+set local role service_role;
 select is(business_audit_removals_done((select a from fx), array[(select p_old from fx), (select p_gone from fx)]), 0,
   'a file still in Storage stays listed (a Storage error leaves its row)');
 reset role;

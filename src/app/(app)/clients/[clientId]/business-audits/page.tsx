@@ -1,29 +1,19 @@
-import { CircleAlert, CircleCheck, LoaderCircle, Plus, ScanSearch } from "lucide-react";
+import { Plus, ScanSearch } from "lucide-react";
 import Link from "next/link";
+import { AuditState } from "@/components/business-audit/audit-state";
 import { CostPanel } from "@/components/business-audit/cost-panel";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { loadAuditCosts } from "@/lib/business-audit/costs";
 import { auditClient } from "@/lib/business-audit/gate";
-import { type AuditListRow, listAudits } from "@/lib/business-audit/load";
+import { listAudits } from "@/lib/business-audit/load";
 import { canManageBilling, getMemberRoles, parseId } from "@/lib/data/load";
-import { dayIn, formatDateTime } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Audits" };
-
-// A prospect audit's state on the list (Audit Task 8): running with its count of automated checks finished, ready for review, reviewed.
-function AuditState({ audit, zone }: { audit: AuditListRow; zone: string }) {
-  if (audit.status === "running") {
-    return <Chip tone="info"><LoaderCircle aria-hidden="true" />Running: {audit.automated.done} of {audit.automated.total} checks done</Chip>;
-  }
-  if (audit.status === "review") return <Chip tone="warning"><CircleAlert aria-hidden="true" />Ready for review</Chip>;
-  if (audit.status === "done") return <Chip tone="success"><CircleCheck aria-hidden="true" />Reviewed{audit.reviewedAt ? ` ${dayIn(audit.reviewedAt, zone)}` : ""}</Chip>;
-  return <Chip tone="danger"><CircleAlert aria-hidden="true" />Could not finish</Chip>;
-}
 
 // The audits of Trifecta's own account (Audit Task 8; spec §9): every audit by company, newest first, with its state and its open gaps; for
 // owners and admins, this month's costs (Audit Task 15).
