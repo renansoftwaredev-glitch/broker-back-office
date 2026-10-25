@@ -10,18 +10,18 @@ import { loadAuditCosts } from "@/lib/business-audit/costs";
 import { auditClient } from "@/lib/business-audit/gate";
 import { type AuditListRow, listAudits } from "@/lib/business-audit/load";
 import { canManageBilling, getMemberRoles, parseId } from "@/lib/data/load";
-import { dayWords, formatDateTime } from "@/lib/format";
+import { dayIn, formatDateTime } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Audits" };
 
 // A prospect audit's state on the list (Audit Task 8): running with its count of automated checks finished, ready for review, reviewed.
-function AuditState({ audit }: { audit: AuditListRow }) {
+function AuditState({ audit, zone }: { audit: AuditListRow; zone: string }) {
   if (audit.status === "running") {
     return <Chip tone="info"><LoaderCircle aria-hidden="true" />Running: {audit.automated.done} of {audit.automated.total} checks done</Chip>;
   }
   if (audit.status === "review") return <Chip tone="warning"><CircleAlert aria-hidden="true" />Ready for review</Chip>;
-  if (audit.status === "done") return <Chip tone="success"><CircleCheck aria-hidden="true" />Reviewed{audit.reviewedAt ? ` ${dayWords(audit.reviewedAt)}` : ""}</Chip>;
+  if (audit.status === "done") return <Chip tone="success"><CircleCheck aria-hidden="true" />Reviewed{audit.reviewedAt ? ` ${dayIn(audit.reviewedAt, zone)}` : ""}</Chip>;
   return <Chip tone="danger"><CircleAlert aria-hidden="true" />Could not finish</Chip>;
 }
 
@@ -58,7 +58,7 @@ export default async function AuditsPage({ params }: PageProps<"/clients/[client
                 </span>
               ),
             },
-            { header: "Status", phone: "below", cell: (a) => <AuditState audit={a} /> },
+            { header: "Status", phone: "below", cell: (a) => <AuditState audit={a} zone={client.timezone} /> },
             { header: "Open gaps", phone: "meta", num: true, unit: (a) => (a.gaps === 1 ? "open gap" : "open gaps"), cell: (a) => a.gaps },
             { header: "Started", phone: "meta", cell: (a) => formatDateTime(a.startedAt, client.timezone) },
           ]}
