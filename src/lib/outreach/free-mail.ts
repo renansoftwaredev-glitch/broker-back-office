@@ -8,5 +8,5 @@ export const FREE_MAIL_DOMAINS: readonly string[] = [
 
 const LIST = new Set(FREE_MAIL_DOMAINS);
 
-/** True for a free-mail or ISP domain in any case, with or without a trailing dot. */
-export const isFreeMail = (domain: string): boolean => LIST.has(domain.trim().toLowerCase().replace(/\.+$/, ""));
+/** True for a free-mail or ISP domain in any case, with or without a trailing dot or a leading www. (as private.outreach_block_write reads it). */
+export const isFreeMail = (domain: string): boolean => LIST.has(domain.trim().toLowerCase().replace(/\.+$/, "").replace(/^www\./, ""));

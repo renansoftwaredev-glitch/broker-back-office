@@ -4,9 +4,11 @@
 --    (private.accessible_client_ids()); nobody writes through the API. The people's functions below write: owners and admins start,
 --    pause, resume, stop, change a started run and erase; assigned staff save and move runs in Draft and Review, decide leads and add
 --    blocks (spec "How a run moves").
---  * Platform tables in private (platform_settings, place_records, licence_records, outreach_blocks): no API grant. Open map data is read
---    only by Trifecta's own account (OB018): an own account of the agency private.platform_settings.own_agency_id names.
---  * Blocks are never deleted: outreach_blocks has no foreign key (an erasure or a client purge leaves it) and refuses update and delete.
+--  * Platform tables in private (platform_settings, place_records, licence_records, outreach_blocks): no API grant. Prospecting (OB001)
+--    and open map data (OB018) are Trifecta's own account's only (EN434): an own ai-agency account of the agency
+--    private.platform_settings.own_agency_id names (public.platform_owner_set, the service role's only, sets it; demo:seed locally).
+--  * Blocks are never deleted: outreach_blocks has no foreign key (an erasure or a client purge leaves it) and refuses update, delete
+--    and truncate.
 --  * One writer of blocks (private.outreach_block_write), one canonical address form (private.email_canonical) and one free-mail list
 --    (private.free_mail_domains); the TS copies are parity-tested through tests/fixtures/outreach.
 --  * messaging_settings.state_settings has no authenticated column grant: state_setting_save (owners, with a document) writes it, and the
@@ -19,7 +21,7 @@
 
 -- ---------------------------------------------------------------- platform settings
 
--- One row. own_agency_id: Trifecta's agency (set by hand once; while it is null no account reads open map data).
+-- One row. own_agency_id: Trifecta's agency (docs/go-live.md section 5; while it is null nobody prospects or reads open map data).
 create table private.platform_settings (
   id boolean primary key default true check (id),
   own_agency_id bigint references public.agencies (id) on delete set null,
@@ -110,6 +112,7 @@ begin
 end;
 $$;
 create trigger outreach_blocks_kept before update or delete on private.outreach_blocks for each row execute function private.outreach_blocks_kept();
+create trigger outreach_blocks_no_truncate before truncate on private.outreach_blocks for each statement execute function private.outreach_blocks_kept();
 
 revoke all on private.platform_settings, private.place_records, private.licence_records, private.outreach_blocks from public, anon, authenticated, service_role;
 
@@ -295,11 +298,14 @@ comment on column public.messaging_settings.state_settings is
 
 -- ---------------------------------------------------------------- one canonical form, one free-mail list (EN428 C9)
 
--- Lower case, trimmed, no trailing dot; null when nothing is left. Before private.email_hash on every outreach path.
+-- Lower case, trimmed, no trailing dot; null when nothing is left. Before private.email_hash on every outreach path. Trimmed of what
+-- JavaScript's trim() removes (white space, the no-break and other Unicode spaces, the byte-order mark), whatever the database's locale,
+-- so a TS copy built on trim() and toLowerCase() agrees (tests/fixtures/outreach/addresses.json).
 create function private.email_canonical(p_value text) returns text
 language sql immutable strict parallel safe set search_path = ''
 as $$
-  select nullif(rtrim(lower(regexp_replace(p_value, '^\s+|\s+$', '', 'g')), '.'), '');
+  select nullif(rtrim(lower(regexp_replace(p_value, '^[\s   -     　﻿]+|'
+                                                    '[\s   -     　﻿]+$', '', 'g')), '.'), '');
 $$;
 
 -- Free-mail and ISP domains: never a domain block or a dedupe key. Same list as src/lib/outreach/free-mail.ts.
@@ -366,44 +372,60 @@ end;
 $$;
 
 -- The source of a block that stops outreach to this address, domain (given, or the address's own) or number for p_client (its own blocks
--- and the platform's), or null.
+-- and the platform's), or null. A number must be E.164 (22023), as the writer stores it: a number in another form is a caller's mistake,
+-- never "not blocked".
 create function private.outreach_blocked(p_client bigint, p_email text, p_domain text, p_phone text) returns text
-language sql stable set search_path = ''
+language plpgsql stable set search_path = ''
 as $$
-  with k as (select private.email_canonical(p_email) as email, regexp_replace(private.email_canonical(p_domain), '^www\.', '') as domain)
-  select b.source
-  from private.outreach_blocks b, k
-  where (b.client_id is null or b.client_id = p_client)
-    and ((b.kind = 'email' and b.value_sha256 = private.email_hash(k.email))
-      or (b.kind = 'domain' and (b.value_sha256 = private.email_hash(k.domain)
-                                 or b.value_sha256 = private.email_hash(regexp_replace(substring(k.email from '@(.*)$'), '^www\.', ''))))
-      or (b.kind = 'phone' and b.value_sha256 = private.phone_hash(btrim(p_phone))))
-  order by b.created_at
-  limit 1;
+declare
+  v_email text := private.email_canonical(p_email);
+  v_domain text := regexp_replace(private.email_canonical(p_domain), '^www\.', '');
+  v_phone text := btrim(p_phone);
+begin
+  if v_phone !~ '^\+[1-9][0-9]{1,14}$' then
+    raise exception 'Check a number in E.164, like +12125550100.' using errcode = '22023';
+  end if;
+  return (select b.source
+          from private.outreach_blocks b
+          where (b.client_id is null or b.client_id = p_client)
+            and ((b.kind = 'email' and b.value_sha256 = private.email_hash(v_email))
+              or (b.kind = 'domain' and (b.value_sha256 = private.email_hash(v_domain)
+                                         or b.value_sha256 = private.email_hash(regexp_replace(substring(v_email from '@(.*)$'), '^www\.', ''))))
+              or (b.kind = 'phone' and b.value_sha256 = private.phone_hash(v_phone)))
+          order by b.created_at
+          limit 1);
+end;
 $$;
 
 -- ---------------------------------------------------------------- the rules the people's functions share
 
--- OB001 (spec "Run kinds"): prospecting runs only in an own account (the BA001 rule: the ai-agency pack and an own account).
+-- Trifecta's own account (EN434): an own (internal) ai-agency account of the agency private.platform_settings.own_agency_id names; not
+-- any agency's own account. While the setting is null, no account is.
+create function private.is_trifecta_account(p_client_id bigint) returns boolean
+language sql stable set search_path = ''
+as $$
+  select exists (select 1 from public.clients c join private.platform_settings s on s.own_agency_id = c.agency_id
+                 where c.id = p_client_id and c.pack_key = 'ai-agency')
+     and coalesce((private.client_setup(p_client_id) ->> 'internal')::boolean, false);
+$$;
+
+-- OB001 (spec "Run kinds", plan Global Constraints): prospecting runs only in Trifecta's own account.
 create function private.require_own_account(p_client_id bigint) returns void
 language plpgsql stable set search_path = ''
 as $$
 begin
-  if (select c.pack_key from public.clients c where c.id = p_client_id) is distinct from 'ai-agency'
-     or not coalesce((private.client_setup(p_client_id) ->> 'internal')::boolean, false) then
-    raise exception 'Prospecting runs in the agency''s own account.' using errcode = 'OB001';
+  if not private.is_trifecta_account(p_client_id) then
+    raise exception 'Prospecting runs only in Trifecta''s own account.' using errcode = 'OB001';
   end if;
 end;
 $$;
 
--- OB018: open map data is Trifecta's own account's only: an own account of the agency the platform setting names, not any own account.
+-- OB018: open map data is Trifecta's own account's only (the same account as OB001).
 create function private.require_trifecta_account(p_client_id bigint) returns void
 language plpgsql stable set search_path = ''
 as $$
 begin
-  if not exists (select 1 from public.clients c join private.platform_settings s on s.own_agency_id = c.agency_id
-                 where c.id = p_client_id and c.pack_key = 'ai-agency')
-     or not coalesce((private.client_setup(p_client_id) ->> 'internal')::boolean, false) then
+  if not private.is_trifecta_account(p_client_id) then
     raise exception 'Open map data is available to Trifecta''s own account only.' using errcode = 'OB018';
   end if;
 end;
@@ -431,8 +453,9 @@ as $$
 $$;
 
 revoke execute on function private.outreach_blocks_kept(), private.email_canonical(text), private.free_mail_domains(), private.outbound_seen_hash(text, text),
-  private.outreach_block_write(text, bigint, text, text, text), private.outreach_blocked(bigint, text, text, text), private.require_own_account(bigint),
-  private.require_trifecta_account(bigint), private.require_texas_allowed(bigint, jsonb), private.outbound_start_problems(bigint, bigint)
+  private.outreach_block_write(text, bigint, text, text, text), private.outreach_blocked(bigint, text, text, text), private.is_trifecta_account(bigint),
+  private.require_own_account(bigint), private.require_trifecta_account(bigint), private.require_texas_allowed(bigint, jsonb),
+  private.outbound_start_problems(bigint, bigint)
   from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the people's functions
@@ -479,10 +502,17 @@ begin
 
   -- the keys given replace the plan's (the screen sends the areas); the others (the current area, supply left) stay
   v_plan := coalesce(v_old.coverage_plan, '{"areas": [], "current": 0}') || coalesce(p_run -> 'coverage_plan', '{}');
-  if jsonb_typeof(v_plan) is distinct from 'object' or jsonb_typeof(v_plan -> 'areas') is distinct from 'array' or jsonb_array_length(v_plan -> 'areas') > 50
+  if jsonb_typeof(v_plan) is distinct from 'object' or jsonb_typeof(v_plan -> 'areas') is distinct from 'array' then
+    raise exception 'coverage plan' using errcode = '22023';
+  end if;
+  -- at most 50 areas, each a key, a name and a two-letter state; the current area a whole number from 0 to the number of areas (that
+  -- number: the plan is used up)
+  if jsonb_array_length(v_plan -> 'areas') > 50
      or exists (select 1 from jsonb_array_elements(v_plan -> 'areas') a
                 where jsonb_typeof(a) <> 'object' or coalesce(a ->> 'key', '') !~ '^[a-z0-9-]{1,60}$'
-                   or char_length(coalesce(a ->> 'name', '')) not between 1 and 100 or coalesce(a ->> 'state', '') !~ '^[A-Z]{2}$') then
+                   or char_length(coalesce(a ->> 'name', '')) not between 1 and 100 or coalesce(a ->> 'state', '') !~ '^[A-Z]{2}$')
+     or not (case when jsonb_typeof(v_plan -> 'current') = 'number' and v_plan ->> 'current' ~ '^[0-9]{1,2}$'
+                  then (v_plan ->> 'current')::int <= jsonb_array_length(v_plan -> 'areas') else false end) then
     raise exception 'coverage plan' using errcode = '22023';
   end if;
   if v_kind = 'prospecting' then
@@ -601,7 +631,7 @@ begin
             'Checked by a person', v_me);
   end if;
   if p_decision = 'skip' then
-    -- the business's keys: its company's domain, and the domain and number of the open data it came from
+    -- the business's keys: its company's domain, and the domain, number, and name and postal code of the open data it came from
     insert into public.outbound_seen (client_id, key_kind, key_hash, lead_id, reason, note)
     select distinct on (k.kind, private.outbound_seen_hash(k.kind, k.value)) p_client_id, k.kind, private.outbound_seen_hash(k.kind, k.value), v_lead.id,
            p_reason, case when p_reason = 'other' then v_note end
@@ -609,7 +639,9 @@ begin
           union all
           select 'domain', p.domain from private.place_records p where p.id = any (v_lead.place_record_ids)
           union all
-          select 'phone', p.phone_e164 from private.place_records p where p.id = any (v_lead.place_record_ids)) k
+          select 'phone', p.phone_e164 from private.place_records p where p.id = any (v_lead.place_record_ids)
+          union all
+          select 'name_postal', p.name || '|' || p.postal from private.place_records p where p.id = any (v_lead.place_record_ids)) k
     where k.value is not null
     on conflict (client_id, key_hash, key_kind) do update set lead_id = excluded.lead_id, reason = excluded.reason, note = excluded.note;
   end if;
@@ -692,3 +724,15 @@ grant execute on function public.outbound_run_save(bigint, jsonb), public.outbou
   public.outbound_lead_decide(bigint, bigint, text, text, text, text, text), public.outbound_lead_erase(bigint, bigint),
   public.outbound_block_add(bigint, text, text), public.state_setting_save(bigint, text, boolean, bigint), public.place_records_for_area(bigint, text)
   to authenticated;
+
+-- ---------------------------------------------------------------- the platform owner (EN434)
+
+-- Names Trifecta's agency (null: none), the one whose own account prospects and reads open map data. The service role's only:
+-- scripts/seed-demo.ts calls it locally; on staging and production Renan runs the one statement in docs/go-live.md section 5 himself.
+create function public.platform_owner_set(p_agency_id bigint) returns void
+language sql security definer set search_path = ''
+as $$
+  update private.platform_settings set own_agency_id = p_agency_id where id; -- the one row (and the API's safe-update rule wants a where)
+$$;
+revoke execute on function public.platform_owner_set(bigint) from public, anon, authenticated;
+grant execute on function public.platform_owner_set(bigint) to service_role;

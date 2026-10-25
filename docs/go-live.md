@@ -183,6 +183,8 @@ $env:SUPABASE_SERVICE_ROLE_KEY = "<service role key from the dashboard>"
 
 Check: sign in on the deployed app with the password and an authenticator code, and create a test client with a pack. Then open a deal of a client on the AI agency pack and press **Create proposal**: the editor's **Industry** list must not be empty (HVAC, Plumbing and the other industries). An empty list means the packs in the database have no `roi` block: see the note under step 2.
 
+**Trifecta's own account for the lead engine** (R6a-1, EN434; Renan runs it himself on staging, then production, only when he says so, EN383): in the SQL editor, `update private.platform_settings set own_agency_id = (select id from public.agencies where name = 'Trifecta' and not is_demo);`, then check that `select own_agency_id from private.platform_settings;` shows that agency's id. Until it is set, prospecting (OB001) and open map data (OB018) are off for every account.
+
 ### Before the first proposal is sent
 
 After section 6, once the app is deployed:

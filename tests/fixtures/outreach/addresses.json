@@ -5,5 +5,10 @@
   { "input": "first.last@sub.example.org", "canonical": "first.last@sub.example.org" },
   { "input": "OFFICE@EXAMPLE.NET", "canonical": "office@example.net" },
   { "input": "Acme-Plumbing.example.", "canonical": "acme-plumbing.example" },
+  { "input": "joe@example.com. ", "canonical": "joe@example.com" },
+  { "input": " Joe@Example.com ", "canonical": "joe@example.com" },
+  { "input": "　Ana@Example.org ", "canonical": "ana@example.org" },
+  { "input": "﻿Bo@Example.org ", "canonical": "bo@example.org" },
+  { "input": "JOSÉ@EXAMPLE.COM", "canonical": "josé@example.com" },
   { "input": "   ", "canonical": null }
 ]

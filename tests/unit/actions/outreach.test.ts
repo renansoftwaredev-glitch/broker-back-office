@@ -118,9 +118,11 @@ test("addBlock sends an address, a domain (or an address whose domain is free ma
 });
 
 test("a free-mail domain, an address without a domain or a bad number is refused before any call", async () => {
-  expect(await addBlock({ clientId: 7, kind: "domain", value: "GMAIL.com." })).toMatchObject({
-    ok: false, fieldErrors: { value: "Free email domains like gmail.com are never blocked whole. Block the address instead." },
-  });
+  for (const value of ["GMAIL.com.", "www.gmail.com"]) {
+    expect(await addBlock({ clientId: 7, kind: "domain", value }), value).toMatchObject({
+      ok: false, fieldErrors: { value: "Free email domains like gmail.com are never blocked whole. Block the address instead." },
+    });
+  }
   expect(await addBlock({ clientId: 7, kind: "email", value: "joe at example" })).toMatchObject({ ok: false, fieldErrors: { value: "Email not valid" } });
   expect(await addBlock({ clientId: 7, kind: "phone", value: "12" })).toMatchObject({ ok: false, fieldErrors: { value: "Phone not valid" } });
   expect(fake.calls).toEqual([]);
@@ -148,6 +150,11 @@ test("turning a state setting on without its document is refused before any call
 test.each(["OB001", "OB002", "OB003", "OB004", "OB005", "OB017", "OB018"])("%s has plain words", (code) => {
   expect(CODE_MESSAGES[code]).toMatch(/^[A-Z].+\.$/);
   expect(CODE_MESSAGES[code]).not.toMatch(/\b(AI|Claude|Anthropic|Overture|OpenStreetMap|Google|Apollo|Gmail)\b/);
+});
+
+// fix round 1, I1 (EN434): prospecting is Trifecta's own account's only, as open map data is
+test("OB001 says prospecting is Trifecta's own account's only", () => {
+  expect(CODE_MESSAGES.OB001).toBe("Prospecting runs only in Trifecta's own account.");
 });
 
 test("OB006 to OB009 are reserved, not used", () => {

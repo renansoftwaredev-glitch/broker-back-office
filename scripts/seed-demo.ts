@@ -1258,6 +1258,9 @@ async function main() {
   const owner = await createDemoUser(db, OWNER_EMAIL);
   const agency = must(await db.from("agencies").insert({ name: AGENCY_NAME, is_demo: true }).select("id").single(), "create the demo agency");
   must(await db.from("agency_members").insert({ agency_id: agency.id, user_id: owner.userId, role: "owner" }).select("id").single(), "add the demo owner");
+  // R6a-1 (EN434): locally the demo agency is the platform owner, so Trifecta (Demo) prospects and reads open map data (OB001, OB018).
+  // Deleting the agency (demo:reset) clears the setting, so every seed sets it again.
+  done(await db.rpc("platform_owner_set", { p_agency_id: agency.id }), "make the demo agency the platform owner");
 
   // Plans and prices: the launch offer (the FR72 prices), saved as the Plans and prices page saves it, so the clients below are put on its plans.
   const { plans: offerPlans, guarantee, terms, annual_discount_bp, faq, addons } = DEFAULT_OFFER;

@@ -27,3 +27,11 @@ test("the pgTAP file checks private.free_mail_domains() against the same list", 
 test("the pgTAP file checks private.email_canonical() against addresses.json", () => {
   expect(literal("addresses")).toEqual(addresses);
 });
+
+// fix round 1, M4: the canonical form is JavaScript's own trim and lower case, then no trailing dot, so a TS copy built on them
+// (R6a-4's normaliseAddress) agrees with SQL on every pair, Unicode spaces and capitals included
+test("addresses.json's canonical forms are what trim, toLowerCase and dropping trailing dots give", () => {
+  const pairs = addresses as { input: string; canonical: string | null }[];
+  expect(pairs.length).toBeGreaterThanOrEqual(12);
+  for (const { input, canonical } of pairs) expect(input.trim().toLowerCase().replace(/\.+$/, "") || null, JSON.stringify(input)).toBe(canonical);
+});

@@ -4867,6 +4867,9 @@ isOneToOne: false
               "category": string,"city": string,"id": number,"name": string,"operating_status": string,"phone_e164": string,"state": string,"website": string
             }[]
                            },
+"platform_owner_set":
+{ Args: { "p_agency_id": number }; Returns: undefined
+                           },
 "program_mark_submitted":
 { Args: { "p_program_id": number }; Returns: number
                            },
