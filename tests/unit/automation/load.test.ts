@@ -56,7 +56,7 @@ test("a published workflow is described by its live version, and a changed draft
     version: null,
     starts: 'When you start it from a contact, or the tag "vip" is added to a contact', // Task 95b: one line, the client's names
     steps: 2,
-    needs: ["Connect Microsoft to send email", "Set up texting for this client", "Texts wait until the texting registration is approved"],
+    needs: ["Connect Microsoft to send email", "Set up texting for this client (email goes until then)", "Texts go by email until the texting registration is approved"], // C200 fix round 1 (I1): the text follows its email
     unpublished: false,
   });
   expect(same).toMatchObject({ version: 1, unpublished: false });
@@ -82,7 +82,7 @@ test("a client with Google connected and Gmail chosen is Ready for email (Task 2
 test("with no sending settings, email asks for a sender to be chosen and texts ask for texting (EN55)", async () => {
   facts({ messaging_settings: null });
   const [, draftOnly] = await loadWorkflows(7);
-  expect(draftOnly!.needs).toEqual(["Choose an email sender in the sending settings", "Set up texting for this client", "Texts wait until the texting registration is approved"]);
+  expect(draftOnly!.needs).toEqual(["Choose an email sender in the sending settings", "Set up texting for this client (email goes until then)", "Texts go by email until the texting registration is approved"]);
 });
 
 test("the run log reads only known filters from its address: codes, numbers and real dates (Task 14)", () => {

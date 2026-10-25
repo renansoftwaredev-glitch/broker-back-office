@@ -110,13 +110,14 @@ test.describe.serial("workflows", () => {
     await expect(row.getByRole("rowheader")).toHaveText("Speed to leadWhen a new lead arrives · 28 steps");
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
     await expect(row.getByRole("cell").nth(1)).toHaveText("OffVersion 1");
-    // a new client has no email sender chosen yet (EN55), no texting (Task 100b: its first text follows its email and has no email of its
-    // own, so texts wait), no webhook and no business phone: the setup chip says how many, and opens the list (Task 95b)
+    // a new client has no email sender chosen yet (EN55), no texting (Task C200 fix round 1, I1: its first text follows its email, so it
+    // counts as going by email, as the others do with their fallbacks), no webhook and no business phone: the setup chip says how many, and
+    // opens the list (Task 95b)
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
     await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Set up texting for this client",
-      "Texts wait until the texting registration is approved",
+      "Set up texting for this client (email goes until then)",
+      "Texts go by email until the texting registration is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);
@@ -1875,8 +1876,8 @@ test.describe.serial("workflows", () => {
     ]);
     await expect(speed.getByRole("list", { name: "To set up for this business" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Set up texting for this client",
-      "Texts wait until the texting registration is approved",
+      "Set up texting for this client (email goes until then)",
+      "Texts go by email until the texting registration is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
       "Add a pipeline in Settings → Pipelines",
@@ -1904,8 +1905,8 @@ test.describe.serial("workflows", () => {
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
     await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Set up texting for this client",
-      "Texts wait until the texting registration is approved",
+      "Set up texting for this client (email goes until then)",
+      "Texts go by email until the texting registration is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);

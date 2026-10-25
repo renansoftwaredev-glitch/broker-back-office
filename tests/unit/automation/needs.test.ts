@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { ACTIONS, TRIGGERS } from "@/lib/automation/catalog";
-import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
+import { parseDefinition, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger } from "@/lib/automation/definition";
 import { connectionProviders, EMAIL_SENDERS_BUILT, emailReady, emailSenderWait, neededConnectors, type NeedsStatus, placeholderGaps, senderName, workflowNeeds } from "@/lib/automation/needs";
 import type { PlaceholderContext } from "@/lib/automation/placeholders";
+import { loadAllPacks } from "@/lib/packs/load";
 
 const manual: WorkflowTrigger = { id: "t_manual01", kind: "manual", params: {} };
 const def = (nodes: WorkflowNode[], triggers: WorkflowTrigger[] = [manual]): WorkflowDefinition => ({
@@ -148,6 +149,22 @@ test("a text with an email fallback also needs email, reads the fallback's value
   expect(workflowNeeds(def([both]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Set up texting for this client (email goes until then)", "Texts go by email until the texting registration is approved"]);
   // one text without a fallback keeps the plain words
   expect(workflowNeeds(def([both, sms]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Set up texting for this client", "Texts wait until the texting registration is approved"]);
+});
+
+// Task C200 fix round 1 (I1, EN422, C203): a text that follows its own email (the same message, sent at once; Task 100b) carries no email
+// fallback, and its email has already gone, so it counts as going by email too. Appointment reminders' confirmation text follows its email.
+test("a text right after its own email counts as going by email: Appointment reminders says email goes until texting is approved", () => {
+  const followed = def([email("On our way"), sms]);
+  expect(workflowNeeds(followed, { ...ready, sms: false, a2p: "not_started" })).toEqual(["Set up texting for this client (email goes until then)", "Texts go by email until the texting registration is approved"]);
+  // the email in another list (a branch before it) does not count: that text has no email of its own
+  const branch: WorkflowNode = { id: "n_branch02", type: "if_else", branches: [{ label: "Has an email", when: { any: [{ all: [] }] }, nodes: [email("Hi")] }], else: [] };
+  expect(workflowNeeds(def([branch, sms]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Set up texting for this client", "Texts wait until the texting registration is approved"]);
+  const parsed = parseDefinition(loadAllPacks().find((p) => p.key === "hvac")!.workflows!.appointment_reminders!.definition, "strict");
+  if (!parsed.ok) throw new Error("appointment_reminders does not parse");
+  // a client with no texting yet
+  expect(workflowNeeds(parsed.def, { ...ready, sms: false, a2p: "not_started" })).toEqual(["Set up texting for this client (email goes until then)", "Texts go by email until the texting registration is approved"]);
+  // texting set up, the registration not approved yet
+  expect(workflowNeeds(parsed.def, { ...ready, a2p: "submitted" })).toEqual(["Texts go by email until the texting registration is approved"]);
 });
 
 // Task 30 fix round 1 (M2): once A2P is approved a text without a connection does not go by email (it fails at the sender), so the

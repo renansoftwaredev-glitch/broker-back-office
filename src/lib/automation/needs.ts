@@ -2,7 +2,7 @@
 // connections a published version depends on (workflow_versions.needs). No server imports: the builder reads this file too.
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import { actionSpec, triggerSpec } from "./catalog";
-import { type WorkflowDefinition, walkNodes } from "./definition";
+import { type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderKeys } from "./placeholders";
 import { CONNECTOR_KEYS, type ConnectorKey, type Needs, textValue } from "./registry";
 
@@ -33,6 +33,19 @@ export type NeedsStatus = {
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
 const hasFallback = (node: { kind: string; params: unknown }) => node.kind === "send_sms" && textValue(node.params, "email_fallback.subject") !== undefined;
+// The texts that go by email when they cannot go as texts: each with an email fallback, or right after an email in its own list (Task 100b:
+// the same message, sent at once, so it carries none). Task C200 fix round 1 (I1, EN422): the content test's own rule.
+function emailedTexts(def: Def): Set<WorkflowNode> {
+  const walked = walkNodes(def);
+  const out = new Set<WorkflowNode>();
+  for (const { node, listPath } of walked) {
+    if (node.type !== "action" || node.kind !== "send_sms") continue;
+    const list = walked.filter((entry) => entry.listPath === listPath).map((entry) => entry.node);
+    const before = list[list.indexOf(node) - 1];
+    if (hasFallback(node) || (before?.type === "action" && before.kind === "send_email")) out.add(node);
+  }
+  return out;
+}
 
 // The providers its steps need and the connectors (other than core) its steps and triggers come from, each once.
 export function neededConnectors(def: Def): Needs[] {
@@ -114,9 +127,10 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
     // a status-only client's texts that gate 2a always refuses (Task 30 fix round 1, M1): they never go as texts, whatever is connected
     const refused = status.statusOnly ? all.filter((node) => node.purpose !== "transactional" || !node.content_class) : [];
     const texts = all.filter((node) => !refused.includes(node));
-    // every text has an email fallback (Task 30): until A2P is approved the gate refuses them (gate 5) and the email goes instead; after
-    // it, a text with no connection fails at the sender, so no email is promised (M2)
-    const emailed = texts.length > 0 && texts.every(hasFallback) && status.a2p !== "approved";
+    // every text goes by email (Task 30): until A2P is approved the gate refuses them (gate 5) and the email goes instead; after it, a
+    // text with no connection fails at the sender, so no email is promised (M2)
+    const byEmail = emailedTexts(def);
+    const emailed = texts.length > 0 && texts.every((node) => byEmail.has(node)) && status.a2p !== "approved";
     if (texts.length) {
       // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a status-only client texts
       // through it only. Task 92-10b (C103): the texting provider and A2P are not named (the owner's words: "texting", "texting registration")
@@ -124,7 +138,7 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
       if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
       if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until the texting registration is approved" : "Texts wait until the texting registration is approved");
     }
-    if (refused.length && refused.every(hasFallback)) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
+    if (refused.length && refused.every((node) => byEmail.has(node))) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
     else if (refused.length) out.push("Only status, document, stip and appointment texts go to this client's customers");
   }
   if (needs.has("payment_provider") && !status.payments && !(status.paymentManual && !paymentSteps(def))) out.push("Connect a payment provider");
