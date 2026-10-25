@@ -36,7 +36,7 @@ export default async function ConfirmPage({ params }: PageProps<"/b/confirm/[tok
         <>
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Confirm your booking</h1>
           {when}
-          <form method="post" action={confirmBooking.bind(null, token)} className="w-full">
+          <form action={confirmBooking.bind(null, token)} className="w-full">
             <button type="submit" className={`${buttonVariants({ size: "lg" })} min-h-11 w-full text-base`}>
               Confirm my booking
             </button>

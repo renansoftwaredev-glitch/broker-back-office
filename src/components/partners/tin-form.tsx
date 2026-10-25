@@ -25,7 +25,7 @@ export function TinForm({ action, csrf, program }: { action: (state: TinState, f
   const kindError = state.field === "tin_kind" ? state.error : undefined;
   const tinError = state.field === "tin" ? state.error : undefined;
   return (
-    <form ref={formRef} method="post" action={formAction} className="flex flex-col gap-4" noValidate>
+    <form ref={formRef} action={formAction} className="flex flex-col gap-4" noValidate>
       <input type="hidden" name="csrf" value={csrf} />
       {state.error && !state.field && (
         <div id="tin-error-box" tabIndex={-1}>

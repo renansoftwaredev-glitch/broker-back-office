@@ -52,7 +52,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
           {"Referral sent. If we need the owner to confirm, we'll email them."}
         </p>
       )}
-      <form method="post" action={searchReferrals.bind(null, code)} role="search" className="mt-6 flex max-w-xl gap-2">
+      <form action={searchReferrals.bind(null, code)} role="search" className="mt-6 flex max-w-xl gap-2">
         <label htmlFor="q" className="sr-only">
           Search by name or business
         </label>

@@ -36,7 +36,7 @@ export function ReferralForm({ action, source, purposes, ticks, program, csrf }:
   }, [state]);
 
   return (
-    <form ref={formRef} method="post" action={formAction} className="card grid gap-x-5 gap-y-4 p-5 sm:grid-cols-2 md:p-6" noValidate>
+    <form ref={formRef} action={formAction} className="card grid gap-x-5 gap-y-4 p-5 sm:grid-cols-2 md:p-6" noValidate>
       {csrf && <input type="hidden" name="csrf" value={csrf} />}
       {!owner && (
         // a field people never see: a bot that fills it gets the thank-you page and nothing is stored
