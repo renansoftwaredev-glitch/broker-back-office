@@ -30,7 +30,9 @@ export const CALENDAR_WORDS = {
   changeMessage: "Message when it is too late to change online (optional)",
   changeMessageHint: "Shown with the business's Call button. Left empty: \"To change or cancel it now, contact the business.\"",
   defaultPage: "Default booking page",
-  defaultPageHint: "Where the booking link in messages and workflows points. A calendar that is off or has nobody on it is skipped; with none, the booking link in Settings, Connections is used.",
+  // fix round 1 (m5, EN410): a booking link saved in Settings, Connections stays until a calendar is picked
+  defaultPageHint: "Where the booking link in messages and workflows points. A link saved in Settings, Connections stays until you pick a calendar here. A calendar that is off or has nobody on it is skipped.",
+  defaultSaved: "Your saved link",
   defaultFirst: "The first calendar that takes bookings",
   pageSettings: "The booking page",
   searchListed: "Let search engines list this page",

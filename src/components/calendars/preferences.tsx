@@ -12,7 +12,7 @@ import { zoneWords } from "@/lib/time";
 // calendar's times start at; Task R5b-1 fix round 2 (R2): whether busy times from Google block booking times; Task R5b-3: the default
 // booking page {{business.booking_link}} points to. Owners and admins; the database refuses anyone else (clients' update policy).
 
-export type Preferences = { timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number; googleBusy: boolean; defaultCalendarId: number | null };
+export type Preferences = { timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number; googleBusy: boolean; defaultCalendarId: number | null; savedSite: string | null };
 const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 export function CalendarPreferences({ clientId, businessZone, preferences, timeZones, pages }: {
@@ -56,7 +56,8 @@ export function CalendarPreferences({ clientId, businessZone, preferences, timeZ
         </SelectField>
       </div>
       <SelectField label={CALENDAR_WORDS.defaultPage} id="pref-page" defaultValue={preferences.defaultCalendarId ?? ""} hint={CALENDAR_WORDS.defaultPageHint} error={fieldErrors.defaultCalendarId ?? null}>
-        <option value="">{CALENDAR_WORDS.defaultFirst}</option>
+        {/* fix round 1 (m5, EN410): a saved link is the default (none picked) until a calendar is picked */}
+        <option value="">{preferences.savedSite ? `${CALENDAR_WORDS.defaultSaved} (${preferences.savedSite})` : CALENDAR_WORDS.defaultFirst}</option>
         {pages.map((c) => (
           <option key={c.id} value={c.id}>{c.active ? c.name : `${c.name} (off)`}</option>
         ))}

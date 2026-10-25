@@ -16,7 +16,7 @@ export async function getCalendarSettings(clientId: number) {
     listCalendars({ clientId }),
     getClientTeam(clientId),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId).order("weekday").order("opens"),
-    supabase.from("clients").select("timezone, calendar_timezone, calendar_week_start, calendar_slot_interval_min, calendar_google_busy, booking_slug, calendar_default_id").eq("id", clientId).single(),
+    supabase.from("clients").select("timezone, calendar_timezone, calendar_week_start, calendar_slot_interval_min, calendar_google_busy, booking_slug, calendar_default_id, booking_url").eq("id", clientId).single(),
     supabase.from("connections").select("status, scopes, account_ref").eq("client_id", clientId).eq("provider", "google").maybeSingle(),
     supabase.from("calendar_busy").select("user_id, seen").eq("client_id", clientId),
     // Task R5b-2: the contact fields a booking page may ask about
@@ -32,6 +32,8 @@ export async function getCalendarSettings(clientId: number) {
       timeZone: client.calendar_timezone, weekStart: client.calendar_week_start === 1 ? (1 as const) : (0 as const), slotIntervalMin: client.calendar_slot_interval_min,
       googleBusy: client.calendar_google_busy,
       defaultCalendarId: client.calendar_default_id, // Task R5b-3: the default booking page
+      // fix round 1 (m5, EN410): the site of the booking link saved in Settings, Connections ("calendly.com"), the default until a calendar is picked
+      savedSite: client.booking_url && URL.canParse(client.booking_url) ? new URL(client.booking_url).host : client.booking_url,
     },
     defaultZone: client.calendar_timezone ?? client.timezone,
     timeZones: [...Intl.supportedValuesOf("timeZone"), "UTC"],

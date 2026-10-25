@@ -317,15 +317,23 @@ test.describe.serial("settings calendars", () => {
     await expect(ask.getByText("A calendar books on this schedule. Choose another schedule for it first.")).toBeVisible();
     await ask.getByRole("button", { name: "Cancel" }).click();
 
+    // fix round 1 (m5, EN410): a booking link saved in Settings, Connections is the default booking page until a calendar is picked
+    sql(`update clients set booking_url = 'https://calendly.com/e2e-calendars' where id = ${clientId} returning id`);
     await page.getByRole("tab", { name: "Preferences" }).click();
     await expect(page).toHaveURL(/tab=preferences$/);
     await hydrated(page);
+    const defaultPage = page.getByLabel("Default booking page");
+    await expect(defaultPage).toHaveValue("");
+    await expect(defaultPage.locator("option").first()).toHaveText("Your saved link (calendly.com)");
+    await expect(defaultPage.locator("option", { hasText: "The first calendar that takes bookings" })).toHaveCount(0);
     await page.getByLabel("Weeks start on").selectOption("1");
     await page.getByLabel("New calendars' times start every").selectOption("15");
     await page.getByLabel("Time zone for new schedules").selectOption("America/Denver");
     await page.getByRole("button", { name: "Save preferences" }).click();
     await expect(status(page)).toHaveText("Saved.");
-    expect(sql<{ z: string; w: number; s: number }>(`select calendar_timezone as z, calendar_week_start as w, calendar_slot_interval_min as s from clients where id = ${clientId}`)).toEqual([{ z: "America/Denver", w: 1, s: 15 }]);
+    expect(sql<{ z: string; w: number; s: number; d: number | null }>(
+      `select calendar_timezone as z, calendar_week_start as w, calendar_slot_interval_min as s, calendar_default_id as d from clients where id = ${clientId}`,
+    )).toEqual([{ z: "America/Denver", w: 1, s: 15, d: null }]); // the saved link kept as the default
     await axe(page);
     await noSidewaysScroll(page, "Preferences");
   });
