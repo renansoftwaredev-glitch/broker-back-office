@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(63);
 
 -- Self-contained, as google_busy.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
 -- back at the rollback).
@@ -120,6 +120,20 @@ insert into appointments (client_id, contact_id, title, starts_at, ends_at, sour
   select a, pg_temp.pat(a), 'From Google', pg_temp.at(15), pg_temp.at(16), 'google', 'abc123' from fx;
 select is((select concat(a.google_sync, '/', (select count(*) from private.google_event_jobs j where j.appointment_id = a.id))
            from appointments a where a.external_id = 'abc123'), '/0', 'an appointment from Google is never written back');
+-- fix round 1 (M3): moved by the Google poll, it is still not written back
+update appointments set starts_at = starts_at + interval '1 hour', ends_at = ends_at + interval '1 hour' where external_id = 'abc123';
+select is((select concat(a.google_sync, '/', (select count(*) from private.google_event_jobs j where j.appointment_id = a.id))
+           from appointments a where a.external_id = 'abc123'), '/0', 'fix round 1 (M3): an appointment from Google moved by the poll is not written back');
+
+-- fix round 1 (M2): an appointment never in Google is written only while it is a booking ahead: not one booked in the past, nor when its
+-- person is taken off it (a member deleted sets assigned_user_id to null on every appointment of theirs)
+with x as (insert into appointments (client_id, contact_id, title, starts_at, ends_at, status, assigned_user_id)
+           select a, pg_temp.pat(a), 'Old visit', now() - interval '10 days', now() - interval '10 days' + interval '1 hour', 'booked',
+                  '44444444-4444-4444-4444-444444444444' from fx returning id)
+insert into booked select 'old', id from x;
+select is(concat(pg_temp.sync('old'), '/', pg_temp.job('old')::text), '/', 'fix round 1 (M2): a booking already over is not written');
+update appointments set assigned_user_id = null where id = pg_temp.id('old');
+select is(concat(pg_temp.sync('old'), '/', pg_temp.job('old')::text), '/', 'fix round 1 (M2): nor when its person is taken off it');
 
 -- ---------------------------------------------------------------- the claim
 
@@ -170,6 +184,13 @@ select appointment_cancel(pg_temp.id('own'), 'sick');
 reset role;
 select is(pg_temp.job('own')::text, '(1,t)', 'a cancel of an event in Google queues its removal');
 select is((select google_event_id is not null from appointments where id = pg_temp.id('own')), true, 'the id stays until Google has removed it');
+-- fix round 1 (M3): set on again, and a change of person, each mark the job again
+set local role authenticated;
+select appointment_status_set(pg_temp.id('own'), 'booked');
+reset role;
+select is(pg_temp.job('own')::text, '(2,t)', 'fix round 1 (M3): set on again after a cancel, the job is marked again');
+update appointments set assigned_user_id = '44444444-4444-4444-4444-444444444444' where id = pg_temp.id('own');
+select is(pg_temp.job('own')::text, '(3,t)', 'fix round 1 (M3): a change of person marks it again');
 select appointment_cancel(pg_temp.id('b'));
 select is((select count(*) from private.google_event_jobs where appointment_id = pg_temp.id('b')), 0::bigint,
   'a cancel with nothing in Google and nothing on its way: nothing queued');
@@ -216,7 +237,7 @@ select is(pg_temp.job('page')::text, null, 'and its job is gone');
 
 -- ---------------------------------------------------------------- the scope goes after the booking; the invite
 
--- the own appointment's removal is queued; Google takes calendar access away before it runs
+-- the own appointment's change is queued; Google takes calendar access away before it runs
 update connections set scopes = array['https://www.googleapis.com/auth/gmail.send'] where client_id = (select a from fx);
 update private.google_event_jobs set locked_until = null where appointment_id = pg_temp.id('own');
 set local role service_role;
@@ -243,6 +264,42 @@ select is((select (google_sync, google_event_id is null)::text from appointments
   'members read the Google state of their client''s appointments');
 reset role;
 
+-- ---------------------------------------------------------------- fix round 1 (concern 4): an appointment deleted leaves a tombstone
+
+-- 'page' has its event id (its last write failed) and no job; deleted (as with its contact): its event is to be deleted by our id
+delete from appointments where id = pg_temp.id('page');
+select is((select (j.gone, j.gone_event_id = 'trb' || (select a from fx) || 'a' || pg_temp.id('page'), j.client_id = (select a from fx))::text
+           from private.google_event_jobs j where j.appointment_id = pg_temp.id('page')), '(t,t,t)',
+  'fix round 1 (concern 4): a deleted appointment with an event leaves its tombstone');
+-- (A's calendar access came back above, so its failed 'page' was queued again, and the invite's claim holds that job's lease: let it go)
+update private.google_event_jobs set locked_until = null where appointment_id = pg_temp.id('page');
+set local role service_role;
+create temp table claim5 as select * from google_events_claim(10);
+reset role;
+select is((select (status, event_id = 'trb' || (select a from fx) || 'a' || pg_temp.id('page'))::text from claim5 where appointment_id = pg_temp.id('page')),
+  '(cancelled,t)', 'the claim gives it as a cancel of that event');
+set local role service_role;
+select is(google_event_done((select a from fx), pg_temp.id('page'), (select locked_until from claim5 where appointment_id = pg_temp.id('page')),
+                            (select gen from claim5 where appointment_id = pg_temp.id('page')), 'synced', null), true, 'its done is recorded');
+reset role;
+select is((select count(*) from private.google_event_jobs where appointment_id = pg_temp.id('page')), 0::bigint, 'and the tombstone is gone');
+delete from appointments where id = pg_temp.id('b');
+select is((select count(*) from private.google_event_jobs where appointment_id = pg_temp.id('b')), 0::bigint,
+  'an appointment never in Google and not queued leaves nothing');
+
+-- ---------------------------------------------------------------- fix round 1 (concern 2): Google granted calendar access later
+
+-- N's booking ahead was off (no calendar access), and one is already over; Google is connected again with calendar access
+with x as (insert into appointments (client_id, contact_id, title, starts_at, ends_at, status)
+           select n, pg_temp.pat(n), 'Over', now() - interval '2 days', now() - interval '2 days' + interval '1 hour', 'booked' from fx returning id)
+insert into booked select 'n_over', id from x;
+update connections set scopes = array['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/calendar.events']
+where client_id = (select n from fx);
+select is(concat(pg_temp.sync('n'), '/', pg_temp.job('n')::text), 'pending/(1,t)', 'fix round 1 (concern 2): the booking ahead is queued once Google allows it');
+select is(concat(pg_temp.sync('n_over'), '/', pg_temp.job('n_over')::text), '/', 'the one already over is not');
+update connections set status = 'connected' where client_id = (select z from fx);
+select is(concat(pg_temp.sync('z'), '/', pg_temp.job('z')::text), 'off DEMO/', 'a demo agency''s are never queued');
+
 -- ---------------------------------------------------------------- validation, grants, hygiene
 
 set local role service_role;
@@ -264,10 +321,15 @@ select ok(not has_table_privilege('authenticated', 'private.google_event_jobs', 
           and not has_table_privilege('anon', 'private.google_event_jobs', 'select')
           and (select relrowsecurity from pg_class where oid = 'private.google_event_jobs'::regclass),
   'the job queue is private, with row-level security on');
-select is((select count(*) from pg_proc p where p.proname in ('google_events_claim', 'google_event_done', 'google_write_off', 'google_write_enqueue')),
-  4::bigint, 'one signature each: no overloads');
-select is((select count(*) from pg_proc p where p.proname in ('google_events_claim', 'google_event_done', 'google_write_off', 'google_write_enqueue')
-           and p.prosecdef and p.proconfig @> array['search_path=""']), 4::bigint, 'each is security definer with an empty search_path');
+select is((select count(*) from pg_proc p where p.proname in ('google_events_claim', 'google_event_done', 'google_write_off', 'google_write_enqueue',
+                                                              'google_write_gone', 'google_write_backfill')),
+  6::bigint, 'one signature each: no overloads');
+select is((select count(*) from pg_proc p where p.proname in ('google_events_claim', 'google_event_done', 'google_write_off', 'google_write_enqueue',
+                                                              'google_write_gone', 'google_write_backfill')
+           and p.prosecdef and p.proconfig @> array['search_path=""']), 6::bigint, 'each is security definer with an empty search_path');
+select ok(not exists (select 1 from pg_proc p where p.proname in ('google_write_gone', 'google_write_backfill')
+                      and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute'))),
+  'fix round 1: the new trigger functions are nobody''s');
 
 select * from finish();
 rollback;
