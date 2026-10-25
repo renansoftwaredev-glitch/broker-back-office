@@ -169,18 +169,56 @@ test("a gain cites its sourced figures' sources and only those; the Assumption f
   // with the growth share sourced too, the gain is an Estimate citing both
   const sourcedPack = roiPack("med-spa");
   const growth = sourcedPack.roi.inputs.find((i) => i.key === "extra_growth_share")!;
-  Object.assign(growth, { basis: "sourced", source: "Zenoti med spa trends 2026", url: "https://www.zenoti.com/thecheckin/medspa-trends-2026" });
+  Object.assign(growth, { basis: "sourced", source: "Med spa growth survey (association)", url: "https://www.americanmedspa.org/growth-survey" });
   const estimate = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack }));
   expect(estimate.gains[0]).toMatchObject({ key: "faster_lead_response", label: "Estimate" });
   expect(estimate.gains[0]!.sources).toHaveLength(2);
-  // the same with a source that names AI: dropped from Sources, so the gain is an assumption, hidden until shown
-  Object.assign(growth, { source: "ChatGPT growth survey", url: "https://openai.example/survey" });
-  const dropped = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack }));
-  expect(dropped.gains).toEqual([]);
-  const shown = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack, show: { faster_lead_response: true } }));
-  expect(shown.gains[0]).toMatchObject({ label: "Assumption" });
-  expect(shown.sources.map((s) => s.name).join(" ")).not.toMatch(/ChatGPT/);
-  expect(auditFactsCheck(shown)).toEqual([]);
+  // the same with a source that names AI, or a software vendor (EN405: the probe's Zenoti page): dropped from Sources, so the gain is an
+  // assumption, hidden until shown
+  for (const [source, url] of [["ChatGPT growth survey", "https://openai.example/survey"], ["Zenoti med spa trends 2026", "https://www.zenoti.com/thecheckin/medspa-trends-2026"]]) {
+    Object.assign(growth, { source, url });
+    const dropped = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack }));
+    expect(dropped.gains, source).toEqual([]);
+    const shown = report(build(audit([finding("call_not_answered", "response", 4)]), { pack: sourcedPack, show: { faster_lead_response: true } }));
+    expect(shown.gains[0], source).toMatchObject({ label: "Assumption" });
+    expect(shown.sources.map((s) => `${s.name} ${s.url}`).join(" "), source).not.toMatch(/ChatGPT|openai|Zenoti/i);
+    expect(auditFactsCheck(shown), source).toEqual([]);
+  }
+});
+
+// EN405 on the report (Audit D review I-1): an hvac call gain, switched on, cited Invoca. The pack's call figure is now our assumption.
+test("an hvac or plumbing call gain cites no tool or vendor (EN405)", () => {
+  for (const key of ["hvac", "plumbing"]) {
+    const r = report(build(audit([finding("call_not_answered", "response", 4)], { packKey: key }), { pack: roiPack(key), block: INDUSTRY_AUDITS[key], show: { missed_calls_recovered: true } }));
+    expect(r.gains.map((g) => [g.key, g.label]), key).toEqual([["missed_calls_recovered", "Assumption"]]);
+    expect(r.sources.map((s) => `${s.name} ${s.url}`).join(" | "), key).not.toMatch(/invoca/i);
+    expect(auditFactsCheck(r), key).toEqual([]);
+  }
+});
+
+// Audit D review I-2: the tool check reads outside sources only. A business whose own address holds a tool word is audited and frozen as any
+// other: its pages are what we observed, and a tool seen there is "seen on" its own address.
+test("an audit of gemini-roofing.com freezes: the business's own address is never checked for tool words", () => {
+  const own = () => ({ ...evidence("page"), url: "https://gemini-roofing.com/contact", pages: ["https://gemini-roofing.com/contact"] });
+  const seen = tool("Calendly", "Calendly");
+  seen.evidence = [own()];
+  const a = audit([finding("no_online_booking", "booking", 3, undefined, { evidence: [own()] }), seen], { url: "https://gemini-roofing.com/", domain: "gemini-roofing.com", company: "Gemini Roofing" });
+  const r = build(a);
+  expect(r.blockers).toEqual([]);
+  expect(r.report!.lacks[0]!.source).toBe(1);
+  expect(r.report!.sources[0]).toMatchObject({ url: "https://gemini-roofing.com/contact", kind: "what we observed" });
+  expect(r.report!.save[0]).toMatchObject({ tool: "Calendly", seen_on: "gemini-roofing.com/contact" });
+  expect(auditFactsCheck(r.report!)).toEqual([]);
+  // an outside source with the same word is still refused
+  expect(auditFactsCheck({ ...r.report!, sources: [...r.report!.sources, { name: "Gemini study", url: "https://example.com/s", date: null, kind: "sourced" }] })).not.toEqual([]);
+});
+
+// EN405's exemption: a catalog price names the prospect's own tool on purpose, and "AI" in a product's name is its name.
+test("a catalog price of the prospect's own HighLevel plan is cited to its pricing page", () => {
+  const r = report(build(audit([tool("HighLevel", "HighLevel (GoHighLevel)")]), { modules: live("crm", "inbox", "campaigns", "calendar", "website_forms", "ai_agents") }));
+  expect(r.save[0]).toMatchObject({ tool: "HighLevel", counted: true, price: { kind: "sourced" } });
+  expect(r.sources).toContainEqual(expect.objectContaining({ name: "HighLevel (GoHighLevel) Starter, list price", url: "https://www.gohighlevel.com/pricing", kind: "catalog price" }));
+  expect(auditFactsCheck(r)).toEqual([]);
 });
 
 test("auditFactsCheck refuses an estimate with no source, and a gain source out of range", () => {
@@ -218,13 +256,6 @@ test("auditFactsCheck fails on a sentence that names AI or a tool, and on a perc
   expect(auditFactsCheck({ ...r, lacks: [{ ...r.lacks[0]!, key: "call_not_answered", sentence: "50% of our calls rang out." }] })).toContain("Gap 1 makes a rate from test calls.");
   expect(auditFactsCheck({ ...r, glance: { ...r.glance, largest_gain: { conservative: { value: 1, unit: "money", kind: "computed", formula: "a" }, base: { value: 2, unit: "money", kind: "computed", formula: "b" } } } }))
     .toContain("The headline gain is not one of the gains shown.");
-});
-
-test("a source whose address or name names AI or a tool is dropped, and its fact reads as an assumption (EN374)", () => {
-  const r = report(build(audit([tool("HighLevel (GoHighLevel)", "HighLevel (GoHighLevel)")]), { modules: live(...(["crm", "automations", "inbox", "campaigns", "calendar", "website_forms"] as const)) }));
-  for (const s of r.sources) expect(`${s.name} ${s.url ?? ""}`).not.toMatch(/highlevel|leadconnector/i);
-  expect(r.save[0]).toMatchObject({ counted: false });
-  expect(auditFactsCheck(r)).toEqual([]);
 });
 
 // fix round 1, I1 and M10: the report's day and its sources' dates are the account's, in words

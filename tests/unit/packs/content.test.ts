@@ -9,9 +9,9 @@ import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { type PlaceholderContext, renderText } from "@/lib/automation/placeholders";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { textValue } from "@/lib/automation/registry";
-import { claimProblems } from "@/lib/funding/claims";
+import { claimProblems, outsideSourceNamesTool } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
-import { estimateRestsOnAssumption, HELD_PACKS, roiSchema } from "@/lib/packs/schema";
+import { estimateRestsOnAssumption, HELD_PACKS, isInternalPack, roiSchema } from "@/lib/packs/schema";
 import { computeEstimate, resolveInputs } from "@/lib/proposals/figures";
 import { parseFormula } from "@/lib/proposals/formula";
 import { TEXT_BACK } from "@/lib/proposals/modules";
@@ -311,7 +311,9 @@ test("the five industries an AI-agency deal can name all have an ROI block", () 
 });
 
 // Audit Task 1 (spec §6): the med-spa pack serves audits and proposals. MS §3 rounds its results to $10; the formulas give whole dollars.
-test("med-spa estimates match MS §3 before its rounding to $10: $1,166–$4,663, $1,134–$2,916, $864–$1,728", () => {
+// Ruling EN405: the ticket is AmSpa's $527 average spend per visit, not MS §3's vendor median of $216, so the two estimates on it are MS §3's
+// $1,134–$2,916 and $864–$1,728 at $527 instead of $216.
+test("med-spa estimates: MS §3's growth estimate ($1,166–$4,663), and the ticket estimates on AmSpa's $527: $2,767–$7,115, $2,108–$4,216", () => {
   const roi = pack("med-spa").roi!;
   const { inputs, errors } = resolveInputs(roi, {}, () => 1);
   expect(errors).toEqual({});
@@ -321,8 +323,8 @@ test("med-spa estimates match MS §3 before its rounding to $10: $1,166–$4,663
     return [result.estimate.conservative.value / 100, result.estimate.base.value / 100];
   };
   expect(dollars("faster_lead_response")).toEqual([1166, 4663]);
-  expect(dollars("no_show_savings")).toEqual([1134, 2916]);
-  expect(dollars("reactivation_revenue")).toEqual([864, 1728]);
+  expect(dollars("no_show_savings")).toEqual([2767, 7115]); // 300 × 5% × 35% × $527, 300 × 10% × 45% × $527
+  expect(dollars("reactivation_revenue")).toEqual([2108, 4216]); // 400 × 1% × $527, 400 × 2% × $527
   expect(roi.estimates.find((e) => e.key === "faster_lead_response")!.formula).toBe("annual_revenue * extra_growth_share / 12");
 });
 
@@ -332,8 +334,8 @@ test("med-spa: the healthcare flags, a held pack (BA006 in the database), and ev
   expect(HELD_PACKS).toContain("med-spa"); // the New client form does not offer it
   const texts = [spa.name, ...spa.roi!.inputs.flatMap((i) => [i.label, i.source, i.note ?? ""]), ...spa.roi!.estimates.flatMap((e) => [e.need, e.why, e.why_source])];
   for (const t of texts) expect(claimProblems(t), t).toEqual([]);
-  // Only the two figures read on their own pages are sources; each says when it was read.
-  for (const i of spa.roi!.inputs.filter((x) => x.basis === "sourced")) expect(i.note, i.key).toMatch(/read 2026-10-22/);
+  // Only the two figures read on their own pages are sources, both AmSpa's; each says when it was read.
+  for (const i of spa.roi!.inputs.filter((x) => x.basis === "sourced")) expect(i.note, i.key).toMatch(/read 2026-10-2[25]/);
 });
 
 test("HVAC keeps the kit's figures, labels and deal fields", () => {
@@ -392,14 +394,14 @@ test("each pack marks the prospect's own figures as what-if inputs", () => {
 // Ledger PG5(b): a benchmark is a source only at research basis V. These two lists are pinned so that moving a figure between "source"
 // and "assumption", or an estimate between shown and hidden by default, is a deliberate edit.
 test("the inputs recorded as sources are the benchmarks read on the source's own page", () => {
-  const jobs = ["leads_that_convert_when_answered"];
+  // EN405: the call-conversion figure (a call-tracking vendor's) is an assumption in job-estimate, hvac and plumbing
   const sourced = Object.fromEntries(packs.map((p) => [p.key, p.roi!.inputs.filter((i) => i.basis === "sourced").map((i) => i.key)]));
   expect(sourced).toEqual({
-    appointment: [], b2b: [], "ai-agency": [], funding: ["hours_matching_one_deal", "minutes_logging_one_reply"], consult: [], "credit-repair": [], "job-estimate": jobs, membership: [], visit: [],
-    hvac: [...jobs, "value_of_a_recovered_job", "replacement_system_value"],
-    plumbing: jobs,
+    appointment: [], b2b: [], "ai-agency": [], funding: ["hours_matching_one_deal", "minutes_logging_one_reply"], consult: [], "credit-repair": [], "job-estimate": [], membership: [], visit: [],
+    hvac: ["value_of_a_recovered_job", "replacement_system_value"],
+    plumbing: [],
     roofing: [], "law-firm": [],
-    "med-spa": ["annual_revenue", "average_ticket"], // both read on their pages 2026-10-22 (audit Task 1)
+    "med-spa": ["annual_revenue", "average_ticket"], // both AmSpa's, read on its page (audit Task 1; the ticket 2026-10-25, EN405)
   });
   // Every benchmark that is not a source says why in its note.
   for (const p of packs) for (const i of p.roi!.inputs) if (i.research_basis && i.basis !== "sourced") expect(i.note, `${p.key}.${i.key}`).toBeTruthy();
@@ -462,14 +464,15 @@ test("the evidence behind each estimate is pinned: V (shown as a citation) or an
   expect(why("ai-agency")).toEqual(b2b);
   expect(why("funding")).toEqual(["partner_share_kept:business", "lender_matching_hours:V:V", "reply_logging_hours:V:V"]);
   expect(why("consult")).toEqual(["missed_calls_recovered:assumption", "extra_closings:assumption", "recurring_recapture:assumption", "hours_saved:assumption"]);
-  expect(why("job-estimate")).toEqual(["missed_calls_recovered:V:V", "estimate_follow_up:assumption", "membership_retention:V:V", "staff_hours_saved:assumption"]);
-  expect(why("membership")).toEqual(["faster_lead_response:V:V", "failed_payment_recovery:assumption:unverified", "churn_saves:assumption:3P", "win_back:assumption", "staff_hours_saved:assumption"]);
+  // EN405: the call-tracking, fitness-software and booking-software vendors' evidence is ours now (job-estimate, hvac, membership, med-spa)
+  expect(why("job-estimate")).toEqual(["missed_calls_recovered:assumption", "estimate_follow_up:assumption", "membership_retention:V:V", "staff_hours_saved:assumption"]);
+  expect(why("membership")).toEqual(["faster_lead_response:assumption", "failed_payment_recovery:assumption:unverified", "churn_saves:assumption:3P", "win_back:assumption", "staff_hours_saved:assumption"]);
   expect(why("visit")).toEqual(["recovered_calls_or_carts:assumption", "catering_follow_up:assumption:3P", "second_purchase:assumption:S", "win_back:assumption"]);
-  expect(why("hvac")).toEqual(["missed_calls_recovered:V:V", "unsold_estimate_follow_up:V:V", "membership_renewals:V:V", "staff_hours_saved:assumption"]);
+  expect(why("hvac")).toEqual(["missed_calls_recovered:assumption", "unsold_estimate_follow_up:V:V", "membership_renewals:V:V", "staff_hours_saved:assumption"]);
   expect(why("plumbing")).toEqual(["missed_calls_recovered:assumption:3P", "large_ticket_follow_up:assumption", "membership_renewals:assumption", "staff_hours_saved:assumption"]);
   expect(why("roofing")).toEqual(["speed_to_lead:assumption:unverified", "unsold_proposal_follow_up:assumption:3P", "staff_hours_saved:assumption"]);
   expect(why("law-firm")).toEqual(["missed_calls_recovered:assumption:3P", "faster_form_and_chat_response:V:V", "intake_hours_saved:V:V"]);
-  expect(why("med-spa")).toEqual(["faster_lead_response:V:V", "no_show_savings:assumption", "reactivation_revenue:assumption", "staff_hours_saved:assumption"]);
+  expect(why("med-spa")).toEqual(["faster_lead_response:assumption", "no_show_savings:assumption", "reactivation_revenue:assumption", "staff_hours_saved:assumption"]);
   // The four the review named (Kemtai, GrowthSpree, ABC Fitness, Toast) are not V.
   for (const [key, estimate] of [["appointment", "no_show_savings"], ["b2b", "show_rate_lift"], ["membership", "failed_payment_recovery"], ["visit", "second_purchase"]] as const) {
     expect(pack(key).roi!.estimates.find((e) => e.key === estimate)!.why_basis, `${key}.${estimate}`).toBe("assumption");
@@ -482,9 +485,40 @@ test("only V evidence carries a link", () => {
 
 test("hvac does not cite the secondary 34% answer rate", () => {
   expect(pack("hvac").roi!.estimates.find((e) => e.key === "missed_calls_recovered")).toMatchObject({
-    why: "52% of home-services callers reach a person",
-    why_source: "Invoca 2026 (vendor)",
-    why_basis: "V",
+    why: expect.stringMatching(/52% of home-services callers reach a person/),
+    why_basis: "assumption",
+  });
+});
+
+// Ruling EN405 (Audit D review I-1, closes C182): no source a prospect can read names a software vendor or an AI tool. A prospect reads every
+// sourced input and every V estimate's evidence of each pack the proposal editor offers (not internal, not ai-agency), by name and by address.
+test("no prospect-visible pack source names a tool or a vendor (EN405)", () => {
+  const offered = packs.filter((p) => p.roi && p.key !== "ai-agency" && !isInternalPack(p)); // loadRoiPacks' rule
+  expect(offered.map((p) => p.key).sort()).toEqual(["appointment", "b2b", "consult", "hvac", "job-estimate", "law-firm", "med-spa", "membership", "plumbing", "roofing", "visit"]);
+  const sources = offered.flatMap((p) => [
+    ...p.roi!.inputs.filter((i) => i.basis === "sourced").map((i) => [p.key, i.key, i.source, i.url ?? null] as const),
+    ...p.roi!.estimates.filter((e) => e.why_basis === "V").map((e) => [p.key, e.key, e.why_source, e.why_url ?? null] as const),
+  ]);
+  expect(sources.length).toBeGreaterThan(5);
+  for (const [key, at, name, url] of sources) expect(outsideSourceNamesTool({ name, url }), `${key}.${at}: ${name} ${url}`).toBe(false);
+  // HomeAdvisor is a lead marketplace, not software: it stays a source (EN405)
+  expect(pack("hvac").roi!.inputs.find((i) => i.key === "value_of_a_recovered_job")).toMatchObject({ basis: "sourced", source: expect.stringMatching(/^HomeAdvisor/) });
+});
+
+test("each figure that lost its vendor source is an assumption, and the med spa ticket is the association's (EN405)", () => {
+  const input = (key: string, name: string) => pack(key).roi!.inputs.find((i) => i.key === name)!;
+  const estimate = (key: string, name: string) => pack(key).roi!.estimates.find((e) => e.key === name)!;
+  for (const key of ["job-estimate", "hvac", "plumbing"]) {
+    expect(input(key, "leads_that_convert_when_answered"), key).toMatchObject({ basis: "assumption", conservative: 0.45, base: 0.45 });
+    expect(input(key, "leads_that_convert_when_answered").url, key).toBeUndefined();
+  }
+  for (const [key, name] of [["job-estimate", "missed_calls_recovered"], ["hvac", "missed_calls_recovered"], ["membership", "faster_lead_response"], ["med-spa", "faster_lead_response"]] as const) {
+    expect(estimate(key, name), `${key}.${name}`).toMatchObject({ why_basis: "assumption", why_source: "Assumption" });
+    expect(estimate(key, name).why_url, `${key}.${name}`).toBeUndefined();
+  }
+  expect(input("med-spa", "average_ticket")).toMatchObject({
+    basis: "sourced", conservative: 527, base: 527, url: "https://www.americanmedspa.org/blog/2024-medical-spa-state-of-the-industry-executive-report-recap",
+    source: "AmSpa 2024 Medical Spa State of the Industry report (association): average spend per visit $527",
   });
 });
 
@@ -1238,9 +1272,9 @@ test("no pack's never list asks the AI to take card numbers", () => {
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
     expect(p.tags, p.key).toContain("web_lead");
-    // Audit Task 1: med-spa is new at version 1, with the appointment base's templates.
+    // Audit Task 1: med-spa is new at version 1, with the appointment base's templates; EN405 (Audit D fix round 1) makes it version 2.
     if (p.key === "med-spa") {
-      expect(p.version).toBe(1);
+      expect(p.version).toBe(2);
       continue;
     }
     // Task 100 fix round 2: appointment, visit and roofing again (visit's review, appointment's rebook, roofing's storm check-in);
@@ -1249,8 +1283,9 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
     // Task R4a-2: every pack but the status-only ones (funding, credit repair) once more (the saved replies); Task 101 every pack (the
     // shared templates' engine gaps)
     const before = p.key === "ai-agency" ? 16 /* audit Task 1: Med spa in the industry list */ : p.key === "roofing" ? 14 : ["appointment", "visit", "funding"].includes(p.key) || JOB_ESTIMATE(p.key) ? 13 : 12;
-    // Task R5a-1: every pack that lists services once more
-    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0)); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    // Task R5a-1: every pack that lists services once more; Audit D fix round 1 (EN405): the four whose vendor sources were dropped
+    const en405 = ["job-estimate", "hvac", "plumbing", "membership"].includes(p.key) ? 1 : 0;
+    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
   }
 });
 

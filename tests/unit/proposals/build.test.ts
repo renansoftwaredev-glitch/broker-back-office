@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { outsideSourceNamesTool } from "@/lib/funding/claims";
 import { CATALOG, CATALOG_CHECKED } from "@/lib/proposals/catalog";
 import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -65,15 +66,55 @@ test("the pay action appears only when a link was made", () => {
 
 test("sources are cited in reading order, once per link, and only for figures that are shown", () => {
   const c = content();
-  expect(c.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)", expect.stringMatching(/^HomeAdvisor \(vendor, lead marketplace\)/)]);
+  expect(c.sources.map((s) => s.name)).toEqual(["HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)", expect.stringMatching(/^HomeAdvisor \(vendor, lead marketplace\)/)]);
   expect(new Set(c.sources.map((s) => s.url)).size).toBe(c.sources.length);
-  expect(c.needs.map((n) => n.source)).toEqual([1, 2, 3, null]); // the hours row's evidence is ours: "Assumption", never a source
+  // the calls row's and the hours row's evidence is ours: "Assumption", never a source (the calls row's since EN405)
+  expect(c.needs.map((n) => n.source)).toEqual([null, 1, 2, null]);
   const factor = (key: string) => c.money.counted[0]!.factors.find((f) => f.key === key)!.base;
-  expect(factor("leads_that_convert_when_answered")).toMatchObject({ kind: "sourced", source: 1 }); // same Invoca page as the need: one source
-  expect(factor("value_of_a_recovered_job")).toMatchObject({ kind: "sourced", source: 4 });
+  expect(factor("leads_that_convert_when_answered")).toEqual({ value: 0.45, unit: "share", kind: "assumption" });
+  expect(factor("value_of_a_recovered_job")).toMatchObject({ kind: "sourced", source: 3 });
   // A breakdown with every estimate switched off cites only the evidence under "What you need and why".
   const off = withDraft({ show_estimates: {}, include_options: false });
-  expect(off.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)"]);
+  expect(off.sources.map((s) => s.name)).toEqual(["HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)"]);
+});
+
+// Ruling EN405 (Audit D review I-1, the reviewer's build probe): each pack the editor offers (loadRoiPacks: not internal, not ai-agency),
+// every estimate switched on, in proposal mode with a tool of the prospect's: no pack source the prospect reads names a tool or a vendor.
+test("no source a prospect reads names a tool or a vendor, in any pack the editor offers (EN405 probe)", () => {
+  const offered = loadAllPacks().filter((p) => p.roi && p.key !== "ai-agency" && p.internal !== true);
+  expect(offered.length).toBe(11);
+  const named: string[] = [];
+  for (const p of offered) {
+    const pk = roiPack(p.key);
+    const show_estimates = Object.fromEntries(pk.roi.estimates.map((e) => [e.key, true]));
+    for (const modules of [live(...MODULE_KEYS), MODULES]) {
+      const c = content({ pack: pk, modules, draft: { ...draft, pack_key: pk.key, show_estimates, tools: [hubspot] } });
+      // the pack's own sources (kind null); the catalog price of the prospect's own tool is exempt on purpose
+      for (const s of c.sources.filter((x) => x.kind === null)) if (outsideSourceNamesTool(s)) named.push(`${p.key}: ${s.name} ${s.url}`);
+    }
+  }
+  expect(named).toEqual([]);
+});
+
+test("a pack source that names a vendor is never cited: its figure reads Assumption, and a why it backs is not shown (EN405)", () => {
+  const vendorPack = roiPack("hvac");
+  Object.assign(vendorPack.roi.inputs.find((i) => i.key === "value_of_a_recovered_job")!, { source: "ServiceTitan 2026 benchmark", url: "https://www.servicetitan.com/report" });
+  Object.assign(vendorPack.roi.estimates.find((e) => e.key === "unsold_estimate_follow_up")!, { why_source: "Copilot study", why_url: "https://example.ai/study" });
+  const c = content({ pack: vendorPack });
+  expect(c.sources.map((s) => s.name).join(" | ")).not.toMatch(/ServiceTitan|Copilot/);
+  expect(c.needs.find((n) => n.key === "unsold_estimate_follow_up")).toMatchObject({ why: null, source: null });
+  expect(c.money.counted[0]!.factors.find((f) => f.key === "value_of_a_recovered_job")!.base).toMatchObject({ kind: "assumption" });
+  expect(c.money.counted[0]!.factors.find((f) => f.key === "value_of_a_recovered_job")!.base.source).toBeUndefined();
+  expect(factsCheck(c)).toEqual([]);
+  // the break-even rests on the job value, so it is left out as on any assumption (PG5)
+  const b = build({ pack: vendorPack, draft: { ...draft, figures: {} } });
+  expect(b.content!.money.break_even).toBeNull();
+  expect(b.warnings).toContain("Break-even needs Value of a recovered job.");
+});
+
+test("the catalog price of the prospect's own tool is cited by its vendor's name on purpose (EN405 exemption)", () => {
+  const c = withDraft({ tools: [{ ...hubspot, catalog_id: "highlevel-gohighlevel-starter" }] });
+  expect(c.sources).toContainEqual(expect.objectContaining({ name: "HighLevel (GoHighLevel) pricing page", url: "https://www.gohighlevel.com/pricing" }));
 });
 
 test("a need's why text reaches the snapshot only from verified (V) evidence or the prospect's own figure; any other need keeps its row with no why (PG16)", () => {
@@ -199,7 +240,8 @@ test("with ai_agents live the counted total is the sum and the headline rounds d
   expect([c.headline.money!.conservative.value, c.headline.money!.base.value]).toEqual([140_000, 710_000]); // F1
   expect(c.headline.money!.base.formula).toBe("Section 2 monthly total, rounded down to $100");
   expect([c.headline.hours!.conservative.value, c.headline.hours!.base.value, c.headline.hours!.base.formula]).toEqual([20, 40, "Section 4, rounded down to whole hours"]);
-  expect(c.needs[0]).toMatchObject({ need: "Calls nobody answers (mid-job, nights, summer)", module: "AI receptionist", status: "Live", why: "52% of home-services callers reach a person" });
+  // EN405: its evidence was a call-tracking vendor's, so it has no why
+  expect(c.needs[0]).toMatchObject({ need: "Calls nobody answers (mid-job, nights, summer)", module: "AI receptionist", status: "Live", why: null, source: null });
 });
 
 test("estimates on an assumption stay hidden until switched on; when shown they and their totals read Assumption (PG5b)", () => {
@@ -214,7 +256,7 @@ test("estimates on an assumption stay hidden until switched on; when shown they 
 });
 
 test("the prospect's own figures unlock an estimate without the switch, and it reads Computed (PG8)", () => {
-  const c = withDraft({ show_estimates: {}, figures: own({ inbound_calls_per_month: "500", share_of_calls_not_reaching_a_person: "20", share_of_calls_that_are_leads: "40", unanswered_callers_who_go_elsewhere: "50" }) });
+  const c = withDraft({ show_estimates: {}, figures: own({ inbound_calls_per_month: "500", share_of_calls_not_reaching_a_person: "20", share_of_calls_that_are_leads: "40", unanswered_callers_who_go_elsewhere: "50", leads_that_convert_when_answered: "45" }) });
   expect(c.money.counted.map((e) => [e.key, e.base.kind, e.assumption])).toEqual([["missed_calls_recovered", "computed", false]]);
   expect(c.money.total!.base).toMatchObject({ kind: "computed", formula: expect.stringMatching(/^\$[\d,]+$/) });
 });
@@ -299,7 +341,7 @@ test("break-even rounds up to the next tenth, so the claim always holds (PG9): '
   expect(typed("350").text).toBe("At your $350 per job, 1.5 jobs a month cover Option B ($497 a month)."); // 1.42, rounded up
   const benchmark = content().money.break_even!;
   expect(benchmark.text).toBe("At the benchmark $350 per job, 1.5 jobs a month cover Option B ($497 a month).");
-  expect(benchmark.jobs).toEqual({ value: 1.5, unit: "count", kind: "computed", formula: "$497 ÷ $350, rounded up to the next tenth", source: 4 }); // the benchmark's source
+  expect(benchmark.jobs).toEqual({ value: 1.5, unit: "count", kind: "computed", formula: "$497 ÷ $350, rounded up to the next tenth", source: 3 }); // the benchmark's source
   expect(typed("12000")).toMatchObject({ text: "At your $12,000 per job, 0.1 jobs a month cover Option B ($497 a month).", jobs: { value: 0.1 } }); // 0.04, never 0
   expect(typed("350", { locations: 3 }).text).toBe("At your $350 per job, 4.3 jobs a month cover Option B ($1,491 a month)."); // all locations: 4.26, rounded up
   // Exact multiples gain no tenth.
@@ -448,7 +490,7 @@ test("the snapshot holds the module statuses, pack version and catalog date, and
   expect(c.modules.map((m) => m.key)).toEqual([...MODULE_KEYS]);
   expect(c.modules[0]).toEqual({ key: "crm", name: "CRM and pipelines", status: "live", delivered_on: "trifecta", roadmap: "the core CRM" });
   expect(c.modules.find((m) => m.key === "inbox")).toEqual({ key: "inbox", name: "Conversations inbox and texting", status: "planned", delivered_on: null, roadmap: "the conversations inbox" });
-  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 16 }, CATALOG_CHECKED]);
+  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 17 }, CATALOG_CHECKED]);
   expect(JSON.stringify(c)).not.toMatch(/ai_scripts|evidence/);
   expect(build({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack }).blockers).toEqual([]);
 });
@@ -482,7 +524,7 @@ test("factsCheck fails on one unlabelled number", () => {
 
 test("factsCheck fails on a sourced number without a listed source, a computed number without a formula, and an estimate missing a case", () => {
   const c: ProposalContent = structuredClone(content());
-  const factor = c.money.counted[0]!.factors.find((f) => f.key === "leads_that_convert_when_answered")!;
+  const factor = c.money.counted[0]!.factors.find((f) => f.key === "value_of_a_recovered_job")!; // sourced (HomeAdvisor)
   delete factor.conservative.source;
   factor.base.source = 99;
   delete c.money.break_even!.jobs.formula;
@@ -492,8 +534,8 @@ test("factsCheck fails on a sourced number without a listed source, a computed n
   expect(factsCheck(c)).toEqual([
     "headline.hours.base: unknown label kind",
     "needs.0.source: Source 0 is not in the Sources list",
-    "money.counted.0.factors.4.conservative: a sourced number has no source",
-    "money.counted.0.factors.4.base: Source 99 is not in the Sources list",
+    "money.counted.0.factors.5.conservative: a sourced number has no source",
+    "money.counted.0.factors.5.base: Source 99 is not in the Sources list",
     "money.break_even.jobs: a computed number has no formula",
     "money.planned.0: an estimate needs a conservative and a base value",
   ]);

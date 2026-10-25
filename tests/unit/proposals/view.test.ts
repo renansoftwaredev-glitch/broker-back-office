@@ -105,8 +105,11 @@ test("at a glance: the three headline figures with their labels in words, range 
   for (const t of ["Conservative <b>$1,400</b>", "Base <b>$7,100</b>", "Conservative <b>20 h</b>", "Base <b>40 h</b>"]) expect(glance, t).toContain(t);
   expect(glance).toContain("Section 2 monthly total, rounded down to $100");
   expect(text(glance)).toContain("Not counted yet" + NO_SOFTWARE); // no software listed
-  // The why: the first verified, cited need on a live module, word for word, then what covers it.
-  expect(glance).toMatch(/>52% of home-services callers reach a person <a href="#source-1" id="cite-1"[^>]*>Source 1<\/a>\. Covered by the AI receptionist, live today\.<\/p>/);
+  // The why: the first verified, cited need on a live module, word for word, then what covers it. Since EN405 the calls need's evidence is
+  // ours, so the first cited need is the replacement estimates' (campaigns): no why line until campaigns is live.
+  expect(glance).not.toContain("Covered by");
+  expect(between(render(contentOf({ modules: live("crm", "ai_agents", "campaigns") })), 'id="glance"', 'id="needs"'))
+    .toMatch(/>A replacement averages about \$7,500 <a href="#source-1" id="cite-1"[^>]*>Source 1<\/a>\. Covered by campaigns, live today\.<\/p>/);
   for (const t of ["How to read the numbers", "a number you gave us.", "a published figure, listed under Sources.", "a number we chose; replace it with yours.", "arithmetic on the numbers shown, with its formula."])
     expect(glance, t).toContain(t);
   // No bar when both cases agree; no why line when no need with a cited why is live.
@@ -114,11 +117,10 @@ test("at a glance: the three headline figures with their labels in words, range 
   same.headline.money = { conservative: same.headline.money!.base, base: same.headline.money!.base };
   expect(between(render(same), 'id="glance"', 'id="needs"').match(/aria-hidden="true"><span/g)).toHaveLength(1);
   expect(between(render(contentOf({ modules: live("crm") })), 'id="glance"', 'id="needs"')).not.toContain("Covered by");
-  // The why is always the first cited need, so its source is the first in reading order: when that need's module is not live, there is
-  // no why line, even though a later cited need (Source 2, on campaigns) is live.
-  const later = render(contentOf({ modules: live("crm", "campaigns") }));
-  expect(between(later, 'id="glance"', 'id="needs"')).not.toMatch(/Covered by|id="cite-/);
-  expect(between(later, 'id="needs"', 'id="money"')).toMatch(/<a href="#source-1" id="cite-1"/);
+  // The why is always the first cited need, so its source is the first in reading order: when that need's module is not live (campaigns),
+  // there is no why line, even though an earlier need (the calls, uncited) is on a live module.
+  expect(between(html, 'id="glance"', 'id="needs"')).not.toMatch(/Covered by|id="cite-/);
+  expect(between(html, 'id="needs"', 'id="money"')).toMatch(/<a href="#source-1" id="cite-1"/);
 });
 
 test("the software headline: $0 because every listed tool stays reads Nothing to stop paying for; $0 while a replacement is planned reads Not counted yet", () => {
@@ -287,7 +289,8 @@ test("Source n links to the Sources list and back", () => {
 
 test("labels are words: Your figure, Source n, Assumption, Computed, each beside its number", () => {
   expect(html).toMatch(/>500<\/span> <span[^>]*>Your figure<\/span>/); // the business's calls
-  expect(html).toMatch(/>45%<\/span> <a href="#source-\d+"[^>]*>Source \d+<\/a>/); // Invoca's conversion rate
+  expect(html).toMatch(/>\$250<\/span> <a href="#source-\d+"[^>]*>Source \d+<\/a>/); // HomeAdvisor's service call
+  expect(html).toMatch(/>45%<\/span> <span[^>]*>Assumption<\/span>/); // the call-conversion figure, a vendor's until EN405
   expect(html).toMatch(/>\$1,496 to \$7,182<\/span> <span[^>]*>Assumption<\/span>/);
   expect(html).toMatch(/>1\.5<\/span> <span[^>]*>Computed<\/span>/); // break-even, with its formula and the benchmark's source
   expect(html).toContain("$497 ÷ $350, rounded up to the next tenth");
@@ -304,13 +307,14 @@ test("a need whose evidence is not verified shows its row and status, and No pub
   expect(hours).toMatch(/data-label="Why"[^>]*>No published figure yet<\/td>/);
   expect(needs).not.toContain("Hours saved are an assumption until your team logs them");
   expect(needs).not.toContain("Assumption");
-  expect(row("Calls nobody answers (mid-job, nights, summer)")).toMatch(/52% of home-services callers reach a person <a href="#source-1"/); // verified: cited
+  expect(row("Unsold replacement estimates")).toMatch(/A replacement averages about \$7,500 <a href="#source-1"/); // verified: cited
+  expect(row("Calls nobody answers (mid-job, nights, summer)")).toMatch(/data-label="Why"[^>]*>No published figure yet<\/td>/); // a vendor's (EN405)
   // A stored snapshot that still holds a why with no source (built before PG16) shows the same words, never its text.
   const older = structuredClone(content);
   older.needs[3]!.why = "Plumbers answer about 74% of calls";
   const markup = render(older);
   expect(markup).not.toContain("Plumbers answer about 74% of calls");
-  expect(count(markup, "No published figure yet")).toBe(1);
+  expect(count(markup, "No published figure yet")).toBe(2); // the hours row and the calls row (EN405)
 });
 
 test("the view shows Your figure for a business-evidence need and No published figure yet for an old version without the key", () => {

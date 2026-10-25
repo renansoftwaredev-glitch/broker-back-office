@@ -97,3 +97,25 @@ export function claimProblems(text: string, ctx: ClaimContext = {}): string[] {
   }
   return [...problems];
 }
+
+// Ruling EN405: software vendors an outside source may not name, beside TOOL_WORDS: the vendors our prospect-facing pack research cites and
+// the catalog's best-known tools. HomeAdvisor is a lead marketplace, not software, so it may be cited. The internal funding pack's Heron
+// Data sources are never offered to a prospect (loadRoiPacks drops internal packs), so Heron Data is not here.
+// ponytail: a list, so a vendor not on it passes. tests/unit/packs/content.test.ts runs every prospect-visible pack source through
+// outsideSourceNamesTool; add a vendor here when the research cites a new one.
+export const VENDOR_WORDS = ["Zenoti", "Invoca", "KeepMe", "CallRail", "SchedulingKit", "Gymdesk", "ABC Fitness", "Clio", "Roofr", "RoofLink",
+  "Toast", "ezCater", "ainora", "PupPilot", "Kemtai", "GrowthSpree", "HubSpot", "Podium", "Birdeye", "ServiceTitan",
+  "Housecall Pro", "Jobber", "Calendly", "Mailchimp", "RingCentral", "Dialpad", "Mindbody", "Vagaro"] as const;
+const VENDOR = new RegExp(whole(VENDOR_WORDS.map((w) => w.toLowerCase().replace(/ /g, "[-\\s]*")).join("|")).source, "u");
+
+/**
+ * Rulings EN374 and EN405, one check for the proposal and the audit report: true when an OUTSIDE source a prospect can read (a pack's
+ * benchmark, or the evidence behind an estimate) names AI, a tool or a software vendor, in its name or its address. The address is also
+ * read word by word in capitals, so "keepme.ai" is caught. Never used on the prospect's own site or on what we observed there, nor on a
+ * catalog price of the prospect's own tool: pricing their current software is the audit's job, and "AI" in a product's name is its name.
+ */
+export function outsideSourceNamesTool(ref: { name: string; url: string | null }): boolean {
+  const url = ref.url ?? "";
+  const words = url.split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ").toUpperCase();
+  return claimProblems(`${ref.name} ${url}`).length > 0 || claimProblems(words).length > 0 || VENDOR.test(normalise(`${ref.name} ${url}`));
+}

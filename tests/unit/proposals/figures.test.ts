@@ -76,9 +76,10 @@ test("the business's figure wins in both cases; a blank keeps the labelled bench
   const { inputs, errors } = resolveInputs(roiOf("hvac"), own({ value_of_a_recovered_job: "$300", office_hours_saved_per_month: " " }), citations().cite);
   expect(errors).toEqual({});
   expect(inputs.get("value_of_a_recovered_job")).toMatchObject({ basis: "business", conservative: { value: 30_000, kind: "business" }, base: { value: 30_000, kind: "business" }, benchmark: null });
-  // A sourced benchmark is cited; the first one cited is Source 1. Pack money is dollars, stored as cents.
-  expect(inputs.get("leads_that_convert_when_answered")).toMatchObject({ basis: "sourced", conservative: { value: 0.45, kind: "sourced", source: 1 }, benchmark: "45%, Invoca 2026: 45% convert on the call" });
-  expect(inputs.get("replacement_system_value")).toMatchObject({ conservative: { value: 750_000, kind: "sourced", source: 2 } });
+  // A sourced benchmark is cited; the first one cited is Source 1. Pack money is dollars, stored as cents. EN405: the call-conversion figure
+  // (a call-tracking vendor's) is our assumption.
+  expect(inputs.get("leads_that_convert_when_answered")).toMatchObject({ basis: "assumption", conservative: { value: 0.45, kind: "assumption" }, benchmark: "45%, Assumption" });
+  expect(inputs.get("replacement_system_value")).toMatchObject({ conservative: { value: 750_000, kind: "sourced", source: 1 } });
   // PG5: an assumption is labelled "Assumption", never by the research it leans on; a blank figure keeps it.
   expect(inputs.get("share_of_calls_not_reaching_a_person")).toMatchObject({ basis: "assumption", conservative: { value: 0.14, kind: "assumption" }, benchmark: "14% to 48%, Assumption" });
   expect(inputs.get("share_of_calls_not_reaching_a_person")!.conservative!.source).toBeUndefined();
@@ -143,16 +144,17 @@ test("an estimate on an assumption is hidden unless shown; the business's own fi
   expect(estimateShown(partly.estimate, {})).toBe(false);
   expect(estimateShown(partly.estimate, { missed_calls_recovered: false })).toBe(false);
   expect(estimateShown(partly.estimate, { missed_calls_recovered: true })).toBe(true);
-  const answered = run("hvac", { inbound_calls_per_month: "500", share_of_calls_not_reaching_a_person: "20", share_of_calls_that_are_leads: "40", unanswered_callers_who_go_elsewhere: "50" }, "missed_calls_recovered");
+  const answered = run("hvac", { inbound_calls_per_month: "500", share_of_calls_not_reaching_a_person: "20", share_of_calls_that_are_leads: "40", unanswered_callers_who_go_elsewhere: "50", leads_that_convert_when_answered: "45" }, "missed_calls_recovered");
   expect(answered.ok && [answered.estimate.assumption, estimateShown(answered.estimate, {})]).toEqual([false, true]);
 });
 
-test("why_source is a citation only when its basis is V (PG5)", () => {
+test("why_source is a citation only when its basis is V (PG5) and it names no tool or vendor (EN405)", () => {
   const { cite, list } = citations();
-  expect(whySource(est(roiOf("hvac"), "missed_calls_recovered"), cite)).toBe(1);
+  expect(whySource(est(roiOf("hvac"), "unsold_estimate_follow_up"), cite)).toBe(1);
   expect(whySource(est(roiOf("plumbing"), "missed_calls_recovered"), cite)).toBeNull(); // a second-hand reading, so not a source
   expect(whySource(est(roiOf("hvac"), "staff_hours_saved"), cite)).toBeNull();
-  expect(list).toEqual([{ name: "Invoca 2026 (vendor)", url: "https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026", date: null, kind: null }]);
+  expect(whySource({ ...est(roiOf("hvac"), "unsold_estimate_follow_up"), why_source: "Invoca 2026 (vendor)", why_url: "https://invoca.com/reports/x" }, cite)).toBeNull();
+  expect(list).toEqual([{ name: "HomeAdvisor cost guide (vendor, lead marketplace)", url: "https://www.homeadvisor.com/cost/heating-and-cooling", date: null, kind: null }]);
 });
 
 test("labels are words", () => {

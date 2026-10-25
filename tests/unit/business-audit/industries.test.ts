@@ -120,7 +120,7 @@ test("no source link names AI or a tool (EN374)", () => {
     ...packs.filter((p) => Object.hasOwn(INDUSTRY_AUDITS, p.key))
       .flatMap((p) => [...p.roi!.inputs.map((i) => i.url), ...p.roi!.estimates.map((e) => e.why_url)].flatMap((u) => (u ? [[p.key, u] as const] : []))),
   ];
-  expect(links.length).toBeGreaterThan(10);
+  expect(links.length).toBeGreaterThan(8); // 10 since EN405 dropped the vendor links (Invoca, Zenoti)
   for (const [key, url] of links) expect(toolWords(url), `${key}: ${url}`).toEqual([]);
   expect(toolWords("https://www.zenoti.com/thecheckin/ai-receptionist-medspa-survey-results")).not.toEqual([]); // the check reads it
 });

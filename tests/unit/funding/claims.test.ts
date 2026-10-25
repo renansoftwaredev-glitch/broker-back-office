@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { claimProblems, TOOL_WORDS } from "@/lib/funding/claims";
+import { claimProblems, outsideSourceNamesTool, TOOL_WORDS, VENDOR_WORDS } from "@/lib/funding/claims";
 
 test.each([["Approval guaranteed in 24 hours"], ["You are pre-approved"], ["No upfront fees"], ["It is too late to cancel"], ["An SBA-approved partner"],
   ["a government program"], ["We remove accurate negative items"]])("%s is refused", (t) => expect(claimProblems(t)).not.toEqual([]));
@@ -57,4 +57,27 @@ test("each problem is one plain message naming the phrase", () => {
   expect(problems).toHaveLength(2);
   expect(problems[0]).toContain('"guaranteed"');
   expect(problems[1]).toContain('"AI"');
+});
+
+// Ruling EN405 (Audit D review I-1): one check for every outside source a prospect reads. claimProblems alone passes the first four.
+test.each([
+  ["Zenoti med spa trends 2026 (vendor)", "https://zenoti.com/thecheckin/medspa-trends-2026"],
+  ["KeepMe (vendor)", "https://www.keepme.ai/case-studies/research-the-state-us-fitness-operator-lead-conversion"],
+  ["Invoca 2026", "https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026"],
+  ["A fitness lead study", "https://www.example.ai/study"], // the address alone: "AI" read in capitals
+  ["ChatGPT growth survey", null],
+])("an outside source naming a tool or vendor is refused: %s", (name, url) => expect(outsideSourceNamesTool({ name, url })).toBe(true));
+
+test.each([
+  ["HomeAdvisor cost guide (vendor, lead marketplace)", "https://www.homeadvisor.com/cost/heating-and-cooling"], // a marketplace, not software
+  ["AmSpa 2024 Medical Spa State of the Industry report (association)", "https://www.americanmedspa.org/blog/2024-medical-spa-state-of-the-industry-executive-report-recap"],
+  ["2024 State of the Solo Survey, Law Week Colorado (independent)", "https://www.lawweekcolorado.com/article/2024-state-of-the-solo-survey-findings/"],
+  ["Hennessey 2025 (agency)", "https://www.hennessey.com/2025-lead-form-response-time-study/"],
+  ["Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)", "https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement"],
+  ["Our missed-call test", null],
+])("an outside source naming no tool passes: %s", (name, url) => expect(outsideSourceNamesTool({ name, url })).toBe(false));
+
+test.each(VENDOR_WORDS)("%s is a vendor in any case, in a name or an address", (word) => {
+  expect(outsideSourceNamesTool({ name: `${word.toUpperCase()} 2026 report`, url: null })).toBe(true);
+  expect(outsideSourceNamesTool({ name: "A report", url: `https://example.com/${word.toLowerCase().replace(/ /g, "-")}-report` })).toBe(true);
 });

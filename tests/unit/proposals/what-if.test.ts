@@ -125,7 +125,7 @@ test("an estimate that cannot be computed is left out, with no total, and never 
 test("every line carries its label: Assumption beside a what-if or a sent figure that rests on one of our assumptions", () => {
   const lines = (m: WhatIfModel, changed: Record<string, number>) => whatIfLines(m, recompute(m, changed));
   // The prospect's own figures for every assumed share: nothing rests on an assumption, so no line says Assumption.
-  const shares = { share_of_calls_not_reaching_a_person: "20", share_of_calls_that_are_leads: "40", unanswered_callers_who_go_elsewhere: "50" };
+  const shares = { share_of_calls_not_reaching_a_person: "20", share_of_calls_that_are_leads: "40", unanswered_callers_who_go_elsewhere: "50", leads_that_convert_when_answered: "45" }; // the conversion share is ours since EN405
   const ownShares = whatIfModel(buildProposal(input({ draft: { ...draft, figures: own({ inbound_calls_per_month: "500", ...shares }), show_wage: false } })).content!)!;
   expect(ownShares.estimates[0]).toMatchObject({ key: "missed_calls_recovered", assumption: false, assumed: [] });
   for (const l of lines(ownShares, { inbound_calls_per_month: 750 })) expect(l).not.toContain("Assumption");

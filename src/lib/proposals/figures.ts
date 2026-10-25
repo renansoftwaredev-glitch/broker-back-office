@@ -1,3 +1,4 @@
+import { outsideSourceNamesTool } from "@/lib/funding/claims";
 import { estimateRestsOnAssumption, type RoiBlock, type RoiEstimate, type RoiInput } from "@/lib/packs/schema";
 import { BASIS_WORDS, prefillCents, priceLabel, type CatalogRow } from "./catalog";
 import { parseFigure, type DraftTool, type OwnFigure } from "./draft";
@@ -49,13 +50,15 @@ export function resolveInputs(roi: RoiBlock, figures: Record<string, OwnFigure>,
       inputs.set(key, { key, label, unit, basis: input.basis, conservative: null, base: null, benchmark: "Set per client" });
       continue;
     }
-    // PG5: only a sourced input (research basis V, held by the pack schema) is cited; an assumption is labelled as one.
-    const source = input.basis === "sourced" ? cite({ name: input.source, url: input.url ?? null, date: null, kind: null }) : undefined;
-    const kind: Kind = input.basis === "sourced" ? "sourced" : "assumption";
+    // PG5: only a sourced input (research basis V, held by the pack schema) is cited; an assumption is labelled as one. EN405: a source
+    // that names a tool or a vendor is never cited, so its figure is our assumption.
+    const basis = input.basis === "sourced" && outsideSourceNamesTool({ name: input.source, url: input.url ?? null }) ? "assumption" : input.basis;
+    const source = basis === "sourced" ? cite({ name: input.source, url: input.url ?? null, date: null, kind: null }) : undefined;
+    const kind: Kind = basis === "sourced" ? "sourced" : "assumption";
     const at = (v: number): Labelled => ({ value: unit === "money" ? Math.round(v * 100) : v, unit, kind, ...(source === undefined ? {} : { source }) });
     const [conservative, base] = [at(input.conservative), at(input.base)];
     const range = conservative.value === base.value ? showValue(conservative) : `${showValue(conservative)} to ${showValue(base)}`;
-    inputs.set(key, { key, label, unit, basis: input.basis, conservative, base, benchmark: `${range}, ${input.basis === "sourced" ? input.source : "Assumption"}` });
+    inputs.set(key, { key, label, unit, basis, conservative, base, benchmark: `${range}, ${basis === "sourced" ? input.source : "Assumption"}` });
   }
   return { inputs, errors };
 }
@@ -136,9 +139,12 @@ export function computeEstimate(est: RoiEstimate, roi: RoiBlock, inputs: Map<str
 // PG5b: an estimate on an assumption appears only when the owner switched it on (draft.show_estimates).
 export const estimateShown = (e: Pick<Estimate, "key" | "assumption">, show: Record<string, boolean>): boolean => !e.assumption || show[e.key] === true;
 
-// PG5a: the evidence behind an estimate's "why" is cited only when it was read on the source's own page (why_basis "V").
-export const whySource = (est: RoiEstimate, cite: Cite): number | null =>
-  est.why_basis === "V" ? cite({ name: est.why_source, url: est.why_url ?? null, date: null, kind: null }) : null;
+// PG5a: the evidence behind an estimate's "why" is cited only when it was read on the source's own page (why_basis "V"), and EN405: never
+// when that source names a tool or a vendor (the why is then not shown, as an assumption's is not).
+export const whySource = (est: RoiEstimate, cite: Cite): number | null => {
+  const ref = { name: est.why_source, url: est.why_url ?? null, date: null, kind: null };
+  return est.why_basis === "V" && !outsideSourceNamesTool(ref) ? cite(ref) : null;
+};
 
 // PG3: dollars appear only when the wage is shown (cost ÷ hours would reveal it), and only when there is a wage (F12). PG5b: when the
 // hours or the wage are still our assumption, dollars appear only once the estimate is switched on (`shown`), labelled as an assumption.

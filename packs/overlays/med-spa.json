@@ -1,6 +1,6 @@
 {
   "key": "med-spa",
-  "version": 1,
+  "version": 2,
   "name": "Med spa",
   "base": "appointment",
   "compliance_flags": ["hipaa", "before_after_media"],
@@ -12,14 +12,14 @@
       { "key": "appointments_per_month", "label": "Consults and treatments booked per month", "unit": "count", "conservative": 300, "base": 300, "basis": "assumption", "source": "assumption", "what_if": true },
       { "key": "no_show_rate", "label": "No-show rate", "unit": "share", "conservative": 0.05, "base": 0.1, "basis": "assumption", "source": "assumption (the research has no med spa no-show rate)", "what_if": true },
       { "key": "share_of_no_shows_prevented", "label": "Share of no-shows prevented by reminders and deposits", "unit": "share", "conservative": 0.35, "base": 0.45, "basis": "assumption", "source": "assumption (the research cites SchedulingKit salon data: reminders 35%, deposits 45%)", "research_basis": "unverified", "note": "SchedulingKit's salon statistics page, read 2026-10-22, does not show the 35% and 45% figures, so they stay an assumption" },
-      { "key": "average_ticket", "label": "Average ticket", "unit": "money", "conservative": 216, "base": 216, "basis": "sourced", "source": "Zenoti med spa trends 2026 (vendor platform data): median ticket $216", "url": "https://zenoti.com/thecheckin/medspa-trends-2026", "research_basis": "V", "note": "read 2026-10-22", "deal_field": "average_job_value", "what_if": true },
+      { "key": "average_ticket", "label": "Average ticket", "unit": "money", "conservative": 527, "base": 527, "basis": "sourced", "source": "AmSpa 2024 Medical Spa State of the Industry report (association): average spend per visit $527", "url": "https://www.americanmedspa.org/blog/2024-medical-spa-state-of-the-industry-executive-report-recap", "research_basis": "V", "note": "read 2026-10-25: 'Patients spend an average of $527 during a medical spa visit.' It replaces a booking-software vendor's $216 median ticket, which a prospect may not be shown (Ruling EN405)", "deal_field": "average_job_value", "what_if": true },
       { "key": "lapsed_clients", "label": "Lapsed clients past their treatment interval", "unit": "count", "conservative": 400, "base": 400, "basis": "assumption", "source": "assumption" },
       { "key": "monthly_reactivation_rate", "label": "Share of lapsed clients won back a month", "unit": "share", "conservative": 0.01, "base": 0.02, "basis": "assumption", "source": "assumption" },
       { "key": "office_hours_saved_per_month", "label": "Front-desk hours saved per month", "unit": "hours", "conservative": 20, "base": 40, "basis": "assumption", "source": "assumption", "what_if": true },
       { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": 20, "base": 25, "basis": "assumption", "source": "assumption" }
     ],
     "estimates": [
-      { "key": "faster_lead_response", "section": "money", "period": "month", "module": "ai_agents", "need": "Inquiries and booking requests that wait for a reply", "why": "Med spas using the vendor's automated booking and replies grew sales 5% last year; those that did not grew 1%", "why_source": "Zenoti med spa trends 2026 (vendor)", "why_url": "https://zenoti.com/thecheckin/medspa-trends-2026", "why_basis": "V", "why_research_basis": "V", "formula": "annual_revenue * extra_growth_share / 12" },
+      { "key": "faster_lead_response", "section": "money", "period": "month", "module": "ai_agents", "need": "Inquiries and booking requests that wait for a reply", "why": "Med spas using the vendor's automated booking and replies grew sales 5% last year; those that did not grew 1%", "why_source": "Assumption", "why_basis": "assumption", "formula": "annual_revenue * extra_growth_share / 12" },
       { "key": "no_show_savings", "section": "money", "period": "month", "module": "campaigns", "need": "No-shows", "why": "No published med spa no-show rate; reminders and deposits are assumed to prevent a third or more", "why_source": "Assumption", "why_basis": "assumption", "formula": "appointments_per_month * no_show_rate * share_of_no_shows_prevented * average_ticket" },
       { "key": "reactivation_revenue", "section": "money", "period": "month", "module": "campaigns", "need": "Lapsed clients never invited back for their next treatment", "why": "No national figure; set from your own client list", "why_source": "Assumption", "why_basis": "assumption", "formula": "lapsed_clients * monthly_reactivation_rate * average_ticket" },
       { "key": "staff_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Front-desk hours on phones and confirmations", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "why_basis": "assumption", "formula": "office_hours_saved_per_month" }

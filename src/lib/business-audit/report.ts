@@ -6,12 +6,13 @@
 //    proposal source (isProposalSource) and every module it needs is live (spec §3 rule 2); otherwise one reason. "If you pay for it".
 //  * What you could gain: the industry's estimates for the gaps shown, on the pack's benchmarks (no business figures), never summed;
 //    one resting on an assumption stays hidden unless the reviewer shows it, and then reads "Assumption" (PG5b).
-//  * Sources: one numbered list in reading order, one entry per name and address. A source whose name or address names AI or a tool is
-//    dropped and its fact reads as an assumption (Ruling EN374).
+//  * Sources: one numbered list in reading order, one entry per name and address. An outside source whose name or address names AI, a tool
+//    or a vendor is dropped and its fact reads as an assumption (Rulings EN374, EN405); the business's own pages and the catalog prices of
+//    its own tools are never checked for those words (review I-2; EN405's exemption).
 // auditFactsCheck refuses a report with an unlabelled number, a sourced number without its source, a gap without a source, a sentence the
 // claims check refuses, a gain without both ends, a headline gain that is not one shown, or a rate made from test calls.
 import { dayIn, dayWords } from "@/lib/format";
-import { claimProblems } from "@/lib/funding/claims";
+import { claimProblems, outsideSourceNamesTool } from "@/lib/funding/claims";
 import { BASIS_WORDS, type CatalogRow, isProposalSource, priceLabel } from "@/lib/proposals/catalog";
 import type { RoiPack } from "@/lib/proposals/draft";
 import { type Cite, computeEstimate, estimateShown, type Labelled, type Range, resolveInputs, type SourceRef } from "@/lib/proposals/figures";
@@ -63,6 +64,7 @@ export type ReportInput = {
 };
 
 const OBSERVED = "what we observed";
+const SOURCED = "sourced"; // a pack's outside source, the only kind the EN405 check reads
 const TEST_KEYS = new Set(["call_not_answered", "no_callback", "after_hours_not_answered", "text_no_reply", "text_slow_reply"]);
 // a skipped check's reason, as a prospect may read it (the staff words can name tools or the account's AI limit)
 const PROSPECT_REASONS: Record<string, string> = {
@@ -97,9 +99,10 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   const warnings: string[] = [];
   const blockers: string[] = [];
   const sources: SourceRef[] = [];
-  // EN374: a name or address the claims check refuses is never listed; the caller then reads its fact as an assumption
+  // EN374, EN405: an outside source (the pack's) that names AI, a tool or a vendor is never listed; the caller then reads its fact as an
+  // assumption. What we observed on the business's own site, and a catalog price of its own tool, are never checked (review I-2).
   const cite = (ref: SourceRef): number | null => {
-    if (claimProblems(`${ref.name} ${ref.url ?? ""}`).length > 0) return null;
+    if (ref.kind === SOURCED && outsideSourceNamesTool(ref)) return null;
     const at = sources.findIndex((s) => s.name === ref.name && s.url === ref.url);
     if (at >= 0) return at + 1;
     return sources.push(ref);
@@ -162,7 +165,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
     // the pack's sources are only noted here (a provisional number each); a gain shown cites its own figures' sources below, so Sources holds
     // no source of a figure the page does not use
     const noted: SourceRef[] = [];
-    const { inputs } = resolveInputs(pack.roi, {}, ((ref: SourceRef) => noted.push({ ...ref, kind: "sourced" })) as Cite);
+    const { inputs } = resolveInputs(pack.roi, {}, ((ref: SourceRef) => noted.push({ ...ref, kind: SOURCED })) as Cite);
     for (const l of lacks) {
       for (const key of block.gains.find((g) => g.finding === l.key)?.estimates ?? []) {
         if (gains.length >= REPORT_CAPS.gain || gains.some((g) => g.key === key)) continue;
@@ -173,11 +176,10 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
           warnings.push(computed.why);
           continue;
         }
-        // its sourced figures' sources; one whose name or address the claims check refuses (EN374) is not listed, and the gain then rests on
-        // an assumption
+        // its sourced figures' sources; one that names AI, a tool or a vendor (EN374, EN405) was never cited by resolveInputs, so its figure
+        // is an assumption and the gain rests on it
         const refs = computed.estimate.factors.flatMap((f) => (f.base.kind === "sourced" && f.base.source ? [noted[f.base.source - 1]!] : []));
-        const dropped = refs.some((ref) => claimProblems(`${ref.name} ${ref.url ?? ""}`).length > 0);
-        const assumption = computed.estimate.assumption || dropped;
+        const assumption = computed.estimate.assumption;
         if (!estimateShown({ key, assumption }, show)) continue;
         const sources = [...new Set(refs.flatMap((ref) => cite(ref) ?? []))];
         const { conservative, base } = computed.estimate;
@@ -260,10 +262,13 @@ export function auditFactsCheck(report: AuditReport): string[] {
     if (TEST_KEYS.has(l.key) && /%|percent|\brate\b/i.test(l.sentence)) problems.push(`Gap ${l.n} makes a rate from test calls.`);
   }
   for (const [i, l] of (report.evidence_page ?? []).entries()) if (!inRange(l.source)) problems.push(`Gap ${REPORT_CAPS.lacks + i + 1} has no source.`);
+  // our words; never the business's own address (`seen_on`, review I-2) or a source's, which the outside-source check below reads
   const words = [
     ...report.lacks.map((l) => l.sentence), ...(report.evidence_page ?? []).map((l) => l.sentence), ...report.needs.map((n) => n.sentence), ...report.gains.map((g) => g.need), ...report.not_checked, report.method,
-    ...report.save.map((s) => `${s.seen_on} ${s.price_label} ${s.reason ?? ""}`), ...report.sources.map((s) => `${s.name} ${s.url ?? ""}`),
+    ...report.save.map((s) => `${s.price_label} ${s.reason ?? ""}`),
   ];
   for (const text of words) for (const p of claimProblems(text)) problems.push(`${p}: ${text}`);
+  // EN374, EN405: an outside source names no AI, tool or vendor; what we observed and the catalog prices of the business's own tools are exempt
+  for (const s of report.sources) if (s.kind === SOURCED && outsideSourceNamesTool(s)) problems.push(`A source names a tool or a vendor: ${s.name} ${s.url ?? ""}`);
   return problems;
 }
