@@ -1,0 +1,2656 @@
+diff --git a/docs/demo.md b/docs/demo.md
+index 8246a97a..4253f59d 100644
+--- a/docs/demo.md
++++ b/docs/demo.md
+@@ -52,7 +52,7 @@ All six have 24 to 31 contacts (some created this week by hand, some imported ea
+ | Clearflow Plumbing (Demo) | Plumbing, Chicago | **A payment problem and a failing workflow.** Billing past due and a task six days overdue, so HQ shows "Payment problem" and "Overdue work"; Speed to lead is on, the owner set its first message to stop the run when it cannot go out, and one run stopped that way, so HQ also shows "Workflow failing". 25 contacts (one a web lead who came in through its lead webhook with only a phone number), 25 deals across Service calls (one made by that run), Large-ticket jobs (camera inspection, repipe, financing), Job delivery and Maintenance memberships. |
+ | Summit Roofing (Demo) | Roofing, Denver | **A custom build on top of the pack: "we build your CRM around you".** An extra pipeline "Insurance supplements" (Supplement needed, Photos and measurements sent, Adjuster reviewing, Approved, Denied) with eight deals, three extra fields (Supplement claim number, Carrier as a dropdown, Approved supplement amount in dollars) and two extra tags (supplement in progress, supplement approved), next to the pack's own Retail sales, Production and Insurance claim pipelines. Also **a renewal coming up**: the billing term ends in 20 days, so HQ shows "Renewal due". 30 contacts, 32 deals. |
+ | Hartley & Cole Law (Demo) | Law firm, New York | **A client still onboarding.** Billing started 15 business days ago and there is no go-live date, so HQ shows "Onboarding slow". 24 contacts, 22 deals: all nine open stages of Intake (conflict check, consultation, engagement letter), plus Long-cycle nurture, Past client / referral and Referral partners. Practice area, fee type, conflict status and statute-of-limitations dates. |
+-| Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists on four deals (Discovery held, Proposal sent and Contract out in Sales, and Hartley & Cole's onboarding in Build), added by its two stage-checklist workflows, which are on, when each deal entered its stage. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. |
++| Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists on four deals (Discovery held, Proposal sent and Contract out in Sales, and Hartley & Cole's onboarding in Build), added by its two stage-checklist workflows, which are on, when each deal entered its stage. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. Plus **an audited prospect**, Lumen Aesthetics (Demo) (a contact and a deal at Discovery held, with a reviewed audit and a proposal draft that uses it; see "Audit"). |
+ | Trifecta Funding (Demo) | Funding, New York | **The funding brokerage, end to end.** See "The funding client" below. 26 contacts, 24 deals. No billing record (Trifecta's own business), so HQ shows "No billing record" and one flag: "Funding files stuck". |
+ 
+ On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, one workflow failing (Clearflow), four clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
+@@ -118,6 +118,28 @@ The two personal calendars have their public booking pages (Task R5b-2), with no
+ and `/b/northside-heating-air-demo/maintenance` (Settings → Calendars shows and copies each link). Round robin and service menu calendars
+ get theirs with R5c.
+ 
++## Audit
++
++Trifecta (Demo), the agency's own account, has one audited prospect (Audit Task 16): **Lumen Aesthetics (Demo)**, a fictional med spa in
++Austin at `lumen-aesthetics.example`, with its contact Maya Lin and the deal "Lumen Aesthetics (Demo): Growth plan" at Discovery held
++(industry Med spa). The business, its site, its people, its reviews and every figure are made up; no outside service is called to build it.
++
++- **The audit** (Audits, or the deal's Audit section) is reviewed, so its report is frozen and Print report opens the one-page report. It
++  was built from a fixture (`scripts/demo-audit.json`) by the app's own rules: the site checks read the fixture's three pages (home,
++  services, about) and found the gaps there (no online booking or consultation booking, no contact form, no financing or membership
++  shown, no privacy policy, and more) and two tools on the site (a CRM script and a chat widget; the report prices them from the catalog and counts neither, because their prices were not read on
++  the vendors' pages). A person "logged" two test calls from an ordinary phone, one that rang out and was not called back within 48
++  hours, one answered by the front desk, and the Google reviews (38 reviews, 2 of the 10 newest with a reply). The first call's
++  screenshot is a placeholder picture, and its note says "Demo placeholder". The ads check still waits on a person.
++- **Not checked, on purpose:** the speed test and the assistant answers read "Not set up yet", and the Google listing is chosen but never
++  read: a demo agency never calls Google's speed test, Google Maps or the AI, so "On Google Maps now" reads "Demo: Google data is not
++  fetched for demo prospects".
++- **The proposal draft** on the deal (Proposal) already uses the audit: its gaps lead as "What we found", each labelled Seen with its source,
++  and both tools sit in Current tools, each asking for the prospect's own figure, as any tool without a price we can cite does.
++  Nothing is sent.
++- The audits list shows the owner this month's **costs** (audits against the 200 limit, the answer sample's cost, Google calls against the
++  free amounts); the demo spends nothing on Google or the AI, so those read zero.
++
+ ## The team
+ 
+ Two fictional people who sign in, both re-created with a new password and authenticator on every seed or reset, and Northside's three
+diff --git a/docs/go-live.md b/docs/go-live.md
+index 07867b89..3d17ce33 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -123,6 +123,8 @@ select vault.create_secret('https://<app>/api/audit-worker', 'audit_worker_url')
+ 
+ While `audit_worker_url` is missing the job does nothing: an audit's automated checks then run only once, right after it starts (the kick, site checks only, for at most 90 seconds), and its speed check never runs. Once the secret is set, Health raises "The audit worker is behind" when audit checks wait more than 10 minutes. Check, after the first audit: Vercel's logs show `POST /api/audit-worker` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Audit worker not configured" means `WORKER_SECRET` is not set). The route declares `maxDuration = 120` (Google's speed test alone can take a minute), and so does the New audit page, whose start runs the kick after its answer; the Vercel plan must allow a 120-second function (Hobby and Pro both do, with Fluid compute).
+ 
++Audit evidence files (Audit Task 15): screenshots sit in the private `audit-evidence` bucket. The nightly job `audit-evidence-retention` (03:05 UTC) clears the screenshot and quote of evidence older than 13 months (the row and its date stay, so a gap keeps its proof's date) and lists those files, plus every file no evidence row names whose audit is gone (a deleted audit or company) or that is more than a day old (an upload begun and never recorded). A purged client's files are listed when `client-purge` deletes it. The audit worker's runs in the 03:00 UTC hour remove the listed files through the Storage API and drop them from the list; a Storage error leaves them listed for the next run. The listings read `storage.objects` as `postgres`, so they need the `rolbypassrls` check above (`true`), or they list nothing and the files stay. Versioning must stay disabled on the `audit-evidence` bucket, as on `vault`. Check, the day after go-live: `select count(*) from private.audit_evidence_removals where created_at < now() - interval '2 days';` returns `0` once the worker has run in the 03:00 UTC hour (Health does not watch this list yet).
++
+ ## 4. Deleting a client deletes its secrets (hosted check)
+ 
+ When a client is deleted, triggers delete its secrets from `vault.secrets`: its GHL token (`private.delete_ghl_secret`, migration `sync_infra`), and, since the automation engine, each connection's secret (`private.delete_connection_secret`) and each webhook's signing secret (`private.webhook_endpoint_deleted`). Locally the database owner is a superuser; on a hosted project `postgres` is not, so check once that these triggers are allowed to delete from Vault, and again after a release that adds such a trigger (section 9). Run the whole block in the SQL editor; it changes nothing (it ends with `rollback`):
+@@ -432,6 +434,7 @@ Each job is listed once, `active` = `true`:
+ | --- | --- | --- |
+ | `alerts-trim` | `47 3 * * *` | Team alerts older than 13 months go |
+ | `app-errors-trim` | `13 4 * * *` | Errors not seen for 30 days go (newest 500 kept); resolved health problems after 90 days |
++| `audit-evidence-retention` | `5 3 * * *` | Audit screenshots and quotes older than 13 months go, their rows kept; lists those files and orphaned ones for the audit worker to remove (section 3) |
+ | `audit-worker` | `* * * * *` | Runs the audits' automated checks (section 3): the site read, the speed test |
+ | `calls-trim` | `53 3 * * *` | Call records older than 13 months go (5 years for a funding or credit-repair client) |
+ | `client-messages-trim` | `57 3 * * *` | Queued reminder messages (Task 72) older than 5 years go |
+diff --git a/scripts/demo-audit.json b/scripts/demo-audit.json
+new file mode 100644
+index 00000000..c17a6fe8
+--- /dev/null
++++ b/scripts/demo-audit.json
+@@ -0,0 +1,29 @@
++{
++  "note": "The demo prospect's audit (Audit Task 16, refresh G6): a fictional med spa's site and what a person logged. Read by scripts/demo-data.ts demoAudit only; no service is called.",
++  "company": { "name": "Lumen Aesthetics (Demo)", "domain": "lumen-aesthetics.example" },
++  "contact": { "firstName": "Maya", "lastName": "Lin", "email": "maya.lin@example.com", "phone": "+15125550142" },
++  "deal": { "name": "Lumen Aesthetics (Demo): Growth plan", "pipeline": "sales", "stage": "discovery_held" },
++  "url": "https://lumen-aesthetics.example/",
++  "city": "Austin, TX",
++  "placeId": "demo_lumen_aesthetics",
++  "daysAgo": 3,
++  "pages": [
++    {
++      "url": "https://lumen-aesthetics.example/",
++      "html": "<html><head><title>Lumen Aesthetics (Demo)</title><meta name=\"description\" content=\"A fictional med spa in Austin, made for the demo.\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><script src=\"https://js.hs-scripts.com/demo.js\"></script><script src=\"https://code.tidio.co/demo.js\"></script></head><body><h1>Lumen Aesthetics</h1><p>Lumen Aesthetics is a fictional med spa made for the demo. Our nurses and aestheticians welcome you to our Austin studio for facials, injectables and laser care, six days a week.</p><p>Call <a href=\"tel:+15125550142\">(512) 555-0142</a> to ask about a consultation.</p><p><a href=\"/services\">Our services</a> <a href=\"/about\">About us</a></p></body></html>"
++    },
++    {
++      "url": "https://lumen-aesthetics.example/services",
++      "html": "<html><head><title>Services | Lumen Aesthetics (Demo)</title></head><body><h1>Our services</h1><p>Facials, injectables, chemical peels, laser hair removal and skin care plans. Every treatment starts with a consultation with one of our nurses, who explains what suits your skin and what aftercare it needs.</p></body></html>"
++    },
++    {
++      "url": "https://lumen-aesthetics.example/about",
++      "html": "<html><head><title>About | Lumen Aesthetics (Demo)</title></head><body><h1>About us</h1><p>Our team of licensed nurses and aestheticians has cared for clients in Austin for years. We keep our studio calm, clean and welcoming, and we take time to answer every question before a treatment.</p></body></html>"
++    }
++  ],
++  "tests": [
++    { "channel": "call", "daysAgo": 3, "time": "14:10", "outsideHours": false, "outcome": "rang_out", "answerSeconds": null, "screenshot": true, "note": "Rang about 30 seconds, then ended. No voicemail." },
++    { "channel": "call", "daysAgo": 1, "time": "10:05", "outsideHours": false, "outcome": "answered_live", "answerSeconds": 12, "screenshot": false, "note": "Answered by the front desk." }
++  ],
++  "reviews": { "daysAgo": 1, "rating": 4.6, "review_count": 38, "replies_in_newest_10": 2, "newestReviewDaysAgo": 9 }
++}
+diff --git a/scripts/demo-data.ts b/scripts/demo-data.ts
+index ddf70a8d..5dbc9567 100644
+--- a/scripts/demo-data.ts
++++ b/scripts/demo-data.ts
+@@ -14,8 +14,14 @@ import { isStatusOnly } from "@/lib/automation/content";
+ import { parseDefinition, walkNodes, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+ import { failureTitle } from "@/lib/automation/describe";
+ import { type PlaceholderContext, renderText } from "@/lib/automation/placeholders";
++import { CHECK_KEYS, type CheckKey, type DraftEvidence, type DraftFinding } from "@/lib/business-audit/checks";
++import { detect } from "@/lib/business-audit/fingerprints";
++import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
++import { parsePage } from "@/lib/business-audit/parse";
++import { type ObservationRow, personFindings, type TestRow } from "@/lib/business-audit/people";
++import { siteFindings } from "@/lib/business-audit/site-rules";
+ import { checklistTasks } from "@/lib/checklists";
+-import type { TablesInsert } from "@/lib/database.types";
++import type { Json, TablesInsert } from "@/lib/database.types";
+ import type { ReadinessInputs } from "@/lib/funding/readiness";
+ import type { PackDefinition } from "@/lib/packs/schema";
+ import { clientCap, offerSetup, type UsageMetric } from "@/lib/plans/setup";
+@@ -23,6 +29,7 @@ import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
+ import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
+ import { fromBase64, seal } from "@/lib/vault/crypto";
+ import { documentContext, type VaultClass } from "@/lib/vault/files";
++import AUDIT_FIXTURE from "./demo-audit.json" with { type: "json" }; // the attribute lets Node load it too
+ 
+ // ---------------------------------------------------------------- the plan
+ 
+@@ -1755,3 +1762,115 @@ export function demoCalendars(client: DemoClient, now: Date): DemoCalendarPlan |
+     appointments,
+   };
+ }
++
++// ---------------------------------------------------------------- the demo prospect's audit (Audit Task 16; refresh G6)
++
++export type DemoAuditEvidence = {
++  check_key: CheckKey; kind: "page" | "pages_read" | "person"; url: string | null; pages: string[] | null; quote: string | null; note: string | null;
++  captured_at: string; screenshot: boolean; // a person's screenshot: the seed stores the demo's placeholder picture for it
++};
++export type DemoAuditFinding = {
++  check_key: CheckKey; key: string; kind: "lack" | "ok" | "info"; severity: number; sentence: string; values: Json; tool: Json | null;
++  evidence: number[]; // indexes into `evidence`
++  measured_at: string;
++};
++export type DemoAuditPlan = {
++  company: { name: string; domain: string };
++  contact: { firstName: string; lastName: string; email: string; phone: string };
++  deal: { name: string; pipeline: string; stage: string; valueCents: number; custom: Record<string, unknown>; createdAt: string };
++  audit: { url: string; city: string; placeId: string; packKey: string; startedAt: string };
++  checks: { key: CheckKey; status: "done" | "skipped" | "person"; reason: string | null; result: Record<string, Json> }[];
++  evidence: DemoAuditEvidence[];
++  findings: DemoAuditFinding[];
++  tests: { channel: "call"; toNumber: string; placedAt: string; outsideHours: boolean; outcome: string; answerSeconds: number | null; checkedUntil: string | null; note: string; evidence: number }[];
++  observations: { check_key: "reviews"; field: string; value: Json; seen_at: string; evidence: number }[];
++};
++
++/**
++ * Trifecta (Demo)'s prospect "Lumen Aesthetics (Demo)", a fictional med spa (scripts/demo-audit.json): its company, a contact and a deal at
++ * Discovery held, and an audit as the worker and a person would have left it for review, with no service called. The site checks run the
++ * real rules on the fixture's three pages (two tools seen: a CRM script and a chat widget); the speed test and the assistant answers read
++ * "not set up" (demo agencies never call them); a Google listing is chosen but never read (demo agencies get no Google data); a person
++ * logged two test calls (one rang out and was not called back, one was answered), one with a placeholder screenshot, and the Google
++ * reviews; the ads check waits on a person. The seed freezes the report from these rows (buildAuditReport) and saves a proposal draft that
++ * uses it. Other clients have none (null).
++ */
++export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
++  if (client.key !== "trifecta") return null;
++  const f = AUDIT_FIXTURE;
++  const zone = client.timezone;
++  const today = localDate(now, zone);
++  const at = (daysAgo: number, time: string) => wallClockToIso(`${addDays(today, -daysAgo)}T${time}`, zone) ?? fail(`no ${time} ${daysAgo} days ago`);
++  const startedAt = at(f.daysAgo, "09:00");
++  const read = new Date(Date.parse(startedAt) + 60_000).toISOString(); // the site read, a minute after the start
++  const pages = f.pages.map((p) => parsePage(p.url, p.html));
++  const site = siteFindings({
++    pages, partial: [], capturedAt: read, detections: detect(pages, []), pack: INDUSTRY_AUDITS["med-spa"] ?? null,
++    https: { used: true, certificate_ok: true, redirects_to_https: true, hsts: true }, googlebotBlocked: false, zone,
++  });
++
++  // the worker's rows: each piece of evidence once (server.ts toRows), a page by its address (its HTML is never kept)
++  const evidence: DemoAuditEvidence[] = [];
++  const index = new Map<string, number>();
++  const saved = (check: CheckKey, e: DraftEvidence): number => {
++    const row: DemoAuditEvidence =
++      e.kind === "page" ? { check_key: check, kind: "page", url: e.url, pages: null, quote: e.quote ?? null, note: null, captured_at: e.captured_at, screenshot: false }
++      : e.kind === "pages_read" ? { check_key: check, kind: "pages_read", url: null, pages: e.pages, quote: null, note: null, captured_at: e.captured_at, screenshot: false }
++      : fail(`the demo site gave ${e.kind} evidence`);
++    const key = JSON.stringify(row);
++    if (!index.has(key)) index.set(key, evidence.push(row) - 1);
++    return index.get(key)!;
++  };
++  const findings: DemoAuditFinding[] = site.map((d: DraftFinding) => ({
++    check_key: d.check_key, key: d.key, kind: d.kind, severity: d.severity, sentence: d.sentence, values: d.values as unknown as Json,
++    tool: d.tool ? ({ ...d.tool } as unknown as Json) : null, evidence: d.evidence.map((e) => saved(d.check_key, e)), measured_at: d.evidence[0]?.captured_at ?? read,
++  }));
++
++  // what a person logged from an ordinary phone and on the public Google listing: a person evidence row each, as the functions store them
++  const person = (check: CheckKey, capturedAt: string, note: string, screenshot = false) =>
++    evidence.push({ check_key: check, kind: "person", url: null, pages: null, quote: null, note, captured_at: capturedAt, screenshot }) - 1;
++  const tests = f.tests.map((t) => {
++    const placedAt = at(t.daysAgo, t.time);
++    // a missed call is checked for a call back (CALLBACK_WINDOW_HOURS, 48 hours): here 50 hours after it
++    const checkedUntil = t.outcome === "answered_live" ? null : new Date(Date.parse(placedAt) + 50 * 3_600_000).toISOString();
++    const note = t.screenshot ? `${t.note} Demo placeholder: the screenshot is a sample picture, not a real call log.` : t.note;
++    return {
++      channel: "call" as const, toNumber: f.contact.phone, placedAt, outsideHours: t.outsideHours, outcome: t.outcome, answerSeconds: t.answerSeconds, checkedUntil, note,
++      evidence: person("response", placedAt, note, t.screenshot),
++    };
++  });
++  const seenAt = at(f.reviews.daysAgo, "16:30");
++  const reviewsEvidence = person("reviews", seenAt, "Seen on the public Google listing.");
++  const seen: [string, Json][] = [["rating", f.reviews.rating], ["review_count", f.reviews.review_count], ["replies_in_newest_10", f.reviews.replies_in_newest_10],
++    ["newest_review_on", addDays(today, -f.reviews.newestReviewDaysAgo)]];
++  const observations = seen.map(([field, value]) => ({ check_key: "reviews" as const, field, value, seen_at: seenAt, evidence: reviewsEvidence }));
++  const testRows: TestRow[] = tests.map((t, i) => ({
++    id: i + 1, channel: t.channel, placed_at: t.placedAt, outside_hours: t.outsideHours, outcome: t.outcome, answer_seconds: t.answerSeconds, reply_at: null,
++    checked_until: t.checkedUntil, evidence_id: t.evidence,
++  }));
++  const observationRows: ObservationRow[] = observations.map((o) => ({ check_key: o.check_key, field: o.field, value: o.value, seen_at: o.seen_at, evidence_id: o.evidence }));
++  for (const check of ["response", "reviews"] as const) {
++    for (const p of personFindings(check, { tests: testRows, observations: observationRows }, now, zone)) {
++      findings.push({ check_key: p.check_key, key: p.key, kind: p.kind, severity: p.severity, sentence: p.sentence, values: p.values as unknown as Json, tool: null, evidence: p.evidence_ids, measured_at: p.measured_at });
++    }
++  }
++
++  const check = (key: CheckKey): DemoAuditPlan["checks"][number] => {
++    if (key === "speed" || key === "answers") return { key, status: "skipped", reason: "NOT_SET_UP", result: {} };
++    if (key === "ads") return { key, status: "person", reason: null, result: {} };
++    const result: Record<string, Json> = key === "search" ? { read: f.pages.map((p) => ({ url: p.url, status: 200, code: null })), phones: [f.contact.phone] }
++      : key === "booking" ? { texting: false } : key === "social" ? { profiles: [] } : {};
++    return { key, status: "done", reason: null, result };
++  };
++  return {
++    company: f.company,
++    contact: f.contact,
++    deal: { name: f.deal.name, pipeline: f.deal.pipeline, stage: f.deal.stage, valueCents: Math.round(GROWTH * 100), custom: { industry: "Med spa" }, createdAt: at(f.daysAgo + 2, "11:00") },
++    audit: { url: f.url, city: f.city, placeId: f.placeId, packKey: "med-spa", startedAt },
++    checks: CHECK_KEYS.map(check),
++    evidence,
++    findings,
++    tests,
++    observations,
++  };
++}
+diff --git a/scripts/seed-demo.ts b/scripts/seed-demo.ts
+index 35501621..cb0d3df8 100644
+--- a/scripts/seed-demo.ts
++++ b/scripts/seed-demo.ts
+@@ -15,13 +15,17 @@
+ // their sample runs (demoWorkflows) are written with the service role, every message as "Demo: not sent". Last, the seed reads Agency HQ as
+ // the demo owner and stops unless "Workflow failing" is on exactly the client with the failed sample run.
+ import { execFileSync } from "node:child_process";
+-import { createHash, randomBytes } from "node:crypto";
++import { createHash, randomBytes, randomUUID } from "node:crypto";
+ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+ import { resolve } from "node:path";
+ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+ import { Secret, TOTP } from "otpauth";
+ import { addLenderDirectory } from "@/lib/data/lenders";
+ import { parseDefinition, type WorkflowNode } from "@/lib/automation/definition";
++import { applyAuditToDraft, loadAuditForProposal } from "@/lib/business-audit/for-proposal";
++import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
++import { getAudit } from "@/lib/business-audit/load";
++import { buildAuditReport } from "@/lib/business-audit/report";
+ import { connectionProviders, neededConnectors, type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
+ import { publishErrors } from "@/lib/automation/publish-check";
+ import type { Database, Json } from "@/lib/database.types";
+@@ -31,6 +35,9 @@ import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
+ import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
+ import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
+ import { loadAllPacks } from "@/lib/packs/load";
++import { CATALOG } from "@/lib/proposals/catalog";
++import { prefillDraft, type RoiPack } from "@/lib/proposals/draft";
++import { MODULES } from "@/lib/proposals/modules";
+ import { DEFAULT_OFFER } from "@/lib/proposals/offer";
+ import { newLinkToken } from "@/lib/proposals/token";
+ import { localDate } from "@/lib/time";
+@@ -44,6 +51,7 @@ import {
+   type DemoClient,
+   type DemoRunStep,
+   type DemoWorkflowPlan,
++  demoAudit,
+   demoCalendars,
+   demoConversations,
+   demoSendingRules,
+@@ -764,6 +772,112 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
+   return `${cal.calendars.length} calendars (and Book a visit, off), ${cal.people.length} people, ${cal.appointments.length} visits in the next two weeks`;
+ }
+ 
++// ---------------------------------------------------------------- the demo prospect's audit (Audit Task 16)
++
++// A 1 x 1 PNG: the demo's placeholder for a person's screenshot of their phone's call log (its evidence note says so).
++const PLACEHOLDER_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
++
++// Trifecta (Demo)'s prospect Lumen Aesthetics (Demo) (demoAudit; docs/demo.md "Audit"): the company, a contact and the deal at Discovery
++// held, then the audit's rows as the worker and a person would have left them, written with the service role as sample records are (a
++// demo agency's audits are never claimed, so no worker or service runs). The report is built from those rows read back as the owner (the
++// review's own builder and check) and frozen with business_audit_review, as Freeze report does; then a proposal draft that uses its gaps.
++async function seedAudit(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, now: Date): Promise<string> {
++  const a = demoAudit(plan, now);
++  if (!a) return "none";
++  const clientId = ids.clientId;
++  const company = must(await db.from("companies").insert({ client_id: clientId, name: a.company.name, domain: a.company.domain }).select("id").single(), "add the audit's company");
++  const { id: locationId } = must(await db.from("locations").select("id").eq("client_id", clientId).order("id").limit(1).single(), "read the location");
++  const contact = must(
++    await db.from("contacts").insert({
++      client_id: clientId, location_id: locationId, company_id: company.id, first_name: a.contact.firstName, last_name: a.contact.lastName, email: a.contact.email,
++      phone: a.contact.phone, source: "Referral", tags: ["prospect"], created_at: a.deal.createdAt, updated_at: a.deal.createdAt,
++    }).select("id").single(),
++    "add the audit's contact",
++  );
++  const pipelines = must(await db.from("pipelines").select("id, key").eq("client_id", clientId).eq("key", a.deal.pipeline), "read the pipeline");
++  const defs = must(await db.from("field_definitions").select("object, key, type, options, required").eq("client_id", clientId).eq("object", "opportunity"), "read the deal fields");
++  const deal = must(
++    await db.from("opportunities").insert({
++      client_id: clientId, pipeline_id: pipelines[0]?.id ?? missing(`the pipeline ${a.deal.pipeline}`), stage_id: ids.stage(a.deal.pipeline, a.deal.stage), company_id: company.id,
++      contact_id: contact.id, name: a.deal.name, value_cents: a.deal.valueCents, custom: stored(defs as FieldDefinition[], a.deal.custom, "the audit's deal"), owner_user_id: owner.userId,
++      created_at: a.deal.createdAt, updated_at: a.deal.createdAt,
++    }).select("id").single(),
++    "add the audit's deal",
++  );
++
++  const audit = must(
++    await db.from("business_audits").insert({
++      client_id: clientId, company_id: company.id, opportunity_id: deal.id, url: a.audit.url, pack_key: a.audit.packKey, place_id: a.audit.placeId, city: a.audit.city,
++      status: "review", requested_by: owner.userId, started_at: a.audit.startedAt,
++    }).select("id").single(),
++    "add the audit",
++  );
++  must(
++    await db.from("business_audit_checks").insert(a.checks.map((c) => ({ client_id: clientId, audit_id: audit.id, check_key: c.key, status: c.status, reason_code: c.reason, result: c.result }))).select("id"),
++    "add the audit's checks",
++  );
++  // the placeholder screenshot, in the audit's own folder of the private bucket, as a person's upload lands
++  const paths = a.evidence.map((e) => (e.screenshot ? `${clientId}/${audit.id}/${randomUUID()}.png` : null));
++  for (const path of paths) {
++    if (!path) continue;
++    const { error } = await db.storage.from("audit-evidence").upload(path, PLACEHOLDER_PNG, { contentType: "image/png", upsert: false });
++    if (error) throw new Error(`Could not store the audit's placeholder screenshot: ${error.message}`);
++  }
++  const evidenceIds = inOrder(
++    must(
++      await db.from("business_audit_evidence").insert(a.evidence.map((e, i) => ({
++        client_id: clientId, audit_id: audit.id, check_key: e.check_key, kind: e.kind, url: e.url, pages: e.pages, quote: e.quote, note: e.note, captured_at: e.captured_at,
++        storage_path: paths[i], recorded_by: e.kind === "person" ? owner.userId : null,
++      }))).select("id"),
++      "add the audit's evidence",
++    ),
++    a.evidence.length,
++    "audit evidence",
++  );
++  const evidence = (i: number) => evidenceIds[i] ?? missing(`evidence ${i}`);
++  must(
++    await db.from("business_audit_findings").insert(a.findings.map((f) => ({
++      client_id: clientId, audit_id: audit.id, company_id: company.id, check_key: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence,
++      values: f.values ?? [], tool: f.tool, evidence_ids: f.evidence.map(evidence), measured_at: f.measured_at,
++    }))).select("id"),
++    "add the audit's findings",
++  );
++  must(
++    await db.from("business_audit_tests").insert(a.tests.map((t) => ({
++      client_id: clientId, audit_id: audit.id, channel: t.channel, to_number: t.toNumber, placed_at: t.placedAt, placed_by: owner.userId, outside_hours: t.outsideHours,
++      outcome: t.outcome, answer_seconds: t.answerSeconds, checked_until: t.checkedUntil, note: t.note, evidence_id: evidence(t.evidence),
++    }))).select("id"),
++    "add the audit's test calls",
++  );
++  must(
++    await db.from("business_audit_observations").insert(a.observations.map((o) => ({
++      client_id: clientId, audit_id: audit.id, check_key: o.check_key, field: o.field, value: o.value as NonNullable<Json>, seen_at: o.seen_at, seen_by: owner.userId, evidence_id: evidence(o.evidence),
++    }))).select("id"),
++    "add the audit's Google reviews check",
++  );
++
++  // Freeze report, as the review does (freezeAuditReport): built from the rows read back with the owner's own session, refused on any problem
++  const detail = (await getAudit(owner.session, clientId, audit.id)) ?? missing("the audit, read as the owner");
++  const pack = loadAllPacks().find((p) => p.key === a.audit.packKey);
++  const roi: RoiPack | null = pack?.roi ? { key: pack.key, name: pack.name, version: pack.version, roi: pack.roi } : null;
++  const built = buildAuditReport({
++    audit: detail, pack: roi, audit_block: INDUSTRY_AUDITS[a.audit.packKey] ?? null, catalog: CATALOG, modules: MODULES, prepared_by: AGENCY_NAME, show_estimates: {},
++    today: localDate(now, plan.timezone), include_evidence_page: false, zone: plan.timezone,
++  });
++  if (!built.report) throw new Error(`The demo audit's report does not pass its check: ${built.blockers.join("; ")}`);
++  done(await db.rpc("business_audit_review", { p_client_id: clientId, p_audit_id: audit.id, p_report: built.report as unknown as Json, p_user_id: owner.userId }), "freeze the demo audit's report");
++
++  // the deal's proposal draft, as "Use audit findings" leaves it once saved (Audit Task 14): read back through the owner's own session
++  const feed = (await loadAuditForProposal(owner.session, clientId, deal.id, CATALOG)) ?? missing("the reviewed audit, read for the proposal");
++  const prefill = prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, roi ? [roi] : []);
++  const draft = applyAuditToDraft(prefill, feed, CATALOG);
++  must(
++    await owner.session.from("proposals").insert({ client_id: clientId, opportunity_id: deal.id, draft: draft as unknown as NonNullable<Json>, created_by: owner.userId }).select("id").single(),
++    "save the proposal draft that uses the audit",
++  );
++  return `${a.company.name}: a reviewed audit (${built.report.lacks.length} gaps on the page, ${a.tests.length} test calls, ${feed.tools.length} tools priced) and a proposal draft that uses it`;
++}
++
+ async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
+   const folders = demoFolders(plan);
+   if (folders.length === 0) return "none";
+@@ -1108,12 +1222,21 @@ async function main() {
+       await db.from("vault_documents").select("storage_path, clients!inner(agency_id)").in("clients.agency_id", existing.map((a) => a.id)),
+       "find the demo's vault files",
+     );
++    // and the demo audit's placeholder screenshots (Audit Task 16), removed the same way
++    const shots = must(
++      await db.from("business_audit_evidence").select("storage_path, clients!inner(agency_id)").in("clients.agency_id", existing.map((a) => a.id)).not("storage_path", "is", null),
++      "find the demo's audit screenshots",
++    );
+     const { error: deleteError } = await db.from("agencies").delete().eq("is_demo", true);
+     if (deleteError) throw deleteError;
+     if (files.length > 0) {
+       const { error: storageError } = await db.storage.from("vault").remove(files.map((file) => file.storage_path));
+       if (storageError) throw new Error(`Could not remove the demo's vault files: ${storageError.message}`);
+     }
++    if (shots.length > 0) {
++      const { error: storageError } = await db.storage.from("audit-evidence").remove(shots.map((shot) => shot.storage_path!));
++      if (storageError) throw new Error(`Could not remove the demo's audit screenshots: ${storageError.message}`);
++    }
+     console.log(`Deleted ${existing.length} demo workspace(s) and ${files.length} vault file(s).`);
+   }
+   for (const email of [OWNER_EMAIL, DEMO_STAFF.email, ...DEMO_CALENDAR_EMAILS]) {
+@@ -1162,6 +1285,7 @@ async function main() {
+     console.log(`  Workflows: ${await seedWorkflows(db, owner, plan, workflows.get(plan.key)!, counts.ids)}`);
+     console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
+     console.log(`  Calendars: ${await seedCalendars(db, owner, agency.id, plan, counts.ids, now)}`);
++    console.log(`  Audit: ${await seedAudit(db, owner, plan, counts.ids, now)}`);
+     console.log(`  Conversations: ${await seedConversations(db, owner, plan, counts.ids, now)}`);
+     // Ruling EN284: texting approved (demoSendingRules), set last, so the pack's workflows were published as before; nothing is connected
+     const rules = demoSendingRules(plan);
+diff --git a/src/app/(app)/clients/[clientId]/business-audits/page.tsx b/src/app/(app)/clients/[clientId]/business-audits/page.tsx
+index 199385a3..2eaeeed8 100644
+--- a/src/app/(app)/clients/[clientId]/business-audits/page.tsx
++++ b/src/app/(app)/clients/[clientId]/business-audits/page.tsx
+@@ -1,33 +1,37 @@
+ import { CircleAlert, CircleCheck, LoaderCircle, Plus, ScanSearch } from "lucide-react";
+ import Link from "next/link";
++import { CostPanel } from "@/components/business-audit/cost-panel";
+ import { EmptyState } from "@/components/empty-state";
+ import { PageHeader } from "@/components/page-header";
+ import { buttonVariants } from "@/components/ui/button";
+ import { Chip } from "@/components/ui/chip";
+ import { DataList } from "@/components/ui/data-list";
++import { loadAuditCosts } from "@/lib/business-audit/costs";
+ import { auditClient } from "@/lib/business-audit/gate";
+ import { type AuditListRow, listAudits } from "@/lib/business-audit/load";
+-import { parseId } from "@/lib/data/load";
+-import { dayWords, formatDateTime } from "@/lib/format";
++import { canManageBilling, getMemberRoles, parseId } from "@/lib/data/load";
++import { dayIn, formatDateTime } from "@/lib/format";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ export const metadata = { title: "Audits" };
+ 
+ // A prospect audit's state on the list (Audit Task 8): running with its count of automated checks finished, ready for review, reviewed.
+-function AuditState({ audit }: { audit: AuditListRow }) {
++function AuditState({ audit, zone }: { audit: AuditListRow; zone: string }) {
+   if (audit.status === "running") {
+     return <Chip tone="info"><LoaderCircle aria-hidden="true" />Running: {audit.automated.done} of {audit.automated.total} checks done</Chip>;
+   }
+   if (audit.status === "review") return <Chip tone="warning"><CircleAlert aria-hidden="true" />Ready for review</Chip>;
+-  if (audit.status === "done") return <Chip tone="success"><CircleCheck aria-hidden="true" />Reviewed{audit.reviewedAt ? ` ${dayWords(audit.reviewedAt)}` : ""}</Chip>;
++  if (audit.status === "done") return <Chip tone="success"><CircleCheck aria-hidden="true" />Reviewed{audit.reviewedAt ? ` ${dayIn(audit.reviewedAt, zone)}` : ""}</Chip>;
+   return <Chip tone="danger"><CircleAlert aria-hidden="true" />Could not finish</Chip>;
+ }
+ 
+-// The audits of Trifecta's own account (Audit Task 8; spec §9): every audit by company, newest first, with its state and its open gaps.
++// The audits of Trifecta's own account (Audit Task 8; spec §9): every audit by company, newest first, with its state and its open gaps; for
++// owners and admins, this month's costs (Audit Task 15).
+ export default async function AuditsPage({ params }: PageProps<"/clients/[clientId]/business-audits">) {
+   const clientId = parseId((await params).clientId);
+-  const client = await auditClient(clientId);
+-  const audits = await listAudits(await createServerSupabase(), clientId);
++  const [client, roles, supabase] = await Promise.all([auditClient(clientId), getMemberRoles(), createServerSupabase()]);
++  const admin = canManageBilling(roles, client.agency_id);
++  const [audits, costs] = await Promise.all([listAudits(supabase, clientId), admin ? loadAuditCosts(supabase, clientId, client.agency_id) : null]);
+   const base = `/clients/${clientId}/business-audits`;
+   return (
+     <div className="flex flex-col gap-6">
+@@ -54,12 +58,13 @@ export default async function AuditsPage({ params }: PageProps<"/clients/[client
+                 </span>
+               ),
+             },
+-            { header: "Status", phone: "below", cell: (a) => <AuditState audit={a} /> },
++            { header: "Status", phone: "below", cell: (a) => <AuditState audit={a} zone={client.timezone} /> },
+             { header: "Open gaps", phone: "meta", num: true, unit: (a) => (a.gaps === 1 ? "open gap" : "open gaps"), cell: (a) => a.gaps },
+             { header: "Started", phone: "meta", cell: (a) => formatDateTime(a.startedAt, client.timezone) },
+           ]}
+         />
+       )}
++      {costs && <CostPanel costs={costs} />}
+     </div>
+   );
+ }
+diff --git a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/proposal/page.tsx b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/proposal/page.tsx
+index 496130f5..73d828f7 100644
+--- a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/proposal/page.tsx
++++ b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/proposal/page.tsx
+@@ -3,9 +3,12 @@ import { PageHeader } from "@/components/page-header";
+ import { Collapsible } from "@/components/collapsible";
+ import { ProposalEditor } from "@/components/proposal-editor";
+ import { ProposalView } from "@/components/proposal-view";
++import { loadAuditForProposal } from "@/lib/business-audit/for-proposal";
+ import { stripeConfigured } from "@/lib/connectors/stripe/client";
+ import { canManageBilling, getClient, getMemberRoles, one, parseId, row } from "@/lib/data/load";
++import { dayIn } from "@/lib/format";
+ import { readProposalView } from "@/lib/proposals/build";
++import { CATALOG } from "@/lib/proposals/catalog";
+ import { draftSchema, prefillDraft } from "@/lib/proposals/draft";
+ import { loadOffer, loadRoiPacks } from "@/lib/proposals/load";
+ import { versionDays } from "@/lib/proposals/status";
+@@ -47,6 +50,11 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
+     ? stored.data
+     : prefillDraft({ business: one(deal.companies)?.name ?? "", person: [contact?.first_name, contact?.last_name].filter(Boolean).join(" "), custom }, packs);
+   const versions = [...(proposal?.proposal_versions ?? [])].sort((a, b) => b.version - a.version);
++  // Audit Task 14: the newest reviewed audit of this deal's business (for "Use audit findings") and the one the saved draft uses, read with
++  // the member's own session; only an audit of this deal's company or of the deal itself
++  const usedId = stored?.success ? stored.data.audit?.id : undefined;
++  const latest = await loadAuditForProposal(supabase, clientId, id, CATALOG);
++  const used = usedId === undefined ? null : usedId === latest?.id ? latest : await loadAuditForProposal(supabase, clientId, id, CATALOG, usedId);
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+@@ -63,6 +71,8 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
+         agencyName={agencyName}
+         today={today}
+         cardPayments={stripeConfigured() && agency?.alert_client_id === clientId} // review M5: the agency's own client only
++        audit={used}
++        latestAudit={latest && { audit: latest, reviewed: dayIn(latest.reviewed_at, client.timezone) }}
+       />
+ 
+       <section aria-labelledby="sent-versions-heading" className="flex flex-col gap-3">
+diff --git a/src/app/api/audit-worker/route.ts b/src/app/api/audit-worker/route.ts
+index 571e6957..7c24d735 100644
+--- a/src/app/api/audit-worker/route.ts
++++ b/src/app/api/audit-worker/route.ts
+@@ -1,13 +1,15 @@
+ import { auditServices } from "@/lib/business-audit/services";
+-import { runAuditWorker } from "@/lib/business-audit/server";
++import { removeListedEvidence, retentionHour, runAuditWorker } from "@/lib/business-audit/server";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { bearerMatches, failureCode } from "@/lib/sync/worker";
+ 
+ // The audit worker (Audit Task 7; spec §4.2). pg_cron calls it every minute (migration business_audit_worker) with
+ // `Authorization: Bearer <WORKER_SECRET>`. It is outside the proxy's session check (src/proxy.ts leaves every api/ path out), so the secret
+-// is the only thing that guards it. A run works AUDIT_BUDGET_MS (90 s): Google's speed test alone can take a minute (refresh §T7).
++// is the only thing that guards it. A run works AUDIT_BUDGET_MS (90 s): Google's speed test alone can take a minute (refresh §T7). In the
++// 03:00 UTC hour a run then removes the evidence files the database listed, for up to 10 s more (Audit Task 15, the daily pass).
+ export const maxDuration = 120;
++const REMOVE_BUDGET_MS = 10_000;
+ 
+ const reply = (error: string, status: number) => Response.json({ error }, { status });
+ 
+@@ -17,7 +19,13 @@ export async function POST(request: Request) {
+   if (!secret) return reply("Audit worker not configured", 500); // nothing more: not which variable, not what the caller sent
+   if (!bearerMatches(request.headers.get("authorization"), secret)) return reply("Unauthorized", 401);
+   try {
+-    return Response.json(await runAuditWorker({ admin: createAdminSupabase(), services: auditServices() }));
++    const result = await runAuditWorker({ admin: createAdminSupabase(), services: auditServices() });
++    if (retentionHour(Date.now())) {
++      // a failed listing is logged and left for the next run: it never fails the checks this run did
++      await removeListedEvidence({ admin: createAdminSupabase(), deadline: Date.now() + REMOVE_BUDGET_MS })
++        .catch((error: unknown) => console.error("audit evidence removal failed", { code: failureCode(error) }));
++    }
++    return Response.json(result);
+   } catch (error) {
+     console.error("audit worker failed", { code: error instanceof ProviderError ? error.code : failureCode(error) }); // the code only
+     return reply("Audit worker failed", 500);
+diff --git a/src/components/business-audit/audit-controls.tsx b/src/components/business-audit/audit-controls.tsx
+index b0a002fb..c7bcecce 100644
+--- a/src/components/business-audit/audit-controls.tsx
++++ b/src/components/business-audit/audit-controls.tsx
+@@ -125,7 +125,7 @@ export function DeleteAudit({ clientId, auditId, company }: { clientId: number;
+       >
+         <h2 id={titleId} className="section-title [overflow-wrap:anywhere]">Delete the audit of {company}?</h2>
+         {/* fix round 1, M9: stored screenshot files are removed by the retention pass (Task 15), not by the delete */}
+-        <p className="mt-2 text-sm">Its checks, findings and proof go now. Any screenshot files it saved stay in storage for now. The company and its deal stay.</p>
++        <p className="mt-2 text-sm">Its checks, findings and proof go now, and any screenshot files it saved leave storage within two days. The company and its deal stay.</p>
+         <FormError id="delete-audit-error" message={error} />
+         <div className="mt-4 flex justify-end gap-2">
+           <Button type="button" variant="ghost" onClick={() => dialog.current?.close()}>Cancel</Button>
+diff --git a/src/components/business-audit/cost-panel.tsx b/src/components/business-audit/cost-panel.tsx
+new file mode 100644
+index 00000000..3da84806
+--- /dev/null
++++ b/src/components/business-audit/cost-panel.tsx
+@@ -0,0 +1,60 @@
++import { dayWords, formatCount as count } from "@/lib/format";
++import { type AuditCosts, GOOGLE_PRICES } from "@/lib/business-audit/costs";
++import { formatMoney } from "@/lib/money";
++
++const fromMicrocents = (microcents: number) => formatMoney(microcents / 1_000_000);
++
++// The audit cost panel (Audit Task 15; spec §12) on the audits list, for owners and admins: this month's audits against the monthly limit,
++// the answer sample's measured cost, this account's AI use, and Google's calls by kind against its free amounts, each price with its source.
++export function CostPanel({ costs }: { costs: AuditCosts }) {
++  const { audits, answers, ai, google, view_cost_centicents: view } = costs;
++  return (
++    <section aria-labelledby="audit-costs" className="card flex min-w-0 flex-col gap-4 p-5">
++      <div className="flex flex-col gap-1">
++        <h2 id="audit-costs" className="section-title">Costs this month</h2>
++        <p className="meta">This calendar month in UTC, as the audit limit and Google count it. Only owners and admins see this.</p>
++      </div>
++      <dl className="grid gap-4 sm:grid-cols-3">
++        <div className="flex flex-col gap-1">
++          <dt className="meta">Audits started</dt>
++          <dd className="font-medium tabular-nums">{`${count(audits.started)} of ${count(audits.cap)}`}</dd>
++          <dd className="meta">The monthly limit; deleted audits still count.</dd>
++        </div>
++        <div className="flex flex-col gap-1">
++          <dt className="meta">Assistant answers, per audit</dt>
++          <dd className="font-medium tabular-nums">{answers.average_microcents === null ? "None ran yet" : `About ${fromMicrocents(answers.average_microcents)}`}</dd>
++          <dd className="meta">{answers.samples === 0 ? "Measured once a sample runs." : `Measured on ${count(answers.samples)} ${answers.samples === 1 ? "sample" : "samples"}: the AI and its searches.`}</dd>
++        </div>
++        <div className="flex flex-col gap-1">
++          <dt className="meta">AI use on this account</dt>
++          <dd className="font-medium tabular-nums">
++            {ai.cap_cents === null ? fromMicrocents(ai.used_microcents) : `${fromMicrocents(ai.used_microcents)} of the ${formatMoney(ai.cap_cents)} monthly limit`}
++          </dd>
++          <dd className="meta">Every AI feature of this account, the answer sample&apos;s searches included.</dd>
++        </div>
++      </dl>
++      <div className="flex flex-col gap-2">
++        <h3 className="text-sm font-medium">Google calls</h3>
++        <ul className="flex flex-col divide-y rounded-md border">
++          {google.map((g) => (
++            <li key={g.sku} className="flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
++              <span className="font-medium [overflow-wrap:anywhere]">{g.name}</span>
++              <span className="text-sm tabular-nums">
++                {`${count(g.calls)} of ${count(g.free)} free calls; then ${formatMoney(g.cents_per_1000)} per 1,000. `}
++                <strong>{g.over ? `Billed now: about ${formatMoney(g.cents_per_1000 / 1000)} a call.` : "Free so far."}</strong>
++              </span>
++            </li>
++          ))}
++        </ul>
++        {view !== null && (
++          <p className="text-sm font-medium">{`Google data is now billed at about ${formatMoney(view / 100)} per view (the listing's details and the nearby places).`}</p>
++        )}
++        <p className="meta">
++          Free amounts and prices from{" "}
++          <a href={GOOGLE_PRICES.url} className="inline-flex min-h-6 items-center underline underline-offset-4 hover:no-underline">Google&apos;s Maps pricing page</a>
++          {`, read ${dayWords(GOOGLE_PRICES.checked)}. Google counts each kind of call apart.`}
++        </p>
++      </div>
++    </section>
++  );
++}
+diff --git a/src/components/proposal-editor.tsx b/src/components/proposal-editor.tsx
+index b07c7080..17595dea 100644
+--- a/src/components/proposal-editor.tsx
++++ b/src/components/proposal-editor.tsx
+@@ -9,6 +9,8 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+ import { saveProposalDraft, sendProposal } from "@/lib/actions/proposals";
++import { applyAuditToDraft, type AuditForProposal } from "@/lib/business-audit/for-proposal";
++import { plural } from "@/lib/format";
+ import { estimateRestsOnAssumption, type RoiInput } from "@/lib/packs/schema";
+ import { buildProposal, renderedEstimates } from "@/lib/proposals/build";
+ import { CATALOG, prefillCents, priceLabel } from "@/lib/proposals/catalog";
+@@ -45,12 +47,16 @@ type Props = {
+   today: string;
+   // Task 25: Trifecta's Stripe account is set up, so a send can add "Pay the setup fee"
+   cardPayments?: boolean;
++  // Audit Task 14: the reviewed audit the saved draft uses (null: none, or it no longer reads), and the newest reviewed audit of the deal's
++  // business with its review day in words, which "Use audit findings" applies. Both read through row-level security by the page.
++  audit?: AuditForProposal | null;
++  latestAudit?: { audit: AuditForProposal; reviewed: string } | null;
+ };
+ 
+ // The proposal editor (spec §3). The draft is sent as typed; the preview is built from it with the same builder and view as a send and the
+ // public page, so what is shown is what would be sent. Each field's id is its path in the save action's input ("draft.note"), so a field
+ // error lands under the right field; the builder's own figure errors show as the person types.
+-export function ProposalEditor({ clientId, opportunityId, proposalId, initial, storedInvalid, packs, offer, agencyName, today, cardPayments = false }: Props) {
++export function ProposalEditor({ clientId, opportunityId, proposalId, initial, storedInvalid, packs, offer, agencyName, today, cardPayments = false, audit: savedAudit = null, latestAudit = null }: Props) {
+   const router = useRouter();
+   // Destructured: the lint rule reads any property of an object that holds a ref as a ref read.
+   const { formRef: saveForm, busy: saving, error: saveError, fieldErrors: saveErrors, submit: submitSave } = useSubmit();
+@@ -64,11 +70,13 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
+   const [validUntil, setValidUntil] = useState(() => addDays(today, offer?.terms.validity_days ?? 30));
+   const [sent, setSent] = useState<{ version: number; link: string | null; earlier_link: "on" | "off" | null } | null>(null);
+   const [takePayment, setTakePayment] = useState(false);
++  const [audit, setAudit] = useState(savedAudit);
++  const [auditStatus, setAuditStatus] = useState("");
+ 
+   const id = savedId ?? proposalId;
+   const busy = saving || sending;
+   const pack = packs.find((p) => p.key === draft.pack_key) ?? null;
+-  const built = buildProposal({ number: id ?? 0, draft, pack, offer, agencyName, catalog: CATALOG, modules: MODULES, today });
++  const built = buildProposal({ number: id ?? 0, draft, pack, offer, agencyName, catalog: CATALOG, modules: MODULES, today, audit });
+   // The send uses the saved draft, so a change must be saved first (and a proposal exists only once saved).
+   const unsaved = id === null || savedDraft === null || JSON.stringify(draft) !== JSON.stringify(savedDraft);
+   const sendBlock = unsaved ? "Save your changes before sending" : (built.blockers[0] ?? null);
+@@ -130,6 +138,21 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
+   };
+   const question = (key: string) => `What is their figure for ${(inputs.get(key)?.label ?? key).toLowerCase()}?`;
+ 
++  // Audit Task 14 (spec §10.2): the audit's gaps lead as What we found and the tools it saw join Current tools; saved with the draft.
++  function applyAudit(latest: AuditForProposal) {
++    const next = applyAuditToDraft(draft, latest, CATALOG);
++    setAudit(latest);
++    setAuditStatus(`Added ${plural(next.audit!.found.length, "finding")} and ${plural(next.tools.length - draft.tools.length, "tool")} from the audit. Save to keep them.`);
++    moveRows((d) => {
++      d.audit = next.audit;
++      d.tools = next.tools;
++    }, "stop-audit");
++  }
++  function stopAudit() {
++    setAuditStatus("The audit findings are left out. Save to keep this.");
++    moveRows((d) => { d.audit = null; }, latestAudit ? "use-audit" : "draft.pack_key");
++  }
++
+   async function onSave(event: FormEvent<HTMLFormElement>) {
+     event.preventDefault();
+     setSaved(false);
+@@ -170,6 +193,27 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
+             </div>
+           </Group>
+ 
++          {(latestAudit || draft.audit) && (
++            <Group legend="Business check" hint="A reviewed audit of this business: its gaps lead the proposal as What we found, each with its proof, and the tools it saw join Current tools.">
++              {draft.audit && (
++                <p className="text-sm">
++                  {built.content?.found ? `Using ${plural(built.content.found.items.length, "finding")} from the audit.` : "The audit findings this draft uses cannot be read now."}
++                </p>
++              )}
++              <div className="flex flex-wrap gap-3">
++                {latestAudit && draft.audit?.id !== latestAudit.audit.id && (
++                  <Button id="use-audit" type="button" variant="outline" size="sm" onClick={() => applyAudit(latestAudit.audit)}>
++                    {`Use audit findings (reviewed ${latestAudit.reviewed})`}
++                  </Button>
++                )}
++                {draft.audit && (
++                  <Button id="stop-audit" type="button" variant="outline" size="sm" onClick={stopAudit}>Stop using the audit findings</Button>
++                )}
++              </div>
++              <p role="status" className="text-sm">{auditStatus}</p>
++            </Group>
++          )}
++
+           <div className="card grid gap-4 p-5 sm:grid-cols-2">
+             <SelectField
+               label="Industry"
+diff --git a/src/components/proposal-view.css b/src/components/proposal-view.css
+index b11fb799..a19d44fe 100644
+--- a/src/components/proposal-view.css
++++ b/src/components/proposal-view.css
+@@ -735,6 +735,15 @@
+   display: block;
+   font-weight: 600;
+ }
++/* Audit Task 14: What we found, one observed gap a row. */
++.pv-found {
++  margin-top: 1rem;
++  max-width: 52rem;
++}
++.pv-found li {
++  padding: 0.75rem 0;
++  border-top: 1px solid var(--border);
++}
+ .pv-actions {
+   margin-top: 2rem;
+   display: flex;
+@@ -1173,6 +1182,7 @@
+   .pv-plan,
+   .pv-np,
+   .pv-steps li,
++  .pv-found li,
+   .pv-sources li,
+   .pv-choice,
+   .pv-sign {
+diff --git a/src/components/proposal-view.tsx b/src/components/proposal-view.tsx
+index ed053969..8aef7c60 100644
+--- a/src/components/proposal-view.tsx
++++ b/src/components/proposal-view.tsx
+@@ -1,6 +1,6 @@
+ import Image from "next/image";
+ import type { CSSProperties, ReactNode } from "react";
+-import { NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
++import { FOUND_TITLE, NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
+ import { labelWord, pct, showValue, usd, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
+ import { dayWords } from "@/lib/format";
+ import { type PlanKey, usdExact } from "@/lib/proposals/offer";
+@@ -25,6 +25,8 @@ const LEGEND = [
+   ["Assumption", "a number we chose; replace it with yours."],
+   ["Computed", "arithmetic on the numbers shown, with its formula."],
+ ] as const;
++// Audit Task 14: a proposal with "What we found" also explains its label.
++const SEEN = ["Seen", "something we observed on your site, in a test or on a public listing."] as const;
+ 
+ const LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+ type Level = (typeof LEVELS)[number];
+@@ -334,9 +336,10 @@ export function ProposalView({
+     </div>
+   );
+ 
+-  const { money, software, time, proof, options, guarantee } = c;
+-  // Sections are numbered in reading order; money is always 02, which "What we do not promise" cites as section 2.
+-  const order = ["needs", "money", "software", "time", ...(proof ? ["proof"] : []), ...(proposal && options ? ["options"] : []), ...(proposal && guarantee ? ["guarantee"] : []), "next-steps", "sources"];
++  const { found, money, software, time, proof, options, guarantee } = c;
++  // Sections are numbered in reading order; money is 02, which "What we do not promise" cites as section 2, or 03 after "What we found"
++  // (Audit Task 14), which the snapshot's own words then cite.
++  const order = [...(found ? ["found"] : []), "needs", "money", "software", "time", ...(proof ? ["proof"] : []), ...(proposal && options ? ["options"] : []), ...(proposal && guarantee ? ["guarantee"] : []), "next-steps", "sources"];
+   const no = (key: string) => order.indexOf(key) + 1;
+   const section = (key: string, title: string, body: ReactNode, className = "") => (
+     <section aria-labelledby={`${at}${key}`} className={className ? `pv-wrap pv-sec ${className}` : "pv-wrap pv-sec"}>
+@@ -471,7 +474,7 @@ export function ProposalView({
+           <div className="pv-key">
+             <Sub className="pv-serif pv-keyTitle">How to read the numbers</Sub>
+             <dl>
+-              {LEGEND.map(([term, meaning]) => (
++              {[...LEGEND, ...(found ? [SEEN] : [])].map(([term, meaning]) => (
+                 <div key={term}>
+                   <dt>{term}</dt>
+                   <dd>{meaning}</dd>
+@@ -487,6 +490,24 @@ export function ProposalView({
+           </aside>
+         )}
+ 
++        {/* Audit Task 14: the reviewed audit's gaps, each with its label and its source. */}
++        {found &&
++          section(
++            "found",
++            FOUND_TITLE,
++            <>
++              <p>{`What we observed when we checked your business on ${day(found.checked_on)}.`}</p>
++              <ul className="pv-found">
++                {found.items.map((item, i) => (
++                  <li key={i}>
++                    {item.sentence} <span className="pv-lb">Seen</span> {cite(item.source)}
++                  </li>
++                ))}
++              </ul>
++            </>,
++            "pv-first",
++          )}
++
+         {section(
+           "needs",
+           SECTION_TITLES.needs,
+@@ -530,7 +551,7 @@ export function ProposalView({
+               ))}
+             </tbody>
+           </table>,
+-          "pv-first",
++          found ? "" : "pv-first",
+         )}
+ 
+         {/* Reading order (and so source order): counted rows, one-time, total, gross profit, break-even, planned rows last. */}
+diff --git a/src/lib/actions/proposals.ts b/src/lib/actions/proposals.ts
+index 2294d450..6cb31641 100644
+--- a/src/lib/actions/proposals.ts
++++ b/src/lib/actions/proposals.ts
+@@ -2,6 +2,7 @@
+ 
+ import { z } from "zod";
+ import { ProviderError } from "@/lib/automation/errors";
++import { loadAuditForProposal } from "@/lib/business-audit/for-proposal";
+ import { stripeClient, stripeConfigured } from "@/lib/connectors/stripe/client";
+ import { retireSetupFeeLink, setupFeeLink } from "@/lib/connectors/stripe/platform";
+ import { NO_STRIPE_PACKS } from "@/lib/payments/provider";
+@@ -88,10 +89,16 @@ export async function sendProposal(input: {
+ 
+     const draft = draftSchema.safeParse(row.draft);
+     if (!draft.success) throw fail("Open the editor and save the proposal again.");
+-    const [packs, offer] = await Promise.all([loadRoiPacks(supabase), loadOffer(supabase, row.clients.agency_id)]);
++    // Audit Task 14: the reviewed audit the draft names, read with the member's own session (row-level security) before any service-role
++    // call (the link below), and only an audit of this deal's business or of the deal (pinned in admin-client-guard.test.ts)
++    const [packs, offer, audit] = await Promise.all([
++      loadRoiPacks(supabase),
++      loadOffer(supabase, row.clients.agency_id),
++      draft.data.audit ? loadAuditForProposal(supabase, row.client_id, row.opportunity_id, CATALOG, draft.data.audit.id) : null,
++    ]);
+     const pack = packs.find((p) => p.key === draft.data.pack_key) ?? null;
+     const build = (pay: { id: string; url: string } | null) =>
+-      buildProposal({ number: row.id, draft: draft.data, pack, offer, agencyName: row.clients.agencies.name, catalog: CATALOG, modules: MODULES, today, payUrl: pay?.url ?? null, payLinkId: pay?.id ?? null });
++      buildProposal({ number: row.id, draft: draft.data, pack, offer, agencyName: row.clients.agencies.name, catalog: CATALOG, modules: MODULES, today, payUrl: pay?.url ?? null, payLinkId: pay?.id ?? null, audit });
+     let { content, blockers } = build(null);
+     if (blockers[0] || !content) throw fail(blockers[0] ?? "Open the editor and save the proposal again.");
+     // carry 12 (Task 25 review M4): the newest version sent so far loses its payment link before a new version is made, so a superseded
+diff --git a/src/lib/business-audit/costs.ts b/src/lib/business-audit/costs.ts
+new file mode 100644
+index 00000000..d34cff6d
+--- /dev/null
++++ b/src/lib/business-audit/costs.ts
+@@ -0,0 +1,83 @@
++// The audit cost panel (Audit Task 15; spec §12; plan refresh §2 V1, §4): what the audits cost this calendar month (UTC, as the cap, the
++// Google meter and the AI use count it), for the agency's owners and admins. Read with the member's own session (row-level security):
++// staff read none of it. Every price and free amount is Google's, read on its pricing page on the date it carries [R]; nothing is a guess.
++import type { Supabase } from "@/lib/actions/common";
++import { AUDIT_MONTHLY_CAP } from "./thresholds";
++
++// [R 2026-10-22] https://developers.google.com/maps/billing-and-pricing/pricing (page updated 2026-10-21; refresh §2 V1)
++export const GOOGLE_PRICES = {
++  url: "https://developers.google.com/maps/billing-and-pricing/pricing",
++  checked: "2026-10-22",
++  skus: [
++    { sku: "places_text_search_pro", name: "Finding the listing (Text Search Pro)", free: 5_000, cents_per_1000: 3_200 },
++    { sku: "places_details_enterprise", name: "Listing details (Place Details Enterprise)", free: 1_000, cents_per_1000: 2_000 },
++    { sku: "places_text_search_enterprise", name: "Nearby places (Text Search Enterprise)", free: 1_000, cents_per_1000: 3_500 },
++  ],
++} as const;
++// One "Show Google data" (or a printed report) asks for the listing's details and the nearby places once each (google.ts liveGoogle).
++const VIEW_SKUS: readonly string[] = ["places_details_enterprise", "places_text_search_enterprise"];
++
++export type AuditCosts = {
++  audits: { started: number; cap: number };
++  answers: { samples: number; average_microcents: number | null };
++  ai: { used_microcents: number; cap_cents: number | null };
++  google: { sku: string; name: string; calls: number; free: number; cents_per_1000: number; over: boolean }[];
++  // what one view of Google data now costs, in hundredths of a cent, once a SKU it uses is past its free amount; null inside them all
++  view_cost_centicents: number | null;
++};
++
++/** The panel's figures from this month's counts. Pure. */
++export function auditCosts(counts: {
++  started: number; deleted: number; answers: number[]; ai_used_microcents: number; ai_cap_cents: number | null; usage: Record<string, number>;
++}): AuditCosts {
++  const google = GOOGLE_PRICES.skus.map((s) => {
++    const calls = counts.usage[s.sku] ?? 0;
++    return { sku: s.sku, name: s.name, calls, free: s.free, cents_per_1000: s.cents_per_1000, over: calls >= s.free };
++  });
++  const viewOver = google.filter((g) => VIEW_SKUS.includes(g.sku) && g.over);
++  const spent = counts.answers.filter((c) => c > 0);
++  return {
++    // as BA003 counts them: audits started this month, the deleted ones too
++    audits: { started: counts.started + counts.deleted, cap: AUDIT_MONTHLY_CAP },
++    answers: { samples: spent.length, average_microcents: spent.length === 0 ? null : Math.round(spent.reduce((a, b) => a + b, 0) / spent.length) },
++    ai: { used_microcents: counts.ai_used_microcents, cap_cents: counts.ai_cap_cents },
++    google,
++    // a price per 1,000 calls in cents is a price per call in hundredths of a cent, one call of each SKU a view
++    view_cost_centicents: viewOver.length === 0 ? null : viewOver.reduce((sum, g) => sum + g.cents_per_1000 / 10, 0),
++  };
++}
++
++const monthStart = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
++const fail = (what: string, error: { code?: string }) => new Error(`could not load ${what} (database error ${error.code ?? "unknown"})`);
++
++/** This month's counts for the agency of the own account `clientId`, read with the member's own session. */
++export async function loadAuditCosts(supabase: Supabase, clientId: number, agencyId: number, now = new Date()): Promise<AuditCosts> {
++  const start = monthStart(now);
++  const since = start.toISOString();
++  const month = since.slice(0, 10);
++  const [audits, deleted, answers, ai, settings, usage] = await Promise.all([
++    supabase.from("business_audits").select("id, clients!inner(agency_id)", { count: "exact", head: true }).eq("clients.agency_id", agencyId).gte("started_at", since),
++    supabase.from("audit_log").select("before").eq("agency_id", agencyId).eq("action", "business_audit.deleted").gte("created_at", since),
++    supabase.from("business_audit_checks").select("cost_microcents").eq("client_id", clientId).eq("check_key", "answers").gt("cost_microcents", 0).gte("updated_at", since),
++    supabase.from("ai_usage").select("cost_microcents").eq("client_id", clientId).eq("month", month).maybeSingle(),
++    supabase.from("messaging_settings").select("ai_monthly_cap_cents").eq("client_id", clientId).maybeSingle(),
++    supabase.from("business_audit_usage").select("sku, calls").eq("agency_id", agencyId).eq("month", month),
++  ]);
++  for (const [what, read] of [["the audits", audits], ["the deleted audits", deleted], ["the answer samples", answers], ["the AI use", ai],
++    ["the AI limit", settings], ["the Google use", usage]] as const) {
++    if (read.error) throw fail(what, read.error);
++  }
++  // a deleted audit counts in the month it started (BA003's rule)
++  const deletedThisMonth = (deleted.data ?? []).filter((row) => {
++    const started = (row.before as { started_at?: unknown } | null)?.started_at;
++    return typeof started === "string" && Date.parse(started) >= start.getTime();
++  }).length;
++  return auditCosts({
++    started: audits.count ?? 0,
++    deleted: deletedThisMonth,
++    answers: (answers.data ?? []).map((c) => Number(c.cost_microcents)),
++    ai_used_microcents: Number(ai.data?.cost_microcents ?? 0),
++    ai_cap_cents: settings.data?.ai_monthly_cap_cents ?? null,
++    usage: Object.fromEntries((usage.data ?? []).map((u) => [u.sku, u.calls])),
++  });
++}
+diff --git a/src/lib/business-audit/for-proposal.ts b/src/lib/business-audit/for-proposal.ts
+new file mode 100644
+index 00000000..b0d52376
+--- /dev/null
++++ b/src/lib/business-audit/for-proposal.ts
+@@ -0,0 +1,89 @@
++// The proposal feed (Audit Task 14; spec §10; plan refresh §T14): a reviewed audit's gaps and the tools it saw, for the proposal of the same
++// business's deal. Only a frozen report feeds a proposal: its gaps and their sources are the ones auditFactsCheck passed at review, never a
++// gap the reviewer dismissed and never a live Google value (spec §7: those are written nowhere, so no frozen report holds one). The audit is
++// read with the member's own session (row-level security), and only an audit of the deal's own company or of the deal itself, so one
++// prospect's audit never reaches another prospect's proposal. The proposal recomputes savings from the tools with its own rules (spec §10.5).
++import { z } from "zod";
++import type { Supabase } from "@/lib/actions/common";
++import type { CatalogRow } from "@/lib/proposals/catalog";
++import type { ProposalDraft } from "@/lib/proposals/draft";
++import type { SourceRef } from "@/lib/proposals/figures";
++import { lowestRow, REPORT_CAPS } from "./report";
++
++export type AuditForProposal = {
++  id: number;
++  checked_on: string; // the audit's day in the account's zone, "YYYY-MM-DD"
++  reviewed_at: string;
++  // the frozen report's gaps, by its gap number, each with the source the report printed for it ("what we observed")
++  findings: { id: number; sentence: string; source: SourceRef }[];
++  tools: string[]; // the catalog row each priced tool of the report's save part starts from: its lowest priced row
++};
++
++const MAX_TOOLS = 30; // draftSchema's cap
++
++// The parts of a frozen report (AuditReport, report.ts) the feed reads; stored JSON is parsed, never trusted.
++const frozenSchema = z.object({
++  v: z.literal(1),
++  checked_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
++  lacks: z.array(z.object({ n: z.number().int().positive(), sentence: z.string().min(1).max(300), source: z.number().int().positive() })).max(REPORT_CAPS.lacks),
++  sources: z.array(z.object({ name: z.string(), url: z.string().nullable(), date: z.string().nullable(), kind: z.string().nullable() })),
++  save: z.array(z.object({ tool: z.string(), price: z.unknown() })),
++});
++const toolSchema = z.object({ name: z.string(), catalog: z.string() });
++
++/** The feed from a frozen report and the audit's open tool_seen findings ({ name, catalog }); null when the report does not read. Pure. */
++export function auditForProposal(id: number, reviewedAt: string, report: unknown, toolsSeen: unknown[], catalog: readonly CatalogRow[]): AuditForProposal | null {
++  const frozen = frozenSchema.safeParse(report);
++  if (!frozen.success) return null;
++  const { checked_on, lacks, sources, save } = frozen.data;
++  const findings = lacks.flatMap((l) => {
++    const source = sources[l.source - 1];
++    return source ? [{ id: l.n, sentence: l.sentence, source }] : [];
++  });
++  const priced = new Set(save.filter((s) => s.price !== null && s.price !== undefined).map((s) => s.tool));
++  const tools: string[] = [];
++  for (const raw of toolsSeen) {
++    const seen = toolSchema.safeParse(raw);
++    if (!seen.success || !priced.has(seen.data.name)) continue;
++    const row = lowestRow(catalog, seen.data.catalog);
++    if (row && !tools.includes(row.id)) tools.push(row.id);
++  }
++  return { id, checked_on, reviewed_at: reviewedAt, findings, tools };
++}
++
++/**
++ * "Use audit findings" (spec §10.2): the draft takes the audit and every gap of its frozen report (the report's top gaps by severity, at
++ * most 6), and each priced tool it saw as a catalog row at the catalog price (PG's prefill rule then decides what shows), skipping a tool
++ * already listed by any plan or by name. The missed-call test is left as it is: one or two test calls are anecdotes, and the proposal's test
++ * would print them as a share of calls not answered (spec §5.5; auditFactsCheck refuses a rate made from test calls). Pure.
++ */
++export function applyAuditToDraft(draft: ProposalDraft, audit: AuditForProposal, catalog: readonly CatalogRow[]): ProposalDraft {
++  const toolOf = (id: string | null) => catalog.find((r) => r.id === id)?.tool ?? null;
++  const listed = new Set(draft.tools.map((t) => (toolOf(t.catalog_id) ?? t.name).trim().toLowerCase()).filter(Boolean));
++  const tools = [...draft.tools];
++  for (const id of audit.tools) {
++    const name = toolOf(id)?.toLowerCase();
++    if (!name || listed.has(name) || tools.length >= MAX_TOOLS) continue;
++    listed.add(name);
++    tools.push({ catalog_id: id, name: "", plan: "", quantity: 1, monthly: null, modules: [] });
++  }
++  return { ...draft, audit: { id: audit.id, found: audit.findings.map((f) => f.id).slice(0, REPORT_CAPS.lacks) }, tools };
++}
++
++/**
++ * The deal's reviewed audit, read with the member's own session: the one with `auditId`, or the newest reviewed one when it is left out.
++ * Only an audit of the deal's company or of the deal itself, in the same client; null when there is none.
++ */
++export async function loadAuditForProposal(supabase: Supabase, clientId: number, opportunityId: number, catalog: readonly CatalogRow[], auditId?: number): Promise<AuditForProposal | null> {
++  const { data: deal, error } = await supabase.from("opportunities").select("company_id").eq("client_id", clientId).eq("id", opportunityId).maybeSingle();
++  if (error) throw new Error(`could not load the deal (database error ${error.code ?? "unknown"})`);
++  if (!deal) return null;
++  const of = deal.company_id === null ? `opportunity_id.eq.${opportunityId}` : `company_id.eq.${Number(deal.company_id)},opportunity_id.eq.${opportunityId}`;
++  let query = supabase.from("business_audits").select("id, report, reviewed_at, business_audit_findings(key, status, tool)").eq("client_id", clientId).eq("status", "done").or(of);
++  if (auditId !== undefined) query = query.eq("id", auditId);
++  const { data: row, error: auditError } = await query.order("reviewed_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
++  if (auditError) throw new Error(`could not load the audit (database error ${auditError.code ?? "unknown"})`);
++  if (!row || !row.reviewed_at) return null;
++  const seen = (row.business_audit_findings ?? []).filter((f) => f.key === "tool_seen" && f.status === "open").map((f) => f.tool);
++  return auditForProposal(row.id, row.reviewed_at, row.report, seen, catalog);
++}
+diff --git a/src/lib/business-audit/report.ts b/src/lib/business-audit/report.ts
+index 657b56db..a3587c8e 100644
+--- a/src/lib/business-audit/report.ts
++++ b/src/lib/business-audit/report.ts
+@@ -72,6 +72,10 @@ const PROSPECT_REASONS: Record<string, string> = {
+ };
+ const shortUrl = (url: string) => (URL.canParse(url) ? `${new URL(url).host}${new URL(url).pathname === "/" ? "" : new URL(url).pathname}` : url);
+ 
++/** A tool's lowest priced catalog row (any plan, any basis), or null when the catalog prices none: the save part and the proposal feed. */
++export const lowestRow = (catalog: readonly CatalogRow[], tool: string): CatalogRow | null =>
++  catalog.filter((r) => r.tool === tool && r.price_cents !== null).reduce<CatalogRow | null>((low, r) => (low === null || r.price_cents! < low.price_cents! ? r : low), null);
++
+ // What a person saw, by the check it belongs to (spec §4.4: the person's log is the source).
+ const PERSON_SOURCES: Partial<Record<string, string>> = {
+   response: "Our test calls and texts", booking: "Our test calls and texts", reviews: "What we saw on your Google listing", ads: "What we saw in the public ad libraries",
+@@ -126,8 +130,7 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
+     const t = f.tool!;
+     if (save.some((s) => s.tool === t.name)) continue;
+     const seenOn = f.evidence[0]?.url ? shortUrl(f.evidence[0].url) : "your site";
+-    const rows = t.catalog ? catalog.filter((r) => r.tool === t.catalog && r.price_cents !== null) : [];
+-    const lowest = rows.reduce<CatalogRow | null>((low, r) => (low === null || r.price_cents! < low.price_cents! ? r : low), null);
++    const lowest = t.catalog ? lowestRow(catalog, t.catalog) : null;
+     if (!lowest || lowest.basis === "NP") {
+       save.push({ tool: t.name, seen_on: seenOn, price: null, unit: "", per_user: false, price_label: "Not in our price list", counted: false, reason: "price not published" });
+       continue;
+diff --git a/src/lib/business-audit/server.ts b/src/lib/business-audit/server.ts
+index 923ed9b0..2c7209de 100644
+--- a/src/lib/business-audit/server.ts
++++ b/src/lib/business-audit/server.ts
+@@ -6,6 +6,7 @@
+ //  * speed asks Google's speed test only for a page the reader reads (robots.txt open, not refused), and keeps its screenshot in the
+ //    audit's own folder.
+ // Logs carry codes and ids only: no address, no page text, no key (spec §14).
++// Task 15: the cron's runs in the 03:00 UTC hour also remove the evidence files the database listed (removeListedEvidence).
+ import "server-only";
+ import { randomUUID } from "node:crypto";
+ import type { SupabaseClient } from "@supabase/supabase-js";
+@@ -30,6 +31,7 @@ import { type AuditServices, auditServices } from "./services";
+ import { findWords } from "./signals";
+ import { siteFindings, socialProfiles } from "./site-rules";
+ import { speedFindings } from "./speed";
++import { REMOVE_BATCH, RETENTION_HOUR_UTC } from "./thresholds";
+ 
+ type Admin = SupabaseClient<Database>;
+ type Claimed = Database["public"]["Functions"]["business_audit_claim"]["Returns"][number];
+@@ -304,6 +306,43 @@ export async function runAuditWorker({ admin, services, budgetMs = AUDIT_BUDGET_
+   return { claimed: done.length, saved: saved.filter(Boolean).length };
+ }
+ 
++// ---------------------------------------------------------------- the daily retention pass (Audit Task 15; spec §9)
++
++/** True in the UTC hour whose worker runs remove the listed evidence files: after audit-evidence-retention (03:05) and the purge (03:41). */
++export const retentionHour = (at: number): boolean => new Date(at).getUTCHours() === RETENTION_HOUR_UTC;
++
++/**
++ * Removes the evidence files the database listed (business_audit_removals_due: the 13-month expiry, a purged client's folder, the orphans)
++ * through the Storage API, then drops them for each client through scopedDb (business_audit_removals_done drops a path only once its
++ * object is gone, so a missing object counts as removed). A Storage error leaves every row listed for the next run; running twice removes
++ * nothing twice. Stops at `deadline`. Logs carry a client id, a status or a code, never a path. Returns how many paths were dropped.
++ */
++export async function removeListedEvidence({ admin, deadline, now = Date.now }: { admin: Admin; deadline: number; now?: () => number }): Promise<number> {
++  let removed = 0;
++  while (now() <= deadline) {
++    const { data: due, error } = await admin.rpc("business_audit_removals_due", { p_limit: REMOVE_BATCH });
++    if (error) throw new Error(`audit evidence removals: could not list the files (database error ${error.code})`);
++    const byClient = new Map<number, string[]>();
++    // a listed path is in its own client's folder (the list's own check); anything else is skipped, never removed
++    for (const { client_id, storage_path } of due ?? []) if (storage_path.startsWith(`${client_id}/`)) byClient.set(client_id, [...(byClient.get(client_id) ?? []), storage_path]);
++    if (byClient.size === 0) break;
++    const { error: removeError } = await admin.storage.from("audit-evidence").remove([...byClient.values()].flat());
++    if (removeError) {
++      console.error("audit evidence files not removed", { status: "status" in removeError ? removeError.status : undefined });
++      break;
++    }
++    let dropped = 0;
++    for (const [clientId, paths] of byClient) {
++      const { data, error: doneError } = await scopedDb(admin, clientId).rpc("business_audit_removals_done", { p_paths: paths });
++      if (doneError) console.error("audit evidence removals not dropped", { client: clientId, code: doneError.code });
++      else dropped += data ?? 0;
++    }
++    removed += dropped;
++    if (dropped === 0 || (due ?? []).length < REMOVE_BATCH) break; // nothing moved, or nothing more listed: the next run goes on
++  }
++  return removed;
++}
++
+ /**
+  * A run after an audit starts (site checks only), so its first results show within the minute; the cron run does the rest. It runs in
+  * after(), within the start page's maxDuration (business-audits/new/page.tsx).
+diff --git a/src/lib/business-audit/thresholds.ts b/src/lib/business-audit/thresholds.ts
+index d331bebb..cf283f90 100644
+--- a/src/lib/business-audit/thresholds.ts
++++ b/src/lib/business-audit/thresholds.ts
+@@ -40,3 +40,13 @@ export const TEXT_SLOW_MINUTES = 60;
+ export const REVIEWS_REPLY_SHARE_MIN = 0.5;
+ export const REVIEWS_STALE_DAYS = 90;
+ export const SOCIAL_INACTIVE_DAYS = 30;
++
++// [A] spec §9 and §11 (Audit Task 15): screenshots and quotes older than 13 months leave (the engine keeps run logs 13 months, EN Decision
++// 5), and outbound checks a gap again before quoting it once it was measured more than 30 days ago (OB's own assumption). The migration
++// business_audit_contract holds the same numbers in SQL (business_audit_retention, business_audit_findings_for_company).
++export const RETENTION_MONTHS = 13;
++export const FINDING_RECHECK_DAYS = 30;
++// [A] the worker's runs in this UTC hour remove the evidence files the database listed (audit-evidence-retention lists them at 03:05,
++// the client purge at 03:41), up to 200 a call, as the vault's daily run does.
++export const RETENTION_HOUR_UTC = 3;
++export const REMOVE_BATCH = 200;
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 186810b4..c4b7eb50 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3782,6 +3782,11 @@ isOneToOne: false
+ "business_audit_finding_dismiss":
+ { Args: { "p_client_id": number,"p_dismiss": boolean,"p_finding_id": number,"p_reason": string }; Returns: undefined
+                            },
++"business_audit_findings_for_company":
++{ Args: { "p_client_id": number,"p_company_id": number }; Returns: {
++              "audit_id": number,"check_key": string,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"sentence": string,"severity": number,"stale": boolean,"v": number
++            }[]
++                           },
+ "business_audit_findings_replace":
+ { Args: { "p_audit_id": number,"p_check_key": string,"p_client_id": number,"p_findings": Json }; Returns: undefined
+                            },
+@@ -3791,6 +3796,14 @@ isOneToOne: false
+ "business_audit_optout_set":
+ { Args: { "p_agency_id": number,"p_domain": string,"p_on": boolean,"p_reason": string }; Returns: undefined
+                            },
++"business_audit_removals_done":
++{ Args: { "p_client_id": number,"p_paths": (string)[] }; Returns: number
++                           },
++"business_audit_removals_due":
++{ Args: { "p_limit": number }; Returns: {
++              "client_id": number,"storage_path": string
++            }[]
++                           },
+ "business_audit_review":
+ { Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json,"p_user_id": string }; Returns: undefined
+                            },
+diff --git a/src/lib/proposals/build.ts b/src/lib/proposals/build.ts
+index fe071fa1..df9f584d 100644
+--- a/src/lib/proposals/build.ts
++++ b/src/lib/proposals/build.ts
+@@ -1,3 +1,4 @@
++import type { AuditForProposal } from "@/lib/business-audit/for-proposal";
+ import { ROI_UNITS } from "@/lib/packs/schema";
+ import { addDays } from "@/lib/time";
+ import { BASIS_WORDS, CATALOG_CHECKED, catalogStale, type CatalogRow } from "./catalog";
+@@ -45,9 +46,15 @@ export const SECTION_TITLES = {
+ } as const;
+ // PG2b: a section that renders only when filled, between Time given back and Your options.
+ export const PROOF_TITLE = "See it working";
++// Audit Task 14 (spec §10.4): a section that renders only when the snapshot has it, first.
++export const FOUND_TITLE = "What we found";
+ export const PLANNED_HEADING = "When these ship (not counted)";
+ export const NOT_PROMISED =
+   "We do not promise a number of jobs, revenue or return on this fee. Those depend on your prices, your team and your market. The figures in section 2 are estimates from your numbers and industry benchmarks, and we label them that way.";
++// Audit Task 14: "What we found" leads, so the money section is 03.
++export const NOT_PROMISED_AFTER_FOUND = NOT_PROMISED.replace("section 2", "section 3");
++// The draft names an audit that no longer reads (deleted, or not this deal's business): the proposal goes without "What we found".
++export const AUDIT_GONE = 'The audit findings this draft uses can no longer be read, so "What we found" is left out. Use the audit findings again, or stop using them.';
+ export const NO_GUARANTEE_YET = "No operating guarantee is offered yet, because the services it measures are not live.";
+ export const NO_SOFTWARE = "No current software was listed.";
+ export const NO_TIME = "Time given back needs your team's hours.";
+@@ -55,6 +62,8 @@ export const TEXTING_WAIT = "Texting starts once the carriers approve your regis
+ export const DEAD_LINK_MESSAGE = "This proposal link is no longer active. Ask the person who sent it for a new one.";
+ 
+ const TEST_KIND = "test calls we placed";
++// Audit Task 14 (spec §10.3): a gap a reviewed audit observed, cited to the source its frozen report printed.
++const OBSERVED_KIND = "what we observed";
+ 
+ export type ModuleStatus = { key: ModuleKey; name: string; status: "live" | "planned"; delivered_on: "trifecta" | "managed_stack" | null; roadmap: string };
+ // PG17: live within `live_within_days` of signing, which holds for any signing day; `live_by` is the send day plus those days, the date for
+@@ -77,6 +86,9 @@ export type Action = { kind: "book_call"; label: string; url: string } | { kind:
+ export type ProposalContent = {
+   v: 1;
+   number: number;
++  // Audit Task 14 (spec §10.3): the reviewed audit's gaps the draft chose, each citing what we observed; the first numbered section. Absent
++  // from every snapshot made without an audit, so those read as before.
++  found?: { checked_on: string; items: { sentence: string; source: number }[] } | null;
+   mode: "proposal" | "breakdown";
+   prepared_for: { person: string; business: string };
+   prepared_by: string;
+@@ -106,7 +118,11 @@ export type ProposalContent = {
+   proposal_targets: { money: { key: string; need: string; base_cents: number }[]; money_total_base_cents: number | null; hours_base: number | null };
+ };
+ // `payUrl`: the setup fee's payment link when the send made one (Task 25); a proposal with options then offers it first.
+-export type BuildInput = { number: number; draft: ProposalDraft; pack: RoiPack | null; offer: AgencyOffer | null; agencyName: string; catalog: readonly CatalogRow[]; modules: ModuleRegistry; today: string; payUrl?: string | null; payLinkId?: string | null };
++// `audit`: the reviewed audit `draft.audit` names, read through row-level security by the caller (null when it does not read).
++export type BuildInput = {
++  number: number; draft: ProposalDraft; pack: RoiPack | null; offer: AgencyOffer | null; agencyName: string; catalog: readonly CatalogRow[]; modules: ModuleRegistry; today: string;
++  payUrl?: string | null; payLinkId?: string | null; audit?: AuditForProposal | null;
++};
+ export type BuildResult = { content: ProposalContent | null; warnings: string[]; blockers: string[]; figureErrors: Record<string, string> };
+ 
+ const mapRange = (r: Range, f: (l: Labelled, c: "conservative" | "base") => Labelled): Range => ({ conservative: f(r.conservative, "conservative"), base: f(r.base, "base") });
+@@ -155,7 +171,7 @@ export function planOption(
+   };
+ }
+ 
+-export function buildProposal({ number, draft, pack, offer, agencyName, catalog, modules, today, payUrl, payLinkId }: BuildInput): BuildResult {
++export function buildProposal({ number, draft, pack, offer, agencyName, catalog, modules, today, payUrl, payLinkId, audit = null }: BuildInput): BuildResult {
+   const mode = draft.include_options ? "proposal" : "breakdown";
+   const proposal = mode === "proposal";
+   const { plans, guarantee: promise, terms, annual_discount_bp } = offer ?? DEFAULT_OFFER;
+@@ -174,6 +190,15 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
+   const refs: SourceRef[] = [];
+   const cite: Cite = (ref) => refs.push(ref);
+   const { roi } = pack;
++  // 0. What we found (Audit Task 14): the chosen gaps of the audit the draft names, in the report's order, each citing its observed source.
++  // A gap number the audit does not have is dropped; an audit that no longer reads leaves the section out, with a warning.
++  let found: ProposalContent["found"] = null;
++  if (draft.audit) {
++    const chosen = new Set(draft.audit.found);
++    const items = audit?.id === draft.audit.id ? audit.findings.filter((f) => chosen.has(f.id)) : [];
++    if (audit?.id !== draft.audit.id) warnings.push(AUDIT_GONE);
++    else if (items.length > 0) found = { checked_on: audit.checked_on, items: items.map((f) => ({ sentence: f.sentence, source: cite({ ...f.source, kind: OBSERVED_KIND }) })) };
++  }
+   const { inputs, errors } = resolveInputs(roi, draft.figures, cite);
+   Object.assign(figureErrors, errors);
+   const typed = (key: "staff_hours" | "gross_margin", unit: "hours" | "share"): number | null => {
+@@ -322,11 +347,13 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
+     sources.push(ref);
+     return sources.length;
+   };
++  const lead = found ? 1 : 0; // What we found is section 1 when present, so the sections the headline names move down one
+   const shown = renumber(
+     {
++      ...(found && { found }),
+       headline: {
+-        money: total && mapRange(total, (l) => computed(floorTo100(l.value), "money", "Section 2 monthly total, rounded down to $100", l.kind)),
+-        hours: time && timeCounted ? mapRange(time.hours, (l) => computed(Math.floor(l.value), "hours", "Section 4, rounded down to whole hours", l.kind === "assumption" ? "assumption" : "computed")) : null,
++        money: total && mapRange(total, (l) => computed(floorTo100(l.value), "money", `Section ${2 + lead} monthly total, rounded down to $100`, l.kind)),
++        hours: time && timeCounted ? mapRange(time.hours, (l) => computed(Math.floor(l.value), "hours", `Section ${4 + lead}, rounded down to whole hours`, l.kind === "assumption" ? "assumption" : "computed")) : null,
+         software: software && software.stop.value > 0 ? software.stop : null,
+       },
+       needs,
+@@ -365,7 +392,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
+       ? {
+           metrics,
+           refund: metrics.length === 0 ? null : `If we miss ${metrics.length === 1 ? "it" : "either"} in a calendar month, measured from the system's own call and message logs, which you can see, that month's fee is refunded in full.`,
+-          not_promised: NOT_PROMISED,
++          not_promised: found ? NOT_PROMISED_AFTER_FOUND : NOT_PROMISED,
+         }
+       : null,
+     next_steps: {
+@@ -398,7 +425,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
+ const KINDS: ReadonlySet<unknown> = new Set<Kind>(["business", "sourced", "assumption", "computed"]);
+ const UNITS: ReadonlySet<unknown> = new Set(ROI_UNITS);
+ const LABEL_KEYS = new Set(["value", "unit", "kind", "source", "formula"]);
+-const CITABLE_KINDS: ReadonlySet<unknown> = new Set([null, TEST_KIND, BASIS_WORDS.V, BASIS_WORDS.D]);
++const CITABLE_KINDS: ReadonlySet<unknown> = new Set([null, TEST_KIND, OBSERVED_KIND, BASIS_WORDS.V, BASIS_WORDS.D]);
+ 
+ // The send's last check (spec §5): every number in the sections the prospect reads carries a label. `options` (the agency's own
+ // prices, F22a), `proposal_targets` and `what_if_keys` are not walked.
+@@ -440,7 +467,13 @@ export function factsCheck(content: ProposalContent): string[] {
+     }
+   };
+   for (const key of ["headline", "needs", "money", "software", "time", "proof"] as const) walk(content[key], key);
+-  // PG5a: a pack source (no kind), our own test, or a catalog price read on the vendor's page (V) or derived from such figures (D).
++  // Audit Task 14: every gap in What we found cites a listed source of what we observed
++  content.found?.items.forEach((item, i) => {
++    if (!listed(item.source)) problems.push(`found.items.${i}: a finding has no source`);
++    else if (content.sources[item.source - 1]!.kind !== OBSERVED_KIND) problems.push(`found.items.${i}: a finding cites a source that is not what we observed`);
++  });
++  // PG5a: a pack source (no kind), our own test, what a reviewed audit observed, or a catalog price read on the vendor's page (V) or
++  // derived from such figures (D).
+   content.sources.forEach((s, i) => {
+     if (!CITABLE_KINDS.has(s.kind)) problems.push(`sources.${i}: Source ${i + 1} is "${String(s.kind)}", which a proposal may not cite`);
+   });
+diff --git a/src/lib/proposals/draft.ts b/src/lib/proposals/draft.ts
+index 7633865d..84d83e5b 100644
+--- a/src/lib/proposals/draft.ts
++++ b/src/lib/proposals/draft.ts
+@@ -37,6 +37,9 @@ export type ProposalDraft = {
+   include_options: boolean;
+   note: string;
+   missed_call_test: MissedCallTest;
++  // Audit Task 14 (spec §10.1): the reviewed audit this proposal uses and the gap numbers of its frozen report shown as "What we found"
++  // (at most 6). Absent or null: none. The send reads the audit again through row-level security; the browser sends only these numbers.
++  audit?: { id: number; found: number[] } | null;
+ };
+ 
+ const chars = (max: number) => z.string().max(max, `Use ${max} characters or fewer`);
+@@ -103,6 +106,7 @@ export const draftSchema: z.ZodType<ProposalDraft> = z
+     include_options: z.boolean(),
+     note: chars(600),
+     missed_call_test: missedCallTestSchema,
++    audit: z.strictObject({ id: z.number().int().positive(), found: z.array(z.number().int().positive()).max(6) }).nullable().optional(),
+   })
+   .check((ctx) => {
+     const draft = ctx.value;
+diff --git a/supabase/migrations/20261024225552_business_audit_contract.sql b/supabase/migrations/20261024225552_business_audit_contract.sql
+new file mode 100644
+index 00000000..bee2c9b3
+--- /dev/null
++++ b/supabase/migrations/20261024225552_business_audit_contract.sql
+@@ -0,0 +1,161 @@
++-- Audit Task 15 (audit spec §9, §11; plan refresh §T15): the finding contract outbound (2e) reads, and the evidence files' retention.
++--  * public.business_audit_findings_for_company: the contract OB §3c asked for, version 1. The open gaps of the company's newest reviewed
++--    audit, each with its id, kind, severity, measured_at, its proof (evidence ids), its plain sentence (prospect-safe), its stable key
++--    (src/lib/business-audit/checks.ts FINDINGS; a key is never renamed or reused: a change of meaning is a new key) and check, and
++--    `stale` once measured more than 30 days ago (FINDING_RECHECK_DAYS: outbound checks again before quoting it). `v` is the contract's
++--    version: a change to these columns or their meaning is a new version. Live Google findings are never stored, so never in it.
++--    For members who reach the client (owners, admins and staff assigned to Trifecta's account), like every audit read.
++--  * Evidence files leave Storage the vault's way (20261017182834_vault_removals.sql, 20261017200203_vault_orphans.sql); the vault code is
++--    untouched. The database cannot remove an object (storage.protect_delete), so private.audit_evidence_removals lists them, filled by:
++--      - the 13-month expiry (spec §9; RETENTION_MONTHS): a screenshot's path and a quote older than 13 months are cleared, and the row
++--        stays, so its finding keeps its dated proof; the file it named is listed;
++--      - a clients after-delete trigger: the purge (private.purge_deleted_clients) deletes a client's rows by cascade and leaves its
++--        objects, so every object in its folder of the bucket is listed in the delete's own statement;
++--      - the orphan pass over audit-evidence/<client>/<audit>/<uuid>.<ext>: an object no evidence row names, whose audit is gone (a deleted
++--        audit or company) or that is more than a day old [A] (an upload begun and never recorded, a screenshot whose check was not saved).
++--    The expiry and the orphan pass run nightly at 03:05 UTC (audit-evidence-retention), and once here for the backlog. A client in Deleted
++--    (trash, restorable) is skipped by both. They read storage.objects as postgres, which needs rolbypassrls (docs/go-live.md §3), as the
++--    vault's passes do. The audit worker's runs in the 03:00 UTC hour (src/lib/business-audit/server.ts, removeListedEvidence) remove the
++--    listed objects through the Storage API with the service role, then business_audit_removals_done, for one client through scopedDb,
++--    drops each path whose object is gone. A Storage error keeps the rows, so the next run tries again; running twice removes nothing twice.
++
++-- ---------------------------------------------------------------- the finding contract
++
++create function public.business_audit_findings_for_company(p_client_id bigint, p_company_id bigint)
++returns table (v smallint, id bigint, kind text, severity smallint, measured_at timestamptz, evidence_ids bigint[], sentence text, key text, check_key text,
++               audit_id bigint, stale boolean)
++language plpgsql stable security definer set search_path = ''
++as $$
++begin
++  perform private.require_client_access(p_client_id);
++  return query
++  select 1::smallint, f.id, f.kind, f.severity, f.measured_at, f.evidence_ids, f.sentence, f.key, f.check_key, f.audit_id,
++         f.measured_at < now() - interval '30 days'
++  from public.business_audit_findings f
++  where f.client_id = p_client_id and f.kind = 'lack' and f.status = 'open'
++    and f.audit_id = (select a.id from public.business_audits a
++                      where a.client_id = p_client_id and a.company_id = p_company_id and a.status = 'done'
++                      order by a.reviewed_at desc, a.id desc limit 1)
++  order by f.severity desc, f.id;
++end;
++$$;
++revoke execute on function public.business_audit_findings_for_company(bigint, bigint) from public, anon;
++grant execute on function public.business_audit_findings_for_company(bigint, bigint) to authenticated;
++
++-- ---------------------------------------------------------------- the removal list
++
++-- '<client id>/<audit id>/<uuid>.<png|jpg|jpeg|webp>', the bucket's path shape (business_audit_evidence_storage_path_check)
++create table private.audit_evidence_removals (
++  storage_path text primary key,
++  client_id bigint not null,
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  constraint audit_evidence_removals_path_check check (
++    storage_path ~ '^[1-9][0-9]*/[1-9][0-9]*/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp)$'
++    and split_part(storage_path, '/', 1) = client_id::text)
++);
++create index audit_evidence_removals_client_idx on private.audit_evidence_removals (client_id, storage_path);
++create trigger set_updated_at before update on private.audit_evidence_removals for each row execute function private.set_updated_at();
++alter table private.audit_evidence_removals enable row level security; -- no policy: closed even if a grant ever slips
++revoke all on private.audit_evidence_removals from public, anon, authenticated, service_role;
++
++-- Once per delete statement: every object in each deleted client's own folder of the bucket. 'like <id>/%' never reaches another folder
++-- (an id is digits only, and the slash ends it), and the name must have the bucket's path shape.
++-- ponytail: a pattern from a column cannot use the name index, so each delete statement scans the bucket's objects once (the purge deletes
++-- one client a statement); a range on name collate "C" if the bucket grows into the millions.
++create function private.business_audit_clients_list_files() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  insert into private.audit_evidence_removals (storage_path, client_id)
++  select o.name, g.id
++  from gone g
++  join storage.objects o on o.bucket_id = 'audit-evidence' and o.name like g.id::text || '/%'
++  where o.name ~ ('^' || g.id::text || '/[1-9][0-9]*/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp)$')
++  on conflict (storage_path) do nothing;
++  return null;
++end;
++$$;
++revoke execute on function private.business_audit_clients_list_files() from public, anon, authenticated, service_role;
++create trigger business_audit_clients_list_files after delete on public.clients referencing old table as gone
++  for each statement execute function private.business_audit_clients_list_files();
++
++-- The nightly pass: the 13-month expiry, then the orphans. Returns how many objects it listed.
++create function private.business_audit_retention() returns int
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_count int;
++  v_orphans int;
++begin
++  -- RETENTION_MONTHS (spec §9): a screenshot's path and a quote older than 13 months go, and the file it named is listed; the row, its
++  -- date and its finding stay
++  with expired as (
++    select e.id, e.client_id, e.storage_path from public.business_audit_evidence e
++    where e.captured_at < now() - interval '13 months' and (e.storage_path is not null or e.quote is not null)
++      and not exists (select 1 from public.clients c where c.id = e.client_id and c.deleted_at is not null)
++    for update
++  ), cleared as (
++    update public.business_audit_evidence e set storage_path = null, quote = null from expired x where e.id = x.id
++    returning x.client_id, x.storage_path
++  )
++  insert into private.audit_evidence_removals (storage_path, client_id)
++  select c.storage_path, c.client_id from cleared c
++  where exists (select 1 from storage.objects o where o.bucket_id = 'audit-evidence' and o.name = c.storage_path)
++  on conflict (storage_path) do nothing;
++  get diagnostics v_count = row_count;
++  -- the orphans: no evidence row names the object, and its audit is gone or it is more than a day old [A]
++  insert into private.audit_evidence_removals (storage_path, client_id)
++  select o.name, split_part(o.name, '/', 1)::bigint
++  from storage.objects o
++  where o.bucket_id = 'audit-evidence'
++    and o.name ~ '^[1-9][0-9]{0,17}/[1-9][0-9]{0,17}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp)$'
++    and not exists (select 1 from public.business_audit_evidence e where e.storage_path = o.name)
++    and not exists (select 1 from public.clients c where c.id = split_part(o.name, '/', 1)::bigint and c.deleted_at is not null)
++    and (o.created_at < now() - interval '1 day'
++         or not exists (select 1 from public.business_audits a
++                        where a.client_id = split_part(o.name, '/', 1)::bigint and a.id = split_part(o.name, '/', 2)::bigint))
++  on conflict (storage_path) do nothing;
++  get diagnostics v_orphans = row_count;
++  return v_count + v_orphans;
++end;
++$$;
++revoke execute on function private.business_audit_retention() from public, anon, authenticated, service_role;
++
++-- Up to p_limit (at most 1000) objects to remove, every client's, by client: the worker's second cross-client call beside
++-- business_audit_claim (Ruling EN367; pinned in tests/unit/admin-client-guard.test.ts). A path an evidence row names again is never listed,
++-- nor one of a client in Deleted (it may be restored).
++create function public.business_audit_removals_due(p_limit int) returns table (client_id bigint, storage_path text)
++language sql stable security definer set search_path = ''
++as $$
++  select r.client_id, r.storage_path
++  from private.audit_evidence_removals r
++  where not exists (select 1 from public.business_audit_evidence e where e.storage_path = r.storage_path)
++    and not exists (select 1 from public.clients c where c.id = r.client_id and c.deleted_at is not null)
++  order by r.client_id, r.storage_path
++  limit least(greatest(p_limit, 0), 1000);
++$$;
++
++-- After the Storage API removed them: drops this client's listed paths among p_paths whose object is gone, and returns how many.
++create function public.business_audit_removals_done(p_client_id bigint, p_paths text[]) returns int
++language plpgsql volatile security definer set search_path = ''
++as $$
++declare
++  v_count int;
++begin
++  delete from private.audit_evidence_removals r
++  where r.client_id = p_client_id and r.storage_path = any (p_paths)
++    and not exists (select 1 from storage.objects o where o.bucket_id = 'audit-evidence' and o.name = r.storage_path);
++  get diagnostics v_count = row_count;
++  return v_count;
++end;
++$$;
++
++revoke execute on function public.business_audit_removals_due(int), public.business_audit_removals_done(bigint, text[]) from public, anon, authenticated;
++grant execute on function public.business_audit_removals_due(int), public.business_audit_removals_done(bigint, text[]) to service_role;
++
++-- once, at deploy: the backlog (the files of audits deleted before this migration)
++select private.business_audit_retention();
++
++-- Scheduling a name that exists replaces its schedule, so this can be applied again safely.
++select cron.schedule('audit-evidence-retention', '5 3 * * *', 'select private.business_audit_retention()');
+diff --git a/supabase/tests/business_audit_contract.test.sql b/supabase/tests/business_audit_contract.test.sql
+new file mode 100644
+index 00000000..0bcfce47
+--- /dev/null
++++ b/supabase/tests/business_audit_contract.test.sql
+@@ -0,0 +1,225 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(31);
++
++-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++-- and nothing listed by an earlier run or by that delete, and no object an earlier run (an e2e upload) left in the bucket
++delete from private.audit_evidence_removals;
++do $$ begin
++  perform set_config('storage.allow_delete_query', 'true', true);
++  delete from storage.objects where bucket_id = 'audit-evidence';
++  perform set_config('storage.allow_delete_query', 'false', true);
++end $$;
++
++-- Audit Task 15 (audit spec §9, §11; plan refresh §T15): the finding contract outbound reads, and the evidence files' retention.
++-- Fixtures (superuser; rolled back). Agency 1: client A (Trifecta's own account) with companies Lumen and Old Co; client B (purged below)
++-- and client D (in Deleted, the trash). Agency 2: client C. M owner, T staff assigned to A, S staff assigned to nothing, M2 owner of agency 2.
++-- On A, Lumen: au_old (reviewed 10 days ago), au1 (reviewed 2 days ago: two open gaps, a dismissed one and an ok), au_run (running, newest).
++-- Old Co: au_stale (reviewed, its gap measured 40 days ago). Storage: old (a screenshot of evidence captured 14 months ago, with a quote),
++-- new (this week's screenshot), gone (a deleted audit's folder), abandoned (no evidence row, 2 days old), fresh (no evidence row yet,
++-- just uploaded), a name not in the bucket's shape, B's file and D's orphan.
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('44444444-4444-4444-4444-444444444444'),
++  ('77777777-7777-7777-7777-777777777777');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a join (values
++    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
++    ('agency-1', '77777777-7777-7777-7777-777777777777', 'staff'),
++    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
++    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
++insert into clients (agency_id, name, created_at)
++  select a.id, v.n, now() - interval '1 day' from agencies a join (values ('agency-1', 'A'), ('agency-1', 'B'), ('agency-1', 'D'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
++insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '77777777-7777-7777-7777-777777777777' from clients where name = 'A';
++insert into companies (client_id, name) select id, 'Lumen' from clients;
++insert into companies (client_id, name) select id, 'Old Co' from clients where name = 'A';
++insert into business_audits (client_id, company_id, url, status, report, started_at, reviewed_at)
++  select c.id, co.id, 'https://lumen.example/', v.s, case when v.s = 'done' then '{"v": 1}'::jsonb end, now() - v.ago, case when v.s = 'done' then now() - v.ago end
++  from clients c join companies co on co.client_id = c.id and co.name = 'Lumen'
++  join (values ('au_old', 'done', interval '10 days'), ('au1', 'done', interval '2 days'), ('au_run', 'running', interval '1 hour')) v (k, s, ago) on true
++  where c.name = 'A';
++insert into business_audits (client_id, company_id, url, status, report, started_at, reviewed_at)
++  select c.id, co.id, 'https://old.example/', 'done', '{"v": 1}', now() - interval '41 days', now() - interval '40 days'
++  from clients c join companies co on co.client_id = c.id and co.name = 'Old Co';
++insert into business_audits (client_id, company_id, url, status)
++  select c.id, co.id, 'https://lumen.example/', 'review' from clients c join companies co on co.client_id = c.id where c.name in ('B', 'D', 'C');
++
++create temp table fx as
++select
++  (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b, (select id from clients where name = 'C') as c,
++  (select id from clients where name = 'D') as d,
++  (select id from companies where name = 'Lumen' and client_id = (select id from clients where name = 'A')) as co,
++  (select id from companies where name = 'Old Co') as co_old,
++  (select id from companies where name = 'Lumen' and client_id = (select id from clients where name = 'C')) as co_c,
++  (select id from business_audits where status = 'done' and url = 'https://lumen.example/' order by reviewed_at limit 1) as au_old,
++  (select id from business_audits where status = 'done' and url = 'https://lumen.example/' order by reviewed_at desc limit 1) as au1,
++  (select id from business_audits where status = 'running') as au_run,
++  (select id from business_audits where url = 'https://old.example/') as au_stale,
++  (select id from business_audits where client_id = (select id from clients where name = 'B')) as au_b,
++  (select id from business_audits where client_id = (select id from clients where name = 'D')) as au_d;
++alter table fx add column p_old text, add column p_new text, add column p_gone text, add column p_abandoned text, add column p_fresh text, add column p_b text,
++  add column p_d text, add column ev_old bigint, add column ev_new bigint, add column ev_d bigint;
++update fx set
++  p_old = a || '/' || au1 || '/' || gen_random_uuid() || '.png', p_new = a || '/' || au1 || '/' || gen_random_uuid() || '.jpg',
++  p_gone = a || '/' || (au1 + 1000) || '/' || gen_random_uuid() || '.png', p_abandoned = a || '/' || au1 || '/' || gen_random_uuid() || '.webp',
++  p_fresh = a || '/' || au1 || '/' || gen_random_uuid() || '.png', p_b = b || '/' || au_b || '/' || gen_random_uuid() || '.png',
++  p_d = d || '/' || (au_d + 1000) || '/' || gen_random_uuid() || '.png';
++grant select on fx to authenticated, service_role;
++
++-- evidence: au1's old screenshot with a quote, its new one, a page; au_old's, au_run's and au_stale's pages; D's 14-month-old screenshot
++insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at, storage_path, quote)
++  select a, au1, 'speed', 'screenshot', null, now() - interval '14 months', p_old, 'An old quote' from fx
++  union all select a, au1, 'speed', 'screenshot', null, now() - interval '2 days', p_new, null from fx
++  union all select a, au1, 'booking', 'page', 'https://lumen.example/', now() - interval '2 days', null, null from fx
++  union all select a, au_old, 'booking', 'page', 'https://lumen.example/', now() - interval '10 days', null, null from fx
++  union all select a, au_run, 'booking', 'page', 'https://lumen.example/', now(), null, null from fx
++  union all select a, au_stale, 'booking', 'page', 'https://old.example/', now() - interval '40 days', null, null from fx
++  union all select d, au_d, 'speed', 'screenshot', null, now() - interval '14 months', d || '/' || au_d || '/' || gen_random_uuid() || '.png', null from fx;
++update fx set ev_old = (select id from business_audit_evidence where storage_path = fx.p_old),
++              ev_new = (select id from business_audit_evidence where storage_path = fx.p_new),
++              ev_d = (select id from business_audit_evidence where client_id = fx.d);
++update clients set deleted_at = now() where id = (select d from fx);
++insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at, status, dismissed_reason)
++  select e.client_id, e.audit_id, a.company_id, 'booking', v.k, v.kind, v.sev, v.sentence, array[e.id], v.at, v.st, v.why
++  from business_audit_evidence e join business_audits a on a.id = e.audit_id
++  join (values
++    ('au1', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the 9 pages we read.', now() - interval '2 days', 'open', null),
++    ('au1', 'no_web_form', 'lack', 2, 'We did not find a web form on the 9 pages we read.', now() - interval '2 days', 'open', null),
++    ('au1', 'no_faq', 'lack', 2, 'We did not find questions and answers on your home page.', now() - interval '2 days', 'dismissed', 'They answer by phone'),
++    ('au1', 'booking_found', 'ok', 1, 'Your site takes bookings.', now() - interval '2 days', 'open', null),
++    ('au_old', 'no_title', 'lack', 2, 'Your home page has no title.', now() - interval '10 days', 'open', null),
++    ('au_run', 'no_description', 'lack', 2, 'Your home page has no description.', now(), 'open', null),
++    ('au_stale', 'no_title', 'lack', 2, 'Your home page has no title.', now() - interval '40 days', 'open', null)) v (au, k, kind, sev, sentence, at, st, why)
++  on e.kind = 'page' and e.audit_id = (select case v.au when 'au1' then au1 when 'au_old' then au_old when 'au_run' then au_run else au_stale end from fx);
++
++-- the objects in the bucket, as uploads made them (the worker's and a person's); one name not in the bucket's shape
++insert into storage.objects (bucket_id, name, created_at)
++  select 'audit-evidence', v.n, now() - v.ago from fx, lateral (values
++    (p_old, interval '14 months'), (p_new, interval '2 days'), (p_gone, interval '1 hour'), (p_abandoned, interval '2 days'), (p_fresh, interval '1 hour'),
++    (p_b, interval '3 days'), (p_d, interval '3 days'), (a || '/' || au1 || '/notes.txt', interval '3 days'),
++    ((select storage_path from business_audit_evidence where id = ev_d), interval '14 months')) v (n, ago);
++
++create function pg_temp.as_user(p_user text) returns void language sql as $$
++  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
++$$;
++-- what is listed for removal: path:client, by path
++create function pg_temp.listed() returns text language sql as $$
++  select coalesce(string_agg(r.storage_path || ':' || r.client_id, ',' order by r.storage_path), '') from private.audit_evidence_removals r;
++$$;
++-- the Storage API's removal of one object (a direct delete is refused unless allowed)
++create function pg_temp.storage_removes(p_name text) returns void language plpgsql as $$
++begin
++  perform set_config('storage.allow_delete_query', 'true', true);
++  delete from storage.objects o where o.bucket_id = 'audit-evidence' and o.name = p_name;
++  perform set_config('storage.allow_delete_query', 'false', true);
++end $$;
++
++-- ---------------------------------------------------------------- the finding contract (spec §11)
++
++select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
++set local role authenticated;
++select is((select string_agg(key || ':' || severity, ',' order by severity desc, id) from business_audit_findings_for_company((select a from fx), (select co from fx))),
++  'no_online_booking:3,no_web_form:2', 'the open gaps of the newest reviewed audit only: not a dismissed gap, an ok, an older audit or a running one');
++select is((select array_agg(distinct audit_id) from business_audit_findings_for_company((select a from fx), (select co from fx))), array[(select au1 from fx)],
++  'every row names its audit');
++select is((select bool_and(v = 1 and kind = 'lack' and check_key = 'booking' and cardinality(evidence_ids) = 1 and not stale and measured_at is not null
++                           and sentence like 'We did not find%')
++           from business_audit_findings_for_company((select a from fx), (select co from fx))),
++  true, 'version 1: id, kind, severity, measured_at, the proof, the plain sentence, its key and check');
++select is((select bool_and(stale) from business_audit_findings_for_company((select a from fx), (select co_old from fx))), true,
++  'a gap measured more than 30 days ago is marked stale');
++select is((select count(*) from business_audit_findings_for_company((select a from fx), (select co_c from fx))), 0::bigint,
++  'another client''s company gives nothing');
++reset role;
++
++select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
++set local role authenticated;
++select throws_ok($$select * from business_audit_findings_for_company((select a from fx), (select co from fx))$$, '42501', null,
++  'staff not assigned to the account read no finding');
++reset role;
++select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
++set local role authenticated;
++select throws_ok($$select * from business_audit_findings_for_company((select a from fx), (select co from fx))$$, '42501', null,
++  'another agency''s owner reaches nothing');
++reset role;
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++set local role authenticated;
++select is((select count(*) from business_audit_findings_for_company((select a from fx), (select co from fx))), 2::bigint, 'the owner reads the same');
++reset role;
++
++select is((select array_agg(has_function_privilege(r, 'public.business_audit_findings_for_company(bigint, bigint)', 'execute') order by r)
++           from unnest(array['anon', 'authenticated']) r), array[false, true], 'members read the contract; anon never');
++select is((select p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""'] from pg_proc p
++           where p.oid = 'public.business_audit_findings_for_company(bigint, bigint)'::regprocedure), true,
++  'the contract is a stable definer with an empty search_path');
++
++-- ---------------------------------------------------------------- the removal list: the purge's trigger
++
++delete from clients where id = (select b from fx);
++select is(pg_temp.listed(), (select p_b || ':' || b from fx), 'a deleted client''s files are listed in the delete''s own statement');
++
++-- ---------------------------------------------------------------- the nightly pass: the 13-month expiry and the orphans
++
++select is(private.business_audit_retention(), 3, 'the pass lists the expired screenshot, the deleted audit''s file and the abandoned upload');
++select is(pg_temp.listed(),
++  (select string_agg(x, ',' order by x) from fx, unnest(array[p_old || ':' || a, p_gone || ':' || a, p_abandoned || ':' || a, p_b || ':' || b]) x),
++  'listed: those three and the purged client''s file; never the new screenshot, a fresh upload, a name not in the bucket''s shape or a client in Deleted');
++select is((select storage_path is null and quote is null and captured_at < now() - interval '13 months' from business_audit_evidence where id = (select ev_old from fx)),
++  true, 'an expired screenshot loses its path and its quote, and the dated row stays');
++select is((select storage_path from business_audit_evidence where id = (select ev_new from fx)), (select p_new from fx), 'a newer screenshot keeps its path');
++select isnt((select storage_path from business_audit_evidence where id = (select ev_d from fx)), null, 'a client in Deleted keeps its files: it may be restored');
++select is(private.business_audit_retention(), 0, 'a second pass lists nothing new');
++
++-- ---------------------------------------------------------------- the worker's two calls (service role)
++
++create temp table want as select pg_temp.listed() as listed;
++grant select on want to service_role;
++set local role service_role;
++select is((select string_agg(storage_path || ':' || client_id, ',' order by storage_path) from business_audit_removals_due(1000)), (select listed from want),
++  'due: everything listed');
++select is((select count(*) from business_audit_removals_due(1)), 1::bigint, 'in batches of p_limit');
++select is((select count(*) from business_audit_removals_due(100000)), 4::bigint, 'and at most 1000 a call');
++select is(business_audit_removals_done((select a from fx), array[(select p_old from fx), (select p_gone from fx)]), 0,
++  'a file still in Storage stays listed (a Storage error leaves its row)');
++reset role;
++select pg_temp.storage_removes((select p_old from fx));
++set local role service_role;
++select is(business_audit_removals_done((select c from fx), array[(select p_old from fx)]), 0, 'another client''s call never drops A''s paths');
++select is(business_audit_removals_done((select a from fx), array[(select p_old from fx), (select p_gone from fx)]), 1, 'the removed one is dropped, the other stays');
++select is(business_audit_removals_done((select a from fx), array[(select p_old from fx)]), 0, 'done again drops nothing twice');
++reset role;
++-- a listed path an evidence row names again, and a listed file of a client in Deleted, are never due
++insert into private.audit_evidence_removals (storage_path, client_id) select p_new, a from fx union all select p_d, d from fx;
++set local role service_role;
++select is((select count(*) from business_audit_removals_due(1000) where storage_path in ((select p_new from fx), (select p_d from fx))), 0::bigint,
++  'a file in use is never due, nor one of a client in Deleted');
++reset role;
++
++-- ---------------------------------------------------------------- grants and the schedule
++
++select is((select relrowsecurity from pg_class where oid = 'private.audit_evidence_removals'::regclass), true, 'the removal list has row-level security');
++select is((select array_agg(has_table_privilege(r, 'private.audit_evidence_removals', 'select') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
++  array[false, false, false], 'no API role reads the list');
++select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
++           from unnest(array['public.business_audit_removals_done(bigint, text[])', 'public.business_audit_removals_due(int)']) f,
++                unnest(array['anon', 'authenticated', 'service_role']) r),
++  array[false, false, true, false, false, true], 'the removal calls are the service role''s only');
++select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
++           from unnest(array['private.business_audit_clients_list_files()', 'private.business_audit_retention()']) f, unnest(array['anon', 'authenticated', 'service_role']) r),
++  array[false, false, false, false, false, false], 'the pass and the trigger are executable by no API role');
++select is((select string_agg(p.proname || ':' || p.prosecdef, ',' order by p.proname) from pg_proc p
++           where p.proname in ('business_audit_removals_due', 'business_audit_removals_done', 'business_audit_retention', 'business_audit_clients_list_files')
++             and p.proconfig @> array['search_path=""']),
++  'business_audit_clients_list_files:true,business_audit_removals_done:true,business_audit_removals_due:true,business_audit_retention:true',
++  'all four are definers with an empty search_path');
++select is((select schedule || ' ' || command from cron.job where jobname = 'audit-evidence-retention'), '5 3 * * * select private.business_audit_retention()',
++  'the pass runs nightly at 03:05 UTC');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/business_audit_functions.test.sql b/supabase/tests/business_audit_functions.test.sql
+index d20f629f..6ad4a1da 100644
+--- a/supabase/tests/business_audit_functions.test.sql
++++ b/supabase/tests/business_audit_functions.test.sql
+@@ -253,7 +253,8 @@ reset role;
+ 
+ -- every new public function: members call it, anon never
+ select is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'business_audit%'
+-           and p.proname not in ('business_audit_claim', 'business_audit_check_save', 'business_audit_findings_replace', 'business_audit_review')
++           and p.proname not in ('business_audit_claim', 'business_audit_check_save', 'business_audit_findings_replace', 'business_audit_review',
++                                 'business_audit_removals_due', 'business_audit_removals_done') -- the service role's (Task 15: business_audit_contract.test.sql pins them)
+            and (has_function_privilege('anon', p.oid, 'execute') or not has_function_privilege('authenticated', p.oid, 'execute')
+                 or not p.prosecdef or not p.proconfig @> array['search_path=""'])), 0::bigint,
+   'the people functions are definers with an empty search path, for members only');
+diff --git a/tests/e2e/business-audits.spec.ts b/tests/e2e/business-audits.spec.ts
+index 7e6b8886..e1111666 100644
+--- a/tests/e2e/business-audits.spec.ts
++++ b/tests/e2e/business-audits.spec.ts
+@@ -198,9 +198,9 @@ test.describe.serial("audits", () => {
+     await loginWithMfa(page, owner);
+     await open(page, auditPath);
+     await menuAction(page, "More actions for this audit", "Delete audit");
+-    // fix round 1, M9: the question says what goes now and what stays (stored screenshot files stay until the retention pass, Task 15)
++    // fix round 1, M9: the question says what goes now and what stays; Task 15: the nightly pass lists its files and the 03:00 UTC worker runs remove them
+     await expect(page.getByRole("dialog")).toContainText(
+-      "Its checks, findings and proof go now. Any screenshot files it saved stay in storage for now. The company and its deal stay.",
++      "Its checks, findings and proof go now, and any screenshot files it saved leave storage within two days. The company and its deal stay.",
+     );
+     await page.getByRole("dialog").getByRole("button", { name: "Delete audit" }).click();
+     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/business-audits$`));
+@@ -381,4 +381,28 @@ test.describe.serial("audits", () => {
+     await expect(section.getByRole("link", { name: "Run again" })).toHaveAttribute("href", `/clients/${clientId}/business-audits/new?deal=${glowDeal}`);
+     await axe(page);
+   });
++  // Audit Task 15 (spec §12): the cost panel on the audits list, for owners and admins only. The counts are the agency's this month (other
++  // runs of this spec this month count too), so the words are checked, not the numbers.
++  test("owner sees the cost panel with audits this month and Google calls per SKU; staff do not", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}/business-audits`);
++    const panel = page.getByRole("region", { name: "Costs this month" });
++    await expect(panel).toContainText(/Audits started\s*\d+ of 200/);
++    await expect(panel).toContainText(/Assistant answers, per audit\s*(About \$\d+\.\d\d|None ran yet)/);
++    await expect(panel).toContainText(/AI use on this account\s*\$\d+\.\d\d/);
++    for (const name of ["Finding the listing (Text Search Pro)", "Listing details (Place Details Enterprise)", "Nearby places (Text Search Enterprise)"]) {
++      await expect(panel.getByRole("listitem").filter({ hasText: name })).toContainText(/\d[\d,]* of [\d,]+ free calls; then \$\d+\.00 per 1,000\./);
++    }
++    // the place step and Show Google data above were counted
++    await expect(panel.getByRole("listitem").filter({ hasText: "Listing details (Place Details Enterprise)" })).not.toContainText(/^Listing details \(Place Details Enterprise\)0 of/);
++    await expect(panel.getByRole("link", { name: "Google's Maps pricing page" })).toHaveAttribute("href", "https://developers.google.com/maps/billing-and-pricing/pricing");
++    await axe(page);
++    await page.setViewportSize({ width: 390, height: 844 });
++    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
++    await page.context().clearCookies();
++    await loginWithMfa(page, staff);
++    await open(page, `/clients/${clientId}/business-audits`);
++    await expect(page.getByRole("heading", { level: 1, name: "Audits" })).toBeVisible();
++    await expect(page.getByRole("region", { name: "Costs this month" })).toHaveCount(0);
++  });
+ });
+diff --git a/tests/e2e/demo-audit.spec.ts b/tests/e2e/demo-audit.spec.ts
+new file mode 100644
+index 00000000..e470ed66
+--- /dev/null
++++ b/tests/e2e/demo-audit.spec.ts
+@@ -0,0 +1,73 @@
++import { expect, type Page, test } from "@playwright/test";
++import { claimProblems } from "@/lib/funding/claims";
++import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
++import { addMemberToAgency, deleteUserByEmail, enrollTotp } from "./users";
++
++// Audit Task 16 (docs/demo.md "Audit"): the demo workspace's audited prospect, as `npm run demo:seed` leaves it (the gate seeds the demo
++// before the e2e suite). This spec's own admin joins the demo agency (an admin sees Trifecta (Demo), which staff never do, ruling TR3) and
++// leaves it afterwards; nothing of the demo is changed. The audit is reviewed with its report frozen, Google is never asked for a demo
++// prospect, and the deal's proposal draft leads with What we found.
++const email = "e2e-demo-audit@example.com";
++let admin: Credentials;
++let clientId = 0;
++let auditId = 0;
++let dealId = 0;
++
++async function open(page: Page, path: string) {
++  await page.goto(path);
++  await hydrated(page);
++}
++
++test.describe.serial("the demo audit", () => {
++  test.beforeAll(async () => {
++    const [demo] = localQuery<{ agency: number; client: number; audit: number; deal: number }>(`
++      select c.agency_id as agency, c.id as client, a.id as audit, a.opportunity_id as deal
++      from public.business_audits a join public.clients c on c.id = a.client_id join public.agencies g on g.id = c.agency_id
++      join public.companies co on co.client_id = a.client_id and co.id = a.company_id
++      where g.is_demo and c.name = 'Trifecta (Demo)' and co.name = 'Lumen Aesthetics (Demo)'`);
++    if (!demo) throw new Error("No demo audit: run npm run demo:seed (or demo:reset) before this spec");
++    ({ client: clientId, audit: auditId, deal: dealId } = demo);
++    const made = await addMemberToAgency(email, demo.agency, "admin");
++    admin = { email, password: made.password, totpSecret: await enrollTotp(email, made.password) };
++  });
++  test.afterAll(async () => {
++    await deleteUserByEmail(email); // the membership goes with the user
++  });
++
++  test("the demo prospect's audit is reviewed: its gaps with their proof, the placeholder screenshot, no Google data, and the costs", async ({ page }) => {
++    await loginWithMfa(page, admin);
++    await open(page, `/clients/${clientId}/business-audits`);
++    await expect(page.getByRole("link", { name: "Lumen Aesthetics (Demo)" })).toBeVisible();
++    await expect(page.getByRole("region", { name: "Costs this month" })).toContainText(/Audits started\s*\d+ of 200/);
++    await axe(page);
++    await open(page, `/clients/${clientId}/business-audits/${auditId}`);
++    await expect(page.getByRole("heading", { level: 1, name: "Lumen Aesthetics (Demo)" })).toBeVisible();
++    await expect(page.getByText(/^Reviewed .+\. The report is frozen\.$/)).toBeVisible();
++    const call = page.getByRole("region", { name: "Test call and text" }).getByRole("article").filter({ hasText: /^Our call on .+ rang out\./ });
++    await call.getByText("Proof").click();
++    await expect(call.getByRole("button", { name: "View screenshot" })).toBeVisible();
++    await expect(call).toContainText("Demo placeholder");
++    const google = page.getByRole("region", { name: "On Google Maps now", exact: true });
++    await google.getByRole("button", { name: "Show Google data" }).click();
++    await expect(google).toContainText("Demo: Google data is not fetched for demo prospects.");
++    await axe(page);
++  });
++
++  test("the printed report names no AI or tool word, and the deal's proposal draft leads with What we found", async ({ page }) => {
++    await loginWithMfa(page, admin);
++    await open(page, `/clients/${clientId}/business-audits/${auditId}/report`);
++    await expect(page.getByRole("heading", { level: 1, name: "Business check: Lumen Aesthetics (Demo)" })).toBeVisible();
++    await expect(page.getByRole("article")).toContainText(/Our call on .+ rang out\./);
++    expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
++    await axe(page);
++    await open(page, `/clients/${clientId}/opportunities/${dealId}/proposal`);
++    await expect(page.getByRole("group", { name: "Business check" })).toContainText(/^.*Using \d+ findings from the audit\./);
++    await expect(page.getByRole("region", { name: "Preview" }).getByRole("heading", { level: 3 }).nth(1)).toHaveText("01 What we found");
++    await expect(page.getByRole("button", { name: "Stop using the audit findings" })).toBeVisible();
++    await axe(page);
++    await page.setViewportSize({ width: 390, height: 844 });
++    await page.reload();
++    await hydrated(page);
++    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
++  });
++});
+diff --git a/tests/e2e/proposals.spec.ts b/tests/e2e/proposals.spec.ts
+index 4c1ed393..cc3492d5 100644
+--- a/tests/e2e/proposals.spec.ts
++++ b/tests/e2e/proposals.spec.ts
+@@ -5,7 +5,7 @@ import { OFFER_HELP } from "../../src/lib/proposals/offer";
+ import { addDays, localDate } from "../../src/lib/time";
+ import { draft, live, offer, roiPack } from "../fixtures/proposal";
+ import { APP_URL } from "./app-url";
+-import { axe, type Credentials, hydrated, loginWithMfa, openPart, script } from "./helpers";
++import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openPart, script } from "./helpers";
+ import {
+   addMemberToAgency,
+   assignClients,
+@@ -597,6 +597,69 @@ test.describe.serial("proposals", () => {
+       await expect(page.getByRole("button", { name: "Send proposal" })).toBeEnabled();
+     });
+ 
++    // Audit Task 14 (spec §10): a reviewed audit of the deal's business (seeded as the review freezes one: the frozen report, a tool it saw)
++    // feeds the proposal. The editor's "Use audit findings" puts its gaps first and its tool in Current tools; the send reads the audit
++    // again through row-level security, and the prospect reads What we found as section 01, each gap labelled Seen with its source.
++    test("the proposal editor uses the audit findings and the sent proposal shows What we found first", async ({ page, browser }) => {
++      const deal = await seedDeal(clientId, { name: "Bright Air deal", stageKey: "discovery_held", custom: { industry: "HVAC" }, company: "Bright Air", contactFirst: "Kim", contactLast: "Ng", ownerEmail: owner.email });
++      const BOOK = "We did not find a way to book online on the 4 pages we read.";
++      const CALL = "Our call on Oct 20, 2026 at 2:14 pm rang out.";
++      const report = {
++        v: 1, business: "Bright Air", url: "https://bright-e2e.example/", city: null, checked_on: "2026-10-20", prepared_by: "E2E Agency",
++        glance: { gaps: 2, save: null, largest_gain: null }, needs: [], gains: [], not_checked: [], more: 0, method: "How we checked: what each gap names.", evidence_page: null,
++        lacks: [{ n: 1, key: "call_not_answered", sentence: CALL, source: 1 }, { n: 2, key: "no_online_booking", sentence: BOOK, source: 2 }],
++        save: [{ tool: "Calendly", seen_on: "bright-e2e.example", price: { value: 1000, unit: "money", kind: "sourced", source: 3 }, unit: "per seat", per_user: true, price_label: "List price", counted: true, reason: null }],
++        save_total: null, save_total_unit: null,
++        sources: [
++          { name: "Our test calls and texts", url: null, date: "Oct 20, 2026", kind: "what we observed" },
++          { name: "The pages of your site we read", url: "https://bright-e2e.example/", date: "Oct 20, 2026", kind: "what we observed" },
++          { name: "Calendly Standard, list price", url: "https://calendly.com/pricing", date: "Oct 8, 2026", kind: "catalog price" },
++        ],
++      };
++      localQuery(`
++        with a as (insert into public.business_audits (client_id, company_id, url, status, started_at, reviewed_at, report)
++                   select o.client_id, o.company_id, 'https://bright-e2e.example/', 'done', now() - interval '1 day', now(), '${JSON.stringify(report)}'::jsonb
++                   from public.opportunities o where o.id = ${deal} returning id, client_id, company_id),
++             e as (insert into public.business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at)
++                   select client_id, id, 'tools', 'page', 'https://bright-e2e.example/', now() - interval '1 day' from a returning id, client_id, audit_id)
++        insert into public.business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, tool, evidence_ids, measured_at)
++        select e.client_id, e.audit_id, a.company_id, 'tools', 'tool_seen', 'info', 1, 'We saw a booking tool on your home page.',
++               '{"name":"Calendly","catalog":"Calendly"}'::jsonb, array[e.id], now() - interval '1 day' from e, a returning id`);
++      await loginWithMfa(page, owner);
++      await page.goto(`/clients/${clientId}/opportunities/${deal}/proposal`);
++      await hydrated(page);
++      const check = page.getByRole("group", { name: "Business check" });
++      await check.getByRole("button", { name: /^Use audit findings \(reviewed \w{3} \d{1,2}, \d{4}\)$/ }).click();
++      await expect(check.getByRole("status")).toHaveText("Added 2 findings and 1 tool from the audit. Save to keep them.");
++      await expect(check.getByRole("button", { name: "Stop using the audit findings" })).toBeFocused(); // the button pressed is gone
++      await expect(check).toContainText("Using 2 findings from the audit.");
++      await expect(page.getByRole("group", { name: "Tool 1" }).getByLabel("Tool", { exact: true })).toHaveValue("calendly-standard");
++      const preview = page.getByRole("region", { name: "Preview" });
++      await expect(preview.getByRole("heading", { level: 3 }).nth(1)).toHaveText("01 What we found");
++      await axe(page);
++      await page.getByRole("button", { name: "Save proposal" }).click();
++      await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
++      await page.getByRole("button", { name: "Send proposal" }).click();
++      await expect(page.getByText("Sent version 1.")).toBeVisible();
++      const sent = await page.getByLabel("Proposal link").inputValue();
++
++      const prospect = await (await browser.newContext()).newPage();
++      await prospect.goto(sent);
++      await hydrated(prospect);
++      const headings = prospect.getByRole("heading", { level: 2 });
++      await expect(headings.nth(1)).toHaveText("01 What we found");
++      await expect(headings.nth(2)).toHaveText("02 What you need and why");
++      const found = prospect.getByRole("region", { name: "01 What we found" });
++      await expect(found).toContainText("What we observed when we checked your business on Oct 20, 2026.");
++      await expect(found.getByRole("listitem")).toHaveText([`${CALL} Seen Source 1`, `${BOOK} Seen Source 2`]);
++      await expect(prospect.getByRole("region", { name: "At a glance" }).getByRole("definition").filter({ hasText: "something we observed on your site, in a test or on a public listing." })).toBeVisible();
++      await expect(prospect.locator("#source-1")).toContainText("Our test calls and texts, what we observed, Oct 20, 2026");
++      await expect(prospect.getByText("The figures in section 3 are estimates", { exact: false })).toBeVisible();
++      await axe(prospect);
++      await prospect.setViewportSize({ width: 390, height: 844 });
++      expect(await prospect.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
++    });
++
+     // FR33: the funding pack is internal, so the industry picker never offers it. Its ROI block stays in code, and the unit tests still
+     // build its proposal directly (Your figure once every figure is in; only the first time estimate renders).
+     test("funding is internal: the industry picker does not offer it, and offers the other industries", async ({ page }) => {
+diff --git a/tests/integration/audit-worker.test.ts b/tests/integration/audit-worker.test.ts
+index bc0a82f1..1a4cb93d 100644
+--- a/tests/integration/audit-worker.test.ts
++++ b/tests/integration/audit-worker.test.ts
+@@ -1,12 +1,13 @@
++import { randomUUID } from "node:crypto";
+ import { readFileSync } from "node:fs";
+ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+ import { GET, POST } from "@/app/api/audit-worker/route";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { createReader } from "@/lib/business-audit/reader";
+ import { auditServices } from "@/lib/business-audit/services";
+-import { runAuditWorker } from "@/lib/business-audit/server";
++import { removeListedEvidence, runAuditWorker } from "@/lib/business-audit/server";
+ import { parseSpeed } from "@/lib/business-audit/speed";
+-import { Fixture, localAdmin, ok } from "./db";
++import { Fixture, localAdmin, ok, superuserExec } from "./db";
+ import { type SiteMock, startSiteMock } from "./mocks/site";
+ 
+ // Audit Task 7 (spec §4.2, §14): the worker claims an audit's automated checks, reads the site once through the reader (the site mock, behind
+@@ -236,3 +237,60 @@ test("POST /api/audit-worker: 500 unconfigured, 401 without the secret, 405 on G
+   expect(await response.json()).toEqual({ claimed: 9, saved: 9 });
+   expect((await checks(id)).speed).toBe("skipped:NOT_SET_UP");
+ });
++
++// Audit Task 15 (spec §9; plan refresh §T15): the daily pass. The database lists the files to remove (audit-evidence-retention: the 13-month
++// expiry and the orphans); the worker removes them through the Storage API and drops them for each client through scopedDb.
++const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
++const bucket = () => admin.storage.from("audit-evidence");
++async function files(folder: string): Promise<string[]> {
++  return ok(await bucket().list(folder), "list the folder").map((f) => `${folder}/${f.name}`).sort();
++}
++const due = async () => ok(await admin.rpc("business_audit_removals_due", { p_limit: 1000 }), "list the due files").map((r) => r.storage_path);
++
++test("the daily pass deletes expired screenshots and orphaned objects and keeps the evidence rows; a second pass removes nothing", { timeout: 60_000 }, async () => {
++  const id = await audit("https://lumen.example/");
++  const [old, kept, orphan] = [`${clientId}/${id}/${randomUUID()}.png`, `${clientId}/${id}/${randomUUID()}.png`, `${clientId}/${id + 100_000}/${randomUUID()}.png`];
++  for (const path of [old, kept, orphan]) ok(await bucket().upload(path, PNG, { contentType: "image/png" }), "upload a screenshot");
++  stored.push(old, kept, orphan); // afterAll removes whatever is left
++  const fourteenMonths = new Date(Date.now() - 14 * 31 * 86_400_000).toISOString();
++  const rows = ok(await admin.from("business_audit_evidence").insert([
++    { client_id: clientId, audit_id: id, check_key: "speed", kind: "screenshot", storage_path: old, quote: "An old quote", captured_at: fourteenMonths },
++    { client_id: clientId, audit_id: id, check_key: "speed", kind: "screenshot", storage_path: kept, captured_at: new Date().toISOString() },
++  ]).select("id, storage_path"), "add the evidence");
++  superuserExec("select private.business_audit_retention()"); // the nightly listing
++  expect(await due()).toEqual(expect.arrayContaining([old, orphan]));
++
++  expect(await removeListedEvidence({ admin, deadline: Date.now() + 10_000 })).toBeGreaterThanOrEqual(2);
++  expect(await files(`${clientId}/${id}`)).toEqual([kept]); // the expired screenshot is gone, this week's stays
++  expect(await files(`${clientId}/${id + 100_000}`)).toEqual([]); // the orphan is gone
++  expect(await due()).not.toEqual(expect.arrayContaining([old]));
++  // the evidence rows stay, with their dates: the expired one has no file and no quote any more
++  const after = ok(await admin.from("business_audit_evidence").select("id, storage_path, quote, captured_at").in("id", rows.map((r) => r.id)).order("id"), "read the evidence");
++  expect(after.map((e) => [e.storage_path, e.quote])).toEqual([[null, null], [kept, null]]);
++  expect(Date.parse(after[0]!.captured_at)).toBe(Date.parse(fourteenMonths));
++  // nothing is left to remove, so a second pass removes nothing
++  expect(await removeListedEvidence({ admin, deadline: Date.now() + 10_000 })).toBe(0);
++});
++
++test("a Storage error keeps the listed files for the next run, which removes them", { timeout: 60_000 }, async () => {
++  const id = await audit("https://lumen.example/");
++  const orphan = `${clientId}/${id + 100_000}/${randomUUID()}.png`;
++  ok(await bucket().upload(orphan, PNG, { contentType: "image/png" }), "upload a screenshot");
++  stored.push(orphan);
++  superuserExec("select private.business_audit_retention()");
++  // Storage refuses: the rows stay listed and the object stays
++  const refusing = new Proxy(admin, {
++    get: (target, prop) => (prop === "storage" ? { from: () => ({ remove: async () => ({ data: null, error: { name: "StorageApiError", message: "down", status: 503 } }) }) } : Reflect.get(target, prop)),
++  });
++  const lines: unknown[] = [];
++  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void lines.push(args));
++  expect(await removeListedEvidence({ admin: refusing, deadline: Date.now() + 10_000 })).toBe(0);
++  expect(await due()).toContain(orphan);
++  expect(await files(`${clientId}/${id + 100_000}`)).toEqual([orphan]);
++  expect(JSON.stringify(lines)).toContain("audit evidence files not removed");
++  expect(JSON.stringify(lines)).not.toContain(orphan); // a code or a status, never a path
++  // the next run removes it
++  expect(await removeListedEvidence({ admin, deadline: Date.now() + 10_000 })).toBeGreaterThanOrEqual(1);
++  expect(await due()).not.toContain(orphan);
++  expect(await files(`${clientId}/${id + 100_000}`)).toEqual([]);
++});
+diff --git a/tests/unit/actions/proposals.test.ts b/tests/unit/actions/proposals.test.ts
+index a497220c..6fbbe623 100644
+--- a/tests/unit/actions/proposals.test.ts
++++ b/tests/unit/actions/proposals.test.ts
+@@ -157,6 +157,39 @@ test("a database error is a plain message and never logs the token", async () =>
+   expect(spy).toHaveBeenCalledWith("could not send the proposal", { code: "XX000", message: "boom" });
+ });
+ 
++// Audit Task 14: a draft that uses a reviewed audit. The send reads it again through the member's own session (the deal's company, then
++// the audit of that company or of the deal), and the snapshot leads with What we found; the browser sends only the gap numbers.
++test("a send of a draft that uses an audit reads the audit through row-level security and the snapshot has What we found", async () => {
++  const report = {
++    v: 1, checked_on: "2026-10-08", save: [],
++    lacks: [{ n: 1, key: "no_online_booking", sentence: "We did not find a way to book online on the 9 pages we read.", source: 1 }],
++    sources: [{ name: "The pages of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" }],
++  };
++  fake.ok("proposals.select", { ...proposal, draft: { ...draft, audit: { id: 9, found: [1] } } });
++  fake.ok("opportunities.select", { company_id: 31 });
++  fake.ok("business_audits.select", { id: 9, report, reviewed_at: "2026-10-08T20:00:00Z", business_audit_findings: [] });
++  const r = await send();
++  expect(r.ok).toBe(true);
++  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "status", "done"], ["or", "company_id.eq.31,opportunity_id.eq.21"], ["eq", "id", 9]]));
++  const content = payload(fake.one("rpc.proposal_send")).p_content as { found?: unknown; sources: { kind: string }[] };
++  expect(content.found).toEqual({ checked_on: "2026-10-08", items: [{ sentence: report.lacks[0]!.sentence, source: 1 }] });
++  expect(content.sources[0]).toEqual(report.sources[0]);
++  // the audit is read before the service role issues the link
++  const order = fake.calls.map((c) => c.key);
++  expect(order.indexOf("business_audits.select")).toBeLessThan(order.indexOf("rpc.proposal_issue_token"));
++});
++
++test("a draft without an audit reads none; one whose audit no longer reads sends without What we found", async () => {
++  await send();
++  expect(fake.all("business_audits.select")).toEqual([]);
++  fake.calls = [];
++  fake.ok("proposals.select", { ...proposal, draft: { ...draft, audit: { id: 9, found: [1] } } });
++  fake.ok("opportunities.select", { company_id: 31 });
++  fake.ok("business_audits.select", null);
++  expect((await send()).ok).toBe(true);
++  expect(payload(fake.one("rpc.proposal_send")).p_content).not.toHaveProperty("found");
++});
++
+ // ---------------------------------------------------------------- saveProposalDraft
+ 
+ test("saveProposalDraft takes created_by from the session and validates the draft", async () => {
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index 9460f45a..f237c527 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -158,6 +158,18 @@ test("Twilio (Task 27): the status route and the connections actions are on the
+   for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+ });
+ 
++// Audit Task 14 (refresh §T14): proposals.ts is on the allow-list for the link's token. The send reads the audit a draft uses with the
++// member's own session first (loadAuditForProposal, row-level security), never with the service role, and the feed holds no service role.
++test("proposals (Audit Task 14): the send reads the draft's audit with the member's session before the service role issues the link", () => {
++  const text = readFileSync("src/lib/actions/proposals.ts", "utf8");
++  const start = text.indexOf("export async function sendProposal(");
++  const send = text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
++  expect(send.indexOf("loadAuditForProposal(supabase,")).toBeGreaterThan(-1);
++  expect(send.indexOf("loadAuditForProposal(supabase,")).toBeLessThan(send.indexOf("issueProposalLink("));
++  expect(text.match(/createAdminSupabase\(\)/g)).toHaveLength(1); // issueProposalLink's only
++  expect(SERVICE_ROLE.test(readFileSync("src/lib/business-audit/for-proposal.ts", "utf8"))).toBe(false);
++});
++
+ test("calls (Task 83): the voicemail route reads the call as the member before it reaches the service role, only through scopedDb", () => {
+   const route = readFileSync("src/app/(app)/clients/[clientId]/calls/[callId]/voicemail/route.ts", "utf8");
+   expect(route.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+@@ -368,10 +380,14 @@ test("the daily vault run calls the service-role client directly only for the le
+ const AUDIT_WORKER_DIRECT_CALLS = [
+   "src/lib/business-audit/server.ts: from clients", // the claimed checks' own clients' time zones only (fix round 1, I1: dates in the account's zone)
+   "src/lib/business-audit/server.ts: rpc business_audit_claim", // the due checks across clients (a lease each; never a deleted or demo client)
++  // Audit Task 15: the daily pass's listing of the evidence files to remove, every client's (never a client in Deleted, never a path an
++  // evidence row names); each client's paths are then dropped through scopedDb (business_audit_removals_done)
++  "src/lib/business-audit/server.ts: rpc business_audit_removals_due",
+   "src/lib/business-audit/server.ts: storage (not a literal name)", // the screenshot, into <client>/<audit>/ of the audit-evidence bucket
++  "src/lib/business-audit/server.ts: storage (not a literal name)", // Task 15: the listed files' removal from the audit-evidence bucket
+ ];
+ 
+-test("the audit worker calls the service-role client directly only for the claim, its clients' time zones and the screenshot upload", () => {
++test("the audit worker calls the service-role client directly only for the claims, its clients' time zones, the screenshot and the removals", () => {
+   const files = ["src/app/api/audit-worker/route.ts", "src/lib/business-audit/server.ts"];
+   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(AUDIT_WORKER_DIRECT_CALLS);
+   // the rest of the audit's code never holds the service role
+diff --git a/tests/unit/business-audit/checks.test.ts b/tests/unit/business-audit/checks.test.ts
+index fabf5753..60dfed05 100644
+--- a/tests/unit/business-audit/checks.test.ts
++++ b/tests/unit/business-audit/checks.test.ts
+@@ -70,3 +70,22 @@ test("the fourteen checks have prospect-facing names that pass the claims check;
+   for (const label of Object.values(CHECK_LABELS)) expect(claimProblems(label), label).toEqual([]);
+   expect(CHECK_LABELS.answers).toBe("Assistant answers");
+ });
++
++// Audit Task 15 (spec §11): the finding contract outbound reads (business_audit_findings_for_company, version 1) promises stable keys. A
++// key here is never renamed, removed, moved to another check or given a new meaning while the contract is version 1: a new finding gets a
++// new key (add it below), and a change of meaning is a new contract version.
++const CONTRACT_V1: Record<string, string> = {
++  speed_poor_field: "speed", speed_poor_lab: "speed", no_mobile_viewport: "speed", speed_lab_fair: "speed", speed_no_field_data: "speed", no_title: "search",
++  no_description: "search", not_indexable: "search", no_local_data: "search", phone_not_on_site: "search", seo_score: "search", not_named_in_answers: "answers",
++  no_faq: "answers", no_online_booking: "booking", no_web_form: "booking", no_chat_or_text: "booking", after_hours_not_answered: "booking",
++  call_not_answered: "response", no_callback: "response", text_no_reply: "response", text_slow_reply: "response", reviews_unreplied: "reviews",
++  reviews_stale: "reviews", reviews_fewer_than_nearby: "reviews", profile_not_found: "profile", profile_no_hours: "profile", profile_no_website: "profile",
++  profile_phone_mismatch: "profile", profile_not_operational: "profile", ads_running: "ads", no_ads_seen: "ads", social_inactive: "social",
++  no_social_links: "social", tool_seen: "tools", no_prices_shown: "offers", no_financing_shown: "offers", no_membership_shown: "offers", no_https: "basics",
++  certificate_problem: "basics", no_privacy_policy: "basics", accessibility_low: "basics", no_hsts: "basics", no_https_redirect: "basics", mixed_content: "basics",
++  accessibility_score: "basics", site_not_readable: "basics",
++};
++test("the finding contract's keys are stable: every version 1 key is still in the registry, under the same check", () => {
++  expect(Object.fromEntries(Object.keys(CONTRACT_V1).map((k) => [k, isFindingKey(k) ? FINDINGS[k].check : null]))).toEqual(CONTRACT_V1);
++  expect(Object.keys(FINDINGS).filter((k) => !(k in CONTRACT_V1)), "a new key: add it to CONTRACT_V1").toEqual([]);
++});
+diff --git a/tests/unit/business-audit/costs.test.ts b/tests/unit/business-audit/costs.test.ts
+new file mode 100644
+index 00000000..c42bc44a
+--- /dev/null
++++ b/tests/unit/business-audit/costs.test.ts
+@@ -0,0 +1,68 @@
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { beforeEach, expect, test } from "vitest";
++import { CostPanel } from "@/components/business-audit/cost-panel";
++import { auditCosts, GOOGLE_PRICES, loadAuditCosts } from "@/lib/business-audit/costs";
++import { AUDIT_MONTHLY_CAP } from "@/lib/business-audit/thresholds";
++import { fake, textOf } from "../actions/fake-supabase";
++
++// Audit Task 15 (spec §12; refresh §2 V1): the cost panel's figures, from this month's counts.
++const counts = (over: Partial<Parameters<typeof auditCosts>[0]> = {}) =>
++  ({ started: 0, deleted: 0, answers: [], ai_used_microcents: 0, ai_cap_cents: 5000, usage: {}, ...over });
++
++test("audits count as the monthly limit counts them, deleted ones too, against the cap", () => {
++  expect(auditCosts(counts({ started: 12, deleted: 3 })).audits).toEqual({ started: 15, cap: AUDIT_MONTHLY_CAP });
++});
++
++test("the answer sample's cost is the measured average of the samples that spent", () => {
++  expect(auditCosts(counts({ answers: [6_000_000, 0, 7_000_001] })).answers).toEqual({ samples: 2, average_microcents: 6_500_001 });
++  expect(auditCosts(counts()).answers).toEqual({ samples: 0, average_microcents: null });
++});
++
++test("Google calls by kind against Google's free amounts, read on its pricing page; a view is billed once a kind it uses is past its free amount", () => {
++  expect(GOOGLE_PRICES.skus.map((s) => [s.sku, s.free, s.cents_per_1000])).toEqual([
++    ["places_text_search_pro", 5_000, 3_200], ["places_details_enterprise", 1_000, 2_000], ["places_text_search_enterprise", 1_000, 3_500],
++  ]);
++  expect(GOOGLE_PRICES).toMatchObject({ url: "https://developers.google.com/maps/billing-and-pricing/pricing", checked: "2026-10-22" });
++  const inside = auditCosts(counts({ usage: { places_text_search_pro: 4_999, places_details_enterprise: 999, places_text_search_enterprise: 10 } }));
++  expect(inside.google.map((g) => [g.calls, g.over])).toEqual([[4_999, false], [999, false], [10, false]]);
++  expect(inside.view_cost_centicents).toBeNull();
++  // finding the listing is not part of a view; the details are 2 cents a call, the nearby places 3.5
++  expect(auditCosts(counts({ usage: { places_text_search_pro: 6_000 } })).view_cost_centicents).toBeNull();
++  expect(auditCosts(counts({ usage: { places_details_enterprise: 1_000 } })).view_cost_centicents).toBe(200);
++  expect(auditCosts(counts({ usage: { places_details_enterprise: 1_200, places_text_search_enterprise: 1_000 } })).view_cost_centicents).toBe(550);
++});
++
++test("the panel says each figure in words with its source", () => {
++  const html = textOf(renderToStaticMarkup(createElement(CostPanel, {
++    costs: auditCosts(counts({ started: 15, answers: [6_120_000], ai_used_microcents: 1_234_000_000, usage: { places_details_enterprise: 1_040, places_text_search_enterprise: 1_000 } })),
++  })));
++  expect(html).toContain("Audits started 15 of 200");
++  expect(html).toContain("About $0.06");
++  expect(html).toContain("Measured on 1 sample");
++  expect(html).toContain("$12.34 of the $50.00 monthly limit");
++  expect(html).toContain("Listing details (Place Details Enterprise) 1,040 of 1,000 free calls; then $20.00 per 1,000. Billed now: about $0.02 a call.");
++  expect(html).toContain("Finding the listing (Text Search Pro) 0 of 5,000 free calls; then $32.00 per 1,000. Free so far.");
++  expect(html).toContain("Google data is now billed at about $0.06 per view");
++  expect(html).toContain("Free amounts and prices from Google's Maps pricing page , read Oct 22, 2026.");
++});
++
++beforeEach(() => fake.reset());
++
++test("the loader reads this calendar month (UTC) with the member's session: the agency's audits and deletions, this account's AI and the meter", async () => {
++  fake.count("business_audits.select", 4);
++  fake.ok("audit_log.select", [{ before: { started_at: "2026-10-02T10:00:00Z" } }, { before: { started_at: "2026-09-30T23:00:00Z" } }, { before: null }]);
++  fake.ok("business_audit_checks.select", [{ cost_microcents: 6_000_000 }]);
++  fake.ok("ai_usage.select", { cost_microcents: 9_000_000 });
++  fake.ok("messaging_settings.select", { ai_monthly_cap_cents: 5000 });
++  fake.ok("business_audit_usage.select", [{ sku: "places_details_enterprise", calls: 3 }]);
++  const costs = await loadAuditCosts(fake.client() as never, 7, 1, new Date("2026-10-24T12:00:00Z"));
++  expect(costs.audits.started).toBe(5); // 4 standing and the one deleted that started this month
++  expect(costs.google.find((g) => g.sku === "places_details_enterprise")!.calls).toBe(3);
++  expect(costs.ai).toEqual({ used_microcents: 9_000_000, cap_cents: 5000 });
++  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "clients.agency_id", 1], ["gte", "started_at", "2026-10-01T00:00:00.000Z"]]));
++  expect(fake.one("audit_log.select").filters).toEqual(expect.arrayContaining([["eq", "agency_id", 1], ["eq", "action", "business_audit.deleted"]]));
++  expect(fake.one("ai_usage.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "month", "2026-10-01"]]));
++  expect(fake.one("business_audit_usage.select").filters).toEqual(expect.arrayContaining([["eq", "agency_id", 1], ["eq", "month", "2026-10-01"]]));
++  expect(fake.one("business_audit_checks.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "check_key", "answers"]]));
++});
+diff --git a/tests/unit/business-audit/for-proposal.test.ts b/tests/unit/business-audit/for-proposal.test.ts
+new file mode 100644
+index 00000000..22dc96f5
+--- /dev/null
++++ b/tests/unit/business-audit/for-proposal.test.ts
+@@ -0,0 +1,136 @@
++import { beforeEach, expect, test } from "vitest";
++import { applyAuditToDraft, type AuditForProposal, auditForProposal, loadAuditForProposal } from "@/lib/business-audit/for-proposal";
++import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
++import { liveFindings } from "@/lib/business-audit/live";
++import type { AuditCheck, AuditDetail, AuditFinding } from "@/lib/business-audit/load";
++import { type AuditReport, buildAuditReport } from "@/lib/business-audit/report";
++import { CATALOG } from "@/lib/proposals/catalog";
++import type { ProposalDraft } from "@/lib/proposals/draft";
++import { fake } from "../actions/fake-supabase";
++import { draft, live, roiPack } from "../../fixtures/proposal";
++
++// Audit Task 14 (spec §10): a reviewed audit's frozen report feeds the proposal of the same business's deal.
++let nextId = 1;
++const evidence = (kind: string, url: string | null = "https://lumen.example/") =>
++  ({ id: nextId++, kind, url, pages: ["https://lumen.example/"], capturedAt: "2026-10-10T15:00:00Z", quote: null, note: null, file: false });
++const lack = (key: string, check: AuditFinding["check"], severity: number, sentence: string, kind = "pages_read"): AuditFinding =>
++  ({ id: nextId++, check, key, kind: "lack", severity, sentence, measuredAt: "2026-10-10T15:00:00Z", reason: null, evidence: [evidence(kind, kind === "person" ? null : "https://lumen.example/")], tool: null });
++const tool = (name: string, catalog: string | null): AuditFinding =>
++  ({ ...lack("tool_seen", "tools", 1, "We saw a booking tool on your home page on Oct 10, 2026.", "page"), kind: "info", tool: { name, catalog } });
++const checks: AuditCheck[] = ["speed", "search", "answers", "booking", "response", "reviews", "profile", "ads", "social", "competitors", "tools", "offers", "basics", "industry"]
++  .map((key) => ({ key: key as AuditCheck["key"], label: key, status: "done", reason: null, reasonCode: null }));
++const SENTENCES = [
++  "Our call on Oct 10, 2026 at 2:14 pm rang out.", "We did not find a way to book online on the 9 pages we read.", "We did not find a web form on the 9 pages we read.",
++  "Your home page has no title.", "We did not find a privacy policy on the 9 pages we read.", "We did not find questions and answers on your home page.",
++  "Your home page has no description.",
++];
++
++function frozen(findings: AuditFinding[]): AuditReport {
++  const audit: AuditDetail = {
++    id: 9, url: "https://lumen.example/", status: "review", packKey: "med-spa", placeId: null, city: "Austin, TX", startedAt: "2026-10-10T15:00:00Z", reviewedAt: null,
++    requestedBy: null, company: "Lumen Aesthetics", domain: "lumen.example", deal: null, checks, automated: { done: 9, total: 9 },
++    parts: [{ key: "booking", label: "booking", findings }], dismissed: [], people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 9 }, report: null,
++  };
++  const built = buildAuditReport({ audit, pack: roiPack("med-spa"), audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: live("crm"), prepared_by: "Dana",
++    show_estimates: {}, today: "2026-10-12", zone: "America/Chicago" });
++  if (!built.report) throw new Error(built.blockers.join("; "));
++  return built.report;
++}
++const seven = () => [
++  lack("call_not_answered", "response", 4, SENTENCES[0]!, "person"), lack("no_online_booking", "booking", 3, SENTENCES[1]!), lack("no_web_form", "booking", 2, SENTENCES[2]!),
++  lack("no_title", "search", 2, SENTENCES[3]!), lack("no_privacy_policy", "basics", 2, SENTENCES[4]!), lack("no_faq", "answers", 2, SENTENCES[5]!), lack("no_description", "search", 2, SENTENCES[6]!),
++];
++const toolsOf = (findings: AuditFinding[]) => findings.filter((f) => f.tool).map((f) => f.tool);
++
++test("the feed is the frozen report's gaps, by gap number, each with the source the report printed; tools only from its priced save rows", () => {
++  const findings = [...seven(), tool("HubSpot", "HubSpot"), tool("Calendly", "Calendly"), tool("Vagaro", null)];
++  const report = frozen(findings);
++  const feed = auditForProposal(9, "2026-10-12T16:00:00Z", report, toolsOf(findings), CATALOG)!;
++  expect(feed.findings.map((f) => f.id)).toEqual([1, 2, 3, 4, 5, 6]); // the report's 6, the seventh is only counted
++  expect(feed.findings.map((f) => f.sentence)).toEqual(report.lacks.map((l) => l.sentence));
++  expect(feed.findings[0]!.source).toEqual({ name: "Our test calls and texts", url: null, date: "Oct 10, 2026", kind: "what we observed" });
++  expect(feed.findings[1]!.source).toMatchObject({ name: "The pages of your site we read", url: "https://lumen.example/", kind: "what we observed" });
++  // each priced tool's lowest row (HubSpot's is the unverified $20 starter, so the proposal asks for their figure); Vagaro has no price
++  expect(feed.tools).toEqual(["hubspot-customer-platform-starter", "calendly-standard"]);
++  expect([feed.id, feed.checked_on, feed.reviewed_at]).toEqual([9, "2026-10-10", "2026-10-12T16:00:00Z"]);
++});
++
++test("a stored report that does not read feeds nothing", () => {
++  expect(auditForProposal(9, "2026-10-12T16:00:00Z", null, [], CATALOG)).toBeNull();
++  expect(auditForProposal(9, "2026-10-12T16:00:00Z", { v: 2, lacks: [] }, [], CATALOG)).toBeNull();
++  expect(auditForProposal(9, "2026-10-12T16:00:00Z", { ...frozen(seven()), lacks: [{ n: 1, sentence: "x", source: "1" }] }, [], CATALOG)).toBeNull();
++});
++
++test("live Google findings never reach the feed: it holds only the frozen report's own gaps", () => {
++  const report = frozen(seven());
++  const place = { id: "p", name: "Lumen", address: null, status: "CLOSED_TEMPORARILY", rating: 4, reviews: 3, hours: false, website: null, phone: null, mapsUrl: null, type: null };
++  const nearby = [1, 2, 3].map((n) => ({ ...place, id: `n${n}`, reviews: 50 }));
++  const liveSentences = liveFindings(place, nearby, { url: "https://lumen.example/", phones: [] }, "med spa").map((f) => f.sentence);
++  expect(liveSentences.length).toBeGreaterThan(3);
++  const feed = auditForProposal(9, "2026-10-12T16:00:00Z", report, [], CATALOG)!;
++  for (const s of liveSentences) expect(feed.findings.map((f) => f.sentence)).not.toContain(s);
++  expect(feed.findings.every((f) => !/on Google Maps now/.test(f.sentence))).toBe(true);
++});
++
++const feed: AuditForProposal = {
++  id: 9, checked_on: "2026-10-10", reviewed_at: "2026-10-12T16:00:00Z",
++  findings: [1, 2, 3].map((id) => ({ id, sentence: SENTENCES[id - 1]!, source: { name: "The pages of your site we read", url: "https://lumen.example/", date: "Oct 10, 2026", kind: "what we observed" } })),
++  tools: ["hubspot-customer-platform-starter", "calendly-standard"],
++};
++
++test("applyAuditToDraft takes the report's gaps and appends each catalog tool once, at the catalog price", () => {
++  const next = applyAuditToDraft(draft, feed, CATALOG);
++  expect(next.audit).toEqual({ id: 9, found: [1, 2, 3] });
++  expect(next.tools).toEqual([
++    { catalog_id: "hubspot-customer-platform-starter", name: "", plan: "", quantity: 1, monthly: null, modules: [] },
++    { catalog_id: "calendly-standard", name: "", plan: "", quantity: 1, monthly: null, modules: [] },
++  ]);
++  // again: nothing is added twice; the draft is not changed in place
++  expect(applyAuditToDraft(next, feed, CATALOG).tools).toHaveLength(2);
++  expect(draft.tools).toEqual([]);
++});
++
++test("a tool already listed, by another plan of it or by its name typed in, is skipped; the 30-tool cap holds", () => {
++  const listed: ProposalDraft = { ...draft, tools: [
++    { catalog_id: "hubspot-sales-hub-professional", name: "", plan: "", quantity: 2, monthly: null, modules: [] },
++    { catalog_id: null, name: " calendly ", plan: "Pro", quantity: 1, monthly: "12", modules: ["calendar"] },
++  ] };
++  expect(applyAuditToDraft(listed, feed, CATALOG).tools).toEqual(listed.tools);
++  const full: ProposalDraft = { ...draft, tools: Array.from({ length: 30 }, (_, i) => ({ catalog_id: null, name: `Tool ${i}`, plan: "", quantity: 1, monthly: "1", modules: [] })) };
++  expect(applyAuditToDraft(full, feed, CATALOG).tools).toHaveLength(30);
++});
++
++test("the missed-call test is never filled from the audit's test calls (no rate from one or two calls), and a filled one stays", () => {
++  expect(applyAuditToDraft(draft, feed, CATALOG).missed_call_test).toEqual({ date: "", placed: "", answered: "", recording_url: "" });
++  const filled: ProposalDraft = { ...draft, missed_call_test: { date: "2026-10-01", placed: "10", answered: "4", recording_url: "" } };
++  expect(applyAuditToDraft(filled, feed, CATALOG).missed_call_test).toEqual(filled.missed_call_test);
++});
++
++beforeEach(() => fake.reset());
++
++test("the loader reads with the member's session: the deal's company, then a reviewed audit of that company or of the deal, in the same client", async () => {
++  fake.ok("opportunities.select", { company_id: 31 });
++  fake.ok("business_audits.select", {
++    id: 9, report: frozen(seven()), reviewed_at: "2026-10-12T16:00:00Z",
++    business_audit_findings: [{ key: "tool_seen", status: "open", tool: { name: "Calendly", catalog: "Calendly" } }, { key: "tool_seen", status: "dismissed", tool: { name: "HubSpot", catalog: "HubSpot" } }],
++  });
++  const got = await loadAuditForProposal(fake.client() as never, 7, 21, CATALOG, 9);
++  expect(got).toMatchObject({ id: 9, findings: expect.any(Array) });
++  expect(fake.one("opportunities.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 21]]));
++  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([
++    ["eq", "client_id", 7], ["eq", "status", "done"], ["or", "company_id.eq.31,opportunity_id.eq.21"], ["eq", "id", 9],
++  ]));
++  // a dismissed tool finding is not a tool the audit saw
++  expect(got!.tools).toEqual([]);
++});
++
++test("the loader answers null for a deal it cannot read, a deal with no company reads only the deal's own audits, and no audit is null", async () => {
++  fake.ok("opportunities.select", null);
++  expect(await loadAuditForProposal(fake.client() as never, 7, 21, CATALOG)).toBeNull();
++  expect(fake.all("business_audits.select")).toEqual([]);
++  fake.ok("opportunities.select", { company_id: null });
++  fake.ok("business_audits.select", null);
++  expect(await loadAuditForProposal(fake.client() as never, 7, 21, CATALOG)).toBeNull();
++  expect(fake.one("business_audits.select").filters).toContainEqual(["or", "opportunity_id.eq.21"]);
++  expect(fake.one("business_audits.select").filters.some((f) => f[0] === "eq" && f[1] === "id")).toBe(false);
++});
+diff --git a/tests/unit/business-audit/kick.test.ts b/tests/unit/business-audit/kick.test.ts
+index 63b90499..0f4ddc1b 100644
+--- a/tests/unit/business-audit/kick.test.ts
++++ b/tests/unit/business-audit/kick.test.ts
+@@ -79,3 +79,11 @@ test("a failed second claim saves the first claim's checks as failed", async ()
+   await expect(runAuditWorker({ admin: { rpc, from } as never, services })).resolves.toEqual({ claimed: SITE_CHECKS.length, saved: SITE_CHECKS.length });
+   expect(saved()).toEqual(SITE_CHECKS.map(() => ["failed", "DB_40001"]));
+ });
++
++// Audit Task 15: the worker's runs in the 03:00 UTC hour remove the listed evidence files (after audit-evidence-retention at 03:05 and the
++// purge at 03:41); no other hour's.
++test("the removal pass belongs to the 03:00 UTC hour only", async () => {
++  const { retentionHour } = await import("@/lib/business-audit/server");
++  expect([Date.UTC(2026, 9, 24, 2, 59, 59), Date.UTC(2026, 9, 24, 3, 0), Date.UTC(2026, 9, 24, 3, 59, 59), Date.UTC(2026, 9, 24, 4, 0)].map(retentionHour))
++    .toEqual([false, true, true, false]);
++});
+diff --git a/tests/unit/proposals/build.test.ts b/tests/unit/proposals/build.test.ts
+index 0e3c603d..a93ed7d6 100644
+--- a/tests/unit/proposals/build.test.ts
++++ b/tests/unit/proposals/build.test.ts
+@@ -5,7 +5,8 @@ import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
+ import { loadAllPacks } from "@/lib/packs/load";
+ import { MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_MESSAGE, type ModuleKey } from "@/lib/proposals/modules";
+ import { DEFAULT_OFFER, offerSchema } from "@/lib/proposals/offer";
+-import { buildProposal, factsCheck, NOT_PROMISED, planOption, readProposalView, renderedEstimates, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
++import type { AuditForProposal } from "@/lib/business-audit/for-proposal";
++import { AUDIT_GONE, buildProposal, factsCheck, NOT_PROMISED, NOT_PROMISED_AFTER_FOUND, planOption, readProposalView, renderedEstimates, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+ import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
+ 
+ const pack = roiPack("hvac");
+@@ -544,3 +545,66 @@ test("a funding-pack proposal carries the same Option A and B cards as the Plans
+   expect(c.options!.a).toEqual(planOption(offer.plans.growth, "growth", "Option A", at, live("crm", "ai_agents")));
+   expect(c.options!.b).toEqual(planOption(offer.plans.starter, "starter", "Option B", at, live("crm", "ai_agents")));
+ });
++
++// ---------------------------------------------------------------- Audit Task 14: What we found (spec §10.3)
++
++const audit: AuditForProposal = {
++  id: 9, checked_on: "2026-10-08", reviewed_at: "2026-10-08T20:00:00Z", tools: [],
++  findings: [
++    { id: 1, sentence: "Our call on Oct 8, 2026 at 2:14 pm rang out.", source: { name: "Our test calls and texts", url: null, date: "Oct 8, 2026", kind: "what we observed" } },
++    { id: 2, sentence: "We did not find a way to book online on the 9 pages we read.", source: { name: "The pages of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" } },
++    { id: 3, sentence: "Your home page has no title.", source: { name: "A page of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" } },
++  ],
++};
++const usingAudit = (found: number[], over: Partial<BuildInput> = {}) => build({ draft: { ...draft, audit: { id: 9, found } }, audit, ...over });
++
++test("found lists the chosen audit findings first, each citing what we observed, and its sources come first", () => {
++  const { content: c, blockers, warnings } = usingAudit([1, 2, 3]);
++  expect(blockers).toEqual([]);
++  expect(warnings).not.toContain(AUDIT_GONE);
++  expect(c!.found).toEqual({ checked_on: "2026-10-08", items: [
++    { sentence: audit.findings[0]!.sentence, source: 1 }, { sentence: audit.findings[1]!.sentence, source: 2 }, { sentence: audit.findings[2]!.sentence, source: 2 },
++  ] });
++  // one entry per link: both pages of the site share the address, so the second and third gaps cite one source
++  expect(c!.sources.slice(0, 2)).toEqual([audit.findings[0]!.source, audit.findings[1]!.source]);
++  expect(c!.guarantee!.not_promised).toBe(NOT_PROMISED_AFTER_FOUND); // money is section 3 once What we found leads
++  expect(NOT_PROMISED_AFTER_FOUND).toContain("The figures in section 3 are estimates");
++  expect(factsCheck(c!)).toEqual([]);
++  // the gap numbers chosen, in the report's order; a number the audit does not have is dropped
++  expect(usingAudit([3, 7]).content!.found!.items.map((i) => i.sentence)).toEqual([audit.findings[2]!.sentence]);
++  expect(usingAudit([]).content!.found).toBeUndefined();
++});
++
++test("factsCheck fails when a found item has no source, or cites one that is not what we observed", () => {
++  const c = usingAudit([1, 2]).content!;
++  expect(factsCheck({ ...c, found: { ...c.found!, items: [{ sentence: "x", source: 0 }] } })).toContain("found.items.0: a finding has no source");
++  expect(factsCheck({ ...c, found: { ...c.found!, items: [{ sentence: "x", source: c.sources.length + 1 }] } })).toContain("found.items.0: a finding has no source");
++  const sources = c.sources.map((s, i) => (i === 0 ? { ...s, kind: "third-party figure" } : s));
++  expect(factsCheck({ ...c, sources })).toEqual(expect.arrayContaining(["found.items.0: a finding cites a source that is not what we observed"]));
++});
++
++test("a snapshot without found builds and renders as before: no found key, section 2 in what we do not promise", () => {
++  const plain = content();
++  expect("found" in plain).toBe(false);
++  expect(plain.guarantee!.not_promised).toBe(NOT_PROMISED);
++  // an audit loaded but not named by the draft changes nothing
++  expect(content({ audit })).toEqual(plain);
++});
++
++test("a draft naming an audit that no longer reads (or another one) goes without What we found, with a warning", () => {
++  for (const loaded of [null, { ...audit, id: 10 }]) {
++    const r = usingAudit([1, 2], { audit: loaded });
++    expect(r.content!.found).toBeUndefined();
++    expect(r.warnings).toContain(AUDIT_GONE);
++    expect(r.blockers).toEqual([]);
++  }
++});
++
++test("with What we found first, the headline's formulas name the money and time sections by their new numbers", () => {
++  const plain = content();
++  const c = usingAudit([1]).content!;
++  expect(plain.headline.money!.base.formula).toBe("Section 2 monthly total, rounded down to $100");
++  expect(c.headline.money!.base.formula).toBe("Section 3 monthly total, rounded down to $100");
++  expect(plain.headline.hours!.base.formula).toBe("Section 4, rounded down to whole hours");
++  expect(c.headline.hours!.base.formula).toBe("Section 5, rounded down to whole hours");
++});
+diff --git a/tests/unit/proposals/draft.test.ts b/tests/unit/proposals/draft.test.ts
+index 2973c0e0..0af657df 100644
+--- a/tests/unit/proposals/draft.test.ts
++++ b/tests/unit/proposals/draft.test.ts
+@@ -182,3 +182,16 @@ test("the missed-call test: each blank one errors, a day must exist, 1000 calls
+   expect(at({ recording_url: "https://example.com/rec.mp3" })).toEqual(["missed_call_test.recording_url: Add the date, calls placed and calls answered, or clear this link."]);
+   expect(at({ date: "2026-10-07", placed: "10", answered: "4", recording_url: `https://example.com/${"a".repeat(500)}` })).toEqual(["missed_call_test.recording_url: Use 500 characters or fewer"]);
+ });
++
++// Audit Task 14 (spec §10.1): the reviewed audit a draft uses and its gap numbers, at most 6. A stored draft from before has no such key.
++test("a stored draft without the audit key still parses; one with it takes a positive audit id and at most 6 gap numbers", () => {
++  const before = empty();
++  expect("audit" in before).toBe(false); // prefill uses no audit
++  expect(draftSchema.safeParse(before).success).toBe(true);
++  expect(parse({ audit: null }).success).toBe(true);
++  expect(parse({ audit: { id: 9, found: [1, 2, 3, 4, 5, 6] } }).success).toBe(true);
++  expect(parse({ audit: { id: 9, found: [1, 2, 3, 4, 5, 6, 7] } }).success).toBe(false);
++  for (const bad of [{ id: 0, found: [] }, { id: 9, found: [0] }, { id: 9, found: [1.5] }, { id: 9 }, { id: 9, found: [], extra: true }]) {
++    expect(draftSchema.safeParse({ ...before, audit: bad }).success, JSON.stringify(bad)).toBe(false);
++  }
++});
+diff --git a/tests/unit/proposals/view.test.ts b/tests/unit/proposals/view.test.ts
+index 00d8cb93..e3705978 100644
+--- a/tests/unit/proposals/view.test.ts
++++ b/tests/unit/proposals/view.test.ts
+@@ -401,3 +401,21 @@ test("guarantee and next steps: the metric, refund, what we do not promise, the
+ test("the markup holds no link token or proposal path", () => expect(html).not.toMatch(/\/p\/[A-Za-z0-9_-]{43}/));
+ 
+ test("the view uses no dark: utilities", () => expect(readFileSync("src/components/proposal-view.tsx", "utf8")).not.toMatch(/dark:|@\/components\/ui\/button/)); // F26
++
++// Audit Task 14 (spec §10.4): What we found leads when the snapshot has it; older snapshots render as before (the tests above).
++test("found renders as section 01 What we found, each gap labelled Seen with its source; money is 03 and the legend explains Seen", () => {
++  const source = { name: "The pages of your site we read", url: "https://hartley.example/", date: "Oct 8, 2026", kind: "what we observed" };
++  const audit = { id: 9, checked_on: "2026-10-08", reviewed_at: "2026-10-08T20:00:00Z", tools: [], findings: [{ id: 1, sentence: "We did not find a way to book online on the 9 pages we read.", source }] };
++  const markup = render(contentOf({ draft: { ...draft, audit: { id: 9, found: [1] } }, audit }));
++  expect(numbered(markup).slice(0, 4)).toEqual(["At a glance", "01 What we found", "02 What you need and why", "03 Money you could recover (estimate)"]);
++  const found = text(between(markup, 'id="found"', "</section>"));
++  expect(found).toContain("What we observed when we checked your business on Oct 8, 2026.");
++  expect(found).toContain("We did not find a way to book online on the 9 pages we read. Seen Source 1");
++  expect(text(between(markup, 'id="sources"', "</ol>"))).toContain("The pages of your site we read, what we observed, Oct 8, 2026");
++  expect(text(markup)).toContain("Seensomething we observed on your site, in a test or on a public listing.");
++  expect(markup).toContain("The figures in section 3 are estimates");
++  expect(markup).toMatch(/<section aria-labelledby="found" class="pv-wrap pv-sec pv-first">/);
++  expect(markup).not.toMatch(/<section aria-labelledby="needs" class="[^"]*pv-first/);
++  // without it, no Seen in the legend
++  expect(text(html)).not.toContain("Seensomething we observed");
++});
+diff --git a/tests/unit/scripts/demo-data.test.ts b/tests/unit/scripts/demo-data.test.ts
+index cb1c5610..cb326596 100644
+--- a/tests/unit/scripts/demo-data.test.ts
++++ b/tests/unit/scripts/demo-data.test.ts
+@@ -1,6 +1,11 @@
+ import { describe, expect, test } from "vitest";
+ import { clientCopyProblem } from "@/lib/automation/content";
+ import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
++import { CHECK_KEYS, CHECK_LABELS } from "@/lib/business-audit/checks";
++import { applyAuditToDraft, auditForProposal } from "@/lib/business-audit/for-proposal";
++import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
++import type { AuditDetail, AuditEvidence, AuditFinding } from "@/lib/business-audit/load";
++import { auditFactsCheck, buildAuditReport } from "@/lib/business-audit/report";
+ import { type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
+ import { publishErrors } from "@/lib/automation/publish-check";
+ import { checklistTasks } from "@/lib/checklists";
+@@ -15,6 +20,9 @@ import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
+ import { clientFlags, FLAG_LABELS, type FlagInput } from "@/lib/hq/flags";
+ import { loadAllPacks } from "@/lib/packs/load";
+ import { clientCap, offerSetup, usageNotice, usageState } from "@/lib/plans/setup";
++import { CATALOG } from "@/lib/proposals/catalog";
++import { draftSchema, prefillDraft } from "@/lib/proposals/draft";
++import { MODULES } from "@/lib/proposals/modules";
+ import { DEFAULT_OFFER } from "@/lib/proposals/offer";
+ import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
+ import { generateDataKey, unseal } from "@/lib/vault/crypto";
+@@ -27,6 +35,7 @@ import {
+   type DemoClient,
+   type DemoRunStep,
+   type DemoRunTask,
++  demoAudit,
+   demoCalendars,
+   demoConversations,
+   demoFolders,
+@@ -922,3 +931,99 @@ describe("demoCalendars", () => {
+     expect(cal.appointments.filter((a) => a.status === "confirmed")).toHaveLength(4);
+   });
+ });
++
++// Audit Task 16 (refresh G6): Trifecta (Demo)'s prospect Lumen Aesthetics (Demo), a fictional med spa, with an audit built from the JSON
++// fixture by the real rules and no service; the seed freezes its report and saves a proposal draft that uses it. Here the plan is read as
++// the review reads the stored rows (an AuditDetail), so the report and the draft are the ones the seed makes.
++describe("demoAudit", () => {
++  const now = new Date("2026-10-24T16:00:00Z");
++  const clients = generateDemo({ seed: 2026, now, packs });
++  const trifecta = client(clients, "trifecta");
++  const a = demoAudit(trifecta, now)!;
++  const zone = trifecta.timezone;
++  // the rows as getAudit shapes them: the evidence by its index as its id
++  const detail = (): AuditDetail => {
++    const ev = (i: number): AuditEvidence => {
++      const e = a.evidence[i]!;
++      return { id: i + 1, kind: e.kind, url: e.url, pages: e.pages ?? [], capturedAt: e.captured_at, quote: e.quote, note: e.note, file: e.screenshot };
++    };
++    const findings: AuditFinding[] = a.findings.map((f, i) => ({
++      id: i + 1, check: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: null,
++      evidence: f.evidence.map(ev), tool: f.tool ? { name: (f.tool as { name: string }).name, catalog: (f.tool as { catalog: string | null }).catalog } : null,
++    }));
++    return {
++      id: 1, url: a.audit.url, status: "review", packKey: a.audit.packKey, placeId: a.audit.placeId, city: a.audit.city, startedAt: a.audit.startedAt, reviewedAt: null,
++      requestedBy: null, company: a.company.name, domain: a.company.domain, deal: { id: 1, name: a.deal.name },
++      checks: a.checks.map((c) => ({ key: c.key, label: CHECK_LABELS[c.key], status: c.status, reason: null, reasonCode: c.reason })),
++      automated: { done: 9, total: 9 },
++      parts: CHECK_KEYS.map((key) => ({ key, label: CHECK_LABELS[key], findings: findings.filter((f) => f.check === key) })).filter((p) => p.findings.length > 0),
++      dismissed: [],
++      people: { tests: [], observations: {}, phones: [a.contact.phone], texting: false, profiles: [], pagesRead: 3 },
++      report: null,
++    };
++  };
++  const roi = (() => {
++    const p = packs.find((x) => x.key === "med-spa")!;
++    return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
++  })();
++  const built = buildAuditReport({
++    audit: detail(), pack: roi, audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: MODULES, prepared_by: "Trifecta Demo", show_estimates: {},
++    today: localDate(now, zone), zone,
++  });
++
++  test("the demo Trifecta account has Lumen Aesthetics (Demo) with a reviewed audit and a proposal draft that uses it", () => {
++    expect(clients.filter((c) => c.key !== "trifecta").map((c) => demoAudit(c, now))).toEqual(clients.filter((c) => c.key !== "trifecta").map(() => null));
++    expect([a.company.name, a.deal.name, a.deal.stage, a.deal.custom.industry, a.audit.packKey]).toEqual(["Lumen Aesthetics (Demo)", "Lumen Aesthetics (Demo): Growth plan", "discovery_held", "Med spa", "med-spa"]);
++    // two logged test calls (one rang out, one answered), a reviews check, two tools seen, a placeholder screenshot
++    expect(a.tests.map((t) => t.outcome)).toEqual(["rang_out", "answered_live"]);
++    expect(a.observations.map((o) => o.field).sort()).toEqual(["newest_review_on", "rating", "replies_in_newest_10", "review_count"]);
++    expect(a.findings.filter((f) => f.key === "tool_seen").map((f) => (f.tool as { name: string }).name).sort()).toEqual(["HubSpot", "Tidio"]);
++    expect(a.evidence.filter((e) => e.screenshot).map((e) => e.note)).toEqual([expect.stringContaining("Demo placeholder")]);
++    expect(a.findings.map((f) => f.key)).toEqual(expect.arrayContaining(["call_not_answered", "no_callback", "reviews_unreplied", "no_online_booking"]));
++    // no service is called for a demo: the speed test and the assistant answers are not set up; the ads check waits on a person
++    expect(a.checks.filter((c) => c.status !== "done").map((c) => `${c.key}:${c.status}:${c.reason}`)).toEqual(["speed:skipped:NOT_SET_UP", "answers:skipped:NOT_SET_UP", "ads:person:null"]);
++    // the report the seed freezes passes its check, and the draft that uses it leads with its gaps and lists both tools
++    expect(built.blockers).toEqual([]);
++    const report = built.report!;
++    expect(auditFactsCheck(report)).toEqual([]);
++    expect(report.lacks.length).toBeGreaterThanOrEqual(4);
++    const tools = a.findings.filter((f) => f.key === "tool_seen").map((f) => f.tool);
++    const feed = auditForProposal(1, now.toISOString(), report, tools, CATALOG)!;
++    const draft = applyAuditToDraft(prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, [roi]), feed, CATALOG);
++    expect(draft.pack_key).toBe("med-spa");
++    expect(draft.audit).toEqual({ id: 1, found: report.lacks.map((l) => l.n) });
++    expect(draft.tools.map((t) => CATALOG.find((r) => r.id === t.catalog_id)?.tool).sort()).toEqual(["HubSpot", "Tidio"]);
++    expect(draftSchema.safeParse(draft).success).toBe(true);
++  });
++
++  test("every demo audit sentence passes the claims check and every lack has evidence", () => {
++    for (const f of a.findings) {
++      expect(claimProblems(f.sentence), f.sentence).toEqual([]);
++      if (f.kind === "lack") expect(f.evidence.length, f.key).toBeGreaterThan(0);
++      for (const i of f.evidence) expect(a.evidence[i], `${f.key} evidence ${i}`).toBeDefined();
++    }
++    for (const t of a.tests) expect(a.evidence[t.evidence]!.kind).toBe("person");
++    const keys = a.findings.filter((f) => f.key !== "tool_seen").map((f) => f.key);
++    expect(new Set(keys).size).toBe(keys.length); // one finding of each kind, but a tool_seen per tool
++  });
++
++  test("the demo audit names no real business: every domain ends in .example, the email is example.com and the phone is fictional", () => {
++    const urls = [a.audit.url, ...a.evidence.flatMap((e) => [e.url, ...(e.pages ?? [])]).filter((u): u is string => u !== null)];
++    for (const url of urls) expect(new URL(url).hostname, url).toMatch(/\.example$/);
++    expect(a.company.domain).toMatch(/\.example$/);
++    expect(a.contact.email).toMatch(/@example\.com$/);
++    expect(a.contact.phone).toMatch(/^\+1\d{3}5550(1\d\d)$/);
++    for (const t of a.tests) expect(t.toNumber).toBe(a.contact.phone);
++    for (const f of a.findings) expect(f.sentence).not.toMatch(/https?:\/\/(?![a-z-]+\.example\b)/);
++  });
++
++  test("every date is relative to now, in the account's zone: the start before the calls, the calls before the review", () => {
++    for (const iso of NOWS) {
++      const later = demoAudit(client(generateDemo({ seed: 2026, now: iso, packs }), "trifecta"), iso)!;
++      expect(Date.parse(later.audit.startedAt)).toBeLessThan(Math.min(...later.tests.map((t) => Date.parse(t.placedAt))));
++      for (const t of later.tests) expect(Date.parse(t.placedAt)).toBeLessThan(iso.getTime());
++      for (const t of later.tests) if (t.checkedUntil) expect(Date.parse(t.checkedUntil)).toBeLessThanOrEqual(iso.getTime());
++      for (const o of later.observations) expect(Date.parse(o.seen_at)).toBeLessThan(iso.getTime());
++    }
++  });
++});
