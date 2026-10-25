@@ -98,9 +98,9 @@ select is((select booking_page_view('a', 'cal') - 'calendar_id' - 'client_id' - 
                              'questions', '[{"key": "equipment_type", "label": "Equipment type", "type": "dropdown", "options": ["AC", "Furnace"]}]'::jsonb),
           'a personal calendar that is on: the business, the service and its facts, the questions');
 select is((select count(*) from (values (booking_page_view('nope', 'cal')), (booking_page_view('a', 'nope')), (booking_page_view('a', 'off')),
-                                        (booking_page_view('a', 'rr')), (booking_page_view('a', 'menu')), (booking_page_view('a', 'nobody')),
+                                        (booking_page_view('a', 'menu')), (booking_page_view('a', 'nobody')),
                                         (booking_page_view('northside-heating-air', 'cal'))) v (x) where x is null),
-          7::bigint, 'unknown client, unknown calendar, off, round robin, service menu, nobody on it, another client''s link: all the same null');
+          6::bigint, 'unknown client, unknown calendar, off, service menu, nobody on it, another client''s link: all the same null (round robin opens in R5c-1, round_robin.test.sql)');
 reset role;
 update clients set deleted_at = now(), deleted_from_status = status where id = (select a from fx);
 set local role service_role;
@@ -270,7 +270,7 @@ select is((select count(*) from consents c join contacts k on k.id = c.contact_i
 set local role service_role;
 select is((select array_agg(k order by k) from jsonb_object_keys(booking_page_book((select cal from fx), pg_temp.at(12), pg_temp.booker('P Lee', '+13125550111', 'new@example.test', true),
                                                                                    'America/Chicago', '{}', null)) k),
-          '{appointment_id,confirm,contact_id}'::text[], 'a matched booker gets the same answer as a new one');
+          '{appointment_id,confirm,contact_id,with}'::text[], 'a matched booker gets the same answer as a new one (R5c-1: with, who took it)');
 reset role;
 select is((select row(first_name, last_name, phone, email)::text from contacts where id = (select pat from fx)), row('Pat', 'Lee', '+13125550111', 'pat@example.test')::text,
           'a match never changes the name, phone or email');

@@ -102,8 +102,14 @@ reset role;
 select is((select count(*) from appointments where client_id = (select a from fx)), 2::bigint, 'a refused booking writes nothing');
 select is((select count(*) from notifications n where n.text like 'New booking%'), 1::bigint, 'nobody is told of a booking they made themselves');
 set local role authenticated;
+reset role;
+update calendars set type = 'class' where id = (select team from fx);
+set local role authenticated;
 select throws_ok($$select appointment_book((select team from fx), pg_temp.at((select mon from fx), '12:00'), p_contact => (select ka from fx))$$,
-  'BK003', null, 'round robin bookings come later (R5c)');
+  'BK003', null, 'class bookings come later (R5c-2); round robin books since R5c-1 (round_robin.test.sql)');
+reset role;
+update calendars set type = 'round_robin' where id = (select team from fx);
+set local role authenticated;
 select throws_ok($$select appointment_book((select visit from fx), pg_temp.at((select mon from fx), '12:00'), p_contact => (select ka from fx),
                                            p_booked_via => 'booking_page')$$,
   '22023', null, 'a member books as staff only');

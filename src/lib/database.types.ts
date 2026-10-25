@@ -171,14 +171,14 @@ isOneToOne: false
                   ]
                 },"appointments": {
                   Row: {
-                    "assigned_user_id": string | null,"booked_via": string,"calendar_id": number | null,"cancel_reason": string | null,"client_id": number,"contact_id": number,"created_at": string,"ends_at": string,"external_id": string | null,"google_event_id": string | null,"google_sync": string | null,"google_sync_code": string | null,"google_synced_at": string | null,"id": number,"location_text": string | null,"notes": string | null,"opportunity_id": number | null,"service_id": number | null,"source": string,"starts_at": string,"status": string,"timezone": string | null,"title": string,"updated_at": string
+                    "assigned_user_id": string | null,"booked_via": string,"calendar_id": number | null,"cancel_reason": string | null,"cancelled_by_staff": boolean,"client_id": number,"contact_id": number,"created_at": string,"ends_at": string,"external_id": string | null,"google_event_id": string | null,"google_sync": string | null,"google_sync_code": string | null,"google_synced_at": string | null,"id": number,"location_text": string | null,"notes": string | null,"opportunity_id": number | null,"service_id": number | null,"source": string,"starts_at": string,"status": string,"timezone": string | null,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"ends_at": string,"external_id"?: string | null,"google_event_id"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at": string,"status"?: string,"timezone"?: string | null,"title": string,"updated_at"?: string
+                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"cancelled_by_staff"?: boolean,"client_id": number,"contact_id": number,"created_at"?: string,"ends_at": string,"external_id"?: string | null,"google_event_id"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at": string,"status"?: string,"timezone"?: string | null,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"ends_at"?: string,"external_id"?: string | null,"google_event_id"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at"?: string,"status"?: string,"timezone"?: string | null,"title"?: string,"updated_at"?: string
+                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"cancelled_by_staff"?: boolean,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"ends_at"?: string,"external_id"?: string | null,"google_event_id"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at"?: string,"status"?: string,"timezone"?: string | null,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -617,16 +617,36 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"calendar_members": {
+                },"calendar_groups": {
                   Row: {
-                    "calendar_id": number,"client_id": number,"created_at": string,"daily_max": number | null,"id": number,"priority": number,"schedule_id": number,"updated_at": string,"user_id": string
+                    "active": boolean,"client_id": number,"created_at": string,"description": string | null,"id": number,"name": string,"slug": string,"sort": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "calendar_id": number,"client_id": number,"created_at"?: string,"daily_max"?: number | null,"id"?: never,"priority"?: number,"schedule_id": number,"updated_at"?: string,"user_id": string
+                    "active"?: boolean,"client_id": number,"created_at"?: string,"description"?: string | null,"id"?: never,"name": string,"slug": string,"sort"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "calendar_id"?: number,"client_id"?: number,"created_at"?: string,"daily_max"?: number | null,"id"?: never,"priority"?: number,"schedule_id"?: number,"updated_at"?: string,"user_id"?: string
+                    "active"?: boolean,"client_id"?: number,"created_at"?: string,"description"?: string | null,"id"?: never,"name"?: string,"slug"?: string,"sort"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "calendar_groups_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"calendar_members": {
+                  Row: {
+                    "calendar_id": number,"client_id": number,"created_at": string,"daily_max": number | null,"id": number,"joined_count_base": number,"priority": number,"schedule_id": number,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "calendar_id": number,"client_id": number,"created_at"?: string,"daily_max"?: number | null,"id"?: never,"joined_count_base"?: number,"priority"?: number,"schedule_id": number,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "calendar_id"?: number,"client_id"?: number,"created_at"?: string,"daily_max"?: number | null,"id"?: never,"joined_count_base"?: number,"priority"?: number,"schedule_id"?: number,"updated_at"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -645,14 +665,14 @@ isOneToOne: false
                   ]
                 },"calendars": {
                   Row: {
-                    "active": boolean,"allow_cancel": boolean,"allow_reschedule": boolean,"buffer_after_min": number,"buffer_before_min": number,"change_hours": number,"change_message": string | null,"client_id": number,"color": string,"confirm_new_bookers": boolean,"created_at": string,"daily_cap": number | null,"description": string | null,"duration_min": number,"id": number,"location_kind": string,"location_text": string | null,"max_days_ahead": number,"min_notice_min": number,"name": string,"owner_user_id": string | null,"questions": (string)[],"search_listed": boolean,"service_id": number | null,"slot_interval_min": number,"slug": string,"started_leads": boolean,"type": string,"updated_at": string
+                    "active": boolean,"allow_cancel": boolean,"allow_reschedule": boolean,"buffer_after_min": number,"buffer_before_min": number,"change_hours": number,"change_message": string | null,"client_id": number,"color": string,"confirm_new_bookers": boolean,"created_at": string,"daily_cap": number | null,"description": string | null,"duration_min": number,"group_id": number | null,"id": number,"location_kind": string,"location_text": string | null,"max_days_ahead": number,"min_notice_min": number,"name": string,"owner_user_id": string | null,"questions": (string)[],"rr_mode": string,"search_listed": boolean,"service_id": number | null,"slot_interval_min": number,"slug": string,"started_leads": boolean,"type": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "active"?: boolean,"allow_cancel"?: boolean,"allow_reschedule"?: boolean,"buffer_after_min"?: number,"buffer_before_min"?: number,"change_hours"?: number,"change_message"?: string | null,"client_id": number,"color"?: string,"confirm_new_bookers"?: boolean,"created_at"?: string,"daily_cap"?: number | null,"description"?: string | null,"duration_min"?: number,"id"?: never,"location_kind"?: string,"location_text"?: string | null,"max_days_ahead"?: number,"min_notice_min"?: number,"name": string,"owner_user_id"?: string | null,"questions"?: (string)[],"search_listed"?: boolean,"service_id"?: number | null,"slot_interval_min"?: number,"slug": string,"started_leads"?: boolean,"type": string,"updated_at"?: string
+                    "active"?: boolean,"allow_cancel"?: boolean,"allow_reschedule"?: boolean,"buffer_after_min"?: number,"buffer_before_min"?: number,"change_hours"?: number,"change_message"?: string | null,"client_id": number,"color"?: string,"confirm_new_bookers"?: boolean,"created_at"?: string,"daily_cap"?: number | null,"description"?: string | null,"duration_min"?: number,"group_id"?: number | null,"id"?: never,"location_kind"?: string,"location_text"?: string | null,"max_days_ahead"?: number,"min_notice_min"?: number,"name": string,"owner_user_id"?: string | null,"questions"?: (string)[],"rr_mode"?: string,"search_listed"?: boolean,"service_id"?: number | null,"slot_interval_min"?: number,"slug": string,"started_leads"?: boolean,"type": string,"updated_at"?: string
                   }
                   Update: {
-                    "active"?: boolean,"allow_cancel"?: boolean,"allow_reschedule"?: boolean,"buffer_after_min"?: number,"buffer_before_min"?: number,"change_hours"?: number,"change_message"?: string | null,"client_id"?: number,"color"?: string,"confirm_new_bookers"?: boolean,"created_at"?: string,"daily_cap"?: number | null,"description"?: string | null,"duration_min"?: number,"id"?: never,"location_kind"?: string,"location_text"?: string | null,"max_days_ahead"?: number,"min_notice_min"?: number,"name"?: string,"owner_user_id"?: string | null,"questions"?: (string)[],"search_listed"?: boolean,"service_id"?: number | null,"slot_interval_min"?: number,"slug"?: string,"started_leads"?: boolean,"type"?: string,"updated_at"?: string
+                    "active"?: boolean,"allow_cancel"?: boolean,"allow_reschedule"?: boolean,"buffer_after_min"?: number,"buffer_before_min"?: number,"change_hours"?: number,"change_message"?: string | null,"client_id"?: number,"color"?: string,"confirm_new_bookers"?: boolean,"created_at"?: string,"daily_cap"?: number | null,"description"?: string | null,"duration_min"?: number,"group_id"?: number | null,"id"?: never,"location_kind"?: string,"location_text"?: string | null,"max_days_ahead"?: number,"min_notice_min"?: number,"name"?: string,"owner_user_id"?: string | null,"questions"?: (string)[],"rr_mode"?: string,"search_listed"?: boolean,"service_id"?: number | null,"slot_interval_min"?: number,"slug"?: string,"started_leads"?: boolean,"type"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -666,6 +686,12 @@ isOneToOne: false
       columns: ["client_id","service_id"]
 isOneToOne: false
       referencedRelation: "services"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "calendars_group_fkey"
+      columns: ["client_id","group_id"]
+isOneToOne: false
+      referencedRelation: "calendar_groups"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -3902,6 +3928,9 @@ isOneToOne: false
 "appointment_notes_set":
 { Args: { "p_id": number,"p_notes": string }; Returns: undefined
                            },
+"appointment_reassign":
+{ Args: { "p_id": number,"p_member": string }; Returns: undefined
+                           },
 "appointment_record":
 { Args: { "p_client_id": number,"p_contact": number,"p_deal"?: number,"p_minutes": number,"p_notes"?: string,"p_starts_at": string,"p_title": string }; Returns: number
                            },
@@ -3962,6 +3991,9 @@ isOneToOne: false
                            },
 "booking_confirm_view":
 { Args: { "p_hash": string }; Returns: Json
+                           },
+"booking_group_view":
+{ Args: { "p_client": string,"p_group": string }; Returns: Json
                            },
 "booking_once_make":
 { Args: { "p_calendar": number,"p_client_id": number,"p_contact": number,"p_hash": string }; Returns: string
@@ -4041,8 +4073,17 @@ isOneToOne: false
 "calendar_delete":
 { Args: { "p_id": number }; Returns: undefined
                            },
+"calendar_group_delete":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"calendar_group_save":
+{ Args: { "p_calendars": (number)[],"p_client_id": number,"p_group": Json,"p_id": number }; Returns: number
+                           },
 "calendar_members_set":
 { Args: { "p_calendar": number,"p_members": Json }; Returns: undefined
+                           },
+"calendar_next_up":
+{ Args: { "p_calendar": number }; Returns: (string)[]
                            },
 "calendar_save":
 { Args: { "p_calendar": Json,"p_client_id": number,"p_id": number }; Returns: number
