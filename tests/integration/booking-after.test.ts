@@ -26,7 +26,7 @@ vi.mock("@/lib/proposals/token", async (original) => {
 import { makeOnceLink, saveCalendar, saveCalendarPreferences, saveSchedule, sendOnceLink, setCalendarMembers } from "@/lib/actions/calendars";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { bookOnPage, cancelOnPage, changeView, confirmUse, leadOnPage, loadStamp, moveOnPage, onceView } from "@/lib/booking/server";
-import { BOOKING_WORDS, changePaths } from "@/lib/booking/words";
+import { BOOKING_WORDS, changePaths, isZone } from "@/lib/booking/words";
 import { loadAllPacks } from "@/lib/packs/load";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
@@ -179,9 +179,11 @@ test("the booking's change links: in the engine's messages (masked when kept), a
   expect(await changeView("x".repeat(43))).toBeNull();
 });
 
-// The booker's own time of day: texts go 9 AM to 8 PM (Sunday from noon) in the contact's zone, by the default sending rules.
+// The booker's own time of day: texts go 9 AM to 8 PM (Sunday from noon) in the contact's zone, by the default sending rules. Task C200's
+// gate: only the zones the page offers (this runtime lists India as Asia/Calcutta, so Asia/Kolkata was refused from about 11:00 to 13:30 UTC,
+// when it was the first zone in its afternoon)
 const ZONES = ["Pacific/Kiritimati", "Pacific/Auckland", "Australia/Sydney", "Asia/Tokyo", "Asia/Shanghai", "Asia/Kolkata", "Asia/Dubai", "Europe/Moscow", "Europe/Berlin",
-  "Europe/London", "Atlantic/Azores", "America/Sao_Paulo", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"];
+  "Europe/London", "Atlantic/Azores", "America/Sao_Paulo", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"].filter(isZone);
 const hourIn = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: zone }).format(new Date()));
 const zoneWhere = (night: boolean) => ZONES.find((z) => (night ? hourIn(z) >= 1 && hourIn(z) < 7 : hourIn(z) >= 13 && hourIn(z) < 19))!;
 const localAt = (zone: string, ms: number) =>
