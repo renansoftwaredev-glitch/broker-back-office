@@ -46,11 +46,12 @@ export type BoardProps = {
   nowIso: string;
   nowMin: number;
   data: CalendarBoardData;
+  openId?: number | null; // Task R5b-4: the appointment opened by the address (?open=), as from its Google Calendar event
 };
 
-export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort, params, title, nowIso, nowMin, data }: BoardProps) {
+export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort, params, title, nowIso, nowMin, data, openId = null }: BoardProps) {
   const base = `/clients/${clientId}/calendar`;
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(openId);
   // the panel opens with focus on its name; closed, focus goes back to what opened it (the appointment on the grid, the agenda or the list)
   const opener = useRef<HTMLElement | null>(null);
   const openAppointment = (id: number) => {

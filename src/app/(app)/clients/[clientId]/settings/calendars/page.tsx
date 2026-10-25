@@ -1,6 +1,6 @@
 import { AppLink } from "@/components/app-link";
 import { CalendarList } from "@/components/calendars/calendar-list";
-import { GoogleBusyNotice } from "@/components/calendars/google-busy";
+import { GoogleBusyNotice, GoogleWriteNotice } from "@/components/calendars/google-busy";
 import { CalendarPreferences } from "@/components/calendars/preferences";
 import { Schedules } from "@/components/calendars/schedules";
 import { Services } from "@/components/calendars/services";
@@ -33,7 +33,13 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
 
   const settings = await getCalendarSettings(clientId);
   const base = `/clients/${clientId}/settings/calendars`;
-  const busy = <GoogleBusyNotice clientId={clientId} busy={settings.busy} admin />; // Task R5b-1
+  // Task R5b-1's busy times, then Task R5b-4's bookings into Google Calendar
+  const busy = (
+    <>
+      <GoogleBusyNotice clientId={clientId} busy={settings.busy} admin />
+      <GoogleWriteNotice clientId={clientId} state={settings.write} busy={settings.busy} invite={settings.preferences.googleInvite} />
+    </>
+  );
   return (
     <section aria-labelledby="calendars-title" className="flex min-w-0 flex-col gap-5">
       {tab === "calendars" ? (

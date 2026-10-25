@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { busyOf, clientBusyWords, PERSON_BUSY_WORDS, personBusy } from "@/lib/calendars/busy";
+import { busyOf, clientBusyWords, clientWriteWords, googleSyncWords, PERSON_BUSY_WORDS, personBusy, writeOf } from "@/lib/calendars/busy";
 import { claimProblems } from "@/lib/funding/claims";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 
@@ -54,4 +54,39 @@ test("the client's line says plainly where booking times come from, names the ac
   expect(clientBusyWords(broken, false)).toMatch(/Ask an owner or admin to connect Google again\.$/);
   for (const busy of [on, broken, busyOf(null, []), busyOf(connected([]), [])])
     for (const admin of [true, false]) expect(claimProblems(clientBusyWords(busy, admin))).toEqual([]);
+});
+
+// Task R5b-4: bookings added to Google Calendar, on Settings → Calendars (the client) and on the opened appointment.
+test("write-back's state: none, on (calendar events allowed), reconnect (connected without them) and broken (Google stopped it)", () => {
+  expect(writeOf(null)).toBe("none");
+  expect(writeOf({ status: "pending", scopes: [GOOGLE_SCOPES.calendar] })).toBe("none");
+  expect(writeOf(connected([GOOGLE_SCOPES.calendar]))).toBe("on");
+  expect(writeOf(connected([GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.busy]))).toBe("reconnect");
+  expect(writeOf({ status: "invalid", scopes: [GOOGLE_SCOPES.calendar] })).toBe("broken");
+});
+
+test("write-back in words: off says so plainly, on names the account and the invite", () => {
+  for (const state of ["none", "reconnect", "broken"] as const) {
+    expect(clientWriteWords(state, "owner@client.test", false)).toBe("Bookings are not added to Google Calendar: connect Google with calendar access.");
+  }
+  expect(clientWriteWords("on", "owner@client.test", false)).toBe(
+    "Bookings made in the app are added to the Google Calendar of owner@client.test, with the name of the person booked when it is someone else.",
+  );
+  expect(clientWriteWords("on", null, true)).toBe(
+    "Bookings made in the app are added to the Google Calendar of the connected Google account, with the name of the person booked when it is someone else. The person booked is invited by Google too.",
+  );
+  for (const state of ["none", "reconnect", "broken", "on"] as const) expect(claimProblems(clientWriteWords(state, "owner@client.test", true))).toEqual([]);
+});
+
+test("an appointment's Google line: added, on its way, removed, why not, and nothing while write-back is off", () => {
+  expect(googleSyncWords({ google_sync: "synced", google_event_id: "trb1a2", google_sync_code: null })).toBe("Added to Google Calendar");
+  expect(googleSyncWords({ google_sync: "synced", google_event_id: null, google_sync_code: null })).toBe("Removed from Google Calendar");
+  expect(googleSyncWords({ google_sync: "pending", google_event_id: null, google_sync_code: null })).toBe("Being added to Google Calendar");
+  expect(googleSyncWords({ google_sync: "pending", google_event_id: "trb1a2", google_sync_code: "CALENDAR_RATE_LIMIT" })).toBe("Being updated in Google Calendar");
+  expect(googleSyncWords({ google_sync: "failed", google_event_id: null, google_sync_code: "CALENDAR_WRITE_403" })).toBe(
+    "Not in Google Calendar: Google refused it. Connect Google again with calendar access.",
+  );
+  expect(googleSyncWords({ google_sync: "failed", google_event_id: null, google_sync_code: "CALENDAR_HTTP_400" })).toBe("Not in Google Calendar: Google did not take it.");
+  expect(googleSyncWords({ google_sync: "off", google_event_id: null, google_sync_code: "NO_SCOPE" })).toBeNull();
+  expect(googleSyncWords({ google_sync: null, google_event_id: null, google_sync_code: null })).toBeNull();
 });

@@ -18,6 +18,7 @@ const many = (value: string | string[] | undefined) => (Array.isArray(value) ? v
 // calendar and person (the List also by status and dates). The address holds every choice (?view=&date=&cal=&who=), so a link opens the same
 // view. Owners and admins see every calendar; staff their own calendars and what is assigned to them (getCalendarBoard; the database checks
 // every change again). The calendar is a core module (EN368 #5): every client has it; the module check stays, as on every gated page.
+// Task R5b-4: ?open=<appointment id> opens that appointment (the link in its Google Calendar event).
 export default async function CalendarPage({ params, searchParams }: PageProps<"/clients/[clientId]/calendar">) {
   const client = await getClient(parseId((await params).clientId));
   if (!(await moduleOn(client.id, "calendar"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
@@ -36,6 +37,8 @@ export default async function CalendarPage({ params, searchParams }: PageProps<"
   const who = many(q.who).filter((w) => UUID.test(w) || w === "-");
   const query = { view, date, cal, who, status, from, to };
   const data = await getCalendarBoard(client.id, client.timezone, query, now);
+  const asOpen = param(q.open);
+  const openId = /^\d{1,18}$/.test(asOpen) ? Number(asOpen) : null;
   const title = view === "list" ? spanWords(from, to) : rangeTitle(view, data.days.length ? data.days : viewDays(view, date, data.weekStart), date);
   return (
     <CalendarBoard
@@ -49,6 +52,7 @@ export default async function CalendarPage({ params, searchParams }: PageProps<"
       nowIso={now.toISOString()}
       nowMin={localSpot(now.toISOString(), client.timezone).min}
       data={data}
+      openId={openId}
     />
   );
 }

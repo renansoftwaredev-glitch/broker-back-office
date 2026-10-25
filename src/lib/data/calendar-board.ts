@@ -16,6 +16,7 @@ import {
   type Viewer,
   viewDays,
 } from "@/lib/calendars/board";
+import { googleSyncWords } from "@/lib/calendars/busy";
 import { priceWords } from "@/lib/calendars/words";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -113,7 +114,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
 
   let ask = supabase
     .from("appointments")
-    .select("id, title, status, starts_at, ends_at, calendar_id, assigned_user_id, service_id, location_text, notes, cancel_reason, booked_via, created_at, contact_id, opportunity_id")
+    .select("id, title, status, starts_at, ends_at, calendar_id, assigned_user_id, service_id, location_text, notes, cancel_reason, booked_via, created_at, contact_id, opportunity_id, google_sync, google_sync_code, google_event_id")
     .eq("client_id", clientId)
     .gte("starts_at", from)
     .lt("starts_at", to)
@@ -185,6 +186,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       booked: bookedWords(a.booked_via, a.created_at, timeZone),
       canChange,
       canMove: canChange && open && !!cal && !!a.assigned_user_id && cal.active,
+      google: googleSyncWords(a),
     };
   });
 

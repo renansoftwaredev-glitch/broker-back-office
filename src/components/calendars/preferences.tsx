@@ -10,9 +10,12 @@ import { zoneWords } from "@/lib/time";
 
 // The Preferences tab (Task R5a-2): the zone new schedules start in (none: the business's own), the day weeks start on, and the step a new
 // calendar's times start at; Task R5b-1 fix round 2 (R2): whether busy times from Google block booking times; Task R5b-3: the default
-// booking page {{business.booking_link}} points to. Owners and admins; the database refuses anyone else (clients' update policy).
+// booking page {{business.booking_link}} points to; Task R5b-4 (EN412): whether the person booked is invited to the booking's Google
+// event. Owners and admins; the database refuses anyone else (clients' update policy).
 
-export type Preferences = { timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number; googleBusy: boolean; defaultCalendarId: number | null; savedSite: string | null };
+export type Preferences = {
+  timeZone: string | null; weekStart: 0 | 1; slotIntervalMin: number; googleBusy: boolean; googleInvite: boolean; defaultCalendarId: number | null; savedSite: string | null;
+};
 const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 export function CalendarPreferences({ clientId, businessZone, preferences, timeZones, pages }: {
@@ -29,7 +32,7 @@ export function CalendarPreferences({ clientId, businessZone, preferences, timeZ
     const saved = await submit(() =>
       saveCalendarPreferences({
         clientId, timeZone: text("pref-zone") || null, weekStart: Number(text("pref-week")) as 0 | 1, slotIntervalMin: Number(text("pref-step")),
-        googleBusy: form.get("pref-busy") === "on", defaultCalendarId: text("pref-page") ? Number(text("pref-page")) : null,
+        googleBusy: form.get("pref-busy") === "on", googleInvite: form.get("pref-invite") === "on", defaultCalendarId: text("pref-page") ? Number(text("pref-page")) : null,
       }),
     );
     if (saved) setStatus("Saved.");
@@ -74,6 +77,20 @@ export function CalendarPreferences({ clientId, businessZone, preferences, timeZ
         <div className="flex min-w-0 flex-col gap-0.5">
           <label htmlFor="pref-busy" className="text-sm font-medium">Block busy times from Google</label>
           <p id="pref-busy-hint" className="meta">Times that are busy in each person&apos;s Google Calendar are not offered for booking. Off: booking times come from each person&apos;s hours in the app only.</p>
+        </div>
+      </div>
+      <div className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          id="pref-invite"
+          name="pref-invite"
+          defaultChecked={preferences.googleInvite}
+          aria-describedby="pref-invite-hint"
+          className="mt-0.5 size-4 shrink-0 accent-primary"
+        />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <label htmlFor="pref-invite" className="text-sm font-medium">Invite the person booked to the Google event</label>
+          <p id="pref-invite-hint" className="meta">Bookings go on the connected Google account&apos;s calendar, with the person&apos;s name in the title. On: the person booked is added as a guest, and Google emails them its invitation and any change.</p>
         </div>
       </div>
       <FormError id="pref-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />

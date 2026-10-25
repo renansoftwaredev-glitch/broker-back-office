@@ -60,3 +60,43 @@ export function clientBusyWords(busy: Busy, admin: boolean): string {
       return `Busy times in Google Calendar stay out of booking times. They are read through ${busy.account ?? "the connected Google account"}, which sees its own calendar and those shared with it (such as colleagues' in the same Google Workspace). Someone it cannot see shows "not connected" and is offered on their hours in the app only.`;
   }
 }
+
+// ---------------------------------------------------------------- Task R5b-4: bookings added to Google Calendar
+
+/** Bookings into Google Calendar for the client: no Google connection; on (calendar events allowed); connected without them (Reconnect,
+ *  also after Google refused a write: carry 8b takes them away); Google stopped the connection (Fix this). */
+export type ClientWrite = "none" | "on" | "reconnect" | "broken";
+
+export const writeOf = (connection: { status: string; scopes: string[] | null } | null): ClientWrite =>
+  connection?.status === "invalid"
+    ? "broken"
+    : connection?.status !== "connected"
+      ? "none"
+      : (connection.scopes ?? []).includes(GOOGLE_SCOPES.calendar)
+        ? "on"
+        : "reconnect";
+
+/** Settings → Calendars' line for write-back (`invite`: clients.calendar_google_invite, EN412). */
+export function clientWriteWords(state: ClientWrite, account: string | null, invite: boolean): string {
+  if (state !== "on") return "Bookings are not added to Google Calendar: connect Google with calendar access.";
+  return `Bookings made in the app are added to the Google Calendar of ${account ?? "the connected Google account"}, with the name of the person booked when it is someone else.${invite ? " The person booked is invited by Google too." : ""}`;
+}
+
+// a refused write or a stopped connection (the owner reconnects) rather than an answer Google gave about the event itself
+const REFUSED = new Set(["CALENDAR_WRITE_403", "CALENDAR_SCOPE_MISSING", "CALENDAR_HTTP_401"]);
+
+/** The opened appointment's Google line, or null while write-back is off for it (or it is not the app's own: it came from Google). */
+export function googleSyncWords(a: { google_sync: string | null; google_event_id: string | null; google_sync_code: string | null }): string | null {
+  switch (a.google_sync) {
+    case "synced":
+      return a.google_event_id ? "Added to Google Calendar" : "Removed from Google Calendar";
+    case "pending":
+      return a.google_event_id ? "Being updated in Google Calendar" : "Being added to Google Calendar";
+    case "failed":
+      return REFUSED.has(a.google_sync_code ?? "") || a.google_sync_code?.startsWith("GOOGLE_")
+        ? "Not in Google Calendar: Google refused it. Connect Google again with calendar access."
+        : "Not in Google Calendar: Google did not take it.";
+    default:
+      return null;
+  }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CalendarClock, CircleCheck, Clock, MapPin, User, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, CalendarSync, CircleCheck, Clock, MapPin, User, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { control, FormError, SelectField, TextAreaField } from "@/components/text-field";
@@ -14,7 +14,8 @@ import { Modal, openModal } from "./shared";
 // The opened appointment (Task R5a-3, the mockup's right-hand panel): its calendar, the contact's name, when, with whom, where; its status
 // (Save status; a cancelled one can be set on again unless its time was booked since, BK019); Move (the Book dialog on its own calendar and
 // person) and Cancel (with a reason, appointment_cancel); the contact's phone and email, the service and its price; the deal; the team's
-// notes; how it was booked; and the contact page. Staff see the buttons only on appointments they may change (the database checks again).
+// notes; how it was booked, and whether it is in Google Calendar (Task R5b-4); and the contact page. Staff see the buttons only on
+// appointments they may change (the database checks again).
 // From 1280 px it is the board's right-hand column, below the board under that, and on a phone it takes the screen with a way back.
 export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCancelled, say }: {
   a: BoardAppointment;
@@ -192,6 +193,12 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCa
           <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
           <span>{a.booked}</span>
         </p>
+        {a.google && (
+          <p className="meta flex gap-2">
+            <CalendarSync aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{a.google}</span>
+          </p>
+        )}
         {a.contact && (
           <AppLink href={`/clients/${clientId}/contacts/${a.contact.id}`} className="w-fit text-sm font-medium">
             Open the contact page

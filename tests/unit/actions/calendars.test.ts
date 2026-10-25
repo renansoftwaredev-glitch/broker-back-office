@@ -307,6 +307,10 @@ test("saveCalendarPreferences writes the client's calendar zone (blank: the busi
   expect(fake.all("clients.update")[3]!.payload).toMatchObject({ calendar_default_id: 12 });
   await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30, defaultCalendarId: null });
   expect(fake.all("clients.update")[4]!.payload).toMatchObject({ calendar_default_id: null });
+  // Task R5b-4 (EN412): "Invite the person booked to the Google event", written only when the form sends it
+  expect(fake.all("clients.update")[4]!.payload).not.toHaveProperty("calendar_google_invite");
+  await saveCalendarPreferences({ clientId: 7, timeZone: null, weekStart: 0, slotIntervalMin: 30, googleInvite: true });
+  expect(fake.all("clients.update")[5]!.payload).toMatchObject({ calendar_google_invite: true });
 });
 
 test("Task R5b-3: another client's calendar as the default booking page is refused under its field", async () => {

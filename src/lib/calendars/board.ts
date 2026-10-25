@@ -249,6 +249,7 @@ export type BoardAppointment = {
   booked: string; // bookedWords
   canChange: boolean; // the member may change it (staff: their own calendars', EN pattern; the database checks again)
   canMove: boolean; // booked or confirmed, on a calendar with its person: moves to that person's free times
+  google: string | null; // Task R5b-4: googleSyncWords ("Added to Google Calendar"), null while write-back is off for it
 };
 
 // ---------------------------------------------------------------- names, counts and reads (fix round 1: M2, M5)

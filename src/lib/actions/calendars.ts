@@ -121,6 +121,7 @@ const preferencesSchema = z.object({
   weekStart: z.union([z.literal(0), z.literal(1)], "Choose Sunday or Monday"),
   slotIntervalMin: whole(5, 720),
   googleBusy: z.boolean().optional(), // Task R5b-1 fix round 2 (R2): "Block busy times from Google"; left out: unchanged
+  googleInvite: z.boolean().optional(), // Task R5b-4 (EN412): "Invite the person booked to the Google event"; left out: unchanged
   defaultCalendarId: recordId().nullable().optional(), // Task R5b-3: the default booking page; null: the first that takes bookings
 });
 
@@ -134,6 +135,7 @@ export async function saveCalendarPreferences(input: z.input<typeof preferencesS
       .update({
         calendar_timezone: data.timeZone, calendar_week_start: data.weekStart, calendar_slot_interval_min: data.slotIntervalMin,
         ...(data.googleBusy !== undefined && { calendar_google_busy: data.googleBusy }),
+        ...(data.googleInvite !== undefined && { calendar_google_invite: data.googleInvite }),
         ...(data.defaultCalendarId !== undefined && { calendar_default_id: data.defaultCalendarId }),
       })
       .eq("id", data.clientId)
