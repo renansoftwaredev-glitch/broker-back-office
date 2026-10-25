@@ -84,10 +84,11 @@ end;
 $$;
 revoke execute on function private.google_write_enqueue() from public, anon, authenticated, service_role;
 
--- The app's own appointments (source manual: the Book dialog, the booking page, a one-time link, a change link, a workflow): a booking,
--- and a change Google shows (the time, the person, cancelled or not). Confirmed, completed and no-show change nothing in Google.
+-- The app's own appointments (source manual: the Book dialog, the booking page, a one-time link, a change link, a workflow): a booking
+-- (booked or confirmed; a visit recorded after it happened, appointment_record's completed one, is not a booking), and a change Google
+-- shows (the time, the person, cancelled or not). Confirmed, completed and no-show change nothing in Google.
 create trigger google_write_back_booked after insert on public.appointments
-  for each row when (new.source = 'manual') execute function private.google_write_enqueue();
+  for each row when (new.source = 'manual' and new.status in ('booked', 'confirmed')) execute function private.google_write_enqueue();
 create trigger google_write_back_changed after update of starts_at, ends_at, status, assigned_user_id on public.appointments
   for each row when (new.source = 'manual' and (old.starts_at is distinct from new.starts_at or old.ends_at is distinct from new.ends_at
                      or old.assigned_user_id is distinct from new.assigned_user_id or (old.status = 'cancelled') <> (new.status = 'cancelled')))

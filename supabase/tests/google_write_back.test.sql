@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(49);
 
 -- Self-contained, as google_busy.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
 -- back at the rollback).
@@ -107,6 +107,13 @@ select is(pg_temp.sync('n'), 'off NO_SCOPE', 'Google without calendar access: of
 select is(pg_temp.sync('z'), 'off DEMO', 'a demo agency: off, never Google');
 select is((select count(*) from private.google_event_jobs j join booked b on b.id = j.appointment_id where b.k in ('b', 'n', 'z')), 0::bigint,
   'none of them is queued');
+
+-- a visit recorded after it happened (appointment_record, status completed) is not a booking: never written
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+insert into booked select 'recorded', appointment_record((select a from fx), pg_temp.pat((select a from fx)), 'Walk-in', now() - interval '3 hours', 60);
+reset role;
+select is(concat(pg_temp.sync('recorded'), '/', pg_temp.job('recorded')::text), '/', 'a recorded visit is never written to Google');
 
 -- an appointment that came from Google is Google's already
 insert into appointments (client_id, contact_id, title, starts_at, ends_at, source, external_id)
