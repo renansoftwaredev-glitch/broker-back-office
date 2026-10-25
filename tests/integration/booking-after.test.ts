@@ -25,7 +25,7 @@ vi.mock("@/lib/proposals/token", async (original) => {
 
 import { makeOnceLink, saveCalendar, saveCalendarPreferences, saveSchedule, sendOnceLink, setCalendarMembers } from "@/lib/actions/calendars";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
-import { bookOnPage, cancelOnPage, changeView, confirmUse, loadStamp, moveOnPage, onceView } from "@/lib/booking/server";
+import { bookOnPage, cancelOnPage, changeView, confirmUse, leadOnPage, loadStamp, moveOnPage, onceView } from "@/lib/booking/server";
 import { BOOKING_WORDS, changePaths } from "@/lib/booking/words";
 import { loadAllPacks } from "@/lib/packs/load";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
@@ -195,18 +195,23 @@ test("the confirmation by text keeps to each booker's own hours, in the zone the
   const { workflowId } = await publishWorkflow(fx, { id: page.clientId }, hvac.workflows!.appointment_reminders!.definition as WorkflowDefinition);
   const night = zoneWhere(true);
   const day = zoneWhere(false);
-  await book(page, hourAhead(5), { name: "Mara Whitfield", phone: "(773) 555-0142", email: "mara.quiet@example.test" }, { reminders: true, timeZone: night });
-  await book(page, hourAhead(5) + HOUR, { name: "Lee Park", phone: "(773) 555-0150", email: "lee.quiet@example.test" }, { reminders: true, timeZone: day });
-  const [mara, lee] = await appointment(page.clientId);
+  const mara = { name: "Mara Whitfield", phone: "(773) 555-0142", email: "mara.quiet@example.test" };
+  const lee = { name: "Lee Park", phone: "(773) 555-0150", email: "lee.quiet@example.test" };
+  // fix round 2 (n1): as the browser does, the page saves each as a Started a booking lead first, when the phone is typed
+  for (const who of [mara, lee]) await leadOnPage({ ...page.link, stamp: loadStamp(page.calendarId, Date.now() - 4_000)!, name: who.name, phone: who.phone });
+  expect(ok(await admin.from("contacts").select("tags").eq("client_id", page.clientId), "read the leads").map((c) => c.tags)).toEqual([["Started a booking"], ["Started a booking"]]);
+  await book(page, hourAhead(5), mara, { reminders: true, timeZone: night });
+  await book(page, hourAhead(5) + HOUR, lee, { reminders: true, timeZone: day });
+  const [maraAt, leeAt] = await appointment(page.clientId);
   const zoneOf = async (contactId: number) => ok(await admin.from("contacts").select("timezone").eq("id", contactId).single(), "read the contact").timezone;
-  expect([await zoneOf(mara!.contact_id), await zoneOf(lee!.contact_id)]).toEqual([night, day]);
+  expect([await zoneOf(maraAt!.contact_id), await zoneOf(leeAt!.contact_id)]).toEqual([night, day]); // the leads' contacts, booked
   const email = fakeEmail();
   const sms = fakeSms();
   await tick({ providers: { email: email.sender, sms: sms.sender } });
   expect(sms.sent.map((s) => s.to)).toEqual(["+17735550150"]); // his day: at once
   expect(sms.sent[0]!.body).toMatch(/^Hi Lee, your appointment with After quiet \w+ is booked for /);
   expect(email.sent).toEqual([]); // never her email instead
-  const run = ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", workflowId).eq("subject_id", mara!.id).single(), "read her run");
+  const run = ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", workflowId).eq("subject_id", maraAt!.id).single(), "read her run");
   expect(run).toMatchObject({ status: "active", node_id: "n_confirm1" });
   const morning = Date.parse(run.next_run_at!);
   expect(morning).toBeGreaterThan(Date.now()); // held until her morning: 9 AM in her stored zone (noon on a Sunday)

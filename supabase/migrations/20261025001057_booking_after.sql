@@ -617,7 +617,9 @@ begin
   select k.id into v_contact from public.contacts k
   where k.client_id = c.client_id and (k.phone = v_phone or k.email_key = lower(v_email))
   order by k.id limit 1;
-  v_new := v_contact is null; -- appointment_book makes the contact (fix round 1, m6)
+  -- fix round 1 (m6): appointment_book makes the contact; fix round 2 (n1): a contact the page's own lead capture made (still marked) is
+  -- the booking's too, and takes the zone as it takes the name and email it lacked
+  v_new := v_contact is null or private.booking_lead_made(c.client_id, v_contact);
   -- Confirm new bookers: a booker with no other appointment and no message (the contact appointment_book will match, the same rule, or
   -- none) gets a link, and the appointment's events wait for it (Task R5b-3)
   v_hold := c.confirm_new_bookers and p_confirm_hash is not null
@@ -641,7 +643,7 @@ begin
                                   'booking_page', v_notes, null, p_timezone);
   perform set_config('trifecta.booking_hold', '', true);
   select a.contact_id into v_contact from public.appointments a where a.id = v_id;
-  -- fix round 1 (m6): a contact this booking made takes the booker's zone, so the send gate's quiet hours are theirs; a contact it matched
+  -- fix round 1 (m6): a contact this booking (or its lead) made takes the booker's zone, so the send gate's quiet hours are theirs; a contact it matched
   -- keeps its own (EN368: never overwritten), and a zone the contacts check refuses (an offset such as '+05') is left out
   if v_new and p_timezone in (select z.name from pg_catalog.pg_timezone_names z where z.name <> 'Factory') then
     update public.contacts k set timezone = p_timezone where k.id = v_contact and k.timezone is null;

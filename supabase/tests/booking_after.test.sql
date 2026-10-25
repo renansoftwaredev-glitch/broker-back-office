@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(117);
+select plan(121);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -401,6 +401,10 @@ select is((select count(*) from activities a join ap8 on a.body ->> 'text' = for
 update appointments set status = 'confirmed' where id = (select id from ap7);
 select is(row(pg_temp.events('appointment.booked', (select id from ap7)), pg_temp.events('appointment.confirmed', (select id from ap7)))::text,
           row(1, 1)::text, 'confirmed by the team after the cancel: appointment.booked once, then appointment.confirmed');
+-- fix round 2 (n2): a waiting booking cancelled, then set back to booked by the team, still waits (no "booked again")
+update appointments set status = 'cancelled' where id = (select id from ap8);
+update appointments set status = 'booked' where id = (select id from ap8);
+select is(pg_temp.events('appointment.booked', (select id from ap8)), 0::bigint, 'a waiting booking cancelled and booked again by the team: no appointment.booked');
 -- fix round 1 (m6): the booker's zone goes on a contact the booking makes, never on one it matched
 select is((select timezone from contacts where email = 'ann@example.test'), 'America/New_York', 'a new booker''s contact gets the zone they booked in');
 select is((select timezone from contacts where id = (select pat from fx)), 'America/Denver', 'a matched contact keeps its own zone');
@@ -414,6 +418,15 @@ select ok(booking_page_book((select cal from fx), pg_temp.at(19, 2), pg_temp.boo
 reset role;
 select is((select timezone from contacts where email = 'quinn@example.test'), null, 'a matched contact with no zone is left with none');
 select is((select timezone from contacts where email = 'rae@example.test'), null, 'an offset is no contact''s zone (the contacts check refuses it): none');
+-- fix round 2 (n1): the page saves a lead as soon as the phone is typed (Started leads, on [A]); that contact is the booking's own, so it
+-- takes the zone booked in, as it takes the name and email it lacked
+set local role service_role;
+select lives_ok($$select booking_page_lead((select cal from fx), '{"name": "Sol Kai", "phone": "+13125550131"}', '198.51.100.7')$$,
+                'the page saves the lead first');
+select ok(booking_page_book((select cal from fx), pg_temp.at(20, 2), pg_temp.booker('Sol Kai', '+13125550131', 'sol@example.test'), 'Pacific/Honolulu', '{}', null)
+          is not null, 'then the booking, made in Honolulu');
+reset role;
+select is((select timezone from contacts where phone = '+13125550131'), 'Pacific/Honolulu', 'the lead''s contact takes the zone booked in');
 
 -- ---------------------------------------------------------------- 7. grants and shapes
 
