@@ -11,7 +11,7 @@ import { actionSpec, PLACEHOLDER_HELP } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal, triggerValue,
 } from "@/lib/automation/conditions";
-import { BUSINESS_DAYS_MAX, GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+import { BUSINESS_DAYS_MAX, businessDaysSpan, GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderAi, BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { type ConnectorKey, type DescribeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
@@ -1524,6 +1524,14 @@ export const withWaitTimeout = (node: WaitNode, minutes: number): WaitNode => {
   return { ...node, wait: { ...node.wait, timeout_minutes: capped }, max_days: Math.min(LIMITS.waitMaxDays, Math.max(node.max_days, Math.ceil(capped / 1_440))) };
 };
 
+// Task R6b-2: a business-days wait of `days`. Its hard limit (max_days) grows past the most calendar days they can take with weekends
+// (businessDaysSpan, the publish check's WAIT_TOO_LONG), so the draft stays valid; it never shrinks. 250 business days fit the 365-day cap.
+export const withBusinessDays = (node: WaitNode, days: number): WaitNode => ({
+  ...node,
+  wait: { kind: "business_days", days },
+  max_days: Math.min(LIMITS.waitMaxDays, Math.max(node.max_days, businessDaysSpan(days) + 1)),
+});
+
 // "Stop waiting after": one amount in minutes, hours or days, for the timeout in effect.
 function TimeoutField({ node, label, update }: { node: WaitNode; label: string; update: (change: (node: Node) => Node) => void }) {
   const minutes = waitTimeout(node);
@@ -1678,7 +1686,7 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           if (kind === "until") setWait({ kind, at: tomorrowNine(zone) });
           if (kind === "event") setWait({ kind, event: "message.replied", on_timeout: [] });
           if (kind === "recurring") setWait({ kind, weekdays: [], at: "09:00" }); // no day ticked yet: the owner ticks theirs
-          if (kind === "business_days") setWait({ kind, days: 3 }); // Task R6b-2
+          if (kind === "business_days") update((n) => (n.type === "wait" ? withBusinessDays(n, 3) : n)); // Task R6b-2
           if (kind === "conditions") setWait({ kind, when: { any: [{ all: [NEW_CONDITION] }] }, recheck_minutes: 60, on_timeout: [] });
           if (kind === "duration") setUnit(UNITS[1]);
         }}
@@ -1699,7 +1707,7 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           value={wait.days}
           min={1}
           max={BUSINESS_DAYS_MAX}
-          onChange={(days) => days !== undefined && setWait({ kind: "business_days", days })}
+          onChange={(days) => days !== undefined && update((n) => (n.type === "wait" ? withBusinessDays(n, days) : n))}
         />
       )}
       {wait.kind === "conditions" && (

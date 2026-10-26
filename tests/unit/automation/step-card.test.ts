@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { editList, editNode, numberText, ownerPeople, readList, waitTimeout, withValue, withWaitTimeout } from "@/components/step-card";
+import { editList, editNode, numberText, ownerPeople, readList, waitTimeout, withBusinessDays, withValue, withWaitTimeout } from "@/components/step-card";
+import { publishErrors } from "@/lib/automation/publish-check";
 import { parseDefinition } from "@/lib/automation/definition";
 import type { WorkflowNode } from "@/lib/automation/definition";
 
@@ -94,4 +95,18 @@ test("a wait's stop-waiting time is the timeout in effect, and editing it saves 
   const capped = withWaitTimeout(speed, 999_999);
   expect(capped).toMatchObject({ wait: { timeout_minutes: 365 * 1_440 }, max_days: 365 });
   expect(parseDefinition({ schema: 1, triggers: [{ id: "t_trig0001", kind: "manual", params: {} }], goals: [], nodes: [capped] }, "draft")).toMatchObject({ ok: true });
+});
+
+// Task R6b-2 (EN428 C10): a business-days wait set in the builder stays publishable: its hard limit (max_days) grows past the most calendar
+// days the business days can take (the publish check's WAIT_TOO_LONG), and never shrinks
+test("a business-days wait's limit grows to cover its weekends", () => {
+  const wait: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
+  const def = (node: WorkflowNode) => ({ schema: 1 as const, triggers: [{ id: "t_trig0001", kind: "manual", params: {} }], settings: { subject: "contact" as const, reentry: "never" as const, stop_on_reply: false, pause_on_closed_days: false }, goals: [], nodes: [node] });
+  expect(withBusinessDays(wait, 3)).toEqual({ ...wait, wait: { kind: "business_days", days: 3 }, max_days: 90 });
+  expect(withBusinessDays({ ...wait, max_days: 5 }, 3)).toMatchObject({ max_days: 6 }); // 3 business days can take 5 calendar days
+  for (const days of [3, 70, 250]) {
+    const node = withBusinessDays(wait, days);
+    expect(node.type === "wait" && node.max_days).toBeLessThanOrEqual(365);
+    expect(publishErrors(def(node) as never).filter((e) => e.code === "WAIT_TOO_LONG"), `${days} business days`).toEqual([]);
+  }
 });

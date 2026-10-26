@@ -810,11 +810,15 @@ test.describe.serial("workflows", () => {
     const weekly = page.getByRole("complementary", { name: "Step 1: Wait" });
     await expect(weekly.getByLabel("Wait", { exact: true }).locator("option")).toHaveText([
       "For a length of time",
+      "For a number of business days",
       "Until a date and time",
       "Until something happens",
       "Until a day of the week or month",
       "Until conditions are met",
     ]);
+    // Task R6b-2: business days (Monday to Friday, at the same time of day), 3 to start with
+    await weekly.getByLabel("Wait", { exact: true }).selectOption({ label: "For a number of business days" });
+    await expect(weekly.getByLabel("Business days", { exact: true })).toHaveValue("3");
     await weekly.getByLabel("Wait", { exact: true }).selectOption({ label: "Until a day of the week or month" });
     await expect(weekly.getByText("Choose at least one day.", { exact: true })).toBeVisible();
     const days = weekly.getByRole("group", { name: "On these days" });
@@ -1846,9 +1850,10 @@ test.describe.serial("workflows", () => {
     await expect(goals.getByRole("button")).toHaveText(["All", "Win new leads", "Keep appointments", "Get paid", "Get reviews", "Keep the team on track"]);
     await goals.getByRole("button", { name: "Win new leads" }).click();
     await expect(goals.getByRole("button", { name: "Win new leads" })).toHaveAttribute("aria-pressed", "true");
-    // Task 100c: the packs' new win-backs, nurture, referral asks, the storm check-in and the law intake's conflict notice win leads too
+    // Task 100c: the packs' new win-backs, nurture, referral asks, the storm check-in and the law intake's conflict notice win leads too;
+    // Task R6b-2: so does the shared "Win-back, 2 emails" (the prospecting sequence is the agency's own client's only)
     await expect(page.getByRole("region", { name: `Ready-made for ${GALLERY_CLIENT}` }).getByRole("heading", { level: 3 })).toHaveText([
-      "Never lose a missed call", SPEED, "Stay in touch with leads who are not ready", "Ask happy customers for referrals", "Win back lost estimates",
+      "Never lose a missed call", SPEED, "Win back past customers who agreed to email", "Stay in touch with leads who are not ready", "Ask happy customers for referrals", "Win back lost estimates",
       "Tell new inquiries about the conflict check", "Win back lapsed members", "Check in after a storm",
     ]);
     const speed = goalCard(page, SPEED);
@@ -2210,7 +2215,7 @@ test.describe.serial("workflows", () => {
     await axe(page);
     // every preview open
     for (const preview of await page.getByRole("button", { name: /^Preview: / }).all()) await preview.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(35); // Task 101 the estimate-opened call, the low-star alert and the late-cancel refill; a client on no pack: every pack's templates but the agency's billing one (95-3 review m7); Task 33 added the review reply; Task 35 the invoice reminders and the deposit; Task 36 the estimate follow-up; Task 37 the four subscription and failed-payment templates; Task 100 the yearly renewal notice, the reply alert and the nine section-5 templates
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(36); // Task 101 the estimate-opened call, the low-star alert and the late-cancel refill; a client on no pack: every pack's templates but the agency's billing one (95-3 review m7); Task 33 added the review reply; Task 35 the invoice reminders and the deposit; Task 36 the estimate follow-up; Task 37 the four subscription and failed-payment templates; Task 100 the yearly renewal notice, the reply alert and the nine section-5 templates; Task R6b-2 the shared win-back of 2 emails (the prospecting sequence is the agency's own client's only)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());
