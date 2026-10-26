@@ -114,6 +114,10 @@ const ALLOWED = [
   // only through the booking definers, which take the link's parts or the calendar the page resolved and decide everything; pinned in
   // BOOKING_DIRECT_CALLS, with the order of a booking
   "src/lib/booking/server.ts",
+  // Task R6a-2: the outreach worker runs without a user (pg_cron, the worker secret). Its route hands the service role to the job registry;
+  // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
+  // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS
+  "src/app/api/outreach-worker/route.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -511,4 +515,43 @@ test("the booking page calls the service-role client only for its definers, and 
   for (const other of globSync("src/{app/(public)/b,components/booking}/**/*.tsx").concat(["src/lib/booking/actions.ts", "src/lib/booking/words.ts"])) {
     expect(SERVICE_ROLE.test(readFileSync(other, "utf8")), other).toBe(false);
   }
+});
+
+// Task R6a-2: the outreach worker's service-role uses. The route makes the client and hands it to the registry; the registry hands it to each
+// due job; the import job calls only the definers of migration outbound_imports (service role only, platform tables, cross-client by design
+// as engine_claim). Later jobs add their own lines (EN428 C13).
+const OUTREACH_WORKER_DIRECT_CALLS = [
+  "src/app/api/outreach-worker/route.ts: createAdminSupabase() in CallExpression", // made per run and handed to runJobs, the registry
+  "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check
+  "src/lib/outreach/jobs/import.ts: handed to importDue", // and the run's own read of what to do
+  "src/lib/outreach/jobs/import.ts: handed to importOverture", // one wanted area box: its chunks planned, then run
+  "src/lib/outreach/jobs/import.ts: handed to overtureWanted", // the areas and trades of Trifecta's own runs
+  "src/lib/outreach/jobs/import.ts: handed to plan", // the week's licence chunks
+  "src/lib/outreach/jobs/import.ts: handed to plan", // an area's Overture chunks (importOverture)
+  "src/lib/outreach/jobs/import.ts: handed to runChunk", // one claimed chunk
+  "src/lib/outreach/jobs/import.ts: handed to runChunks", // importOverture's Overture chunks
+  "src/lib/outreach/jobs/import.ts: handed to runChunks", // the job's chunks of every source
+  "src/lib/outreach/jobs/import.ts: handed to save", // a batch of a file's rows (write)
+  "src/lib/outreach/jobs/import.ts: handed to save", // a TDLR page
+  "src/lib/outreach/jobs/import.ts: handed to stop", // a failed chunk, with its code
+  "src/lib/outreach/jobs/import.ts: handed to stop", // a paused chunk (the run's time is up)
+  "src/lib/outreach/jobs/import.ts: handed to tdlr", // a TDLR chunk's pages
+  "src/lib/outreach/jobs/import.ts: handed to write", // an Overture chunk's places
+  "src/lib/outreach/jobs/import.ts: handed to write", // a licence file's rows
+  "src/lib/outreach/jobs/import.ts: rpc import_chunk_claim", // one chunk, leased; one running chunk per source
+  "src/lib/outreach/jobs/import.ts: rpc import_chunk_stop", // lets go of the chunk this run holds (its lease)
+  "src/lib/outreach/jobs/import.ts: rpc import_chunks_plan", // queues chunks once each
+  "src/lib/outreach/jobs/import.ts: rpc import_due", // what is due: chunks, the weekly files, the monthly areas
+  "src/lib/outreach/jobs/import.ts: rpc import_overture_wanted", // Trifecta's own runs only; never a deleted client or a demo agency
+  "src/lib/outreach/jobs/import.ts: rpc licence_records_import", // a batch, under the chunk's lease
+  "src/lib/outreach/jobs/import.ts: rpc place_records_import", // a batch, under the chunk's lease
+  "src/lib/outreach/jobs/index.ts: handed to job.due", // each registered job's due check
+  "src/lib/outreach/jobs/index.ts: handed to job.run", // and its run
+];
+
+test("the outreach worker calls the service role only for the import's definers, and the rest of the lead engine never holds it", () => {
+  const outreach = globSync("src/lib/outreach/**/*.ts").map((f) => f.replaceAll("\\", "/"));
+  const files = ["src/app/api/outreach-worker/route.ts", ...outreach];
+  expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(OUTREACH_WORKER_DIRECT_CALLS);
+  for (const file of outreach) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
 });

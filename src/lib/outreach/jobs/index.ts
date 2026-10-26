@@ -1,0 +1,46 @@
+// Task R6a-2 (EN428 C13; spec "Jobs"): the outreach worker's job registry. POST /api/outreach-worker runs every minute (pg_cron) and calls
+// runJobs, which asks each job in turn whether it is due and runs the due ones within the run's time budget. One job's failure is its own:
+// it is logged with its code and the run goes on with the next job. Append-only: each later task adds its one entry here, its job in its
+// own file (the plan's job table), so no two lanes edit the worker route.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { ProviderError } from "@/lib/automation/errors";
+import type { Database } from "@/lib/database.types";
+import { failureCode } from "@/lib/sync/worker";
+import { importJob } from "./import";
+
+export type Admin = SupabaseClient<Database>;
+export const JOB_NAMES = ["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"] as const;
+export type JobName = (typeof JOB_NAMES)[number];
+export type JobReport = Record<string, unknown>;
+export type Job = {
+  due(now: Date, admin: Admin): Promise<boolean>;
+  run(admin: Admin, now: Date, deadline: number): Promise<JobReport>;
+};
+
+// Partial until every owner task has added its job (R6a-5 find and expire, R6a-6 callback and dnc, R6c-3 release, R6c-4 health and gates,
+// R6d-1 poll, R6e-1 grading). Jobs run in this order; a job that can use the whole budget (import) takes what the ones before it left.
+export const JOBS: Partial<Record<JobName, Job>> = {
+  import: importJob,
+};
+
+/** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */
+export const codeOf = (error: unknown): string => (error instanceof ProviderError ? error.code : failureCode(error));
+
+export type RunReport = { ran: Partial<Record<JobName, JobReport>>; failed: Partial<Record<JobName, string>>; late: JobName[] };
+
+export async function runJobs(admin: Admin, now: Date, deadline: number, jobs: Partial<Record<JobName, Job>> = JOBS): Promise<RunReport> {
+  const report: RunReport = { ran: {}, failed: {}, late: [] };
+  for (const [name, job] of Object.entries(jobs) as [JobName, Job][]) {
+    if (Date.now() >= deadline) {
+      report.late.push(name);
+      continue;
+    }
+    try {
+      if (await job.due(now, admin)) report.ran[name] = await job.run(admin, now, deadline);
+    } catch (error) {
+      report.failed[name] = codeOf(error);
+      console.error("outreach job failed", { job: name, code: report.failed[name] });
+    }
+  }
+  return report;
+}

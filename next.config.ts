@@ -111,6 +111,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // `next dev` would print every Server Function call with its arguments, and recordProposalView's argument is the link token (F25).
   logging: { serverFunctions: false },
+  // Task R6a-2 (EN430): the Overture import's DuckDB is a native module (its platform binding is about 96 MB): never bundled, loaded with
+  // Node's own require, and only inside the import (src/lib/outreach/sources/overture.ts)
+  serverExternalPackages: ["@duckdb/node-api"],
   turbopack: {
     rules: {
       "*.css": {

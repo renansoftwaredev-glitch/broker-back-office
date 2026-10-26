@@ -23,6 +23,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "0.129.0",
     "@base-ui/react": "1.8.0",
+    "@duckdb/node-api": "1.5.6-r.1",
     "@pdfme/pdf-lib": "6.2.1",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.117.3",

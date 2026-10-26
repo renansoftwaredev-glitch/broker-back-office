@@ -1,0 +1,53 @@
+[
+  {
+    "license_type": "A/C Contractor",
+    "license_number": "00012345",
+    "business_county": "DALLAS",
+    "business_name": "NORTH TEXAS COOLING LLC",
+    "business_address_line1": "MARKER-BUSINESS-ADDRESS 1 MAIN ST",
+    "business_city_state_zip": "DALLAS TX 75201",
+    "business_telephone": "(214) 555-0301",
+    "license_expiration_date_mmddccyy": "06302027",
+    "owner_name": "MARKER-OWNER, OSCAR",
+    "mailing_address_line1": "MARKER-MAILING 9 PRIVATE RD",
+    "mailing_address_city_state_zip": "DALLAS TX 75209",
+    "owner_telephone": "(214) 555-0999"
+  },
+  {
+    "license_type": "A/C Contractor",
+    "license_number": "00012346",
+    "business_county": "Collin",
+    "business_name": "Prairie Air",
+    "license_expiration_date_mmddccyy": "01152027"
+  },
+  {
+    "license_type": "A/C Contractor",
+    "license_number": "00012347",
+    "business_county": "TARRANT",
+    "business_name": "",
+    "license_expiration_date_mmddccyy": "not a date"
+  },
+  {
+    "license_type": "Electrical Contractor",
+    "license_number": "00034567",
+    "business_county": "DALLAS",
+    "business_name": "LONE STAR ELECTRIC",
+    "business_telephone": "(214) 555-0302",
+    "license_expiration_date_mmddccyy": "03312027",
+    "owner_telephone": "(214) 555-0998"
+  },
+  {
+    "license_type": "Electrical Contractor",
+    "license_number": "00034568",
+    "business_county": "DENTON",
+    "business_name": "DENTON WIRING",
+    "license_expiration_date_mmddccyy": "11302026"
+  },
+  {
+    "license_type": "Journeyman Electrician",
+    "license_number": "00099999",
+    "business_county": "DALLAS",
+    "business_name": "MARKER-PERSON",
+    "license_expiration_date_mmddccyy": "11302026"
+  }
+]

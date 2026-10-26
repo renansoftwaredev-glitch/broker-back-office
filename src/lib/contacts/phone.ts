@@ -11,6 +11,12 @@ export function normalizePhone(raw: string, defaultCountry: "US" = "US"): string
   return phone?.isValid() ? phone.number : null;
 }
 
+// A US number in E.164, or null for anything else, another country's number included (Task R6a-2: open data and licence files).
+export function normalizeUsPhone(raw: unknown): string | null {
+  const e164 = typeof raw === "string" ? normalizePhone(raw) : null;
+  return e164 && parsePhoneNumberFromString(e164)?.country === "US" ? e164 : null;
+}
+
 // A stored E.164 number as people write it: (212) 456-7890 for US numbers, +44 20 7946 0958 for the rest.
 export function formatPhone(e164: string | null): string {
   if (!e164) return "";

@@ -26,6 +26,8 @@ export default defineConfig({
       AUDIT_SITE_BASE_URL: "http://127.0.0.1:9", // Audit Task 7: a test that reads a site starts mocks/site.ts and points this there
       PLACES_BASE_URL: "http://127.0.0.1:9", // Audit Task 9: a test that reads Google's listings starts mocks/places.ts and points this there
       ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
+      OVERTURE_BASE_URL: "http://127.0.0.1:9", // Task R6a-2: the import's tests point it at a local folder (mocks/outreach-data.ts)
+      LICENCE_BASE_URL: "http://127.0.0.1:9",
     },
   },
 });

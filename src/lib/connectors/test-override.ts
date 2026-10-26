@@ -41,6 +41,11 @@ export const TEST_OVERRIDES = {
   PLACES_BASE_URL: { vendor: "Google Places", origins: ["https://places.googleapis.com"] },
   // Task R4b-3: the AI (Claude) on Trifecta's key; tests and the e2e run point it at a fake, so no test reaches Anthropic
   ANTHROPIC_BASE_URL: { vendor: "Anthropic", origins: ["https://api.anthropic.com"] },
+  // Task R6a-2: Overture's places are read from its public S3 bucket and its STAC catalog (no https origin to name here); tests point the
+  // import at a local folder of fixture files laid out as the bucket is (tests/integration/mocks/outreach-data.ts)
+  OVERTURE_BASE_URL: { vendor: "Overture Maps import", origins: [] },
+  // Task R6a-2: the licence files: Florida DBPR's downloads, TSBPE's lists and the Texas Open Data Portal (TDLR); tests point all three at one mock
+  LICENCE_BASE_URL: { vendor: "licence file import", origins: ["https://www2.myfloridalicense.com", "https://tsbpe.texas.gov", "https://data.texas.gov"] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;
 export type OverrideName = keyof typeof TEST_OVERRIDES;
 

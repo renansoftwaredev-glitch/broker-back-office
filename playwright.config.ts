@@ -59,6 +59,9 @@ export default defineConfig({
       PLACES_BASE_URL: PLACES_MOCK_URL,
       // Claude (Task R4b-3): its stand-in with a test-only key, never Anthropic, whatever .env.local holds (a call's summary in calls.spec.ts)
       ANTHROPIC_BASE_URL: ANTHROPIC_MOCK_URL,
+      // the lead engine's imports (Task R6a-2): no e2e run imports Overture or a licence file; a port where nothing listens
+      OVERTURE_BASE_URL: "http://127.0.0.1:9",
+      LICENCE_BASE_URL: "http://127.0.0.1:9",
       ANTHROPIC_API_KEY: ANTHROPIC_TEST_KEY,
       WORKER_SECRET: process.env.WORKER_SECRET,
       VAULT_KEK_V1: process.env.VAULT_KEK_V1,

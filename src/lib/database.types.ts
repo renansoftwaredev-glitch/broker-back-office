@@ -4659,9 +4659,28 @@ isOneToOne: false
               "client_id": number,"problems": number,"reason": string,"workflow_id": number
             }[]
                            },
+"import_chunk_claim":
+{ Args: { "p_sources": (string)[] }; Returns: {
+              "area": string,"id": number,"locked_until": string,"progress": number,"release": string,"source": string,"spec": Json,"trade": string
+            }[]
+                           },
+"import_chunk_stop":
+{ Args: { "p_chunk": number,"p_error"?: string,"p_lock": string }; Returns: undefined
+                           },
+"import_chunks_plan":
+{ Args: { "p_parts": Json }; Returns: number
+                           },
 "import_contacts":
 { Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {
               "contact_id": number,"created": boolean,"idx": number,"tags_dropped": number
+            }[]
+                           },
+"import_due":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"import_overture_wanted":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "area": Json,"trade": string
             }[]
                            },
 "invoice_claim":
@@ -4706,6 +4725,9 @@ isOneToOne: false
                            },
 "lender_set_status":
 { Args: { "p_lender_id": number,"p_status": string }; Returns: undefined
+                           },
+"licence_records_import":
+{ Args: { "p_chunk": number,"p_done": boolean,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number
                            },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
@@ -4905,8 +4927,11 @@ isOneToOne: false
                            },
 "place_records_for_area":
 { Args: { "p_area": string,"p_client_id": number }; Returns: {
-              "category": string,"city": string,"id": number,"name": string,"operating_status": string,"phone_e164": string,"state": string,"website": string
+              "address": string,"brand": string,"category": string,"city": string,"confidence": number,"domain": string,"id": number,"licence_lines": (string)[],"name": string,"operating_status": string,"phone_e164": string,"postal": string,"release": string,"state": string,"website": string
             }[]
+                           },
+"place_records_import":
+{ Args: { "p_chunk": number,"p_done": boolean,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number
                            },
 "platform_owner_set":
 { Args: { "p_agency_id": number }; Returns: undefined
