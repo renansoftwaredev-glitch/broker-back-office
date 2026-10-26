@@ -85,12 +85,15 @@ test("round robin: priorities, daily max, the two modes and who gets the next bo
   const html = renderToStaticMarkup(createElement(CalendarWizard, { dialog: { current: null }, calendar, startStep: 3, data, onDone: () => undefined, onClose: () => undefined }));
   // the mode: two radios, each with its sentence, equal chosen
   expect(html).toMatch(/<input type="radio"[^>]*name="rr-mode" checked="" value="equal"/);
-  expect(html).toContain("Everyone gets the same number of bookings over time.");
-  expect(html).toContain("The person with the highest priority who is free at that time gets it.");
+  expect(html).toContain("Everyone gets the same number of bookings over time, and someone who joins starts level with the one who has the fewest.");
+  expect(html).toContain("The free person with the highest priority gets it, and a tie goes to whoever had fewer bookings here in the last 30 days.");
   // each person's priority and daily max, named for them
   expect(html).toMatch(/<select id="cal-priority-22222222-2222-2222-2222-222222222222"[^>]*aria-label="Priority of bo@example.test"/);
   expect(html).toMatch(/<option value="3" selected="">Low<\/option>/);
   expect(html).toMatch(/<input[^>]*id="cal-max-22222222-2222-2222-2222-222222222222"[^>]*value="4"/);
+  // fix round 1 (m5): each control has a label people see, filled or not
+  expect(html).toContain('<label for="cal-priority-22222222-2222-2222-2222-222222222222" class="text-xs font-medium text-muted-foreground">Priority</label>');
+  expect(html).toContain('<label for="cal-max-22222222-2222-2222-2222-222222222222" class="text-xs font-medium text-muted-foreground">Most a day</label>');
   expect(html).toContain("Who gets the next booking: bo@example.test, if free at the time booked; then ana@example.test.");
   expect(html).toContain("The booking page never names who will take a booking; the confirmation says who.");
   // a new round robin calendar: the order from its priorities (nobody has a booking yet)

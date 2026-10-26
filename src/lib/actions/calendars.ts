@@ -522,14 +522,22 @@ export async function moveAppointment(input: z.input<typeof moveSchema>): Promis
   });
 }
 
-const reassignSchema = z.object({ id: recordId(), memberId: person });
+// fix round 1 (m1): a person outside the calendar's rules for that time (their hours, a closed day, their daily max) is named, and "Assign
+// anyway" goes past it with a reason (as Book anyway, EN373); never past a booking of theirs then or a Google busy time (BK026)
+const REASSIGN_ANYWAY = new Set(["BK014", "BK015", "BK018"]);
+const reassignSchema = z
+  .object({ id: recordId(), memberId: person, anyway: z.boolean().optional(), reason: optionalText(300) })
+  .refine((r) => !r.anyway || !!r.reason, { error: "Give a reason to assign it anyway", path: ["reason"] });
 
 /** Task R5c-1: gives a booked appointment ahead to someone else who is free then (owners and admins; the database checks the time again).
  *  The new person is told, and the Google Calendar event follows. */
 export async function reassignAppointment(input: z.input<typeof reassignSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(reassignSchema, input);
-    const { error } = await supabase.rpc("appointment_reassign", { p_id: data.id, p_member: data.memberId });
+    const { error } = await supabase.rpc("appointment_reassign", {
+      p_id: data.id, p_member: data.memberId, ...(data.anyway && { p_anyway: true, p_reason: data.reason }),
+    });
+    if (error?.code && REASSIGN_ANYWAY.has(error.code) && !data.anyway) return { ok: false, error: CODE_MESSAGES[error.code]!, anyway: error.code };
     if (error) throw dbFailure(error, "reassign the appointment");
     return done(true as const);
   });

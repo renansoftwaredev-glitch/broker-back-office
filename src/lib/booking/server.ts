@@ -278,7 +278,9 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
     ok: true,
     booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email", change, uid: eventUid(change ?? newLinkToken().token), sequence: 0, with: withWhom },
   });
-  // a filled hidden field (a bot) gets the booked answer (with links that read expired), and nothing is stored or counted
+  // a filled hidden field (a bot) gets the booked answer (with links that read expired), and nothing is stored or counted. Task R5c-1 fix
+  // round 1 (m3): its `with` is null, where a real booking names who took it; accepted: telling it apart costs a bot a booking it never
+  // made, and naming the next person here would read the calendar's order for every bot
   if (input.trap !== "") return booked(newLinkToken().token);
   if (holdsSensitive([input.name, input.email, input.address, input.notes, ...Object.values(input.answers).flat()])) return refused(BOOKING_WORDS.sensitive);
   if (!stampOk(input.stamp, view.calendarId)) return refused(BOOKING_WORDS.stale);

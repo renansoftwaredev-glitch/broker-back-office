@@ -177,6 +177,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "calendar.turned_on": "Turned a calendar on",
   // Task R5a-3 fix round 1 (EN386 (1)): appointment_record
   "appointment.recorded": "Recorded a past visit",
+  // Task R5c-1 fix round 1: appointment_reassign (who had it, who has it; for Assign anyway, the reason and the rule)
+  "appointment.reassigned": "Reassigned an appointment",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

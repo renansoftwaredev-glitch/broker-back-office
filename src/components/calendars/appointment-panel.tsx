@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markAppointment } from "@/lib/actions/appointments";
 import { cancelAppointment, reassignAppointment, saveAppointmentNotes } from "@/lib/actions/calendars";
-import { BOARD_WORDS, type BoardAppointment, dayShort, STATUS_WORDS, tint } from "@/lib/calendars/board";
+import { BOARD_WORDS, type BoardAppointment, dayShort, reassignQuestion, STATUS_WORDS, tint } from "@/lib/calendars/board";
 import { Modal, openModal } from "./shared";
 
 // The opened appointment (Task R5a-3, the mockup's right-hand panel): its calendar, the contact's name, when, with whom, where; its status
@@ -18,9 +18,10 @@ import { Modal, openModal } from "./shared";
 // appointments they may change (the database checks again). Task R5c-1: an appointment whose person left the account is flagged; owners and
 // admins Reassign it (or any round robin booking ahead) to someone free then (appointment_reassign checks; the new person is told).
 // From 1280 px it is the board's right-hand column, below the board under that, and on a phone it takes the screen with a way back.
-export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCancelled, say }: {
+export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, onMove, onCancelled, say }: {
   a: BoardAppointment;
   clientId: number;
+  business: string; // the client's name, for "Assign anyway?" on a closed day
   zoneWords: string;
   onClose: () => void;
   onMove: () => void;
@@ -124,7 +125,7 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCa
           {BOARD_WORDS.left}
         </p>
       )}
-      {a.reassign && <Reassign key={`${a.id}:${a.person?.userId ?? ""}`} a={a} name={name} say={say} />}
+      {a.reassign && <Reassign key={`${a.id}:${a.person?.userId ?? ""}`} a={a} name={name} business={business} say={say} />}
       {a.canChange && open && (
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="outline" disabled={!a.canMove} onClick={onMove}>
@@ -231,28 +232,58 @@ export function AppointmentPanel({ a, clientId, zoneWords, onClose, onMove, onCa
   );
 }
 
-// Task R5c-1: Reassign, a person and a button (a plain form; the database checks the person is free then, BK026 otherwise).
-function Reassign({ a, name, say }: { a: BoardAppointment; name: string; say: (words: string) => void }) {
+// Task R5c-1: Reassign, a person and a button (a plain form; the database checks the person is free then, BK026 otherwise). Fix round 1
+// (m1): when that person is outside the calendar's rules then (their hours, a closed day, their daily max), the panel says which and asks
+// "Assign anyway?" with a reason, which goes past it (as Book anyway, EN373) and into the audit log.
+function Reassign({ a, name, business, say }: { a: BoardAppointment; name: string; business: string; say: (words: string) => void }) {
   const choices = a.reassign ?? [];
   const [to, setTo] = useState(choices[0]?.userId ?? "");
-  const { busy, error, submit } = useSubmit();
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if ((await submit(() => reassignAppointment({ id: a.id, memberId: to }))) === null) return;
-    say(`${name}: given to ${choices.find((c) => c.userId === to)?.email ?? "them"}.`);
+  const [ask, setAsk] = useState<string | null>(null);
+  const reasonBox = useRef<HTMLTextAreaElement>(null);
+  const { busy, error, fieldErrors, submit } = useSubmit();
+  const email = (userId: string) => choices.find((c) => c.userId === userId)?.email ?? "them";
+  useEffect(() => {
+    if (ask) reasonBox.current?.focus();
+  }, [ask]);
+  async function send(anyway: boolean) {
+    const reason = reasonBox.current?.value ?? "";
+    let outside: string | undefined;
+    const done = await submit(async () => {
+      const result = await reassignAppointment({ id: a.id, memberId: to, ...(anyway && { anyway: true, reason }) });
+      if (!result.ok && result.anyway) outside = result.anyway;
+      return result;
+    });
+    if (outside) return setAsk(reassignQuestion(outside, email(to), business));
+    if (done === null) return;
+    say(`${name}: given to ${email(to)}.`);
   }
   if (choices.length === 0) return <p className="meta">{BOARD_WORDS.reassignNone}</p>;
   return (
-    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
-      <SelectField label={BOARD_WORDS.reassignTo} id="appointment-reassign" value={to} onChange={(e) => setTo(e.target.value)} error={error}>
+    <form method="post" noValidate onSubmit={(e) => (e.preventDefault(), void send(false))} className="flex flex-col gap-2">
+      <SelectField label={BOARD_WORDS.reassignTo} id="appointment-reassign" value={to} onChange={(e) => (setTo(e.target.value), setAsk(null))} error={ask ? null : error}>
         {choices.map((c) => (
           <option key={c.userId} value={c.userId}>{c.email}</option>
         ))}
       </SelectField>
-      <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={busy}>
-        <UserRoundCog aria-hidden="true" />
-        {BOARD_WORDS.reassign}
-      </Button>
+      {ask ? (
+        <div role="alert" className="flex flex-col gap-2 rounded-md border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm">
+          <p className="font-medium">{ask}</p>
+          <TextAreaField ref={reasonBox} label={BOARD_WORDS.reassignReason} id="appointment-reassign-reason" rows={2} maxLength={300} error={fieldErrors.reason ?? null} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" disabled={busy} onClick={() => void send(true)}>
+              {BOARD_WORDS.reassignAnyway}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setAsk(null)}>
+              {BOARD_WORDS.reassignOther}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={busy}>
+          <UserRoundCog aria-hidden="true" />
+          {BOARD_WORDS.reassign}
+        </Button>
+      )}
     </form>
   );
 }

@@ -15,6 +15,7 @@ import {
   boardHref,
   type BoardParams,
   type BookCalendar,
+  cellPreset,
   countWords,
   dayShort,
   type FreeCell,
@@ -75,7 +76,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
   // M8: Move's calendars are taken when it opens, so a page read again under the open dialog cannot take them away
   // `opened`: each opening is its own dialog (a key), so one opened right after another closed never reuses the closed one (which would stay
   // shut: the dialog opens itself as it mounts), whatever order the old one's close event comes in
-  const [book, setBook] = useState<{ opened: number; preset?: { calendarId?: number; startsAt?: string }; move?: MoveTarget; calendars?: BookCalendar[] } | null>(null);
+  const [book, setBook] = useState<{ opened: number; preset?: { calendarId?: number; startsAt?: string; member?: string }; move?: MoveTarget; calendars?: BookCalendar[] } | null>(null);
   const [said, setSaid] = useState("");
   const href = (p: Partial<BoardParams>) => boardHref(base, { ...params, ...p });
   const who = useMemo(() => ({ calendars: new Map(data.calendars.map((c) => [c.id, c.name])), emails: new Map(Object.entries(data.emails)) }), [data]);
@@ -87,11 +88,11 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
   const noShows = shown.filter((a) => a.status === "no_show").length;
   const count = countWords(view, view === "list" ? data.appointments.length : shown.length, view === "list" ? 0 : noShows, data.more);
 
-  const openBook = (preset?: { calendarId?: number; startsAt?: string }) => {
+  const openBook = (preset?: { calendarId?: number; startsAt?: string; member?: string }) => {
     setSaid("");
     setBook({ opened: Date.now(), preset });
   };
-  const fromCell = (cell: FreeCell) => openBook({ calendarId: cell.options[0]!.calendarId, startsAt: cell.startsAt });
+  const fromCell = (cell: FreeCell) => openBook(cellPreset(cell)); // fix round 1 (m10): a cell of one person books that person
   const say = (words: string) => setSaid(words);
   const canBook = data.booking.length > 0;
 
@@ -204,6 +205,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
             key={open.id}
             a={open}
             clientId={clientId}
+            business={business}
             zoneWords={zoneWords}
             onClose={closePanel}
             onMove={() =>

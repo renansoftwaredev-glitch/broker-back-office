@@ -19,6 +19,9 @@ import { type CalendarRow, ConfirmDelete, type GroupRow, Modal, openModal } from
 // on, Delete). A group whose calendars take no bookings shows the same "not available" page as any other link, and says so here.
 
 const bookable = (c: CalendarRow) => c.active && hasBookingPage(c.type) && c.members.length > 0;
+/** Why a calendar of a group books nothing (null when it books): off, nobody on it (fix round 1, m12), or its booking page is not built yet. */
+export const groupCalendarNote = (c: Pick<CalendarRow, "type" | "active" | "members">): string | null =>
+  !c.active ? "Off" : !hasBookingPage(c.type) ? CALENDAR_WORDS.bookingSoon : c.members.length === 0 ? CALENDAR_WORDS.noPeople : null;
 
 export function Groups({ clientId, groups, calendars, groupBase }: { clientId: number; groups: GroupRow[]; calendars: CalendarRow[]; groupBase: string }) {
   const router = useRouter();
@@ -227,7 +230,7 @@ function GroupDialog({ dialog, clientId, group, calendars, taken, onClose, onDon
                   />
                   <span>
                     {c.name}
-                    {!bookable(c) && <span className="meta block">{c.active ? CALENDAR_WORDS.bookingSoon : "Off"}</span>}
+                    {groupCalendarNote(c) && <span className="meta block">{groupCalendarNote(c)}</span>}
                   </span>
                 </label>
               </li>

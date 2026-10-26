@@ -11,6 +11,7 @@ import {
   type FreeSlot,
   localSpot,
   mayChange,
+  moveAllowed,
   timeRange,
   type View,
   type Viewer,
@@ -193,7 +194,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       cancelReason: a.cancel_reason,
       booked: bookedWords(a.booked_via, a.created_at, timeZone),
       canChange,
-      canMove: canChange && open && !!cal && !!a.assigned_user_id && cal.active,
+      canMove: moveAllowed({ canChange, open, calendarActive: !!cal?.active, assigned: !!a.assigned_user_id, left }), // m7: Reassign first
       google: googleSyncWords(a, read.admin),
       left,
       reassign,

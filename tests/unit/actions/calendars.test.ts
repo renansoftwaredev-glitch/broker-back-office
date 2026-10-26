@@ -434,3 +434,25 @@ test("reassignAppointment sends the appointment and the person; someone not free
   expect(await reassignAppointment({ id: 41, memberId: "Sam" })).toMatchObject({ ok: false, fieldErrors: { memberId: "Choose a team member" } });
   expect(fake.calls).toHaveLength(0);
 });
+
+// Task R5c-1 fix round 1 (m1): a person outside the calendar's rules comes back with its code; Assign anyway needs a reason and sends both
+test("reassignAppointment: a rule comes back with its code to confirm; Assign anyway sends p_anyway and the reason", async () => {
+  for (const code of ["BK014", "BK015", "BK018"]) {
+    fake.fail("rpc.appointment_reassign", failure(code));
+    expect(await reassignAppointment({ id: 41, memberId: SAM })).toEqual({ ok: false, error: CODE_MESSAGES[code], anyway: code });
+  }
+  fake.fail("rpc.appointment_reassign", failure("BK026"));
+  expect(await reassignAppointment({ id: 41, memberId: SAM, anyway: true, reason: "Covers Dana" })).toEqual({ ok: false, error: CODE_MESSAGES.BK026 });
+  fake.reset();
+  expect(await reassignAppointment({ id: 41, memberId: SAM, anyway: true, reason: "  " })).toMatchObject({ ok: false, fieldErrors: { reason: "Give a reason to assign it anyway" } });
+  expect(fake.calls).toHaveLength(0);
+  fake.ok("rpc.appointment_reassign", null);
+  expect(await reassignAppointment({ id: 41, memberId: SAM, anyway: true, reason: " Covers Dana " })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.appointment_reassign").payload).toEqual({ p_id: 41, p_member: SAM, p_anyway: true, p_reason: "Covers Dana" });
+});
+
+// fix round 1 (m9): a departed person's calendar turned on reads in words
+test("archiveCalendar: turning on the calendar of someone who left reads in words", async () => {
+  fake.fail("rpc.calendar_archive", failure("BK027"));
+  expect(await archiveCalendar({ id: 9, archived: false })).toEqual({ ok: false, error: "Its person no longer works on this client. Give the calendar to someone who does, then turn it on." });
+});

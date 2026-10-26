@@ -339,30 +339,36 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                           )}
                           {on && roundRobin && (
                             <>
-                              <select
-                                id={`cal-priority-${m.userId}`}
-                                aria-label={`Priority of ${m.email}`}
-                                value={String(Math.min(on.priority, 3))}
-                                onChange={(e) => setPerson(m.userId, { priority: Number(e.target.value) })}
-                                className="h-9 rounded-md border border-input bg-card px-3 text-sm"
-                              >
-                                {PRIORITIES.map((p) => (
-                                  <option key={p.value} value={p.value}>{p.label}</option>
-                                ))}
-                              </select>
-                              <input
-                                id={`cal-max-${m.userId}`}
-                                type="number"
-                                inputMode="numeric"
-                                min={1}
-                                max={200}
-                                placeholder={CALENDAR_WORDS.dailyMax}
-                                aria-label={`${CALENDAR_WORDS.dailyMax} for ${m.email}`}
-                                aria-describedby="cal-max-hint"
-                                value={on.dailyMax}
-                                onChange={(e) => setPerson(m.userId, { dailyMax: e.target.value })}
-                                className="h-9 w-28 rounded-md border border-input bg-card px-3 text-sm"
-                              />
+                              {/* fix round 1 (m5): a label people see, filled or not; the accessible name adds whose it is */}
+                              <span className="flex flex-col gap-1">
+                                <label htmlFor={`cal-priority-${m.userId}`} className="text-xs font-medium text-muted-foreground">{CALENDAR_WORDS.priority}</label>
+                                <select
+                                  id={`cal-priority-${m.userId}`}
+                                  aria-label={`Priority of ${m.email}`}
+                                  value={String(Math.min(on.priority, 3))}
+                                  onChange={(e) => setPerson(m.userId, { priority: Number(e.target.value) })}
+                                  className="h-9 rounded-md border border-input bg-card px-3 text-sm"
+                                >
+                                  {PRIORITIES.map((p) => (
+                                    <option key={p.value} value={p.value}>{p.label}</option>
+                                  ))}
+                                </select>
+                              </span>
+                              <span className="flex flex-col gap-1">
+                                <label htmlFor={`cal-max-${m.userId}`} className="text-xs font-medium text-muted-foreground">{CALENDAR_WORDS.dailyMax}</label>
+                                <input
+                                  id={`cal-max-${m.userId}`}
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={1}
+                                  max={200}
+                                  aria-label={`${CALENDAR_WORDS.dailyMax} for ${m.email}`}
+                                  aria-describedby="cal-max-hint"
+                                  value={on.dailyMax}
+                                  onChange={(e) => setPerson(m.userId, { dailyMax: e.target.value })}
+                                  className="h-9 w-28 rounded-md border border-input bg-card px-3 text-sm"
+                                />
+                              </span>
                             </>
                           )}
                           <span id={`cal-busy-${m.userId}`} className="meta basis-full pl-6">{PERSON_BUSY_WORDS[personBusy(data.busy, m.userId)]}</span>

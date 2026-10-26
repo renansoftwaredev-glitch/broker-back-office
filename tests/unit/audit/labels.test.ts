@@ -55,6 +55,7 @@ const CODES = [
   "settings.calendar_members.update", "calendar.turned_off", "calendar.turned_on",
   "appointment.recorded", // Task R5a-3 fix round 1: appointment_record (a past visit)
   ...["insert", "update", "delete"].map((op) => `settings.calendar_groups.${op}`), // Task R5c-1: the settings trigger on calendar_groups
+  "appointment.reassigned", // Task R5c-1 fix round 1: appointment_reassign (who had it, who has it; for Assign anyway, the reason and the rule)
   "business_audit.deleted", "audit_optout.added", "audit_optout.removed", // Audit Task 3: business_audit_delete and business_audit_optout_set
 ];
 
@@ -199,4 +200,5 @@ test("calendar settings read in words, and About names the calendar, service, sc
   expect(auditLabel("settings.calendar_groups.insert")).toBe("Added a calendar group");
   expect(aboutWords("calendar_groups", [{ name: "Book with us" }])).toBe("Calendar group: Book with us");
   expect(auditPlace("calendar_groups", 7)).toBe("/clients/7/settings/calendars?tab=groups");
+  expect(auditLabel("appointment.reassigned")).toBe("Reassigned an appointment");
 });

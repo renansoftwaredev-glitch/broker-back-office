@@ -40,3 +40,13 @@ test("personal and round robin calendars show their booking links; a class one s
   expect(html).toMatch(/<a href="https:\/\/app\.example\.test\/b\/northside\/team-visits"[^>]*>/);
   expect(html.match(/Booking page coming soon/g)).toHaveLength(1);
 });
+
+// Task R5c-1 fix round 1 (m12): in a group's list of calendars, a calendar that takes no bookings says why
+test("a group's calendar that books nothing says why: off, nobody on it, or its page not built yet", async () => {
+  const { groupCalendarNote } = await import("@/components/calendars/groups");
+  const cal = (type: string, active: boolean, members: number) => ({ type, active, members: Array.from({ length: members }, () => ({})) }) as never;
+  expect([cal("round_robin", true, 2), cal("personal", true, 1)].map(groupCalendarNote)).toEqual([null, null]);
+  expect(groupCalendarNote(cal("round_robin", true, 0))).toBe("Add people so customers can book this calendar");
+  expect(groupCalendarNote(cal("class", true, 2))).toBe("Booking page coming soon");
+  expect(groupCalendarNote(cal("personal", false, 1))).toBe("Off");
+});

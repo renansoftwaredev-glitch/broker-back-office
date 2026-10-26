@@ -10,13 +10,17 @@ import {
   freeName,
   BOARD_WORDS,
   bookedWords,
+  cellPreset,
   freeCells,
   lanes,
   localSpot,
   mayChange,
+  memberFor,
+  moveAllowed,
   moveCalendars,
   offHours,
   rangeTitle,
+  reassignQuestion,
   STATUS_WORDS,
   stepDate,
   timeRange,
@@ -168,8 +172,40 @@ describe("calendar board", () => {
       countWords("week", 1000, 0, true),
       countWords("list", 500, 0, true),
       ...["BK014", "BK015", "BK016", "BK017", "BK018"].map((code) => anywayQuestion(code, cal, "Northside")),
+      ...["BK014", "BK015", "BK018", "BK999"].map((code) => reassignQuestion(code, "dana@example.test", "Northside")),
       ...["staff", "booking_page", "ai", "google", "calendly", "calcom"].map((via) => bookedWords(via, "2026-10-20T15:00:00Z", "UTC")),
     ];
     expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+  });
+});
+
+// Task R5c-1 fix round 1
+describe("round robin on the Calendar (fix round 1)", () => {
+  it("m10: a free cell of one person books that person; a cell several people share lets the calendar choose", () => {
+    const cell = (options: { calendarId: number; member: string }[]) => ({ day: "2026-11-02", min: 600, startsAt: "2026-11-02T16:00:00.000Z", options });
+    expect(cellPreset(cell([{ calendarId: 2, member: "luis" }]))).toEqual({ calendarId: 2, startsAt: "2026-11-02T16:00:00.000Z", member: "luis" });
+    expect(cellPreset(cell([{ calendarId: 2, member: "luis" }, { calendarId: 2, member: "marcus" }]))).toEqual({ calendarId: 2, startsAt: "2026-11-02T16:00:00.000Z" });
+    expect(cellPreset(cell([{ calendarId: 2, member: "luis" }, { calendarId: 3, member: "dana" }]))).toEqual({ calendarId: 2, startsAt: "2026-11-02T16:00:00.000Z", member: "luis" });
+    const rr = { id: 2, type: "round_robin" };
+    const pinned = { calendarId: 2, startsAt: "2026-11-02T16:00:00.000Z", member: "luis" };
+    expect(memberFor(rr, "2026-11-02T16:00:00.000Z", "marcus", pinned)).toBe("luis"); // the cell's own person, pinned
+    expect(memberFor(rr, "2026-11-02T17:00:00.000Z", "marcus", pinned)).toBeNull(); // another time: the calendar's order
+    expect(memberFor(rr, "2026-11-02T16:00:00.000Z", "marcus", undefined)).toBeNull();
+    expect(memberFor(rr, "other", "marcus", pinned)).toBeNull();
+    expect(memberFor({ id: 4, type: "personal" }, "2026-11-02T16:00:00.000Z", "dana", pinned)).toBe("dana"); // other types: the time's person
+  });
+
+  it("m7: a booking whose person left offers Reassign, not Move", () => {
+    const base = { canChange: true, open: true, calendarActive: true, assigned: true, left: false };
+    expect(moveAllowed(base)).toBe(true);
+    expect(moveAllowed({ ...base, left: true })).toBe(false);
+    expect(moveAllowed({ ...base, calendarActive: false })).toBe(false);
+    expect(moveAllowed({ ...base, open: false })).toBe(false);
+  });
+
+  it("m1: why a reassign is outside the calendar's rules, and Assign anyway", () => {
+    expect(reassignQuestion("BK014", "dana@example.test", "Northside")).toBe("That time is outside dana@example.test's hours on this calendar. Assign anyway?");
+    expect(reassignQuestion("BK015", "dana@example.test", "Northside")).toBe("Northside is closed that day. Assign anyway?");
+    expect(reassignQuestion("BK018", "dana@example.test", "Northside")).toBe("dana@example.test already has their most bookings that day. Assign anyway?");
   });
 });

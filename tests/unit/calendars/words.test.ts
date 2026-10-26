@@ -34,8 +34,10 @@ describe("calendar words", () => {
     expect(PRIORITIES).toEqual([{ value: 1, label: "High" }, { value: 2, label: "Medium" }, { value: 3, label: "Low" }]);
     expect([1, 2, 3, 7].map(priorityLabel)).toEqual(["High", "Medium", "Low", "Low"]);
     expect(RR_MODES.map((m) => m.key)).toEqual(["availability", "equal"]);
-    expect(RR_MODES[0]!.explain).toBe("The person with the highest priority who is free at that time gets it. A tie goes to whoever had fewer bookings here in the last 30 days.");
-    expect(RR_MODES[1]!.explain).toBe("Everyone gets the same number of bookings over time. Someone who joins starts level with the person who has the fewest.");
+    // fix round 1 (m12): one plain sentence on each mode
+    expect(RR_MODES[0]!.explain).toBe("The free person with the highest priority gets it, and a tie goes to whoever had fewer bookings here in the last 30 days.");
+    expect(RR_MODES[1]!.explain).toBe("Everyone gets the same number of bookings over time, and someone who joins starts level with the one who has the fewest.");
+    for (const m of RR_MODES) expect(m.explain.split(/[.!?] /)).toHaveLength(1);
     expect(nextUpWords(["Marcus Bell", "Luis Ortega"])).toBe("Who gets the next booking: Marcus Bell, if free at the time booked; then Luis Ortega.");
     expect(nextUpWords(["Marcus Bell", "Luis Ortega", "Dana Reyes"])).toBe("Who gets the next booking: Marcus Bell, if free at the time booked; then Luis Ortega, then Dana Reyes.");
     expect(nextUpWords(["Dana Reyes"])).toBe("Who gets the next booking: Dana Reyes, if free at the time booked.");

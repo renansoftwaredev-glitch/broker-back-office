@@ -45,6 +45,10 @@ export const BOARD_WORDS = {
   reassign: "Reassign",
   reassignTo: "Give it to",
   reassignNone: "Nobody else is on this calendar yet. Add people in Settings, Calendars.",
+  // fix round 1 (m1): past the calendar's rules for that person, with a reason (as Book anyway, EN373)
+  reassignAnyway: "Assign anyway",
+  reassignReason: "Reason (needed to assign it anyway)",
+  reassignOther: "Choose someone else",
   record: "Record a past visit", // fix round 1 (EN386 (1))
 } as const;
 
@@ -202,6 +206,17 @@ export function anywayQuestion(code: string, cal: { name: string; minNoticeMin: 
   return `${why[code] ?? "The calendar does not offer that time."} Book anyway?`;
 }
 
+/** Task R5c-1 fix round 1 (m1): "Assign anyway?" naming the calendar's rule the person is outside of (a reassign waives the notice and the
+ *  booking window; the person's hours, a closed day and their daily max stay). */
+export function reassignQuestion(code: string, person: string, business: string): string {
+  const why: Record<string, string> = {
+    BK014: `That time is outside ${person}'s hours on this calendar.`,
+    BK015: `${business} is closed that day.`,
+    BK018: `${person} already has their most bookings that day.`,
+  };
+  return `${why[code] ?? "That time is outside what the calendar offers."} Assign anyway?`;
+}
+
 const VIA: Record<string, string> = {
   staff: "Booked by the team",
   booking_page: "Booked on the booking page",
@@ -300,6 +315,25 @@ export function moveCalendars(
   if (booking.some((c) => c.id === a.calendar.id)) return booking;
   return [{ id: a.calendar.id, name: a.calendar.name, color: a.calendar.color, type: "personal", minNoticeMin: 0, maxDaysAhead: 365, lengthMin: a.minutes, services: [], members: [a.person] }];
 }
+
+/** Task R5c-1 fix round 1 (m10): a free cell opens Book with its calendar and time, and with its person when the cell shows one person of that
+ *  calendar (a round robin calendar then books that person; a cell several people share lets the calendar's order choose). */
+export function cellPreset(cell: FreeCell): { calendarId: number; startsAt: string; member?: string } {
+  const calendarId = cell.options[0]!.calendarId;
+  const people = cell.options.filter((o) => o.calendarId === calendarId);
+  return people.length === 1 ? { calendarId, startsAt: cell.startsAt, member: people[0]!.member } : { calendarId, startsAt: cell.startsAt };
+}
+/** Who a booking from the Book dialog names: the time's own person; for a round robin calendar nobody (its order chooses), unless the time
+ *  is the free cell's it was opened from, whose person is pinned (m10). Another time: nobody. */
+export function memberFor(cal: { id: number; type: string }, chosen: string, slotMember: string | null, preset?: { calendarId?: number; startsAt?: string; member?: string }): string | null {
+  if (chosen === "other") return null;
+  if (cal.type !== "round_robin") return slotMember;
+  return preset?.member && preset.calendarId === cal.id && preset.startsAt === chosen ? preset.member : null;
+}
+/** Move: booked or confirmed, on a calendar that is on, with its person still on the client (m7: a booking whose person left offers
+ *  Reassign first; appointment_move would refuse it, BK007). */
+export const moveAllowed = (a: { canChange: boolean; open: boolean; calendarActive: boolean; assigned: boolean; left: boolean }): boolean =>
+  a.canChange && a.open && a.calendarActive && a.assigned && !a.left;
 
 // ---------------------------------------------------------------- who may change an appointment
 

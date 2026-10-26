@@ -133,9 +133,9 @@ export const RR_MODES: { key: RoundRobinMode; label: string; explain: string }[]
   {
     key: "availability",
     label: "By priority",
-    explain: "The person with the highest priority who is free at that time gets it. A tie goes to whoever had fewer bookings here in the last 30 days.",
+    explain: "The free person with the highest priority gets it, and a tie goes to whoever had fewer bookings here in the last 30 days.",
   },
-  { key: "equal", label: "Equal turns", explain: "Everyone gets the same number of bookings over time. Someone who joins starts level with the person who has the fewest." },
+  { key: "equal", label: "Equal turns", explain: "Everyone gets the same number of bookings over time, and someone who joins starts level with the one who has the fewest." },
 ];
 /** Settings' preview line: the people in the order the next booking tries them (calendar_next_up). */
 export function nextUpWords(names: string[]): string {

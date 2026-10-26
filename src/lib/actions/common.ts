@@ -208,6 +208,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK023: "That time is busy in Google Calendar. Pick another time.",
   // Task R5c-1: a reassign to someone who has another booking then, is busy in Google, is off or at their daily limit
   BK026: "That person is not free then. Choose someone else.",
+  // fix round 1 (m9): turning on the personal calendar of someone who left the client (C193)
+  BK027: "Its person no longer works on this client. Give the calendar to someone who does, then turn it on.",
   // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
   BA001: "Audits run in the agency's own account.",
   BA002: "This site asked not to be read.",
