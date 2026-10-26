@@ -14,22 +14,28 @@
 --       and their count); someone new starts at the lowest count of those who stay (joined_count_base), so they do not take every booking.
 --     * appointments.cancelled_by_staff: set when a member cancels (the role is authenticated), cleared when it is on again.
 --     * calendar_next_up: who gets the next booking, in order (Settings shows it).
---     * appointment_reassign: owners and admins give a booked appointment ahead to someone else. On a calendar that is on, only to someone
---       on it, who must be free then (the slot engine for that person, inside the calendar's booking window; nearer or further than it,
---       no other appointment overlapping and not busy in Google). For a calendar that is off (a person who left) or none, anyone on the
---       client who is free then. The existing triggers tell the new person and move the Google event (Task R5b-4's job); the time does
+--     * appointment_reassign: owners and admins give a booked appointment ahead to someone else who is free then: no other appointment of
+--       theirs overlapping it and no Google busy time (never assigned past either). On a calendar that is on, only to someone on it, whose
+--       hours, time off and daily max are checked too (private.calendar_rule_broken with p_reassign: only the notice and the booking window
+--       are waived); a broken rule is named (BK014, BK015, BK018) and "Assign anyway" with a reason goes past it (as Book anyway, EN373).
+--       For a calendar that is off (a person who left) or none, anyone on the client who is free then. Every reassign is in the audit log
+--       (appointment.reassigned: who had it, who has it, and for Assign anyway the reason and the rule). The existing triggers tell the new
+--       person and move the Google event (Task R5b-4's job); the person who had it is told it was given away (fix round 1, m8); the time does
 --       not change, so no appointment.changed.
 --  3. The booking page: private.booking_page_open (newest body: 20261024223817_booking_page.sql) opens round robin calendars too;
 --     booking_page_book (newest body: 20261025001057_booking_after.sql, same signature) answers who took the booking ('with', their first
 --     name), so only the confirmation says who. public.booking_group_view (service role): the group page's business and calendars, or null
 --     for everything else (no oracle).
 --  4. calendar_save (newest body: 20261025001057_booking_after.sql) saves rr_mode; the calendars audit trigger lists rr_mode and group_id.
+--     Fix round 1 (m9): calendar_save and calendar_archive (newest body: 20261023021619_calendar_settings.sql) refuse to turn on a personal
+--     calendar whose person no longer reaches the client (BK027), so C193 is not undone by hand.
 --  5. C193: private.calendar_person_left: someone who no longer reaches a client (an owner or admin of its agency, or staff assigned to it)
 --     leaves its round robin, service menu and class calendars, and their personal calendar there is turned off. Their appointments stay,
 --     with them (the Calendar flags them with Reassign). It runs on every unassign: a client_assignments row deleted (an unassign or a
 --     removed member) and, at the end of the transaction, an agency member's role changed or removed (a deferred trigger, so set_member_role's
 --     new assignments are in place first). Existing data is put right once below.
--- Codes: BK026 the person is not free then (a reassign). Grants restated for every function made or re-created here; no overloads.
+-- Codes: BK026 the person is not free then (a reassign); BK027 a departed person's personal calendar turned on. Grants restated for every
+-- function made or re-created here; no overloads.
 
 -- ---------------------------------------------------------------- 1. groups
 
@@ -165,6 +171,11 @@ begin
   if r.service_id is not null and not exists (select 1 from public.services s where s.client_id = p_client_id and s.id = r.service_id) then
     raise exception 'service not found' using errcode = 'BK008';
   end if;
+  -- fix round 1 (m9): a personal calendar whose person left the client stays off (C193); another person can be given it (owner_guard)
+  if p_id is not null and r.type = 'personal' and coalesce(r.active, true) and r.owner_user_id is not distinct from v_old.owner_user_id
+     and p_client_id not in (select private.client_ids_of(r.owner_user_id)) then
+    raise exception 'its person no longer works on this client' using errcode = 'BK027';
+  end if;
   if exists (select 1 from unnest(coalesce(r.questions, '{}')) q (key)
              where not exists (select 1 from public.field_definitions f where f.client_id = p_client_id and f.object = 'contact' and f.key = q.key)) then
     raise exception 'a question is one of the client''s contact fields' using errcode = '22023';
@@ -206,6 +217,32 @@ end;
 $$;
 revoke execute on function public.calendar_save(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.calendar_save(bigint, bigint, jsonb) to authenticated;
+
+-- As in 20261023021619_calendar_settings.sql, except (fix round 1, m9): turning on a personal calendar whose person no longer reaches the
+-- client is refused (BK027).
+create or replace function public.calendar_archive(p_id bigint, p_archived boolean) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v public.calendars;
+begin
+  select * into v from public.calendars k where k.id = p_id for update;
+  if not found or not private.has_client_access(v.client_id) then
+    raise exception 'calendar not found' using errcode = 'BK002';
+  end if;
+  perform private.calendar_may_edit(v.client_id, case when v.type = 'personal' then v.owner_user_id end);
+  if not p_archived and v.type = 'personal' and v.client_id not in (select private.client_ids_of(v.owner_user_id)) then
+    raise exception 'its person no longer works on this client' using errcode = 'BK027';
+  end if;
+  update public.calendars k set active = not p_archived where k.id = p_id;
+  if v.active = p_archived then
+    perform private.calendar_audit(v.client_id, case when p_archived then 'calendar.turned_off' else 'calendar.turned_on' end, 'calendars', p_id,
+                                   jsonb_build_object('name', v.name, 'active', v.active), jsonb_build_object('name', v.name, 'active', not p_archived));
+  end if;
+end;
+$$;
+revoke execute on function public.calendar_archive(bigint, boolean) from public, anon, authenticated, service_role;
+grant execute on function public.calendar_archive(bigint, boolean) to authenticated;
 
 -- As in 20261024010036_calendar_settings_fix.sql, except: the members already on the calendar keep their rows (when they were added and
 -- their count are their place in line; their schedule, priority and daily max change in place), those left out go, and someone new
@@ -457,11 +494,77 @@ grant execute on function public.appointment_book(bigint, timestamptz, bigint, j
 
 -- ---------------------------------------------------------------- reassign
 
--- Owners and admins give booked or confirmed appointment p_id (ahead) to p_member. A calendar that is on gives it only to someone on it
--- (BK007), checked as a booking is for that person (the slot engine, the appointment itself not counted) while the time is inside the
--- calendar's booking window; nearer than its notice or further than its days ahead, and for a calendar that is off or none, the person
--- must have no other appointment overlapping it (with the buffers) and no Google busy time then. BK026 when they are not free.
-create function public.appointment_reassign(p_id bigint, p_member uuid) returns void
+-- As in 20261024031503_calendar_page.sql, except (Task R5c-1 fix round 1, m1): with p_reassign, the notice and the booking window are not
+-- rules (BK016, BK017), nor is the calendar's own day cap (the appointment counts there already); the person's hours, a closed day and
+-- the person's daily max are. A new parameter, so the old signature is dropped first (no overload); its callers name four arguments.
+drop function private.calendar_rule_broken(public.calendars, uuid, timestamptz, interval);
+create function private.calendar_rule_broken(c public.calendars, p_member uuid, p_start timestamptz, p_len interval, p_reassign boolean default false)
+returns text
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_client_tz text;
+  v_tz text;
+  v_schedule bigint;
+  v_cap int;
+  v_day date;
+  v_before interval := make_interval(mins => c.buffer_before_min);
+  v_after interval := make_interval(mins => c.buffer_after_min);
+begin
+  select k.timezone into v_client_tz from public.clients k where k.id = c.client_id;
+  select s.timezone, cm.schedule_id, coalesce(cm.daily_max, c.daily_cap) into v_tz, v_schedule, v_cap
+  from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+  where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = p_member;
+  if private.closed_until(c.client_id, ((p_start at time zone v_client_tz)::date + time '12:00') at time zone v_client_tz) is not null then
+    return 'BK015';
+  end if;
+  if not p_reassign and p_start < now() + make_interval(mins => c.min_notice_min) then
+    return 'BK016';
+  end if;
+  if not p_reassign and p_start > now() + make_interval(days => c.max_days_ahead) then
+    return 'BK017';
+  end if;
+  if (not p_reassign and c.daily_cap is not null and (select count(*) from public.appointments a
+                                   where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled'
+                                     and a.starts_at > p_start - interval '2 days' and a.starts_at < p_start + interval '2 days'
+                                     and (a.starts_at at time zone v_client_tz)::date = (p_start at time zone v_client_tz)::date) >= c.daily_cap)
+     or (v_cap is not null and (select count(*) from public.appointments a
+                                where a.client_id = c.client_id and a.calendar_id = c.id and a.assigned_user_id = p_member and a.status <> 'cancelled'
+                                  and a.starts_at > p_start - interval '2 days' and a.starts_at < p_start + interval '2 days'
+                                  and (a.starts_at at time zone v_tz)::date = (p_start at time zone v_tz)::date) >= v_cap) then
+    return 'BK018';
+  end if;
+  v_day := (p_start at time zone v_tz)::date;
+  if not exists (
+    with ov as (
+      select o.closed, o.opens, o.closes from public.availability_overrides o
+      where o.client_id = c.client_id and o.schedule_id = v_schedule and v_day between o.starts_on and o.ends_on
+        and (o.weekday is null or o.weekday = extract(dow from v_day)) and (not o.every_2_weeks or (v_day - o.starts_on) % 14 = 0)
+    ),
+    w as (
+      select ov.opens, ov.closes from ov where not ov.closed and not exists (select 1 from ov x where x.closed)
+      union all
+      select r.opens, r.closes from public.availability_rules r
+      where r.client_id = c.client_id and r.schedule_id = v_schedule and r.weekday = extract(dow from v_day) and not exists (select 1 from ov)
+    )
+    select 1 from w
+    where p_start - v_before >= (v_day + w.opens) at time zone v_tz and p_start + p_len + v_after <= (v_day + w.closes) at time zone v_tz
+  ) then
+    return 'BK014';
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function private.calendar_rule_broken(public.calendars, uuid, timestamptz, interval, boolean) from public, anon, authenticated, service_role;
+
+-- Owners and admins give booked or confirmed appointment p_id (ahead) to p_member, who must be free then: no other appointment of theirs
+-- overlapping it (with the calendar's buffers) and no Google busy time (BK026, never assigned past). A calendar that is on gives it only
+-- to someone on it (BK007), whose hours, time off and daily max count too (calendar_rule_broken with p_reassign: the notice and the
+-- booking window are waived for a hand-off); a broken rule is named (BK014, BK015, BK018), and p_anyway with p_reason (1 to 300
+-- characters) assigns past it, as Book anyway (EN373). A calendar that is off (a person who left) or none: anyone on the client who is
+-- free then (Google busy times read without buffers when there is no calendar). Audited as appointment.reassigned; the person who had it
+-- is told, unless they gave it away themselves.
+create function public.appointment_reassign(p_id bigint, p_member uuid, p_anyway boolean default false, p_reason text default null) returns void
 language plpgsql security definer set search_path = ''
 as $$
 #variable_conflict use_column
@@ -471,13 +574,19 @@ declare
   v_len interval := v.ends_at - v.starts_at;
   v_on boolean;
   v_tz text;
-  v_free boolean;
+  v_rule text;
+  v_reason text := nullif(btrim(p_reason), '');
+  v_old_tz text;
+  v_name text;
 begin
   if coalesce(current_setting('role', true), '') = 'authenticated' and not private.is_client_admin(v.client_id) then
     raise exception 'Only owners and admins can do this.' using errcode = 'CR007';
   end if;
   if p_member is null or p_member is not distinct from v.assigned_user_id then
     raise exception 'choose someone else' using errcode = '22023';
+  end if;
+  if coalesce(p_anyway, false) and (v_reason is null or char_length(v_reason) > 300) then
+    raise exception 'Assign anyway needs a reason of 300 characters or fewer' using errcode = '22023';
   end if;
   if v.client_id not in (select private.client_ids_of(p_member)) then
     raise exception 'That person does not work on this client.' using errcode = 'CR038';
@@ -493,22 +602,41 @@ begin
     raise exception 'not a member of this calendar' using errcode = 'BK007';
   end if;
   perform private.booking_locks(c, array_remove(array[v.assigned_user_id, p_member], null), v.starts_at);
-  if v_on and v.starts_at >= now() + make_interval(mins => c.min_notice_min) and v.starts_at <= now() + make_interval(days => c.max_days_ahead) then
-    v_free := exists (select 1 from private.calendar_slots_for(c.id, v.starts_at, v.starts_at + interval '1 minute', v_tz, p_member, null, p_id, v_len) f
-                      where f.starts_at = v.starts_at and f.member = p_member);
-  else
-    v_free := not private.appointment_taken(v.client_id, p_member, v.starts_at, v_len, make_interval(mins => coalesce(c.buffer_before_min, 0)),
-                                            make_interval(mins => coalesce(c.buffer_after_min, 0)), p_id)
-              and not (c.id is not null and private.google_busy_at(c, p_member, v.starts_at, v_len));
-  end if;
-  if not v_free then
+  if private.appointment_taken(v.client_id, p_member, v.starts_at, v_len, make_interval(mins => coalesce(c.buffer_before_min, 0)),
+                               make_interval(mins => coalesce(c.buffer_after_min, 0)), p_id)
+     or (c.id is not null and private.google_busy_at(c, p_member, v.starts_at, v_len))
+     or (c.id is null and private.google_busy_on(v.client_id)
+         and exists (select 1 from public.calendar_busy b where b.client_id = v.client_id and b.user_id = p_member
+                       and b.busy && tstzrange(v.starts_at, v.ends_at, '()'))) then
     raise exception 'that person is not free then' using errcode = 'BK026';
   end if;
+  if v_on then
+    v_rule := private.calendar_rule_broken(c, p_member, v.starts_at, v_len, true);
+    if v_rule is not null and not coalesce(p_anyway, false) then
+      raise exception 'outside what the calendar offers' using errcode = v_rule;
+    end if;
+  end if;
   update public.appointments a set assigned_user_id = p_member where a.id = p_id;
+  perform private.calendar_audit(v.client_id, 'appointment.reassigned', 'appointments', p_id,
+    jsonb_build_object('title', v.title, 'person', v.assigned_user_id),
+    jsonb_strip_nulls(jsonb_build_object('title', v.title, 'person', p_member, 'outside', v_rule,
+                                         'reason', case when v_rule is not null then private.mask_sensitive(v_reason) end)));
+  -- fix round 1 (m8): the person who had it hears it was given away (unless they did it, or have left the client)
+  if v.assigned_user_id is not null and v.assigned_user_id is distinct from (select auth.uid())
+     and v.client_id in (select private.client_ids_of(v.assigned_user_id)) then
+    select coalesce((select s.timezone from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+                     where cm.client_id = v.client_id and cm.calendar_id = v.calendar_id and cm.user_id = v.assigned_user_id), k.timezone)
+    into v_old_tz from public.clients k where k.id = v.client_id;
+    select coalesce(nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''), u.email::text, 'a team member') into v_name from auth.users u where u.id = p_member;
+    perform public.notification_add(v.client_id, v.assigned_user_id,
+      format('%s, %s: given to %s', v.title, to_char(v.starts_at at time zone v_old_tz, 'Dy Mon FMDD, FMHH12:MI AM'), coalesce(v_name, 'a team member')),
+      '/clients/' || v.client_id || '/contacts/' || v.contact_id,
+      'appointment:' || v.id || ':given:' || v.assigned_user_id || ':' || (extract(epoch from clock_timestamp()) * 1000000)::bigint);
+  end if;
 end;
 $$;
-revoke execute on function public.appointment_reassign(bigint, uuid) from public, anon, authenticated, service_role;
-grant execute on function public.appointment_reassign(bigint, uuid) to authenticated;
+revoke execute on function public.appointment_reassign(bigint, uuid, boolean, text) from public, anon, authenticated, service_role;
+grant execute on function public.appointment_reassign(bigint, uuid, boolean, text) to authenticated;
 
 -- ---------------------------------------------------------------- groups: save and delete (owners and admins)
 
@@ -790,7 +918,7 @@ grant execute on function public.booking_page_book(bigint, timestamptz, jsonb, t
 -- p_user no longer reaches a client (not an owner or admin of its agency, not assigned to it; a client in Deleted counts as reached, as
 -- its assignments stay): they leave its round robin, service menu and class calendars, and their personal calendar there is turned off
 -- (its person stays, so it is theirs when they come back). Each change is in the audit log. Their appointments are not touched.
-create function private.calendar_person_left(p_user uuid) returns void
+create function private.calendar_person_left(p_user uuid, p_client bigint default null) returns void
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -799,7 +927,8 @@ declare
 begin
   for k in
     select c.* from public.calendars c
-    where ((c.type = 'personal' and c.owner_user_id = p_user and c.active)
+    where (p_client is null or c.client_id = p_client) -- fix round 1 (m11): an unassign looks at that client's calendars only
+      and ((c.type = 'personal' and c.owner_user_id = p_user and c.active)
            or (c.type <> 'personal' and exists (select 1 from public.calendar_members m
                                                 where m.client_id = c.client_id and m.calendar_id = c.id and m.user_id = p_user)))
       and not exists (select 1 from public.clients x join public.agency_members am on am.agency_id = x.agency_id
@@ -820,13 +949,14 @@ begin
   end loop;
 end;
 $$;
-revoke execute on function private.calendar_person_left(uuid) from public, anon, authenticated, service_role;
+revoke execute on function private.calendar_person_left(uuid, bigint) from public, anon, authenticated, service_role;
 
 create function private.calendar_people_left() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  perform private.calendar_person_left(old.user_id);
+  -- a client_assignments row names its client; an agency_members row (a role changed, a member removed) reaches every client of the agency
+  perform private.calendar_person_left(old.user_id, (to_jsonb(old) ->> 'client_id')::bigint);
   return null;
 end;
 $$;
