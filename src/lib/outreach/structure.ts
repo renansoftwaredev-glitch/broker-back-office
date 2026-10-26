@@ -66,6 +66,7 @@ export type RenderedDraft = {
   footer: string | null; // null when a part is missing: the sender, company_name, the postal address, the site or a day the site was read
   companyName: string | null;
   sender: string | null; // the sender's first name
+  senderName: string | null; // the sender's name as the footer writes it
   senderPersonId: string | null;
   previous: PreviousSend | null;
 };
@@ -104,6 +105,7 @@ export function renderDraft(s: DraftStructure, sheet: FactSheet, ctx: RenderCtx)
     footer: footer(sheet, ctx, company)?.normalize("NFC") ?? null,
     companyName: company,
     sender: ctx.sender?.firstName ?? null,
+    senderName: ctx.sender?.name ?? null,
     senderPersonId: ctx.sender?.personId ?? null,
     previous: ctx.previous,
   };

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(42);
+select plan(48);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -47,6 +47,10 @@ insert into messages (client_id, contact_id, channel, direction, purpose, status
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body, subject)
   select client_id, id, 'email', 'out', 'transactional', 'sent', 'About your site.', 'About the site' from contacts
   where client_id = (select id from clients where name = 'A') and first_name = 'Maria';
+-- fix round 2 (EN446 N-6): an email we sent Ben, and one to Maria that failed
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body, subject)
+  select client_id, id, 'email', 'out', 'transactional', case first_name when 'Ben' then 'sent' else 'failed' end, 'About your site.', 'About the site.' from contacts
+  where client_id = (select id from clients where name = 'A');
 
 create temp table fx as
 select
@@ -59,7 +63,9 @@ select
   (select e.id from enrollments e join contacts k on k.id = e.contact_id where k.first_name = 'Ben') as enr_ben,
   (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Maria' and m.direction = 'in') as msg,
   (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Ben' and m.direction = 'in') as msg_ben,
-  (select m.id from messages m where m.direction = 'out') as sent;
+  (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Maria' and m.direction = 'out' and m.status = 'sent') as sent,
+  (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Ben' and m.direction = 'out') as sent_ben,
+  (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Maria' and m.status = 'failed') as failed;
 grant select on fx to authenticated, service_role;
 create function pg_temp.as_user(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
@@ -84,8 +90,8 @@ select is(
 select is(
   (select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r where has_function_privilege(r, 'private.ob_words()', 'execute')),
   0::bigint, 'private.ob_words() is executable by no API role');
--- EN428 C8, EN444: the one SQL copy of OB_WORDS_FL ("*": a stem); tests/unit/outreach/parity.test.ts checks this literal against the TypeScript list
-select is(private.ob_words(), array(select jsonb_array_elements_text($ob_words$["funding","fund","funds","loan*","lend*","credit*","financ*","income","profit*","invest*","ROI","return on investment","earn*","revenue","make money","business opportunit*","passive income","wealth"]$ob_words$::jsonb)),
+-- EN428 C8, EN444, EN446: the one SQL copy of OB_WORDS_FL ("*": a stem); tests/unit/outreach/parity.test.ts checks this literal against the TypeScript list
+select is(private.ob_words(), array(select jsonb_array_elements_text($ob_words$["fund*","loan*","lend","lends","lender","lenders","lending","credit*","financ*","income*","profit*","invest*","ROI","return on investment","earn","earns","earned","earning","earnings","revenue*","make money","more money","business opportunit*","passive income","wealth"]$ob_words$::jsonb)),
   'private.ob_words() is OB_WORDS_FL, in order');
 select is(
   (select relrowsecurity from pg_class where oid = 'public.outreach_checks'::regclass), true, 'outreach_checks has row-level security');
@@ -156,6 +162,21 @@ insert into ids select 'with_sender', pg_temp.save((select a from fx), (select l
 reset role;
 select is((select sender_id::text || ':' || (previous_message_id = (select sent from fx)) from outreach_checks where id = (select id from ids where k = 'with_sender')),
   '11111111-1111-1111-1111-111111111111:true', 'the check keeps its sender and the earlier message it stands on');
+-- fix round 2 (EN446 N-6): the earlier message is an email this lead was really sent, and the sender is a member who reaches the account
+set local role service_role;
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'draft', 8, null, null, 'passed', null, null, (select sent_ben from fx)) $$, '22023', null,
+  'an earlier message sent to another contact is refused');
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'draft', 8, null, null, 'passed', null, null, (select msg from fx)) $$, '22023', null,
+  'so is one the lead sent us');
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'draft', 8, null, null, 'passed', null, null, (select failed from fx)) $$, '22023', null,
+  'and one that was never sent');
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'draft', 8, null, null, 'passed', null, '66666666-6666-6666-6666-666666666666') $$, '22023', null,
+  'a sender who does not reach the account is refused (staff with no assignment)');
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'draft', 8, null, null, 'passed', null, '22222222-2222-2222-2222-222222222222') $$, '22023', null,
+  'so is another agency''s owner');
+select lives_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'draft', 8, null, null, 'passed', null, '44444444-4444-4444-4444-444444444444', (select sent from fx)) $$,
+  'staff assigned to the account may be the sender');
+reset role;
 
 -- the keys, written straight in (as a racing save would)
 select throws_ok($$ insert into public.outreach_checks (client_id, lead_id, kind, enrollment_id, node_id, visit_no, revision, content_sha256, structure,

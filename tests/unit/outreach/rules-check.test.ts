@@ -73,19 +73,42 @@ describe("the rules", () => {
     expect(codes(finding("On the 7 pages we read on your site on Oct 25, there was no way to book online."))).toEqual([]);
   });
 
-  // review I1 (EN444): a finding backs only a record of our own action on this prospect; anything else needs a company fact
-  test("a finding backs only checked, looked at, called, visited or read, on this prospect", () => {
-    for (const ok of ["We checked your Google listing on Oct 22.", "We looked at your site on Oct 25.", "We visited your site on Oct 25.", "We read the 7 pages of your site."]) {
-      expect(codes(finding(ok, ["finding:5001", "finding:5005"])), ok).toEqual([]);
+  // review I1 (EN444) and N-2 (EN446): a finding backs only a record of our own action on this prospect, with that finding's own verbs
+  test("each finding kind backs only its own record verbs, on this prospect", () => {
+    const site = ["We checked your site on Oct 25.", "We looked at your site on Oct 25.", "We visited your site on Oct 25.", "We read the 7 pages of your site.",
+      "We noticed your site has no way to book online.", "We saw no way to book online on your site.", "We did not find a way to book online on your site.",
+      "We found no way to book online on your site."];
+    for (const ok of site) expect(codes(finding(ok)), ok).toEqual([]);
+    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 PM.", ["finding:5003"]))).toEqual([]);
+    expect(codes(finding("We read your Google listing on Oct 22.", ["finding:5005"]))).toEqual([]);
+    for (const [bad, id] of [["We called your main line on Oct 25.", "finding:5001"], ["We checked your Google listing on Oct 22.", "finding:5005"],
+      ["We visited your site on Oct 20.", "finding:5003"], ["We noticed your Google listing on Oct 22.", "finding:5005"]]) {
+      expect(codes(finding(bad!, [id!])), bad).toContain("COMPANY_CLAIM");
     }
-    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 PM and it rang out.", ["finding:5003"]))).toEqual([]);
-    for (const bad of ["We noticed your site has no way to book online.", "We did not find a way to book online on your site.", "We set up online booking for HVAC companies.",
-      "We checked HVAC businesses around Tampa.", "We could not find a way to book online on your site.", "We read your site, and our team saw no way to book online.",
-      "We read your site?", "Trifecta read your site."]) {
+    for (const bad of ["We set up online booking for HVAC companies.", "We checked HVAC businesses around Tampa.", "We could not find a way to book online on your site.",
+      "We read your site, and our team saw no way to book online.", "We read your site?", "Trifecta read your site.", "We checked your site for Trifecta."]) {
       expect(codes(finding(bad)), bad).toContain("COMPANY_CLAIM");
     }
     expect(codes(finding("We set up online booking that works any hour.", ["offers:booking"]))).toEqual([]);
     expect(codes(finding("We work with HVAC businesses around Tampa Bay.", ["company_name"]))).toEqual(["COMPANY_CLAIM", "UNLISTED"]);
+  });
+
+  // review N-9 (EN446): a record is one clause and claims no outcome
+  test("a record sentence takes no joined clause and no outcome word", () => {
+    for (const bad of ["We looked at your site and booked more jobs for HVAC businesses.", "We checked your site, having set up booking.", "We visited your site, then helped.",
+      "We read your site, which is like every site.", "We read your site, so you book more.", "We read your site for better booking.", "We checked your site to increase calls.",
+      "We checked your site and it booked."]) {
+      expect(codes(finding(bad)), bad).toContain("COMPANY_CLAIM");
+    }
+  });
+
+  // review N-3 (EN446): the finding's own sentence passes word for word, bound to that finding only
+  test("a finding's own stored sentence passes as it stands, bound to its finding", () => {
+    expect(codes(finding("We did not find a way to book online on the 7 pages we read on Oct 25, 2026."))).toEqual([]);
+    expect(codes(finding("We  did not find a way to book online on the 7 pages we read on Oct 25, 2026."))).toEqual([]); // the same after normalising
+    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 PM and it rang out.", ["finding:5003"]))).toEqual([]);
+    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 PM and it rang out.", ["finding:5001"]))).toContain("COMPANY_CLAIM");
+    expect(codes(finding("We did not find a way to book online on the 7 pages we read on Oct 25, 2026, and we called.", ["finding:5001"]))).toContain("COMPANY_CLAIM");
   });
 
   // review I6: lead facts never back a sentence that speaks for us, whatever their source
@@ -96,8 +119,8 @@ describe("the rules", () => {
 
   test("a number, weekday, time or name not in the bound facts is refused; the allowlist is not", () => {
     expect(codes(finding("We read 9 pages of your site."))).toEqual(["UNLISTED"]);
-    expect(codes(finding("We called your main line on Wednesday, Oct 20 at 7:40 PM and it rang out.", ["finding:5003"]))).toEqual(["UNLISTED"]);
-    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 AM and it rang out.", ["finding:5003"]))).toEqual(["UNLISTED"]);
+    expect(codes(finding("We called your main line on Wednesday, Oct 20 at 7:40 PM.", ["finding:5003"]))).toEqual(["UNLISTED"]);
+    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 AM.", ["finding:5003"]))).toEqual(["UNLISTED"]);
     expect(codes(finding("Unlike Cool Breeze, Harbor Air has no online booking."))).toEqual(["UNLISTED"]);
     expect(codes(finding("Harbor Air in Tampa, FL has no online booking for HVAC visits in Hillsborough County."))).toEqual([]);
   });
@@ -189,6 +212,12 @@ describe("the rules", () => {
     for (const ctx of [draftCtx(), LATER, draftCtx({ step: 3, earlierStepSent: true })]) {
       expect(codes(finding("As discussed, your site has no way to book online."), ctx)).toEqual(["NO_CONVERSATION"]);
     }
+    // review N-1 (EN446): a contact said from their side
+    for (const text of ["As you asked, your site has no way to book online.", "As requested, your site has no way to book online.", "Thanks for the call; your site has no way to book online.",
+      "Good talking with you; your site has no way to book online.", "You mentioned your site has no way to book online.", "Per your request, your site has no way to book online."]) {
+      expect(codes(finding(text), LATER), text).toContain("NO_CONVERSATION");
+      expect(codes(finding(text), draftCtx({ ...LATER, conversationOnRecord: true })), text).not.toContain("NO_CONVERSATION");
+    }
     expect(codes(finding("As discussed, your site has no way to book online."), draftCtx({ ...LATER, conversationOnRecord: true }))).toEqual([]);
     expect(codes(answerOf("As discussed, happy to help."), answerCtx({ conversationOnRecord: false }))).toEqual(["NO_CONVERSATION"]);
     expect(codes(answerOf("As discussed, happy to help."), answerCtx())).toEqual([]);
@@ -200,6 +229,14 @@ describe("the rules", () => {
     expect(codes(answerOf("You can also write to dana.reyes@gmail.com instead."), answerCtx())).toEqual(["LINK"]);
     expect(codes(finding("Your site at harbor-air.example has no way to book online."))).toEqual(["LINK"]);
     expect(codes(finding("Your roofing site in St. Petersburg loads in 8.2 seconds, at 7 a.m. too.", ["finding:5006"]))).not.toContain("LINK");
+    // review N-11 (EN446): links written out
+    for (const text of ["See harbor-list dot com.", "Write to dana at gmail dot com.", "See harbor-list[.]com.", "See harbor-list(dot)com.", "See harbor-list\u{3002}com.",
+      "See harbor . com.", "See harbor-list dot net.", "Write to dana (at) gmail.", "See harbor-list[dot]com.", "Find them at @harborair."]) {
+      expect(codes(answerOf(text), answerCtx()), text).toContain("LINK");
+    }
+    for (const text of ["A dot on the map is fine.", "Your site has no way to book online. Call it a gap.", "Tampa, St. Petersburg and Clearwater."]) {
+      expect(codes(answerOf(text), answerCtx()), text).not.toContain("LINK");
+    }
   });
 
   test("tool and vendor words, claims, restricted words, card numbers and look-alike letters, after canon (review I2)", () => {
@@ -215,6 +252,27 @@ describe("the rules", () => {
     expect(codes(finding("Your site has no \u{1D0F}nline booking."))).toContain("LOOKALIKE");
     expect(codes(finding("Your site has no on\u{200B}line booking."))).toContain("LOOKALIKE");
     expect(codes(finding("Your site has no booki\u{307}ng."))).toContain("LOOKALIKE");
+  });
+
+  // review N-7 (EN446): every control and format character is refused in a slot value, as in a sentence
+  test("a tab, a format character or a line separator in a slot value is refused", () => {
+    for (const name of ["harbor_tab", "harbor_fff9", "harbor_ls"]) {
+      const on = sheetOf(name, "local");
+      const s: DraftStructure = { ...finding("Your site has no way to book online."), sentences: [P("greet_team", { business_name: on.business.name })] };
+      expect(check(s, draftCtx(), RENDER, on).map((p) => p.code), name).toContain("SLOT");
+    }
+    expect(codes(finding("Your site has no way to book\u{FFF9} online."))).toContain("LOOKALIKE");
+  });
+
+  // review N-10 (EN446): a name in a slot, or the sender's name in the footer, may be written in letters past a-z
+  test("a name in letters past a-z passes in its slot and in the footer, never in free text", () => {
+    const lodz = sheetOf("lodz", "local");
+    const name = lodz.business.name;
+    const s: DraftStructure = { subject: P("subject_site", { business_name: name }), sentences: [P("greet_team", { business_name: name }), { text: "Your site has no way to book online.", facts: ["finding:5001"] }] };
+    expect(check(s, draftCtx(), RENDER, lodz)).toEqual([]);
+    const sender = { ...RENDER, sender: { personId: DANA, firstName: "\u{141}ukasz", name: "\u{141}ukasz Nowak" } };
+    expect(codes({ ...finding("Your site has no way to book online."), sentences: [P("intro", { sender_first_name: "\u{141}ukasz", company_name: "Trifecta" })] }, draftCtx(), sender)).toEqual([]);
+    expect(check(finding(`${name} has no way to book online.`), draftCtx(), RENDER, lodz).map((p) => p.code)).toContain("LOOKALIKE");
   });
 
   test("an accented name in plain Latin letters passes", () => {

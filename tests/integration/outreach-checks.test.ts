@@ -32,6 +32,8 @@ beforeAll(async () => {
   const user = await admin.auth.admin.createUser({ email: `sender-${Date.now()}@example.test`, password: crypto.randomUUID(), email_confirm: true });
   if (user.error) throw new Error(`could not make the sender: ${user.error.code}`);
   senderId = user.data.user.id;
+  // a sender must reach the account (fix round 2, EN446 N-6): an owner of the agency
+  ok(await admin.from("agency_members").insert({ agency_id: fx.agencyId, user_id: senderId, role: "owner" }).select("id"), "make the sender a member");
 
   const company = ok(await admin.from("companies").insert({ client_id: own, name: "Harbor Air", domain: "harbor-air.example" }).select("id").single(), "make the company").id;
   const contact = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Maria", company_id: company }).select("id").single(), "make the contact").id;

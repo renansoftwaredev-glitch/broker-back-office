@@ -10,7 +10,8 @@
 --    either (fix round 1, review M5). The row also keeps who it was checked for (the sender) and the sent message a follow-up stands on
 --    (fix round 1, review C1), so the send gate (R6c-1) can compare them.
 --  * public.outreach_check_save (service role only, through scopedDb for Trifecta's own account): stores the next revision and supersedes
---    the one before it. A key of another contact (an engine run's, a replied message's) is refused (22023; review M6).
+--    the one before it. A key of another contact (an engine run's, a replied message's) is refused (22023; review M6), and so are an
+--    earlier message that is not an email this lead was sent and a sender who does not reach the account (22023; review N-6).
 --  * private.ob_words(): OB_WORDS_FL (src/lib/outreach/words.ts), in order; parity-tested (tests/unit/outreach/parity.test.ts and pgTAP). An
 --    entry ending in "*" is a stem (Ruling EN444).
 -- Members read the rows of the clients they reach; nobody but the service role writes them.
@@ -82,12 +83,14 @@ grant select, insert, update, delete on public.outreach_checks to service_role;
 -- ---------------------------------------------------------------- the words outreach never uses (EN428 C8)
 
 -- OB_WORDS_FL, in its order. The send gate (R6c-1) matches company_name against it (OB020) as words.ts does: on canon text (NFKD, marks off,
--- look-alike letters mapped, lower case), whole word, any case; an entry ending in "*" is a stem matching every word it begins (EN444).
+-- look-alike letters mapped, lower case), whole word, any case; an entry ending in "*" is a stem matching every word it begins (EN444); and,
+-- as words.ts reads it, with separators inside a word taken out and digits standing for letters read as letters (EN446).
 create function private.ob_words() returns text[]
 language sql immutable set search_path = ''
 as $$
-  select array['funding', 'fund', 'funds', 'loan*', 'lend*', 'credit*', 'financ*', 'income', 'profit*', 'invest*', 'ROI', 'return on investment',
-               'earn*', 'revenue', 'make money', 'business opportunit*', 'passive income', 'wealth']::text[];
+  select array['fund*', 'loan*', 'lend', 'lends', 'lender', 'lenders', 'lending', 'credit*', 'financ*', 'income*', 'profit*', 'invest*', 'ROI',
+               'return on investment', 'earn', 'earns', 'earned', 'earning', 'earnings', 'revenue*', 'make money', 'more money', 'business opportunit*',
+               'passive income', 'wealth']::text[];
 $$;
 revoke execute on function private.ob_words() from public, anon, authenticated, service_role;
 
@@ -121,6 +124,16 @@ begin
   if p_reply_message_id is not null and not exists (select 1 from public.messages
                                                     where client_id = p_client_id and id = p_reply_message_id and contact_id = v_contact) then
     raise exception 'This message is not this lead''s.' using errcode = '22023';
+  end if;
+  -- fix round 2 (EN446, review N-6): the earlier message a follow-up stands on is an email this lead's contact was really sent, and the
+  -- sender is a person who reaches this account
+  if p_previous_message_id is not null and not exists (select 1 from public.messages
+                                                       where client_id = p_client_id and id = p_previous_message_id and contact_id = v_contact
+                                                         and direction = 'out' and status in ('sent', 'delivered')) then
+    raise exception 'The earlier message is not one this lead was sent.' using errcode = '22023';
+  end if;
+  if p_sender_id is not null and not exists (select 1 from private.client_ids_of(p_sender_id) c where c = p_client_id) then
+    raise exception 'The sender does not work on this account.' using errcode = '22023';
   end if;
   -- the key's newest revision, locked, so two saves of one key queue; the unique keys refuse a race for a key's first revision (23505)
   select * into v_prev from public.outreach_checks c

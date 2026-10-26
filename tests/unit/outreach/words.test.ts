@@ -3,49 +3,71 @@
 import { expect, test } from "vitest";
 import { bannedWordIn, canon, OB_WORDS_FL, restrictedLead } from "@/lib/outreach/words";
 
-// One fixture per entry (Ruling EN444 on review M12: stems end in "*" and match any word they begin): a sentence refused for that entry.
+// One fixture per entry (Rulings EN444 and EN446: an entry ending in "*" is a stem and matches any word it begins; the short ones, "earn" and
+// "lend", are listed as their exact forms so names such as "Earnest" and "Lendl" pass): a sentence refused for that entry.
 const FIXTURES: Record<string, string> = {
-  funding: "Fast FUNDING for contractors",
-  fund: "Grow your fund.",
-  funds: "Funds in a day",
+  "fund*": "Fast FUNDING for contractors",
   "loan*": "Loans, quickly",
-  "lend*": "Talk to our lenders",
+  lend: "We lend tools",
+  lends: "She lends a hand",
+  lender: "Talk to a lender",
+  lenders: "Talk to our lenders",
+  lending: "Lending made simple",
   "credit*": "Build credit now",
   "financ*": "Financial help available",
-  income: "More income every month",
+  "income*": "More income every month",
   "profit*": "First Profitability Plumbing",
   "invest*": "Meet our investors",
   ROI: "See the roi fast",
   "return on investment": "A Return  on Investment story",
-  "earn*": "Earned trust",
-  revenue: "More revenue from calls",
+  earn: "Earn more this year",
+  earns: "It earns trust",
+  earned: "Earned trust",
+  earning: "Earning trust",
+  earnings: "Your earnings, up",
+  "revenue*": "More revenues from calls",
   "make money": "Make money while you sleep",
+  "more money": "Make more money",
   "business opportunit*": "Business opportunities for you",
   "passive income": "Passive-income ideas",
   wealth: "Build wealth",
 };
 
-test("OB_WORDS_FL is EN444's list, in order, and every entry has a fixture", () => {
+test("OB_WORDS_FL is EN446's list, in order, and every entry has a fixture", () => {
   expect(OB_WORDS_FL).toEqual(Object.keys(FIXTURES));
 });
 
 test.each(Object.entries(FIXTURES))("%s is refused in any case", (word, sentence) => {
   expect(bannedWordIn(sentence)).toBe(word);
-  // the entry alone, in capitals, reports that entry (the longest listed entry wins: "passive income", not "income")
+  // the entry alone, in capitals, reports that entry (the longest listed entry wins: "passive income", not "income*")
   expect(bannedWordIn(word.replace("*", "").toUpperCase())).toBe(word);
 });
 
-// review M12: the inflections the first list missed
+// reviews M12 and N-5: the inflections the first lists missed
 test.each([
-  ["financial", "financ*"], ["financing", "financ*"], ["finance", "financ*"], ["lending", "lend*"], ["lender", "lend*"], ["loaned", "loan*"], ["credits", "credit*"],
-  ["credited", "credit*"], ["investment", "invest*"], ["investing", "invest*"], ["profits", "profit*"], ["profitable", "profit*"], ["earnings", "earn*"],
-  ["business opportunity", "business opportunit*"],
+  ["financial", "financ*"], ["financing", "financ*"], ["finance", "financ*"], ["loaned", "loan*"], ["credits", "credit*"], ["credited", "credit*"],
+  ["investment", "invest*"], ["investing", "invest*"], ["profits", "profit*"], ["profitable", "profit*"], ["business opportunity", "business opportunit*"],
+  ["funded", "fund*"], ["fundraiser", "fund*"], ["funds", "fund*"], ["revenues", "revenue*"], ["incomes", "income*"], ["make more money", "more money"],
 ])("%s is %s", (word, entry) => expect(bannedWordIn(`About ${word} today`)).toBe(entry));
+
+// review N-5 (EN446): the short stems are exact words, so a name that begins with them passes
+test.each(["Earnest Roofing", "Lendl Air", "Earnhardt Plumbing", "Lendable Tools"])("%s passes", (name) => expect(bannedWordIn(name)).toBeNull());
+
+// review N-4 (EN446): separators inside a word come out, and digits standing for letters read as the letters, before the match
+test.each([
+  ["cred-it", "credit*"], ["cred'it", "credit*"], ["fin/ancing", "financ*"], ["lo.an", "loan*"], ["f_unding", "fund*"], ["cr7dit", "credit*"], ["l0ans", "loan*"],
+  ["pr0fit", "profit*"], ["1nvestors", "invest*"], ["inc0me", "income*"], ["fundr4ising", "fund*"], ["re-venue", "revenue*"], ["w3alth", "wealth"], ["5ending", null],
+])("%s is read as %s", (text, entry) => expect(bannedWordIn(text)).toBe(entry));
+
+test("a spaced split is left to the Fact check, and digits alone stay digits", () => {
+  expect(bannedWordIn("cre dit")).toBeNull();
+  expect(bannedWordIn("Route 101, Suite 4")).toBeNull();
+});
 
 // review I2: matched on NFKD text with marks stripped, confusables mapped and case folded
 test.each([
-  ["cr\u{E9}dit", "credit*"], ["credi\u{307}t", "credit*"], ["\u{A730}\u{1D1C}\u{274}\u{1D05}\u{26A}\u{274}\u{262}", "funding"], ["\u{29F}\u{1D0F}\u{1D00}\u{274}", "loan*"],
-  ["\u{131}ncome", "income"], ["\u{440}r\u{43E}fit", "profit*"], ["W\u{395}ALTH", "wealth"],
+  ["cr\u{E9}dit", "credit*"], ["credi\u{307}t", "credit*"], ["\u{A730}\u{1D1C}\u{274}\u{1D05}\u{26A}\u{274}\u{262}", "fund*"], ["\u{29F}\u{1D0F}\u{1D00}\u{274}", "loan*"],
+  ["\u{131}ncome", "income*"], ["\u{440}r\u{43E}fit", "profit*"], ["W\u{395}ALTH", "wealth"],
 ])("%s is read as %s", (text, entry) => expect(bannedWordIn(text)).toBe(entry));
 
 test("canon: NFKD, marks stripped, confusables mapped, case folded", () => {
@@ -58,8 +80,8 @@ test("the brief's cases", () => {
 });
 
 test("whole words only: a listed word inside another word is not a hit", () => {
-  // a stem matches only at a word's start: "reinvestment" and "learn" are not hits ("Creditable" and "Earnhardt" are, since EN444)
-  for (const clean of ["Refunds on parts", "Fundamental repairs", "We learn every job", "Reinvestment", "Groin", "Unprofitable"]) {
+  // a stem matches only at a word's start: "reinvestment", "refunds" and "learn" are not hits ("Creditable" and "Fundamental" are, since EN444 and EN446)
+  for (const clean of ["Refunds on parts", "We learn every job", "Reinvestment", "Groin", "Unprofitable", "Earnest work"]) {
     expect(bannedWordIn(clean), clean).toBeNull();
   }
 });

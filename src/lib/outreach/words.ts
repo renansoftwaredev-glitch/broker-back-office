@@ -3,11 +3,14 @@
 // private.ob_words() (migration outreach_checks), parity-tested.
 // Task R6b-1 fix round 1 (Ruling EN444, review M12 and I2): an entry ending in "*" is a stem and matches every word it begins ("credit*":
 // credits, credited, creditable); every match runs on `canon` text.
+// Fix round 2 (Ruling EN446, review N-4 and N-5): fund*, income*, revenue* and "more money" join; the short stems are their exact words
+// ("earn", "lend" and their forms), so a name such as "Earnest" or "Lendl" passes; separators inside a word ("cred-it") come out and digits
+// standing for letters ("cr7dit", "l0ans") read as the letters before the match. A word split by spaces ("cre dit") is the Fact check's.
 import { fold } from "@/lib/proposals/modules";
 
 export const OB_WORDS_FL: readonly string[] = [
-  "funding", "fund", "funds", "loan*", "lend*", "credit*", "financ*", "income", "profit*", "invest*", "ROI", "return on investment", "earn*", "revenue",
-  "make money", "business opportunit*", "passive income", "wealth",
+  "fund*", "loan*", "lend", "lends", "lender", "lenders", "lending", "credit*", "financ*", "income*", "profit*", "invest*", "ROI", "return on investment",
+  "earn", "earns", "earned", "earning", "earnings", "revenue*", "make money", "more money", "business opportunit*", "passive income", "wealth",
 ];
 
 // Look-alike letters NFKD keeps apart from the Latin ones: small capitals, dotless i and j, and the Greek and Cyrillic letters that read as
@@ -53,10 +56,23 @@ const PATTERNS = [...OB_WORDS_FL]
     return { word, re: new RegExp(`(?<!\\p{L})${body}${word.endsWith("*") ? "" : "(?!\\p{L})"}`, "u") };
   });
 
-/** The listed entry the text holds ("credit*" for "credits"), or null. */
-export function bannedWordIn(text: string): string | null {
+// review N-4: "-", "'", "/", "." and "_" between two letters or digits, and the digits that stand for letters (7 is tried as "t" and as "e")
+const SEPARATORS = /(?<=[\p{L}\p{N}])[-'\u{2019}/._](?=[\p{L}\p{N}])/gu;
+const DIGIT_LETTERS: Readonly<Record<string, string>> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t" };
+const asLetters = (text: string, seven: string) =>
+  text.replace(/[\p{L}\p{N}]+/gu, (token) => (/\p{L}/u.test(token) ? token.replace(/[013457]/g, (d) => (d === "7" ? seven : DIGIT_LETTERS[d]!)) : token));
+
+/** The ways the text is read: as written (canon), with in-word separators out, and with digits inside words read as letters. */
+function readings(text: string): string[] {
   const folded = canon(text);
-  return PATTERNS.find((p) => p.re.test(folded))?.word ?? null;
+  const joined = folded.replace(SEPARATORS, "");
+  return [...new Set([folded, joined, asLetters(joined, "t"), asLetters(joined, "e")])];
+}
+
+/** The listed entry the text holds ("credit*" for "credits", "cred-it" or "cr7dit"), or null. */
+export function bannedWordIn(text: string): string | null {
+  const read = readings(text);
+  return PATTERNS.find((p) => read.some((r) => p.re.test(r)))?.word ?? null;
 }
 
 /** EN424: a business whose name or website domain (split on its punctuation) holds a listed word is not emailed. */

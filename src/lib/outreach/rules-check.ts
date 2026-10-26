@@ -8,6 +8,7 @@
 // air"), which no word list can tell from plain words.
 // The pack's ai_scripts.never lines are instructions to the writer, not words to match; the writer's prompt carries them (R6b-2; EN444).
 import { contentCheck } from "@/lib/automation/content";
+import { LIGHT_CHECKS } from "@/lib/business-audit/checks";
 import { claimProblems, VENDOR_WORDS } from "@/lib/funding/claims";
 import { COMPANY_FACTS, type CompanyFact } from "./company-facts";
 import type { FactSheet, SheetFact } from "./fact-sheet";
@@ -58,19 +59,38 @@ export function isCompanySubject(sentence: string, names: readonly string[], rep
   return tokens(text).some((t) => COMPANY_WORDS.has(t.word)) || COMPANY_NAMES.some((name) => wholeWord(name).test(text));
 }
 
-// Ruling EN444 (review I1, I6): a finding backs a sentence that speaks for us only when it is a record of our own action on this prospect:
-// every company word is "we" or "I" right before one of these verbs, the sentence names the prospect ("you", "your" or the business), and it
-// is not a question. Lead facts never back one (a site fact holds the prospect's own words). Anything else needs a company fact.
-const RECORD_VERB = /^(?:checked|looked at|called|visited|read)(?![\p{L}\p{N}])/u;
+// Rulings EN444 and EN446 (reviews I1, I6, N-2, N-9): a finding backs a sentence that speaks for us only when it is a record of our own action
+// on this prospect: every company word is "we" or "I" right before one of the bound finding's own record verbs, the sentence names the
+// prospect ("you", "your" or the business), it is not a question, and it is one clause with no outcome (none of the JOINED words). Lead
+// facts never back one (a site fact holds the prospect's own words). Anything else needs a company fact. A finding's own stored sentence,
+// word for word, is always its record (N-3).
+const RECORD_VERBS = {
+  call: ["called"],
+  site: ["read", "looked at", "checked", "visited", "noticed", "saw", "did not find", "found"],
+  reviews: ["read"],
+} as const;
+const CALL_FINDINGS = new Set(["call_not_answered", "no_callback", "after_hours_not_answered"]);
+const SITE_CHECKS: readonly string[] = LIGHT_CHECKS;
+const recordKind = (f: SheetFact): keyof typeof RECORD_VERBS | null =>
+  CALL_FINDINGS.has(f.key) ? "call" : f.check === "reviews" ? "reviews" : f.check !== null && SITE_CHECKS.includes(f.check) ? "site" : null;
 const PROSPECT = /(?<![\p{L}\p{N}])(?:you|your|yours)(?![\p{L}\p{N}])/u;
-function isRecordOfOurAction(text: string, names: readonly string[], business: string): boolean {
+const JOINED = /(?<![\p{L}\p{N}])(?:and|then|having|which|so|more|better|increase|increases|increased|booked)(?![\p{L}\p{N}])/u;
+function isRecordOfOurAction(text: string, names: readonly string[], business: string, findings: readonly SheetFact[]): boolean {
+  const verbs = [...new Set(findings.flatMap((f): string[] => {
+    const kind = recordKind(f);
+    return kind ? [...RECORD_VERBS[kind]] : [];
+  }))];
+  if (verbs.length === 0) return false;
+  const verb = new RegExp(`^(?:${verbs.map(escape).join("|")})(?![\\p{L}\\p{N}])`, "u");
   const t = masked(text, names, null);
-  if (t.includes("?") || COMPANY_NAMES.some((name) => wholeWord(name).test(t))) return false;
+  if (t.includes("?") || JOINED.test(t) || COMPANY_NAMES.some((name) => wholeWord(name).test(t))) return false;
   const ours = tokens(t).filter((w) => COMPANY_WORDS.has(w.word));
-  if (ours.length === 0 || ours.some((w) => (w.word !== "we" && w.word !== "i") || !RECORD_VERB.test(t.slice(w.end).trimStart()))) return false;
+  if (ours.length === 0 || ours.some((w) => (w.word !== "we" && w.word !== "i") || !verb.test(t.slice(w.end).trimStart()))) return false;
   const whole = prep(text);
   return PROSPECT.test(whole) || (business.trim() !== "" && wholeWord(prep(business).trim()).test(whole));
 }
+/** review N-3: the finding's own stored sentence, word for word once normalised. */
+const isOwnSentence = (text: string, findings: readonly SheetFact[]) => findings.some((f) => prep(f.text).trim() === prep(text).trim());
 
 // EN428 C31's passing answer: a thank-you that speaks for the sender and claims nothing. Answers only, matched whole.
 const ANSWER_COURTESY = new Set(["thanks for getting back to me", "thank you for getting back to me"]);
@@ -160,16 +180,30 @@ function unlisted(text: string, allowed: Set<string>): string[] {
 
 // review I7: a link, a web address or an email address in free text (a slot never holds one; the footer's link is the renderer's)
 const LINK = /@|:\/\/|(?<![\p{L}\p{N}])www\.|(?<![\p{L}\p{N}.-])[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}(?![\p{L}\p{N}])/u;
+// review N-11 (EN446): a link written out reads as one: ideographic and halfwidth full stops, "[.]", "(.)", "(dot)", "[dot]", " dot " before
+// com, net, org and the like, spaces around a "." between two words ("harbor . com"), and "(at)" or "[at]" for "@". A bare " at " is English.
+const TLDS = "(?:com|net|org|io|co|us|biz|info)(?![\\p{L}\\p{N}])";
+const linkText = (text: string) =>
+  prep(text)
+    .replace(/[\u{3002}\u{FF61}]/gu, ".")
+    .replace(/\s*(?:\[\.\]|\(\.\)|\(dot\)|\[dot\]|\{dot\})\s*/gu, ".")
+    .replace(new RegExp(`\\s+dot\\s+(?=${TLDS})`, "gu"), ".")
+    .replace(/\s*(?:\(at\)|\[at\])\s*/gu, "@")
+    .replace(/(?<=[\p{L}\p{N}])\s+\.\s*(?=[\p{L}\p{N}])/gu, ".")
+    .replace(new RegExp(`(?<=[\\p{L}\\p{N}])\\.\\s+(?=(?:com|net|org)(?![\\p{L}\\p{N}]))`, "gu"), ".");
 
 // ---------------------------------------------------------------- words outreach never uses
 
 // Anything not plain English letters and digits: other digits, full-width or mathematical forms, hidden marks, a combining mark left after
 // NFC ("i" with a dot above), a letter that is not a-z once accents are off (small capitals, a dotless i, another alphabet), and letters
 // spelled out one by one ("f u n d s", review M10).
-const ODD_CHARS = /(?=\p{N})[^0-9]|[\u{FF00}-\u{FFEF}]|[\u{1D400}-\u{1D7FF}]|\p{Default_Ignorable_Code_Point}/u;
+// Review N-7 (EN446): every format character too (U+FFF9 and the like). Review N-10: the a-z letter rule reads only what the writer wrote
+// (`letters`): a name a slot or the footer carries from the sheet or the settings may be written in its own letters ("Łódź Roofing").
+const ODD_CHARS = /(?=\p{N})[^0-9]|[\u{FF00}-\u{FFEF}]|[\u{1D400}-\u{1D7FF}]|\p{Default_Ignorable_Code_Point}|\p{Cf}/u;
 const SPACED = /(?<![\p{L}\p{N}])(?:\p{L}[\s.\-_*]+){3,}\p{L}(?![\p{L}\p{N}])/u;
-const lookalike = (text: string) =>
-  ODD_CHARS.test(text) || /\p{M}/u.test(text.normalize("NFC")) || /(?=\p{L})[^A-Za-z]/u.test(text.normalize("NFKD").replace(/\p{M}/gu, "")) || SPACED.test(canon(text));
+const lookalike = (text: string, letters: string | null) =>
+  ODD_CHARS.test(text) || /\p{M}/u.test(text.normalize("NFC")) || SPACED.test(canon(text)) ||
+  (letters !== null && /(?=\p{L})[^A-Za-z]/u.test(letters.normalize("NFKD").replace(/\p{M}/gu, "")));
 const VENDOR = new RegExp(`(?<![\\p{L}\\p{N}])(?:${VENDOR_WORDS.map((w) => w.toLowerCase().replace(/ /g, "[-\\s]*")).join("|")})(?![\\p{L}\\p{N}])`, "u");
 // review I2: "ai" in any case, and "a.i.", is a tool word in outreach
 const AI = /(?<![\p{L}\p{N}])a\.?i\.?(?![\p{L}\p{N}])/u;
@@ -184,18 +218,23 @@ const EMAIL_FOLLOW_UP = new RegExp(
     "as (?:i )?mentioned|(?:in )?my (?:last|previous|earlier|first) (?:email|message|note)|i wrote|we wrote|i reached out|we reached out)(?!\\p{L})",
   "u",
 );
-// review I5: conversation wording: false unless the prospect replied or a call with them is on record, at any step.
+// review I5: conversation wording: false unless the prospect replied or a call with them is on record, at any step. Review N-1 (EN446): from
+// their side too ("as you asked", "thanks for the call", "good talking with you", "you mentioned", "per your request").
 const CONVERSATION = new RegExp(
   "(?<!\\p{L})(?:as (?:we |i )?(?:discussed|agreed|promised|talked about|spoke about)|we (?:spoke|talked|discussed|met)|" +
-    "our (?:conversation|call|chat|talk|meeting)|per our|following our|last time we|you and i (?:spoke|talked))(?!\\p{L})",
+    "our (?:conversation|call|chat|talk|meeting)|per our|following our|last time we|you and i (?:spoke|talked)|" +
+    "as you (?:asked|requested|mentioned|said)|as requested|you (?:asked|mentioned|said|told|requested|wanted)|per your|" +
+    "your (?:call|request|question|message|reply)|thanks? (?:you )?for (?:the|your) (?:call|chat|time|reply|message)|" +
+    "(?:good|great|nice) (?:talking|speaking|chatting))(?!\\p{L})",
   "u",
 );
 const FIRST_SUBJECT = /(?<!\p{L})(?:re|fwd?)\s*:/u;
 
-function wordProblems(text: string, at: RuleProblem["at"], content: boolean): RuleProblem[] {
+/** The word checks on a text; the a-z letter rule reads `letters` only (null: none of it was written by the writer). */
+function wordProblems(text: string, at: RuleProblem["at"], content: boolean, letters: string | null = text): RuleProblem[] {
   const out: RuleProblem[] = [];
   const folded = canon(text);
-  if (lookalike(text)) out.push({ code: "LOOKALIKE", at, message: "This has letters, digits or marks that are not plain English. Retype it." });
+  if (lookalike(text, letters)) out.push({ code: "LOOKALIKE", at, message: "This has letters, digits or marks that are not plain English. Retype it." });
   const claims = new Map([...claimProblems(text), ...claimProblems(folded)].map((p) => [p.toLowerCase(), p]));
   for (const p of claims.values()) out.push({ code: p.includes("names a tool") ? "TOOL_WORD" : "CLAIM", at, message: p });
   if (AI.test(folded) && !out.some((p) => p.code === "TOOL_WORD")) out.push({ code: "TOOL_WORD", at, message: '"AI" names a tool. Outreach names no software.' });
@@ -253,7 +292,8 @@ export function rulesCheck(s: DraftStructure, r: RenderedDraft, sheet: FactSheet
     given.forEach(({ name, value }, i) => {
       if (!wanted.includes(name)) add("SLOT", at, `This phrase has no slot {${name}}.`);
       else if (given.findIndex((g) => g.name === name) !== i) add("SLOT", at, `The slot {${name}} is given twice.`);
-      else if (/[\r\n\u{85}\u{2028}\u{2029}]/u.test(value) || value.length > 80) add("SLOT", at, `The slot {${name}} must be one line of at most 80 characters.`);
+      // review N-7 (EN446): no control or format character at all (a tab, U+FFF9), as in a sentence
+      else if (/[\p{Cc}\p{Cf}\u{2028}\u{2029}]/u.test(value) || value.length > 80) add("SLOT", at, `The slot {${name}} must be one line of at most 80 characters.`);
       else if (!slotValues(name).includes(value)) add("SLOT", at, `The slot {${name}} takes only a value from this lead's facts or the run's settings.`);
     });
   };
@@ -263,15 +303,18 @@ export function rulesCheck(s: DraftStructure, r: RenderedDraft, sheet: FactSheet
     if (ids.length === 0 && ctx.kind === "draft") add("UNBOUND", at, "This sentence is not a library phrase and is tied to no fact on this lead's sheet.");
     for (const id of ids) if (!sheetFacts.has(id)) add("UNKNOWN_FACT", at, `"${id}" is not a fact on this lead's sheet.`);
     const bound = ids.map((id) => sheetFacts.get(id)).filter((f): f is SheetFact | CompanyFact => f !== undefined);
+    const boundFindings = bound.filter((f): f is SheetFact => "kind" in f && f.kind === "finding");
+    // review N-3 (EN446): a finding's own stored sentence, word for word, is its record: every word, number and date in it is that finding's
+    if (isOwnSentence(text, boundFindings)) return;
     if (isCompanySubject(text, names, ctx.replyText)) {
       const companyFact = bound.some((f) => !("kind" in f) && f.id !== "company_name");
-      const record = bound.some((f) => "kind" in f && f.kind === "finding") && isRecordOfOurAction(text, names, sheet.business.name);
+      const record = isRecordOfOurAction(text, names, sheet.business.name, boundFindings);
       if (!companyFact && !record && !(ctx.kind === "answer" && isCourtesy(text))) add("COMPANY_CLAIM", at, SPEAKS_FOR_US);
     }
     const plain = prep(text);
     if (!ctx.earlierStepSent && EMAIL_FOLLOW_UP.test(plain)) add("EARLY_FOLLOWUP", at, "This reads as a follow-up, but no earlier email was sent.");
     if (!ctx.conversationOnRecord && CONVERSATION.test(plain)) add("NO_CONVERSATION", at, "This speaks of a conversation, but no reply or call from them is on record.");
-    if (LINK.test(plain)) add("LINK", at, "Links and email addresses never go in a sentence.");
+    if (LINK.test(linkText(text))) add("LINK", at, "Links and email addresses never go in a sentence, written out or not.");
     const bad = unlisted(text, new Set([...tokensOf(bound), ...allowlist]));
     if (bad.length) add("UNLISTED", at, `${bad.map((b) => `"${b}"`).join(", ")} ${bad.length === 1 ? "is" : "are"} not in the facts this sentence is tied to.`);
   };
@@ -292,9 +335,10 @@ export function rulesCheck(s: DraftStructure, r: RenderedDraft, sheet: FactSheet
       if (phrase.later && !ctx.earlierStepSent) add("EARLY_FOLLOWUP", i, "This follow-up phrase needs an earlier email that was really sent.");
       if (phrase.answers && !phrase.answers.some((key) => stated.has(key))) add("OFFER_WITHOUT_FINDING", i, "This offer needs a sentence in the email stating the finding it answers.");
       checkSlots(phrase.text, sentence.slots, i);
-    } else {
-      factLine(text, sentence.facts, i);
+      // review N-10 (EN446): the a-z rule reads the library's own words; a slot carries a name from the sheet or the settings as it is written
+      return out.push(...wordProblems(text, i, true, phrase.text));
     }
+    factLine(text, sentence.facts, i);
     out.push(...wordProblems(text, i, true));
   });
 
@@ -312,10 +356,11 @@ export function rulesCheck(s: DraftStructure, r: RenderedDraft, sheet: FactSheet
     factLine(subjectText.replace(/^\s*(?:(?:re|fwd?)\s*:\s*)+/i, ""), s.subject.facts, "subject");
   }
   if (ctx.kind === "draft" && ctx.step === 1 && FIRST_SUBJECT.test(canon(subjectText))) add("FIRST_SUBJECT", "subject", 'A first email\'s subject never starts "Re:" or "Fwd:".');
-  out.push(...wordProblems(subjectText, "subject", true));
+  const subjectLetters = "phrase" in s.subject ? (subjectOf(s.subject.phrase)?.text ?? "") : subjectText;
+  out.push(...wordProblems(subjectText, "subject", true, subjectLetters));
 
-  // the footer, which the renderer builds: every word check but the content rules (review M2)
+  // the footer, which the renderer builds: every word check but the content rules (review M2); the a-z rule skips the sender's name (N-10)
   if (r.footer === null) add("FOOTER", "footer", "The footer needs the sender, the company name, the postal address, the site and a day we read it.");
-  else out.push(...wordProblems(r.footer, "footer", false));
+  else out.push(...wordProblems(r.footer, "footer", false, r.senderName ? r.footer.split(r.senderName).join(" ") : r.footer));
   return out;
 }
