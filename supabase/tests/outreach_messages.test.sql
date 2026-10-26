@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(47);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -214,6 +214,22 @@ select is(message_begin((select a from fx), (select maria from fx), pg_temp.send
           'the same request again answers the first message');
 select throws_ok($$select message_begin((select a from fx), (select maria from fx), pg_temp.send('aaaaaaaa-0000-4000-8000-000000000041', 'fact_missing'))$$,
                  'OB010', null, 'with the gate letting outreach through, a check with no Fact check is still refused');
+
+-- carry C216 (R6b-3's Fact check supports every demo agency's check with no model call): a demo agency's outreach is recorded as a demo
+-- send, as every demo send is (message_finish's demo path), and is never handed to a sender: no go and no address
+reset role;
+update agencies set is_demo = true;
+set local role service_role;
+create temp table demo as
+select message_begin((select a from fx), (select maria from fx), pg_temp.send('aaaaaaaa-0000-4000-8000-000000000050', 'new')) as r;
+select is((select r - 'message_id' from demo), '{"go": false, "decision": "demo"}'::jsonb, 'a demo agency''s outreach email is not handed to a sender');
+reset role;
+select is((select array[m.purpose, m.status, (m.sent_at is not null)::text, (m.check_id = (select id from ids where k = 'new'))::text]
+           from messages m where m.id = (select (r ->> 'message_id')::bigint from demo)),
+          array['outreach', 'demo', 'true', 'true'], 'it is recorded as a demo send of its check');
+select is((select count(*) from activities where contact_id = (select maria from fx) and body ->> 'message_id' = (select r ->> 'message_id' from demo)),
+          1::bigint, 'and shows on the contact''s timeline, as a demo send does');
+update agencies set is_demo = false;
 
 -- an erasure still works on a lead that was emailed: its checks go with it, and the emails sent from them (messages.check_id cascades)
 reset role;
