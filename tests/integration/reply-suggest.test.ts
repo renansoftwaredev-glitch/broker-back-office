@@ -212,8 +212,11 @@ test("editing a suggestion sent later: new words make it edited; a new time alon
   const t = await thread("Suggest edit");
   session.client = owner.client;
   const { text, proof } = ((await suggestReply({ conversationId: t.conversationId, channel: "sms" })) as { data: { text: string; proof: string } }).data;
+  // C184: both times inside the contact's open hours. openZone() puts the contact where it is 12:00-18:59 now, so an hour on is at most
+  // 19:59 there and half an hour on at most 19:29, inside 09:00-20:00 (and after Sunday's 12:00). Two hours on, as before, reached 20:xx
+  // when the contact's zone was at 18:xx (Honolulu, from about 11 PM Chicago), the edit got its quiet-hours answer and nothing was saved.
   const at = isoToWallClock(new Date(Date.now() + 3_600_000).toISOString(), "UTC");
-  const later = isoToWallClock(new Date(Date.now() + 7_200_000).toISOString(), "UTC");
+  const later = isoToWallClock(new Date(Date.now() + 1_800_000).toISOString(), "UTC");
   const id = ((await scheduleMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: text, from: t.number, at, suggestion: { text, proof } })) as { data: { id: number } }).data.id;
   const mark = async () => ok(await admin.from("scheduled_messages").select("ai_assist").eq("id", id), "read the scheduled message")[0]!.ai_assist;
   expect(await mark()).toBe("suggested");
