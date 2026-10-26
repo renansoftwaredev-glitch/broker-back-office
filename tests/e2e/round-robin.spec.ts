@@ -91,11 +91,15 @@ test.describe.serial("round robin and groups", () => {
     for (const email of [ownerEmail, anaEmail, boEmail]) await dialog.getByRole("checkbox", { name: email }).check();
     await dialog.getByRole("combobox", { name: `Priority of ${boEmail}` }).selectOption({ label: "Low" });
     await dialog.getByLabel(`Most a day for ${anaEmail}`).fill("4");
-    await expect(dialog.getByText("Everyone gets the same number of bookings over time.", { exact: false })).toBeVisible();
+    await expect(dialog.getByText("Everyone gets the same number of bookings over time", { exact: false })).toBeVisible();
     await dialog.getByRole("radio", { name: /^Equal turns/ }).check();
     await expect(dialog.getByText("The booking page never names who will take a booking; the confirmation says who.")).toBeVisible();
     await axe(page);
     await plainWords(page, await dialog.innerText());
+    // fix round 1 (m6): the people step at 375 and 390 px, then back
+    await narrow(page, 375, "the round robin people step");
+    await narrow(page, 390, "the round robin people step");
+    await page.setViewportSize({ width: 1440, height: 900 });
     await dialog.getByRole("button", { name: "Next" }).click();
     await dialog.getByRole("button", { name: "Make calendar" }).click();
     await expect(dialog).toBeHidden();
@@ -205,6 +209,11 @@ test.describe.serial("round robin and groups", () => {
        select ${clientId}, ${kim}, 'Team visits', ('${day}'::date + time '10:00') at time zone 'America/Chicago', ('${day}'::date + time '11:00') at time zone 'America/Chicago',
               k.id, '${ids.ana}', 'staff' from calendars k where k.client_id = ${clientId} and k.slug = 'team-visits' returning id`,
     )[0]!.id;
+    // Bo already has a Team visits booking that day, and a daily max of 1 there: Ana's goes to him only by Assign anyway (fix round 1, m1)
+    sql(`update calendar_members set daily_max = 1 where user_id = '${ids.bo}' and calendar_id = (select id from calendars where client_id = ${clientId} and slug = 'team-visits') returning id`);
+    sql(`insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id, booked_via)
+         select ${clientId}, ${kim}, 'Team visits', ('${day}'::date + time '14:00') at time zone 'America/Chicago', ('${day}'::date + time '15:00') at time zone 'America/Chicago',
+                k.id, '${ids.bo}', 'staff' from calendars k where k.client_id = ${clientId} and k.slug = 'team-visits' returning id`);
     // Ana is taken off the client (Settings → Team does the same through set_client_assignments): she leaves its calendars at once
     sql(`delete from client_assignments where client_id = ${clientId} and user_id = '${ids.ana}' returning id`);
     expect(sql<{ n: number }>(`select count(*)::int as n from calendar_members m join calendars k on k.id = m.calendar_id where k.slug = 'team-visits' and k.client_id = ${clientId} and m.user_id = '${ids.ana}'`)).toEqual([{ n: 0 }]);
@@ -217,16 +226,32 @@ test.describe.serial("round robin and groups", () => {
     const panel = page.getByRole("complementary", { name: "Kim Flagged" });
     await expect(panel.getByText("Assigned to someone who left this account")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Kim Flagged, .*assigned to someone who left this account/ }).first()).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Move" })).toBeDisabled(); // fix round 1 (m7): Reassign first
     await axe(page);
     const to = panel.getByLabel("Give it to");
     await expect(to.locator("option")).toHaveText([ownerEmail, boEmail]); // the calendar's people still on the client
     await to.selectOption({ label: boEmail });
     await panel.getByRole("button", { name: "Reassign" }).click();
+    // fix round 1 (m1): Bo is at his daily max that day: the panel says so, and Assign anyway needs a reason
+    const ask = panel.getByRole("alert");
+    await expect(ask).toContainText(`${boEmail} already has their most bookings that day. Assign anyway?`);
+    await expect(panel.getByLabel("Reason (needed to assign it anyway)")).toBeFocused();
+    await axe(page);
+    await panel.getByRole("button", { name: "Assign anyway" }).click();
+    await expect(panel.getByText("Give a reason to assign it anyway")).toBeVisible();
+    await panel.getByLabel("Reason (needed to assign it anyway)").fill("Bo covers Ana's area this week");
+    await panel.getByRole("button", { name: "Assign anyway" }).click();
     await expect(page.getByRole("main").getByRole("status").filter({ hasText: `Kim Flagged: given to ${boEmail}.` })).toBeVisible();
+    expect(sql<{ reason: string; outside: string }>(`select after ->> 'reason' as reason, after ->> 'outside' as outside from audit_log where action = 'appointment.reassigned' and object_id = '${visit}'`)).toEqual([
+      { reason: "Bo covers Ana's area this week", outside: "BK018" },
+    ]);
     await expect(panel.getByText(`With ${boEmail}`)).toBeVisible();
     await expect(panel.getByText("Assigned to someone who left this account")).toBeHidden();
     expect(sql<{ who: string }>(`select assigned_user_id::text as who from appointments where id = ${visit}`)).toEqual([{ who: ids.bo }]);
     await axe(page);
     await plainWords(page, await page.getByRole("main").innerText());
+    // fix round 1 (m6): the panel after Reassign at 375 and 390 px
+    await narrow(page, 375, "the appointment panel");
+    await narrow(page, 390, "the appointment panel");
   });
 });
