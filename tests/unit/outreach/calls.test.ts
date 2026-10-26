@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { testCallScript } from "@/lib/calls/words";
-import { DNC_CHUNK, dncChunks, parseDncFile } from "@/lib/outreach/dnc";
+import { DNC_CHUNK, dncBadLineWords, dncChunks, dncShortWords, parseDncFile } from "@/lib/outreach/dnc";
 import { JOBS } from "@/lib/outreach/jobs";
 
 // EN374, EN405: plain words, no AI, tool or vendor name
@@ -25,15 +25,30 @@ test("the test-call script is true for the trades: it never poses as a customer"
   );
 });
 
-test("a do-not-call file: any line with a US number of 10 digits, written any common way; each number once", () => {
+test("a do-not-call file: each line one US number of 10 digits, written any common way; each number once", () => {
   const parsed = parseDncFile(readFileSync("tests/fixtures/outreach/dnc-sample.txt", "utf8"));
   expect(parsed).toEqual({
     numbers: ["8135550101", "8135550102", "8135550103", "8135550104", "7275550105", "7275550106"],
     areaCodes: ["727", "813"],
-    skipped: 2, // "not a number" and a number one digit short
+    bad: [],
   });
   expect(parseDncFile("\r\n813,5550101\r\n\r\n").numbers).toEqual(["8135550101"]); // Windows line ends and blank lines
-  expect(parseDncFile("113,5550101\n813,1550101").skipped).toBe(2); // an area code or exchange that cannot start with 0 or 1
+});
+
+// EN443: a full list only. One line that is not a number refuses the whole file, which is then not sent; the words name the line.
+test("a line that is not one number refuses the whole file, by its line number", () => {
+  expect(parseDncFile(readFileSync("tests/fixtures/outreach/dnc-malformed.txt", "utf8")).bad).toEqual([3]);
+  expect(parseDncFile("113,5550101\n813,1550101\n404,555014\n8135550101").bad).toEqual([1, 2, 3]); // a 0 or 1 to start an area code or exchange; 9 digits
+  expect(parseDncFile("813,5550101\n\n813,5550102").bad).toEqual([]); // blank lines are no lines
+  expect(dncBadLineWords([3])).toBe("Line 3 is not a phone number, so this file was not uploaded. Upload the full list file as it was downloaded.");
+  expect(dncBadLineWords([1, 2, 3, 4])).toBe("Lines 1, 2, 3 and 1 more are not phone numbers, so this file was not uploaded. Upload the full list file as it was downloaded.");
+});
+
+// EN443: a new list under 90% [A] of the one before (a change file, a cut file) is refused whole; the old lists stay
+test("the words for a list too short to replace the one before name each area code and both counts", () => {
+  expect(dncShortWords([{ area_code: "813", numbers: 8, previous: 10 }, { area_code: "727", numbers: 5, previous: null }])).toBe(
+    "This upload was not saved: area code 813 has 8 numbers, fewer than 90% of the 10 in its list now. Upload the full list for each area code, not a list of changes. The lists you have stay as they are.",
+  );
 });
 
 test("the upload goes in chunks a server action takes (well under 1 MB each)", () => {

@@ -546,8 +546,10 @@ test("the booking page calls the service-role client only for its definers, and 
 // as engine_claim). Later jobs add their own lines (EN428 C13).
 const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/app/api/outreach-worker/route.ts: createAdminSupabase() in CallExpression", // made per run and handed to runJobs, the registry
-  // Task R6a-6: the callback job reads the watched dialer test calls across clients, then records each answer and rebuilds that audit's
-  // findings through scopedDb for its client; the dnc job's check of the platform's do-not-call lists (it alerts Trifecta's owners only)
+  // Task R6a-6: the callback job reads the leads' test calls still watched, and the audits whose findings it has still to rebuild, across
+  // clients (EN442); each answer, rebuild and mark goes through scopedDb for its client; the dnc job's check of the platform's do-not-call
+  // lists (it alerts Trifecta's owners only)
+  "src/lib/outreach/jobs/callback.ts: rpc outreach_callback_rebuilds",
   "src/lib/outreach/jobs/callback.ts: rpc outreach_callback_watch",
   "src/lib/outreach/jobs/dnc.ts: rpc dnc_check",
   "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check

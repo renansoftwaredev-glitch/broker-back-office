@@ -21,7 +21,7 @@ import { inactiveCode, twilioCredentials } from "@/lib/connectors/twilio/client"
 import { outStatusUrl, outUrl, ringAgent } from "@/lib/connectors/twilio/voice";
 import { voiceApp } from "@/lib/connectors/twilio/voice-app";
 import { maskPhone } from "@/lib/contacts/phone";
-import { DNC_CHUNK, DNC_MAX_AGE_DAYS } from "@/lib/outreach/dnc";
+import { DNC_CHUNK, DNC_MAX_AGE_DAYS, type DncArea, dncShortWords } from "@/lib/outreach/dnc";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -308,8 +308,10 @@ export async function setCallOutcome(input: z.input<typeof outcomeSchema>): Prom
 
 // ---------------------------------------------------------------- Task R6a-6: the national do-not-call registry
 
-// An owner of Trifecta's own account uploads the lists downloaded with Trifecta's SAN; the browser parses the file (parseDncFile) and sends
-// it in chunks. The definers check reach, owner (CR007) and Trifecta's own account (OB001); call_start reads the lists (OB021, OB022).
+// An owner of Trifecta's own account uploads the full lists downloaded with Trifecta's SAN (EN443): the browser parses the file
+// (parseDncFile; one line that is not a number refuses it there) and sends it in chunks; the check refuses the whole upload when an area
+// code's new list is under 90% [A] of the one before, keeping the old lists; then each area code is finished on its own (review M7). The
+// definers check reach, owner (CR007) and Trifecta's own account (OB001); call_start reads the lists (OB021, OB022).
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const dncStartSchema = z.object({
   clientId: recordId(),
@@ -323,7 +325,8 @@ const dncAddSchema = z.object({
   importId: recordId(),
   numbers: z.array(z.string().regex(/^[2-9][0-9]{2}[2-9][0-9]{6}$/)).min(1).max(DNC_CHUNK),
 });
-const dncFinishSchema = z.object({ clientId: recordId(), importId: recordId() });
+const dncImportSchema = z.object({ clientId: recordId(), importId: recordId() });
+const dncAreaSchema = z.object({ clientId: recordId(), importId: recordId(), areaCode: z.string().regex(/^[2-9][0-9]{2}$/) });
 
 /** Starts an upload of the lists downloaded on `downloadedOn` (no later than today, no more than 31 days ago). */
 export async function startDncImport(input: z.input<typeof dncStartSchema>): Promise<ActionResult<{ importId: number }>> {
@@ -345,14 +348,26 @@ export async function addDncNumbers(input: z.input<typeof dncAddSchema>): Promis
   });
 }
 
-/** Ends the upload: each of its area codes gets this list, replacing the one before. */
-export async function finishDncImport(input: z.input<typeof dncFinishSchema>): Promise<ActionResult<{ areaCodes: string[]; numbers: number }>> {
+/** The upload's area codes with their counts; refused whole (and dropped) when one is under 90% of the list it would replace. */
+export async function checkDncImport(input: z.input<typeof dncImportSchema>): Promise<ActionResult<{ areas: DncArea[] }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(dncFinishSchema, input);
-    const { data: done, error } = await supabase.rpc("dnc_import_finish", { p_client_id: data.clientId, p_import_id: data.importId });
-    if (error) throw dbFailure(error, "finish the upload");
-    const result = done as { area_codes: string[]; numbers: number };
+    const { data, supabase } = await begin(dncImportSchema, input);
+    const { data: checked, error } = await supabase.rpc("dnc_import_check", { p_client_id: data.clientId, p_import_id: data.importId });
+    if (error) throw dbFailure(error, "check the upload");
+    const result = checked as { ok: boolean; areas: DncArea[] };
+    if (!result.ok) throw fail(dncShortWords(result.areas));
+    return { ok: true, data: { areas: result.areas } };
+  });
+}
+
+/** One area code of a checked upload: its list becomes this one, replacing the one before. */
+export async function finishDncArea(input: z.input<typeof dncAreaSchema>): Promise<ActionResult<{ areaCode: string; numbers: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(dncAreaSchema, input);
+    const { data: done, error } = await supabase.rpc("dnc_import_finish", { p_client_id: data.clientId, p_import_id: data.importId, p_area_code: data.areaCode });
+    if (error) throw dbFailure(error, `save the list of area code ${data.areaCode}`);
+    const result = done as { area_code: string; numbers: number };
     refresh();
-    return { ok: true, data: { areaCodes: result.area_codes, numbers: result.numbers } };
+    return { ok: true, data: { areaCode: result.area_code, numbers: result.numbers } };
   });
 }

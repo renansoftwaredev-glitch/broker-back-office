@@ -114,11 +114,11 @@ reset role;
 update user_call_settings set cell_e164 = '+13125550190';
 select ok((pg_temp.start('Us') ->> 'call_id') is not null, 'on: a US number rings as before');
 reset role;
--- call_connect reads the switch as the call connects
+-- call_connect checks the number again as the call connects; since Task R6a-6 (EN443) it dials only the number checked at Call
 create temp table ringing as select id from calls where status = 'ringing_agent' order by id desc limit 1;
 update contacts set phone = '+442079460958' where first_name = 'Us';
-select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)) ->> 'to', '+442079460958',
-  'on: a phone changed to a UK number while the cell rang is dialled');
+select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)), null,
+  'on: a phone changed to a UK number while the cell rang is not dialled (only the number checked at Call is: R6a-6)');
 update calls set status = 'ringing_agent', provider_call_id = 'pending-x' where id = (select id from ringing);
 update contacts set phone = '+19005550111' where first_name = 'Us';
 select is(public.call_connect((select id from clients), (select id from ringing), 'CA' || repeat('1', 32)), null, 'on: one changed to premium is not');

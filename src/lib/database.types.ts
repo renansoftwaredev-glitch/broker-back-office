@@ -723,14 +723,14 @@ isOneToOne: false
                   ]
                 },"calls": {
                   Row: {
-                    "answered": boolean | null,"answered_by": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"purpose": string | null,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
+                    "answered": boolean | null,"answered_by": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"purpose": string | null,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"to_e164": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"to_e164"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Update: {
-                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"to_e164"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Relationships: [
                     {
@@ -4387,8 +4387,11 @@ isOneToOne: false
 "dnc_import_add":
 { Args: { "p_client_id": number,"p_import_id": number,"p_numbers": (string)[] }; Returns: number
                            },
-"dnc_import_finish":
+"dnc_import_check":
 { Args: { "p_client_id": number,"p_import_id": number }; Returns: Json
+                           },
+"dnc_import_finish":
+{ Args: { "p_area_code": string,"p_client_id": number,"p_import_id": number }; Returns: Json
                            },
 "dnc_import_start":
 { Args: { "p_client_id": number,"p_downloaded_on": string }; Returns: number
@@ -4840,12 +4843,20 @@ isOneToOne: false
 "outbound_run_save":
 { Args: { "p_client_id": number,"p_run": Json }; Returns: number
                            },
+"outreach_callback_rebuilds":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "audit_id": number,"call_id": number,"client_id": number,"zone": string
+            }[]
+                           },
+"outreach_callback_rebuilt":
+{ Args: { "p_call_id": number,"p_client_id": number }; Returns: undefined
+                           },
 "outreach_callback_set":
-{ Args: { "p_checked_until": string,"p_client_id": number,"p_reply_at": string,"p_test_id": number }; Returns: number
+{ Args: { "p_call_id": number,"p_checked_until": string,"p_client_id": number,"p_lead_id": number,"p_reply_at": string }; Returns: number
                            },
 "outreach_callback_watch":
 { Args: Record<PropertyKey, never>; Returns: {
-              "audit_id": number,"calls": Json,"client_id": number,"phone10": string,"placed_at": string,"test_id": number,"zone": string
+              "call_id": number,"calls": Json,"client_id": number,"lead_id": number,"phone10": string,"placed_at": string,"zone": string
             }[]
                            },
 "override_delete":

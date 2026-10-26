@@ -374,10 +374,17 @@ test.describe.serial("calling where people expect it", () => {
       await hydrated(page);
       const lists = page.getByRole("region", { name: "Do-not-call lists" });
       await expect(lists).toContainText("No lists yet, so no sales calls go out.");
-      await lists.getByLabel("List file").setInputFiles("tests/fixtures/outreach/dnc-sample.txt");
-      await axe(page);
+      // a full list only (EN443): a line that is not a number refuses the whole file, which is not sent, and says which line
+      const file = lists.getByLabel("List file");
+      await file.setInputFiles("tests/fixtures/outreach/dnc-malformed.txt");
       await lists.getByRole("button", { name: "Upload list" }).click();
-      await expect(lists.getByRole("status")).toHaveText("Uploaded 6 numbers for area codes 727, 813. 2 lines were not a phone number.");
+      await expect(lists).toContainText("Line 3 is not a phone number, so this file was not uploaded. Upload the full list file as it was downloaded.");
+      await expect(file).toBeFocused();
+      await expect(lists).toContainText("No lists yet, so no sales calls go out.");
+      await axe(page);
+      await file.setInputFiles("tests/fixtures/outreach/dnc-sample.txt");
+      await lists.getByRole("button", { name: "Upload list" }).click();
+      await expect(lists.getByRole("status")).toHaveText("Uploaded 6 numbers for area codes 727, 813.");
       const listed = lists.getByRole("list", { name: "Do-not-call lists" });
       await expect(listed).toContainText("727: 2 numbers, downloaded");
       await expect(listed).toContainText("813: 4 numbers, downloaded");

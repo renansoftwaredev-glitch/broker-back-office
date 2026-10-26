@@ -1,8 +1,10 @@
 // Task R6a-6 (spec "Phone rules" and "Evidence tiers"; EN416, EN419, EN425, EN428 C1, C13, C14): test calls, phone blocks, the national
 // registry and the Florida setting end to end against the local Supabase and the Twilio mock (nothing reaches Twilio). In Trifecta's own
 // account: a test call rings as any call, is never recorded, and its outcome writes the lead's audit test and fact and the audit's finding;
-// the callback job marks a call back from that line within 48 clock hours, and none as no_callback; the owner uploads the do-not-call file
-// (tests/fixtures/outreach/dnc-sample.txt) in chunks, and sales calls follow the lists and the Florida setting; Do not call blocks the number.
+// another contact of a prospect's business is a prospect too (EN443); the callback job reads the test_call facts (EN442) and marks a call
+// back from that line within 48 clock hours, and none as no_callback, on a light audit's lead as on a full one's; the owner uploads the
+// do-not-call file (tests/fixtures/outreach/dnc-sample.txt) in chunks, a short list is refused whole, and sales calls follow the lists and
+// the Florida setting; Do not call blocks the number.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -13,12 +15,12 @@ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the page refresh
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: () => undefined }));
 
 import { POST as outRoute } from "@/app/api/hooks/twilio/voice/out/route";
-import { addDncNumbers, finishDncImport, saveMyCalls, setCallOutcome, startCall, startDncImport } from "@/lib/actions/calls";
+import { addDncNumbers, checkDncImport, finishDncArea, saveMyCalls, setCallOutcome, startCall, startDncImport } from "@/lib/actions/calls";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import { saveStateSetting } from "@/lib/actions/outreach";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
-import { dncChunks, parseDncFile } from "@/lib/outreach/dnc";
+import { dncChunks, dncShortWords, parseDncFile } from "@/lib/outreach/dnc";
 import { callbackJob } from "@/lib/outreach/jobs/callback";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
@@ -40,15 +42,17 @@ const as = <T>(run: () => Promise<T>): Promise<T> => {
   session.client = owner.client;
   return run();
 };
-// a lead of Trifecta's prospecting run, its business and contact, and (when `audit`) a running audit of the business
-async function lead(first: string, phone: string, { audit = false } = {}) {
+// a lead of Trifecta's prospecting run, its business, its contact on the business's main line (the number its own site shows, a lead
+// fact), and (with `audit`) a running audit of the business, full or light
+async function lead(first: string, phone: string, { audit = null as "full" | "light" | null } = {}) {
   const companyId = ok(await admin.from("companies").insert({ client_id: clientId, name: `${first} Comfort` }).select("id").single(), "a company").id;
-  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: first, phone, timezone: openZone() }).select("id").single(), "add the contact").id;
+  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: first, phone, timezone: openZone(), company_id: companyId }).select("id").single(), "add the contact").id;
   const auditId = audit
-    ? ok(await admin.from("business_audits").insert({ client_id: clientId, company_id: companyId, url: `https://${first.toLowerCase()}.example` }).select("id").single(), "start an audit").id
+    ? ok(await admin.from("business_audits").insert({ client_id: clientId, company_id: companyId, url: `https://${first.toLowerCase()}.example`, mode: audit }).select("id").single(), "start an audit").id
     : null;
-  ok(await admin.from("outbound_leads").insert({ client_id: clientId, run_id: runId, company_id: companyId, contact_id: contactId, state: "ready", audit_id: auditId }).select("id"), "add the lead");
-  return { contactId, auditId };
+  const leadId = ok(await admin.from("outbound_leads").insert({ client_id: clientId, run_id: runId, company_id: companyId, contact_id: contactId, state: "ready", audit_id: auditId }).select("id").single(), "add the lead").id;
+  ok(await admin.from("lead_facts").insert({ client_id: clientId, lead_id: leadId, kind: "phone", value: { phone }, source_kind: "site" }).select("id"), "its site's phone");
+  return { contactId, auditId, companyId, leadId };
 }
 const endCalls = async () => ok(await admin.from("calls").update({ status: "ended" }).eq("client_id", clientId).in("status", ["ringing_agent", "connecting"]).select("id"), "end the calls");
 
@@ -83,7 +87,7 @@ afterAll(async () => {
 }, 60_000);
 
 test("a test call rings as any call, is never recorded, and its outcome writes the lead's audit test, fact and finding", async () => {
-  const fl = await lead("Fl", "+18135550142", { audit: true });
+  const fl = await lead("Fl", "+18135550142", { audit: "full" });
   const started = await as(() => startCall({ clientId, contactId: fl.contactId, purpose: "test" }));
   expect(started).toMatchObject({ ok: true, data: { demo: false, cellEnding: "0190" } });
   const callId = (started as { data: { callId: number } }).data.callId;
@@ -108,11 +112,16 @@ test("a test call rings as any call, is never recorded, and its outcome writes t
     { kind: "test_call", value: expect.objectContaining({ call_id: callId, outcome: "no_answer" }), source_kind: "person" },
   ]);
   expect(ok(await admin.from("business_audit_findings").select("key").eq("audit_id", fl.auditId!), "the findings").map((f) => f.key)).toEqual(["call_not_answered"]);
+
+  // EN443: the owner's cell, added as another contact of that business, is a prospect too: a sales call, refused while Florida is off
+  const cell = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Owner", phone: "+14045550177", timezone: openZone(), company_id: fl.companyId }).select("id").single(), "the owner's cell").id;
+  expect(await as(() => startCall({ clientId, contactId: cell }))).toEqual({ ok: false, error: CODE_MESSAGES.OB019 });
+  expect(await as(() => startCall({ clientId, contactId: cell, purpose: "test" }))).toMatchObject({ ok: false }); // and no test call: not the main line
 });
 
-test("the callback job: a call in from that line within 48 hours is the call back; none in 48 clock hours is no_callback", async () => {
-  const back = await lead("Back", "+17275550143", { audit: true });
-  const quiet = await lead("Quiet", "+17275550144", { audit: true });
+test("the callback job reads the leads' facts: a call in from that line within 48 hours is the call back; none in 48 clock hours is no_callback", async () => {
+  const back = await lead("Back", "+17275550143", { audit: "full" });
+  const quiet = await lead("Quiet", "+17275550144", { audit: "light" }); // a light audit takes no row: the facts only (EN442)
   for (const l of [back, quiet]) {
     const started = await as(() => startCall({ clientId, contactId: l.contactId, purpose: "test" }));
     await endCalls();
@@ -120,21 +129,25 @@ test("the callback job: a call in from that line within 48 hours is the call bac
   }
   // Back's line calls our number an hour later; Quiet's test call was 49 hours ago and nothing came back
   ok(await admin.from("calls").insert({ client_id: clientId, contact_id: back.contactId, provider: "twilio", provider_call_id: `CA${randomUUID().replaceAll("-", "")}`, direction: "in", started_at: new Date(Date.now() + 3_600_000).toISOString(), answered: false }).select("id"), "a call in");
-  ok(await admin.from("business_audit_tests").update({ placed_at: new Date(Date.now() - 49 * 3_600_000).toISOString() }).eq("audit_id", quiet.auditId!).select("id"), "49 hours ago");
+  const fact = ok(await admin.from("lead_facts").select("id, value").eq("lead_id", quiet.leadId).eq("kind", "test_call").single(), "Quiet's test call");
+  const placed = new Date(Date.now() - 49 * 3_600_000).toISOString();
+  ok(await admin.from("lead_facts").update({ value: { ...(fact.value as object), placed_at: placed } }).eq("id", fact.id).select("id"), "49 hours ago");
+  expect(ok(await admin.from("business_audit_tests").select("id").eq("audit_id", quiet.auditId!), "the light audit's rows")).toEqual([]);
 
-  expect(await callbackJob.run(admin, new Date(Date.now() + 2 * 3_600_000), Date.now() + 60_000)).toMatchObject({ calledBack: 1, noCallback: 1 });
-  const test = async (auditId: number) => ok(await admin.from("business_audit_tests").select("placed_at, reply_at, checked_until").eq("audit_id", auditId).single(), "the test");
-  const backed = await test(back.auditId!);
+  expect(await callbackJob.run(admin, new Date(Date.now() + 2 * 3_600_000), Date.now() + 60_000)).toMatchObject({ calledBack: 1, noCallback: 1, rebuilt: 1, failed: 0 });
+  const backed = ok(await admin.from("business_audit_tests").select("reply_at, checked_until").eq("audit_id", back.auditId!).single(), "Back's test");
   expect(backed.reply_at).not.toBeNull();
   expect(backed.checked_until).toBeNull();
-  const quieted = await test(quiet.auditId!);
-  expect(Date.parse(quieted.checked_until!) - Date.parse(quieted.placed_at)).toBe(48 * 3_600_000);
   const keys = async (auditId: number) => ok(await admin.from("business_audit_findings").select("key").eq("audit_id", auditId).order("key"), "the findings").map((f) => f.key);
   expect(await keys(back.auditId!)).toEqual(["call_not_answered"]);
-  expect(await keys(quiet.auditId!)).toEqual(["call_not_answered", "no_callback"]);
-  expect(ok(await admin.from("lead_facts").select("value").eq("client_id", clientId).eq("kind", "call_back"), "the facts").map((f) => (f.value as { called_back: boolean }).called_back).sort()).toEqual([false, true]);
+  const answer = async (leadId: number) =>
+    ok(await admin.from("lead_facts").select("value").eq("lead_id", leadId).eq("kind", "call_back").single(), "the fact").value as { called_back: boolean; at: string };
+  expect((await answer(back.leadId)).called_back).toBe(true);
+  const ended = await answer(quiet.leadId);
+  expect(ended.called_back).toBe(false);
+  expect(Date.parse(ended.at) - Date.parse(placed)).toBe(48 * 3_600_000);
   // once each: the next look changes nothing
-  expect(await callbackJob.run(admin, new Date(Date.now() + 2 * 3_600_000), Date.now() + 60_000)).toMatchObject({ calledBack: 0, noCallback: 0 });
+  expect(await callbackJob.run(admin, new Date(Date.now() + 2 * 3_600_000), Date.now() + 60_000)).toMatchObject({ calledBack: 0, noCallback: 0, rebuilt: 0 });
 });
 
 test("the do-not-call file goes up in chunks; sales calls follow the lists and the Florida setting", async () => {
@@ -149,7 +162,13 @@ test("the do-not-call file goes up in chunks; sales calls follow the lists and t
   expect(started).toMatchObject({ ok: true });
   const importId = (started as { data: { importId: number } }).data.importId;
   for (const numbers of dncChunks(parsed.numbers)) expect(await as(() => addDncNumbers({ clientId, importId, numbers }))).toEqual({ ok: true, data: { added: numbers.length } });
-  expect(await as(() => finishDncImport({ clientId, importId }))).toEqual({ ok: true, data: { areaCodes: ["727", "813"], numbers: 6 } });
+  const checked = await as(() => checkDncImport({ clientId, importId }));
+  expect(checked).toEqual({ ok: true, data: { areas: [{ area_code: "727", numbers: 2, previous: null }, { area_code: "813", numbers: 4, previous: null }] } });
+  for (const areaCode of ["727", "813"]) expect(await as(() => finishDncArea({ clientId, importId, areaCode }))).toMatchObject({ ok: true, data: { areaCode } });
+  // a list of changes for 813 (one number) is refused whole, and 813's list stays (EN443)
+  const short = (await as(() => startDncImport({ clientId, downloadedOn: today }))) as { data: { importId: number } };
+  expect(await as(() => addDncNumbers({ clientId, importId: short.data.importId, numbers: ["8135550105"] }))).toMatchObject({ ok: true });
+  expect(await as(() => checkDncImport({ clientId, importId: short.data.importId }))).toEqual({ ok: false, error: dncShortWords([{ area_code: "813", numbers: 1, previous: 4 }]) });
   expect(await as(() => startDncImport({ clientId, downloadedOn: "2020-01-01" }))).toMatchObject({ ok: false, fieldErrors: { downloadedOn: "Upload a list downloaded in the last 31 days." } });
 
   const doc = ok(await admin.from("vault_documents").insert({ client_id: clientId, class: "business_document", file_name: "counsel-letter-1.pdf", mime: "application/pdf", size_bytes: 1, status: "stored", source: "staff", storage_path: `${clientId}/${randomUUID()}` }).select("id").single(), "counsel's letter").id;
