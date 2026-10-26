@@ -1,0 +1,13 @@
+{
+  "shared": [
+    "facebook.com", "fb.com", "fb.me", "fb.watch", "m.me", "messenger.com", "instagram.com", "instagr.am", "ig.me", "tiktok.com", "youtube.com",
+    "youtu.be", "google.com", "goo.gl", "goo.gle", "g.page", "g.co", "linkedin.com", "twitter.com", "x.com", "pinterest.com", "threads.net",
+    "linktr.ee", "yelp.com", "nextdoor.com", "angi.com", "angieslist.com", "homeadvisor.com", "thumbtack.com", "bbb.org", "yellowpages.com",
+    "yp.com", "superpages.com", "houzz.com", "porch.com", "manta.com", "mapquest.com", "bark.com", "networx.com", "buildzoom.com",
+    "alignable.com", "wix.com", "godaddy.com", "squareup.com"
+  ],
+  "builders": [
+    "wixsite.com", "godaddysites.com", "business.site", "square.site", "myshopify.com", "github.io", "weebly.com", "wordpress.com",
+    "blogspot.com", "webflow.io", "carrd.co", "squarespace.com"
+  ]
+}

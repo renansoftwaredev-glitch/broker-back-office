@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(85);
+select plan(100);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -444,6 +444,86 @@ select is((select coverage_plan ->> 'current' from outbound_runs where id = (sel
 -- m6: room for the counts of 50 areas, and the day's pull in its own columns
 select lives_ok($$ update outbound_runs set find_counts = jsonb_build_object('pad', repeat('x', 30000)), find_day = current_date, find_left = 12 where id = (select run from fx) $$,
   'the counts have room for 50 areas, and the day''s pull has its own columns (m6)');
+
+-- ---------------------------------------------------------------- fix round 2 (EN451)
+-- M4, M5: one shared-host list; tests/unit/outreach/parity.test.ts keeps these literals equal to tests/fixtures/outreach/shared-hosts.json
+-- and to src/lib/business-audit/hosts.ts
+select is(private.shared_hosts(), (select array_agg(d order by n) from jsonb_array_elements_text(($shared_hosts$["facebook.com", "fb.com", "fb.me", "fb.watch", "m.me", "messenger.com", "instagram.com", "instagr.am", "ig.me", "tiktok.com", "youtube.com", "youtu.be", "google.com", "goo.gl", "goo.gle", "g.page", "g.co", "linkedin.com", "twitter.com", "x.com", "pinterest.com", "threads.net", "linktr.ee", "yelp.com", "nextdoor.com", "angi.com", "angieslist.com", "homeadvisor.com", "thumbtack.com", "bbb.org", "yellowpages.com", "yp.com", "superpages.com", "houzz.com", "porch.com", "manta.com", "mapquest.com", "bark.com", "networx.com", "buildzoom.com", "alignable.com", "wix.com", "godaddy.com", "squareup.com"]$shared_hosts$)::jsonb) with ordinality t (d, n)),
+  'private.shared_hosts() is shared-hosts.json''s list, in order');
+select is(private.site_builders(), (select array_agg(d order by n) from jsonb_array_elements_text(($site_builders$["wixsite.com", "godaddysites.com", "business.site", "square.site", "myshopify.com", "github.io", "weebly.com", "wordpress.com", "blogspot.com", "webflow.io", "carrd.co", "squarespace.com"]$site_builders$)::jsonb) with ordinality t (d, n)),
+  'private.site_builders() is shared-hosts.json''s builders, in order');
+select is((select array_agg(private.outbound_shared_domain(d) order by n)
+           from unnest(array['facebook.com', 'WWW.Facebook.com.', 'm.facebook.com', 'sites.google.com', 'linktr.ee', 'angi.com', 'wixsite.com', 'joes.wixsite.com',
+                             'joes.weebly.com', 'notfacebook.com', 'coolbreeze.example', null]) with ordinality t (d, n)),
+  array[true, true, true, true, true, true, true, false, false, false, false, false], 'a shared host: itself and its subdomains, a builder''s bare domain only');
+select is((select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r,
+                                unnest(array['private.shared_hosts()', 'private.site_builders()', 'private.outbound_shared_domain(text)', 'private.outbound_plan_current(jsonb)']) f
+           where has_function_privilege(r, f, 'execute')),
+  0::bigint, 'the new private helpers are executable by no API role');
+
+-- a run of its own: Lee, then the twins' area, then one more
+insert into outbound_runs (client_id, kind, name, status, trades, coverage_plan)
+select a, 'prospecting', 'Round two', 'running', '{hvac,plumbing}',
+       '{"areas": [{"key": "lee", "name": "Lee", "state": "FL"}, {"key": "twins", "name": "Twins", "state": "FL"}, {"key": "extra", "name": "Extra", "state": "FL"}], "current": 0}'
+from fx;
+create temp table fx2 as select id as run from outbound_runs where name = 'Round two';
+grant select on fx2 to service_role, authenticated;
+-- the twins' area: a no-site record and its own-site twin (one number), a site and its www. twin (one domain), two Facebook-only businesses
+insert into private.place_records (source, source_id, release, area, name, category, city, state, postal, phone_e164, website, domain)
+values ('overture', 't1', 'r1', 'twins', 'Twin Air', 'hvac', 'Sarasota', 'FL', '34230', '+19415559001', null, null),
+       ('overture', 't2', 'r1', 'twins', 'Twin Bee', 'hvac', 'Sarasota', 'FL', '34231', '+19415559002', 'https://twin-b.example', 'twin-b.example'),
+       ('overture', 't3', 'r1', 'twins', 'Face One', 'hvac', 'Sarasota', 'FL', '34232', '+19415559003', 'https://www.facebook.com', 'facebook.com'),
+       ('overture', 't4', 'r1', 'twins', 'Twin Air', 'hvac', 'Sarasota', 'FL', '34236', '+19415559001', 'https://twin-a.example', 'twin-a.example'),
+       ('overture', 't5', 'r1', 'twins', 'Twin Bee Heating', 'plumbing', 'Sarasota', 'FL', '34237', '+19415559004', 'https://www.twin-b.example', 'www.twin-b.example'),
+       ('overture', 't6', 'r1', 'twins', 'Face Two', 'hvac', 'Sarasota', 'FL', '34238', '+19415559005', 'https://www.facebook.com', 'facebook.com');
+insert into pl select source_id, id from private.place_records where source_id in ('t1', 't2', 't3', 't4', 't5', 't6');
+
+-- m2: the plan's current area by its key, so a person's edit of the areas before it never moves the work
+set local role service_role;
+select public.outbound_run_plan_set((select a from fx), (select run from fx2), 'twins', null);
+reset role;
+select is((select (coverage_plan ->> 'current') || ':' || (coverage_plan ->> 'current_key') from outbound_runs where id = (select run from fx2)), '1:twins',
+  'the pipeline writes the current area with its key (m2)');
+update outbound_runs set coverage_plan = jsonb_set(coverage_plan, '{areas}', (coverage_plan -> 'areas') - 0) where id = (select run from fx2); -- a person removes Lee
+select is((select private.outbound_plan_current(coverage_plan) || ':' || (coverage_plan ->> 'current') from outbound_runs where id = (select run from fx2)), '0:1',
+  'the current area is still Twins by its key, though its number now names Extra');
+set local role service_role;
+select is((select array_agg(s.area order by s.area) from public.outbound_supply((select a from fx), (select run from fx2)) s), array['extra', 'twins'],
+  'the supply counts from the current area by its key (m2)');
+
+-- N3: with the next candidates come their twins (a number's last 10 digits, an own domain), never a shared host's
+select is((select array_agg(c.name || ':' || c.area order by c.id) from public.outbound_candidates((select a from fx), (select run from fx2), 3) c),
+  array['Twin Air:twins', 'Twin Bee:twins', 'Face One:twins', 'Twin Air:twins', 'Twin Bee Heating:twins'],
+  'the next three candidates of the current area by its key, with their unseen twins; another Facebook-only business is no twin (N3, m2)');
+
+-- M4: a shared host's domain is never a seen key, so one Facebook-only business never hides another
+select lives_ok($$ select public.outbound_seen_add((select a from fx), array[pg_temp.place('t3')], null) $$, 'a Facebook-only business is dropped');
+reset role;
+select is((select count(*) from outbound_seen where client_id = (select a from fx) and key_kind = 'domain' and key_hash = private.outbound_seen_hash('domain', 'facebook.com')),
+  0::bigint, 'and its domain is no seen key (M4)');
+insert into outbound_seen (client_id, key_kind, key_hash, reason) select a, 'domain', private.outbound_seen_hash('domain', 'facebook.com'), 'not_finished' from fx;
+select is(private.outbound_place_seen((select a from fx), 'facebook.com', '+19415559005', 'Face Two', '34238'), false,
+  'nor read as one, even when an older row holds it');
+set local role service_role;
+insert into guard select 'facetwo', public.outbound_leads_add((select a from fx), (select run from fx2), pg_temp.lead('facetwo', array[pg_temp.place('t6')]) || '{"state": "check"}')
+  from fx2;
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select lives_ok($$ select public.outbound_lead_decide((select a from fx), (select id from guard where what = 'facetwo'), 'skip', 'not_our_kind', null, null, null) $$,
+  'a person skips the other Facebook-only business');
+reset role;
+select is((select count(*) from outbound_seen s where s.client_id = (select a from fx) and s.key_kind = 'domain' and s.key_hash = private.outbound_seen_hash('domain', 'facebook.com')
+           and s.lead_id is not null), 0::bigint, 'and its Facebook domain is no key of the skip either (M4)');
+select is((select count(*) from outbound_seen s where s.lead_id = (select id from guard where what = 'facetwo') and s.key_kind = 'phone'), 1::bigint,
+  'its number is');
+
+-- m2: used up, the plan keeps no current key
+set local role service_role;
+select public.outbound_run_plan_set((select a from fx), (select run from fx2), null, true);
+reset role;
+select is((select (coverage_plan ->> 'current') || ':' || (coverage_plan ? 'current_key')::text from outbound_runs where id = (select run from fx2)), '2:false',
+  'a used-up plan has no current key');
 
 select * from finish();
 rollback;
