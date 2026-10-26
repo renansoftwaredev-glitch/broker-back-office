@@ -43,6 +43,13 @@ export function signalsOf(findings: ContractFindingV2[], person: PersonEvidence[
   ];
 }
 
+/**
+ * Whether a new light audit must measure the findings again before the lead is qualified (spec "Stale proof"). Fix round 1 (EN448, review
+ * m5): only a light audit's stale finding; a full audit's (a person's) cannot be refreshed by a light audit, so asking would start one light
+ * audit after another. tierOf never counts a stale finding either way.
+ */
+export const recheckFirst = (findings: ContractFindingV2[]): boolean => findings.some((f) => f.stale && f.mode === "light");
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** A person's evidence from the lead's facts (EN442): a test call that rang out or reached voicemail, and a watch that ended with no call back. */

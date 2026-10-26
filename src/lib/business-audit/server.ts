@@ -362,9 +362,15 @@ const must = <T>({ data, error }: { data: T | null; error: { code?: string } | n
   return data;
 };
 
-/** Starts a light audit of the company's site: its 7 automated checks, no person task; the worker's next run takes it. Its id. */
-export async function startLightAudit(db: ScopedDb, input: { companyId: number; url: string; packKey: string }): Promise<number> {
-  return must(await db.rpc("business_audit_light_start", { p_company_id: input.companyId, p_url: input.url, p_pack_key: input.packKey }), "start the light audit");
+/**
+ * Starts a light audit of the company's site: its 7 automated checks, no person task; the worker's next run takes it. Its id.
+ * `holdUntil` (Task R6a-5 fix round 1, review m11): the checks start held until then (at most ten minutes), so the worker never takes them
+ * before the caller's own claim (runLightAuditSite); a caller that stops before it loses nothing, the hold runs out.
+ */
+export async function startLightAudit(db: ScopedDb, input: { companyId: number; url: string; packKey: string; holdUntil?: string }): Promise<number> {
+  return must(await db.rpc("business_audit_light_start", {
+    p_company_id: input.companyId, p_url: input.url, p_pack_key: input.packKey, ...(input.holdUntil ? { p_hold_until: input.holdUntil } : {}),
+  }), "start the light audit");
 }
 
 /** The company's findings, contract version 2 (business_audit_findings_v2_for_worker). */
@@ -372,22 +378,38 @@ export async function findingsV2(db: ScopedDb, companyId: number): Promise<Contr
   return must(await db.rpc("business_audit_findings_v2_for_worker", { p_company_id: companyId }), "read the audit findings") as ContractFindingV2[];
 }
 
+/** [A] Task R6a-5 fix round 1 (EN448, review C1): the time a light audit's whole site read needs (up to 18 requests a second apart, plus slow answers). */
+export const LIGHT_READ_MS = 30_000;
+
 /**
  * Task R6a-5 (review m9, EN428 C26): a light audit's site checks now, read through the caller's reader (the finder's), so the one-second gap
  * per site holds across the finder's reads and the audit's. business_audit_light_claim holds the audit's other checks (speed) meanwhile and
- * lets them go after, for the worker. The checks saved.
+ * lets them go after, for the worker. The checks saved, and `cut`: fix round 1 (EN448, review C1), a read is never a verdict unless it is
+ * whole. With less than LIGHT_READ_MS before `notAfter` nothing is claimed; a read the deadline cut short (a request deferred) saves
+ * nothing, and letting go with the claim's own lock queues its checks again as they were, for the worker. Either way `cut` is true.
  */
-export async function runLightAuditSite(db: ScopedDb, auditId: number, reader: Reader, notAfter: number, zone: string): Promise<number> {
-  // no keys: the waiting checks go back to the worker
-  const claim = async (keys: string[], until: number) =>
-    must(await db.rpc("business_audit_light_claim", { p_audit_id: auditId, p_keys: keys, p_until: new Date(until).toISOString() }), "claim the light audit's site checks");
-  const claimed = await claim([...SITE_CHECKS], notAfter + LAST_REQUEST_MS);
+export async function runLightAuditSite(db: ScopedDb, auditId: number, reader: Reader, notAfter: number, zone: string): Promise<{ saved: number; cut: boolean }> {
+  // no keys: the waiting checks go back to the worker, and the claimed ones with the lock `until` that were not saved are queued again
+  const claim = async (keys: string[], until: string) =>
+    must(await db.rpc("business_audit_light_claim", { p_audit_id: auditId, p_keys: keys, p_until: until }), "claim the light audit's site checks");
+  if (notAfter - Date.now() < LIGHT_READ_MS) {
+    await claim([], new Date().toISOString());
+    return { saved: 0, cut: true };
+  }
+  const claimed = await claim([...SITE_CHECKS], new Date(notAfter + LAST_REQUEST_MS).toISOString());
+  let cut = false;
+  const mark = <T extends { code: string | null }>(result: T): T => {
+    if (result.code === "READER_DEFERRED") cut = true;
+    return result;
+  };
+  const watched: Reader = { robots: async (origin, until) => mark(await reader.robots(origin, until)), page: async (url, until) => mark(await reader.page(url, until)) };
   try {
-    if (claimed.length === 0) return 0;
-    const outcomes = await runSite(claimed, reader, notAfter, zone);
-    return (await Promise.all(claimed.map((c) => save(db, c, outcomes.get(c.id)!)))).filter(Boolean).length;
+    if (claimed.length === 0) return { saved: 0, cut };
+    const outcomes = await runSite(claimed, watched, notAfter, zone);
+    if (cut) return { saved: 0, cut };
+    return { saved: (await Promise.all(claimed.map((c) => save(db, c, outcomes.get(c.id)!)))).filter(Boolean).length, cut };
   } finally {
-    await claim([], Date.now());
+    await claim([], claimed[0]?.locked_until ?? new Date().toISOString());
   }
 }
 

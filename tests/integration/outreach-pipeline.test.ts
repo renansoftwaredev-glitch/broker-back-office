@@ -5,12 +5,13 @@
 // audit worker with no speed service (skipped, as with no key).
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { PageResult, Reader } from "@/lib/business-audit/reader";
 import { auditServices } from "@/lib/business-audit/services";
 import { runAuditWorker } from "@/lib/business-audit/server";
 import { expireJob } from "@/lib/outreach/jobs/expire";
 import { findDay, type FindHooks } from "@/lib/outreach/pipeline";
 import type { Dns } from "@/lib/outreach/site/mx";
-import { overtureRowToPlace, type PlaceRecordInput } from "@/lib/outreach/sources/overture";
+import { overtureRowToPlace, type PlaceRecordInput, type Trade } from "@/lib/outreach/sources/overture";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { overtureRows } from "./mocks/outreach-data";
@@ -101,6 +102,32 @@ async function worker() {
   }
 }
 const hooks = (extra: FindHooks = {}): FindHooks => ({ dns, ...extra });
+// fix round 1 (EN448): a business of a test's own area, with its own site (only a phone, so tier 3 only_phone; an address on its domain
+// unless `mail` is null; `extra` adds to its home page); its address's domain has a mail exchanger unless `mx` is false
+const place = (sourceId: string, name: string, host: string | null, phone: string, over: Partial<PlaceRecordInput> = {}): PlaceRecordInput => ({
+  source_id: sourceId, name, category: "hvac" as Trade, address: null, city: "Sarasota", state: "FL", postal: "34230", phone_e164: phone, website: host ? `https://${host}` : null,
+  domain: host, emails: [], brand: null, confidence: null, operating_status: null, licence_lines: [], ...over,
+});
+function ownSite(host: string, phone: string, { mail = `office@${host}`, extra = "", mx = true }: { mail?: string | null; extra?: string; mx?: boolean } = {}) {
+  business(`https://${host}`, `<h1>${host}</h1><p>Call <a href="tel:${phone}">${phone}</a>${mail ? ` or write to <a href="mailto:${mail}">${mail}</a>` : ""}.</p>${extra}`);
+  if (mail && mx) MX.add(mail.split("@")[1]!);
+}
+// the seen ledger's keys of a domain (a business cut short is never in it)
+const seen = (domain: string) => Number((superuserQuery(`select count(*)::int as n from public.outbound_seen where client_id = ${clientId} and key_kind = 'domain'
+  and key_hash = private.outbound_seen_hash('domain', ${lit(domain)})`) as { n: number }[])[0]!.n);
+const placeId = (sourceId: string) => Number((superuserQuery(`select id from private.place_records where source_id = ${lit(`${sourceId}-${stamp}`)}`) as { id: number }[])[0]!.id);
+// the site mock's reader, with some addresses answered as the reader answers a request whose turn came after the caller's deadline
+function deferring(deferred: Set<string>, before?: (url: string) => Promise<void> | void): Reader {
+  const real = auditServices().reader;
+  return {
+    robots: (origin, notAfter) => real.robots(origin, notAfter),
+    page: async (url, notAfter): Promise<PageResult> => {
+      await before?.(url);
+      if (!deferred.has(url)) return real.page(url, notAfter);
+      return { url, final_url: url, status: 0, fetched_at: new Date().toISOString(), html: null, sha256: null, hsts: false, code: "READER_DEFERRED" };
+    },
+  };
+}
 
 beforeAll(async () => {
   site = await startSiteMock();
@@ -145,8 +172,13 @@ test("a Tampa fixture day produces finished leads with facts and a light audit e
   let rows = byName(await leads(tampa));
   expect(Object.fromEntries(Object.entries(rows).map(([n, l]) => [n, l.state]))).toEqual({
     "Cool Breeze Air Conditioning": "finding", "Gulf Air Systems": "finding", "Backflow Pros": "finding", "Tampa AC Repair Pros": "check",
+    "Woodlawn Plumbing": "skipped", // I3: a site that refuses our reader waits as a phone-only lead
   });
   expect(rows["Tampa AC Repair Pros"]!.audit_id).toBeNull(); // a person looks first
+  expect(rows["Woodlawn Plumbing"]!.audit_id).toBeNull(); // never read, never audited
+  const woodlawn = ok(await admin.from("lead_facts").select("kind, value, source_kind").eq("lead_id", rows["Woodlawn Plumbing"]!.id).order("kind"), "the phone-only lead's facts") as { kind: string; value: Record<string, unknown>; source_kind: string }[];
+  expect(woodlawn.map((f) => `${f.kind}:${f.source_kind}`)).toEqual(["area:overture", "location:overture", "phone:overture", "trade:overture"]);
+  expect(woodlawn.find((f) => f.kind === "phone")!.value).toMatchObject({ phone: "+17275550106" });
   // review m9: the finder and the light audit read each site through one reader: its robots.txt asked once, never under another name
   expect(site.asked.filter((a) => a.url === "https://www.coolbreeze-ac.example/robots.txt")).toHaveLength(1);
   expect(site.asked.filter((a) => a.url.startsWith("https://woodlawnplumbing.example")).map((a) => a.url)).toEqual(["https://woodlawnplumbing.example/robots.txt", "https://woodlawnplumbing.example/"]);
@@ -169,8 +201,9 @@ test("a Tampa fixture day produces finished leads with facts and a light audit e
   expect(Object.fromEntries(Object.entries(rows).map(([n, l]) => [n, `${l.state}:${l.strength}:${l.tier}:${l.reason ?? "-"}:${l.email ?? "-"}`]))).toEqual({
     "Cool Breeze Air Conditioning": "ready:3:only_phone:-:office@coolbreeze-ac.example",
     "Gulf Air Systems": "ready:3:no_booking:-:info@gulfairsystems.example",
-    "Backflow Pros": "skipped:1:fits:below_tier:service@backflow-pros.example",
+    "Backflow Pros": "skipped:1:fits:below_tier:-", // m9: a system skip keeps no address
     "Tampa AC Repair Pros": "check:null:null:-:jobs@tampa--ac-repair.example",
+    "Woodlawn Plumbing": "skipped:null:null:refused_reader:-",
   });
 
   // each finished lead: its facts (a published main line among them, R6a-6), a light audit, its signals
@@ -186,7 +219,7 @@ test("a Tampa fixture day produces finished leads with facts and a light audit e
   }
   const gulf = ok(await admin.from("lead_facts").select("value").eq("lead_id", rows["Gulf Air Systems"]!.id).eq("kind", "licence").single(), "Gulf's licence").value;
   expect(gulf).toMatchObject({ label: "Licensed", number: LICENCE, board: "dbpr_construction" });
-  expect(ok(await admin.from("companies").select("id").eq("client_id", clientId).in("id", Object.values(rows).map((l) => l.company_id)), "the finder's companies")).toHaveLength(4);
+  expect(ok(await admin.from("companies").select("id").eq("client_id", clientId).in("id", Object.values(rows).map((l) => l.company_id)), "the finder's companies")).toHaveLength(5);
   expect((await admin.from("outbound_leads").select("company_created_by_finder").eq("run_id", tampa)).data!.every((l) => l.company_created_by_finder)).toBe(true);
 
   // a draftFirstEmail hook, when given, is called once per finished lead
@@ -195,8 +228,13 @@ test("a Tampa fixture day produces finished leads with facts and a light audit e
   expect(draftFirstEmail).toHaveBeenCalledTimes(2);
 
   // the day's funnel, as the run keeps it (the report's)
-  const counts = ok(await admin.from("outbound_runs").select("find_counts, yield_gate").eq("id", tampa).single(), "the run").find_counts as Record<string, unknown>;
+  const saved = ok(await admin.from("outbound_runs").select("find_counts, find_day, find_left, yield_gate").eq("id", tampa).single(), "the run");
+  const counts = saved.find_counts as Record<string, unknown>;
   console.log("R6a-5 fixture day funnel", JSON.stringify(counts));
+  // m6: the day's pull in its own columns, the run's totals for the gate
+  expect(saved).toMatchObject({ find_day: "2026-10-26", find_left: 0 });
+  expect(Object.keys(counts)).not.toContain("left");
+  expect(counts).toMatchObject({ total: { candidates: 9, qualified: 2, addressed: 2, finished: 2 } });
   expect(counts).toMatchObject({ today: { day: "2026-10-26", pulled: 9, finished: 2, didnt: { chain: 1, no_site: 3, refused_reader: 1, below_tier: 1 } },
     areas: { [AREA]: { candidates: 9, qualified: 2, addressed: 2, finished: 2 } } });
 });
@@ -243,19 +281,24 @@ test("two concurrent findDay calls create each lead once", { timeout: 120_000 },
   const results = await Promise.all([findDay(db, one, MONDAY, hooks()), findDay(db, one, MONDAY, hooks()), findDay(db, other, MONDAY, hooks())]);
   expect(results.filter((r) => r.pulled === 0).length).toBeGreaterThanOrEqual(1); // the second call on one run waits for the lease
   const all = [...(await leads(one)), ...(await leads(other))];
-  expect(all.map((l) => l.companies.name).sort()).toEqual(["Backflow Pros", "Gulf Air Systems"]); // once each, across both runs
+  expect(all.map((l) => l.companies.name).sort()).toEqual(["Backflow Pros", "Gulf Air Systems", "Woodlawn Plumbing"]); // once each, across both runs
   const audits = ok(await admin.from("business_audits").select("company_id").in("company_id", all.map((l) => l.company_id)), "their audits");
   expect(audits).toHaveLength(2); // one light audit each
 });
 
-test("a Texas area is skipped with the OB017 reason while off", { timeout: 60_000 }, async () => {
+// Fix round 1 (EN448, review m12): while the Texas area waits, the plan's later areas are pulled; the plan does not move past it.
+test("a Texas area is skipped with the OB017 reason while off, and the plan's later areas are pulled meanwhile", { timeout: 60_000 }, async () => {
   const area = `r6a5-tx-${stamp}`;
-  areas.push(area);
+  const later = `r6a5-after-tx-${stamp}`;
+  areas.push(area, later);
   places(area, [{ ...fixtureDay()[0]!, source_id: "tx", name: "Lone Star Air", state: "TX", website: "https://lonestar.example", domain: "lonestar.example", phone_e164: "+17135550109" }]);
-  const texas = await run("Houston", area, "TX");
+  places(later, [place("after-tx", "Pasco Pipes", null, "+19415550190", { category: "plumbing", city: "Dade City", postal: "33523" })]); // no site
+  const texas = await run("Houston", area, "TX", { coverage_plan: { areas: [{ key: area, name: "Houston", state: "TX" }, { key: later, name: "Pasco", state: "FL" }], current: 0 } });
   const day = await findDay(scopedDb(admin, clientId), texas, MONDAY, hooks());
-  expect(day).toMatchObject({ pulled: 0, skipped: "OB017" });
-  expect(ok(await admin.from("outbound_runs").select("find_counts").eq("id", texas).single(), "the run").find_counts).toMatchObject({ skipped: "OB017" });
+  expect(day).toMatchObject({ pulled: 1, skipped: "OB017", didntMakeIt: expect.objectContaining({ no_site: 1 }) });
+  const saved = ok(await admin.from("outbound_runs").select("find_counts, coverage_plan").eq("id", texas).single(), "the run");
+  expect(saved.find_counts).toMatchObject({ skipped: "OB017" });
+  expect(saved.coverage_plan).toMatchObject({ current: 0 }); // the Texas area waits as the current one
   expect(site.asked).toEqual([]); // no Texas site read
 });
 
@@ -263,10 +306,15 @@ test("the yield gate trips at 7 sendable per 100 candidates and sets the notice"
   const area = `r6a5-gate-${stamp}`;
   areas.push(area);
   places(area, [{ ...fixtureDay().find((r) => r.name === "Bare Bones Plumbing")!, source_id: "gate", name: "Gate Test Plumbing" }]); // no site
-  const gate = await run("Gate", area, "FL", { find_counts: { areas: { [area]: { candidates: 99, qualified: 7, addressed: 7, finished: 7, didnt: { no_site: 92 } } } } });
+  // m6: the 99 were counted in an area a person has since removed from the plan: its own counts go, the run's totals keep them
+  const gone = `r6a5-gone-${stamp}`;
+  const gate = await run("Gate", area, "FL", { find_counts: { areas: { [gone]: { candidates: 99, qualified: 7, addressed: 7, finished: 7, didnt: { no_site: 92 } } } } });
   const day = await findDay(scopedDb(admin, clientId), gate, MONDAY, hooks());
   expect(day).toMatchObject({ pulled: 1, gate: "low_yield", didntMakeIt: expect.objectContaining({ no_site: 1 }) }); // 7 of 100
-  expect(ok(await admin.from("outbound_runs").select("yield_gate").eq("id", gate).single(), "the run").yield_gate).toBe("low_yield");
+  const saved = ok(await admin.from("outbound_runs").select("yield_gate, find_counts").eq("id", gate).single(), "the run");
+  expect(saved.yield_gate).toBe("low_yield");
+  expect(Object.keys((saved.find_counts as { areas: object }).areas)).toEqual([area]);
+  expect(saved.find_counts).toMatchObject({ total: { candidates: 100, finished: 7, didnt: { no_site: 93 } } });
   const told = ok(await admin.from("notifications").select("text, link").eq("client_id", clientId).eq("user_id", owner.id).like("text", "Free sources%"), "the alert");
   expect(told).toEqual([{ text: "Free sources are running low for the run Gate: few new businesses make it. Add areas or trades, or turn on paid contact data.",
     link: `/clients/${clientId}/prospecting/runs/${gate}` }]);
@@ -285,7 +333,8 @@ test("expire deletes a 91-day-old uncontacted lead and its finder-created compan
   ok(await admin.from("outbound_leads").update({ expires_at: new Date(Date.now() - 86_400_000).toISOString() }).in("id", [old.id, dealt.id]).select("id"), "91 days on");
 
   expect(await expireJob.due(new Date("2026-10-27T03:15:00Z"), admin)).toBe(true);
-  expect(await expireJob.due(new Date("2026-10-27T03:16:00Z"), admin)).toBe(false);
+  expect(await expireJob.due(new Date("2026-10-27T03:16:00Z"), admin)).toBe(true); // m7: the whole hour, so a late minute never skips a day
+  expect(await expireJob.due(new Date("2026-10-27T04:15:00Z"), admin)).toBe(false);
   const report = await expireJob.run(admin, new Date(), Date.now() + 60_000);
   expect((report as { deleted: number }).deleted).toBeGreaterThanOrEqual(2);
   const left = (await leads(tampa)).map((l) => l.id);
@@ -295,4 +344,200 @@ test("expire deletes a 91-day-old uncontacted lead and its finder-created compan
   expect(ok(await admin.from("business_audits").select("id").eq("company_id", old.company_id), "the expired one's light audits")).toEqual([]);
   expect(ok(await admin.from("lead_facts").select("id").eq("lead_id", old.id), "its facts")).toEqual([]);
   expect(blocks()).toBe(blocksBefore);
+});
+
+// ---------------------------------------------------------------- fix round 1 (Ruling EN448; review task-r6a-5-review.md)
+
+// I4, I3, m13: the address gates. A qualified business whose site carries a no-transfer notice for email, whose address's domain has no mail
+// exchanger, or that shows no address stays out of Ready with its reason and keeps its strength (the notice one waits as a phone-only lead);
+// a name with a word outreach never uses is cleaned out before any read; a lead-generation look that cannot finish counts as lead-gen; a
+// person's skip in Check these counts with Didn't make it.
+test("the address gates keep qualified leads without a usable address out of Ready, each with its reason", { timeout: 180_000 }, async () => {
+  const area = `r6a5-gates-${stamp}`;
+  areas.push(area);
+  places(area, [
+    place("notice", "Notice Air", "notice-air.example", "+19415550201"),
+    place("nomx", "Dry Well Air", "drywell-air.example", "+19415550202", { postal: "34231" }),
+    place("quiet", "Quiet Air", "quiet-air.example", "+19415550203", { postal: "34232" }),
+    place("word", "Profit Plumbing", "profit-plumbing.example", "+19415550204", { category: "plumbing", postal: "34233" }),
+    place("lg", "Sarasota AC Repair", "sarasota--ac-repair.example", "+19415550205", { postal: "34234" }),
+    place("lg2", "Venice AC Repair", "venice--ac-repair.example", "+19415550206", { city: "Venice", postal: "34285" }),
+  ]);
+  ownSite("notice-air.example", "+19415550201");
+  site.html("https://notice-air.example/privacy-policy", page("Privacy policy", `<h1>Privacy policy</h1><p>We will never share or sell your email address or any other personal information to anyone.</p>${FILLER}`));
+  ownSite("drywell-air.example", "+19415550202", { mx: false });
+  ownSite("quiet-air.example", "+19415550203", { mail: null });
+  ownSite("profit-plumbing.example", "+19415550204");
+  ownSite("sarasota--ac-repair.example", "+19415550205", { mail: null });
+  ownSite("venice--ac-repair.example", "+19415550206");
+  const gates = await run("Gates", area);
+  const db = scopedDb(admin, clientId);
+  const first = await findDay(db, gates, MONDAY, hooks());
+  expect(Object.fromEntries(Object.entries(first.didntMakeIt).filter(([, n]) => n > 0))).toEqual({ restricted_word: 1, lead_gen: 1 });
+  expect(site.asked.filter((a) => a.url.includes("profit-plumbing"))).toEqual([]); // cleaned out before any read
+  await worker();
+  await findDay(db, gates, MONDAY, hooks());
+  const rows = byName(await leads(gates));
+  expect(Object.fromEntries(Object.entries(rows).map(([n, l]) => [n, `${l.state}:${l.strength}:${l.tier}:${l.reason ?? "-"}:${l.email ?? "-"}`]))).toEqual({
+    "Notice Air": "skipped:3:only_phone:notice:-",
+    "Dry Well Air": "skipped:3:only_phone:no_mx:-",
+    "Quiet Air": "skipped:3:only_phone:no_address:-",
+    "Venice AC Repair": "check:null:null:-:office@venice--ac-repair.example",
+  });
+  // a person skips the one in Check these: it counts with Didn't make it, and in the gate
+  expect((await owner.client.rpc("outbound_lead_decide", { p_client_id: clientId, p_lead_id: rows["Venice AC Repair"]!.id, p_decision: "skip", p_reason: "wrong_or_leadgen_site",
+    p_note: null as unknown as string, p_licence_board: null as unknown as string, p_licence_number: null as unknown as string })).error).toBeNull();
+  await findDay(db, gates, MONDAY, hooks());
+  expect(ok(await admin.from("outbound_runs").select("find_counts").eq("id", gates).single(), "the run").find_counts).toMatchObject({
+    by_person: 1, areas: { [area]: { candidates: 6, qualified: 3, addressed: 0, finished: 0, didnt: { notice: 1, no_mx: 1, no_address: 1, restricted_word: 1, lead_gen: 1 } } },
+  });
+});
+
+// I2: a platform's page (Facebook here) is never a business's site or identity: a business with only one has no site, and a business whose
+// records also hold its own site is read there.
+test("a platform page is never a business's site: no site alone, its own site when another of its records has one", { timeout: 120_000 }, async () => {
+  const area = `r6a5-platform-${stamp}`;
+  areas.push(area);
+  places(area, [
+    place("fb1", "Page Only Air", "facebook.com", "+19415550801", { website: "https://www.facebook.com", city: "Tampa", postal: "33602" }),
+    place("fb2", "Both Ways Air", "facebook.com", "+19415550802", { website: "https://www.facebook.com", city: "Tampa", postal: "33603", address: "1 Main St" }),
+    place("own2", "Both Ways Air", "bothways-air.example", "+19415550802", { postal: "34236" }),
+  ]);
+  ownSite("bothways-air.example", "+19415550802");
+  const platform = await run("Platform", area);
+  const day = await findDay(scopedDb(admin, clientId), platform, MONDAY, hooks());
+  expect(day).toMatchObject({ pulled: 2, didntMakeIt: expect.objectContaining({ no_site: 1, dead_site: 0 }) });
+  expect((await leads(platform)).map((l) => l.companies.name)).toEqual(["Both Ways Air"]);
+  expect(site.asked.filter((a) => a.url.includes("facebook"))).toEqual([]);
+});
+
+// C1: the deadline is checked before each business, and a business it cuts short is unfinished: never skipped or counted, never in the seen
+// ledger, and a later call checks it again. A light audit's read cut short is queued again for the audit worker, never saved as a verdict.
+test("a business the deadline cuts short is unfinished, never skipped or seen, and is checked again later", { timeout: 240_000 }, async () => {
+  const area = `r6a5-cut-${stamp}`;
+  areas.push(area);
+  const names = ["One", "Two", "Three", "Four", "Five", "Six"];
+  const host = (n: string) => `${n.toLowerCase()}-air.example`;
+  places(area, names.map((n, i) => place(`cut${i}`, `${n} Air`, host(n), `+1941555030${i}`, { postal: `3424${i}` })));
+  for (const [i, n] of names.entries()) ownSite(host(n), `+1941555030${i}`, { extra: '<p><a href="/services">Our services</a></p>' });
+  const cut = await run("Cut", area);
+  const db = scopedDb(admin, clientId);
+  // 50 s left: the first four businesses start together (none starts with under 45 s); each takes over 5 s (a second between requests to
+  // its site), so once they are done the other two wait
+  const first = await findDay(db, cut, MONDAY, hooks({ deadline: Date.now() + 50_000 }));
+  expect(first.pulled).toBe(4);
+  expect((await leads(cut)).map((l) => l.companies.name).sort()).toEqual(["Four Air", "One Air", "Three Air", "Two Air"]);
+  expect(seen(host("Five")) + seen(host("Six"))).toBe(0);
+  // reads cut short: Five's contact page (the finder's own read), Six's services page (only its light audit reads it)
+  const second = await findDay(db, cut, MONDAY, hooks({ reader: deferring(new Set(["https://five-air.example/contact-us", "https://six-air.example/services"])) }));
+  expect(second).toMatchObject({ pulled: 1, finished: 0 });
+  expect(Object.values(second.didntMakeIt).every((n) => n === 0)).toBe(true); // nothing failed or skipped
+  expect(seen(host("Five"))).toBe(0);
+  const six = byName(await leads(cut))["Six Air"]!;
+  expect(six.state).toBe("finding");
+  const checks = superuserQuery(`select status, attempts, locked_until from public.business_audit_checks where audit_id = ${six.audit_id}
+    and check_key in ('search', 'booking', 'tools', 'offers', 'basics', 'industry', 'social')`) as { status: string; attempts: number; locked_until: string | null }[];
+  expect(checks.length).toBeGreaterThan(0);
+  expect(checks.every((c) => c.status === "queued" && c.attempts === 0 && c.locked_until === null)).toBe(true); // for the worker, never a verdict
+  // a later call checks Five again; the worker reads Six's site; every business finishes
+  expect(await findDay(db, cut, MONDAY, hooks())).toMatchObject({ pulled: 1 });
+  await worker();
+  await findDay(db, cut, MONDAY, hooks());
+  expect((await leads(cut)).map((l) => `${l.companies.name}:${l.state}`).sort()).toEqual(names.map((n) => `${n} Air:ready`).sort());
+});
+
+// I1: a permanent error marks that lead with its reason and the run goes on; a business whose check throws is tried at most twice, then
+// counted and seen.
+test("a lead whose light audit cannot start is skipped, a throwing business is tried twice, and the run goes on", { timeout: 120_000 }, async () => {
+  const area = `r6a5-err-${stamp}`;
+  areas.push(area);
+  places(area, [
+    place("bad", "Under Score Air", "under-score.example", "+19415550401"),
+    place("steady", "Steady Air", "steady-air.example", "+19415550402", { postal: "34251" }),
+    place("shaky", "Shaky Air", "shaky-air.example", "+19415550403", { postal: "34252" }),
+  ]);
+  ownSite("steady-air.example", "+19415550402");
+  ownSite("shaky-air.example", "+19415550403");
+  const errors = await run("Errors", area);
+  const db = scopedDb(admin, clientId);
+  // a lead waiting for its light audit, whose site address the audit refuses (an underscore in its host: 22023)
+  ok(await db.rpc("outbound_leads_add", { p_run_id: errors, p_lead: { name: "Under Score Air", domain: "under-score.example", place_record_ids: [placeId("bad")], state: "finding",
+    facts: [{ kind: "website", value: { label: "Website", url: "https://under_score.example/" }, source_kind: "site" },
+      { kind: "trade", value: { label: "Trade", trade: "hvac" }, source_kind: "overture" }, { kind: "area", value: { label: "Area", key: area, name: "Sarasota" }, source_kind: "overture" }] } }),
+  "add the lead");
+  let shaky = 0;
+  const reader = deferring(new Set(), (url) => {
+    if (!url.startsWith("https://shaky-air.example")) return;
+    shaky += 1;
+    throw new Error("socket closed");
+  });
+  const day = await findDay(db, errors, MONDAY, hooks({ reader }));
+  expect(day.didntMakeIt).toMatchObject({ check_failed: 2 });
+  expect(shaky).toBe(2); // tried twice, then given up
+  expect(seen("shaky-air.example")).toBeGreaterThan(0);
+  const rows = byName(await leads(errors));
+  expect(rows["Under Score Air"]).toMatchObject({ state: "skipped", reason: "check_failed" });
+  expect(rows["Steady Air"]).toMatchObject({ state: "finding" }); // the run went on
+  expect(rows["Shaky Air"]).toBeUndefined();
+});
+
+// m3: a person's skip that lands while the finder starts a kept lead's light audit is never undone.
+test("a person's skip made while the finder starts a kept lead's light audit stays a skip", { timeout: 120_000 }, async () => {
+  const area = `r6a5-keep-${stamp}`;
+  areas.push(area);
+  places(area, [place("k1", "Keep One Air", "keepone-air.example", "+19415550501"), place("k2", "Keep Two Air", "keeptwo-air.example", "+19415550502", { postal: "34261" })]);
+  ownSite("keepone-air.example", "+19415550501");
+  ownSite("keeptwo-air.example", "+19415550502");
+  const keep = await run("Keep", area);
+  const db = scopedDb(admin, clientId);
+  const add = async (sourceId: string, name: string, host: string) => ok(await db.rpc("outbound_leads_add", { p_run_id: keep, p_lead: { name, domain: host,
+    place_record_ids: [placeId(sourceId)], state: "check", facts: [{ kind: "website", value: { label: "Website", url: `https://${host}/` }, source_kind: "site" },
+      { kind: "trade", value: { label: "Trade", trade: "hvac" }, source_kind: "overture" }, { kind: "area", value: { label: "Area", key: area, name: "Sarasota" }, source_kind: "overture" }] } }),
+  "add a lead") as number;
+  const one = await add("k1", "Keep One Air", "keepone-air.example");
+  const two = await add("k2", "Keep Two Air", "keeptwo-air.example");
+  ok(await admin.from("outbound_leads").update({ state: "kept" }).in("id", [one, two]).select("id"), "a person keeps both");
+  // the person skips the second while the finder reads the first one's site for its light audit
+  let skipped = false;
+  const reader = deferring(new Set(), async (url) => {
+    if (skipped || !url.startsWith("https://keepone-air.example")) return;
+    skipped = true;
+    expect((await owner.client.rpc("outbound_lead_decide", { p_client_id: clientId, p_lead_id: two, p_decision: "skip", p_reason: "not_our_kind",
+      p_note: null as unknown as string, p_licence_board: null as unknown as string, p_licence_number: null as unknown as string })).error).toBeNull();
+  });
+  await findDay(db, keep, MONDAY, hooks({ reader }));
+  expect(skipped).toBe(true);
+  const rows = Object.fromEntries((await leads(keep)).map((l) => [l.id, l]));
+  expect(rows[one]).toMatchObject({ state: "finding" });
+  expect(rows[two]).toMatchObject({ state: "skipped", audit_id: null });
+});
+
+// m1: a pause that lands during a call: no lead is added after it, the business in progress waits unseen, and no later batch is read.
+test("a run paused during a call adds no lead and reads no more", { timeout: 120_000 }, async () => {
+  const area = `r6a5-pause-${stamp}`;
+  areas.push(area);
+  places(area, [place("pause", "Pause Air", "pause-air.example", "+19415550701")]);
+  ownSite("pause-air.example", "+19415550701");
+  const paused = await run("Pause", area);
+  const reader = deferring(new Set(), async () => {
+    ok(await admin.from("outbound_runs").update({ status: "paused" }).eq("id", paused).select("id"), "a person pauses the run");
+  });
+  const day = await findDay(scopedDb(admin, clientId), paused, MONDAY, hooks({ reader, deadline: Date.now() + 60_000 }));
+  expect(day.pulled).toBe(0);
+  expect(await leads(paused)).toEqual([]);
+  expect(seen("pause-air.example")).toBe(0); // it waits, unseen, for the run to go on
+  expect(site.asked.filter((a) => a.url === "https://pause-air.example/")).toHaveLength(2); // the pre-screen and the address pages, once
+});
+
+// m8: pulls run on weekdays only: a Friday's remainder is not pulled at the weekend, and Monday sets its own.
+test("nothing is pulled at the weekend", { timeout: 60_000 }, async () => {
+  const area = `r6a5-weekend-${stamp}`;
+  areas.push(area);
+  places(area, [place("weekend", "Weekend Pipes", null, "+19415550601", { category: "plumbing" })]); // no site
+  const friday = "2026-10-30";
+  const weekend = await run("Weekend", area, "FL", { find_day: friday, find_left: 50, find_counts: { day: friday, left: 50 } });
+  const db = scopedDb(admin, clientId);
+  expect(await findDay(db, weekend, new Date("2026-10-31T14:00:00Z"), hooks())).toMatchObject({ pulled: 0 }); // Saturday
+  expect(await findDay(db, weekend, new Date("2026-11-01T14:00:00Z"), hooks())).toMatchObject({ pulled: 0 }); // Sunday
+  expect(await findDay(db, weekend, new Date("2026-11-02T15:00:00Z"), hooks())).toMatchObject({ pulled: 1 }); // Monday, 10:00 in New York
 });

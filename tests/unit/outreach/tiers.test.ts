@@ -3,7 +3,7 @@
 // audit, never an automatic one; a stale finding counts only once it is measured again.
 import { expect, test } from "vitest";
 import type { ContractFindingV2 } from "@/lib/business-audit/server";
-import { type PersonEvidence, personEvidence, signalsOf, tierOf } from "@/lib/outreach/tiers";
+import { type PersonEvidence, personEvidence, recheckFirst, signalsOf, tierOf } from "@/lib/outreach/tiers";
 
 let id = 0;
 const finding = (key: string, over: Partial<ContractFindingV2> = {}): ContractFindingV2 => ({
@@ -43,6 +43,14 @@ test("a person's finding on a full audit, or the lead's test call, is 4; the pro
 
 test("a stale finding counts only once it is measured again", () => {
   expect(tierOf([finding("no_online_booking", { stale: true }), finding("no_web_form", { stale: true })], [])).toEqual({ strength: 1, hook: null });
+});
+
+// Fix round 1 (EN448, review m5): a new light audit measures again only what a light audit found. A full audit's stale finding (a person's)
+// is never refreshed that way, so it never starts one light audit after another against the monthly limit.
+test("only a light audit's stale finding asks for a new light audit first", () => {
+  expect(recheckFirst([finding("no_online_booking", { stale: true })])).toBe(true);
+  expect(recheckFirst([finding("call_not_answered", { stale: true, mode: "full", origin: "person", status: "done" }), finding("no_online_booking")])).toBe(false);
+  expect(recheckFirst([finding("no_online_booking"), finding("no_web_form")])).toBe(false);
 });
 
 test("personEvidence reads the lead's test_call and call_back facts (EN442)", () => {

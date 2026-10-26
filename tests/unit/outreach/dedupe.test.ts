@@ -2,7 +2,7 @@
 // phone (its last 10 digits); every record is kept as a source and the richest one leads. Free-mail domains are never a key (22% of
 // emailing sites use one).
 import { expect, test } from "vitest";
-import { dedupe, dedupeKey } from "@/lib/outreach/dedupe";
+import { dedupe, dedupeKey, siteOf } from "@/lib/outreach/dedupe";
 
 const rec = (id: number, over: { domain?: string | null; phone_e164?: string | null; website?: string | null; address?: string | null; city?: string | null; postal?: string | null } = {}) => ({
   id, name: `Business ${id}`, domain: null, phone_e164: null, website: null, address: null, city: null, postal: null, ...over,
@@ -37,4 +37,23 @@ test("a chain of keys joins: a domain to a number to another domain", () => {
     rec(3, { domain: "a.example", phone_e164: "+18135550111" }),
   ]);
   expect(groups.map((g) => g.map((r) => r.id).sort())).toEqual([[1, 2, 3]]);
+});
+
+// Fix round 1 (EN448, review I2): a platform's or a site builder's shared host is never a business's identity (Overture cuts a website to
+// its origin, so facebook.com/joes is facebook.com), and a business's site is its own one among its records.
+test("a shared host is never a key: two Facebook-only businesses stay two, and a Facebook record joins a real site by its number only", () => {
+  expect(dedupeKey(rec(1, { domain: "facebook.com", phone_e164: "+18135550101" }))).toBe("phone:8135550101");
+  for (const domain of ["www.facebook.com", "m.facebook.com", "instagram.com", "yelp.com", "sites.google.com", "linktr.ee", "wixsite.com", "joes.weebly.com", "godaddysites.com"]) {
+    expect(dedupeKey(rec(9, { domain })), domain).toBe("record:9");
+  }
+  expect(dedupeKey(rec(2, { domain: "joesplumbing.wixsite.com" }))).toBe("domain:joesplumbing.wixsite.com"); // a builder's own subdomain is the business's
+  const groups = dedupe([
+    rec(1, { domain: "facebook.com", website: "https://www.facebook.com", phone_e164: "+18135550101", city: "Tampa", postal: "33602" }),
+    rec(2, { domain: "facebook.com", website: "https://www.facebook.com", phone_e164: "+18135550102" }),
+    rec(3, { domain: "coolbreeze-ac.example", website: "https://coolbreeze-ac.example", phone_e164: "+18135550101" }),
+  ]);
+  expect(groups.map((g) => g.map((r) => r.id))).toEqual([[1, 3], [2]]);
+  expect(siteOf(groups[0]!)).toBe("https://coolbreeze-ac.example"); // its own site, though the Facebook record leads
+  expect(siteOf(groups[1]!)).toBe("https://www.facebook.com"); // only a platform: the pipeline counts it as no site
+  expect(siteOf([rec(4)])).toBeNull();
 });

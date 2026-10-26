@@ -62,14 +62,15 @@ test("once the time budget is used no job starts, and each one left is reported 
 
 test("the registry holds the import, callback, dnc, find and expire jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire)", () => {
   expect(JOB_NAMES).toEqual(["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"]);
-  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "find", "expire"]);
+  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find"]); // expire before find (fix round 1, m7): find may use 150 s
 });
 
-// Task R6a-5: find is due every minute (findDay sets each run's pull once a weekday from 05:00 in the run's zone); expire at 03:15 UTC.
-test("find is due every minute, expire at 03:15 UTC only", async () => {
+// Task R6a-5: find is due every minute (findDay sets each run's pull once a weekday from 05:00 in the run's zone). Fix round 1 (EN448, m7):
+// expire is due every minute from 03:15 to 04:14 UTC (outbound_expire is idempotent), so a late or missed minute never skips a day.
+test("find is due every minute, expire from 03:15 to 04:14 UTC", async () => {
   expect(await JOBS.find!.due(new Date("2026-10-25T08:07:00Z"), admin)).toBe(true);
-  expect(await JOBS.expire!.due(new Date("2026-10-26T03:15:00Z"), admin)).toBe(true);
-  for (const at of ["2026-10-26T03:14:00Z", "2026-10-26T03:16:00Z", "2026-10-26T15:15:00Z"]) expect(await JOBS.expire!.due(new Date(at), admin)).toBe(false);
+  for (const at of ["2026-10-26T03:15:00Z", "2026-10-26T03:16:00Z", "2026-10-26T03:59:00Z", "2026-10-26T04:14:59Z"]) expect(await JOBS.expire!.due(new Date(at), admin), at).toBe(true);
+  for (const at of ["2026-10-26T03:14:59Z", "2026-10-26T04:15:00Z", "2026-10-26T15:15:00Z"]) expect(await JOBS.expire!.due(new Date(at), admin), at).toBe(false);
 });
 
 // EN430: the worker route's cold start and the other jobs never pay for DuckDB's native module; only the import loads it, when it runs.

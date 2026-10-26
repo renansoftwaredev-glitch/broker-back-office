@@ -28,8 +28,8 @@ export const JOBS: Partial<Record<JobName, Job>> = {
   import: importJob,
   callback: callbackJob, // Task R6a-6: the 48-hour call-back watch
   dnc: dncJob, // Task R6a-6: the do-not-call lists' age
+  expire: expireJob, // Task R6a-5: leads never contacted, after 90 days (before find: fix round 1, m7)
   find: findJob, // Task R6a-5: the daily finding pipeline
-  expire: expireJob, // Task R6a-5: leads never contacted, after 90 days
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */
