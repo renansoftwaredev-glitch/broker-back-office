@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(73);
+select plan(77);
 
 -- Self-contained: every agency and the platform's do-not-call lists deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -59,12 +59,18 @@ insert into outbound_leads (client_id, run_id, company_id, contact_id, state, au
          case when k.first_name = 'TxPlace' then array[(select id from private.place_records where source_id = 'gers-tx')] else '{}' end
   from contacts k join outbound_runs r on r.client_id = k.client_id join companies co on co.client_id = k.client_id
   where k.first_name not in ('Plain', 'PlainLate');
+-- the booked prospect's business has a light audit (R6a-3: it takes no person's additions)
+insert into companies (client_id, name) select id, 'Gulf Air' from clients where name = 'A';
+insert into business_audits (client_id, company_id, url, mode) select client_id, id, 'https://gulfair.example', 'light' from companies where name = 'Gulf Air';
+update outbound_leads set audit_id = (select id from business_audits where mode = 'light')
+  where contact_id = (select id from contacts where first_name = 'Booked');
 insert into appointments (client_id, contact_id, title, starts_at, ends_at)
   select client_id, id, 'Discovery call', now() + interval '1 day', now() + interval '1 day 30 minutes' from contacts where first_name = 'Booked';
 
 create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
-       (select id from phone_numbers) as num, (select id from business_audits) as audit,
+       (select id from phone_numbers) as num, (select id from business_audits where mode = 'full') as audit,
+       (select id from business_audits where mode = 'light') as light,
        (select id from vault_documents) as doc,
        '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as d;
 create temp table ids (k text primary key, id bigint);
@@ -275,6 +281,13 @@ reset role;
 select is((select count(*)::int from business_audit_tests), 0, 'is no test of the business: its row goes');
 select is(pg_temp.outcome('fl_sales', 'connected'), null, 'a sales call logs nothing on the audit');
 reset role;
+select ok(pg_temp.ended('booked_test', pg_temp.start('Booked', 'test')), 'a test call to a lead whose audit is a light one');
+reset role;
+select is(pg_temp.outcome('booked_test', 'no_answer'), null, 'logs nothing on it: a light audit takes no additions (R6a-3)');
+reset role;
+select is((select count(*)::int from business_audit_tests where audit_id = (select light from fx)), 0, 'no test row on the light audit');
+select is((select count(*)::int from lead_facts f join outbound_leads l on l.id = f.lead_id join contacts k on k.id = l.contact_id
+           where f.kind = 'test_call' and k.first_name = 'Booked'), 1, 'the lead''s fact all the same');
 
 -- ---------------------------------------------------------------- the call-back watch (service role)
 

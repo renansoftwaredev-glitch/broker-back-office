@@ -18,8 +18,8 @@
 --    dialer has no voicemail drop, so a test call leaves none.
 --  * call_outcome_set (newest body: 20261017212339_calls_outbound.sql; dropped and created, same arguments, now returning jsonb): a sixth
 --    outcome, do_not_call ("Do not call"), writes a client phone block through private.outreach_block_write (EN428 C29). A test call's
---    outcome is logged on its lead's open audit through business_audit_test_log (the audit tool's person-check log; a wrong number removes
---    it again) with the call on the row (business_audit_tests.call_id), and on the lead's facts (kind test_call); it returns the audit so
+--    outcome is logged on its lead's open full audit through business_audit_test_log (the audit tool's person-check log; a light audit
+--    takes no additions; a wrong number removes it again) with the call on the row (business_audit_tests.call_id), and on the lead's facts (kind test_call); it returns the audit so
 --    the action rebuilds that audit's findings.
 --  * The registry (private.dnc_imports, dnc_numbers, dnc_lists; no API grant): an owner of Trifecta's own account uploads the lists Renan's
 --    SAN downloads (dnc_import_start, _add in chunks, _finish); a finished upload replaces its area codes' numbers. dnc_list_status reads
@@ -367,8 +367,9 @@ begin
   insert into public.lead_facts (client_id, lead_id, kind, value, source_kind, recorded_by)
   values (c.client_id, v_lead, 'test_call', jsonb_build_object('call_id', c.id, 'outcome', p_outcome, 'placed_at', coalesce(c.started_at, c.created_at)),
           'person', (select auth.uid()));
-  if v_audit is null or not exists (select 1 from public.business_audits a where a.id = v_audit and a.client_id = c.client_id and a.status in ('running', 'review')) then
-    return null; -- a reviewed audit takes no new rows
+  if v_audit is null or not exists (select 1 from public.business_audits a
+                                    where a.id = v_audit and a.client_id = c.client_id and a.mode = 'full' and a.status in ('running', 'review')) then
+    return null; -- a reviewed audit, and a light one (20261026035730_business_audit_light.sql), take no new rows
   end if;
   -- the audit's words for what happened; a wrong number was no test of this business
   v_result := case p_outcome when 'no_answer' then 'rang_out' when 'left_voicemail' then 'voicemail' when 'wrong_number' then null else 'answered_live' end;
