@@ -73,7 +73,8 @@ type SiteRead =
   | { code: null; pages: ParsedPage[]; partial: string[]; shas: Map<string, string>; read: { url: string; status: number; code: string | null }[];
       https: { used: boolean; certificate_ok: boolean; redirects_to_https: boolean | null; hsts: boolean }; googlebotBlocked: boolean; at: string };
 
-async function readSite(reader: Reader, start: string, notAfter: number): Promise<SiteRead> {
+// Exported for Task R6a-4's measure of the doubled fetch (EN428 C26): the finder reads a site, then the light audit reads it again here.
+export async function readSite(reader: Reader, start: string, notAfter: number): Promise<SiteRead> {
   const home = await reader.page(start, notAfter);
   if (!home.html) return { code: home.code ?? `READER_HTTP_${home.status}`, at: home.fetched_at, url: home.final_url };
   const pages = [parsePage(home.final_url, home.html)];

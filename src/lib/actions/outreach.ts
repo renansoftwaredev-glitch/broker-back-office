@@ -10,6 +10,7 @@ import { normalizePhone } from "@/lib/contacts/phone";
 import type { Json } from "@/lib/database.types";
 import { isFreeMail } from "@/lib/outreach/free-mail";
 import { BLOCK_KINDS, EMAIL_MODES, RUN_KINDS, RUN_SOURCES, RUN_STATUSES, SKIP_REASONS, STATE_SETTINGS } from "@/lib/outreach/types";
+import { bannedWordIn } from "@/lib/outreach/words";
 import { attempt, begin, blankText, dbFailure, fail, optionalDay, recordId, requiredText } from "./common";
 import type { ActionResult } from "./result";
 
@@ -21,9 +22,11 @@ const done = <T>(data: T): ActionResult<T> => {
 // The generated types call every argument non-null; null is "none" to these functions.
 const orNull = <T>(value: T | null | undefined) => (value ?? null) as T;
 
+// Task R6a-4 (EN424, EN428 C16): an area's name can fill intro_local ("around {area}"), so it may hold no word outreach never uses
+const AREA_WORD = `This name has a word outreach never uses. Use the county's name instead, for example "Hillsborough County".`;
 const area = z.object({
   key: z.string().regex(/^[a-z0-9-]{1,60}$/, "Choose an area"),
-  name: requiredText("Name the area", 100),
+  name: requiredText("Name the area", 100).refine((name) => bannedWordIn(name) === null, AREA_WORD),
   state: z.string().regex(/^[A-Z]{2}$/, "Choose the area's state"),
 });
 

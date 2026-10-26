@@ -52,6 +52,16 @@ test("a run without a name, with a bad area, trade, strength or reviewer is refu
   expect(fake.calls).toEqual([]);
 });
 
+// Task R6a-4 (EN424, EN428 C16): an area's name can fill intro_local ("around {area}"), so a name with a word outreach never uses is refused at
+// save, and the county's name is offered instead
+test("an area named with a word outreach never uses is refused before any call, and the county name is offered", async () => {
+  const profitPark = { ...run, areas: [{ key: "profit-park", name: "Profit Park", state: "GA" }] };
+  expect(await saveRun(profitPark)).toMatchObject({
+    ok: false, fieldErrors: { "areas.0.name": "This name has a word outreach never uses. Use the county's name instead, for example \"Hillsborough County\"." },
+  });
+  expect(fake.calls).toEqual([]);
+});
+
 test.each(["OB001", "OB005", "OB017", "CR038", "PL001"])("saveRun: %s maps to its message", async (code) => {
   fake.fail("rpc.outbound_run_save", failure(code));
   expect(await saveRun(run)).toEqual({ ok: false, error: CODE_MESSAGES[code] });

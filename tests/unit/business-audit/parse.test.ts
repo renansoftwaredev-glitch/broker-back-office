@@ -36,6 +36,17 @@ test("the text is what a visitor sees: no head, script, style, noscript or templ
   expect(text).not.toMatch(/\s{2}/);
 });
 
+// Task R6a-4: the addresses a page holds outside its text, for the finder: mailto links (before any "?") and Cloudflare-protected ones, still
+// encoded (the link's fragment, or a data-cfemail attribute)
+test("parsePage keeps mailto addresses and Cloudflare-protected ones apart from the links", () => {
+  const page = parsePage("https://harbor-air.example/contact", `<a href="mailto:Office%40Harbor-Air.example?subject=Hi">Email</a>
+    <a href="/cdn-cgi/l/email-protection#5a353c">[email protected]</a><span class="__cf_email__" data-cfemail="23474a">[email protected]</span>
+    <a href="mailto:">empty</a>`);
+  expect(page.mailto).toEqual(["Office@Harbor-Air.example"]);
+  expect(page.cf_emails).toEqual(["5a353c", "23474a"]);
+  expect(parsePage("https://lumen.example/", html)).toMatchObject({ mailto: ["hello@lumen.example"], cf_emails: [] });
+});
+
 test("the text is capped at 200 KB, and a page with nothing in it reads as empty", () => {
   const long = parsePage("https://lumen.example/", `<p>${"word ".repeat(100_000)}</p>`);
   expect(long.text.length).toBeLessThanOrEqual(200 * 1024);

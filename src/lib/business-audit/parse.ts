@@ -14,6 +14,8 @@ export type ParsedPage = {
   forms: number;
   tel: string[];
   sms: string[];
+  mailto: string[]; // Task R6a-4: the address part of each mailto link (before any "?"), as written
+  cf_emails: string[]; // Task R6a-4: Cloudflare-protected addresses, still encoded (an email-protection link's fragment, a data-cfemail value)
   text: string;
   json_ld_types: string[];
   local_business: { name: boolean; address: boolean; phone: boolean } | null;
@@ -88,7 +90,8 @@ const whole = (l: Local | null) => Boolean(l?.name && l.address && l.phone);
 
 export function parsePage(url: string, html: string): ParsedPage {
   const page: ParsedPage = {
-    url, title: null, description: null, h1: [], robots_meta: null, links: [], script_hosts: [], iframe_hosts: [], forms: 0, tel: [], sms: [], text: "",
+    url, title: null, description: null, h1: [], robots_meta: null, links: [], script_hosts: [], iframe_hosts: [], forms: 0, tel: [], sms: [], mailto: [],
+    cf_emails: [], text: "",
     json_ld_types: [], local_business: null,
   };
   const texts: string[] = [];
@@ -109,6 +112,8 @@ export function parsePage(url: string, html: string): ParsedPage {
       const tag = node.tagName;
       if ((attr(node, "itemtype") ?? "").split(/\s+/).some((t) => LOCAL_TYPES.has(schemaType(t)))) microLocal = true;
       for (const prop of (attr(node, "itemprop") ?? "").split(/\s+/)) if (prop) props.add(prop);
+      const cfemail = attr(node, "data-cfemail");
+      if (cfemail) page.cf_emails.push(cfemail);
       if (tag === "title" && page.title === null) page.title = textOf(node) || null;
       else if (tag === "meta") {
         const name = attr(node, "name")?.toLowerCase();
@@ -141,7 +146,11 @@ export function parsePage(url: string, html: string): ParsedPage {
         const target = resolve(attr(node, "href") ?? "", url);
         if (target?.protocol === "tel:") page.tel.push(decoded(target.href.slice("tel:".length)));
         else if (target?.protocol === "sms:") page.sms.push(decoded(target.href.slice("sms:".length).split("?")[0]!));
-        else if (target && (target.protocol === "https:" || target.protocol === "http:")) {
+        else if (target?.protocol === "mailto:") {
+          const to = decoded(target.href.slice("mailto:".length).split("?")[0]!);
+          if (to) page.mailto.push(to);
+        } else if (target && (target.protocol === "https:" || target.protocol === "http:")) {
+          if (target.pathname.endsWith("/cdn-cgi/l/email-protection") && target.hash.length > 1) page.cf_emails.push(target.hash.slice(1));
           target.hash = "";
           page.links.push({ href: target.href, text: textOf(node) });
         }
