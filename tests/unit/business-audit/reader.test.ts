@@ -230,7 +230,8 @@ test.each(["https://linktr.ee/lumenspa", "https://www.angi.com/companylist/us/tx
   });
 
 test("a business's own site on a site builder's subdomain is read", async () => {
-  for (const url of ["https://lumen.wixsite.com/spa", "https://lumen.weebly.com/", "https://lumen.squarespace.com/"]) {
+  // carry C214: the builders a full audit meets most (Wix, GoDaddy, Square, Weebly) and Squarespace
+  for (const url of ["https://lumen.wixsite.com/spa", "https://lumen.godaddysites.com/", "https://lumen.square.site/", "https://lumen.weebly.com/", "https://lumen.squarespace.com/"]) {
     expect((await setup({ [url]: { status: 200, body: "<p>ok</p>" } }).reader.page(url)).code, url).toBeNull();
   }
 });

@@ -138,6 +138,23 @@ test("a plain address that never answers gives no 'did not send visitors' findin
   expect(keys).not.toContain("no_https_redirect");
 });
 
+// Carry C214 (after R6a-5's one shared-host list, EN451): a person's full audit still reads a business's own site on a site builder's
+// subdomain; only the builder's bare domain, directories, link pages and social hosts are refused (the start path has no host rule).
+test("a full audit reads a business's own site on a site builder's subdomain", { timeout: 90_000 }, async () => {
+  for (const origin of ["https://lumen.wixsite.com", "https://lumen.godaddysites.com", "https://lumen.square.site", "https://lumen.weebly.com"]) {
+    site.pages.clear();
+    site.asked.length = 0;
+    site.pages.set(`${origin}/robots.txt`, { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: *\nAllow: /\n" });
+    site.html(`${origin}/`, `<html><head><title>Lumen Aesthetics</title></head><body><h1>Lumen Aesthetics</h1>${TEXT}</body></html>`);
+    const id = await audit(`${origin}/`);
+    await runAuditWorker({ admin, services: auditServices(), slow: false });
+    expect(site.asked.map((a) => a.url), origin).toContain(`${origin}/`);
+    const status = await checks(id);
+    expect(status.basics, origin).toBe("done");
+    expect(Object.values(status).filter((s) => s.includes("PLATFORM")), origin).toEqual([]);
+  }
+});
+
 test("a robots-closed home page gets no page fetch and no speed call", { timeout: 60_000 }, async () => {
   lumen();
   site.pages.set("https://lumen.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: TrifectaAuditBot\nDisallow: /\n" });
