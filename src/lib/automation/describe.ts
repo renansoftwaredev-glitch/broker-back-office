@@ -389,6 +389,7 @@ export const REASON_TEXT: Record<string, string> = {
   OUTREACH_STEP_GONE: "the step this email was written for is no longer in the workflow",
   OUTREACH_NO_DRAFT: "both tries to write this email failed, so there is nothing to approve; write it by hand on the Prospecting page",
   STRUCTURE: "the email does not fit its structure",
+  OB010: "the email was not exactly the text that passed both checks, or had no sending mailbox or footer", // Task R6c-1: message_begin
   OB020: "the sending name has a word prospecting email never uses (Settings, Data sources)",
   OB024: "the email has not passed both checks",
   OB025: "a prospecting email is approved on the Prospecting page, where both checks show",
