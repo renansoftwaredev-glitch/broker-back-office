@@ -2,12 +2,18 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(77);
 
--- Self-contained: every agency and the platform's do-not-call lists deleted inside this file's transaction, put back by the rollback.
+-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
     raise exception 'run inside the test file''s transaction';
   end if;
   delete from public.agencies;
+end $$;
+-- the platform's do-not-call lists too, under the same guard
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
   delete from private.dnc_lists;
   delete from private.dnc_imports;
 end $$;
