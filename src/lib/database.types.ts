@@ -3929,7 +3929,7 @@ isOneToOne: false
 { Args: { "p_id": number,"p_notes": string }; Returns: undefined
                            },
 "appointment_reassign":
-{ Args: { "p_id": number,"p_member": string }; Returns: undefined
+{ Args: { "p_anyway"?: boolean,"p_id": number,"p_member": string,"p_reason"?: string }; Returns: undefined
                            },
 "appointment_record":
 { Args: { "p_client_id": number,"p_contact": number,"p_deal"?: number,"p_minutes": number,"p_notes"?: string,"p_starts_at": string,"p_title": string }; Returns: number
