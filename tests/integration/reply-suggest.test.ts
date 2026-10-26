@@ -45,7 +45,8 @@ const HIPAA_PACK = `r4c1-med-${randomUUID().slice(0, 6)}`;
 
 const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
 const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
-const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18) ?? "America/Chicago";
+// R6a-6 review M5: up to 17:59, so a time an hour on stays before 20:00 there even when seconds pass before it is taken (as calls-outbound.test.ts)
+const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 17) ?? "America/Chicago";
 
 type Thread = { clientId: number; contactId: number; conversationId: number; number: string };
 // A client texting through its own Twilio (mock) account, a contact who agreed to texts, their text in (with a card number), a failed text
@@ -212,8 +213,8 @@ test("editing a suggestion sent later: new words make it edited; a new time alon
   const t = await thread("Suggest edit");
   session.client = owner.client;
   const { text, proof } = ((await suggestReply({ conversationId: t.conversationId, channel: "sms" })) as { data: { text: string; proof: string } }).data;
-  // C184: both times inside the contact's open hours. openZone() puts the contact where it is 12:00-18:59 now, so an hour on is at most
-  // 19:59 there and half an hour on at most 19:29, inside 09:00-20:00 (and after Sunday's 12:00). Two hours on, as before, reached 20:xx
+  // C184: both times inside the contact's open hours. openZone() puts the contact where it is 12:00-17:59 now, so an hour on is at most
+  // 18:59 there and half an hour on at most 18:29, inside 09:00-20:00 (and after Sunday's 12:00). Two hours on, as before, reached 20:xx
   // when the contact's zone was at 18:xx (Honolulu, from about 11 PM Chicago), the edit got its quiet-hours answer and nothing was saved.
   const at = isoToWallClock(new Date(Date.now() + 3_600_000).toISOString(), "UTC");
   const later = isoToWallClock(new Date(Date.now() + 1_800_000).toISOString(), "UTC");
