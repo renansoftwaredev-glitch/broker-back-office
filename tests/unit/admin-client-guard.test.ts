@@ -414,6 +414,14 @@ test("the lead engine's audit entry points are called only from the audit's serv
   expect(callers.sort()).toEqual(AUDIT_ENGINE_ENTRY_POINTS.map((name) => `src/lib/business-audit/server.ts: db.rpc("${name}"`));
 }, 30_000); // reads every src file, as the allow-list test does
 
+// Task R6b-1 (EN428 C4, C5): outreach_check_save, the checks' one writer (service role only, revoked from members), is named in one place,
+// the checks seam's saveCheck, through the scopedDb its caller hands in; buildFactSheet reads through that scopedDb too (no admin client).
+test("outreach_check_save is called only from the checks seam, through scopedDb", () => {
+  const mentions = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts")
+    .flatMap((f) => (readFileSync(f, "utf8").match(/\b\w+\.rpc\("outreach_check_save"|outreach_check_save/g) ?? []).map((m) => `${f}: ${m}`));
+  expect(mentions).toEqual(['src/lib/outreach/checks-pipeline.ts: db.rpc("outreach_check_save"']);
+}, 30_000);
+
 // Audit Task 10: the audit actions' service-role uses: the two signed addresses. The findings go through scopedDb for the audit's client.
 const AUDIT_ACTION_DIRECT_CALLS = [
   "src/lib/actions/business-audits.ts: storage (not a literal name)", // beginEvidenceUpload: <client>/<audit>/<uuid>.<ext>, after openAudit

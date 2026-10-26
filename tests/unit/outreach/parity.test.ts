@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { FREE_MAIL_DOMAINS } from "@/lib/outreach/free-mail";
+import { OB_WORDS_FL } from "@/lib/outreach/words";
 
 const json = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 const freeMail = json("tests/fixtures/outreach/free-mail.json");
@@ -26,6 +27,14 @@ test("the pgTAP file checks private.free_mail_domains() against the same list", 
 
 test("the pgTAP file checks private.email_canonical() against addresses.json", () => {
   expect(literal("addresses")).toEqual(addresses);
+});
+
+// Task R6b-1 (EN428 C8): the one SQL copy of OB_WORDS_FL, private.ob_words(), is checked by pgTAP against this literal, in order
+test("the pgTAP file checks private.ob_words() against OB_WORDS_FL, in order", () => {
+  const sql = readFileSync("supabase/tests/outreach_checks.test.sql", "utf8");
+  const found = sql.match(/\$ob_words\$(.*?)\$ob_words\$/);
+  expect(found, "no $ob_words$ literal in outreach_checks.test.sql").not.toBeNull();
+  expect(JSON.parse(found![1]!)).toEqual(OB_WORDS_FL);
 });
 
 // fix round 1, M4: the canonical form is JavaScript's own trim and lower case, then no trailing dot, so a TS copy built on them

@@ -157,7 +157,7 @@ test("turning a state setting on without its document is refused before any call
 });
 
 // EN374, EN405, EN429: each lead engine code reads in plain words, with no AI, tool or vendor name; OB006-OB009 are reserved (EN428 C30)
-test.each(["OB001", "OB002", "OB003", "OB004", "OB005", "OB017", "OB018"])("%s has plain words", (code) => {
+test.each(["OB001", "OB002", "OB003", "OB004", "OB005", "OB017", "OB018", "OB020"])("%s has plain words", (code) => {
   expect(CODE_MESSAGES[code]).toMatch(/^[A-Z].+\.$/);
   expect(CODE_MESSAGES[code]).not.toMatch(/\b(AI|Claude|Anthropic|Overture|OpenStreetMap|Google|Apollo|Gmail)\b/);
 });
@@ -169,4 +169,9 @@ test("OB001 says prospecting is Trifecta's own account's only", () => {
 
 test("OB006 to OB009 are reserved, not used", () => {
   for (const code of ["OB006", "OB007", "OB008", "OB009"]) expect(Object.hasOwn(CODE_MESSAGES, code)).toBe(false);
+});
+
+// Task R6b-1 (EN424): the spec's words for a sending name with a listed word
+test("OB020 asks for a sending name with none of the restricted words", () => {
+  expect(CODE_MESSAGES.OB020).toBe("Prospecting email needs a sending name with none of the restricted words. Check Settings → Data sources.");
 });

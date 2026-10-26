@@ -241,6 +241,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB021: "This number is on the national do-not-call list, so it is not called for sales. It can still be emailed.",
   OB022: "Sales calls to this area code wait for a do-not-call list downloaded in the last 31 days. An owner uploads it in Settings, Phone numbers.",
   OB023: "Prospecting calls go out from 8 a.m. to 9 p.m. where the business is. If its time zone is missing, set it on the contact.",
+  // Task R6b-1 (EN424): the company-facts loader refuses a sending name with a listed word; R6c-1's send gate raises it too
+  OB020: "Prospecting email needs a sending name with none of the restricted words. Check Settings → Data sources.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

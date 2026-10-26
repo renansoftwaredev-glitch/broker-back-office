@@ -263,6 +263,9 @@ insert into outbound_leads (client_id, run_id, state) select client_id, id, 'che
 insert into lead_facts (client_id, lead_id, kind, value, source_kind) select client_id, id, 'site', '{}', 'site' from outbound_leads;
 insert into lead_signals (client_id, lead_id, kind, strength) select client_id, id, 'no_booking', 3 from outbound_leads;
 insert into outbound_seen (client_id, key_kind, key_hash, lead_id, reason) select client_id, 'domain', sha256(('access' || id)::bytea), id, 'not_finished' from outbound_leads;
+-- Task R6b-1: a lead's first-email check (written by outreach_check_save only)
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result)
+  select client_id, id, 'draft', 1, 1, repeat('a', 64), '{}', 'Trifecta', 'passed' from outbound_leads;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
