@@ -30,9 +30,9 @@ async function at375(page: Page, what: string) {
   await axe(page);
   await page.setViewportSize({ width: 1440, height: 900 });
 }
-async function tabTo(page: Page, matches: (el: { tag: string; text: string; day: string | null; id: string; label: string; pressed: string | null }) => boolean, max = 80) {
+async function tabTo(page: Page, matches: (el: { tag: string; text: string; day: string | null; id: string; label: string; pressed: string | null }) => boolean, max = 80, key = "Tab") {
   for (let i = 0; i < max; i++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
     const el = await page.evaluate(() => {
       const a = document.activeElement as HTMLElement | null;
       return {
@@ -148,8 +148,20 @@ test.describe.serial("after a booking", () => {
     // Tab to the month's day, Enter, Tab to a time other than the booking's own (the list offers it, C210), Enter, Continue, then the move
     const own = sql<{ day: string; time: string }>(`select to_char(starts_at at time zone 'America/New_York', 'YYYY-MM-DD') as day,
       to_char(starts_at at time zone 'America/New_York', 'FMHH12:MI AM') as time from appointments where calendar_id = ${calendarId}`)[0]!;
-    let day: string | null = null;
+    let day = null as string | null;
     await tabTo(page, (el) => (day = el.day) !== null);
+    // review m10: late in the afternoon the booking's own day offers only its own time, so the move always goes to another day: the next
+    // one, or the next month's first open day when the booking is on the month's last day
+    if (day === own.day) {
+      await page.keyboard.press("ArrowRight");
+      day = await page.evaluate(() => document.activeElement?.getAttribute("data-day") ?? null);
+      if (day === own.day) {
+        await tabTo(page, (el) => el.label === "Next month", 80, "Shift+Tab");
+        await page.keyboard.press("Enter");
+        await tabTo(page, (el) => (day = el.day) !== null);
+      }
+    }
+    expect(day).not.toBe(own.day);
     await page.keyboard.press("Enter");
     await tabTo(page, (el) => /^\d{1,2}:\d{2} (AM|PM)$/.test(el.text) && !(day === own.day && el.text === own.time));
     const label = await page.evaluate(() => (document.activeElement as HTMLElement).innerText.trim());
