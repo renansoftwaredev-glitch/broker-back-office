@@ -7,13 +7,14 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 // `reply` (Audit Task 11): when set, it answers a request instead (its body and status), so a test can return web search usage and
-// citations, or refuse a model; null falls through to the default answer.
+// citations, or refuse a model; null falls through to the default answer. It may answer later (a promise: a slow model, Task R6b-2 fix round 1).
+type MockReply = { status: number; body: unknown } | null;
 export type AnthropicMock = {
   url: string;
   answer: Record<string, string>;
   requests: { model: string }[];
   bodies: string[];
-  reply: ((body: Record<string, unknown>) => { status: number; body: unknown } | null) | null;
+  reply: ((body: Record<string, unknown>) => MockReply | Promise<MockReply>) | null;
   close(): Promise<void>;
 };
 
@@ -38,7 +39,7 @@ export async function startAnthropicMock({ port = 0, keepBodies = false }: { por
     const body = JSON.parse(raw) as { model: string };
     mock.requests.push({ model: body.model });
     if (keepBodies) mock.bodies.push(raw);
-    const own = mock.reply?.(body as Record<string, unknown>) ?? null;
+    const own = (await mock.reply?.(body as Record<string, unknown>)) ?? null;
     if (own) {
       response.writeHead(own.status, { "content-type": "application/json" });
       return void response.end(JSON.stringify(own.body));

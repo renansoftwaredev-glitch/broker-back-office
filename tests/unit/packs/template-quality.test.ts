@@ -78,7 +78,8 @@ const TYPES: Record<string, Type> = {
   low_star_review_alert: "internal",
   late_cancel_refill: "internal",
   // Task R6b-2 (lead engine spec rev 8 "Sequences"): Trifecta's prospecting sequence, and the clients' win-back of 2 emails 5 business days
-  // apart (the bar's reactivation: 2 emails; its win-back allows 1)
+  // apart. Fix round 1 (review M9): the bar's win-back allows 2 emails now, as the spec asks; winback_2 is linted as a reactivation because
+  // it is started once for a list (winback_start, one at a time per template), not per contact, so the ask-once tag (Q15) is not its guard
   prospecting_3: "outreach",
   winback_2: "reactivation",
 };
@@ -123,7 +124,7 @@ const CAPS: Partial<Record<Type, Cap>> = {
   renewal: { sms: 1, email: 2, call: 0 },
   nurture: { sms: 1, email: 2, call: 0, perMonth: true },
   reactivation: { sms: 1, email: 2, call: 1 },
-  win_back: { sms: 1, email: 1, call: 1 },
+  win_back: { sms: 1, email: 2, call: 1 }, // fix round 1 (review M9): the spec's "Win-back, 2 emails"
   referral: { sms: 1, email: 1, call: 0 },
   rebook: { sms: 1, email: 1, call: 1 }, // [A], as a win-back
   service_reminder: { sms: 1, email: 1, call: 1 }, // [A]

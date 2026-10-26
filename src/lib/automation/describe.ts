@@ -387,6 +387,7 @@ export const REASON_TEXT: Record<string, string> = {
   OUTREACH_NOT_APPROVED: "the lead's first email is not approved with both checks passed, so nothing was sent",
   OUTREACH_NO_TIME: "there was no time left to write the email again, so it tries again in a minute",
   OUTREACH_STEP_GONE: "the step this email was written for is no longer in the workflow",
+  OUTREACH_NO_DRAFT: "both tries to write this email failed, so there is nothing to approve; write it by hand on the Prospecting page",
   STRUCTURE: "the email does not fit its structure",
   OB020: "the sending name has a word prospecting email never uses (Settings, Data sources)",
   OB024: "the email has not passed both checks",

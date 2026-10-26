@@ -23,7 +23,7 @@ import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { AI_TIMEOUT_MS, AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
-import { type ChecksResult, saveCheck } from "@/lib/outreach/checks-pipeline";
+import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { CompanyFactError } from "@/lib/outreach/company-facts";
 import { actionSpec, type AiInputKey, aiLabels, aiTag } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
@@ -34,7 +34,7 @@ import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor, renewalRetryState } from "./executors";
 import { changeLinks } from "@/lib/booking/links";
-import { approvedFirstEmail, leadOfRun, OutreachDraftError, type OutreachStep, outreachContext, writeOutreachDraft } from "./outreach-draft";
+import { approvedFirstEmail, demoStructure, leadOfRun, OutreachDraftError, type OutreachStep, outreachContext, writeOutreachDraft } from "./outreach-draft";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
@@ -1097,11 +1097,12 @@ async function aiFailed(ctx: StepContext, node: ActionNode, spec: ActionSpec, fa
 // Task R6b-2 (EN428 C3, C5, C11): ai_draft in outreach mode, a prospecting email for one step of Trifecta's sequence, for the run's lead (its
 // contact's lead in the prospecting run whose workflow this is; none: OUTREACH_NO_LEAD). Step 1 takes the lead's first email as a person
 // approved it with the lead (approvedFirstEmail; none: OUTREACH_NOT_APPROVED) and calls no model: its text is the draft and the approved text
-// at once (EN23 holds: the send step sends exactly that). Steps 2 and 3 pass the AI checks, then write and check a draft in at most 2 attempts
-// (outreach-draft.ts), store it as the check of (run, step, visit) and put its text in the draft vars for the approval after it, which only
-// outreach_draft_approve decides (enrollment_approve refuses it, OB025). A second attempt starts only with time for it before the platform
-// stops the tick (AI_TIMEOUT_MS inside ROUTE_SLACK_MS past the claims' deadline); else the run holds a minute and the step starts again.
-// Logs keep codes, ids, the model and token counts, never a prompt, a fact or a draft.
+// at once (EN23 holds: the send step sends exactly that). Steps 2 and 3 pass the AI checks, then write and check a draft in at most 2 model
+// calls in all (outreach-draft.ts; fix round 1, Ruling EN450: across runs, ticks and retries, each saved as the check of (run, step, visit)
+// as it comes) and put the draft's newest revision in the draft vars for the approval after it, which only outreach_draft_approve decides
+// (enrollment_approve refuses it, OB025). A second call starts only with time for it before the platform stops the tick (AI_TIMEOUT_MS
+// inside ROUTE_SLACK_MS past the claims' deadline); else the run holds a minute and resumes at attempt 2. A demo agency's draft is written
+// without the model (review M4; runAi's demo rule). Logs keep codes, ids, the model and token counts, never a prompt, a fact or a draft.
 const ROUTE_SLACK_MS = 20_000; // the engine route's 60 s, less the 35 s of claims, less 5 s to write the result
 async function runOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
   const { run } = ctx;
@@ -1121,33 +1122,43 @@ async function runOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 
   const facts = await aiReady(ctx, node, spec);
   if (!facts) return;
-  if (!aiConfigured(ctx.providers.ai)) return fail(ctx, node, spec, "AI_NOT_CONFIGURED");
-  let result: ChecksResult;
+  if (!ctx.demo && !aiConfigured(ctx.providers.ai)) return fail(ctx, node, spec, "AI_NOT_CONFIGURED");
+  const key = { kind: "draft" as const, enrollmentId: run.id, nodeId: node.id, visitNo: run.visit_no };
+  let draft: { subject: string | null; body: string | null };
   try {
     const context = await outreachContext(ctx.db, leadId, step, { now: new Date(ctx.now) });
-    if (!(await takeReply(ctx, facts))) return fail(ctx, node, spec, "AI_REPLIES_USED_UP");
-    const deadline = ctx.deadline;
-    ({ result } = await writeOutreachDraft({
-      ...context,
-      step,
-      guardrails: facts.never,
-      client: ctx.providers.ai,
-      spend: (usage) => aiSpent(ctx, usage),
-      canRetry: () => deadline === undefined || Date.now() + AI_TIMEOUT_MS <= deadline + ROUTE_SLACK_MS,
-      log: { info: (message: string, detail: unknown) => ctx.log.info?.(`engine: ${message}`, detail) },
-      ids: { runId: run.id, nodeId: node.id, clientId: run.client_id },
-    }));
+    if (ctx.demo) {
+      const result = await runChecks({ structure: demoStructure(context), ...context });
+      await saveCheck(ctx.db, { leadId, key, result });
+      draft = { subject: result.rendered!.subject, body: result.rendered!.body };
+    } else {
+      const deadline = ctx.deadline;
+      draft = await writeOutreachDraft({
+        ...context,
+        db: ctx.db,
+        leadId,
+        key,
+        step,
+        guardrails: facts.never,
+        client: ctx.providers.ai,
+        spend: (usage) => aiSpent(ctx, usage),
+        canRetry: () => deadline === undefined || Date.now() + AI_TIMEOUT_MS <= deadline + ROUTE_SLACK_MS,
+        beforeFirstCall: () => takeReply(ctx, facts),
+        log: { info: (message: string, detail: unknown) => ctx.log.info?.(`engine: ${message}`, detail) },
+        ids: { runId: run.id, nodeId: node.id, clientId: run.client_id },
+      });
+    }
   } catch (failure) {
     if (failure instanceof AiError) return aiFailed(ctx, node, spec, failure);
     if (failure instanceof OutreachDraftError && failure.code === "OUTREACH_NO_TIME") return void (await hold(ctx, iso(ctx.now + MINUTE), "TRANSIENT", { detail: { code: failure.code } }));
     if (failure instanceof OutreachDraftError || failure instanceof CompanyFactError) return fail(ctx, node, spec, failure.code);
-    throw failure;
-  }
-  try {
-    await saveCheck(ctx.db, { leadId, key: { kind: "draft", enrollmentId: run.id, nodeId: node.id, visitNo: run.visit_no }, result });
-    await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id), vars: texts(result.rendered!.body, result.rendered!.subject) });
-  } catch (failure) {
     // EN43: contention waits on the ladder; a refusal (OB001 an account not Trifecta's own, 22023 a run of another contact) takes on_fail
+    return void (await refused(ctx, failure, (code) => fail(ctx, node, spec, code)));
+  }
+  if (draft.subject === null || draft.body === null) return fail(ctx, node, spec, "OUTREACH_NO_DRAFT");
+  try {
+    await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id), vars: texts(draft.body, draft.subject) });
+  } catch (failure) {
     await refused(ctx, failure, (code) => fail(ctx, node, spec, code));
   }
 }

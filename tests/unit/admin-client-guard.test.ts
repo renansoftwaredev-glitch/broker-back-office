@@ -427,9 +427,12 @@ test("outreach_check_save is called only from the checks seam, through scopedDb"
 
 // Task R6b-2: the new service-role functions are named in one place each, through the scopedDb the caller hands in: the senders' names in the
 // outreach writer's context, the win-back start in startWinback. Start win-back reaches the service role once, after requireClientAdmin.
-test("outreach_senders and winback_start are called only from their one file, through scopedDb", () => {
+// Fix round 1 (EN450 I1): a draft's model calls are read, taken and settled by the writer only.
+test("outreach_senders, the draft calls and winback_start are called only from their one file, through scopedDb", () => {
   const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
-  for (const [name, at] of [["outreach_senders", "src/lib/automation/outreach-draft.ts"], ["winback_start", "src/lib/automation/winback-start.ts"]]) {
+  const writer = "src/lib/automation/outreach-draft.ts";
+  for (const [name, at] of [["outreach_senders", writer], ["outreach_draft_calls", writer], ["outreach_draft_call_take", writer], ["outreach_draft_call_settle", writer],
+                            ["winback_start", "src/lib/automation/winback-start.ts"]]) {
     const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
     expect(mentions).toEqual([`${at}: db.rpc("${name}"`]);
   }

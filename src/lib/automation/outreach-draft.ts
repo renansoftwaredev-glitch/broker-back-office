@@ -1,7 +1,8 @@
 // Task R6b-2 (lead engine spec rev 8 "Sequences" and "Structured writing"; EN428 C3, C5, C11): writing a lead's prospecting email. The
 // writer (claude-sonnet-5-5, src/lib/ai/step.ts runAiStructured) answers R6b-1's structure; the checks seam (src/lib/outreach/checks-pipeline.ts)
 // validates, renders and checks it (the Rules check; the Fact check is R6b-3's, "pending" until then, so nothing is passed yet). At most 2
-// attempts a draft (EN428 C11): one retry after a Rules-check refusal or an answer outside the structure, each logged by codes only.
+// model calls a draft in all (EN428 C11; Ruling EN450: across runs, ticks and retries, each call recorded in the database): one retry
+// after a Rules-check refusal or an answer outside the structure, each logged by codes only.
 //   H3 draftOutreachForLead: a lead's first email (or step 2 or 3), kept as an outreach_checks revision of (lead, step).
 //   The engine's ai_draft in outreach mode (step.ts runOutreach) writes steps 2 and 3 the same way, keyed by (run, step, visit), and step 1
 //   sends the lead's approved first email (approvedFirstEmail) without writing again.
@@ -13,7 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, FIXED_RULES, runAiStructured } from "@/lib/ai/step";
 import { appUrl } from "@/lib/app-url";
 import type { Database, Json } from "@/lib/database.types";
-import { type CheckKey, type ChecksResult, runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
+import { type CheckKey, runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { loadCompanyFacts } from "@/lib/outreach/company-facts";
 import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
@@ -204,42 +205,100 @@ function inputFor(context: DraftContext, step: OutreachStep, problems: RuleProbl
 
 const UNUSABLE: RuleProblem = { code: "STRUCTURE", at: "draft", message: "The answer did not fit the structure: at most 5 sentences of your own, 120 words, and a subject of at most 60 characters." };
 
+/** Which draft the calls are for: a lead's own email (H3) or an engine run's step and visit, as its checks are keyed. */
+export type DraftKey = Extract<CheckKey, { kind: "draft" }>;
+type Call = { id: number; attempt: number; outcome: string | null; check_id: number | null };
+export type WrittenDraft = { checkId: number; subject: string | null; body: string | null; rules: string[] };
+
+const keyArgs = (leadId: number, key: DraftKey) => ({
+  p_lead_id: leadId,
+  p_step: ("step" in key ? key.step : null) as number,
+  p_enrollment_id: ("enrollmentId" in key ? key.enrollmentId : null) as number,
+  p_node_id: ("nodeId" in key ? key.nodeId : null) as string,
+  p_visit_no: ("visitNo" in key ? key.visitNo : null) as number,
+});
+async function callsOf(db: ScopedDb, leadId: number, key: DraftKey): Promise<Call[]> {
+  const { data, error } = await db.rpc("outreach_draft_calls", keyArgs(leadId, key));
+  if (error) throw new DbError("read the draft's calls", error.code);
+  return (data ?? []) as Call[];
+}
+async function settle(db: ScopedDb, callId: number, outcome: string, checkId: number | null) {
+  const { error } = await db.rpc("outreach_draft_call_settle", { p_call_id: callId, p_outcome: outcome, p_check_id: checkId as number });
+  if (error) throw new DbError("record the draft's call", error.code);
+}
+// The key's newest revision (superseded by none): the draft as it stands, a person's edit included.
+async function newestOf(db: ScopedDb, leadId: number, key: DraftKey): Promise<WrittenDraft | null> {
+  const query = db.select("outreach_checks", "id, subject, body, rules_problems").eq("lead_id", leadId).eq("kind", "draft").is("superseded_by", null);
+  const keyed = "step" in key ? query.eq("step", key.step) : query.eq("enrollment_id", key.enrollmentId).eq("node_id", key.nodeId).eq("visit_no", key.visitNo);
+  const [row] = rows<{ id: number; subject: string | null; body: string | null; rules_problems: Json }>(await keyed.order("revision", { ascending: false }).limit(1), "read the draft");
+  return row ? { checkId: row.id, subject: row.subject, body: row.body, rules: (row.rules_problems as { code: string }[]).map((r) => r.code) } : null;
+}
+// What the next attempt is told: attempt 1's Rules-check problems (from its saved check), or that its answer did not fit the structure.
+async function problemsAfter(db: ScopedDb, call: Call | undefined): Promise<RuleProblem[] | null> {
+  if (call?.check_id) {
+    const [row] = rows<{ rules_problems: Json }>(await db.select("outreach_checks", "rules_problems").eq("id", call.check_id), "read the refused draft");
+    const problems = (row?.rules_problems ?? []) as RuleProblem[];
+    return problems.length ? problems : null;
+  }
+  return call?.outcome === "AI_BAD_OUTPUT" ? [UNUSABLE] : null;
+}
+
 /**
- * Writes and checks one draft in at most two attempts (EN428 C11): a second only after a Rules-check refusal or an answer outside the
- * structure, and only while `canRetry` allows (the engine's time). Every call's cost goes to `spend`, an unusable one's too. Answers the
- * last checked draft (refused when both attempts were); throws AiError when no attempt gave a structure, or the model refused or failed.
+ * Writes and checks one draft in at most 2 model calls in all (EN428 C11, Ruling EN450): across runs, ticks and retries, each call is taken
+ * (the take below) before it is made and settled with its outcome and the revision its answer was saved as. A usable answer is
+ * saved at once as the key's next revision, so a paid answer is never thrown away. A second call comes only after a Rules-check refusal or
+ * an answer outside the structure, told why; within one run only while `canRetry` allows (else OUTREACH_NO_TIME, and the next run resumes
+ * at attempt 2). A failed call that may succeed later (AiError.retryable) goes up for the caller's retry rules, and counts. Once the draft's
+ * calls are made it answers its newest revision (a refused one is for a person, H5), or OUTREACH_NO_DRAFT when no answer was usable.
+ * `beforeFirstCall` (the plan's written reply) runs once, before attempt 1. Every call's cost goes to `spend`; logs keep codes and ids only.
  */
 export async function writeOutreachDraft(p: DraftContext & {
+  db: ScopedDb;
+  leadId: number;
+  key: DraftKey;
   step: OutreachStep;
   guardrails: string[];
   client?: Anthropic;
   spend: (usage: Usage) => Promise<void>;
   canRetry?: () => boolean;
+  beforeFirstCall?: () => Promise<boolean>;
   log?: Log;
   ids?: Record<string, number | string>;
-}): Promise<{ result: ChecksResult; attempts: number }> {
+}): Promise<WrittenDraft & { calls: number }> {
   const log = p.log ?? console;
-  let problems: RuleProblem[] | null = null;
-  let last: ChecksResult | null = null;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    if (attempt > 1 && p.canRetry && !p.canRetry()) throw new OutreachDraftError("OUTREACH_NO_TIME");
+  for (let made = 0; ; ) {
+    const calls = await callsOf(p.db, p.leadId, p.key);
+    const last = calls.at(-1);
+    if (last?.outcome === "passed" || calls.length >= MAX_ATTEMPTS) {
+      const newest = await newestOf(p.db, p.leadId, p.key);
+      if (!newest) throw new OutreachDraftError("OUTREACH_NO_DRAFT");
+      return { ...newest, calls: made };
+    }
+    const attempt = calls.length + 1;
+    if (made > 0 && p.canRetry && !p.canRetry()) throw new OutreachDraftError("OUTREACH_NO_TIME");
+    if (attempt === 1 && p.beforeFirstCall && !(await p.beforeFirstCall())) throw new OutreachDraftError("AI_REPLIES_USED_UP");
+    const problems = await problemsAfter(p.db, last);
+    const taken = await p.db.rpc("outreach_draft_call_take", { ...keyArgs(p.leadId, p.key), p_attempt: attempt });
+    if (taken.error || taken.data === null) throw new DbError("take the draft's call", taken.error?.code);
+    const callId = taken.data as number;
+    made++;
     try {
       const out = await runAiStructured({ kind: "outreach_draft", system: systemFor(p.step, p.guardrails), input: inputFor(p, p.step, problems), schema: draftStructureSchema, client: p.client });
       await p.spend(out);
-      last = await runChecks({ structure: out.output, sheet: p.sheet, ctx: p.ctx, render: p.render });
-      log.info("outreach: a draft was written and checked", { attempt, model: out.model, inputTokens: out.tokens.input, outputTokens: out.tokens.output, rules: last.rules.map((r) => r.code), ...p.ids });
-      if (last.rules.length === 0) return { result: last, attempts: attempt };
-      problems = last.rules;
+      const result = await runChecks({ structure: out.output, sheet: p.sheet, ctx: p.ctx, render: p.render });
+      const checkId = await saveCheck(p.db, { leadId: p.leadId, key: p.key, result });
+      await settle(p.db, callId, result.rules.length === 0 ? "passed" : "refused", checkId);
+      log.info("outreach: a draft was written and checked", { attempt, model: out.model, inputTokens: out.tokens.input, outputTokens: out.tokens.output, rules: result.rules.map((r) => r.code), ...p.ids });
     } catch (failure) {
-      if (!(failure instanceof AiError)) throw failure;
+      if (!(failure instanceof AiError)) throw failure; // the call stays taken, unsettled: it counts
       if (failure.usage) await p.spend(failure.usage);
+      await settle(p.db, callId, failure.code, null);
       log.info("outreach: a draft attempt failed", { attempt, code: failure.code, ...p.ids });
-      if (failure.code !== "AI_BAD_OUTPUT") throw failure; // a refusal or a failed call: the caller's retry rules, never a second draft here
-      problems = [UNUSABLE];
+      // an unusable answer is retried at once; any other failure on attempt 1 goes up (a retryable one resumes at attempt 2 later), and
+      // on attempt 2 the draft is done: its newest revision, if any, goes to a person
+      if (failure.code !== "AI_BAD_OUTPUT" && attempt === 1) throw failure;
     }
   }
-  if (last) return { result: last, attempts: MAX_ATTEMPTS };
-  throw new AiError("AI_BAD_OUTPUT");
 }
 
 // ---------------------------------------------------------------- H3: a lead's email, outside the engine
@@ -263,8 +322,9 @@ async function takeReply(db: ScopedDb, facts: AiFacts): Promise<boolean> {
 
 /**
  * H3 (EN428 C3): drafts and checks a lead's email for `step` and keeps it as the next revision of (lead, step); R6a-7 wires the daily
- * pipeline's step 10 to it for each finished lead's first email. Fails closed: no key (AI_NOT_CONFIGURED), no AI for the account, the cap,
- * no written replies left, two unusable answers, a refusal. Through scopedDb for Trifecta's own account (the checks' save refuses others, OB001).
+ * pipeline's step 10 to it for each finished lead's first email. At most 2 model calls for the draft in all (EN450): asked again once they
+ * are made, it answers the newest revision and calls nothing. Fails closed: no key (AI_NOT_CONFIGURED), no AI for the account, the cap,
+ * no written replies left, no usable answer, a refusal. Through scopedDb for Trifecta's own account (the checks' save refuses others, OB001).
  */
 export async function draftOutreachForLead(
   db: ScopedDb,
@@ -277,9 +337,26 @@ export async function draftOutreachForLead(
   const blocked = aiBlocked(false, facts);
   if (blocked) throw new OutreachDraftError(blocked);
   const context = await outreachContext(db, leadId, step, { now: opts.now });
-  if (!(await takeReply(db, facts!))) throw new OutreachDraftError("AI_REPLIES_USED_UP");
-  const { result } = await writeOutreachDraft({ ...context, step, guardrails: facts!.never, client: opts.client, spend: spendOn(db), log: opts.log, ids: { leadId } });
-  return { checkId: await saveCheck(db, { leadId, key: { kind: "draft", step }, result }) };
+  const { checkId } = await writeOutreachDraft({
+    ...context, db, leadId, key: { kind: "draft", step }, step, guardrails: facts!.never, client: opts.client, spend: spendOn(db),
+    beforeFirstCall: () => takeReply(db, facts!), log: opts.log, ids: { leadId },
+  });
+  return { checkId };
+}
+
+/**
+ * Review M4: a demo agency's prospecting draft, written without the model (a demo never spends on Trifecta's key, as runAi's demo text):
+ * the greeting, the introduction and the close this lead can take, under the site subject. It is checked like any draft.
+ */
+export function demoStructure(context: DraftContext): { subject: unknown; sentences: unknown[] } {
+  const filled = (text: string) => withSlots(text, context);
+  const pick = (id: PhraseId) => {
+    if (id === "intro" && !context.render.sender) return [];
+    const slots = filled(PHRASES[id].text);
+    return slots ? [{ phrase: id, slots: slots.slots }] : [];
+  };
+  const subject = filled(SUBJECTS.subject_site.text);
+  return { subject: subject ? { phrase: "subject_site", slots: subject.slots } : { text: "A note", facts: [] }, sentences: [...pick("greet_team"), ...pick("intro"), ...pick("close_reply")] };
 }
 
 // ---------------------------------------------------------------- the engine's outreach steps

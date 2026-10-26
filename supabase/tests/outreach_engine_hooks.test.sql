@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(77);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -83,6 +83,13 @@ returns bigint language sql as $$
     case when p_enrollment is null then null else 1 end, null, encode(sha256(convert_to('About the site' || E'\n\n' || p_body, 'UTF8')), 'hex'),
     '{"subject": {"phrase": "subject_site", "slots": []}, "sentences": []}', 'Trifecta', '11111111-1111-1111-1111-111111111111', null, p_rules,
     case when p_rules = 'passed' then '[]' else '[{"code": "UNBOUND"}]' end::jsonb, p_fact, '[]', 'About the site', p_body);
+$$;
+-- an engine step's check of a given visit (passed, Fact check supported)
+create function pg_temp.save_at(p_enrollment bigint, p_visit int, p_body text) returns bigint language sql as $$
+  select public.outreach_check_save((select a from fx), (select l1 from fx), 'draft', null, p_enrollment, 'n_draft01', p_visit, null,
+    encode(sha256(convert_to('About the site' || E'\n\n' || p_body, 'UTF8')), 'hex'),
+    '{"subject": {"phrase": "subject_site", "slots": []}, "sentences": []}', 'Trifecta', '11111111-1111-1111-1111-111111111111', null, 'passed',
+    '[]', 'supported', '[]', 'About the site', p_body);
 $$;
 create temp table ids (k text primary key, id bigint);
 grant all on ids to service_role;
@@ -182,6 +189,11 @@ insert into ids select 'step_old', pg_temp.save((select a from fx), (select l1 f
 insert into ids select 'step', pg_temp.save((select a from fx), (select l1 from fx), null, (select enr from fx), 'passed', 'supported', 'Second wording.');
 reset role;
 set local role authenticated;
+-- fix round 1 (EN450, review M1): approve asks require_client_access first, as revise does
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('passed_first')) $$, '42501', null, 'approve: aal1 is refused');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('passed_first')) $$, '42501', null, 'approve: another agency''s owner is refused');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('first')) $$, 'OB024', null,
   'approve refuses a check that is not passed (the Fact check has not run, and a newer revision superseded it)');
@@ -218,6 +230,102 @@ update outreach_checks set approved_at = null, approved_by = null where id = pg_
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('step')) $$, 'AP001', null, 'approve: a run no longer waiting decides nothing');
+reset role;
+
+-- fix round 1 (EN450, review M3): a draft of an earlier visit is not approved once the step was drafted again on a later visit
+update enrollments set wait = jsonb_build_object('node', 'n_appr001', 'event', 'approval.decided', 'timeout_at', now() + interval '1 day', 'since', now()),
+                       vars = vars - 'approved'
+where id = (select enr from fx);
+set local role service_role;
+insert into ids select 'visit1', pg_temp.save_at((select enr from fx), 2, 'Visit two.');
+insert into ids select 'visit2', pg_temp.save_at((select enr from fx), 3, 'Visit three.');
+reset role;
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('visit1')) $$, 'AP001', null,
+  'approve: a passed draft of an earlier visit is refused once a later visit has its own draft');
+select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('visit2')) $$, 'approve: the newest visit''s draft is approved');
+reset role;
+
+-- fix round 1 (EN450, review M6): an approval step that names a person is decided by that person or an owner or admin, never by anyone else
+insert into workflows (client_id, name, draft) select (select a from fx), 'Named', '{}';
+insert into workflow_versions (client_id, workflow_id, version, definition)
+  select client_id, id, 1, '{"nodes": [{"id": "n_draft01", "type": "action", "kind": "ai_draft", "params": {"name": "second", "mode": "outreach", "step": 2}},
+                                       {"id": "n_appr001", "type": "approval", "approver": {"user_id": "44444444-4444-4444-4444-444444444444"}, "reviews": ["second", "second_subject"], "timeout_hours": 24, "on_timeout": []}]}'
+  from workflows where name = 'Named';
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, wait, vars)
+  select v.client_id, v.workflow_id, v.id, k.id, 'contact', k.id, 'n_appr001',
+         jsonb_build_object('node', 'n_appr001', 'event', 'approval.decided', 'timeout_at', now() + interval '1 day', 'since', now()), '{}'
+  from workflow_versions v join workflows w on w.id = v.workflow_id join contacts k on k.client_id = v.client_id and k.first_name = 'Maria'
+  where w.name = 'Named';
+set local role service_role;
+insert into ids select 'named', pg_temp.save_at((select e.id from enrollments e join workflows w on w.id = e.workflow_id where w.name = 'Named'), 1, 'Named step.');
+reset role;
+set local role authenticated;
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('named')) $$, 'AP002', null,
+  'approve: the run''s reviewer may not decide an approval that names someone else');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('named')) $$,
+  'approve: the person the approval names decides it (staff who are not the run''s reviewers)');
+reset role;
+
+-- fix round 1 (EN450, review M8): a new revision of an approved lead's email takes the approval away and puts the lead back to review
+set local role service_role;
+insert into ids select 'redraft', pg_temp.save((select a from fx), (select l1 from fx), 1, null, 'passed', 'supported', 'A new first email.');
+reset role;
+select is(
+  (select array[(c.approved_by is null)::text, (c.approved_at is null)::text, (c.superseded_by = pg_temp.id('redraft'))::text, l.state]
+   from outreach_checks c join outbound_leads l on l.id = c.lead_id where c.id = pg_temp.id('passed_first')),
+  array['true', 'true', 'true', 'ready'], 'a new revision of an approved first email clears its approval and the lead is back to review');
+select is((select count(*)::int from audit_log where action = 'outreach.approval_cleared' and object_id = pg_temp.id('passed_first')::text), 1,
+  'the cleared approval is in the audit log');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('redraft')) $$, 'the new revision can be approved');
+reset role;
+update outbound_leads set state = 'contacted' where id = (select l1 from fx);
+set local role service_role;
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 1, null, 'passed', 'supported', 'Too late.') $$, '55000', null,
+  'once the lead was emailed, its approved email is not drafted again');
+reset role;
+
+-- ---------------------------------------------------------------- a draft's model calls (fix round 1, EN450 I1; EN428 C11)
+select is(
+  (select array_agg(p.proname || ':' || has_function_privilege(r, p.oid, 'execute') order by p.proname, r)
+   from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
+   where p.proname in ('outreach_draft_calls', 'outreach_draft_call_take', 'outreach_draft_call_settle') and p.pronamespace = 'public'::regnamespace),
+  array['outreach_draft_call_settle:false', 'outreach_draft_call_settle:false', 'outreach_draft_call_settle:true', 'outreach_draft_call_take:false',
+        'outreach_draft_call_take:false', 'outreach_draft_call_take:true', 'outreach_draft_calls:false', 'outreach_draft_calls:false', 'outreach_draft_calls:true'],
+  'the draft-call functions are the service role''s only');
+set local role service_role;
+insert into ids select 'call1', public.outreach_draft_call_take((select a from fx), (select l2 from fx), 3, null, null, null, 1);
+select throws_ok($$ select public.outreach_draft_call_take((select a from fx), (select l2 from fx), 3, null, null, null, 1) $$, '55000', null,
+  'a draft''s attempt 1 is taken once');
+select throws_ok($$ select public.outreach_draft_call_take((select a from fx), (select l2 from fx), 3, null, null, null, 3) $$, '55000', null,
+  'an attempt is the next one, never one ahead');
+insert into ids select 'call2', public.outreach_draft_call_take((select a from fx), (select l2 from fx), 3, null, null, null, 2);
+select throws_ok($$ select public.outreach_draft_call_take((select a from fx), (select l2 from fx), 3, null, null, null, 3) $$, '55000', null,
+  'a draft makes at most 2 calls');
+select lives_ok($$ select public.outreach_draft_call_take((select a from fx), (select l2 from fx), 2, null, null, null, 1) $$,
+  'another step of the lead is another draft');
+select lives_ok($$ select public.outreach_draft_call_take((select a from fx), (select l1 from fx), null, (select enr from fx), 'n_draft01', 1, 1) $$,
+  'an engine step''s draft counts its own calls');
+insert into ids select 'l2_check', pg_temp.save((select a from fx), (select l2 from fx), 3, null, 'refused', null);
+select lives_ok($$ select public.outreach_draft_call_settle((select a from fx), pg_temp.id('call1'), 'refused', pg_temp.id('l2_check')) $$,
+  'a call is settled with the revision its answer was saved as');
+select throws_ok($$ select public.outreach_draft_call_settle((select a from fx), pg_temp.id('call1'), 'passed', null) $$, '55000', null, 'once');
+select throws_ok($$ select public.outreach_draft_call_settle((select a from fx), pg_temp.id('call2'), 'refused', pg_temp.id('first')) $$, '55000', null,
+  'never with another lead''s check');
+select is(public.outreach_draft_calls((select a from fx), (select l2 from fx), 3, null, null, null),
+  jsonb_build_array(jsonb_build_object('id', pg_temp.id('call1'), 'attempt', 1, 'outcome', 'refused', 'check_id', pg_temp.id('l2_check')),
+                    jsonb_build_object('id', pg_temp.id('call2'), 'attempt', 2, 'outcome', null, 'check_id', null)),
+  'the draft''s calls, by attempt, a lost outcome counted all the same');
+select throws_ok($$ select public.outreach_draft_call_take((select c from fx), (select lc from fx), 1, null, null, null, 1) $$, 'OB001', null,
+  'draft calls are Trifecta''s own account''s only');
+reset role;
+select throws_ok($$ insert into private.outreach_draft_calls (client_id, lead_id, step, attempt) values ((select a from fx), (select l2 from fx), 4, 3) $$, '23514', null,
+  'the table itself refuses a third attempt');
 
 -- ---------------------------------------------------------------- the generic approval refuses a prospecting email (EN428 C5)
 reset role;
@@ -234,18 +342,24 @@ select lives_ok($$ select public.enrollment_approve((select enr_reply from fx), 
 reset role;
 
 -- ---------------------------------------------------------------- win-back start (EN428 C17)
--- W's contacts: E1 emailable; E2 no consent; E3 revoked; E4 Do not disturb for email; E5 no address; E6 bounced; all match the filter
-insert into contacts (client_id, first_name, email) select (select w from fx), 'E' || g, case when g = 5 then null else 'e' || g || '@example.test' end from generate_series(1, 6) g;
+-- W's contacts: E1 emailable; E2 no consent; E3 revoked; E4 Do not disturb for email; E5 no address; E6 bounced; all match the filter.
+-- Fix round 1 (EN450, review M2): E7 granted, then revoked (newest); E8 revoked, then granted (newest)
+insert into contacts (client_id, first_name, email) select (select w from fx), 'E' || g, case when g = 5 then null else 'e' || g || '@example.test' end from generate_series(1, 8) g;
 insert into consents (client_id, contact_id, channel, purpose, status, source)
   select client_id, id, 'email', 'marketing', case first_name when 'E3' then 'revoked' else 'granted' end, 'import' from contacts
-  where client_id = (select w from fx) and first_name <> 'E2';
+  where client_id = (select w from fx) and first_name not in ('E2', 'E7', 'E8');
+insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+  select k.client_id, k.id, 'email', 'marketing', v.status, 'import', now() - v.age
+  from contacts k join (values ('E7', 'granted', interval '2 days'), ('E7', 'revoked', interval '1 day'),
+                               ('E8', 'revoked', interval '2 days'), ('E8', 'granted', interval '1 day')) v (n, status, age) on v.n = k.first_name
+  where k.client_id = (select w from fx);
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'email', 'manual' from contacts where client_id = (select w from fx) and first_name = 'E4';
 insert into private.email_suppressions (client_id, email_sha256, source) select client_id, private.email_hash(email), 'bounce' from contacts where client_id = (select w from fx) and first_name = 'E6';
 select is(
-  (select array_agg(has_function_privilege(r, 'public.winback_start(bigint, text, jsonb, text[], jsonb, uuid)', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+  (select array_agg(has_function_privilege(r, 'public.winback_start(bigint, text, text, jsonb, text[], jsonb, uuid)', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true], 'winback_start is the service role''s only');
 set local role service_role;
-insert into ids select 'winback', (public.winback_start((select w from fx), 'Win-back, 2 emails',
+insert into ids select 'winback', (public.winback_start((select w from fx), 'winback_2', 'Win-back, 2 emails',
   '{"schema": 1, "triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}, "goals": [], "nodes": []}', array['google'],
   '{"all": []}', '11111111-1111-1111-1111-111111111111') ->> 'workflow_id')::bigint;
 reset role;
@@ -257,15 +371,28 @@ select is(
   (select array_agg(k.first_name order by k.first_name) from private.automation_events a join contacts k on k.id = a.contact_id
    where a.client_id = (select w from fx) and a.kind = 'manual' and a.payload #>> '{match,workflow_id}' = pg_temp.id('winback')::text
      and a.created_at >= (select enabled_at from workflows where id = pg_temp.id('winback'))),
-  array['E1'], 'win-back enrols only the emailable contacts: an address, email marketing consent, no Do not disturb, no bounce');
-select is((select total from enrollment_jobs where workflow_id = pg_temp.id('winback')), 1, 'win-back: one bulk start, with its count');
+  array['E1', 'E8'], 'win-back enrols only the emailable contacts: an address, the newest email marketing consent granted, no Do not disturb, no bounce');
+select is((select total from enrollment_jobs where workflow_id = pg_temp.id('winback')), 2, 'win-back: one bulk start, with its count');
+-- fix round 1 (EN450, review M5): while it runs, a second start of the same template (a double submit) answers it and makes nothing
 set local role service_role;
-select throws_ok($$ select public.winback_start((select x from fx), 'W', '{"triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}}',
+select is(public.winback_start((select w from fx), 'winback_2', 'Win-back, 2 emails',
+  '{"schema": 1, "triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}, "goals": [], "nodes": []}', array['google'],
+  '{"all": []}', '11111111-1111-1111-1111-111111111111'), jsonb_build_object('workflow_id', pg_temp.id('winback'), 'enrolled', 2, 'running', true),
+  'win-back: a second start while the first runs answers the first');
+reset role;
+select is((select count(*)::int from workflows where client_id = (select w from fx) and name = 'Win-back, 2 emails'), 1, 'and makes no second workflow');
+update workflows set enabled = false where id = pg_temp.id('winback');
+set local role service_role;
+select isnt((public.winback_start((select w from fx), 'winback_2', 'Win-back, 2 emails',
+  '{"schema": 1, "triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}, "goals": [], "nodes": []}', array['google'],
+  '{"all": []}', null) ->> 'workflow_id')::bigint, pg_temp.id('winback'), 'once the first is switched off, the template starts again');
+set local role service_role;
+select throws_ok($$ select public.winback_start((select x from fx), 'winback_2', 'W', '{"triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}}',
                     '{}', '{"all": []}', null) $$, 'PL001', null, 'win-back needs the campaigns module');
 update consents set status = 'revoked' where client_id = (select w from fx);
-select throws_ok($$ select public.winback_start((select w from fx), 'W', '{"triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}}',
+select throws_ok($$ select public.winback_start((select w from fx), 'winback_other', 'W', '{"triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}}',
                     '{}', '{"all": []}', null) $$, 'WF008', null, 'win-back with nobody to email starts nothing');
-select throws_ok($$ select public.winback_start((select w from fx), 'W', '{"triggers": [{"id": "t_new0001", "kind": "contact.created", "params": {}}], "settings": {"subject": "contact"}}',
+select throws_ok($$ select public.winback_start((select w from fx), 'winback_other', 'W', '{"triggers": [{"id": "t_new0001", "kind": "contact.created", "params": {}}], "settings": {"subject": "contact"}}',
                     '{}', '{"all": []}', null) $$, '22023', null, 'win-back needs a template started from a contact');
 reset role;
 

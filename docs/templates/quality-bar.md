@@ -141,7 +141,7 @@ Our assumptions [A] unless a source is named.
 | Renewal notice | 1 | 2 | 0 | 30 days |
 | Nurture | 1 a month | 2 a month | 0 | 12 months |
 | Reactivation | 1 | 2 | 1 | 21 days |
-| Win-back | 1 | 1 | 1 | 30 days |
+| Win-back | 1 | 2 (lead engine spec "Sequences": "Win-back, 2 emails") | 1 | 30 days |
 | Referral ask | 1 | 1 | 0 | 14 days |
 | Prospecting | 0 | 3 | 0 | the sequence (lead engine spec "Sequences") |
 

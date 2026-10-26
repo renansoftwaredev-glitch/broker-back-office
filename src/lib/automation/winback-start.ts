@@ -31,7 +31,9 @@ export async function startWinback(
   if (error) throw new DbError(`read client ${clientId}'s sending settings`, error.code);
   const sending = settings as { email_provider: string | null; sms_provider: string | null } | null;
   const needs = connectionProviders(neededConnectors(parsed.def), { email_provider: sending?.email_provider ?? null, sms_provider: sending?.sms_provider ?? null, payment_provider: null });
+  // fix round 1 (review M5): the start is keyed by the template, so a double submit or a retried request while it runs answers the same
   const { data, error: startError } = await db.rpc("winback_start", {
+    p_template_key: templateKey,
     p_name: template.name,
     p_definition: parsed.def as unknown as Json,
     p_needs: needs,

@@ -4915,6 +4915,15 @@ isOneToOne: false
 "outreach_draft_approve":
 { Args: { "p_check_id": number,"p_client_id": number }; Returns: undefined
                            },
+"outreach_draft_call_settle":
+{ Args: { "p_call_id": number,"p_check_id": number,"p_client_id": number,"p_outcome": string }; Returns: undefined
+                           },
+"outreach_draft_call_take":
+{ Args: { "p_attempt": number,"p_client_id": number,"p_enrollment_id": number,"p_lead_id": number,"p_node_id": string,"p_step": number,"p_visit_no": number }; Returns: number
+                           },
+"outreach_draft_calls":
+{ Args: { "p_client_id": number,"p_enrollment_id": number,"p_lead_id": number,"p_node_id": string,"p_step": number,"p_visit_no": number }; Returns: Json
+                           },
 "outreach_draft_revise":
 { Args: { "p_check_id": number,"p_client_id": number,"p_structure": Json }; Returns: Json
                            },
@@ -5471,7 +5480,7 @@ isOneToOne: false
 { Args: { "p_account": string,"p_provider": string,"p_refused": boolean }; Returns: undefined
                            },
 "winback_start":
-{ Args: { "p_client_id": number,"p_definition": Json,"p_filter": Json,"p_name": string,"p_needs": (string)[],"p_started_by": string }; Returns: Json
+{ Args: { "p_client_id": number,"p_definition": Json,"p_filter": Json,"p_name": string,"p_needs": (string)[],"p_started_by": string,"p_template_key": string }; Returns: Json
                            },
 "workflow_delete":
 { Args: { "p_workflow_id": number }; Returns: undefined

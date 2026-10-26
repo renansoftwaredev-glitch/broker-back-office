@@ -1,7 +1,9 @@
 // Task R6b-2 (lead engine spec rev 8 "Sequences"; EN428 C3, C5, C11, C17) against the local Supabase and the Anthropic mock (no real call, a
-// test-only key): a lead's email drafted and checked in at most 2 attempts (H3), the prospecting template's step 1 sending the approved
+// test-only key): a lead's email drafted and checked in at most 2 model calls (H3), the prospecting template's step 1 sending the approved
 // first email with no model call, steps 2 and 3 drafted by the engine into the approval that only outreach_draft_approve decides, a person's
-// edit as the next revision (H5), and a win-back started for the emailable contacts only (H17).
+// edit as the next revision (H5), and a win-back started for the emailable contacts only (H17). Fix round 1 (Ruling EN450): the 2 calls are
+// a draft's in all, across runs, ticks and retries (I1); step 1's guards, the retry after an unusable answer and the resume after no time
+// (I2); the engine's fail-closed checks, the demo path, the system prompt kept out of the logs and a win-back started once (M4, M5, M7).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,35 +24,49 @@ let owner: Member;
 let mock: AnthropicMock;
 let ownerBefore: number | null;
 let own: number;
-let leadId: number;
-let contactId: number;
 let runId: number;
-let findingId: number;
+let main: Lead;
 let logged: unknown[][] = [];
+let made = 0;
 
+type Lead = { leadId: number; contactId: number; findingId: number; email: string };
 const slots = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value }));
-const valid = () => ({
+const valid = (lead: Lead) => ({
   subject: { phrase: "subject_site", slots: slots({ business_name: "Harbor Air" }) },
   sentences: [
     { phrase: "greet_name", slots: slots({ first_name: "Maria" }) },
     { phrase: "intro", slots: slots({ sender_first_name: "Dana", company_name: "Trifecta" }) },
-    { text: "Your site has no way to book online.", facts: [`finding:${findingId}`] },
+    { text: "Your site has no way to book online.", facts: [`finding:${lead.findingId}`] },
     { phrase: "close_reply", slots: [] },
   ],
 });
 const unbound = { subject: { phrase: "subject_site", slots: slots({ business_name: "Harbor Air" }) }, sentences: [{ text: "Most homeowners book at night.", facts: [] }] };
+// what the mock answers: a structure (as the structured output's text), a failed call (overloaded), or a structure that comes late
+const overloaded = { fail: 529 } as const;
+const slow = (structure: unknown, ms: number) => ({ slow: ms, structure });
 
-// The mock answers each request with the next structure given, as the structured output's text.
-function answers(...structures: unknown[]) {
-  const queue = [...structures];
-  mock.reply = (body) => ({
-    status: 200,
-    body: {
-      id: `msg_${mock.requests.length}`, type: "message", role: "assistant", model: body.model,
-      content: [{ type: "text", text: JSON.stringify(queue.shift() ?? unbound) }],
-      stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 300 },
-    },
-  });
+// The mock answers each request with the next answer given (then unbound ones).
+function answers(...given: unknown[]) {
+  const queue = [...given];
+  mock.reply = async (body) => {
+    let next = queue.length ? queue.shift() : unbound;
+    if (typeof next === "object" && next !== null && "fail" in next) {
+      return { status: (next as { fail: number }).fail, body: { type: "error", error: { type: "overloaded_error", message: "Overloaded" } } };
+    }
+    if (typeof next === "object" && next !== null && "slow" in next) {
+      const late = next as { slow: number; structure: unknown };
+      await new Promise((resolve) => setTimeout(resolve, late.slow));
+      next = late.structure;
+    }
+    return {
+      status: 200,
+      body: {
+        id: `msg_${mock.requests.length}`, type: "message", role: "assistant", model: body.model,
+        content: [{ type: "text", text: JSON.stringify(next) }],
+        stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 300 },
+      },
+    };
+  };
 }
 const db = () => scopedDb(admin, own);
 const checkOf = async (id: number) =>
@@ -60,8 +76,67 @@ const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("
 const codes = (problems: Json) => (problems as { code: string }[]).map((p) => p.code);
 // stands in for R6b-3's Fact check, which will write it
 const supported = async (id: number) => ok(await admin.from("outreach_checks").update({ fact_result: "supported" }).eq("id", id).select("id"), "the Fact check supports it");
-const runsOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, node_id, vars, wait, error_code").eq("workflow_id", workflowId).order("id"), "read the runs");
+const runsOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, node_id, vars, wait, error_code, next_run_at").eq("workflow_id", workflowId).order("id"), "read the runs");
+const failedLines = async (workflowId: number) =>
+  ok(await admin.from("enrollment_events").select("reason_code").eq("workflow_id", workflowId).eq("kind", "step_failed"), "read the run log").map((e) => e.reason_code);
 const prospecting = (): WorkflowDefinition => JSON.parse(readFileSync(join(process.cwd(), "packs/overlays/ai-agency.json"), "utf8")).workflows.prospecting_3.definition;
+const bodies = (from: number) => mock.bodies.slice(from).map((b) => JSON.parse(b) as { system: string; messages: { content: string }[] });
+// the draft's model calls as recorded (private.outreach_draft_calls)
+const callsOf = (leadId: number) =>
+  superuserQuery(`select attempt, outcome, check_id from private.outreach_draft_calls where lead_id = ${leadId} order by enrollment_id nulls first, attempt`) as
+    { attempt: number; outcome: string | null; check_id: number | null }[];
+const due = async (enrollmentId: number) => ok(await admin.from("enrollments").update({ next_run_at: new Date().toISOString() }).eq("id", enrollmentId).select("id"), "make the run due");
+
+async function newRun(workflowId: number | null = null): Promise<number> {
+  return ok(await admin.from("outbound_runs").insert({
+    client_id: own, kind: "prospecting", name: "Tampa HVAC", trades: ["hvac"], created_by: owner.id, workflow_id: workflowId,
+    coverage_plan: { areas: [{ key: "tampa-bay", name: "Tampa Bay", state: "FL" }], current: 0 },
+  }).select("id").single(), "make the run").id;
+}
+// a lead of `run` with one site-read finding (no online booking), its contact Maria at a Harbor Air of its own
+async function newLead(run: number): Promise<Lead> {
+  const domain = `harbor-air-${++made}.example`;
+  const email = `maria@${domain}`;
+  const company = ok(await admin.from("companies").insert({ client_id: own, name: "Harbor Air", domain }).select("id").single(), "make the company").id;
+  const contactId = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Maria", email, company_id: company }).select("id").single(), "make the contact").id;
+  const leadId = ok(await admin.from("outbound_leads").insert({ client_id: own, run_id: run, company_id: company, contact_id: contactId, state: "ready" }).select("id").single(), "make the lead").id;
+  ok(await admin.from("lead_facts").insert([
+    { client_id: own, lead_id: leadId, kind: "trade", value: { trade: "hvac" }, source_kind: "overture" },
+    { client_id: own, lead_id: leadId, kind: "location", value: { city: "Tampa", county: "Hillsborough County", state: "FL" }, source_kind: "overture" },
+  ]).select("id"), "the lead's facts");
+  const audit = ok(await admin.from("business_audits").insert({ client_id: own, company_id: company, url: `https://${domain}/`, mode: "light", status: "auto_done" })
+    .select("id").single(), "make the light audit").id;
+  const evidence = ok(await admin.from("business_audit_evidence").insert({
+    client_id: own, audit_id: audit, check_key: "booking", kind: "pages_read", pages: [`https://${domain}/`], captured_at: new Date().toISOString(),
+  }).select("id").single(), "its evidence").id;
+  const findingId = ok(await admin.from("business_audit_findings").insert({
+    client_id: own, audit_id: audit, company_id: company, check_key: "booking", key: "no_online_booking", kind: "lack", severity: 3,
+    sentence: "We did not find a way to book online on the pages we read.", evidence_ids: [evidence], measured_at: new Date(Date.now() - DAY).toISOString(),
+  }).select("id").single(), "its finding").id;
+  return { leadId, contactId, findingId, email };
+}
+
+// The engine's step 2 (a draft, its approval, its send), as the prospecting template has it
+const secondStep = (): WorkflowDefinition => ({
+  schema: 1,
+  triggers: [{ id: "t_manual01", kind: "manual", params: {} }],
+  settings: { subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false },
+  goals: [],
+  nodes: [
+    { id: "n_pdraft02", type: "action", kind: "ai_draft", params: { name: "second", mode: "outreach", step: 2 } },
+    { id: "n_pappr002", type: "approval", approver: { role: "owner_or_admin" }, reviews: ["second", "second_subject"], timeout_hours: 48, on_timeout: [] },
+    { id: "n_psend002", type: "action", kind: "send_email", purpose: "marketing", params: { subject: "{{draft.second_subject}}", body: "{{draft.second}}" }, on_fail: { mode: "task" } },
+  ],
+});
+// a lead of its own whose run of a new step-2 workflow has started (no tick yet)
+async function startStep2(): Promise<{ lead: Lead; workflowId: number; enrollmentId: number }> {
+  const { workflowId } = await publishWorkflow(fx, { id: own }, secondStep());
+  const lead = await newLead(await newRun(workflowId));
+  expect((await owner.client.rpc("enrollment_start_manual", { p_workflow_id: workflowId, p_contact_id: lead.contactId })).error).toBeNull();
+  for (let i = 0; i < 5 && (await runsOf(workflowId)).length === 0; i++) await admin.rpc("engine_match_events", { p_limit: 50 });
+  const [run] = await runsOf(workflowId);
+  return { lead, workflowId, enrollmentId: run!.id };
+}
 
 beforeAll(async () => {
   vi.stubEnv("APP_URL", "http://app.example.test");
@@ -82,27 +157,8 @@ beforeAll(async () => {
   ok(await admin.from("client_billing").upsert({ client_id: own, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "AI for the account");
   ok(await admin.from("messaging_settings").insert({ client_id: own, email_provider: "gmail" }).select("client_id"), "its email provider");
   ok(await admin.from("locations").insert({ client_id: own, name: "Office", address: "100 Example Way, Tampa, FL 33602" }).select("id"), "its postal address");
-
-  const company = ok(await admin.from("companies").insert({ client_id: own, name: "Harbor Air", domain: "harbor-air.example" }).select("id").single(), "make the company").id;
-  contactId = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Maria", email: "maria@harbor-air.example", company_id: company }).select("id").single(), "make the contact").id;
-  runId = ok(await admin.from("outbound_runs").insert({
-    client_id: own, kind: "prospecting", name: "Tampa HVAC", trades: ["hvac"], created_by: owner.id,
-    coverage_plan: { areas: [{ key: "tampa-bay", name: "Tampa Bay", state: "FL" }], current: 0 },
-  }).select("id").single(), "make the run").id;
-  leadId = ok(await admin.from("outbound_leads").insert({ client_id: own, run_id: runId, company_id: company, contact_id: contactId, state: "ready" }).select("id").single(), "make the lead").id;
-  ok(await admin.from("lead_facts").insert([
-    { client_id: own, lead_id: leadId, kind: "trade", value: { trade: "hvac" }, source_kind: "overture" },
-    { client_id: own, lead_id: leadId, kind: "location", value: { city: "Tampa", county: "Hillsborough County", state: "FL" }, source_kind: "overture" },
-  ]).select("id"), "the lead's facts");
-  const audit = ok(await admin.from("business_audits").insert({ client_id: own, company_id: company, url: "https://harbor-air.example/", mode: "light", status: "auto_done" })
-    .select("id").single(), "make the light audit").id;
-  const evidence = ok(await admin.from("business_audit_evidence").insert({
-    client_id: own, audit_id: audit, check_key: "booking", kind: "pages_read", pages: ["https://harbor-air.example/"], captured_at: new Date().toISOString(),
-  }).select("id").single(), "its evidence").id;
-  findingId = ok(await admin.from("business_audit_findings").insert({
-    client_id: own, audit_id: audit, company_id: company, check_key: "booking", key: "no_online_booking", kind: "lack", severity: 3,
-    sentence: "We did not find a way to book online on the pages we read.", evidence_ids: [evidence], measured_at: new Date(Date.now() - DAY).toISOString(),
-  }).select("id").single(), "its finding").id;
+  runId = await newRun();
+  main = await newLead(runId);
 }, 90_000);
 
 beforeEach(() => {
@@ -118,79 +174,125 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 }, 60_000);
 
-// Prompts, facts and drafts never reach a log: codes, ids, the model and token counts only
+// Prompts, facts and drafts never reach a log: codes, ids, the model and token counts only. Fix round 1 (M7): nor does the system prompt.
 const quiet = () => {
   const text = JSON.stringify(logged).toLowerCase();
-  for (const secret of ["harbor air", "maria", "book online", "homeowners", "dana"]) expect(text).not.toContain(secret);
+  for (const secret of ["harbor air", "maria", "book online", "homeowners", "dana", "you write one short prospecting email", "rules you always follow", "never write an amount"]) {
+    expect(text).not.toContain(secret);
+  }
 };
 
-test("H3: an unbound sentence twice is a refused check after exactly 2 attempts, the retry told why", async () => {
-  answers(unbound, unbound);
+test("H3: an unbound sentence twice is a refused check after exactly 2 calls, the retry told why; the draft never calls again", async () => {
+  const lead = await newLead(runId);
+  answers(unbound, unbound, unbound);
   const before = mock.requests.length;
-  const { checkId } = await draftOutreachForLead(db(), leadId, 1);
+  const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
   expect(mock.requests.slice(before).map((r) => r.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5"]);
-  const [first, second] = mock.bodies.slice(before).map((b) => JSON.parse(b) as { system: string; messages: { content: string }[] });
+  const [first, second] = bodies(before);
   expect(first!.messages[0]!.content).not.toContain('"problems"');
   expect(second!.messages[0]!.content).toContain('"problems"');
   expect(second!.messages[0]!.content).toContain("UNBOUND");
   const check = await checkOf(checkId);
-  expect([check.lead_id, check.step, check.revision, check.rules_result, check.fact_result, check.passed]).toEqual([leadId, 1, 1, "refused", null, false]);
+  expect([check.lead_id, check.step, check.revision, check.rules_result, check.fact_result, check.passed]).toEqual([lead.leadId, 1, 2, "refused", null, false]);
   expect(codes(check.rules_problems)).toContain("UNBOUND");
+  // attempt 1's paid answer is kept as revision 1 (superseded by attempt 2's)
+  const calls = callsOf(lead.leadId);
+  expect(calls.map((c) => [c.attempt, c.outcome])).toEqual([[1, "refused"], [2, "refused"]]);
+  expect((await checkOf(calls[0]!.check_id!)).superseded_by).toBe(checkId);
+  expect(calls[1]!.check_id).toBe(checkId);
   quiet();
+  // EN450 I1: asked again, the draft (lead, step 1) has made its 2 calls: no third, the same refused check for a person
+  expect(await draftOutreachForLead(db(), lead.leadId, 1)).toEqual({ checkId });
+  expect(mock.requests.length - before).toBe(2);
 });
 
-test("H3: a valid structure is one attempt, the Rules check passed, the Fact check not run, so not passed; its text is its hash's", async () => {
-  answers(valid());
+test("H3: a valid structure is one call, the Rules check passed, the Fact check not run, so not passed; its text is its hash's", async () => {
+  answers(valid(main));
   const before = mock.requests.length;
-  const { checkId } = await draftOutreachForLead(db(), leadId, 1);
+  const { checkId } = await draftOutreachForLead(db(), main.leadId, 1);
   expect(mock.requests.length - before).toBe(1);
   const check = await checkOf(checkId);
-  expect([check.revision, check.rules_result, check.fact_result, check.passed, check.sender_id, check.company_name]).toEqual([2, "passed", null, false, owner.id, "Trifecta"]);
+  expect([check.revision, check.rules_result, check.fact_result, check.passed, check.sender_id, check.company_name]).toEqual([1, "passed", null, false, owner.id, "Trifecta"]);
   expect(check.subject).toBe("About the Harbor Air website");
   expect(check.body).toBe("Hi Maria,\n\nI'm Dana at Trifecta. Your site has no way to book online.\n\nIf it would help, just reply to this email.");
   expect(check.content_sha256).toBe(sha(`${check.subject}\n\n${check.body}`));
   // the input names facts by id and offers only the phrases this lead can take
   const input = JSON.parse(JSON.parse(mock.bodies.at(-1)!).messages[0].content.replace(/^<input>\n|\n<\/input>$/g, "")) as { facts: { id: string }[]; phrases: { id: string }[] };
-  expect(input.facts.map((f) => f.id)).toEqual([`finding:${findingId}`]);
+  expect(input.facts.map((f) => f.id)).toEqual([`finding:${main.findingId}`]);
   expect(input.phrases.map((p) => p.id)).toEqual(["intro", "greet_team", "greet_name", "close_reply"]); // no offer, no local intro, no follow-up yet
+  expect(callsOf(main.leadId).map((c) => [c.attempt, c.outcome, c.check_id])).toEqual([[1, "passed", checkId]]);
+  quiet();
+});
+
+test("H3 (review T6): an answer outside the structure is retried once, told why, and the second can pass", async () => {
+  const lead = await newLead(runId);
+  answers({ subject: "not a structure" }, valid(lead));
+  const before = mock.requests.length;
+  const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
+  expect(mock.requests.length - before).toBe(2);
+  const [first, second] = bodies(before);
+  expect(first!.messages[0]!.content).not.toContain('"problems"');
+  expect(second!.messages[0]!.content).toContain('"problems"');
+  expect(second!.messages[0]!.content).toContain("STRUCTURE");
+  const check = await checkOf(checkId);
+  expect([check.revision, check.rules_result]).toEqual([1, "passed"]);
+  expect(callsOf(lead.leadId).map((c) => [c.attempt, c.outcome, c.check_id])).toEqual([[1, "AI_BAD_OUTPUT", null], [2, "passed", checkId]]);
   quiet();
 });
 
 test("H3 fails closed with no key, and with no AI for the account", async () => {
+  const lead = await newLead(runId);
   vi.stubEnv("ANTHROPIC_API_KEY", "");
-  await expect(draftOutreachForLead(db(), leadId, 1)).rejects.toThrow("AI_NOT_CONFIGURED");
+  await expect(draftOutreachForLead(db(), lead.leadId, 1)).rejects.toThrow("AI_NOT_CONFIGURED");
   vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
   ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
   try {
     const before = mock.requests.length;
-    await expect(draftOutreachForLead(db(), leadId, 1)).rejects.toThrow("AI_ADDON_NEEDED");
+    await expect(draftOutreachForLead(db(), lead.leadId, 1)).rejects.toThrow("AI_ADDON_NEEDED");
     expect(mock.requests.length).toBe(before);
   } finally {
     ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
   }
+  expect(callsOf(lead.leadId)).toEqual([]);
 });
 
-test("step 1 of the prospecting template sends the approved first email and calls the model zero times", async () => {
-  const [newest] = ok(await admin.from("outreach_checks").select("id").eq("lead_id", leadId).eq("step", 1).is("superseded_by", null), "the newest first email");
+test("step 1 of the prospecting template sends only the approved first email with both checks passed, and calls the model zero times", async () => {
+  const [newest] = ok(await admin.from("outreach_checks").select("id").eq("lead_id", main.leadId).eq("step", 1).is("superseded_by", null), "the newest first email");
   // not passed yet: nothing can be approved
   expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: newest!.id })).error?.code).toBe("OB024");
   await supported(newest!.id);
-  expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: newest!.id })).error).toBeNull();
-  expect(ok(await admin.from("outbound_leads").select("state").eq("id", leadId).single(), "the lead").state).toBe("approved");
-  const check = await checkOf(newest!.id);
-
-  const { workflowId } = await publishWorkflow(fx, { id: own }, prospecting());
-  ok(await admin.from("outbound_runs").update({ workflow_id: workflowId }).eq("id", runId).select("id"), "the run's workflow");
   // the marketing gate today (R6c-1 brings the outreach purpose, where no consent row is needed)
-  ok(await admin.from("consents").insert({ client_id: own, contact_id: contactId, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "consent");
-  expect((await owner.client.rpc("enrollment_start_manual", { p_workflow_id: workflowId, p_contact_id: contactId })).error).toBeNull();
+  ok(await admin.from("consents").insert({ client_id: own, contact_id: main.contactId, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "consent");
   const before = mock.requests.length;
   const mail = fakeEmail();
-  await tick({ providers: { email: mail.sender } });
-  await tick({ providers: { email: mail.sender } });
+  const stepOne = async () => {
+    const { workflowId } = await publishWorkflow(fx, { id: own }, prospecting());
+    ok(await admin.from("outbound_runs").update({ workflow_id: workflowId }).eq("id", runId).select("id"), "the run's workflow");
+    expect((await owner.client.rpc("enrollment_start_manual", { p_workflow_id: workflowId, p_contact_id: main.contactId })).error).toBeNull();
+    await tick({ providers: { email: mail.sender } });
+    await tick({ providers: { email: mail.sender } });
+    return workflowId;
+  };
+
+  // review T3: passed, but no person approved it: nothing is sent
+  const unapproved = await stepOne();
+  expect(await failedLines(unapproved)).toContain("OUTREACH_NOT_APPROVED");
+  expect(mail.sent).toHaveLength(0);
+
+  expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: newest!.id })).error).toBeNull();
+  expect(ok(await admin.from("outbound_leads").select("state").eq("id", main.leadId).single(), "the lead").state).toBe("approved");
+  // review T3b: approved, then the Fact check no longer supports it: not passed, so nothing is sent
+  ok(await admin.from("outreach_checks").update({ fact_result: "unsupported" }).eq("id", newest!.id).select("id"), "the Fact check no longer supports it");
+  const unsupported = await stepOne();
+  expect(await failedLines(unsupported)).toContain("OUTREACH_NOT_APPROVED");
+  expect(mail.sent).toHaveLength(0);
+
+  await supported(newest!.id);
+  const check = await checkOf(newest!.id);
+  const workflowId = await stepOne();
   expect(mock.requests.length).toBe(before);
   expect(mail.sent).toHaveLength(1);
-  expect(mail.sent[0]).toMatchObject({ to: "maria@harbor-air.example", subject: check.subject });
+  expect(mail.sent[0]).toMatchObject({ to: main.email, subject: check.subject });
   expect(mail.sent[0]!.body.startsWith(check.body!)).toBe(true);
   const [run] = await runsOf(workflowId);
   expect([run!.status, run!.node_id]).toEqual(["active", "n_pwait001"]);
@@ -201,43 +303,32 @@ test("step 1 of the prospecting template sends the approved first email and call
   expect(waitUntil - Date.now()).toBeLessThan(5 * DAY + 3_600_000);
 });
 
-test("steps 2 and 3: the engine drafts in at most 2 attempts into the approval; a person's edit is the next revision; only its approval sends it", async () => {
-  const second: WorkflowDefinition = {
-    schema: 1,
-    triggers: [{ id: "t_manual01", kind: "manual", params: {} }],
-    settings: { subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false },
-    goals: [],
-    nodes: [
-      { id: "n_pdraft02", type: "action", kind: "ai_draft", params: { name: "second", mode: "outreach", step: 2 } },
-      { id: "n_pappr002", type: "approval", approver: { role: "owner_or_admin" }, reviews: ["second", "second_subject"], timeout_hours: 48, on_timeout: [] },
-      { id: "n_psend002", type: "action", kind: "send_email", purpose: "marketing", params: { subject: "{{draft.second_subject}}", body: "{{draft.second}}" }, on_fail: { mode: "task" } },
-    ],
-  };
-  const { workflowId } = await publishWorkflow(fx, { id: own }, second);
-  ok(await admin.from("outbound_runs").update({ workflow_id: workflowId }).eq("id", runId).select("id"), "the run's workflow");
+test("steps 2 and 3: the engine drafts in at most 2 calls into the approval; a person's edit is the next revision; only its approval sends it", async () => {
   answers(unbound, unbound);
   const before = mock.requests.length;
-  expect((await owner.client.rpc("enrollment_start_manual", { p_workflow_id: workflowId, p_contact_id: contactId })).error).toBeNull();
+  const { lead, workflowId } = await startStep2();
   const mail = fakeEmail();
   await tick({ providers: { email: mail.sender } });
   expect(mock.requests.length - before).toBe(2);
   const [run] = await runsOf(workflowId);
   expect([run!.status, run!.node_id, (run!.wait as { event?: string }).event]).toEqual(["active", "n_pappr002", "approval.decided"]);
-  const [refused] = ok(await admin.from("outreach_checks").select("id").eq("enrollment_id", run!.id), "the step's check");
+  const [refused] = ok(await admin.from("outreach_checks").select("id").eq("enrollment_id", run!.id).is("superseded_by", null), "the step's newest check");
   const draft = await checkOf(refused!.id);
-  expect([draft.step, draft.node_id, draft.revision, draft.rules_result]).toEqual([null, "n_pdraft02", 1, "refused"]);
+  expect([draft.step, draft.node_id, draft.revision, draft.rules_result]).toEqual([null, "n_pdraft02", 2, "refused"]);
   expect((run!.vars as Record<string, string>).draft_second).toBe(draft.body);
 
   // the generic approval refuses a prospecting email, edited or not
   const since = (run!.wait as { since: string }).since;
   expect((await owner.client.rpc("enrollment_approve", { p_enrollment_id: run!.id, p_node_id: "n_pappr002", p_since: since, p_approve: true, p_edits: {} })).error?.code).toBe("OB025");
   // a person's edit: checked as the next revision of the run's draft, with the same sender
-  const edited = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: refused!.id, structure: valid() });
+  const edited = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: refused!.id, structure: valid(lead) });
   expect(edited.rules).toEqual([]);
   const revision = await checkOf(edited.checkId);
-  expect([revision.enrollment_id, revision.node_id, revision.revision, revision.rules_result, revision.sender_id]).toEqual([run!.id, "n_pdraft02", 2, "passed", owner.id]);
+  expect([revision.enrollment_id, revision.node_id, revision.revision, revision.rules_result, revision.sender_id]).toEqual([run!.id, "n_pdraft02", 3, "passed", owner.id]);
   expect((await checkOf(refused!.id)).superseded_by).toBe(edited.checkId);
   expect(mock.requests.length - before).toBe(2); // an edit calls no model
+  // the consent the marketing gate asks for today
+  ok(await admin.from("consents").insert({ client_id: own, contact_id: lead.contactId, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "consent");
   await supported(edited.checkId);
   expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: edited.checkId })).error).toBeNull();
   await tick({ providers: { email: mail.sender } });
@@ -247,7 +338,111 @@ test("steps 2 and 3: the engine drafts in at most 2 attempts into the approval; 
   quiet();
 });
 
-test("H17: a win-back is its own published workflow, started for the contacts that can be emailed only", async () => {
+test("EN450 I1 / review T7: no time for a second call keeps attempt 1's refused check; the next run resumes at attempt 2, and that is the last", async () => {
+  answers(slow(unbound, 2_500), unbound);
+  const before = mock.requests.length;
+  const { lead, workflowId, enrollmentId } = await startStep2();
+  // a short tick: attempt 1 ends after its deadline, so there is no time for attempt 2
+  await tick({ budgetMs: 2_000 });
+  expect(mock.requests.length - before).toBe(1);
+  let [run] = await runsOf(workflowId);
+  expect([run!.status, run!.node_id]).toEqual(["active", "n_pdraft02"]);
+  expect(Date.parse(run!.next_run_at!)).toBeGreaterThan(Date.now() + 30_000); // held a minute
+  const kept = ok(await admin.from("outreach_checks").select("id, revision, rules_result").eq("enrollment_id", enrollmentId), "attempt 1's check");
+  expect(kept.map((c) => [c.revision, c.rules_result])).toEqual([[1, "refused"]]);
+  expect(callsOf(lead.leadId).map((c) => [c.attempt, c.outcome])).toEqual([[1, "refused"]]);
+
+  await due(enrollmentId);
+  await tick();
+  expect(mock.requests.length - before).toBe(2);
+  expect(bodies(before)[1]!.messages[0]!.content).toContain("UNBOUND"); // attempt 2 is told attempt 1's problems
+  [run] = await runsOf(workflowId);
+  expect(run!.node_id).toBe("n_pappr002");
+  expect(callsOf(lead.leadId).map((c) => [c.attempt, c.outcome])).toEqual([[1, "refused"], [2, "refused"]]);
+  // the run waits for a person; however often the engine runs, no call is made
+  for (let i = 0; i < 3; i++) await tick();
+  expect(mock.requests.length - before).toBe(2);
+  quiet();
+}, 60_000);
+
+test("EN450 I1: retryable failures count as calls: an always-failing or always-refused draft costs exactly 2 across retries", async () => {
+  // a failed call, then (after the retry ladder's wait) a refused one: the refused check goes to the person
+  answers(overloaded, unbound);
+  let before = mock.requests.length;
+  const a = await startStep2();
+  await tick();
+  expect(callsOf(a.lead.leadId).map((c) => c.attempt)).toEqual([1]);
+  expect((await runsOf(a.workflowId))[0]!.node_id).toBe("n_pdraft02");
+  await due(a.enrollmentId);
+  await tick();
+  expect(mock.requests.length - before).toBe(2);
+  expect((await runsOf(a.workflowId))[0]!.node_id).toBe("n_pappr002");
+  expect(callsOf(a.lead.leadId).map((c) => [c.attempt, c.outcome === "refused"])).toEqual([[1, false], [2, true]]);
+
+  // a refused answer, then a failed call: no wait, the refused check goes to the person at once
+  answers(unbound, overloaded);
+  before = mock.requests.length;
+  const b = await startStep2();
+  await tick();
+  expect(mock.requests.length - before).toBe(2);
+  expect((await runsOf(b.workflowId))[0]!.node_id).toBe("n_pappr002");
+
+  // two failed calls: nothing to approve, the step fails (its on_fail), and retries make no third call
+  answers(overloaded, overloaded, overloaded, overloaded);
+  before = mock.requests.length;
+  const c = await startStep2();
+  await tick();
+  for (let i = 0; i < 4; i++) {
+    await due(c.enrollmentId);
+    await tick();
+  }
+  expect(mock.requests.length - before).toBe(2);
+  expect(callsOf(c.lead.leadId)).toHaveLength(2);
+  expect(await failedLines(c.workflowId)).toContain("OUTREACH_NO_DRAFT");
+}, 60_000);
+
+test("review T9: the engine's outreach step fails closed with no key and with no AI for the account, before any call is taken", async () => {
+  const before = mock.requests.length;
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  try {
+    const keyless = await startStep2();
+    await tick();
+    expect(await failedLines(keyless.workflowId)).toContain("AI_NOT_CONFIGURED");
+    expect(callsOf(keyless.lead.leadId)).toEqual([]);
+  } finally {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+  }
+  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
+  try {
+    const noAi = await startStep2();
+    await tick();
+    expect(await failedLines(noAi.workflowId)).toContain("AI_ADDON_NEEDED");
+    expect(callsOf(noAi.lead.leadId)).toEqual([]);
+  } finally {
+    ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
+  }
+  expect(mock.requests.length).toBe(before);
+});
+
+test("review M4: a demo agency's outreach step writes its draft without the model and goes to the approval", async () => {
+  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
+  try {
+    const before = mock.requests.length;
+    const demo = await startStep2();
+    await tick();
+    expect(mock.requests.length).toBe(before);
+    expect(callsOf(demo.lead.leadId)).toEqual([]);
+    const [run] = await runsOf(demo.workflowId);
+    expect(run!.node_id).toBe("n_pappr002");
+    const [check] = ok(await admin.from("outreach_checks").select("id, body, subject").eq("enrollment_id", demo.enrollmentId), "the demo draft's check");
+    expect((run!.vars as Record<string, string>).draft_second).toBe(check!.body);
+    expect(check!.subject).toBe("About the Harbor Air website");
+  } finally {
+    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is not a demo again");
+  }
+});
+
+test("H17: a win-back is its own published workflow, started once (a double submit makes one), for the contacts that can be emailed only", async () => {
   const shop = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Main St Plumbing", timezone: "America/Chicago" }).select("id").single(), "a client").id;
   await fx.ownAccount(shop); // the campaigns module
   const people = ok(await admin.from("contacts").insert([
@@ -260,11 +455,19 @@ test("H17: a win-back is its own published workflow, started for the contacts th
     { client_id: shop, contact_id: id("Ann"), channel: "email", purpose: "marketing", status: "granted", source: "test" },
     { client_id: shop, contact_id: id("Cy"), channel: "email", purpose: "marketing", status: "granted", source: "test" },
   ]).select("id"), "consents");
-  const started = await startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id);
+  // review M5: two starts at once (a double submit) make one workflow
+  const [started, again] = await Promise.all([
+    startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id),
+    startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id),
+  ]);
+  expect(again).toEqual(started);
   expect(started.enrolled).toBe(1);
+  expect(ok(await admin.from("workflows").select("id").eq("client_id", shop), "the client's workflows")).toEqual([{ id: started.workflowId }]);
   const workflow = ok(await admin.from("workflows").select("name, enabled, trigger_kinds, current_version_id").eq("id", started.workflowId).single(), "the workflow");
   expect([workflow.name, workflow.enabled, workflow.trigger_kinds]).toEqual(["Win-back, 2 emails", true, ["manual"]]);
   await admin.rpc("engine_match_events", { p_limit: 50 });
   expect((await runsOf(started.workflowId)).length).toBe(1);
   expect(ok(await admin.from("enrollments").select("contact_id").eq("workflow_id", started.workflowId), "the run").map((r) => r.contact_id)).toEqual([id("Ann")]);
+  // while it runs, a later start answers it too
+  expect(await startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id)).toEqual(started);
 });
