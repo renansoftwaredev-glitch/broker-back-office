@@ -242,7 +242,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB022: "Sales calls to this area code wait for a do-not-call list downloaded in the last 31 days. An owner uploads it in Settings, Phone numbers.",
   OB023: "Prospecting calls go out from 8 a.m. to 9 p.m. where the business is. If its time zone is missing, set it on the contact.",
   // Task R6c-1 (EN428 C4): message_begin refuses an outreach email that is not the text of a passed check, has no mailbox or no footer
-  OB010: "This email can be sent only exactly as it passed the Rules check and the Fact check, from a sending mailbox, with the footer.",
+  OB010: "This email has not passed the checks.", // the spec's words (fix round 1, EN454 M3)
   // Task R6b-1 (EN424): the company-facts loader refuses a sending name with a listed word; R6c-3's send gate raises it too
   OB020: "Prospecting email needs a sending name with none of the restricted words. Check Settings → Data sources.",
   // Task R6b-2 (EN428 C5): outreach_draft_approve refuses an email that has not passed both checks; the generic approval refuses a

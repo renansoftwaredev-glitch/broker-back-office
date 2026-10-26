@@ -185,7 +185,8 @@ test("OB024 and OB025 say why a prospecting email cannot be approved there", () 
 });
 
 // Task R6c-1 (EN428 C4): message_begin refuses an outreach email that is not the text of a passed check, has no mailbox or no footer (OB010)
-test("OB010 says an outreach email goes only as checked, from a mailbox, with the footer", () => {
-  expect(CODE_MESSAGES.OB010).toBe("This email can be sent only exactly as it passed the Rules check and the Fact check, from a sending mailbox, with the footer.");
+// fix round 1 (EN454 M3): the spec's words ("Data", codes)
+test("OB010 says the email has not passed the checks, in the spec's words", () => {
+  expect(CODE_MESSAGES.OB010).toBe("This email has not passed the checks.");
   expect(CODE_MESSAGES.OB010).not.toMatch(/\b(AI|Claude|Anthropic|model)\b/);
 });

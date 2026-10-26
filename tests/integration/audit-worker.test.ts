@@ -6,9 +6,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 const page = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => page.client }));
 vi.mock("@/lib/business-audit/gate", () => ({ auditClient: async () => ({ timezone: "America/Chicago" }) }));
+vi.mock("next/cache", () => ({ refresh: () => undefined })); // carry C214: the start action's import; no page here
 
 import AuditReportPage from "@/app/(print)/clients/[clientId]/business-audits/[auditId]/report/page";
 import { GET, POST } from "@/app/api/audit-worker/route";
+import { startBusinessAudit } from "@/lib/actions/business-audits";
 import { ProviderError } from "@/lib/automation/errors";
 import { createReader } from "@/lib/business-audit/reader";
 import { auditServices } from "@/lib/business-audit/services";
@@ -138,20 +140,27 @@ test("a plain address that never answers gives no 'did not send visitors' findin
   expect(keys).not.toContain("no_https_redirect");
 });
 
-// Carry C214 (after R6a-5's one shared-host list, EN451): a person's full audit still reads a business's own site on a site builder's
-// subdomain; only the builder's bare domain, directories, link pages and social hosts are refused (the start path has no host rule).
-test("a full audit reads a business's own site on a site builder's subdomain", { timeout: 90_000 }, async () => {
-  for (const origin of ["https://lumen.wixsite.com", "https://lumen.godaddysites.com", "https://lumen.square.site", "https://lumen.weebly.com"]) {
+// Carry C214 (after R6a-5's one shared-host list, EN451; fix round 1, EN454 M6): a person's full audit, started through the start path
+// (startBusinessAudit: the address field, then business_audit_start), still reads a business's own site on a site builder's subdomain; only
+// the builder's bare domain, directories, link pages and social hosts are refused.
+test("a person's full audit reads a business's own site on a site builder's subdomain", { timeout: 120_000 }, async () => {
+  const { own } = await ownAccount();
+  page.client = (await fx.owner()).client;
+  for (const host of ["lumen.wixsite.com", "lumen.godaddysites.com", "lumen.square.site", "lumen.weebly.com"]) {
+    const origin = `https://${host}`;
     site.pages.clear();
     site.asked.length = 0;
     site.pages.set(`${origin}/robots.txt`, { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: *\nAllow: /\n" });
     site.html(`${origin}/`, `<html><head><title>Lumen Aesthetics</title></head><body><h1>Lumen Aesthetics</h1>${TEXT}</body></html>`);
-    const id = await audit(`${origin}/`);
+    const started = await startBusinessAudit({ clientId: own, url: host, companyName: `Lumen ${host}`, packKey: "med-spa", notOnGoogle: true });
+    if (!started.ok) throw new Error(`${host}: the start was refused: ${JSON.stringify(started)}`);
+    const id = started.data.auditId;
+    expect(ok(await admin.from("business_audits").select("mode, url").eq("id", id).single(), "read the audit"), host).toEqual({ mode: "full", url: `${origin}/` });
     await runAuditWorker({ admin, services: auditServices(), slow: false });
-    expect(site.asked.map((a) => a.url), origin).toContain(`${origin}/`);
+    expect(site.asked.map((a) => a.url), host).toContain(`${origin}/`);
     const status = await checks(id);
-    expect(status.basics, origin).toBe("done");
-    expect(Object.values(status).filter((s) => s.includes("PLATFORM")), origin).toEqual([]);
+    expect(status.basics, host).toBe("done");
+    expect(Object.values(status).filter((s) => s.includes("PLATFORM")), host).toEqual([]);
   }
 });
 

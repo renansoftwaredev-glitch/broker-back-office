@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(47);
+select plan(59);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -62,8 +62,14 @@ insert into ids values
   ('old', pg_temp.save((select lm from fx), 5, 'passed', 'supported'));
 -- the same text saved again for step 5: revision 2 supersedes revision 1
 insert into ids values ('new', pg_temp.save((select lm from fx), 5, 'passed', 'supported')),
-  ('ben', pg_temp.save((select lb from fx), 1, 'passed', 'supported'));
+  ('ben', pg_temp.save((select lb from fx), 1, 'passed', 'supported')),
+  ('unapproved', pg_temp.save((select lm from fx), 6, 'passed', 'supported'));
+-- fix round 1 (EN453, review I1): a person approved every fixture check but 'unapproved' (the approvals set approved_at and approved_by)
+update outreach_checks set approved_at = now(), approved_by = '11111111-1111-1111-1111-111111111111' where id in (select id from ids where k <> 'unapproved');
+-- Ben's email was approved by a person whose login was removed since (approved_by is set null; approved_at stays)
+update outreach_checks set approved_by = null where id = (select id from ids where k = 'ben');
 grant select on ids to service_role;
+create function pg_temp.hash() returns text language sql as $$ select encode(sha256(convert_to(pg_temp.subject() || E'\n\n' || pg_temp.above(), 'UTF8')), 'hex') $$;
 -- an outreach email of check p_check: the checked subject and body, then the footer as its last paragraph, from mailbox 7
 create function pg_temp.send(p_request text, p_check text, p_extra jsonb default '{}') returns jsonb language sql as $$
   select jsonb_build_object('channel', 'email', 'purpose', 'outreach', 'subject', pg_temp.subject(), 'body', pg_temp.above() || E'\n\n' || pg_temp.footer(),
@@ -82,19 +88,23 @@ select is((select array[passed, superseded_by is not null] from outreach_checks 
 select is((select passed from outreach_checks where id = (select id from ids where k = 'fact_missing')), false,
           'a check whose Rules check passed and whose Fact check is missing is not passed (EN428 C4)');
 
--- the CHECK: an outreach row is an outbound email with its check and its mailbox; no other row has a check
-select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id)
-                   select a, maria, 'email', 'out', 'outreach', 'sending', 'S', 'B', 7 from fx$$,
-                 '23514', null, 'the table refuses an outreach row without its check');
-select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, check_id)
-                   select a, maria, 'email', 'out', 'outreach', 'sending', 'S', 'B', (select id from ids where k = 'new') from fx$$,
+-- the CHECK: an outreach row is an outbound email with its content hash and its mailbox (fix round 1, EN454 I2: the hash stays when its
+-- check goes); no other row has a check or a content hash
+select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, check_id, mailbox_id)
+                   select a, maria, 'email', 'out', 'outreach', 'sending', 'S', 'B', (select id from ids where k = 'new'), 7 from fx$$,
+                 '23514', null, 'the table refuses an outreach row without its content hash');
+select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, check_id, content_sha256)
+                   select a, maria, 'email', 'out', 'outreach', 'sending', 'S', 'B', (select id from ids where k = 'new'), pg_temp.hash() from fx$$,
                  '23514', null, 'the table refuses an outreach row without its mailbox');
-select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, body, check_id, mailbox_id)
-                   select a, maria, 'sms', 'out', 'outreach', 'sending', 'B', (select id from ids where k = 'new'), 7 from fx$$,
+select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, body, check_id, mailbox_id, content_sha256)
+                   select a, maria, 'sms', 'out', 'outreach', 'sending', 'B', (select id from ids where k = 'new'), 7, pg_temp.hash() from fx$$,
                  '23514', null, 'the table refuses an outreach text');
 select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, check_id)
                    select a, maria, 'email', 'out', 'marketing', 'sending', 'S', 'B', (select id from ids where k = 'new') from fx$$,
                  '23514', null, 'the table refuses a check on a message of another purpose');
+select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, content_sha256)
+                   select a, maria, 'email', 'out', 'marketing', 'sending', 'S', 'B', pg_temp.hash() from fx$$,
+                 '23514', null, 'and a content hash');
 select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, body, address_source)
                    select a, maria, 'email', 'out', 'marketing', 'sending', 'B', 'bought' from fx$$,
                  '23514', null, 'an address source is site, paid or upload');
@@ -160,6 +170,38 @@ select throws_ok($$select message_begin((select a from fx), (select maria from f
 select throws_ok($$select message_begin((select a from fx), (select maria from fx),
                    pg_temp.send('aaaaaaaa-0000-4000-8000-000000000019', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || replace(pg_temp.footer(), ': https://app.example.test/u/tok-1.', '.'))))$$,
                  'OB010', null, 'a footer without its unsubscribe link is refused');
+-- fix round 1 (EN454): approval (I1, EN453), each footer rule alone (I3, M2: the reviewer's N1 to N5, N7, N10), the postal address (M1),
+-- send_anyway (M5)
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000021', 'unapproved'))$$,
+                 'OB010', null, 'EN453: a passed newest revision no person approved is refused');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000022', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || replace(pg_temp.footer(), ' This is a sales email from Trifecta.', ''))))$$,
+                 'OB010', null, 'a footer without "This is a sales email from Trifecta." is refused');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000023', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || replace(pg_temp.footer(), 'Dana Reyes, Trifecta, ', 'Dana Reyes, Acme Air, '))))$$,
+                 'OB010', null, 'a footer whose sender line names another company is refused, though its sales sentence names the check''s');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000024', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || replace(pg_temp.footer(), 'Dana Reyes, Trifecta, ', ', Trifecta, '))))$$,
+                 'OB010', null, 'a footer with no sender before the company is refused');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000025', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || replace(pg_temp.footer(), 'Dana Reyes', E'Dana\tReyes'))))$$,
+                 'OB010', null, 'a footer with a control character is refused');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000026', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || replace(pg_temp.footer(), 'https://app.', 'ftp://app.'))))$$,
+                 'OB010', null, 'an unsubscribe link that is not http or https is refused');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000027', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || pg_temp.footer() || ' Thanks!')))$$,
+                 'OB010', null, 'a footer with words after its link is refused');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000028', 'new', jsonb_build_object('body', pg_temp.above() || E' \n\n' || pg_temp.footer())))$$,
+                 'OB010', null, 'a trailing space after the checked text is refused: nothing is folded before the hash');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000029', 'new', jsonb_build_object('body', pg_temp.above() || E'\n\n' || replace(pg_temp.footer(), 'Trifecta, 100 Main St, Tampa, FL 33602.', 'Trifecta, .'))))$$,
+                 'OB010', null, 'a footer with no postal address is refused');
+select throws_ok($$select message_begin((select a from fx), (select maria from fx),
+                   pg_temp.send('aaaaaaaa-0000-4000-8000-000000000030', 'new', '{"send_anyway": true}'))$$,
+                 '22023', null, 'an outreach email never goes as send anyway');
 reset role;
 select is((select count(*) from messages), 0::bigint, 'a refused outreach email writes nothing');
 set local role service_role;
@@ -203,15 +245,17 @@ select message_begin((select a from fx), (select maria from fx), pg_temp.send('a
 select is((select (r ->> 'go')::boolean from sent), true, 'the newest passed revision, sent as checked with the footer, from a mailbox, is accepted');
 select is((select r -> 'to' from sent), '"maria@harborair.example"'::jsonb, 'to the contact''s address');
 reset role;
-select is((select array[m.channel, m.direction, m.purpose, m.status, m.subject, m.body, m.check_id::text, m.mailbox_id::text, m.address_source]
+select is((select array[m.channel, m.direction, m.purpose, m.status, m.subject, m.body, m.check_id::text, m.content_sha256, m.mailbox_id::text, m.address_source]
            from messages m where m.id = (select (r ->> 'message_id')::bigint from sent)),
           array['email', 'out', 'outreach', 'sending', pg_temp.subject(), pg_temp.above() || E'\n\n' || pg_temp.footer(),
-                (select id from ids where k = 'new')::text, '7', 'site'],
-          'the send record keeps the text as sent, its check, its mailbox and where the address came from (the lead''s source)');
+                (select id from ids where k = 'new')::text, pg_temp.hash(), '7', 'site'],
+          'the send record keeps the text as sent, its check and its hash, its mailbox and where the address came from (the lead''s source)');
 set local role service_role;
 select is(message_begin((select a from fx), (select maria from fx), pg_temp.send('aaaaaaaa-0000-4000-8000-000000000040', 'new')),
           jsonb_build_object('existing', 'sending', 'message_id', (select (r ->> 'message_id')::bigint from sent)),
           'the same request again answers the first message');
+select is((message_begin((select a from fx), (select ben from fx), pg_temp.send('aaaaaaaa-0000-4000-8000-000000000042', 'ben')) ->> 'go')::boolean, true,
+          'an email approved by a person whose login was removed since still goes: approved_at is the approval (EN454 I1)');
 select throws_ok($$select message_begin((select a from fx), (select maria from fx), pg_temp.send('aaaaaaaa-0000-4000-8000-000000000041', 'fact_missing'))$$,
                  'OB010', null, 'with the gate letting outreach through, a check with no Fact check is still refused');
 
@@ -231,14 +275,18 @@ select is((select count(*) from activities where contact_id = (select maria from
           1::bigint, 'and shows on the contact''s timeline, as a demo send does');
 update agencies set is_demo = false;
 
--- an erasure still works on a lead that was emailed: its checks go with it, and the emails sent from them (messages.check_id cascades)
+-- an erasure still works on a lead that was emailed: its checks go with it; the emails sent from them stay as send records (fix round 1,
+-- EN454 I2: messages.check_id is set null; the hash, mailbox and status stay for the caps, the bounce windows and the gates)
 reset role;
 grant select on fx to authenticated;
 select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'aal', 'aal2')::text, true);
 set local role authenticated;
 select lives_ok($$select outbound_lead_erase((select a from fx), (select lm from fx))$$, 'an owner erases a lead that was emailed');
 reset role;
-select is((select count(*) from messages where purpose = 'outreach'), 0::bigint, 'its outreach email goes with its checks');
+select is((select array_agg(array[(check_id is null)::text, content_sha256, mailbox_id::text, status] order by id) from messages
+           where purpose = 'outreach' and contact_id = (select maria from fx)),
+          array[array['true', pg_temp.hash(), '7', 'sending'], array['true', pg_temp.hash(), '7', 'demo']],
+          'its outreach emails stay, without their check, with their hash, mailbox and status');
 
 select * from finish();
 rollback;
