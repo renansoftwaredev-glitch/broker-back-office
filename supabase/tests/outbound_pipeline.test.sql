@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(85);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -69,7 +69,7 @@ values ('FL', 'dbpr_construction', 'CAC', 'CAC1810001', 'COOL BREEZE AIR CONDITI
 
 create temp table fx as select (select id from clients where name = 'A') as a, (select id from clients where name = 'Gulf Coast Plumbing LLC') as b,
   (select id from outbound_runs where name = 'Tampa') as run, (select id from outbound_runs where name = 'Paused') as paused;
-grant select on fx to service_role;
+grant select on fx to service_role, authenticated;
 create temp table pl as select source_id, id from private.place_records;
 grant select on pl to service_role;
 create function pg_temp.place(p_source_id text) returns bigint language sql as $$ select id from pl where source_id = p_source_id $$;
@@ -86,11 +86,11 @@ select is(
                     order by p.proname)
    from pg_proc p where p.pronamespace = 'public'::regnamespace
      and p.proname in ('outbound_run_lease', 'outbound_find_runs', 'outbound_supply', 'outbound_candidates', 'outbound_seen_add', 'outbound_leads_add',
-                       'lead_signal_add', 'outbound_run_notice', 'business_audit_light_claim', 'outbound_expire')),
+                       'lead_signal_add', 'outbound_run_notice', 'business_audit_light_claim', 'outbound_expire', 'outbound_lead_ready', 'outbound_run_plan_set')),
   array['business_audit_light_claim:false,false,true,true,true', 'lead_signal_add:false,false,true,true,true', 'outbound_candidates:false,false,true,true,true',
-        'outbound_expire:false,false,true,true,true', 'outbound_find_runs:false,false,true,true,true', 'outbound_leads_add:false,false,true,true,true',
-        'outbound_run_lease:false,false,true,true,true', 'outbound_run_notice:false,false,true,true,true', 'outbound_seen_add:false,false,true,true,true',
-        'outbound_supply:false,false,true,true,true'],
+        'outbound_expire:false,false,true,true,true', 'outbound_find_runs:false,false,true,true,true', 'outbound_lead_ready:false,false,true,true,true',
+        'outbound_leads_add:false,false,true,true,true', 'outbound_run_lease:false,false,true,true,true', 'outbound_run_notice:false,false,true,true,true',
+        'outbound_run_plan_set:false,false,true,true,true', 'outbound_seen_add:false,false,true,true,true', 'outbound_supply:false,false,true,true,true'],
   'the pipeline''s entry points: one each, the service role''s only, security definer with an empty search_path');
 select is((select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r,
                                 unnest(array['private.business_name_key(text)', 'private.outbound_place_seen(bigint,text,text,text,text)',
@@ -299,6 +299,151 @@ select is((select count(*) from companies where id = (select company_id from kep
 select is((select count(*) from private.outreach_blocks), (select blocks from before), 'every block stays');
 select is((select count(*) from outbound_seen where client_id = (select a from fx) and lead_id is null and reason = 'not_finished'), 7::bigint,
   'the seen keys stay, unlinked, so the business is not offered again');
+
+-- ---------------------------------------------------------------- fix round 1 (EN448)
+create function pg_temp.as_user(p_user text) returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
+$$;
+create temp table guard (what text, id bigint);
+grant all on guard to service_role, authenticated;
+
+-- I4: expiry keeps a finder's company that a contact, a full audit or another lead points at (the deal is above); alone it goes
+set local role service_role;
+insert into guard select v.w, public.outbound_leads_add((select a from fx), (select run from fx), pg_temp.lead(v.w, array[pg_temp.place(v.p)]))
+  from (values ('withcontact', 'p4'), ('withfull', 'p5'), ('shared', 'p6'), ('alone', 'p7')) v (w, p);
+reset role;
+insert into contacts (client_id, first_name, company_id) select l.client_id, 'Kim', l.company_id from outbound_leads l where l.id = (select id from guard where what = 'withcontact');
+insert into business_audits (client_id, company_id, url, mode, status)
+  select l.client_id, l.company_id, 'https://withfull.example/', 'full', 'review' from outbound_leads l where l.id = (select id from guard where what = 'withfull');
+insert into outbound_leads (client_id, run_id, company_id, state, expires_at)
+  select l.client_id, l.run_id, l.company_id, 'ready', now() + interval '30 days' from outbound_leads l where l.id = (select id from guard where what = 'shared');
+update outbound_leads set expires_at = now() - interval '1 day' where id in (select id from guard);
+create temp table guarded as select g.what, l.company_id from guard g join outbound_leads l on l.id = g.id;
+set local role service_role;
+select is(public.outbound_expire(), 4, 'the four expired leads go');
+reset role;
+select is((select array_agg(g.what order by g.what) from guarded g where exists (select 1 from companies c where c.id = g.company_id)),
+  array['shared', 'withcontact', 'withfull'], 'a finder''s company stays while a contact, a full audit or another lead points at it; alone it goes (I4)');
+
+-- m10: a person's skip starts the 12 months again
+set local role service_role;
+insert into guard select 'personskip', public.outbound_leads_add((select a from fx), (select run from fx),
+  pg_temp.lead('personskip', array[pg_temp.place('p10')]) || '{"state": "check"}');
+reset role;
+update outbound_seen set first_seen = now() - interval '11 months' where lead_id = (select id from guard where what = 'personskip');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select lives_ok($$ select public.outbound_lead_decide((select a from fx), (select id from guard where what = 'personskip'), 'skip', 'not_our_kind', null, null, null) $$,
+  'a person skips a lead whose keys were first offered 11 months ago');
+reset role;
+select is((select bool_and(first_seen = now()) from outbound_seen where lead_id = (select id from guard where what = 'personskip')), true,
+  'its 12 months start at the skip (m10)');
+
+-- m1: a run that is not running adds no lead; I3: a phone-only lead
+set local role service_role;
+select is(public.outbound_leads_add((select a from fx), (select paused from fx), pg_temp.lead('paused', array[pg_temp.place('h1')])), null,
+  'a paused run adds no lead (m1)');
+insert into guard select 'phoneonly', public.outbound_leads_add((select a from fx), (select run from fx),
+  pg_temp.lead('phoneonly', array[pg_temp.place('h1')]) || '{"state": "skipped", "reason": "refused_reader"}');
+reset role;
+select is((select state || ':' || reason || ':' || coalesce(decided_by::text, 'nobody') || ':' || email_status || ':' || company_created_by_finder
+           from outbound_leads where id = (select id from guard where what = 'phoneonly')),
+  'skipped:refused_reader:nobody:none:true', 'a site that refuses our reader stays a phone-only lead, skipped by nobody (I3)');
+set local role service_role;
+select throws_ok($$ select public.outbound_leads_add((select a from fx), (select run from fx), pg_temp.lead('x', array[pg_temp.place('p8')], '{"state": "skipped"}')) $$,
+  '22023', null, 'a phone-only lead has its reason');
+
+-- m11: a light audit's checks start held; C1: letting go with the claim's lock puts a cut read's checks back as they were
+reset role;
+insert into companies (client_id, name, domain) select a, 'Hold Co', 'hold.example' from fx;
+set local role service_role;
+insert into guard select 'held', public.business_audit_light_start((select a from fx), (select id from companies where name = 'Hold Co'), 'https://hold.example/', 'hvac',
+                                                                 now() + interval '2 minutes');
+reset role;
+select is((select array_agg(distinct status || ':' || (locked_until = now() + interval '2 minutes')) from business_audit_checks where audit_id = (select id from guard where what = 'held')),
+  array['queued:true'], 'a light audit''s checks can start held, so the worker never takes them before the finder''s claim (m11)');
+set local role service_role;
+select is((select count(*) from public.business_audit_light_claim((select a from fx), (select id from guard where what = 'held'), array['search', 'booking'],
+                                                                  now() + interval '3 minutes')), 2::bigint, 'the finder claims the held site checks');
+select is((select count(*) from public.business_audit_light_claim((select a from fx), (select id from guard where what = 'held'), '{}', now() + interval '3 minutes')),
+  0::bigint, 'a read cut short lets go with the claim''s lock');
+reset role;
+select is((select array_agg(check_key || ':' || status || ':' || attempts || ':' || coalesce(locked_until::text, 'free') order by check_key)
+           from business_audit_checks where audit_id = (select id from guard where what = 'held') and check_key in ('booking', 'search', 'speed')),
+  array['booking:queued:0:free', 'search:queued:0:free', 'speed:queued:0:free'], 'its claimed checks are queued again as they were, for the worker (C1)');
+
+-- m4: a qualified lead goes to Ready with its signals in one step
+set local role service_role;
+insert into guard select v.w, public.outbound_leads_add((select a from fx), (select run from fx), pg_temp.lead(v.w, array[pg_temp.place(v.p)]))
+  from (values ('readyme', 'p8'), ('readyother', 'p9')) v (w, p);
+reset role;
+insert into business_audits (client_id, company_id, url, mode, status)
+  select l.client_id, l.company_id, 'https://readyme.example/', 'light', 'auto_done' from outbound_leads l where l.id = (select id from guard where what = 'readyme');
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at)
+  select client_id, id, 'booking', 'page', url, now() from business_audits where url = 'https://readyme.example/';
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select e.client_id, e.audit_id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online.', array[e.id], now()
+  from business_audit_evidence e join business_audits a on a.id = e.audit_id where a.url = 'https://readyme.example/';
+create temp table rf as select f.id from business_audit_findings f join business_audits a on a.id = f.audit_id where a.url = 'https://readyme.example/';
+grant select on rf to service_role;
+set local role service_role;
+select is(public.outbound_lead_ready((select a from fx), (select id from guard where what = 'readyme'), 3::smallint, 'only_phone',
+                                     jsonb_build_array(jsonb_build_object('kind', 'no_online_booking', 'strength', 3, 'finding_id', (select id from rf)))),
+  true, 'a qualified lead goes to Ready');
+reset role;
+select is((select l.state || ':' || l.strength || ':' || l.tier || ':' || l.verdict || ':'
+                  || (select string_agg(s.kind || ':' || s.strength, ',') from lead_signals s where s.lead_id = l.id)
+           from outbound_leads l where l.id = (select id from guard where what = 'readyme')),
+  'ready:3:only_phone:fits:no_online_booking:3', 'with its signals, in one step (m4)');
+set local role service_role;
+select is(public.outbound_lead_ready((select a from fx), (select id from guard where what = 'readyme'), 3::smallint, 'only_phone',
+                                     jsonb_build_array(jsonb_build_object('kind', 'no_online_booking', 'strength', 3, 'finding_id', (select id from rf)))),
+  false, 'a lead no longer being checked is not moved');
+select throws_ok($$ select public.outbound_lead_ready((select a from fx), (select id from guard where what = 'readyother'), 3::smallint, 'only_phone',
+                                                      jsonb_build_array(jsonb_build_object('kind', 'no_online_booking', 'strength', 3, 'finding_id', (select id from rf)))) $$,
+  '22023', null, 'never with another business''s finding');
+reset role;
+select is((select l.state || ':' || (select count(*) from lead_signals s where s.lead_id = l.id) from outbound_leads l where l.id = (select id from guard where what = 'readyother')),
+  'finding:0', 'and then nothing of it is written');
+select is((select count(*) from lead_signals s where s.lead_id = (select id from guard where what = 'readyme')), 1::bigint, 'nor a second signal for the lead already in Ready');
+
+-- m2: the plan moves by an area's key, merged into the plan as it is now
+set local role service_role;
+select lives_ok($$ select public.outbound_run_plan_set((select a from fx), (select run from fx), 'harris', true) $$, 'the pipeline moves the plan on');
+reset role;
+select is((select (coverage_plan ->> 'current') || ':' || (coverage_plan ->> 'warn') || ':' || jsonb_array_length(coverage_plan -> 'areas') from outbound_runs where id = (select run from fx)),
+  '1:true:2', 'to the area named, with its warning (m2)');
+update outbound_runs set coverage_plan = jsonb_set(coverage_plan, '{areas}', '[{"key": "pasco", "name": "Pasco", "state": "FL"}]'::jsonb || (coverage_plan -> 'areas'))
+where id = (select run from fx); -- a person adds an area before it
+set local role service_role;
+select public.outbound_run_plan_set((select a from fx), (select run from fx), 'harris', false);
+select public.outbound_run_plan_set((select a from fx), (select run from fx), 'gone', true); -- an area a person removed meanwhile: no move
+reset role;
+select is((select (coverage_plan ->> 'current') || ':' || (coverage_plan ->> 'warn') || ':' || (coverage_plan -> 'areas' -> 0 ->> 'key') from outbound_runs where id = (select run from fx)),
+  '2:true:pasco', 'by its key, never an index a person''s edit moved; the person''s areas kept');
+set local role service_role;
+select public.outbound_run_plan_set((select a from fx), (select run from fx), null, true);
+reset role;
+select is((select coverage_plan ->> 'current' from outbound_runs where id = (select run from fx)), '3', 'no area: the plan is used up');
+
+-- m12: while a Texas area is skipped, a later area of the plan is pulled without moving the plan
+insert into private.place_records (source, source_id, release, area, name, category, city, state, postal, phone_e164, website, domain)
+values ('overture', 'x1', 'r1', 'pasco', 'Pasco Air', 'hvac', 'Dade City', 'FL', '33523', '+13525550112', 'https://pasco-air.example', 'pasco-air.example');
+update outbound_runs set coverage_plan = '{"areas": [{"key": "harris", "name": "Harris County", "state": "TX"}, {"key": "pasco", "name": "Pasco", "state": "FL"}], "current": 0}'
+where id = (select run from fx);
+set local role service_role;
+select throws_ok($$ select * from public.outbound_candidates((select a from fx), (select run from fx), 50) $$, 'OB017', null, 'the current Texas area is refused');
+select is((select array_agg(c.name || ':' || c.area) from public.outbound_candidates((select a from fx), (select run from fx), 50, 'pasco') c), array['Pasco Air:pasco'],
+  'a later area of the plan is pulled by its key (m12)');
+select throws_ok($$ select * from public.outbound_candidates((select a from fx), (select run from fx), 50, 'harris') $$, 'OB017', null, 'a Texas area named is refused too');
+select throws_ok($$ select * from public.outbound_candidates((select a from fx), (select run from fx), 50, 'tampa-bay') $$, '22023', null,
+  'only an area of the plan from the current one on');
+reset role;
+select is((select coverage_plan ->> 'current' from outbound_runs where id = (select run from fx)), '0', 'the plan did not move');
+
+-- m6: room for the counts of 50 areas, and the day's pull in its own columns
+select lives_ok($$ update outbound_runs set find_counts = jsonb_build_object('pad', repeat('x', 30000)), find_day = current_date, find_left = 12 where id = (select run from fx) $$,
+  'the counts have room for 50 areas, and the day''s pull has its own columns (m6)');
 
 select * from finish();
 rollback;

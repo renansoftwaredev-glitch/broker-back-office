@@ -221,7 +221,7 @@ select is((select string_agg(title || ':' || assignee_user_id, ',') from tasks w
 
 -- ---------------------------------------------------------------- grants and definers
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-           from unnest(array['public.business_audit_light_start(bigint, bigint, text, text)', 'public.business_audit_findings_v2_for_worker(bigint, bigint)',
+           from unnest(array['public.business_audit_light_start(bigint, bigint, text, text, timestamptz)', 'public.business_audit_findings_v2_for_worker(bigint, bigint)',
                              'public.business_audit_reply_start(bigint, bigint, uuid)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true], 'the service-role entry points: the service role only');
@@ -231,7 +231,7 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, 
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, false, false, false, false], 'the private implementations: nobody calls them directly');
 select is((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'])
-           from pg_proc p where p.oid in ('public.business_audit_light_start(bigint, bigint, text, text)'::regprocedure,
+           from pg_proc p where p.oid in ('public.business_audit_light_start(bigint, bigint, text, text, timestamptz)'::regprocedure,
                                           'public.business_audit_findings_v2_for_worker(bigint, bigint)'::regprocedure,
                                           'public.business_audit_reply_start(bigint, bigint, uuid)'::regprocedure,
                                           'public.business_audit_start(bigint, text, bigint, text, bigint, text, text, text, boolean)'::regprocedure,

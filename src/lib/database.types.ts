@@ -2275,14 +2275,14 @@ isOneToOne: false
                   ]
                 },"outbound_runs": {
                   Row: {
-                    "calendar_id": number | null,"client_id": number,"coverage_plan": NonNullable<Json>,"created_at": string,"created_by": string | null,"daily_cap": number | null,"email_mode": string,"ends_on": string | null,"find_counts": NonNullable<Json>,"find_lease": string | null,"find_lease_until": string | null,"id": number,"kind": string,"min_strength": number,"name": string,"paused_reason": string | null,"reviewers": (string)[],"sources": (string)[],"status": string,"trades": (string)[],"updated_at": string,"weekly_target": number | null,"workflow_id": number | null,"yield_gate": string
+                    "calendar_id": number | null,"client_id": number,"coverage_plan": NonNullable<Json>,"created_at": string,"created_by": string | null,"daily_cap": number | null,"email_mode": string,"ends_on": string | null,"find_counts": NonNullable<Json>,"find_day": string | null,"find_lease": string | null,"find_lease_until": string | null,"find_left": number,"id": number,"kind": string,"min_strength": number,"name": string,"paused_reason": string | null,"reviewers": (string)[],"sources": (string)[],"status": string,"trades": (string)[],"updated_at": string,"weekly_target": number | null,"workflow_id": number | null,"yield_gate": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "calendar_id"?: number | null,"client_id": number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_lease"?: string | null,"find_lease_until"?: string | null,"id"?: never,"kind": string,"min_strength"?: number,"name": string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
+                    "calendar_id"?: number | null,"client_id": number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_day"?: string | null,"find_lease"?: string | null,"find_lease_until"?: string | null,"find_left"?: number,"id"?: never,"kind": string,"min_strength"?: number,"name": string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
                   }
                   Update: {
-                    "calendar_id"?: number | null,"client_id"?: number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_lease"?: string | null,"find_lease_until"?: string | null,"id"?: never,"kind"?: string,"min_strength"?: number,"name"?: string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
+                    "calendar_id"?: number | null,"client_id"?: number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_day"?: string | null,"find_lease"?: string | null,"find_lease_until"?: string | null,"find_left"?: number,"id"?: never,"kind"?: string,"min_strength"?: number,"name"?: string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
                   }
                   Relationships: [
                     {
@@ -4102,7 +4102,7 @@ isOneToOne: false
             }[]
                            },
 "business_audit_light_start":
-{ Args: { "p_client_id": number,"p_company_id": number,"p_pack_key": string,"p_url": string }; Returns: number
+{ Args: { "p_client_id": number,"p_company_id": number,"p_hold_until"?: string,"p_pack_key": string,"p_url": string }; Returns: number
                            },
 "business_audit_observe":
 { Args: { "p_audit_id": number,"p_check_key": string,"p_client_id": number,"p_field": string,"p_note": string,"p_seen_at": string,"p_storage_path": string,"p_value": Json }; Returns: number
@@ -4890,7 +4890,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_kind": string,"p_value": string }; Returns: undefined
                            },
 "outbound_candidates":
-{ Args: { "p_client_id": number,"p_limit": number,"p_run_id": number }; Returns: {
+{ Args: { "p_area"?: string,"p_client_id": number,"p_limit": number,"p_run_id": number }; Returns: {
               "address": string,"area": string,"brand": string,"category": string,"city": string,"domain": string,"drop_reason": string,"id": number,"licence_lines": (string)[],"licences": Json,"name": string,"operating_status": string,"phone_e164": string,"postal": string,"release": string,"source_id": string,"state": string,"website": string
             }[]
                            },
@@ -4908,6 +4908,9 @@ isOneToOne: false
 "outbound_lead_erase":
 { Args: { "p_client_id": number,"p_lead_id": number }; Returns: undefined
                            },
+"outbound_lead_ready":
+{ Args: { "p_client_id": number,"p_lead_id": number,"p_signals": Json,"p_strength": number,"p_tier": string }; Returns: boolean
+                           },
 "outbound_leads_add":
 { Args: { "p_client_id": number,"p_lead": Json,"p_run_id": number }; Returns: number
                            },
@@ -4919,6 +4922,9 @@ isOneToOne: false
                            },
 "outbound_run_notice":
 { Args: { "p_client_id": number,"p_key": string,"p_kind": string,"p_run_id": number }; Returns: undefined
+                           },
+"outbound_run_plan_set":
+{ Args: { "p_area_key": string,"p_client_id": number,"p_run_id": number,"p_warn": boolean }; Returns: undefined
                            },
 "outbound_run_save":
 { Args: { "p_client_id": number,"p_run": Json }; Returns: number
