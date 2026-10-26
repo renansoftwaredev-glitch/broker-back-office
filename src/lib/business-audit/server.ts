@@ -11,7 +11,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
-import { ProviderError } from "@/lib/automation/errors";
+import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { Database, Json } from "@/lib/database.types";
 import { dayIn } from "@/lib/format";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -342,6 +342,35 @@ export async function removeListedEvidence({ admin, deadline, now = Date.now }: 
     if (dropped === 0 || (due ?? []).length < REMOVE_BATCH) break; // nothing moved, or nothing more listed: the next run goes on
   }
   return removed;
+}
+
+// ---------------------------------------------------------------- the lead engine's audits (Task R6a-3; Ruling EN414; EN428 C2, C28)
+// The service role's entry points, called through scopedDb for Trifecta's own account; a refusal is a DbError with its code (BA001, BA002,
+// BA004, BA008, 42501).
+
+/** A finding as the contract's version 1 gives it (business_audit_findings_for_company: the newest reviewed audit's open gaps). */
+export type ContractFinding = Database["public"]["Functions"]["business_audit_findings_for_company"]["Returns"][number];
+/** Version 2: also the newest light audit's gaps when no reviewed audit is newer, with the audit's mode and status and the finding's origin. */
+export type ContractFindingV2 = ContractFinding & { mode: "full" | "light"; origin: "automatic" | "person"; status: string };
+
+const must = <T>({ data, error }: { data: T | null; error: { code?: string } | null }, what: string): T => {
+  if (error || data === null) throw new DbError(what, error?.code);
+  return data;
+};
+
+/** Starts a light audit of the company's site: its 7 automated checks, no person task; the worker's next run takes it. Its id. */
+export async function startLightAudit(db: ScopedDb, input: { companyId: number; url: string; packKey: string }): Promise<number> {
+  return must(await db.rpc("business_audit_light_start", { p_company_id: input.companyId, p_url: input.url, p_pack_key: input.packKey }), "start the light audit");
+}
+
+/** The company's findings, contract version 2 (business_audit_findings_v2_for_worker). */
+export async function findingsV2(db: ScopedDb, companyId: number): Promise<ContractFindingV2[]> {
+  return must(await db.rpc("business_audit_findings_v2_for_worker", { p_company_id: companyId }), "read the audit findings") as ContractFindingV2[];
+}
+
+/** A full audit for a positive reply: the company's site from its newest audit, its person tasks the run owner's and marked optional. Its id. */
+export async function startFullAuditForReply(db: ScopedDb, companyId: number, ownerUserId: string): Promise<number> {
+  return must(await db.rpc("business_audit_reply_start", { p_company_id: companyId, p_owner_user_id: ownerUserId }), "start the full audit");
 }
 
 /**

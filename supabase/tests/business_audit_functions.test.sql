@@ -254,7 +254,9 @@ reset role;
 -- every new public function: members call it, anon never
 select is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'business_audit%'
            and p.proname not in ('business_audit_claim', 'business_audit_check_save', 'business_audit_findings_replace', 'business_audit_review',
-                                 'business_audit_removals_due', 'business_audit_removals_done') -- the service role's (Task 15: business_audit_contract.test.sql pins them)
+                                 'business_audit_removals_due', 'business_audit_removals_done', -- the service role's (Task 15: business_audit_contract.test.sql pins them)
+                                 -- R6a-3: the lead engine's (business_audit_light.test.sql pins them)
+                                 'business_audit_light_start', 'business_audit_reply_start', 'business_audit_findings_v2_for_worker')
            and (has_function_privilege('anon', p.oid, 'execute') or not has_function_privilege('authenticated', p.oid, 'execute')
                 or not p.prosecdef or not p.proconfig @> array['search_path=""'])), 0::bigint,
   'the people functions are definers with an empty search path, for members only');

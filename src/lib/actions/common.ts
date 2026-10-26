@@ -219,6 +219,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Audit Task 1: the healthcare guard on clients (private.refuse_healthcare_pack): a hipaa pack waits for the healthcare cell
   BA006: "This pack needs the healthcare setup first.",
   BA007: "A test result cannot be in the future or before the test.",
+  // Task R6a-3 (Ruling EN414): the lead engine's light audits, 1,000 a month per agency (business_audit_light_start)
+  BA008: "This month's light check limit is reached.",
   // Task R6a-1 (lead engine spec rev 8): prospecting (OB001) and open map data (OB018) in Trifecta's own account only (EN434); the run
   // moves (OB002-OB005, worded under EN429); Texas off until registration or counsel (OB017, EN416).
   // OB006-OB009 are reserved (EN428 C30): never assigned, so do not use them.

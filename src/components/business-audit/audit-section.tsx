@@ -19,6 +19,7 @@ export async function AuditSection({ clientId, opportunityId, timeZone }: { clie
     .from("business_audits")
     .select("id, status, started_at, reviewed_at, report, business_audit_checks(status), business_audit_findings(kind, status)")
     .eq("client_id", clientId)
+    .eq("mode", "full") // a light audit is the lead engine's (Ruling EN414), never this section's
     .or(or)
     .order("started_at", { ascending: false })
     .limit(1)

@@ -70,3 +70,14 @@ test("reason codes read in words, an unknown one plainly", () => {
   expect(reasonWords("WHATEVER")).toBe("Something went wrong");
   expect(reasonWords(null)).toBeNull();
 });
+
+// Task R6a-3 (EN414): a light audit is the lead engine's; the audit screens (the list, the audit page, its printed report) show full ones only.
+test("the audit screens read full audits only, never a light one", async () => {
+  fake.ok("business_audits.select", []);
+  await listAudits(supabase(), 7);
+  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "mode", "full"]]));
+  fake.reset();
+  fake.ok("business_audits.select", null);
+  expect(await getAudit(supabase(), 7, 41)).toBeNull();
+  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "mode", "full"]]));
+});

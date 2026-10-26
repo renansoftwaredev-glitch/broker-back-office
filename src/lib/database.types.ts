@@ -431,14 +431,14 @@ isOneToOne: false
                   ]
                 },"business_audit_findings": {
                   Row: {
-                    "audit_id": number,"check_key": string,"client_id": number,"company_id": number,"created_at": string,"dismissed_by": string | null,"dismissed_reason": string | null,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"sentence": string,"severity": number,"status": string,"tool": Json | null,"updated_at": string,"values": NonNullable<Json>
+                    "audit_id": number,"check_key": string,"client_id": number,"company_id": number,"created_at": string,"dismissed_by": string | null,"dismissed_reason": string | null,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"origin": string,"sentence": string,"severity": number,"status": string,"tool": Json | null,"updated_at": string,"values": NonNullable<Json>
                   }
                   ComputedFields: never
                   Insert: {
-                    "audit_id": number,"check_key": string,"client_id": number,"company_id": number,"created_at"?: string,"dismissed_by"?: string | null,"dismissed_reason"?: string | null,"evidence_ids"?: (number)[],"id"?: never,"key": string,"kind": string,"measured_at": string,"sentence": string,"severity": number,"status"?: string,"tool"?: Json | null,"updated_at"?: string,"values"?: NonNullable<Json>
+                    "audit_id": number,"check_key": string,"client_id": number,"company_id": number,"created_at"?: string,"dismissed_by"?: string | null,"dismissed_reason"?: string | null,"evidence_ids"?: (number)[],"id"?: never,"key": string,"kind": string,"measured_at": string,"origin"?: string,"sentence": string,"severity": number,"status"?: string,"tool"?: Json | null,"updated_at"?: string,"values"?: NonNullable<Json>
                   }
                   Update: {
-                    "audit_id"?: number,"check_key"?: string,"client_id"?: number,"company_id"?: number,"created_at"?: string,"dismissed_by"?: string | null,"dismissed_reason"?: string | null,"evidence_ids"?: (number)[],"id"?: never,"key"?: string,"kind"?: string,"measured_at"?: string,"sentence"?: string,"severity"?: number,"status"?: string,"tool"?: Json | null,"updated_at"?: string,"values"?: NonNullable<Json>
+                    "audit_id"?: number,"check_key"?: string,"client_id"?: number,"company_id"?: number,"created_at"?: string,"dismissed_by"?: string | null,"dismissed_reason"?: string | null,"evidence_ids"?: (number)[],"id"?: never,"key"?: string,"kind"?: string,"measured_at"?: string,"origin"?: string,"sentence"?: string,"severity"?: number,"status"?: string,"tool"?: Json | null,"updated_at"?: string,"values"?: NonNullable<Json>
                   }
                   Relationships: [
                     {
@@ -567,14 +567,14 @@ isOneToOne: false
                   ]
                 },"business_audits": {
                   Row: {
-                    "city": string | null,"client_id": number,"company_id": number,"cost_microcents": number,"created_at": string,"id": number,"opportunity_id": number | null,"pack_key": string | null,"place_id": string | null,"report": Json | null,"requested_by": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"started_at": string,"status": string,"updated_at": string,"url": string
+                    "city": string | null,"client_id": number,"company_id": number,"cost_microcents": number,"created_at": string,"id": number,"mode": string,"opportunity_id": number | null,"pack_key": string | null,"place_id": string | null,"report": Json | null,"requested_by": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"started_at": string,"status": string,"tasks_optional": boolean,"updated_at": string,"url": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "city"?: string | null,"client_id": number,"company_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url": string
+                    "city"?: string | null,"client_id": number,"company_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"mode"?: string,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"tasks_optional"?: boolean,"updated_at"?: string,"url": string
                   }
                   Update: {
-                    "city"?: string | null,"client_id"?: number,"company_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"updated_at"?: string,"url"?: string
+                    "city"?: string | null,"client_id"?: number,"company_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"mode"?: string,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"tasks_optional"?: boolean,"updated_at"?: string,"url"?: string
                   }
                   Relationships: [
                     {
@@ -4035,6 +4035,14 @@ isOneToOne: false
 "business_audit_findings_replace":
 { Args: { "p_audit_id": number,"p_check_key": string,"p_client_id": number,"p_findings": Json }; Returns: undefined
                            },
+"business_audit_findings_v2_for_worker":
+{ Args: { "p_client_id": number,"p_company_id": number }; Returns: {
+              "audit_id": number,"check_key": string,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"mode": string,"origin": string,"sentence": string,"severity": number,"stale": boolean,"status": string,"v": number
+            }[]
+                           },
+"business_audit_light_start":
+{ Args: { "p_client_id": number,"p_company_id": number,"p_pack_key": string,"p_url": string }; Returns: number
+                           },
 "business_audit_observe":
 { Args: { "p_audit_id": number,"p_check_key": string,"p_client_id": number,"p_field": string,"p_note": string,"p_seen_at": string,"p_storage_path": string,"p_value": Json }; Returns: number
                            },
@@ -4048,6 +4056,9 @@ isOneToOne: false
 { Args: { "p_limit": number }; Returns: {
               "client_id": number,"storage_path": string
             }[]
+                           },
+"business_audit_reply_start":
+{ Args: { "p_client_id": number,"p_company_id": number,"p_owner_user_id": string }; Returns: number
                            },
 "business_audit_review":
 { Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json,"p_user_id": string }; Returns: undefined

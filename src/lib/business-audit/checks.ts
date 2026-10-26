@@ -4,6 +4,8 @@ import type { Fingerprint } from "./fingerprints";
 
 export const CHECK_KEYS = ["speed", "search", "answers", "booking", "response", "reviews", "profile", "ads", "social", "competitors", "tools", "offers", "basics", "industry"] as const;
 export type CheckKey = (typeof CHECK_KEYS)[number];
+// A light audit (Ruling EN414): the automated checks the lead engine needs, no person check (the migration business_audit_light holds the same 7).
+export const LIGHT_CHECKS = ["speed", "search", "booking", "tools", "offers", "basics", "industry"] as const satisfies readonly CheckKey[];
 
 // The names a prospect reads. The answer check is "Assistant answers" (spec §3 rule 6); Google is a source the prospect can check (Decision 3).
 export const CHECK_LABELS: Record<CheckKey, string> = {

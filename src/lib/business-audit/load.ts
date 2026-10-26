@@ -36,6 +36,7 @@ export async function listAudits(supabase: Supabase, clientId: number): Promise<
     .from("business_audits")
     .select("id, status, started_at, reviewed_at, companies!business_audits_client_id_company_id_fkey(name, domain), business_audit_checks(check_key, status), business_audit_findings(kind, status)")
     .eq("client_id", clientId)
+    .eq("mode", "full") // a light audit is the lead engine's (Ruling EN414): never on the audit screens
     .order("started_at", { ascending: false })
     .limit(LIST_MAX);
   if (error) throw fail("the audits", error);
@@ -113,6 +114,7 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
       .select("id, url, status, pack_key, place_id, city, report, started_at, reviewed_at, requested_by, opportunity_id, companies!business_audits_client_id_company_id_fkey(name, domain), opportunities!business_audits_client_id_opportunity_id_fkey(name)")
       .eq("client_id", clientId)
       .eq("id", auditId)
+      .eq("mode", "full") // so a light audit has no page and no printed report (Ruling EN414)
       .maybeSingle(),
     supabase.from("business_audit_checks").select("check_key, status, reason_code, result").eq("client_id", clientId).eq("audit_id", auditId),
     supabase

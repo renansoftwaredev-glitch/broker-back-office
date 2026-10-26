@@ -56,7 +56,7 @@ export async function loadAuditCosts(supabase: Supabase, clientId: number, agenc
   const since = start.toISOString();
   const month = since.slice(0, 10);
   const [audits, deleted, answers, ai, settings, usage] = await Promise.all([
-    supabase.from("business_audits").select("id, clients!inner(agency_id)", { count: "exact", head: true }).eq("clients.agency_id", agencyId).gte("started_at", since),
+    supabase.from("business_audits").select("id, clients!inner(agency_id)", { count: "exact", head: true }).eq("clients.agency_id", agencyId).eq("mode", "full").gte("started_at", since),
     supabase.from("audit_log").select("before").eq("agency_id", agencyId).eq("action", "business_audit.deleted").gte("created_at", since),
     supabase.from("business_audit_checks").select("cost_microcents").eq("client_id", clientId).eq("check_key", "answers").gt("cost_microcents", 0).gte("updated_at", since),
     supabase.from("ai_usage").select("cost_microcents").eq("client_id", clientId).eq("month", month).maybeSingle(),

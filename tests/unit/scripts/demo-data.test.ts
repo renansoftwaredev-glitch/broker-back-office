@@ -1028,4 +1028,13 @@ describe("demoAudit", () => {
       for (const o of later.observations) expect(Date.parse(o.seen_at)).toBeLessThan(iso.getTime());
     }
   });
+
+  // Task R6a-3 (EN414 point 3): the contract v2 tells the worker's findings from a person's
+  test("each demo finding carries its origin: the site's are automatic, the test calls' and the reviews check's are a person's", () => {
+    const person = a.findings.filter((f) => f.origin === "person").map((f) => f.check_key);
+    expect(person.length).toBeGreaterThan(0);
+    for (const check of person) expect(["response", "reviews", "booking"]).toContain(check);
+    for (const f of a.findings.filter((x) => x.origin === "automatic")) expect(["response", "reviews"], f.key).not.toContain(f.check_key);
+    expect(a.findings.every((f) => f.origin === "automatic" || f.origin === "person")).toBe(true);
+  });
 });

@@ -401,6 +401,19 @@ test("the audit worker calls the service-role client directly only for the claim
   }
 });
 
+// Task R6a-3 (EN428 C2): the lead engine's audit entry points are the service role's only (revoked from members). Each is called in one place,
+// server.ts, through a scopedDb its caller hands in (`db.rpc`), never on the service-role client itself.
+const AUDIT_ENGINE_ENTRY_POINTS = ["business_audit_findings_v2_for_worker", "business_audit_light_start", "business_audit_reply_start"];
+
+test("the lead engine's audit entry points are called only from the audit's server file, through scopedDb", () => {
+  const callers = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts")
+    .flatMap((f) => {
+      const text = readFileSync(f, "utf8");
+      return AUDIT_ENGINE_ENTRY_POINTS.flatMap((name) => (text.match(new RegExp(`\\b(\\w+)\\.rpc\\("${name}"`, "g")) ?? []).map((call) => `${f}: ${call}`));
+    });
+  expect(callers.sort()).toEqual(AUDIT_ENGINE_ENTRY_POINTS.map((name) => `src/lib/business-audit/server.ts: db.rpc("${name}"`));
+}, 30_000); // reads every src file, as the allow-list test does
+
 // Audit Task 10: the audit actions' service-role uses: the two signed addresses. The findings go through scopedDb for the audit's client.
 const AUDIT_ACTION_DIRECT_CALLS = [
   "src/lib/actions/business-audits.ts: storage (not a literal name)", // beginEvidenceUpload: <client>/<audit>/<uuid>.<ext>, after openAudit

@@ -66,3 +66,12 @@ test("the loader reads this calendar month (UTC) with the member's session: the 
   expect(fake.one("business_audit_usage.select").filters).toEqual(expect.arrayContaining([["eq", "agency_id", 1], ["eq", "month", "2026-10-01"]]));
   expect(fake.one("business_audit_checks.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "check_key", "answers"]]));
 });
+
+// Task R6a-3 (EN414 point 6): light audits count against their own cap (BA008), never the 200 full audits this panel shows.
+test("the panel counts full audits only", async () => {
+  fake.count("business_audits.select", 0);
+  for (const read of ["audit_log.select", "business_audit_checks.select", "business_audit_usage.select"]) fake.ok(read, []);
+  for (const read of ["ai_usage.select", "messaging_settings.select"]) fake.ok(read, null);
+  await loadAuditCosts(fake.client() as never, 7, 1, new Date("2026-10-24T12:00:00Z"));
+  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "mode", "full"]]));
+});

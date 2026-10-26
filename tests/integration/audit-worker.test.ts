@@ -1,12 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+
+// Task R6a-3: the printed report's page, read as a member (their session) of the agency's own account (its door, auditClient, passed)
+const page = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => page.client }));
+vi.mock("@/lib/business-audit/gate", () => ({ auditClient: async () => ({ timezone: "America/Chicago" }) }));
+
+import AuditReportPage from "@/app/(print)/clients/[clientId]/business-audits/[auditId]/report/page";
 import { GET, POST } from "@/app/api/audit-worker/route";
 import { ProviderError } from "@/lib/automation/errors";
 import { createReader } from "@/lib/business-audit/reader";
 import { auditServices } from "@/lib/business-audit/services";
-import { removeListedEvidence, runAuditWorker } from "@/lib/business-audit/server";
+import { findingsV2, removeListedEvidence, runAuditWorker, startFullAuditForReply, startLightAudit } from "@/lib/business-audit/server";
 import { parseSpeed } from "@/lib/business-audit/speed";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, ok, superuserExec } from "./db";
 import { type SiteMock, startSiteMock } from "./mocks/site";
 
@@ -293,4 +301,54 @@ test("a Storage error keeps the listed files for the next run, which removes the
   expect(await removeListedEvidence({ admin, deadline: Date.now() + 10_000 })).toBeGreaterThanOrEqual(1);
   expect(await due()).not.toContain(orphan);
   expect(await files(`${clientId}/${id + 100_000}`)).toEqual([]);
+});
+
+// ---------------------------------------------------------------- Task R6a-3 (Ruling EN414; EN428 C2, C22, C28): the light audit
+
+// Trifecta's own ai-agency account in this test's agency (business_audit_light_start refuses any other, BA001), with the company Lumen
+async function ownAccount() {
+  const own = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trifecta own", pack_key: "ai-agency", pack_version: 1 }).select("id").single(), "make the own account").id;
+  await fx.ownAccount(own);
+  const company = ok(await admin.from("companies").insert({ client_id: own, name: "Lumen Aesthetics", domain: "lumen.example" }).select("id").single(), "make a company").id;
+  return { own, company, db: scopedDb(admin, own) };
+}
+
+test("a light audit runs exactly its 7 checks, ends auto_done with no task, and its automatic findings reach v2; it has no printed report", { timeout: 90_000 }, async () => {
+  const { own, company, db } = await ownAccount();
+  lumen(); // its pages show texting: a full audit would make the test-text task
+  const id = await startLightAudit(db, { companyId: company, url: "https://lumen.example/", packKey: "med-spa" });
+  const speed = vi.fn(async () => parseSpeed(PSI));
+  expect(await runAuditWorker({ admin, services: { ...auditServices(), speed } })).toEqual({ claimed: 7, saved: 7 });
+  expect(await checks(id)).toEqual({ speed: "done", search: "done", booking: "done", tools: "done", offers: "done", basics: "done", industry: "done" });
+  expect(ok(await admin.from("business_audits").select("mode, status").eq("id", id).single(), "read the audit")).toEqual({ mode: "light", status: "auto_done" });
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", own), "read the tasks")).toEqual([]);
+  stored.push(ok(await admin.from("business_audit_evidence").select("storage_path").eq("audit_id", id).eq("kind", "screenshot").single(), "read the screenshot").storage_path!);
+
+  const found = await findingsV2(db, company);
+  expect(found.map((f) => f.key)).toEqual(expect.arrayContaining(["no_local_data", "speed_poor_lab"]));
+  for (const f of found) expect([f.audit_id, f.mode, f.origin, f.status, f.v, f.kind], f.key).toEqual([id, "light", "automatic", "auto_done", 2, "lack"]);
+
+  // the print route answers 404 for it (a member of the account reads it with their own session)
+  page.client = (await fx.owner()).client;
+  await expect(AuditReportPage({ params: Promise.resolve({ clientId: String(own), auditId: String(id) }) })).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+});
+
+test("a positive reply starts a full audit of the company's site, its person tasks the run owner's and marked optional (EN428 C28)", async () => {
+  const { own, company, db } = await ownAccount();
+  const owner = await fx.owner();
+  const light = await startLightAudit(db, { companyId: company, url: "https://lumen.example/", packKey: "med-spa" });
+  ok(await admin.from("business_audit_checks").update({ status: "skipped", reason_code: "TEST_SET_ASIDE" }).eq("audit_id", light).select("id"), "finish the light audit");
+  ok(await admin.from("business_audits").update({ status: "auto_done" }).eq("id", light).select("id"), "it ends auto_done");
+
+  const id = await startFullAuditForReply(db, company, owner.id);
+  expect(ok(await admin.from("business_audits").select("mode, url, pack_key, requested_by").eq("id", id).single(), "read the audit"))
+    .toEqual({ mode: "full", url: "https://lumen.example/", pack_key: "med-spa", requested_by: owner.id });
+  const tasks = ok(await admin.from("tasks").select("title, assignee_user_id").eq("client_id", own).order("title"), "read the tasks");
+  expect(tasks.map((t) => t.title)).toEqual([
+    "Audit (optional): check the ad libraries (Lumen Aesthetics)", "Audit (optional): check the social profiles (Lumen Aesthetics)",
+    "Audit (optional): place a test call after hours (Lumen Aesthetics)", "Audit (optional): place a test call in business hours (Lumen Aesthetics)",
+  ]);
+  expect(new Set(tasks.map((t) => t.assignee_user_id))).toEqual(new Set([owner.id]));
+  // the worker's checks of a start are queued: set them aside for the next test
+  ok(await admin.from("business_audit_checks").update({ status: "skipped", reason_code: "TEST_SET_ASIDE" }).eq("audit_id", id).in("status", ["queued"]).select("id"), "set aside");
 });

@@ -1775,6 +1775,7 @@ export type DemoAuditFinding = {
   check_key: CheckKey; key: string; kind: "lack" | "ok" | "info"; severity: number; sentence: string; values: Json; tool: Json | null;
   evidence: number[]; // indexes into `evidence`
   measured_at: string;
+  origin: "automatic" | "person"; // the worker's or a person's (contract v2, Task R6a-3)
 };
 export type DemoAuditPlan = {
   company: { name: string; domain: string };
@@ -1826,6 +1827,7 @@ export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
   const findings: DemoAuditFinding[] = site.map((d: DraftFinding) => ({
     check_key: d.check_key, key: d.key, kind: d.kind, severity: d.severity, sentence: d.sentence, values: d.values as unknown as Json,
     tool: d.tool ? ({ ...d.tool } as unknown as Json) : null, evidence: d.evidence.map((e) => saved(d.check_key, e)), measured_at: d.evidence[0]?.captured_at ?? read,
+    origin: "automatic",
   }));
 
   // what a person logged from an ordinary phone and on the public Google listing: a person evidence row each, as the functions store them
@@ -1853,7 +1855,7 @@ export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
   const observationRows: ObservationRow[] = observations.map((o) => ({ check_key: o.check_key, field: o.field, value: o.value, seen_at: o.seen_at, evidence_id: o.evidence }));
   for (const check of ["response", "reviews"] as const) {
     for (const p of personFindings(check, { tests: testRows, observations: observationRows }, now, zone)) {
-      findings.push({ check_key: p.check_key, key: p.key, kind: p.kind, severity: p.severity, sentence: p.sentence, values: p.values as unknown as Json, tool: null, evidence: p.evidence_ids, measured_at: p.measured_at });
+      findings.push({ check_key: p.check_key, key: p.key, kind: p.kind, severity: p.severity, sentence: p.sentence, values: p.values as unknown as Json, tool: null, evidence: p.evidence_ids, measured_at: p.measured_at, origin: "person" });
     }
   }
 

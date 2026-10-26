@@ -848,7 +848,7 @@ async function seedAudit(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
   must(
     await db.from("business_audit_findings").insert(a.findings.map((f) => ({
       client_id: clientId, audit_id: audit.id, company_id: company.id, check_key: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence,
-      values: f.values ?? [], tool: f.tool, evidence_ids: f.evidence.map(evidence), measured_at: f.measured_at,
+      values: f.values ?? [], tool: f.tool, evidence_ids: f.evidence.map(evidence), measured_at: f.measured_at, origin: f.origin,
     }))).select("id"),
     "add the audit's findings",
   );
