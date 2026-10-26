@@ -47,11 +47,13 @@ function row(c: string[], board: "construction" | "electrical"): LicenceRow | nu
   };
 }
 
-/** One DBPR licensee file's current, active licences in our trades. Parsed row by row, so a 47 MB file never holds every row at once. */
+/** One DBPR licensee file's current, active licences in our trades. Parsed row by row in 1 MB chunks: the real 47 MB construction file
+ *  (263,858 rows) read as one string grew the process to 2.8 GB; in chunks it peaks near 300 MB (fix round 1, live check). */
 export function parseDbpr(csv: string, board: "construction" | "electrical"): LicenceRow[] {
   const rows: LicenceRow[] = [];
   Papa.parse<string[]>(csv, {
     skipEmptyLines: true,
+    chunkSize: 1 << 20,
     step: ({ data }) => {
       const kept = row(data.map((cell) => cell.trim()), board); // a header row's code ("Occupation Code") is not a trade's
       if (kept) rows.push(kept);

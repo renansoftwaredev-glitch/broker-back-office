@@ -1,6 +1,7 @@
 // Task R6a-2 (spec "The import runner", "Licence records import"): the licence-file parsers. Confirm-only rows; never an owner telephone, a
 // mailing address or an owner's full name (spec R6a "Sources"). Fixtures: tests/fixtures/outreach/{dbpr-*.csv,tsbpe-rmp.csv,tdlr.json}.
 import { readFileSync } from "node:fs";
+import Papa from "papaparse";
 import { expect, test, vi } from "vitest";
 import { fetchLicence } from "@/lib/outreach/sources/licences";
 import { parseDbpr } from "@/lib/outreach/sources/licences/florida";
@@ -121,5 +122,20 @@ test("a licence request's timeout is bounded by the run's deadline", async () =>
     expect(timeout.mock.calls[1]![0]).toBe(120_000);
   } finally {
     vi.restoreAllMocks();
+  }
+});
+
+// Live check (fix round 1): DBPR's real construction file (47 MB, 263,858 rows) parsed as one string grew the process to 2.8 GB and failed
+// under a 384 MB heap; parsed in 1 MB chunks it peaks near 300 MB. The parser hands the file to the CSV reader in chunks of at most 1 MB.
+test("parseDbpr reads the file in chunks of at most 1 MB, so a 47 MB file never holds every row at once", () => {
+  const parse = vi.spyOn(Papa, "parse");
+  try {
+    const rows = parseDbpr(fixture("dbpr-construction.csv").repeat(2_000), "construction"); // about 4 MB, 12,000 kept rows
+    expect(rows).toHaveLength(12_000);
+    const config = parse.mock.calls[0]![1] as { chunkSize?: number };
+    expect(config.chunkSize).toBeGreaterThan(0);
+    expect(config.chunkSize).toBeLessThanOrEqual(1 << 20);
+  } finally {
+    parse.mockRestore();
   }
 });

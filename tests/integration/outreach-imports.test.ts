@@ -1,7 +1,7 @@
 // Task R6a-2 (spec "The import runner"; EN416, EN430): the import job against the local database, with every outside source a local
 // stand-in (tests/integration/mocks/outreach-data.ts): Overture's bucket as a local folder of Parquet built from overture-tampa.json, and
 // one HTTP mock for DBPR, TSBPE and the Texas portal. Nothing reaches the network.
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { importJob, importOverture, runChunks } from "@/lib/outreach/jobs/import";
 import { overtureArea } from "@/lib/outreach/sources/overture";
@@ -66,6 +66,7 @@ afterEach(() => {
 }, 30_000);
 afterAll(async () => {
   clearImports();
+  if (folder) rmSync(folder, { recursive: true, force: true }); // the local stand-in for Overture's bucket
   expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull(); // the demo agency again
   await licences?.close();
   await fx?.cleanup();
