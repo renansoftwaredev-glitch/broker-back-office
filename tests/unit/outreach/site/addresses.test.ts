@@ -46,15 +46,46 @@ test("refused: no-reply and system prefixes, disposable domains, placeholders, m
 
 test("role words are role; a name-like address is personal; one built from the business's name or trade is neither", () => {
   const page = parsePage("https://acme-plumbing.example/", `<p>info@acme-plumbing.example jsmith@acme-plumbing.example acmeplumbing@gmail.com
-    tampaplumber@yahoo.com joe+quotes@acme-plumbing.example customer.service@acme-plumbing.example</p>`);
+    hvacdept@acme-plumbing.example joe+quotes@acme-plumbing.example customer.service@acme-plumbing.example</p>`);
   expect(findAddresses([page]).addresses.map(({ address, role, personal }) => [address, role, personal])).toEqual([
     ["info@acme-plumbing.example", true, false],
     ["jsmith@acme-plumbing.example", false, true],
     ["acmeplumbing@gmail.com", false, false],
-    ["tampaplumber@yahoo.com", false, false],
+    ["hvacdept@acme-plumbing.example", false, false],
     ["joe+quotes@acme-plumbing.example", false, true],
     ["customer.service@acme-plumbing.example", true, false],
   ]);
+});
+
+// Fix round 1 (review I2): on a free-mail domain only the site's whole name makes an address the business's; a common first name makes any
+// address personal-looking, trade word or not
+test("a free-mail address with a trade word, or any address with a common first name, is personal", () => {
+  const page = parsePage("https://acme-plumbing.example/", `<p>mike.hvac@gmail.com joe.plumber@yahoo.com tampaplumber@yahoo.com mikehvac@gmail.com
+    dave.hvac@acme-plumbing.example maria@acme-plumbing.example</p>`);
+  expect(findAddresses([page]).addresses.map(({ address, personal }) => [address, personal])).toEqual([
+    ["mike.hvac@gmail.com", true],
+    ["joe.plumber@yahoo.com", true],
+    ["tampaplumber@yahoo.com", true],
+    ["mikehvac@gmail.com", true],
+    ["dave.hvac@acme-plumbing.example", true],
+    ["maria@acme-plumbing.example", true],
+  ]);
+});
+
+// review m2: a quote or dot at either end of the local part is not part of the address
+test("an address starts and ends with a letter or digit", () => {
+  const page = parsePage("https://harbor-air.example/", `<p>Email us at 'info@harbor-air.example' or .joe@harbor-air.example or sales.@harbor-air.example</p>`);
+  expect(findAddresses([page]).addresses.map((a) => a.address)).toEqual(["info@harbor-air.example", "joe@harbor-air.example"]); // "sales.@" is malformed: none
+});
+
+// review I1: a policy hosted on another domain is read for its notice; its own addresses are the host's, never the business's
+test("addresses come only from pages on the home page's domain; every page's notice counts", () => {
+  const home = parsePage("https://harbor-air.example/", "<p>office@harbor-air.example</p>");
+  const hosted = parsePage("https://policies.example/harbor/privacy", "<p>Questions: privacy@policies.example. We will never sell your email address.</p>");
+  expect(findAddresses([home, hosted])).toEqual({
+    addresses: [{ address: "office@harbor-air.example", domain: "harbor-air.example", freeMail: false, role: true, personal: false, page: "https://harbor-air.example/" }],
+    notice: "email",
+  });
 });
 
 test("the notice is read from every page: the privacy page's email notice refuses; the CCPA link alone is no notice", () => {
@@ -64,4 +95,5 @@ test("the notice is read from every page: the privacy page's email notice refuse
   expect(findAddresses([home]).notice).toBeNull();
   expect(findAddresses([home, sms]).notice).toBe("sms_only");
   expect(findAddresses([home, sms, privacy]).notice).toBe("email");
+  expect(findAddresses([home, privacy, sms]).notice).toBe("email"); // review m1: an email notice wins in any page order
 });

@@ -68,3 +68,11 @@ test("a business whose name or domain (split on punctuation) holds a listed word
   expect(restrictedLead({ name: "Harbor Air", domain: "harboraircredit.example" })).toBeNull();
   expect(restrictedLead({ name: "Harbor Air", domain: null })).toBeNull();
 });
+
+// review m6: a digit next to a listed word does not hide it ("Loans4Less", "Credit2Go"); letters still do ("refunds")
+test("digits are not letters: a listed word beside a digit is still that word", () => {
+  expect(bannedWordIn("Profit4U Plumbing")).toBe("profit");
+  expect(bannedWordIn("Loans4Less")).toBe("loans");
+  expect(bannedWordIn("Credit2Go Air")).toBe("credit");
+  expect(bannedWordIn("Refunds4All")).toBeNull();
+});

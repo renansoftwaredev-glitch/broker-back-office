@@ -1,7 +1,7 @@
 // Task R6a-4 (spec pipeline step 4, feasibility §8.1): the free pre-screen, before any audit (it does not count as one). In order: not a national
 // brand (no request), the domain resolves, then the home page through the reader (robots.txt first, as for every page): HTTP 200 and HTML,
 // not parked or for sale. The lead-generation pattern is a flag for a person, not a drop.
-// A site that refuses our reader (401 or 403, or robots.txt closing it) is `phoneOnly`: the lead is not dropped and never retried under
+// A site that refuses our reader (401, 403, 429 or 503, or robots.txt closing it) is `phoneOnly`: the lead is not dropped and never retried under
 // another name (spec step 5; 11 of 114 sampled sites answered 403, 3 disallowed us).
 import "server-only";
 import { normaliseAuditUrl, parsePage, type ParsedPage, siteHost } from "@/lib/business-audit/parse";
@@ -33,6 +33,8 @@ function parked(page: ParsedPage): boolean {
 }
 
 const fail = (reason: PrescreenFail, phoneOnly = false): Prescreen => ({ ok: false, reason, phoneOnly });
+// a site that refuses our reader: forbidden, or a rate limit or challenge page (429, 503; review m8), never "dead"
+const REFUSING = new Set([401, 403, 429, 503]);
 
 export async function prescreen(url: string, reader: Reader, dns: Dns = systemDns()): Promise<Prescreen> {
   const start = normaliseAuditUrl(url);
@@ -43,7 +45,7 @@ export async function prescreen(url: string, reader: Reader, dns: Dns = systemDn
   const home = await reader.page(start);
   if (home.code === "ROBOTS_DISALLOWED" || home.code === "ROBOTS_UNREADABLE") return fail("robots", true);
   if (home.code === "READER_NOT_HTML") return fail("not_html");
-  if (home.status === 401 || home.status === 403) return fail("http", true);
+  if (REFUSING.has(home.status)) return fail("http", true);
   if (home.status !== 200 || home.html === null) return fail("http");
   const page = parsePage(home.final_url, home.html);
   if (parked(page)) return fail("parked");

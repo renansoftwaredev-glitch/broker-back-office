@@ -10,10 +10,11 @@ export const OB_WORDS_FL: readonly string[] = [
 ];
 
 // Longest first, so "passive income" is reported as itself rather than as "income". A phrase's words may be split by any non-letters
-// ("return-on-investment"); a letter or digit right before or after is another word ("refunds", "learn").
+// ("return-on-investment"); a letter right before or after is another word ("refunds", "learn"), a digit is not ("Loans4Less", review m6).
+// R6b-1's SQL copy must read words the same way.
 const PATTERNS = [...OB_WORDS_FL]
   .sort((a, b) => b.length - a.length)
-  .map((word) => ({ word, re: new RegExp(`(?<![\\p{L}\\p{N}])${word.toLowerCase().split(" ").join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`, "u") }));
+  .map((word) => ({ word, re: new RegExp(`(?<!\\p{L})${word.toLowerCase().split(" ").join("\\P{L}+")}(?!\\p{L})`, "u") }));
 
 /** The listed word or phrase the text holds, or null. */
 export function bannedWordIn(text: string): string | null {

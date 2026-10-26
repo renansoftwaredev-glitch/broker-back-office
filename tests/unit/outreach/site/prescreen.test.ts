@@ -66,3 +66,10 @@ test("robots.txt closing the site is phone-only; a page that is not HTML fails a
   expect(await run({ status: 0, code: "ROBOTS_UNREADABLE" }).result).toEqual({ ok: false, reason: "robots", phoneOnly: true });
   expect(await run({ status: 200, code: "READER_NOT_HTML" }).result).toEqual({ ok: false, reason: "not_html", phoneOnly: false });
 });
+
+// review m8: a rate limit or a challenge page (429, 503) is a site that refuses our reader for now: phone-only, not dead
+test("a 429 or 503 is phone-only too", async () => {
+  expect(await run({ status: 429 }).result).toEqual({ ok: false, reason: "http", phoneOnly: true });
+  expect(await run({ status: 503 }).result).toEqual({ ok: false, reason: "http", phoneOnly: true });
+  expect(await run({ status: 500 }).result).toEqual({ ok: false, reason: "http", phoneOnly: false });
+});

@@ -30,3 +30,18 @@ test("not flagged: an own site, or a keyword domain that shows a licence number"
   const licensed = parsePage("https://planohvaccontractor.com/", "<p>We fix air conditioners. License TACLA00012345C.</p>");
   expect(leadGenPattern("planohvaccontractor.com", licensed)).toBe(false);
 });
+
+// review m4: a year after "licensed" is no licence number
+test("\"licensed since 2005\" is no licence number: a city list still flags the site", () => {
+  const cities = "Dallas, Plano, Irving, Garland, Mesquite, Richardson, Carrollton, Frisco, McKinney, Allen, Rowlett and nearby.";
+  const page = parsePage("https://north-texas-cooling.example/", `<p>All technicians licensed since 2005.</p><p>We serve ${cities}</p>`);
+  expect(leadGenPattern("north-texas-cooling.example", page)).toBe(true);
+  const licensed = parsePage("https://north-texas-cooling.example/", `<p>Licensed: Lic. # 40001.</p><p>We serve ${cities}</p>`);
+  expect(leadGenPattern("north-texas-cooling.example", licensed)).toBe(false);
+});
+
+// review m5: a site under a site builder's domain is judged by its own name
+test("a keyword name under a site builder's domain is a keyword domain; an own name there is not", () => {
+  expect(keywordDomain("dallas-ac-repair.wixsite.com")).toBe(true);
+  expect(keywordDomain("joes-plumbing.wixsite.com")).toBe(false);
+});
