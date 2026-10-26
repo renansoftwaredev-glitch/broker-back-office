@@ -7,8 +7,8 @@
 --  * m2: the plan's current area by its key (coverage_plan.current_key, written by outbound_run_plan_set): the candidates and the supply
 --    read it, so a person's edit of the areas before it never moves the work onto another area.
 -- Re-created from their newest bodies (grep of supabase/migrations/): outbound_place_seen, outbound_seen_put, outbound_supply
--- (20261026103745_outbound_pipeline.sql); outbound_candidates, outbound_run_plan_set, outbound_lead_decide
--- (20261026144114_outbound_pipeline_fixes.sql). Grants restated.
+-- (20261026180633_outbound_pipeline.sql); outbound_candidates, outbound_run_plan_set, outbound_lead_decide
+-- (20261026180642_outbound_pipeline_fixes.sql). Grants restated.
 
 -- ---------------------------------------------------------------- the shared hosts (M4, M5)
 
@@ -94,7 +94,7 @@ revoke execute on function private.outbound_place_seen(bigint, text, text, text,
 
 -- A person's skip writes its keys' first_seen as now, so the business stays out for 12 months from the skip (the pipeline's offered row
 -- kept the day it was found). New (fix round 2, M4): never a shared host's domain. Otherwise its newest body
--- (20261026144114_outbound_pipeline_fixes.sql).
+-- (20261026180642_outbound_pipeline_fixes.sql).
 create or replace function public.outbound_lead_decide(p_client_id bigint, p_lead_id bigint, p_decision text, p_reason text, p_note text, p_licence_board text,
                                             p_licence_number text) returns void
 language plpgsql security definer set search_path = ''

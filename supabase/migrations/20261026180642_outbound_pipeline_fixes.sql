@@ -10,7 +10,7 @@
 --  * m10: outbound_lead_decide starts a business's 12 months again at a person's skip;
 --  * m6: find_counts has room for the counts of 50 areas, and the day's pull keeps its own columns (find_day, find_left).
 -- Re-created from their newest bodies (grep of supabase/migrations/ at dispatch): business_audit_light_start (20261026035730_business_audit_light.sql);
--- business_audit_light_claim, outbound_leads_add, outbound_candidates (20261026103745_outbound_pipeline.sql); outbound_lead_decide
+-- business_audit_light_claim, outbound_leads_add, outbound_candidates (20261026180633_outbound_pipeline.sql); outbound_lead_decide
 -- (20261025192817_outbound_core.sql). Grants restated.
 
 -- ---------------------------------------------------------------- m6: the run's counts and the day's pull
