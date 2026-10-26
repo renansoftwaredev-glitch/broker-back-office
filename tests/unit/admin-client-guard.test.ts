@@ -525,6 +525,7 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check
   "src/lib/outreach/jobs/import.ts: handed to importDue", // and the run's own read of what to do
   "src/lib/outreach/jobs/import.ts: handed to importOverture", // one wanted area box: its chunks planned, then run
+  "src/lib/outreach/jobs/import.ts: handed to importRun", // the run, once it holds the import lease
   "src/lib/outreach/jobs/import.ts: handed to overtureWanted", // the areas and trades of Trifecta's own runs
   "src/lib/outreach/jobs/import.ts: handed to plan", // the week's licence chunks
   "src/lib/outreach/jobs/import.ts: handed to plan", // an area's Overture chunks (importOverture)
@@ -536,6 +537,7 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/lib/outreach/jobs/import.ts: handed to stop", // a failed chunk, with its code
   "src/lib/outreach/jobs/import.ts: handed to stop", // a paused chunk (the run's time is up)
   "src/lib/outreach/jobs/import.ts: handed to tdlr", // a TDLR chunk's pages
+  "src/lib/outreach/jobs/import.ts: handed to withImportLease", // the job takes the import lease (fix round 1, M4)
   "src/lib/outreach/jobs/import.ts: handed to write", // an Overture chunk's places
   "src/lib/outreach/jobs/import.ts: handed to write", // a licence file's rows
   "src/lib/outreach/jobs/import.ts: rpc import_chunk_claim", // one chunk, leased; one running chunk per source
@@ -543,6 +545,8 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/lib/outreach/jobs/import.ts: rpc import_chunks_plan", // queues chunks once each
   "src/lib/outreach/jobs/import.ts: rpc import_due", // what is due: chunks, the weekly files, the monthly areas
   "src/lib/outreach/jobs/import.ts: rpc import_overture_wanted", // Trifecta's own runs only; never a deleted client or a demo agency
+  "src/lib/outreach/jobs/import.ts: rpc import_run_release", // lets go of the lease it holds (its token)
+  "src/lib/outreach/jobs/import.ts: rpc import_run_take", // one import anywhere at a time (M4)
   "src/lib/outreach/jobs/import.ts: rpc licence_records_import", // a batch, under the chunk's lease
   "src/lib/outreach/jobs/import.ts: rpc place_records_import", // a batch, under the chunk's lease
   "src/lib/outreach/jobs/index.ts: handed to job.due", // each registered job's due check

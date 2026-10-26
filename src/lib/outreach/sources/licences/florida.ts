@@ -5,6 +5,8 @@
 // County Code, License Number, Primary Status, Secondary Status, Original Licensure Date, Effective Date, Expiration Date, Blank, Renewal
 // Period, Alternate Lic#. Only current (C) and active (A) licences are kept, so NULL & VOID, inactive and delinquent rows never are.
 // The Licensee Name is the licensed person's: never imported (a full owner name); the business name is the "Doing Business as" name only.
+// The address is the licensee's address of record, which for a sole proprietor can be a home: no street line is ever imported, only the
+// city, state and ZIP, and the county (fix round 1).
 import Papa from "papaparse";
 import { cut, isoDate, type LicenceRow, type LicenceTrade } from "./index";
 
@@ -24,7 +26,7 @@ const COUNTIES = (
 ).split(",");
 
 function row(c: string[], board: "construction" | "electrical"): LicenceRow | null {
-  const [, code = "", , dba, , line1, line2, line3, city, state, zip, county = "", number = "", primary, secondary, , , expires = "", , , alternate] = c;
+  const [, code = "", , dba, , , , , city, state, zip, county = "", number = "", primary, secondary, , , expires = "", , , alternate] = c;
   const trade = Object.hasOwn(CODES[board], code) ? CODES[board][code] : undefined;
   if (!trade || primary !== "C" || secondary !== "A") return null;
   const licence = cut(alternate || (number ? `${code}${number}` : ""), 40);
@@ -37,7 +39,7 @@ function row(c: string[], board: "construction" | "electrical"): LicenceRow | nu
     trade,
     licence_number: licence,
     business_name: cut(dba, 300),
-    address: cut([line1, line2, line3, city, [state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", "), 300),
+    address: cut([city, [state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", "), 300),
     county: /^\d+$/.test(county) ? (COUNTIES[Number(county) - 11] ?? null) : null,
     phone_e164: null,
     phone_personal: false,

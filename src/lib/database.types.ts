@@ -4661,7 +4661,7 @@ isOneToOne: false
                            },
 "import_chunk_claim":
 { Args: { "p_sources": (string)[] }; Returns: {
-              "area": string,"id": number,"locked_until": string,"progress": number,"release": string,"source": string,"spec": Json,"trade": string
+              "area": string,"file_sha256": string,"id": number,"locked_until": string,"progress": number,"release": string,"source": string,"spec": Json,"trade": string
             }[]
                            },
 "import_chunk_stop":
@@ -4682,6 +4682,12 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "area": Json,"trade": string
             }[]
+                           },
+"import_run_release":
+{ Args: { "p_token": string }; Returns: undefined
+                           },
+"import_run_take":
+{ Args: { "p_seconds": number }; Returns: string
                            },
 "invoice_claim":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_provider": string,"p_request_id": string,"p_tried_at": string }; Returns: Json
@@ -4727,7 +4733,7 @@ isOneToOne: false
 { Args: { "p_lender_id": number,"p_status": string }; Returns: undefined
                            },
 "licence_records_import":
-{ Args: { "p_chunk": number,"p_done": boolean,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number
+{ Args: { "p_chunk": number,"p_done": boolean,"p_file_sha256"?: string,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number
                            },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number

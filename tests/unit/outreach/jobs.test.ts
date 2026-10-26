@@ -4,6 +4,7 @@ import { readFileSync, globSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { ProviderError } from "@/lib/automation/errors";
 import { JOB_NAMES, JOBS, runJobs, type Admin, type Job, type JobName } from "@/lib/outreach/jobs";
+import { importJob, runChunks } from "@/lib/outreach/jobs/import";
 
 const admin = {} as Admin;
 afterEach(() => vi.restoreAllMocks());
@@ -33,7 +34,7 @@ test("the registry runs only due jobs and isolates one job's throw", async () =>
   };
   const report = await runJobs(admin, new Date(), Date.now() + 60_000, jobs);
   expect(report).toEqual({ ran: { expire: { deleted: 2 } }, failed: { import: "IMPORT_HTTP_503" }, late: [] });
-  expect(calls).toEqual(["due:import", "run:import", "due:find", "due:expire", "run:expire"]);
+  expect(calls).toEqual(["due:find", "due:expire", "run:expire", "due:import", "run:import"]); // the import last (M1)
   expect(log.mock.calls).toEqual([["outreach job failed", { job: "import", code: "IMPORT_HTTP_503" }]]); // the code only, never a message
 });
 
@@ -52,7 +53,7 @@ test("a due check that throws is that job's failure too, and an unknown error is
 test("once the time budget is used no job starts, and each one left is reported late", async () => {
   const calls: string[] = [];
   const jobs: Partial<Record<JobName, Job>> = { import: fake(calls, "import", true, () => ({})), find: fake(calls, "find", true, () => ({})) };
-  expect(await runJobs(admin, new Date(), Date.now() - 1, jobs)).toEqual({ ran: {}, failed: {}, late: ["import", "find"] });
+  expect(await runJobs(admin, new Date(), Date.now() - 1, jobs)).toEqual({ ran: {}, failed: {}, late: ["find", "import"] });
   expect(calls).toEqual([]);
 });
 
@@ -69,4 +70,68 @@ test("DuckDB is loaded only inside the import, never at a module's top level", (
   const dynamic = files.filter((f) => /\bimport\(\s*["']@duckdb\/node-api["']\s*\)/.test(readFileSync(f, "utf8")));
   expect(dynamic).toEqual(["src/lib/outreach/sources/overture.ts"]);
   expect(readFileSync("next.config.ts", "utf8")).toMatch(/serverExternalPackages: \["@duckdb\/node-api"\]/);
+});
+
+// Fix round 1, M1: the import can use the whole budget, so it runs after every other job, wherever the registry lists it.
+test("import runs last, after the jobs registered after it", async () => {
+  const calls: string[] = [];
+  const jobs: Partial<Record<JobName, Job>> = {
+    import: fake(calls, "import", true, () => ({})),
+    find: fake(calls, "find", true, () => ({})),
+    poll: fake(calls, "poll", true, () => ({})),
+  };
+  await runJobs(admin, new Date(), Date.now() + 60_000, jobs);
+  expect(calls).toEqual(["due:find", "run:find", "due:poll", "run:poll", "due:import", "run:import"]);
+});
+
+// A database stand-in that answers each definer by name and records the calls (the import's own rpc names, migration outbound_imports).
+function database(answer: (name: string) => unknown) {
+  const calls: string[] = [];
+  const admin = {
+    rpc: async (name: string) => {
+      calls.push(name);
+      return { data: await answer(name), error: null };
+    },
+  } as unknown as Admin;
+  return { calls, admin };
+}
+
+// M8c: one import per process: while one runs, the import is not due and a second run does nothing, so two never scan at once
+test("one import per process: a second run while one runs does nothing", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const db = database(async (name) => {
+    if (name === "import_due") return { chunks: true, licences: false, overture: false };
+    if (name === "import_run_take") return "lease-1";
+    if (name === "import_chunk_claim") {
+      await held;
+      return [];
+    }
+    return null;
+  });
+  const first = importJob.run(db.admin, new Date(), Date.now() + 120_000);
+  await vi.waitFor(() => expect(db.calls).toContain("import_chunk_claim"));
+  expect(await importJob.due(new Date(), db.admin)).toBe(false);
+  expect(await importJob.run(db.admin, new Date(), Date.now() + 120_000)).toEqual({ skipped: "busy" });
+  release();
+  await first;
+  expect(db.calls.filter((c) => c === "import_run_take")).toHaveLength(1);
+  expect(db.calls.at(-1)).toBe("import_run_release"); // the lease is let go at the end
+  expect(await importJob.due(new Date(), db.admin)).toBe(true); // and the import is due again once it ended
+});
+
+// M4: one import anywhere: without the database's import lease (another instance runs one) the run does nothing
+test("without the import lease the run touches nothing", async () => {
+  const db = database((name) => (name === "import_due" ? { chunks: true, licences: true, overture: true } : null));
+  expect(await importJob.run(db.admin, new Date(), Date.now() + 120_000)).toEqual({ skipped: "another import runs" });
+  expect(db.calls).toEqual(["import_run_take"]);
+});
+
+// M8c: no chunk is claimed in a run's last 30 s
+test("no chunk is claimed in the run's last 30 seconds", async () => {
+  const db = database(() => []);
+  await runChunks(db.admin, Date.now() + 29_000, ["overture"]);
+  expect(db.calls).toEqual([]);
+  await runChunks(db.admin, Date.now() + 31_000, ["overture"]);
+  expect(db.calls).toEqual(["import_chunk_claim"]);
 });

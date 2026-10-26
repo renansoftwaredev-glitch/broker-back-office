@@ -18,7 +18,8 @@ export type Job = {
 };
 
 // Partial until every owner task has added its job (R6a-5 find and expire, R6a-6 callback and dnc, R6c-3 release, R6c-4 health and gates,
-// R6d-1 poll, R6e-1 grading). Jobs run in this order; a job that can use the whole budget (import) takes what the ones before it left.
+// R6d-1 poll, R6e-1 grading). Jobs run in the registry's order, except the import, which runs last whatever its place (fix round 1, M1): it
+// can use the whole budget, so it takes only what the others left.
 export const JOBS: Partial<Record<JobName, Job>> = {
   import: importJob,
 };
@@ -30,7 +31,8 @@ export type RunReport = { ran: Partial<Record<JobName, JobReport>>; failed: Part
 
 export async function runJobs(admin: Admin, now: Date, deadline: number, jobs: Partial<Record<JobName, Job>> = JOBS): Promise<RunReport> {
   const report: RunReport = { ran: {}, failed: {}, late: [] };
-  for (const [name, job] of Object.entries(jobs) as [JobName, Job][]) {
+  const order = (Object.entries(jobs) as [JobName, Job][]).sort(([a], [b]) => Number(a === "import") - Number(b === "import"));
+  for (const [name, job] of order) {
     if (Date.now() >= deadline) {
       report.late.push(name);
       continue;

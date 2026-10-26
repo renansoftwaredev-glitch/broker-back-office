@@ -6,6 +6,7 @@
 // Tests: with OVERTURE_BASE_URL set (tests only; refused in production) the root is a local folder laid out as the bucket is
 // (<root>/catalog.json, <root>/release/<id>/theme=places/type=place/*.parquet), read with DuckDB's built-in parquet and json readers. Nothing
 // is downloaded then: no extension, no S3. The fixture rows stand for one area's clipped scan, so the county clip (spatial) is skipped.
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DuckDBConnection } from "@duckdb/node-api";
@@ -49,18 +50,20 @@ const record = (v: unknown): Record<string, unknown> => (v !== null && typeof v 
 const first = (v: unknown): unknown => (Array.isArray(v) ? v[0] : undefined);
 const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 
-// The site's root: a path, a query or a fragment goes (Review Focus 1); no scheme reads as https; anything but http(s) is no website.
-function site(raw: unknown): { website: string; domain: string } | null {
+// The site's root: a path, a query or a fragment goes (Review Focus 1); no scheme reads as https; anything but http(s) is no website. A
+// host longer than a domain can be (253) is "bad": the row is skipped, never its chunk's whole batch (fix round 1, M5).
+function site(raw: unknown): { website: string; domain: string } | "bad" | null {
   const value = text(raw, 2048);
   if (!value) return null;
   const href = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
   if (!URL.canParse(href)) return null;
   const url = new URL(href);
   if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname.includes(".")) return null;
+  if (url.hostname.length > 253) return "bad";
   return { website: url.origin, domain: url.hostname.replace(/^www\./, "").replace(/\.$/, "") };
 }
 
-/** One Overture place row (its own column shape) as a place record, or why it is skipped: no_id, closed, no_name, no_trade. */
+/** One Overture place row (its own column shape) as a place record, or why it is skipped: no_id, closed, no_name, no_trade, bad_website. */
 export function overtureRowToPlace(row: unknown): PlaceRecordInput | { skip: string } {
   const r = record(row);
   if (typeof r.id !== "string" || !r.id.trim() || r.id.trim().length > 100) return { skip: "no_id" };
@@ -73,6 +76,7 @@ export function overtureRowToPlace(row: unknown): PlaceRecordInput | { skip: str
   const address = record(first(r.addresses));
   const region = typeof address.region === "string" ? /^(?:US-)?([A-Z]{2})$/.exec(address.region.trim().toUpperCase())?.[1] : undefined;
   const found = site(first(r.websites));
+  if (found === "bad") return { skip: "bad_website" };
   const emails = (Array.isArray(r.emails) ? r.emails : []).flatMap((e) => {
     const value = text(e, 254)?.toLowerCase();
     return value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? [value] : [];
@@ -139,6 +143,7 @@ async function withDuckDb<T>(read: (db: DuckDBConnection, root: string | null) =
     instance = await duckdb.DuckDBInstance.create(":memory:", {
       autoinstall_known_extensions: "false",
       autoload_known_extensions: "false",
+      home_directory: tmpdir(), // a serverless function often has no usable home directory (fix round 1)
       extension_directory: EXTENSIONS,
       temp_directory: SPILL,
     });
@@ -156,13 +161,19 @@ async function withDuckDb<T>(read: (db: DuckDBConnection, root: string | null) =
   }
 }
 
-/** The newest Overture release id, from the STAC catalog. */
+/** The newest Overture release id, from the STAC catalog: fetched with a 15 s timeout, as R6a-0's probe read it (fix round 1, M6), so
+ *  DuckDB loads only for a scan. With the test root set, the folder's own catalog.json. */
 export async function latestRelease(): Promise<string> {
-  return withDuckDb(async (db, root) => {
-    const [row] = (await db.runAndReadAll(`SELECT latest FROM read_json(${lit(root ? `${root}/catalog.json` : STAC)}, columns = {latest: 'VARCHAR'})`)).getRowObjectsJson();
-    if (typeof row?.latest !== "string" || !RELEASE_ID.test(row.latest)) throw new ProviderError("OVERTURE_RELEASE", null, true, null);
-    return row.latest;
-  });
+  const root = testBase("OVERTURE_BASE_URL");
+  let catalog: unknown;
+  try {
+    catalog = root ? JSON.parse(readFileSync(`${root}/catalog.json`, "utf8")) : await (await fetch(STAC, { signal: AbortSignal.timeout(15_000) })).json();
+  } catch {
+    throw new ProviderError("OVERTURE_RELEASE", null, true, null);
+  }
+  const latest = (catalog as { latest?: unknown } | null)?.latest;
+  if (typeof latest !== "string" || !RELEASE_ID.test(latest)) throw new ProviderError("OVERTURE_RELEASE", null, true, null);
+  return latest;
 }
 
 /** One area's places of one trade in one release, in Overture's own row shape, ordered by id (so a resumed chunk skips the same rows). */

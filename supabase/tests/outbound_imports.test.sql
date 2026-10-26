@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(60);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -59,17 +59,19 @@ create function pg_temp.chunk(p_source text, p_area text, p_trade text, p_releas
 $$;
 
 -- ---------------------------------------------------------------- catalog
-select is((select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r where has_table_privilege(r, 'private.import_chunks', 'select,insert,update,delete')),
-  0::bigint, 'the import chunks have no API grant');
+select is((select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['private.import_chunks', 'private.import_runner']) t
+           where has_table_privilege(r, t, 'select,insert,update,delete')),
+  0::bigint, 'the import chunks and the import lease have no API grant');
 select is(
   (select array_agg(p.proname || ':' || has_function_privilege('anon', p.oid, 'execute') || ',' || has_function_privilege('authenticated', p.oid, 'execute')
                     || ',' || has_function_privilege('service_role', p.oid, 'execute') || ',' || p.prosecdef || ',' || coalesce(p.proconfig @> array['search_path=""'], false)
                     order by p.proname)
    from pg_proc p where p.pronamespace = 'public'::regnamespace
-     and p.proname in ('import_due', 'import_overture_wanted', 'import_chunks_plan', 'import_chunk_claim', 'import_chunk_stop', 'place_records_import', 'licence_records_import')),
+     and p.proname in ('import_due', 'import_overture_wanted', 'import_chunks_plan', 'import_chunk_claim', 'import_chunk_stop', 'place_records_import', 'licence_records_import',
+                       'import_run_take', 'import_run_release')),
   array['import_chunk_claim:false,false,true,true,true', 'import_chunk_stop:false,false,true,true,true', 'import_chunks_plan:false,false,true,true,true',
-        'import_due:false,false,true,true,true', 'import_overture_wanted:false,false,true,true,true', 'licence_records_import:false,false,true,true,true',
-        'place_records_import:false,false,true,true,true'],
+        'import_due:false,false,true,true,true', 'import_overture_wanted:false,false,true,true,true', 'import_run_release:false,false,true,true,true',
+        'import_run_take:false,false,true,true,true', 'licence_records_import:false,false,true,true,true', 'place_records_import:false,false,true,true,true'],
   'the import''s entry points: one each, the service role''s only, security definer with an empty search_path');
 select is((select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r where has_function_privilege(r, 'private.call_outreach_worker()', 'execute')),
   0::bigint, 'the cron call is executable by no API role');
@@ -93,6 +95,9 @@ update agencies set is_demo = true where name = 'agency-1';
 select is((select count(*) from public.import_overture_wanted()), 0::bigint, 'nor a demo agency''s');
 update agencies set is_demo = false where name = 'agency-1';
 select is(public.import_due(), '{"chunks": false, "licences": true, "overture": true}'::jsonb, 'nothing planned: the licence files and the wanted areas are due');
+select public.import_chunks_plan('[{"source": "overture", "area": "orlando", "trade": "roofing", "release": "2026-10-21.0"}]');
+select is((public.import_due() ->> 'licences')::boolean, true, 'an Overture chunk planned this week is not the licence files planned (M8a)');
+delete from private.import_chunks where area = 'orlando';
 
 select is(public.import_chunks_plan(jsonb_build_array(
   jsonb_build_object('source', 'overture', 'area', 'tampa-bay', 'trade', 'hvac', 'release', '2026-10-21.0', 'spec', '{"state": "FL", "counties": ["Hillsborough County"]}'::jsonb),
@@ -110,6 +115,15 @@ select is((select status || ':' || (planned_at = now()) from pg_temp.chunk('over
   'it only notes when it was planned: a done chunk stays done');
 select is(public.import_due(), '{"chunks": true, "licences": false, "overture": true}'::jsonb,
   'due: chunks to run; the licence files planned this week; one wanted pair not planned for 30 days');
+update private.import_chunks set status = 'failed', failures = 3, error_code = 'OVERTURE_READ', planned_at = now(), done_at = now() - interval '2 hours'
+  where source = 'overture' and area = 'seminole' and trade = 'plumbing';
+select is((public.import_due() ->> 'overture')::boolean, false, 'a chunk that failed less than a day ago waits ...');
+update private.import_chunks set done_at = now() - interval '25 hours' where source = 'overture' and area = 'seminole' and trade = 'plumbing';
+select is((public.import_due() ->> 'overture')::boolean, true, '... one that failed more than a day ago is due again, not after 30 days (M2)');
+select is(public.import_chunks_plan('[{"source": "overture", "area": "seminole", "trade": "plumbing", "release": "2026-10-21.0"}]'), 0, 'planning it again ...');
+select is((select status || ':' || failures || ':' || (locked_until is null) from pg_temp.chunk('overture', 'seminole', 'plumbing', '2026-10-21.0')), 'queued:0:true',
+  '... queues it again, its tries counted afresh');
+update private.import_chunks set status = 'done' where source = 'overture' and area = 'seminole';
 
 -- ---------------------------------------------------------------- claims
 create temp table claimed as select * from public.import_chunk_claim(array['overture']);
@@ -143,6 +157,11 @@ select is((select string_agg(source_id || ':' || release, ',' order by source_id
   '... replaces the area''s rows of that trade from an earlier release; another trade''s and another area''s stay');
 select is((select (prescreen is null) || ':' || (prescreened_at is null) from private.place_records where source_id = 'new-site'), 'true:true', 'a new site drops its old pre-screen');
 select is((select status || ':' || (locked_until is null) from private.import_chunks where id = (select id from claimed)), 'done:true', 'and the chunk is done');
+insert into private.import_chunks (source, area, trade, release, status, locked_until) values ('overture', 'pinellas', 'hvac', '2026-10-21.0', 'running', now() + interval '6 minutes');
+select is(public.place_records_import((select id from pg_temp.chunk('overture', 'pinellas', 'hvac', '2026-10-21.0')), now() + interval '6 minutes',
+  jsonb_build_array(pg_temp.place('kept-site', 'Same Site Air', 'https://same.example')), 1, true), 1, 'another area''s chunk writes its own row of a place ...');
+select is((select string_agg(area || ':' || release, ',' order by area) from private.place_records where source_id = 'kept-site'), 'pinellas:2026-10-21.0,tampa-bay:2026-10-21.0',
+  '... and the first area keeps its row: a place is keyed per area (I1; R6a-5 dedupes across areas)');
 
 -- ---------------------------------------------------------------- tries
 select public.import_chunk_stop(id, locked_until, 'IMPORT_HTTP_503') from private.import_chunks where source = 'tdlr' and status = 'running';
@@ -153,8 +172,8 @@ select is((select trade from tdlr_e), 'electrical', 'a waiting chunk is passed o
 create temp table elec as select * from public.import_chunk_claim(array['dbpr_electrical']);
 update private.import_chunks set failures = 2 where id = (select id from elec);
 select public.import_chunk_stop((select id from elec), (select locked_until from elec), 'IMPORT_BAD_FILE');
-select is((select status || ':' || failures || ':' || error_code from private.import_chunks where id = (select id from elec)), 'failed:3:IMPORT_BAD_FILE',
-  'the third failed try fails the chunk');
+select is((select status || ':' || failures || ':' || error_code || ':' || (done_at = now()) from private.import_chunks where id = (select id from elec)), 'failed:3:IMPORT_BAD_FILE:true',
+  'the third failed try fails the chunk, noting when');
 create temp table plumb as select * from public.import_chunk_claim(array['overture']);
 select public.import_chunk_stop((select id from plumb), (select locked_until from plumb), null);
 select is((select area || ':' || trade || ':' || status || ':' || failures || ':' || (locked_until is null) from private.import_chunks where id = (select id from plumb)),
@@ -165,7 +184,7 @@ select is((select (c.id = (select id from plumb)) || ':' || c.progress from publ
 select is((select failures from private.import_chunks where id = (select id from plumb)), 1, 'the lost run counts as a failed try');
 update private.import_chunks set locked_until = now() - interval '1 minute', failures = 2 where id = (select id from plumb);
 select is((select count(*) from public.import_chunk_claim(array['overture'])), 0::bigint, 'a third lost run ...');
-select is((select status || ':' || error_code from private.import_chunks where id = (select id from plumb)), 'failed:CHUNK_LOST', '... fails the chunk');
+select is((select status || ':' || error_code || ':' || (done_at = now()) from private.import_chunks where id = (select id from plumb)), 'failed:CHUNK_LOST:true', '... fails the chunk');
 
 -- ---------------------------------------------------------------- licences (EN416: Texas rows import while Texas prospecting is off)
 insert into private.licence_records (state, board, licence_type, trade, licence_number, imported_at) values
@@ -189,6 +208,26 @@ select is(public.licence_records_import((select id from tdlr_e), (select locked_
   'a TDLR chunk writes its own licence type''s rows only');
 select is((select string_agg(licence_number, ',' order by licence_number) from private.licence_records where board = 'tdlr'), 'AC-OLD,E-NEW',
   'and replaces only that type''s rows');
+insert into private.licence_records (state, board, licence_type, trade, licence_number, imported_at)
+  select 'TX', 'tsbpe', 'RMP', 'plumbing', n::text, now() - interval '7 days' from generate_series(40002, 40005) n;
+insert into private.import_chunks (source, release, status, locked_until) values ('tsbpe', '2026-11-01', 'running', now() + interval '6 minutes');
+select is(public.licence_records_import((select id from pg_temp.chunk('tsbpe', '', '', '2026-11-01')), now() + interval '6 minutes',
+  jsonb_build_array(jsonb_build_object('state', 'TX', 'licence_type', 'RMP', 'trade', 'plumbing', 'licence_number', '40001')), 1, true, 'sha-a'), -1,
+  'a file with fewer than half of the board''s rows does not replace them (-1, M3) ...');
+select is((select count(*) from private.licence_records where board = 'tsbpe'), 5::bigint, '... every row of the board is kept ...');
+select is((select status || ':' || file_sha256 from pg_temp.chunk('tsbpe', '', '', '2026-11-01')), 'running:sha-a',
+  '... the chunk is not done, and it keeps the file''s hash (a re-downloaded file that differs starts over)');
+
+-- ---------------------------------------------------------------- one import anywhere at a time (M4)
+create temp table lease as select public.import_run_take(330) as token;
+select isnt((select token from lease), null, 'the import lease is taken ...');
+select is(public.import_run_take(330), null, '... and while it holds nobody else takes it');
+select public.import_run_release(gen_random_uuid());
+select is(public.import_run_take(330), null, 'another token does not let it go');
+select public.import_run_release((select token from lease));
+select isnt(public.import_run_take(330), null, 'once let go it is taken again');
+update private.import_runner set locked_until = now() - interval '1 second';
+select isnt(public.import_run_take(330), null, 'and a lease that ran out (a run that died) is taken over');
 
 -- ---------------------------------------------------------------- who reads and runs it
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');

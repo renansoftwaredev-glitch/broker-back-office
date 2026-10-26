@@ -2,6 +2,7 @@
 // mailing address or an owner's full name (spec R6a "Sources"). Fixtures: tests/fixtures/outreach/{dbpr-*.csv,tsbpe-rmp.csv,tdlr.json}.
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
+import { fetchLicence } from "@/lib/outreach/sources/licences";
 import { parseDbpr } from "@/lib/outreach/sources/licences/florida";
 import { parseTdlr, tdlrUrl } from "@/lib/outreach/sources/licences/tdlr";
 import { parseTsbpe } from "@/lib/outreach/sources/licences/tsbpe";
@@ -21,7 +22,7 @@ test("parseDbpr maps CAC to hvac and drops NULL & VOID rows", () => {
     trade: "hvac",
     licence_number: "CAC1810001",
     business_name: "COOL BREEZE AIR CONDITIONING LLC",
-    address: "100 KENNEDY BLVD, TAMPA, FL 33602",
+    address: "TAMPA, FL 33602",
     county: "HILLSBOROUGH",
     phone_e164: null,
     phone_personal: false,
@@ -32,9 +33,10 @@ test("parseDbpr maps CAC to hvac and drops NULL & VOID rows", () => {
   expect(rows.some((r) => r.business_name === "VOIDED AIR LLC" || r.business_name === "SLEEPY AIR" || r.licence_type === "CGC")).toBe(false);
 });
 
-test("parseDbpr keeps the second address line, the county by its code, and the licence number without an alternate", () => {
+test("parseDbpr never keeps a street line (a sole proprietor's address of record can be a home): the city, the ZIP and the county only", () => {
   const rows = construction();
-  expect(rows.find((r) => r.licence_type === "RA")).toMatchObject({ address: "22 BAY ST, SUITE 4, CLEARWATER, FL 33755", county: "PINELLAS" });
+  expect(rows.find((r) => r.licence_type === "RA")).toMatchObject({ address: "CLEARWATER, FL 33755", county: "PINELLAS" });
+  expect(JSON.stringify([...rows, ...electrical()])).not.toMatch(/KENNEDY|BAY ST|SUITE|PALM AVE|OAK ST|HILL DR|WIRE WAY|FUSE ST/);
   expect(rows.find((r) => r.licence_type === "CCC")).toMatchObject({ county: "PASCO" });
   // no "Doing Business as" name: the licensee's own name is a person's, so no business name; the number is the class code and the number
   expect(rows.find((r) => r.licence_type === "RF")).toMatchObject({ business_name: null, licence_number: "RF0050005" });
@@ -105,4 +107,19 @@ test("no parser output contains an owner phone or mailing address key", () => {
   expect([...keys].filter((k) => /owner|mailing|first|last|full/i.test(k))).toEqual([]);
   const text = JSON.stringify(all);
   for (const value of ["MARKER", "+12145550999", "+12145550998", "+12145550301", "SMITH", "JOHN", "VOLT, VERA"]) expect(text, value).not.toContain(value);
+});
+
+// Fix round 1, M7: a request's timeout ends with the run (its deadline plus the 50 s left of the function's 300), at most 120 s
+test("a licence request's timeout is bounded by the run's deadline", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("x"));
+  try {
+    await fetchLicence("http://127.0.0.1:9/file.csv", Date.now() + 10_000);
+    expect(timeout.mock.calls[0]![0]).toBeGreaterThan(55_000);
+    expect(timeout.mock.calls[0]![0]).toBeLessThanOrEqual(60_000);
+    await fetchLicence("http://127.0.0.1:9/file.csv", Date.now() + 600_000);
+    expect(timeout.mock.calls[1]![0]).toBe(120_000);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

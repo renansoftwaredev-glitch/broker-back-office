@@ -29,11 +29,13 @@ const HOSTS = { dbpr: "https://www2.myfloridalicense.com", tsbpe: "https://tsbpe
 /** A licence source's address: its own host, or the test mock's. */
 export const licenceUrl = (host: keyof typeof HOSTS, path: string): string => `${testBase("LICENCE_BASE_URL") ?? HOSTS[host]}${path}`;
 
-/** The answer of a licence source; a failure is a code (IMPORT_UNREACHABLE, IMPORT_HTTP_<status>), never the URL or a body. */
-export async function fetchLicence(url: string): Promise<Response> {
+/** The answer of a licence source; a failure is a code (IMPORT_UNREACHABLE, IMPORT_HTTP_<status>), never the URL or a body. Its timeout
+ *  ends with the run: at most 120 s (DBPR's construction file is about 47 MB), and never past the run's deadline plus the 50 s the
+ *  function has after it (maxDuration 300, a 240 s budget; fix round 1, M7). */
+export async function fetchLicence(url: string, deadline: number): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(120_000) }); // DBPR's construction file is about 47 MB
+    response = await fetch(url, { signal: AbortSignal.timeout(Math.max(1_000, Math.min(120_000, deadline + 50_000 - Date.now()))) });
   } catch {
     throw new ProviderError("IMPORT_UNREACHABLE", null, false, null);
   }

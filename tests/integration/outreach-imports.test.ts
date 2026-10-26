@@ -1,6 +1,7 @@
 // Task R6a-2 (spec "The import runner"; EN416, EN430): the import job against the local database, with every outside source a local
 // stand-in (tests/integration/mocks/outreach-data.ts): Overture's bucket as a local folder of Parquet built from overture-tampa.json, and
 // one HTTP mock for DBPR, TSBPE and the Texas portal. Nothing reaches the network.
+import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { importJob, importOverture, runChunks } from "@/lib/outreach/jobs/import";
 import { overtureArea } from "@/lib/outreach/sources/overture";
@@ -26,6 +27,9 @@ const chunks = () =>
   superuserQuery("select source, area, trade, release, status, progress, failures, error_code from private.import_chunks order by id") as {
     source: string; area: string; trade: string; release: string; status: string; progress: number; failures: number; error_code: string | null;
   }[];
+const licenceNumbers = (board: string) =>
+  (superuserQuery(`select licence_number from private.licence_records where board = '${board}' order by licence_number`) as { licence_number: string }[]).map((r) => r.licence_number);
+const constructionLines = () => readFileSync("tests/fixtures/outreach/dbpr-construction.csv", "utf8").split("\n").filter(Boolean);
 const clearImports = () => superuserExec("do $$ begin delete from private.import_chunks; delete from private.place_records; delete from private.licence_records; end $$");
 
 beforeAll(async () => {
@@ -56,6 +60,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
   superuserExec("drop trigger if exists test_fail_place on private.place_records");
   superuserExec("drop function if exists public.test_fail_place()");
+  superuserExec("drop trigger if exists test_fail_licence on private.licence_records");
+  superuserExec("drop function if exists public.test_fail_licence()");
+  vi.restoreAllMocks();
 }, 30_000);
 afterAll(async () => {
   clearImports();
@@ -138,8 +145,15 @@ test("a chunk interrupted mid-way resumes from its last batch", async () => {
 
 test("TDLR is read a page at a time, at least a second between requests", async () => {
   ok(await admin.rpc("import_chunks_plan", { p_parts: [{ source: "tdlr", trade: "hvac", release: "2026-10-25" }, { source: "tdlr", trade: "electrical", release: "2026-10-25" }] }), "plan");
-  const report = await runChunks(admin, later(), ["tdlr"], { page: 2 });
+  const waits: number[] = [];
+  const sleep = async (ms: number) => {
+    waits.push(ms);
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  };
+  const report = await runChunks(admin, later(), ["tdlr"], { page: 2, sleep });
   expect([report.done, report.rows]).toEqual([2, 5]);
+  // each chunk's first request waits a full second, whatever this process did before: another instance may have just asked (fix round 1, M4)
+  expect([waits[0], waits[2]]).toEqual([1000, 1000]);
   const asked = licences.requests.filter((r) => r.path === LICENCE_PATHS.tdlr);
   expect(asked.map((r) => `${r.query.get("$where")}@${r.query.get("$offset")}`)).toEqual([
     "license_type='A/C Contractor'@0",
@@ -165,4 +179,34 @@ test("a licence file that fails or gives nothing keeps last week's rows", async 
   ]);
   expect(licenceCounts()).toMatchObject({ dbpr_construction: 6, tsbpe: 2 });
   vi.restoreAllMocks();
+}, 120_000);
+
+// Fix round 1, M3: DBPR refreshes its files weekly (TSBPE daily). A chunk cut off part way that meets a different file starts it again from
+// its first row, so no licence is skipped, and the file's rows from the cut-off pass that are no longer in it go when the chunk finishes.
+test("a licence file that changed since its chunk was cut off is written again from its first row", async () => {
+  superuserExec(`create function public.test_fail_licence() returns trigger language plpgsql as $f$ begin
+    if new.licence_number = 'CMC1820003' then raise exception 'interrupted'; end if; return new; end $f$`);
+  superuserExec("create trigger test_fail_licence before insert on private.licence_records for each row execute function public.test_fail_licence()");
+  ok(await admin.rpc("import_chunks_plan", { p_parts: [{ source: "dbpr_construction", release: "2026-10-25" }] }), "plan");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const first = await runChunks(admin, later(), ["dbpr_construction"], { batch: 2 });
+  expect([first.failed, first.rows]).toEqual([1, 2]); // CAC and RA written; the batch with CMC failed
+  superuserExec("drop trigger test_fail_licence on private.licence_records");
+  superuserExec("update private.import_chunks set locked_until = null"); // its 10-minute wait passed
+  licences.files.set(LICENCE_PATHS.construction, constructionLines().filter((line) => !line.includes('"RA"')).join("\n")); // RA left the file
+  const second = await runChunks(admin, later(), ["dbpr_construction"], { batch: 2 });
+  expect([second.done, second.rows]).toEqual([1, 5]); // the whole new file, from its first row
+  expect(licenceNumbers("dbpr_construction")).toEqual(["CAC1810001", "CCC1330006", "CFC1430004", "CMC1820003", "RF0050005"]); // RA gone
+}, 120_000);
+
+// M3: a truncated download that still parses never replaces a board with part of it
+test("a licence file far shorter than the board's rows never replaces them", async () => {
+  await importJob.run(admin, new Date(), later());
+  ok(await admin.rpc("import_chunks_plan", { p_parts: [{ source: "dbpr_construction", release: "2026-11-01" }] }), "plan");
+  licences.files.set(LICENCE_PATHS.construction, constructionLines().slice(0, 2).join("\n")); // 2 of the file's 6 licences
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const report = await runChunks(admin, later(), ["dbpr_construction"]);
+  expect([report.done, report.failed]).toEqual([0, 1]);
+  expect(chunks().find((c) => c.release === "2026-11-01")).toMatchObject({ status: "queued", error_code: "IMPORT_SHORT_FILE" });
+  expect(licenceCounts()).toMatchObject({ dbpr_construction: 6 });
 }, 120_000);

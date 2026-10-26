@@ -2,7 +2,7 @@
 // Fixture: tests/fixtures/outreach/overture-tampa.json, rows in Overture's own shape (release 2026-10-21.0's columns, R6a-0).
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
-import { OVERTURE_TRADES, overtureArea, overtureRowToPlace, readOverture, type PlaceRecordInput } from "@/lib/outreach/sources/overture";
+import { latestRelease, OVERTURE_TRADES, overtureArea, overtureRowToPlace, readOverture, type PlaceRecordInput } from "@/lib/outreach/sources/overture";
 
 // A deploy whose function cannot load DuckDB's native module (EN430's first staging check): no test here reads Overture otherwise
 vi.mock("@duckdb/node-api", () => {
@@ -81,4 +81,27 @@ test("a function that cannot load DuckDB fails the chunk as OVERTURE_READ, with 
   await expect(readOverture({ key: "tampa-bay", state: "FL", counties: ["Hillsborough County"] }, "hvac", "2026-10-21.0")).rejects.toMatchObject({ code: "OVERTURE_READ" });
   expect(log.mock.calls).toEqual([["overture read failed", { kind: "native module not loaded" }]]);
   log.mockRestore();
+});
+
+// Fix round 1, M5: a host longer than a domain can be (253) would fail the whole chunk's batch at the table's check: only that row is skipped
+test("a website whose host is longer than a domain can be skips that row", () => {
+  expect(overtureRowToPlace({ ...row(1), websites: [`https://${"a".repeat(300)}.example/`] })).toEqual({ skip: "bad_website" });
+  expect(place({ ...row(1), websites: [`https://${"a".repeat(240)}.example/`] }).domain).toHaveLength(248);
+});
+
+// M6: the newest release comes from STAC through fetch with a 15 s timeout, as R6a-0's probe read it; DuckDB (mocked above to fail) never loads
+test("the newest release is read from STAC with fetch and a 15 s timeout, never through DuckDB", async () => {
+  vi.stubEnv("OVERTURE_BASE_URL", "");
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ type: "Catalog", latest: "2026-10-21.0" }));
+  try {
+    expect(await latestRelease()).toBe("2026-10-21.0");
+    expect(fetch.mock.calls[0]![0]).toBe("https://stac.overturemaps.org/catalog.json");
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    fetch.mockResolvedValue(Response.json({ latest: "not a release" }));
+    await expect(latestRelease()).rejects.toMatchObject({ code: "OVERTURE_RELEASE" });
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }
 });
