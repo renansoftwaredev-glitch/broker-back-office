@@ -330,6 +330,8 @@ async function takeReply(db: ScopedDb, facts: AiFacts): Promise<boolean> {
  * pipeline's step 10 to it for each finished lead's first email. At most 2 model calls for the draft in all (EN450): asked again once they
  * are made, it answers the newest revision and calls nothing. Fails closed: no key (AI_NOT_CONFIGURED), no AI for the account, the cap,
  * no written replies left, no usable answer, a refusal. Through scopedDb for Trifecta's own account (the checks' save refuses others, OB001).
+ * Fix round 1 (EN452 I2): in a demo agency it writes the demo draft (demoStructure) and its Fact check answers without the model, as the
+ * engine's demo step does: no writer call, no checker call, no call taken, no written reply, and no key needed.
  */
 export async function draftOutreachForLead(
   db: ScopedDb,
@@ -337,16 +339,31 @@ export async function draftOutreachForLead(
   step: OutreachStep,
   opts: { client?: Anthropic; log?: Log; now?: Date } = {},
 ): Promise<{ checkId: number }> {
-  if (!aiConfigured(opts.client)) throw new AiError("AI_NOT_CONFIGURED");
+  const demo = await isDemo(db, leadId);
+  if (!demo && !aiConfigured(opts.client)) throw new AiError("AI_NOT_CONFIGURED");
   const facts = await aiFacts(db);
   const blocked = aiBlocked(false, facts);
   if (blocked) throw new OutreachDraftError(blocked);
   const context = await outreachContext(db, leadId, step, { now: opts.now });
+  if (demo) {
+    const result = await runChecks({ structure: demoStructure(context), ...context, fact: demoFactCheck });
+    return { checkId: await saveCheck(db, { leadId, key: { kind: "draft", step }, result }) };
+  }
   const { checkId } = await writeOutreachDraft({
     ...context, db, leadId, key: { kind: "draft", step }, step, guardrails: facts!.never, client: opts.client, spend: spendOn(db),
     beforeFirstCall: () => takeReply(db, facts!), log: opts.log, ids: { leadId },
   });
   return { checkId };
+}
+
+// Whether the lead's account belongs to a demo agency (agencies.is_demo, which no API role can write), read through the lead's own row.
+async function isDemo(db: ScopedDb, leadId: number): Promise<boolean> {
+  const [row] = rows<{ clients: { agencies: { is_demo: boolean } | null } | null }>(
+    await db.select("outbound_leads", "clients!outbound_leads_client_id_fkey(agencies!clients_agency_id_fkey(is_demo))").eq("id", leadId),
+    "read the account",
+  );
+  if (!row) throw new DbError("read the lead", "P0002");
+  return row.clients?.agencies?.is_demo === true;
 }
 
 /**

@@ -218,6 +218,26 @@ test("a person's edit is checked again on save: the Fact check runs, and a suppo
   quiet();
 });
 
+// Fix round 1 (EN452, review I2): H3 in a demo agency writes the demo draft (demoStructure) and its Fact check answers without the model, as
+// the engine's demo step does: no writer call, no checker call, no call taken, and no key needed
+test("in a demo agency H3 calls neither the writer nor the checker; its demo draft is checked, saved and passed", async () => {
+  const lead = await newLead();
+  answers({ structure: valid(lead) });
+  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  try {
+    const before = mock.requests.length;
+    const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
+    expect(mock.requests.length).toBe(before);
+    expect(callsOf(lead.leadId)).toEqual([]);
+    const check = await checkOf(checkId);
+    expect([check.rules_result, check.fact_result, check.passed]).toEqual(["passed", "supported", true]);
+  } finally {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is not a demo again");
+  }
+});
+
 test("in a demo agency a person's edit calls no model", async () => {
   const lead = await newLead();
   answers({ structure: valid(lead) });
