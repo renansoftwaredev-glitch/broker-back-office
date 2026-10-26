@@ -2,6 +2,8 @@
 --  * private.add_business_days (H10, EN428 C9, C10): `days` business days (Monday to Friday, no holidays [A]) after an instant, at the same
 --    wall-clock time in the zone, through private.local_instant (a time the clocks skip is the moment they change; one that happens twice
 --    is its first occurrence). src/lib/time/business-days.ts walks the days the same way (wallClockToIso keeps the same rule).
+--    Not the rule of the older private.add_business_days(date, int) (20261010003754_business_calendar.sql), which skips US federal
+--    holidays for the funding and credit repair deadlines; that one is unchanged and its two-argument callers still resolve to it.
 --  * public.engine_next_fire is re-created from its newest body (20261011133619_engine_waits.sql) with a business-days branch:
 --    {"business_days": n}, a whole number from 1 to 250 and nothing else. Same signature; grants restated.
 --  * outreach_checks keeps the checked text: `subject` and `body`, bound to `content_sha256` by a CHECK (the hash is SHA-256 of the subject,

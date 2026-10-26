@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(52);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -102,6 +102,16 @@ select is(array[private.add_business_days('2026-10-24 14:00Z', 1, 'America/New_Y
   array['2026-10-26 14:00Z', '2026-10-24 14:00Z', '2026-10-27 03:30Z']::timestamptz[],
   'a Saturday plus 1 is Monday; plus 0 is the same instant; 23:30 Friday in New York (Saturday in UTC) plus 1 is Monday 23:30');
 select throws_ok($$ select private.add_business_days(now(), -1, 'America/New_York') $$, '22023', null, 'a negative count is refused');
+-- the older private.add_business_days(date, int) (20261010003754_business_calendar.sql: US federal holidays skipped, for the funding and
+-- credit repair deadlines) is a separate overload, unchanged: a two-argument call, even with an untyped literal, still resolves to it
+select is(array[pg_typeof(private.add_business_days('2026-10-09', 1))::text, private.add_business_days('2026-10-09', 1)::text], array['date', '2026-10-13'],
+  'a two-argument call is still the funding calendar''s: Friday plus 1 skips Columbus Day');
+select is(private.add_business_days('2026-10-09 21:00Z', 1, 'America/New_York'), '2026-10-12 21:00Z'::timestamptz,
+  'the outreach one counts Columbus Day as a business day (weekends only [A])');
+select is((select array_agg(pg_get_function_identity_arguments(oid) || '/' || pronargdefaults order by pronargs) from pg_proc
+           where proname = 'add_business_days' and pronamespace = 'private'::regnamespace),
+  array['p_from date, p_days integer/0', 'p_from timestamp with time zone, p_days integer, p_tz text/0'],
+  'two overloads, neither with a default argument (a default zone would take the two-argument calls)');
 set local role service_role;
 select is(public.engine_next_fire((select a from fx), '{"business_days": 3}', null, '2026-10-30 21:00Z'), '2026-11-04 22:00Z'::timestamptz,
   'engine_next_fire: a business-days wait in the client''s zone when the run gives none');
