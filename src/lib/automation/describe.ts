@@ -382,6 +382,15 @@ export const REASON_TEXT: Record<string, string> = {
   AI_BAD_OUTPUT: "the AI's answer could not be used (cut short, too long or not in the form asked for)",
   AI_NO_ANSWER: "the AI did not answer",
   AI_NO_INPUT: "there was nothing for the AI to read",
+  // prospecting emails (Task R6b-2: ai_draft in outreach mode; outreach_draft_approve's refusals are a person's, CODE_MESSAGES words them)
+  OUTREACH_NO_LEAD: "this contact has no lead in a prospecting run that uses this workflow",
+  OUTREACH_NOT_APPROVED: "the lead's first email is not approved with both checks passed, so nothing was sent",
+  OUTREACH_NO_TIME: "there was no time left to write the email again, so it tries again in a minute",
+  OUTREACH_STEP_GONE: "the step this email was written for is no longer in the workflow",
+  STRUCTURE: "the email does not fit its structure",
+  OB020: "the sending name has a word prospecting email never uses (Settings, Data sources)",
+  OB024: "the email has not passed both checks",
+  OB025: "a prospecting email is approved on the Prospecting page, where both checks show",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
   APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",
   UNKNOWN_FIELD: "a condition uses a field that does not exist",
@@ -431,6 +440,8 @@ export const duration = (minutes: number): string => {
   const [n, unit] = minutes % 1_440 === 0 ? [minutes / 1_440, "day"] : minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
   return `${n} ${unit}${n === 1 ? "" : "s"}`;
 };
+/** A business-days wait (Task R6b-2): "Wait 3 business days". */
+export const businessDaysWords = (days: number): string => `Wait ${days} business day${days === 1 ? "" : "s"}`;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {});

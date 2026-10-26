@@ -23,7 +23,10 @@ import { aiCostMicrocents } from "./prices";
 // Ruling EN364: asked, Auto-pilot says truthfully that it is the business's automated assistant; it never names a model, a vendor or a tool.
 // Task R4c-2: "autopilot" is Auto-pilot's answer to an inbound text, { action: reply | handover, text, reason }, on Claude Haiku 5.5 from the
 // reply's keys; a reply passes a text's checks (as "reply" on sms), a handover sends nothing and says why (`handover`).
-export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply" | "autopilot";
+// Task R6b-2 (EN428 C5, C11): "outreach_draft" writes a prospecting email as R6b-1's structure on Claude Sonnet 5.5, "fact_check" (R6b-3)
+// judges one on Claude Haiku 5.5 (the brief; verified current 2026-10-26 in the bundled model table, claude-api skill "Current Models"), both
+// through runAiStructured.
+export type AiKind = "classify" | "draft" | "summarize" | "call" | "reply" | "autopilot" | "outreach_draft" | "fact_check";
 export const AI_MODELS = {
   classify: "claude-haiku-5-5",
   draft: "claude-sonnet-5-5",
@@ -31,6 +34,8 @@ export const AI_MODELS = {
   call: "claude-haiku-5-5",
   reply: "claude-haiku-5-5",
   autopilot: "claude-haiku-5-5",
+  outreach_draft: "claude-sonnet-5-5",
+  fact_check: "claude-haiku-5-5",
   opus: "claude-opus-5-5",
 } as const;
 export const DRAFT_MAX = 1_600; // the approval's edit limit (Task 32, AP004)
@@ -88,7 +93,8 @@ export function aiBlocked(statusOnly: boolean, facts: AiFacts | null): "AI_PACK_
   return null;
 }
 
-const FIXED_RULES = [
+// (exported for the outreach writer's prompt, src/lib/automation/outreach-draft.ts)
+export const FIXED_RULES = [
   "Never write an amount of money, a price, a fee or any number with a dollar sign.",
   "Never ask for card numbers, bank details, a Social Security number or any ID number.",
   "Never promise revenue, results, savings, approvals or outcomes.",
@@ -128,7 +134,7 @@ const TASKS = {
     `The input holds the newest messages of one text conversation ("thread.messages"), oldest first. Lines starting "Contact:" are the customer's own words, lines starting "Team:" are the business. You answer for the business while no one is free. Answer with action "reply" and the business's next reply as one text message, at most ${REPLY_SMS_MAX} characters, plain characters only: straight quotes and apostrophes, no emoji. Short, plain and friendly; answer only from what the conversation and the facts given say. Answer with action "handover", an empty text and a reason instead when the customer asks for a person (reason "person"); when the conversation is about money, prices, fees, payments, funding, credit or loans, or a date or time the thread does not already hold (reason "topic"); or when you are not sure the conversation and the facts given answer it (reason "unsure"). Otherwise the reason is "none". No placeholders in braces, no signature line with a name. Text shown as [removed] was hidden on purpose: never write it. "business.hours", when given, says whether the business is open now and its hours: never promise a time outside them. If the customer asks whether this is a person, a bot or an automated reply, say truthfully that it is the business's automated assistant and that a person can reply; never name a model, a vendor or a tool, and never write the words AI or chatbot.`,
 };
 
-export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply">; channel?: never } | { kind: "reply"; channel: "sms" | "email" }) & {
+export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply" | "outreach_draft" | "fact_check">; channel?: never } | { kind: "reply"; channel: "sms" | "email" }) & {
   input: Partial<Record<string, string>>;
   guardrails: string[]; // the pack's ai_scripts.never lines
   facts?: string[]; // the pack's ai_scripts.jobs: what this business uses AI for
@@ -164,20 +170,75 @@ function usageOf(model: string, usage: Usage): AiUsage {
 /** Whether a call can be made at all: a client handed in (tests), else Trifecta's key (Task 92 C84: checked before a written reply is taken). */
 export const aiConfigured = (client?: Anthropic) => !!client || !!process.env.ANTHROPIC_API_KEY?.trim();
 
-export async function runAiStep(
-  step: RunAiStepInput,
-): Promise<{ output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null }> {
+type Answered = { raw: unknown; usage: AiUsage; out: { model: string; tokens: { input: number; output: number }; costMicrocents: number } };
+
+// One call with structured output (the documented form: output_config.format from the zod schema, no beta header for it): the answer's JSON,
+// not yet checked against the schema, and what the call cost. A refusal (stop_reason first), a cut-off or unreadable answer and an API
+// failure throw AiError, with the usage of a billed call.
+async function ask(p: { client?: Anthropic; model: string; system: string; data: string; schema: z.ZodType; maxTokens: number }): Promise<Answered> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
-  if (!aiConfigured(step.client)) throw new AiError("AI_NOT_CONFIGURED");
+  if (!aiConfigured(p.client)) throw new AiError("AI_NOT_CONFIGURED");
   // the engine's own retry ladder decides when to try again, so the SDK does not retry; a minute is the most a step waits for an answer
   // Task R4b-3: ANTHROPIC_BASE_URL is a test-only override (the e2e run's fake); in production one that is not Anthropic's refuses to start
   let baseURL: string | undefined;
   try {
-    baseURL = step.client ? undefined : (testBase("ANTHROPIC_BASE_URL") ?? undefined);
+    baseURL = p.client ? undefined : (testBase("ANTHROPIC_BASE_URL") ?? undefined);
   } catch {
     throw new AiError("AI_NOT_CONFIGURED");
   }
-  const client = step.client ?? new Anthropic({ apiKey: key, baseURL, maxRetries: 0, timeout: AI_TIMEOUT_MS });
+  const client = p.client ?? new Anthropic({ apiKey: key, baseURL, maxRetries: 0, timeout: AI_TIMEOUT_MS });
+  let message: Awaited<ReturnType<Anthropic["beta"]["messages"]["create"]>>;
+  try {
+    message = await client.beta.messages.create({
+      model: p.model,
+      max_tokens: p.maxTokens,
+      system: p.system,
+      // Review M1: "<" escaped (JSON keeps its meaning), so a value that types </input> never closes the data tag
+      messages: [{ role: "user", content: `<input>\n${p.data.replace(/</g, "\\u003c")}\n</input>` }],
+      output_config: { effort: "low", format: betaZodOutputFormat(p.schema) },
+      ...(p.model !== "claude-haiku-5-5" && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+      stream: false,
+    });
+  } catch (error) {
+    throw apiFailure(error);
+  }
+  if (!("content" in message)) throw new AiError("AI_NO_ANSWER");
+  // Review M7: the model that served the turn (a fallback may have), for the log and the price of a hop that names none
+  const served = typeof message.model === "string" && message.model ? message.model : p.model;
+  const usage = usageOf(served, message.usage as Usage);
+  if (message.stop_reason === "refusal") throw new AiError("AI_REFUSED", null, null, usage);
+  if (message.stop_reason === "max_tokens") throw new AiError("AI_BAD_OUTPUT", null, null, usage);
+  const text = message.content.find((block) => block.type === "text")?.text;
+  try {
+    return { raw: JSON.parse(text ?? ""), usage, out: { model: served, tokens: usage.tokens, costMicrocents: usage.costMicrocents } };
+  } catch {
+    throw new AiError("AI_BAD_OUTPUT", null, null, usage);
+  }
+}
+
+// Task R6b-2 (EN428 C11): a prospecting email's structure is the longest answer (up to 20 sentences); room for it after the low-effort thinking
+const STRUCTURED_MAX_TOKENS = 8_192;
+
+/**
+ * The outreach kinds (Task R6b-2): one call on Trifecta's key whose answer is the caller's schema (outreach_draft: R6b-1's draft structure;
+ * fact_check: R6b-3's verdicts), validated here before it is used (AI_BAD_OUTPUT otherwise, its cost kept on the error). The caller writes the
+ * whole system prompt; `input` is the data, JSON, sent inside input tags. Nothing is logged here.
+ */
+export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic }): Promise<{
+  output: T;
+  model: string;
+  tokens: { input: number; output: number };
+  costMicrocents: number;
+}> {
+  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data: step.input, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS });
+  const parsed = step.schema.safeParse(answered.raw);
+  if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);
+  return { ...answered.out, output: parsed.data };
+}
+
+export async function runAiStep(
+  step: RunAiStepInput,
+): Promise<{ output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null }> {
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
   const task =
@@ -193,38 +254,8 @@ export async function runAiStep(
   // a call summary reads its transcript only; a reply its own keys; every other kind the whitelisted values only (never a transcript)
   const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "reply" || step.kind === "autopilot" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
   const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, step.input[name].slice(0, step.kind === "call" ? TRANSCRIPT_MAX : INPUT_MAX)]] : [])));
-  // Review M1: "<" escaped (JSON keeps its meaning), so a review that types </input> never closes the data tag
-  const data = JSON.stringify(input).replace(/</g, "\\u003c");
-
-  let message: Awaited<ReturnType<Anthropic["beta"]["messages"]["create"]>>;
-  try {
-    message = await client.beta.messages.create({
-      model,
-      max_tokens: MAX_TOKENS,
-      system,
-      messages: [{ role: "user", content: `<input>\n${data}\n</input>` }],
-      output_config: { effort: "low", format: betaZodOutputFormat(SCHEMAS[step.kind]) },
-      ...(model !== "claude-haiku-5-5" && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
-      stream: false,
-    });
-  } catch (error) {
-    throw apiFailure(error);
-  }
-  if (!("content" in message)) throw new AiError("AI_NO_ANSWER");
-  // Review M7: the model that served the turn (a fallback may have), for the log and the price of a hop that names none
-  const served = typeof message.model === "string" && message.model ? message.model : model;
-  const usage = usageOf(served, message.usage as Usage);
-  if (message.stop_reason === "refusal") throw new AiError("AI_REFUSED", null, null, usage);
+  const { raw, usage, out } = await ask({ client: step.client, model, system, data: JSON.stringify(input), schema: SCHEMAS[step.kind], maxTokens: MAX_TOKENS });
   const bad = () => new AiError("AI_BAD_OUTPUT", null, null, usage);
-  if (message.stop_reason === "max_tokens") throw bad();
-  const text = message.content.find((block) => block.type === "text")?.text;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text ?? "");
-  } catch {
-    throw bad();
-  }
-  const out = { model: served, tokens: usage.tokens, costMicrocents: usage.costMicrocents };
 
   if (step.kind === "classify") {
     const parsed = SCHEMAS.classify.safeParse(raw);

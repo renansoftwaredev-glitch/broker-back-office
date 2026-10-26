@@ -243,6 +243,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB023: "Prospecting calls go out from 8 a.m. to 9 p.m. where the business is. If its time zone is missing, set it on the contact.",
   // Task R6b-1 (EN424): the company-facts loader refuses a sending name with a listed word; R6c-1's send gate raises it too
   OB020: "Prospecting email needs a sending name with none of the restricted words. Check Settings → Data sources.",
+  // Task R6b-2 (EN428 C5): outreach_draft_approve refuses an email that has not passed both checks; the generic approval refuses a
+  // prospecting email, which is approved where both checks show. The next free code is OB026.
+  OB024: "This email can be approved once it passes the Rules check and the Fact check.",
+  OB025: "Approve prospecting emails on the Prospecting page, where both checks show.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

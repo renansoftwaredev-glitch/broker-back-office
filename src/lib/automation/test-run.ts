@@ -11,7 +11,8 @@ import { actionSpec } from "./catalog";
 import { type ConditionFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, firstNodeId, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
-import { duration, failureTitle, finalText, reasonText, recurringWords, windowWords } from "./describe";
+import { addBusinessDays } from "@/lib/time/business-days";
+import { businessDaysWords, duration, failureTitle, finalText, reasonText, recurringWords, windowWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec, DescribeNames } from "./registry";
 import { splitNoun, splitPath, splitSeed } from "./split";
@@ -379,6 +380,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       w.kind === "duration" ? now + w.minutes * MINUTE
       : w.kind === "until" ? Date.parse(w.at)
       : w.kind === "recurring" ? nextRecurring(w, recurringZone, now)
+      : w.kind === "business_days" ? addBusinessDays(new Date(now), w.days, recurringZone).getTime() // Task R6b-2: the engine's add_business_days
       : now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
     if (until <= now) {
       if (node.if_passed === "exit") {
@@ -407,6 +409,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
     const text =
       w.kind === "duration" ? `Would wait ${duration(w.minutes)}, until ${at(until)}.`
       : w.kind === "recurring" ? `Would wait until ${recurringWords(w, def.settings.timezone)}.`
+      : w.kind === "business_days" ? `Would ${businessDaysWords(w.days).toLowerCase()}, until ${at(until)}.`
       : `Would wait until ${at(until)}.`;
     steps.push({ nodeId: node.id, kind: "waiting", detail, text });
     now = until;

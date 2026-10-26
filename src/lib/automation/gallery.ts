@@ -7,7 +7,7 @@ import { actionSpec, triggerSpec } from "./catalog";
 import { type BranchWhen, CONDITION_FIELDS, describeWhen, triggerValue } from "./conditions";
 import { isStatusOnly } from "./content";
 import { childLists, parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
-import { duration, recurringWords, stepLabel } from "./describe";
+import { businessDaysWords, duration, recurringWords, stepLabel } from "./describe";
 import { neededConnectors } from "./needs";
 import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
 import { publishErrors } from "./publish-check";
@@ -144,9 +144,11 @@ export function galleryFor(packs: GalleryPack[], packKey: string | null): Galler
 }
 
 /** A template built on the agency's billing of its clients (its trigger or a step is agency-only): only for the agency's own client
- *  (95-3 review m7, as the pickers, M4). */
+ *  (95-3 review m7, as the pickers, M4). Task R6b-2: so is one that writes prospecting emails (prospecting runs in Trifecta's own account
+ *  only, OB001). */
 export const agencyOnly = (t: Pick<GalleryTemplate, "definition">): boolean =>
-  t.definition.triggers.some((trigger) => AGENCY_ONLY.has(trigger.kind)) || walkNodes(t.definition).some(({ node }) => node.type === "action" && AGENCY_ONLY.has(node.kind));
+  t.definition.triggers.some((trigger) => AGENCY_ONLY.has(trigger.kind)) ||
+  walkNodes(t.definition).some(({ node }) => node.type === "action" && (AGENCY_ONLY.has(node.kind) || (node.kind === "ai_draft" && paramsOf(node.params).mode === "outreach")));
 
 /** The keys of a pack's templates that only the agency's own client gets (agencyOnly), read without the strict checks: the list's count of
  *  ready-made workflows not added leaves them out for every other client (95-3 re-review). */
@@ -260,6 +262,8 @@ export function describeDefinition(def: WorkflowDefinition, names: GalleryNames 
         return `Wait up to ${limit(w.timeout_minutes)}${w.ends_by ? ` (and no later than ${duration(Math.abs(w.ends_by.offset_minutes))} before the appointment)` : ""} for ${EVENT_WORDS[w.event] ?? "something to happen"}${timeout(w.on_timeout)}`;
       case "recurring":
         return `Wait until ${recurringWords(w, def.settings.timezone)}`;
+      case "business_days":
+        return businessDaysWords(w.days);
       case "conditions":
         return `Wait until ${when(w.when)}, for up to ${limit(w.timeout_minutes)}${timeout(w.on_timeout, "they are not met in time")}`;
     }

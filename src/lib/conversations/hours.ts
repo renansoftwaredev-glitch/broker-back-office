@@ -13,7 +13,8 @@ const LOOK_AHEAD_DAYS = 400; // a closed range is shorter than 366 days
 
 const hm = (time: string) => time.slice(0, 5);
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+/** A "YYYY-MM-DD" date's day of the week, 0 Sunday to 6 Saturday (src/lib/time/business-days.ts counts with it too). */
+export const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
 // a yearly range's start in `year` (Feb 29 falls on Feb 28, as Postgres's make_interval does)
 function inYear(date: string, year: number): string {

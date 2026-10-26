@@ -90,6 +90,9 @@ Each rule says what a template must do, how the test checks it, and why.
 - **F1 Funding (checked).** A funding client's offers, estimates, nurture and win-back never go by text.
 - **F1b Funding (by hand).** Funding is never offered to consumers (the funding offer policy). No check can tell a business from a
   consumer in a template.
+- **O1 Prospecting (checked).** Trifecta's prospecting sequence sends each email exactly as a checked draft wrote it: the subject
+  `{{draft.<name>_subject}}` and the body `{{draft.<name>}}` of an outreach draft, nothing added. Its footer (sender, company, postal
+  address, why they got it, the way out) is the renderer's and the send gate's, so Q11 does not apply to it (lead engine spec "Footer").
 
 ### By hand
 
@@ -119,6 +122,7 @@ Each rule says what a template must do, how the test checks it, and why.
 | Invoice chase | payment received, disputed, a reply, voided |
 | Failed payment | payment received, voided |
 | Nurture, reactivation, win-back, referral | a reply, appointment booked |
+| Prospecting | a reply, appointment booked |
 
 ### Message limits per type (texts, emails, call tasks)
 
@@ -139,6 +143,7 @@ Our assumptions [A] unless a source is named.
 | Reactivation | 1 | 2 | 1 | 21 days |
 | Win-back | 1 | 1 | 1 | 30 days |
 | Referral ask | 1 | 1 | 0 | 14 days |
+| Prospecting | 0 | 3 | 0 | the sequence (lead engine spec "Sequences") |
 
 ### Longest value, for counting a text's length [A]
 

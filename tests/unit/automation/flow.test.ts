@@ -50,6 +50,9 @@ test("waitWords says a wait as the pill on the line reads it", () => {
   expect(waitWords(event(undefined), "contact")).toBe("Wait up to 1 day for a reply");
   expect(waitWords(event(15), "contact")).toBe("Wait up to 15 minutes for a reply");
   expect(waitWords({ id: "n_w", type: "wait", wait: { kind: "recurring", weekdays: [2, 4], at: "09:00" }, max_days: 90 }, "contact")).toMatch(/^Wait until /);
+  // Task R6b-2 (EN428 C10)
+  expect(waitWords({ id: "n_w", type: "wait", wait: { kind: "business_days", days: 3 }, max_days: 7 }, "contact")).toBe("Wait 3 business days");
+  expect(waitWords({ id: "n_w", type: "wait", wait: { kind: "business_days", days: 1 }, max_days: 7 }, "contact")).toBe("Wait 1 business day");
   expect(waitWords({ id: "n_w", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -60 }, max_days: 90 }, "contact")).toBe(
     "Wait until 1 hour before the appointment starts",
   );

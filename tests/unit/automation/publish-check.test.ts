@@ -27,6 +27,8 @@ const draft = (id: string, name: string): WorkflowNode => ({ id, type: "action",
 const reply = (id: string, text: string): WorkflowNode => ({ id, type: "action", kind: "gbp.reply", params: { text } });
 const approval = (id: string, reviews: string[], on_timeout: WorkflowNode[] = []): WorkflowNode => ({ id, type: "approval", approver: { role: "owner_or_admin" }, reviews, timeout_hours: 24, on_timeout });
 const pause = (id: string, minutes: number, max_days = 90): WorkflowNode => ({ id, type: "wait", wait: { kind: "duration", minutes }, max_days });
+const businessDays = (id: string, days: number, max_days: number): WorkflowNode => ({ id, type: "wait", wait: { kind: "business_days", days }, max_days });
+const outreach = (id: string, name: string, step: number): WorkflowNode => ({ id, type: "action", kind: "ai_draft", params: { name, mode: "outreach", step } });
 const eventWait = (id: string, event: string, on_timeout: WorkflowNode[] = []): WorkflowNode => ({ id, type: "wait", wait: { kind: "event", event, on_timeout }, max_days: 90 });
 const exit = (id: string): WorkflowNode => ({ id, type: "exit" });
 const goTo = (id: string, target: string): WorkflowNode => ({ id, type: "go_to", target, max: 3 });
@@ -187,6 +189,25 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([task("n_task001"), draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}"), goTo("n_goto001", "n_task001")]),
     [],
   ],
+  // Task R6b-2 (EN428 C3, C10): an outreach draft writes its body and its subject; step 1's is the lead's first email, approved with the
+  // lead, so it needs no approval step; steps 2 and 3 do
+  [
+    "control: an outreach step 1 sends its approved first email with no approval step",
+    def([outreach("n_draft01", "first", 1), send("n_send001", "{{draft.first}}", { params: { subject: "{{draft.first_subject}}", body: "{{draft.first}}" } })]),
+    [],
+  ],
+  [
+    "AI_NEEDS_APPROVAL: an outreach step 2 sent with no approval, body and subject",
+    def([outreach("n_draft01", "second", 2), send("n_send001", "{{draft.second}}", { params: { subject: "{{draft.second_subject}}", body: "{{draft.second}}" } })]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "control: an outreach step 2 approved, body and subject",
+    def([outreach("n_draft01", "second", 2), approval("n_appr001", ["second", "second_subject"]), send("n_send001", "{{draft.second}}", { params: { subject: "{{draft.second_subject}}", body: "{{draft.second}}" } })]),
+    [],
+  ],
+  ["WAIT_TOO_LONG: 4 business days can last 6 calendar days, past a 6-day limit", def([businessDays("n_wait001", 4, 6)]), one("n_wait001", "WAIT_TOO_LONG")],
+  ["control: 4 business days within a 7-day limit", def([businessDays("n_wait001", 4, 7)]), []],
   [
     "control: a go_to to the draft keeps the approval",
     def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}"), goTo("n_goto001", "n_draft01")]),

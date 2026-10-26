@@ -59,6 +59,9 @@ export async function saveCheck(db: ScopedDb, input: { leadId: number; key: Chec
     p_rules_problems: result.rules as Json,
     p_fact_result: orNull(result.fact === "pending" ? null : result.fact),
     p_fact_reasons: result.factReasons,
+    // Task R6b-2: the text the hash is of, which an approval and step 1's send copy (the table binds it to the hash)
+    p_subject: result.rendered.subject,
+    p_body: result.rendered.body,
   });
   if (error || data === null) throw new DbError("save the check", error?.code);
   return data;

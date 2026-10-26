@@ -366,6 +366,28 @@
           }
         ]
       }
+    },
+    "prospecting_3": {
+      "name": "Prospecting, 3 emails",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_prosp001", "kind": "manual", "params": {}}],
+        "settings": {"subject": "contact", "reentry": "never", "stop_on_reply": true, "pause_on_closed_days": false, "timezone": "contact"},
+        "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
+        "nodes": [
+          {"id": "n_pdraft01", "type": "action", "kind": "ai_draft", "params": {"name": "first", "mode": "outreach", "step": 1}},
+          {"id": "n_psend001", "type": "action", "kind": "send_email", "purpose": "marketing", "params": {"subject": "{{draft.first_subject}}", "body": "{{draft.first}}"}, "on_fail": {"mode": "task"}},
+          {"id": "n_pwait001", "type": "wait", "wait": {"kind": "business_days", "days": 3}, "max_days": 7},
+          {"id": "n_pdraft02", "type": "action", "kind": "ai_draft", "params": {"name": "second", "mode": "outreach", "step": 2}},
+          {"id": "n_pappr002", "type": "approval", "approver": {"role": "owner_or_admin"}, "reviews": ["second", "second_subject"], "timeout_hours": 48, "on_timeout": []},
+          {"id": "n_psend002", "type": "action", "kind": "send_email", "purpose": "marketing", "params": {"subject": "{{draft.second_subject}}", "body": "{{draft.second}}"}, "on_fail": {"mode": "task"}},
+          {"id": "n_pwait002", "type": "wait", "wait": {"kind": "business_days", "days": 4}, "max_days": 7},
+          {"id": "n_pdraft03", "type": "action", "kind": "ai_draft", "params": {"name": "third", "mode": "outreach", "step": 3}},
+          {"id": "n_pappr003", "type": "approval", "approver": {"role": "owner_or_admin"}, "reviews": ["third", "third_subject"], "timeout_hours": 48, "on_timeout": []},
+          {"id": "n_psend003", "type": "action", "kind": "send_email", "purpose": "marketing", "params": {"subject": "{{draft.third_subject}}", "body": "{{draft.third}}"}, "on_fail": {"mode": "task"}},
+          {"id": "n_pexit001", "type": "exit"}
+        ]
+      }
     }
   }
 }

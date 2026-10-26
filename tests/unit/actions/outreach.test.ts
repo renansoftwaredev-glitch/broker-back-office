@@ -175,3 +175,11 @@ test("OB006 to OB009 are reserved, not used", () => {
 test("OB020 asks for a sending name with none of the restricted words", () => {
   expect(CODE_MESSAGES.OB020).toBe("Prospecting email needs a sending name with none of the restricted words. Check Settings → Data sources.");
 });
+
+// Task R6b-2 (EN428 C5): outreach_draft_approve refuses an email that has not passed both checks (OB024); the generic approval refuses a
+// prospecting email (OB025). Plain words, the screen's names for the checks, no AI or tool name.
+test("OB024 and OB025 say why a prospecting email cannot be approved there", () => {
+  expect(CODE_MESSAGES.OB024).toBe("This email can be approved once it passes the Rules check and the Fact check.");
+  expect(CODE_MESSAGES.OB025).toBe("Approve prospecting emails on the Prospecting page, where both checks show.");
+  for (const code of ["OB024", "OB025"]) expect(CODE_MESSAGES[code]).not.toMatch(/\b(AI|Claude|Anthropic|model)\b/);
+});

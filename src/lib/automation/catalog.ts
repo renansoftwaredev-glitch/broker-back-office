@@ -519,12 +519,26 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "AI",
     label: "Write a reply with AI",
-    params: z.strictObject({
-      name: exact("a name for the draft", "Enter").regex(/^[a-z][a-z0-9_]{0,30}$/, "Use lower-case letters, numbers and _, starting with a letter (31 at most)"),
-      instructions: text("what to write", 500),
-      inputs: z.array(z.enum(AI_INPUT_KEYS, "Choose what the AI may read"), "Choose what the AI may read").refine((keys) => new Set(keys).size === keys.length, "Choose each value once").default([]),
-      model: z.enum(["default", "opus"], "Choose a model").default("default"),
-    }),
+    // Task R6b-2 (EN428 C3): mode "outreach" is a prospecting email for one step of Trifecta's sequence (step.ts runOutreach): step 1 takes
+    // the lead's first email, approved with the lead, without writing again; steps 2 and 3 are written and checked (the Rules check, then
+    // the Fact check) for a person to approve. It writes {{draft.<name>}} and {{draft.<name>_subject}} and takes no instructions.
+    params: z
+      .strictObject({
+        name: exact("a name for the draft", "Enter").regex(/^[a-z][a-z0-9_]{0,30}$/, "Use lower-case letters, numbers and _, starting with a letter (31 at most)"),
+        mode: z.enum(["reply", "outreach"], "Choose what it writes").optional(), // none: reply
+        instructions: text("what to write", 500).optional(),
+        step: z.int("Choose step 1, 2 or 3").min(1, "Choose step 1, 2 or 3").max(3, "Choose step 1, 2 or 3").optional(),
+        inputs: z.array(z.enum(AI_INPUT_KEYS, "Choose what the AI may read"), "Choose what the AI may read").refine((keys) => new Set(keys).size === keys.length, "Choose each value once").default([]),
+        model: z.enum(["default", "opus"], "Choose a model").default("default"),
+      })
+      .check((ctx) => {
+        const p = ctx.value;
+        const issue = (message: string, key: string) => ctx.issues.push({ code: "custom", message, input: p, path: [key] });
+        if (p.mode !== "outreach" && p.instructions === undefined) issue("Enter what to write", "instructions");
+        if (p.mode !== "outreach" && p.step !== undefined) issue("Only a prospecting email has a step", "step");
+        if (p.mode === "outreach" && p.step === undefined) issue("Choose step 1, 2 or 3", "step");
+        if (p.mode === "outreach" && p.instructions !== undefined) issue("A prospecting email is written from the lead's facts, not from instructions", "instructions");
+      }),
     delivery: "internal",
     defaultOnFail: "task",
     fields: [
@@ -533,7 +547,10 @@ const coreActions: ActionSpec[] = [
       { key: "inputs", label: "What the AI may read", input: "checkbox", options: [...AI_INPUT_KEYS], ticked: [] },
       { key: "model", label: "Model", input: "select", options: ["default", "opus"], help: "The careful model costs about twice as much a draft." },
     ],
-    describe: ({ name }) => `Draft "${name}" for a person to approve`,
+    describe: ({ name, mode, step }) =>
+      mode !== "outreach" ? `Draft "${name}" for a person to approve`
+      : step === 1 ? `Send the first email approved with the lead, as "${name}"`
+      : `Write and check prospecting email ${step} as "${name}" for a person to approve`,
   }),
   defineAction({
     kind: "ai_summarize",

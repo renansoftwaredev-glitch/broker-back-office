@@ -840,7 +840,7 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 // Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8); Task 33 the review reply.
 // Task 35 adds the invoice reminders, before the chaser; Task 36 the estimate follow-up.
 // Task 100b adds the yearly plan's renewal notice; Task 100c the reply alert.
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply", "estimate_follow_up", "subscription_reminder", "failed_payment", "payment_recovered", "plan_change", "renewal_notice_annual", "reply_alert", "estimate_viewed_nudge", "low_star_review_alert"]; // Task 101: the last two
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply", "estimate_follow_up", "subscription_reminder", "failed_payment", "payment_recovered", "plan_change", "renewal_notice_annual", "reply_alert", "estimate_viewed_nudge", "low_star_review_alert", "winback_2"]; // Task 101: low_star_review_alert and the one before; Task R6b-2: winback_2
 // Task 26: the job-estimate base (and the overlays on it) add the payment link when a job is done
 const JOB_ESTIMATE = (key: string) => pack(key).archetype === "job-estimate";
 
@@ -848,7 +848,7 @@ test("every base pack inherits the shared templates; ai-agency adds its two chec
   const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
   expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
-  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "lead_nurture", "agency_a2p_status", "agency_contract_signed", "agency_dunning", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
+  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "lead_nurture", "agency_a2p_status", "agency_contract_signed", "agency_dunning", "agency_onboarding_checklists", "agency_sales_checklists", "prospecting_3"].sort()); // Task R6b-2: prospecting_3
   // Task 100c: the templates each pack was missing (template research, section 5), after the shared ones, base's first
   const JOB = [...SHARED_KEYS, "payment_link_on_complete", "deposit_on_won", "referral_ask", "win_back_lost"];
   const own: Record<string, string[]> = {

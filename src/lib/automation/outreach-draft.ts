@@ -1,0 +1,341 @@
+// Task R6b-2 (lead engine spec rev 8 "Sequences" and "Structured writing"; EN428 C3, C5, C11): writing a lead's prospecting email. The
+// writer (claude-sonnet-5-5, src/lib/ai/step.ts runAiStructured) answers R6b-1's structure; the checks seam (src/lib/outreach/checks-pipeline.ts)
+// validates, renders and checks it (the Rules check; the Fact check is R6b-3's, "pending" until then, so nothing is passed yet). At most 2
+// attempts a draft (EN428 C11): one retry after a Rules-check refusal or an answer outside the structure, each logged by codes only.
+//   H3 draftOutreachForLead: a lead's first email (or step 2 or 3), kept as an outreach_checks revision of (lead, step).
+//   The engine's ai_draft in outreach mode (step.ts runOutreach) writes steps 2 and 3 the same way, keyed by (run, step, visit), and step 1
+//   sends the lead's approved first email (approvedFirstEmail) without writing again.
+//   H5 reviseOutreachDraft: a person's edit, authorized by outreach_draft_revise (their own session), checked here and saved as the next revision.
+// Prompts, inputs and outputs are never logged. Voice samples are R6b-4's (EN428 C23): tone only, never on the fact sheet; none exist yet.
+import "server-only";
+import type Anthropic from "@anthropic-ai/sdk";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { AiError, type AiFacts, aiBlocked, aiConfigured, FIXED_RULES, runAiStructured } from "@/lib/ai/step";
+import { appUrl } from "@/lib/app-url";
+import type { Database, Json } from "@/lib/database.types";
+import { type CheckKey, type ChecksResult, runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
+import { loadCompanyFacts } from "@/lib/outreach/company-facts";
+import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
+import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
+import type { CheckCtx, RuleProblem } from "@/lib/outreach/rules-check";
+import { draftStructureSchema, type PreviousSend, type RenderCtx } from "@/lib/outreach/structure";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { findNode, parseDefinition } from "./definition";
+import { DbError } from "./errors";
+
+export type OutreachStep = 1 | 2 | 3;
+export const MAX_ATTEMPTS = 2; // EN428 C11: one retry; 1.3 stays the cost model's average [A]
+
+/** Why a prospecting email could not be written or sent here (a code, never words from the lead). */
+export class OutreachDraftError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "OutreachDraftError";
+  }
+}
+
+type Log = Pick<Console, "info">;
+type Usage = { model: string; costMicrocents: number };
+export type DraftContext = { sheet: FactSheet; ctx: CheckCtx; render: RenderCtx };
+
+const rows = <T>({ data, error }: { data: unknown; error: { code?: string } | null }, what: string): T[] => {
+  if (error) throw new DbError(what, error.code);
+  return (data ?? []) as T[];
+};
+// ponytail: the follow-up's day reads in Eastern time, as the fact sheet's days do (one zone for the Florida pilot)
+const SENT_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "long", month: "short", day: "numeric" });
+
+// ---------------------------------------------------------------- the context a draft is written and checked with
+
+/**
+ * The lead's fact sheet, the Rules check's context and the renderer's: the sender (the run's creator until R6c-2 gives each lead its
+ * mailbox; a revision keeps its check's), the postal address (the account's first location, until R6c-3's own setting), the unsubscribe
+ * page's address without a token (the footer is not hashed and the send gate writes each message's token; a random token could spell a word
+ * the footer's word checks refuse), and the lead's newest email really sent with the check it carried, for the follow-up phrases (EN444 C1:
+ * their day, topic and sender are that message's).
+ */
+export async function outreachContext(
+  db: ScopedDb,
+  leadId: number,
+  step: OutreachStep,
+  opts: { now?: Date; senderId?: string | null; previousMessageId?: number | null } = {},
+): Promise<DraftContext> {
+  const now = opts.now ?? new Date();
+  const [lead] = rows<{ run_id: number; contact_id: number | null }>(
+    await db.select("outbound_leads", "run_id, contact_id").eq("id", leadId),
+    "read the lead",
+  );
+  if (!lead) throw new DbError("read the lead", "P0002");
+  if (lead.contact_id === null) throw new OutreachDraftError("NO_CONTACT");
+  const contact = lead.contact_id;
+  const sheet = await buildFactSheet(db, leadId, loadCompanyFacts(now), now); // OB020: a sending name with a listed word throws
+  const sentQuery = db.select("messages", "id, sent_at, created_at").eq("contact_id", contact).eq("channel", "email").eq("direction", "out").in("status", ["sent", "delivered"]);
+  const [runs, places, sent, inbound, calls] = await Promise.all([
+    db.select("outbound_runs", "created_by").eq("id", lead.run_id),
+    db.select("locations", "address").order("id").limit(1),
+    opts.previousMessageId === undefined ? sentQuery.order("created_at", { ascending: false }).limit(1) : opts.previousMessageId === null ? { data: [], error: null } : sentQuery.eq("id", opts.previousMessageId),
+    db.select("messages", "id").eq("contact_id", contact).eq("direction", "in").limit(1),
+    db.select("calls", "id").eq("contact_id", contact).eq("answered", true).limit(1),
+  ]);
+  const message = rows<{ id: number; sent_at: string | null; created_at: string }>(sent, "read the emails sent")[0] ?? null;
+  const at = message ? (message.sent_at ?? message.created_at) : null;
+  // the check that email carried: the lead's newest one approved before it went
+  const carried = at
+    ? rows<{ structure: Json; sender_id: string | null }>(
+        await db.select("outreach_checks", "structure, sender_id").eq("lead_id", leadId).not("approved_at", "is", null).lte("approved_at", at).order("approved_at", { ascending: false }).limit(1),
+        "read the check sent",
+      )[0]
+    : undefined;
+  const senderId = opts.senderId === undefined ? (rows<{ created_by: string | null }>(runs, "read the run")[0]?.created_by ?? null) : opts.senderId;
+  const ids = [...new Set([senderId, carried?.sender_id].filter((id): id is string => typeof id === "string"))];
+  const people = ids.length ? rows<{ user_id: string; first_name: string; name: string }>(await db.rpc("outreach_senders", { p_user_ids: ids }), "read the senders") : [];
+  const person = (id: string | null | undefined) => people.find((p) => p.user_id === id) ?? null;
+  const sender = person(senderId);
+  const prior = person(carried?.sender_id);
+  const topic = sheet.facts.find((f) => f.id === boundFinding(carried?.structure))?.topic ?? null;
+  const previous: PreviousSend | null =
+    message && at && prior && topic ? { messageId: message.id, sentDay: SENT_DAY.format(new Date(at)), topic, senderPersonId: prior.user_id, senderFirstName: prior.first_name } : null;
+  return {
+    sheet,
+    ctx: {
+      kind: "draft",
+      step,
+      earlierStepSent: message !== null,
+      conversationOnRecord: rows(inbound, "read the replies").length > 0 || rows(calls, "read the calls").length > 0,
+      names: [],
+      replyText: null,
+    },
+    render: {
+      sender: sender ? { personId: sender.user_id, firstName: sender.first_name, name: sender.name } : null,
+      postalAddress: rows<{ address: string | null }>(places, "read the postal address")[0]?.address?.trim() || null,
+      unsubscribeLink: appUrl("/u/"),
+      previous,
+    },
+  };
+}
+
+// The first finding a stored structure's sentences are bound to: the email's hook, whose topic a follow-up names.
+function boundFinding(structure: Json | undefined): string | null {
+  const sentences = (structure as { sentences?: { facts?: unknown }[] } | null | undefined)?.sentences;
+  for (const sentence of Array.isArray(sentences) ? sentences : []) {
+    const found = (Array.isArray(sentence.facts) ? sentence.facts : []).find((id): id is string => typeof id === "string" && id.startsWith("finding:"));
+    if (found) return found;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- the writer
+
+const STEP_AIMS: Record<OutreachStep, string> = {
+  1: "This is the first email: open with one finding about their business, then one short question or the offer to send what we found.",
+  2: "This is the second email, sent a few business days after the first: one new finding, or one question. Say we wrote before only with a follow-up phrase.",
+  3: "This is the last email: a short, polite close in two or three sentences.",
+};
+
+function systemFor(step: OutreachStep, guardrails: string[]): string {
+  return [
+    "You write one short prospecting email from Trifecta to one local business. You never write the email as free text: you answer with its structure, which code checks and renders.",
+    "Rules you always follow:",
+    ...[...FIXED_RULES, ...guardrails].map((rule) => `- ${rule}`),
+    "",
+    "The structure:",
+    '- subject: a library subject {phrase, slots}, or one line of your own of at most 60 characters bound to facts {text, facts}. Never "Re:" or "Fwd:". subject_question needs a sentence that ends with a question mark.',
+    "- sentences, in order: each a library phrase {phrase, slots} or one sentence of your own bound to the facts it states {text, facts}.",
+    "- A phrase comes only from input.phrases, by its id, with each of its slots given once as {name, value} and exactly the value listed.",
+    "- A sentence of your own says only what its bound facts say: no number, date, weekday, time, money, name or link that is not in them. Bind it to the ids in input.facts it rests on, never another id.",
+    "- A sentence of your own never speaks for Trifecta (we, us, our, I, me, my, Trifecta), except to say plainly that we read, looked at, checked or called the business, bound to the finding that records it and naming the business or saying you or your, as one clause and not a question. Anything else about Trifecta is a library phrase or is left out.",
+    "- At most 5 sentences of your own and 120 words in all; each sentence one line.",
+    "- Never mention software, tools, vendors or how this email was written.",
+    `- ${STEP_AIMS[step]}`,
+    "When input.problems is given, your last answer was refused for those reasons: answer again within the rules.",
+  ].join("\n");
+}
+
+// A slot's one value for this lead, as the Rules check accepts it (rules-check.ts slotValues reads the same sheet and settings).
+function slotValue(name: string, { sheet, render }: DraftContext): string | null {
+  switch (name) {
+    case "sender_first_name": return render.sender?.firstName ?? null;
+    case "company_name": return sheet.company.find((f) => f.id === "company_name")?.value ?? null;
+    case "trade": return sheet.trade?.name ?? null;
+    case "area": return sheet.area?.name ?? null;
+    case "business_name": return sheet.business.name || null;
+    case "first_name": return sheet.contactFirstName;
+    case "n": return String(sheet.facts.filter((f) => f.kind === "finding").length);
+    case "previous_send_day": return render.previous?.sentDay ?? null;
+    case "finding_topic": return render.previous?.topic ?? null;
+    case "colleague_first_name": return render.previous?.senderFirstName ?? null;
+    default: return null;
+  }
+}
+const withSlots = (text: string, context: DraftContext) => {
+  const slots = slotsOf(text).map((name) => ({ name, value: slotValue(name, context) }));
+  return slots.every((s) => s.value !== null) ? { text, slots } : null;
+};
+
+/** What the writer reads: the sheet's facts by id, the company facts, and only the phrases and subjects this lead can take, with their values. */
+function inputFor(context: DraftContext, step: OutreachStep, problems: RuleProblem[] | null): string {
+  const { sheet, render } = context;
+  const same = render.previous !== null && render.previous.senderPersonId === render.sender?.personId;
+  const phrases = (Object.keys(PHRASES) as PhraseId[]).flatMap((id) => {
+    const phrase = PHRASES[id];
+    if (!phraseAvailable(id, sheet.company, sheet)) return [];
+    if (id === "intro" && !render.sender) return [];
+    if (phrase.later && (!render.previous || (id === "followup") !== same)) return [];
+    const filled = withSlots(phrase.text, context);
+    return filled ? [{ id, ...filled }] : [];
+  });
+  const subjects = Object.entries(SUBJECTS).flatMap(([id, subject]) => {
+    const filled = withSlots(subject.text, context);
+    return filled ? [{ id, ...filled }] : [];
+  });
+  return JSON.stringify({
+    step,
+    business: { name: sheet.business.name, city: sheet.business.city, county: sheet.business.county, state: sheet.business.state },
+    contact_first_name: sheet.contactFirstName,
+    trade: sheet.trade?.name ?? null,
+    area: sheet.area?.name ?? null,
+    facts: sheet.facts.map((f) => ({ id: f.id, text: f.text, need: f.need, topic: f.topic, date: f.date, source: f.source })),
+    company_facts: sheet.company.map((f) => ({ id: f.id, value: f.value })),
+    phrases,
+    subjects,
+    ...(problems && { problems: problems.map((p) => ({ code: p.code, at: p.at, message: p.message })) }),
+  });
+}
+
+const UNUSABLE: RuleProblem = { code: "STRUCTURE", at: "draft", message: "The answer did not fit the structure: at most 5 sentences of your own, 120 words, and a subject of at most 60 characters." };
+
+/**
+ * Writes and checks one draft in at most two attempts (EN428 C11): a second only after a Rules-check refusal or an answer outside the
+ * structure, and only while `canRetry` allows (the engine's time). Every call's cost goes to `spend`, an unusable one's too. Answers the
+ * last checked draft (refused when both attempts were); throws AiError when no attempt gave a structure, or the model refused or failed.
+ */
+export async function writeOutreachDraft(p: DraftContext & {
+  step: OutreachStep;
+  guardrails: string[];
+  client?: Anthropic;
+  spend: (usage: Usage) => Promise<void>;
+  canRetry?: () => boolean;
+  log?: Log;
+  ids?: Record<string, number | string>;
+}): Promise<{ result: ChecksResult; attempts: number }> {
+  const log = p.log ?? console;
+  let problems: RuleProblem[] | null = null;
+  let last: ChecksResult | null = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    if (attempt > 1 && p.canRetry && !p.canRetry()) throw new OutreachDraftError("OUTREACH_NO_TIME");
+    try {
+      const out = await runAiStructured({ kind: "outreach_draft", system: systemFor(p.step, p.guardrails), input: inputFor(p, p.step, problems), schema: draftStructureSchema, client: p.client });
+      await p.spend(out);
+      last = await runChecks({ structure: out.output, sheet: p.sheet, ctx: p.ctx, render: p.render });
+      log.info("outreach: a draft was written and checked", { attempt, model: out.model, inputTokens: out.tokens.input, outputTokens: out.tokens.output, rules: last.rules.map((r) => r.code), ...p.ids });
+      if (last.rules.length === 0) return { result: last, attempts: attempt };
+      problems = last.rules;
+    } catch (failure) {
+      if (!(failure instanceof AiError)) throw failure;
+      if (failure.usage) await p.spend(failure.usage);
+      log.info("outreach: a draft attempt failed", { attempt, code: failure.code, ...p.ids });
+      if (failure.code !== "AI_BAD_OUTPUT") throw failure; // a refusal or a failed call: the caller's retry rules, never a second draft here
+      problems = [UNUSABLE];
+    }
+  }
+  if (last) return { result: last, attempts: MAX_ATTEMPTS };
+  throw new AiError("AI_BAD_OUTPUT");
+}
+
+// ---------------------------------------------------------------- H3: a lead's email, outside the engine
+
+async function aiFacts(db: ScopedDb): Promise<AiFacts | null> {
+  const { data, error } = await db.rpc("ai_step_facts", {});
+  if (error) throw new DbError("read the AI add-on", error.code);
+  return data as AiFacts | null;
+}
+const spendOn = (db: ScopedDb) => async (usage: Usage) => {
+  const { error } = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
+  if (error) throw new DbError("count the AI use", error.code);
+};
+/** Takes one of the plan's written replies for a draft (EN217), when the plan counts them; false at the limit. */
+async function takeReply(db: ScopedDb, facts: AiFacts): Promise<boolean> {
+  if (!facts.plan_counts) return true;
+  const taken = await db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false });
+  if (taken.error) throw new DbError("count the written replies", taken.error.code);
+  return taken.data !== "limit";
+}
+
+/**
+ * H3 (EN428 C3): drafts and checks a lead's email for `step` and keeps it as the next revision of (lead, step); R6a-7 wires the daily
+ * pipeline's step 10 to it for each finished lead's first email. Fails closed: no key (AI_NOT_CONFIGURED), no AI for the account, the cap,
+ * no written replies left, two unusable answers, a refusal. Through scopedDb for Trifecta's own account (the checks' save refuses others, OB001).
+ */
+export async function draftOutreachForLead(
+  db: ScopedDb,
+  leadId: number,
+  step: OutreachStep,
+  opts: { client?: Anthropic; log?: Log; now?: Date } = {},
+): Promise<{ checkId: number }> {
+  if (!aiConfigured(opts.client)) throw new AiError("AI_NOT_CONFIGURED");
+  const facts = await aiFacts(db);
+  const blocked = aiBlocked(false, facts);
+  if (blocked) throw new OutreachDraftError(blocked);
+  const context = await outreachContext(db, leadId, step, { now: opts.now });
+  if (!(await takeReply(db, facts!))) throw new OutreachDraftError("AI_REPLIES_USED_UP");
+  const { result } = await writeOutreachDraft({ ...context, step, guardrails: facts!.never, client: opts.client, spend: spendOn(db), log: opts.log, ids: { leadId } });
+  return { checkId: await saveCheck(db, { leadId, key: { kind: "draft", step }, result }) };
+}
+
+// ---------------------------------------------------------------- the engine's outreach steps
+
+/** The lead an outreach run is for: its contact's lead in the prospecting run whose workflow this is. */
+export async function leadOfRun(db: ScopedDb, workflowId: number, contactId: number): Promise<number | null> {
+  const runIds = rows<{ id: number }>(await db.select("outbound_runs", "id").eq("workflow_id", workflowId), "read the prospecting run").map((r) => r.id);
+  if (!runIds.length) return null;
+  const leads = rows<{ id: number }>(
+    await db.select("outbound_leads", "id").eq("contact_id", contactId).in("run_id", runIds).order("id", { ascending: false }).limit(1),
+    "read the lead",
+  );
+  return leads[0]?.id ?? null;
+}
+
+/** Step 1 (EN428 C3): the lead's first email as a person approved it with the lead (its newest revision, both checks passed), or null. */
+export async function approvedFirstEmail(db: ScopedDb, leadId: number): Promise<{ checkId: number; subject: string; body: string } | null> {
+  const [check] = rows<{ id: number; subject: string | null; body: string | null }>(
+    await db.select("outreach_checks", "id, subject, body").eq("lead_id", leadId).eq("kind", "draft").eq("step", 1).eq("passed", true).not("approved_at", "is", null)
+      .order("revision", { ascending: false }).limit(1),
+    "read the approved first email",
+  );
+  return check && check.subject !== null && check.body !== null ? { checkId: check.id, subject: check.subject, body: check.body } : null;
+}
+
+// ---------------------------------------------------------------- H5: a person's edit
+
+/**
+ * H5 (EN428 C5): a person's edit of a draft (R6b-4's structured editor). Their own session asks outreach_draft_revise (membership, aal2,
+ * Trifecta's own account, the newest revision of a draft not yet approved); then the edit is checked here with the context of the check it
+ * revises (its step, sender and earlier email) and saved through the service role as the key's next revision, superseding it. Answers the
+ * new check and the Rules check's problems; an edit outside the structure is refused (STRUCTURE) and stores nothing.
+ */
+export async function reviseOutreachDraft(
+  people: SupabaseClient<Database>,
+  db: ScopedDb,
+  input: { clientId: number; checkId: number; structure: unknown },
+): Promise<{ checkId: number; rules: RuleProblem[] }> {
+  const { data, error } = await people.rpc("outreach_draft_revise", { p_client_id: input.clientId, p_check_id: input.checkId, p_structure: input.structure as Json });
+  if (error || !data) throw new DbError("open the draft", error?.code);
+  const key = data as { lead_id: number; step: number | null; enrollment_id: number | null; node_id: string | null; visit_no: number | null; sender_id: string | null; previous_message_id: number | null };
+  const step = (key.step ?? (await engineStep(db, key.enrollment_id!, key.node_id!))) as OutreachStep;
+  const context = await outreachContext(db, key.lead_id, step, { senderId: key.sender_id, previousMessageId: key.previous_message_id });
+  const result = await runChecks({ structure: input.structure, ...context });
+  if (!result.structure) throw new OutreachDraftError("STRUCTURE");
+  const checkKey: CheckKey = key.enrollment_id === null ? { kind: "draft", step } : { kind: "draft", enrollmentId: key.enrollment_id, nodeId: key.node_id!, visitNo: key.visit_no! };
+  return { checkId: await saveCheck(db, { leadId: key.lead_id, key: checkKey, result }), rules: result.rules };
+}
+
+// An engine draft's step: its ai_draft node's, in the run's version.
+async function engineStep(db: ScopedDb, enrollmentId: number, nodeId: string): Promise<number> {
+  const [run] = rows<{ version_id: number }>(await db.select("enrollments", "version_id").eq("id", enrollmentId), "read the run");
+  const [version] = run ? rows<{ definition: Json }>(await db.select("workflow_versions", "definition").eq("id", run.version_id), "read the workflow") : [];
+  const parsed = version ? parseDefinition(version.definition, "draft") : null;
+  const node = parsed?.ok ? findNode(parsed.def, nodeId) : undefined;
+  const step = node?.type === "action" ? (node.params as { step?: unknown }).step : undefined;
+  if (step !== 1 && step !== 2 && step !== 3) throw new OutreachDraftError("OUTREACH_STEP_GONE");
+  return step;
+}

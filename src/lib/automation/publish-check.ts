@@ -6,7 +6,7 @@
 import { amountFieldType, CALC_OPS, type CalcOp, isCalcType } from "./calc";
 import { actionSpec, triggerSpec } from "./catalog";
 import { type Condition, type ConditionOp, knownField } from "./conditions";
-import { childLists, GOAL_EVENTS, inApprovalTimeout, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
+import { businessDaysSpan, childLists, GOAL_EVENTS, inApprovalTimeout, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
 import { SUBJECT_TYPES, type SubjectType, textValue } from "./registry";
 import { SPLIT_TOTAL_WORDS } from "./split";
@@ -29,12 +29,15 @@ type Scope = { drafts: ReadonlySet<string>; approved: ReadonlySet<string> };
 
 const paramsOf = (node: Extract<WorkflowNode, { type: "action" }>): Record<string, unknown> => (typeof node.params === "object" && node.params !== null ? (node.params as Record<string, unknown>) : {});
 
-// The name an ai_draft step writes (a draft is a step of kind ai_draft with params.name), as a list of zero or one.
+// The names an ai_draft step writes (a draft is a step of kind ai_draft with params.name): its name, and for a prospecting email (Task
+// R6b-2, outreach mode) its subject too, as <name>_subject.
 function draftName(node: WorkflowNode): string[] {
   if (node.type !== "action" || node.kind !== "ai_draft") return [];
-  const name = paramsOf(node).name;
-  return typeof name === "string" ? [name] : [];
+  const { name, mode } = paramsOf(node);
+  return typeof name !== "string" ? [] : mode === "outreach" ? [name, `${name}_subject`] : [name];
 }
+// EN428 C3: an outreach step 1 writes the lead's first email, which a person approved with the lead, so it reaches the send approved
+const preApproved = (node: WorkflowNode) => node.type === "action" && node.kind === "ai_draft" && paramsOf(node).mode === "outreach" && paramsOf(node).step === 1;
 
 const without = (names: ReadonlySet<string>, drop: string[]) => new Set([...names].filter((name) => !drop.includes(name)));
 
@@ -47,7 +50,7 @@ function after(node: WorkflowNode, scope: Scope, jumpTargets: ReadonlySet<string
   const written = draftName(node);
   if (written.length) {
     drafts = new Set([...drafts, ...written]);
-    approved = without(approved, written); // a new draft needs a new approval
+    approved = preApproved(node) ? new Set([...approved, ...written]) : without(approved, written); // a new draft needs a new approval
   }
   const inside = childLists(node).flatMap(([, list]) => walkNodes({ nodes: list }));
   approved = inside.some((inner) => jumpTargets.has(inner.node.id)) ? new Set() : without(approved, inside.flatMap((inner) => draftName(inner.node)));
@@ -128,6 +131,9 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
   function check(node: WorkflowNode, scope: Scope) {
     if (node.type === "wait") {
       if (node.wait.kind === "duration" && node.wait.minutes > node.max_days * 24 * 60) add(node.id, "WAIT_TOO_LONG", `This wait is longer than its limit of ${node.max_days} days.`);
+      // Task R6b-2 (EN428 C10): business days over a weekend take more calendar days, and a clock change can add an hour to the last one
+      if (node.wait.kind === "business_days" && businessDaysSpan(node.wait.days) >= node.max_days)
+        add(node.id, "WAIT_TOO_LONG", `This wait can take ${businessDaysSpan(node.wait.days)} calendar days with weekends, so its limit must be more than that.`);
       if (node.wait.kind === "event" && !GOAL_EVENTS.includes(node.wait.event)) add(node.id, "UNKNOWN_EVENT", `This step waits for "${node.wait.event}", which is not an event a workflow can wait for.`);
       if (node.wait.kind === "conditions") checkConditions(node, node.wait.when.any.flatMap((set) => set.all));
     } else if (node.type === "go_to") {

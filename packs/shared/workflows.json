@@ -1397,5 +1397,40 @@
         }
       ]
     }
+  },
+  "winback_2": {
+    "name": "Win-back, 2 emails",
+    "definition": {
+      "schema": 1,
+      "triggers": [{"id": "t_wback001", "kind": "manual", "params": {}}],
+      "settings": {"subject": "contact", "reentry": "never", "stop_on_reply": true, "pause_on_closed_days": false},
+      "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
+      "nodes": [
+        {
+          "id": "n_wback001",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "marketing",
+          "params": {
+            "subject": "It has been a while, {{contact.first_name}}",
+            "body": "Hi {{contact.first_name}},\n\nIt has been a while since we last worked with you at {{business.name}}, and we would be glad to help again. If something got in the way, reply and tell us.\n\nTo book, reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+          },
+          "on_fail": {"mode": "continue"}
+        },
+        {"id": "n_wbwait05", "type": "wait", "wait": {"kind": "business_days", "days": 5}, "max_days": 8},
+        {
+          "id": "n_wback002",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "marketing",
+          "params": {
+            "subject": "Still here when you need us",
+            "body": "Hi {{contact.first_name}},\n\nJust a short note: {{business.name}} is here when you need us. Reply to this email or call {{business.phone}} and we will take it from there.\n\n{{business.name}}\n{{business.address}}"
+          },
+          "on_fail": {"mode": "continue"}
+        },
+        {"id": "n_wbexit01", "type": "exit"}
+      ]
+    }
   }
 }

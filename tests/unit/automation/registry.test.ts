@@ -269,6 +269,7 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["ai_classify", { labels: "praise, complaint, question", source: "review.comment", tag: true }],
   ["ai_draft", { name: "reply", instructions: "Thank them in two sentences.", inputs: ["review.comment", "contact.first_name"], model: "default" }],
   ["ai_draft", { name: "nudge", instructions: "Ask for a good time to call.", inputs: [], model: "opus" }],
+  ["ai_draft", { name: "second", mode: "outreach", step: 2, inputs: [], model: "default" }], // Task R6b-2
   ["ai_summarize", { inputs: ["message.last_inbound"] }],
   ["calc", { object: "deal", field: "balance", op: "add", amount: 5_000 }],
   ["calc", { object: "contact", field: "balance", op: "multiply", amount: 1.075 }],

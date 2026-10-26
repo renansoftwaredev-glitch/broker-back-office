@@ -136,6 +136,19 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     when: "When a document is signed",
     rest: ", move the deal to Won in the Sales pipeline and email the client a welcome with a link to book the kickoff call.",
   },
+  // Task R6b-2 (lead engine spec rev 8 "Sequences")
+  prospecting_3: {
+    goal: "Win new leads",
+    title: "Email a prospect three times, each email checked and approved",
+    when: "When a prospecting run starts a lead whose first email was approved",
+    rest: ", send that email, write and check a second one 3 business days later and a short close 4 business days after that, each sent only once a person approves it, until they reply or book.",
+  },
+  winback_2: {
+    goal: "Win new leads",
+    title: "Win back past customers who agreed to email",
+    when: "When you start a win-back for a list of contacts",
+    rest: ", email the ones who agreed to marketing email, and once more 5 business days later, until they reply or book.",
+  },
   agency_sales_checklists: {
     goal: "Keep the team on track",
     title: "Give every sales stage its checklist",

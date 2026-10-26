@@ -183,6 +183,17 @@ describe("parseDefinition", () => {
     expect(refused[0]?.message).not.toMatch(/nodes\./);
   });
 
+  // Task R6b-2 (EN428 C10): "wait 3 business days", Monday to Friday, at the same time of day
+  test("a business-days wait takes a whole number of days from 1 to 250 and nothing else", () => {
+    const wait = (w: Record<string, unknown>) => parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "business_days", ...w }, max_days: 30 }]), "strict");
+    expect(wait({ days: 3 }).ok).toBe(true);
+    expect(wait({ days: 1 }).ok).toBe(true);
+    expect(wait({ days: 250 }).ok).toBe(true);
+    for (const days of [0, -1, 1.5, 251, "3"]) expect(wait({ days }).ok, String(days)).toBe(false);
+    expect(wait({}).ok).toBe(false);
+    expect(wait({ days: 3, at: "09:00" }).ok).toBe(false);
+  });
+
   // Task 74: "every Tuesday and Thursday at 9:00" (GoHighLevel's wait for a day and time)
   test("a recurring wait needs weekdays or month days, not both, and month days stop at 28", () => {
     const wait = (w: Record<string, unknown>, mode: "draft" | "strict" = "strict") => parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "recurring", at: "09:00", ...w } }]), mode);

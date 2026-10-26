@@ -2333,14 +2333,14 @@ isOneToOne: false
                   ]
                 },"outreach_checks": {
                   Row: {
-                    "approved_at": string | null,"approved_by": string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at": string,"enrollment_id": number | null,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"kind": string,"lead_id": number,"node_id": string | null,"passed": boolean | null,"previous_message_id": number | null,"reply_message_id": number | null,"revision": number,"rules_problems": NonNullable<Json>,"rules_result": string,"sender_id": string | null,"sent_by": string | null,"step": number | null,"structure": NonNullable<Json>,"superseded_by": number | null,"updated_at": string,"visit_no": number | null
+                    "approved_at": string | null,"approved_by": string | null,"body": string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at": string,"enrollment_id": number | null,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"kind": string,"lead_id": number,"node_id": string | null,"passed": boolean | null,"previous_message_id": number | null,"reply_message_id": number | null,"revision": number,"rules_problems": NonNullable<Json>,"rules_result": string,"sender_id": string | null,"sent_by": string | null,"step": number | null,"structure": NonNullable<Json>,"subject": string | null,"superseded_by": number | null,"updated_at": string,"visit_no": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind": string,"lead_id": number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision": number,"rules_problems"?: NonNullable<Json>,"rules_result": string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure": NonNullable<Json>,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind": string,"lead_id": number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision": number,"rules_problems"?: NonNullable<Json>,"rules_result": string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure": NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
                   }
                   Update: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"company_name"?: string,"content_sha256"?: string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind"?: string,"lead_id"?: number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision"?: number,"rules_problems"?: NonNullable<Json>,"rules_result"?: string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure"?: NonNullable<Json>,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id"?: number,"company_name"?: string,"content_sha256"?: string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind"?: string,"lead_id"?: number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision"?: number,"rules_problems"?: NonNullable<Json>,"rules_result"?: string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure"?: NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
                   }
                   Relationships: [
                     {
@@ -4910,7 +4910,18 @@ isOneToOne: false
             }[]
                            },
 "outreach_check_save":
-{ Args: { "p_client_id": number,"p_company_name": string,"p_content_sha256": string,"p_enrollment_id": number,"p_fact_reasons": Json,"p_fact_result": string,"p_kind": string,"p_lead_id": number,"p_node_id": string,"p_previous_message_id": number,"p_reply_message_id": number,"p_rules_problems": Json,"p_rules_result": string,"p_sender_id": string,"p_step": number,"p_structure": Json,"p_visit_no": number }; Returns: number
+{ Args: { "p_body": string,"p_client_id": number,"p_company_name": string,"p_content_sha256": string,"p_enrollment_id": number,"p_fact_reasons": Json,"p_fact_result": string,"p_kind": string,"p_lead_id": number,"p_node_id": string,"p_previous_message_id": number,"p_reply_message_id": number,"p_rules_problems": Json,"p_rules_result": string,"p_sender_id": string,"p_step": number,"p_structure": Json,"p_subject": string,"p_visit_no": number }; Returns: number
+                           },
+"outreach_draft_approve":
+{ Args: { "p_check_id": number,"p_client_id": number }; Returns: undefined
+                           },
+"outreach_draft_revise":
+{ Args: { "p_check_id": number,"p_client_id": number,"p_structure": Json }; Returns: Json
+                           },
+"outreach_senders":
+{ Args: { "p_client_id": number,"p_user_ids": (string)[] }; Returns: {
+              "first_name": string,"name": string,"user_id": string
+            }[]
                            },
 "override_delete":
 { Args: { "p_id": number }; Returns: undefined
@@ -5458,6 +5469,9 @@ isOneToOne: false
                            },
 "webhook_outcome":
 { Args: { "p_account": string,"p_provider": string,"p_refused": boolean }; Returns: undefined
+                           },
+"winback_start":
+{ Args: { "p_client_id": number,"p_definition": Json,"p_filter": Json,"p_name": string,"p_needs": (string)[],"p_started_by": string }; Returns: Json
                            },
 "workflow_delete":
 { Args: { "p_workflow_id": number }; Returns: undefined

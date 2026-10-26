@@ -118,6 +118,9 @@ const ALLOWED = [
   // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
   // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS
   "src/app/api/outreach-worker/route.ts",
+  // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
+  // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
+  "src/lib/actions/winback.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -420,6 +423,21 @@ test("outreach_check_save is called only from the checks seam, through scopedDb"
   const mentions = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts")
     .flatMap((f) => (readFileSync(f, "utf8").match(/\b\w+\.rpc\("outreach_check_save"|outreach_check_save/g) ?? []).map((m) => `${f}: ${m}`));
   expect(mentions).toEqual(['src/lib/outreach/checks-pipeline.ts: db.rpc("outreach_check_save"']);
+}, 30_000);
+
+// Task R6b-2: the new service-role functions are named in one place each, through the scopedDb the caller hands in: the senders' names in the
+// outreach writer's context, the win-back start in startWinback. Start win-back reaches the service role once, after requireClientAdmin.
+test("outreach_senders and winback_start are called only from their one file, through scopedDb", () => {
+  const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
+  for (const [name, at] of [["outreach_senders", "src/lib/automation/outreach-draft.ts"], ["winback_start", "src/lib/automation/winback-start.ts"]]) {
+    const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
+    expect(mentions).toEqual([`${at}: db.rpc("${name}"`]);
+  }
+  const action = readFileSync("src/lib/actions/winback.ts", "utf8");
+  expect(action.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(action).toMatch(/scopedDb\(createAdminSupabase\(\), data\.client_id\)/);
+  expect(action.indexOf("requireClientAdmin(supabase, userId, data.client_id)")).toBeGreaterThan(-1);
+  expect(action.indexOf("requireClientAdmin(supabase, userId, data.client_id)")).toBeLessThan(action.indexOf("createAdminSupabase()"));
 }, 30_000);
 
 // Audit Task 10: the audit actions' service-role uses: the two signed addresses. The findings go through scopedDb for the audit's client.

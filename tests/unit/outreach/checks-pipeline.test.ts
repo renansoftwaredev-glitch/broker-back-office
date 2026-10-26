@@ -66,6 +66,9 @@ test("saveCheck stores the checked structure with its hash, the company name, th
     p_rules_problems: [],
     p_fact_result: null,
     p_fact_reasons: [],
+    // Task R6b-2: the text the hash is of
+    p_subject: result.rendered!.subject,
+    p_body: result.rendered!.body,
   });
 });
 

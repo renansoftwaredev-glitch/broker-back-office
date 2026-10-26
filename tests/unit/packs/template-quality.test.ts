@@ -34,7 +34,7 @@ function definedIn(p: PackDefinition, key: string): string {
 type Type =
   | "speed" | "missed_call" | "referral_in" | "reminders" | "no_show" | "review" | "review_reply" | "estimate" | "invoice_due" | "invoice_chase"
   | "pay_request" | "failed_payment" | "receipt" | "renewal" | "notice" | "nurture" | "reactivation" | "win_back" | "referral" | "onboarding" | "internal"
-  | "service_reminder" | "rebook";
+  | "service_reminder" | "rebook" | "outreach";
 
 // Every template key has a type, so a new template must say what it is.
 const TYPES: Record<string, Type> = {
@@ -77,16 +77,20 @@ const TYPES: Record<string, Type> = {
   estimate_viewed_nudge: "estimate",
   low_star_review_alert: "internal",
   late_cancel_refill: "internal",
+  // Task R6b-2 (lead engine spec rev 8 "Sequences"): Trifecta's prospecting sequence, and the clients' win-back of 2 emails 5 business days
+  // apart (the bar's reactivation: 2 emails; its win-back allows 1)
+  prospecting_3: "outreach",
+  winback_2: "reactivation",
 };
 // Task 101: the agency is paid through its own event (agency.payment_received), which its dunning's payment goal is.
 const PAYMENT_GOAL: Record<string, string> = { agency_dunning: "agency.payment_received" };
 
-const MARKETING: readonly Type[] = ["review", "estimate", "nurture", "reactivation", "win_back", "referral", "rebook"];
-const STOP_ON_REPLY: readonly Type[] = ["speed", "no_show", "estimate", "nurture", "reactivation", "win_back", "referral", "invoice_chase", "review", "rebook", "service_reminder"];
+const MARKETING: readonly Type[] = ["review", "estimate", "nurture", "reactivation", "win_back", "referral", "rebook", "outreach"];
+const STOP_ON_REPLY: readonly Type[] = ["speed", "no_show", "estimate", "nurture", "reactivation", "win_back", "referral", "invoice_chase", "review", "rebook", "service_reminder", "outreach"];
 const CHASE: readonly Type[] = ["invoice_due", "invoice_chase", "pay_request", "failed_payment", "estimate"];
 const ONCE_PER_RECORD: readonly Type[] = ["invoice_due", "invoice_chase", "estimate", "failed_payment"];
 const ASK_ONCE: readonly Type[] = ["review", "referral", "win_back", "rebook"];
-const ENDS_WITH_A_PERSON: readonly Type[] = ["speed", "no_show", "estimate", "invoice_chase", "pay_request", "failed_payment", "nurture", "reactivation", "win_back"];
+const ENDS_WITH_A_PERSON: readonly Type[] = ["speed", "no_show", "estimate", "invoice_chase", "pay_request", "failed_payment", "nurture", "reactivation", "win_back", "outreach"];
 
 // 6.2: the goals each type needs; message.replied is also met by stop_on_reply
 const REQUIRED_GOALS: Partial<Record<Type, string[]>> = {
@@ -102,6 +106,7 @@ const REQUIRED_GOALS: Partial<Record<Type, string[]>> = {
   win_back: ["message.replied", "appointment.booked"],
   referral: ["message.replied"],
   rebook: ["message.replied", "appointment.booked"],
+  outreach: ["message.replied", "appointment.booked"],
 };
 
 // 6.3: texts, emails and call tasks on the longest path; a window in days counts only what goes inside it ([A] unless the bar names a source)
@@ -122,6 +127,7 @@ const CAPS: Partial<Record<Type, Cap>> = {
   referral: { sms: 1, email: 1, call: 0 },
   rebook: { sms: 1, email: 1, call: 1 }, // [A], as a win-back
   service_reminder: { sms: 1, email: 1, call: 1 }, // [A]
+  outreach: { sms: 0, email: 3, call: 0 }, // lead engine spec rev 8: 3 emails, never a text or a call task
 };
 
 // ---------------------------------------------------------------- paths
@@ -302,13 +308,23 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
     if (p.key === "roofing" && DEDUCTIBLE.test(text)) add("Q9", `${node.id} suggests a deductible waiver`);
     if (SHORTENERS.test(allText(node)) || /https?:\/\//i.test(allText(node))) add("Q10", `${node.id} has a typed or shortened link`);
   }
-  // Q11
-  for (const node of messages.filter((n) => n.purpose === "marketing")) {
+  // Q11. Task R6b-2: a prospecting email carries the outreach footer instead (spec "Footer": the sender, the company, the postal address,
+  // why they got it, the way out), built by the renderer and checked by the send gate (R6c-3); O1 below holds it to its checked text
+  for (const node of messages.filter((n) => n.purpose === "marketing" && type !== "outreach")) {
     const email = emailParts(node);
     if (!email) continue;
     if (!email.body.includes("{{business.address}}")) add("Q11", `${node.id}'s marketing email lacks {{business.address}}`);
     if (!`${email.subject}\n${email.body}`.includes("{{business.name}}")) add("Q11", `${node.id}'s marketing email does not name the business`);
     if (/^\s*(re|fwd?)\s*:/i.test(email.subject) || (/[A-Z]{4}/.test(unfilled(email.subject)) && unfilled(email.subject) === unfilled(email.subject).toUpperCase())) add("Q11", `${node.id}'s subject is not honest`);
+  }
+  // O1 (Task R6b-2, EN428 C3): a prospecting email sends exactly a checked draft, its subject and its body, nothing added
+  if (type === "outreach") {
+    const drafts = new Set(actions.filter((n) => n.kind === "ai_draft" && textValue(n.params, "mode") === "outreach").map((n) => textValue(n.params, "name")));
+    for (const node of messages) {
+      const email = emailParts(node);
+      const name = /^\{\{draft\.([a-z][a-z0-9_]*)\}\}$/.exec(email?.body ?? "")?.[1];
+      if (!email || !name || !drafts.has(name) || email.subject !== `{{draft.${name}_subject}}`) add("O1", `${node.id} does not send exactly a checked prospecting draft`);
+    }
   }
   // Q12
   const w = def.settings.send_window;
@@ -442,6 +458,20 @@ test("Q15 fails an asked tag set by a step of its own, before or after the messa
   expect(q15(ownStep((nodes) => nodes.findIndex((n) => n.type === "split")))).toContain(OWN);
   expect(q15(ownStep(sendAt))).toContain(OWN);
   expect(q15(ownStep((nodes) => sendAt(nodes) + 1))).toContain("Q15: does not check the asked tag first and set it with the first message");
+});
+
+// Task R6b-2: O1 fails a prospecting email that adds anything to its checked draft, or sends another draft's subject
+test("O1 fails a prospecting email that is not exactly its checked draft", () => {
+  const p = packs.find((x) => x.key === "ai-agency")!;
+  const raw = p.workflows!.prospecting_3!.definition as WorkflowDefinition;
+  const o1 = (change: (send: Action) => void) => {
+    const def = structuredClone(raw);
+    change(def.nodes.find((n): n is Action => n.type === "action" && n.kind === "send_email")!);
+    return problems(p, "prospecting_3", def, "ai-agency").filter((line) => line.startsWith("O1"));
+  };
+  expect(o1(() => {})).toEqual([]);
+  expect(o1((send) => void ((send.params as { body: string }).body = "{{draft.first}}\n\n{{business.address}}"))).toHaveLength(1);
+  expect(o1((send) => void ((send.params as { subject: string }).subject = "{{draft.second_subject}}"))).toHaveLength(1);
 });
 
 // Q21, across a pack: a pack that reminds before a renewal also gives annual plans a notice 30 or more days ahead

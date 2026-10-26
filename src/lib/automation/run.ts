@@ -152,7 +152,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         log.error("engine: a run's version does not read", { code: "INVALID_DEFINITION", runId: run.id, clientId: run.client_id });
         return await failRun({ db, run, now: now(), random }, "INVALID_DEFINITION");
       }
-      await runStep({ db, run, def: version.def, now: now(), random, demo: client.demo, statusOnly: isStatusOnly(client.packKey), providers, post, log, client, version: version.number });
+      await runStep({ db, run, def: version.def, now: now(), random, demo: client.demo, statusOnly: isStatusOnly(client.packKey), providers, post, log, client, version: version.number, deadline });
     } catch (error) {
       totals.stalled++;
       log.error("engine: a step stopped", { code: failureCode(error), runId: run.id, clientId: run.client_id });

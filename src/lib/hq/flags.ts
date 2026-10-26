@@ -1,4 +1,5 @@
 import { daysBetween } from "@/lib/time";
+import { businessDaysAfter } from "@/lib/time/business-days";
 
 // Agency HQ thresholds. Each constant sits beside its basis, so one edit changes the rule.
 
@@ -61,19 +62,6 @@ export type FlagInput = {
   went_live_on: string | null;
 };
 
-// True when at least `target` Monday-to-Friday dates fall after `start` and on or before `end`. Stops counting at `target`.
-// ponytail: no holiday calendar, so a public holiday counts as a business day. Add a holiday list if the flag fires early around one.
-function businessDaysReach(start: string, end: string, target: number): boolean {
-  const startDay = new Date(`${start}T00:00:00Z`).getUTCDay(); // 0 is Sunday, 6 is Saturday
-  const span = daysBetween(start, end);
-  let count = 0;
-  for (let i = 1; i <= span && count < target; i++) {
-    const day = (startDay + i) % 7;
-    if (day !== 0 && day !== 6) count++;
-  }
-  return count >= target;
-}
-
 // The flags that apply to one client on `today` (the client's own local date), in FLAG_LABELS order. The three billing flags need a
 // billing record, so they never fire for staff or for a client without one. A canceled client gets no flags.
 export function clientFlags(summary: FlagInput, today: string): FlagKey[] {
@@ -99,7 +87,8 @@ export function clientFlags(summary: FlagInput, today: string): FlagKey[] {
     const left = daysBetween(today, summary.term_ends_on);
     if (left >= 0 && left <= RENEWAL_DAYS) flags.push("renewal_due");
   }
-  if (billing !== null && summary.started_on !== null && summary.went_live_on === null && businessDaysReach(summary.started_on, today, GO_LIVE_BUSINESS_DAYS)) {
+  // Monday-to-Friday dates after the start, up to today (EN428 C9: the one business-day helper; no holiday calendar [A])
+  if (billing !== null && summary.started_on !== null && summary.went_live_on === null && businessDaysAfter(summary.started_on, today) >= GO_LIVE_BUSINESS_DAYS) {
     flags.push("onboarding_slow");
   }
   return flags;

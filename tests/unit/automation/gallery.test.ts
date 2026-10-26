@@ -96,11 +96,13 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Subscription renewal reminder"],
     [EVERY_BUSINESS, "Tell the team about a low-star review"], // Task 101
     [EVERY_BUSINESS, "Tell the team about a reply"], // Task 100c
+    [EVERY_BUSINESS, "Win-back, 2 emails"], // Task R6b-2
     [EVERY_BUSINESS, "Yearly plan renewal notice"], // Task 100b
     ["AI agency", "A2P status on the onboarding deal"],
     ["AI agency", "Client payment failed: pay link, then a call"],
     ["AI agency", "Contract signed: deal won"],
     ["AI agency", "Onboarding stage checklists"],
+    ["AI agency", "Prospecting, 3 emails"], // Task R6b-2
     ["AI agency", "Sales stage checklists"],
     ["Appointment-based business", "Book the next visit"], // Task 100c: the templates each pack was missing
     ["Appointment-based business", "Fill a late cancellation"], // Task 101
@@ -354,8 +356,8 @@ test("the funding and credit repair templates show only for clients on that pack
     expect(keys(other)).toEqual([
       "missed_call_text_back", "appointment_reminders", "estimate_viewed_nudge", "daily_digest", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "no_show_rebook",
       "payment_receipt", "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "low_star_review_alert", "reply_alert",
-      "renewal_notice_annual", "agency_a2p_status",
-      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "second_visit_rebook", "late_cancel_refill", "lead_nurture", "referral_ask",
+      "winback_2", "renewal_notice_annual", "agency_a2p_status",
+      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "prospecting_3", "agency_sales_checklists", "second_visit_rebook", "late_cancel_refill", "lead_nurture", "referral_ask",
       "seasonal_tune_up", "deposit_on_won", "win_back_lost", "payment_link_on_complete", "conflict_check_notice", "member_welcome", "win_back_lapsed", "storm_check_in",
     ]);
   }
@@ -454,14 +456,14 @@ test("packTemplateKeys lists a pack's template keys, leaving out empty and unrea
 test("agencyOnly names the templates that need the agency's own client", async () => {
   const { agencyOnly } = await import("@/lib/automation/gallery");
   const templates = galleryFor(filePacks(), "hvac");
-  expect(templates.filter(agencyOnly).map((t) => t.key)).toEqual(["agency_dunning"]);
+  expect(templates.filter(agencyOnly).map((t) => t.key)).toEqual(["agency_dunning", "prospecting_3"]); // Task R6b-2: prospecting emails too
 });
 
 // 95-3 re-review nit: the list's "n more ready-made workflows" leaves the agency-only templates out for a client that is not the agency's own
 test("agencyOnlyKeys names a pack's templates that need the agency's own client, without the strict checks", async () => {
   const { agencyOnlyKeys } = await import("@/lib/automation/gallery");
   const agency = filePacks().find((pack) => pack.key === "ai-agency")!;
-  expect(agencyOnlyKeys(agency)).toEqual(["agency_dunning"]);
+  expect(agencyOnlyKeys(agency)).toEqual(["agency_dunning", "prospecting_3"]);
   expect(agencyOnlyKeys(filePacks().find((pack) => pack.key === "hvac")!)).toEqual([]);
   expect(agencyOnlyKeys({ key: "x", name: "X", definition: "not a pack" })).toEqual([]);
 });

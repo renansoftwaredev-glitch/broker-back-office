@@ -47,6 +47,9 @@ type Wait =
   | { kind: "event"; event: string; timeout_minutes?: number; ends_by?: { field: "appointment.starts_at"; offset_minutes: number }; on_timeout: WorkflowNode[] }
   // Task 74: the next of these days at a local time ("HH:MM") in the workflow's zone (settings.timezone); weekdays 0 = Sunday … 6
   | { kind: "recurring"; weekdays?: number[]; month_days?: number[]; at: string }
+  // Task R6b-2 (EN428 C10): `days` business days (Monday to Friday, no holidays [A]) at the same time of day in the workflow's zone
+  // (engine_next_fire, private.add_business_days; src/lib/time/business-days.ts)
+  | { kind: "business_days"; days: number }
   // Task 74: until the run's records meet `when` (Task 73's conditions), checked every recheck_minutes and at once on any event for the
   // run; on_timeout after timeout_minutes, else after max_days (EN18)
   | { kind: "conditions"; when: BranchWhen; recheck_minutes: number; timeout_minutes?: number; on_timeout: WorkflowNode[] };
@@ -138,6 +141,10 @@ const days = (min: number, max: number, words: string) =>
     .max(max - min + 1)
     .refine((list) => new Set(list).size === list.length, "Choose each day once");
 const waitTimeout = z.number().int("Use a whole number of minutes").min(1, "Wait at least a minute");
+/** A business-days wait's most days [A]: about a year of weekdays (private.add_business_days refuses more). */
+export const BUSINESS_DAYS_MAX = 250;
+/** The most calendar days `days` business days can take: from a Friday, each started week of five adds a weekend. */
+export const businessDaysSpan = (days: number) => days + 2 * Math.ceil(days / 5);
 const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("duration"), minutes: z.number().int().min(1, "Wait at least a minute").max(maxMinutes, `Wait at most ${LIMITS.waitMaxDays} days`) }),
   z.strictObject({ kind: z.literal("until"), at: z.iso.datetime({ offset: true, error: "Choose a date and time, with its time zone" }) }),
@@ -163,6 +170,10 @@ const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
       at: z.string().regex(TIME_OF_DAY, "Choose a time"),
     })
     .refine((w) => (w.weekdays === undefined) !== (w.month_days === undefined), "Choose days of the week or days of the month, not both"),
+  z.strictObject({
+    kind: z.literal("business_days"),
+    days: z.number().int("Use a whole number of business days").min(1, "Wait at least 1 business day").max(BUSINESS_DAYS_MAX, `Wait at most ${BUSINESS_DAYS_MAX} business days`),
+  }),
   z.strictObject({
     kind: z.literal("conditions"),
     when: branchWhenSchema,

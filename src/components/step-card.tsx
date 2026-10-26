@@ -11,7 +11,7 @@ import { actionSpec, PLACEHOLDER_HELP } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal, triggerValue,
 } from "@/lib/automation/conditions";
-import { GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+import { BUSINESS_DAYS_MAX, GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderAi, BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { type ConnectorKey, type DescribeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
@@ -1678,17 +1678,30 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           if (kind === "until") setWait({ kind, at: tomorrowNine(zone) });
           if (kind === "event") setWait({ kind, event: "message.replied", on_timeout: [] });
           if (kind === "recurring") setWait({ kind, weekdays: [], at: "09:00" }); // no day ticked yet: the owner ticks theirs
+          if (kind === "business_days") setWait({ kind, days: 3 }); // Task R6b-2
           if (kind === "conditions") setWait({ kind, when: { any: [{ all: [NEW_CONDITION] }] }, recheck_minutes: 60, on_timeout: [] });
           if (kind === "duration") setUnit(UNITS[1]);
         }}
       >
         <option value="duration">For a length of time</option>
+        <option value="business_days">For a number of business days</option>
         <option value="until">Until a date and time</option>
         <option value="event">Until something happens</option>
         <option value="recurring">Until a day of the week or month</option>
         <option value="conditions">Until conditions are met</option>
       </SelectField>
       {wait.kind === "recurring" && <RecurringFields node={node} wait={wait} setWait={setWait} />}
+      {wait.kind === "business_days" && (
+        <NumberField
+          id={`${node.id}-business-days`}
+          label="Business days"
+          hint="Monday to Friday, at the same time of day. Public holidays count as business days."
+          value={wait.days}
+          min={1}
+          max={BUSINESS_DAYS_MAX}
+          onChange={(days) => days !== undefined && setWait({ kind: "business_days", days })}
+        />
+      )}
       {wait.kind === "conditions" && (
         <>
           <ConditionSets id={`${node.id}-when`} legend="Goes on when" lead="Waits until" when={wait.when} onChange={(when) => setWait({ ...wait, when })} />

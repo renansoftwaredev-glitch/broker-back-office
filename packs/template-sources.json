@@ -37,6 +37,9 @@
   },
   "waits": {
     "shared": {
+      "winback_2": {
+        "n_wbwait05": {"why": "5 business days between the two win-back emails (lead engine spec rev 8, Sequences [A]); Monday to Friday, at the hour of the first", "sources": [], "assumption": true, "test": "compare replies and bookings with 5 and 10 business days between the emails"}
+      },
       "estimate_viewed_nudge": {
         "n_evwait01": {"why": "a day after the first open with no answer, a person calls (engagement with a quote goes with closing; the day is ours)", "sources": ["proposify"], "assumption": true, "test": "compare acceptance with the call 2 hours and 1 day after the first open"}
       },
@@ -175,6 +178,10 @@
       }
     },
     "ai-agency": {
+      "prospecting_3": {
+        "n_pwait001": {"why": "3 business days after the first email, a new fact or one question (lead engine spec rev 8, Sequences [A])", "sources": [], "assumption": true, "test": "Gate 2 and Results: compare positive replies with 3 and 5 business days before the second email"},
+        "n_pwait002": {"why": "4 business days later, a short close (lead engine spec rev 8, Sequences [A])", "sources": [], "assumption": true, "test": "Gate 2 and Results: compare positive replies with and without the third email"}
+      },
       "review_request": {
         "n_day00001": {"why": "ask the day after the work is done or paid (one arm of the timing test)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0002": {"why": "ask 3 days after (trades and healthcare customers expect 3 days to a week)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},

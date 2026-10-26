@@ -2,7 +2,7 @@
 // a sample preview, the wait pill's words and the lanes a step splits into. No server imports: the builder (a client component) reads it.
 // The stored text never changes shape: a value is always {{key}}.
 import { inApprovalTimeout, type WorkflowDefinition, type WorkflowNode } from "./definition";
-import { duration, recurringWords } from "./describe";
+import { businessDaysWords, duration, recurringWords } from "./describe";
 import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
 
 // ---------------------------------------------------------------- values
@@ -166,6 +166,8 @@ export function waitWords(node: WaitNode, zone: WorkflowDefinition["settings"]["
     }
     case "recurring":
       return `Wait until ${recurringWords(w, zone)}`;
+    case "business_days":
+      return businessDaysWords(w.days);
     case "event":
       return `Wait up to ${duration(giveUp(node))} for ${EVENTS[w.event]?.[0] ?? "something to happen"}`;
     case "conditions":

@@ -22,7 +22,9 @@ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
-import { AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
+import { AI_TIMEOUT_MS, AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
+import { type ChecksResult, saveCheck } from "@/lib/outreach/checks-pipeline";
+import { CompanyFactError } from "@/lib/outreach/company-facts";
 import { actionSpec, type AiInputKey, aiLabels, aiTag } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
@@ -32,6 +34,7 @@ import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor, renewalRetryState } from "./executors";
 import { changeLinks } from "@/lib/booking/links";
+import { approvedFirstEmail, leadOfRun, OutreachDraftError, type OutreachStep, outreachContext, writeOutreachDraft } from "./outreach-draft";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
@@ -64,6 +67,7 @@ export type StepContext = {
   log: Pick<Console, "error"> & Partial<Pick<Console, "info">>; // info: an AI step's model, token counts and label (Task 33)
   client: ClientFacts;
   version: number; // the run's version number, for the history lines written here
+  deadline?: number; // Task R6b-2: when the tick stops claiming (wall time), for a step that may call twice (runOutreach)
 };
 
 const MINUTE = 60_000;
@@ -75,7 +79,7 @@ const NONE: Effect = { kind: "none" };
 // What the step-function helpers need: run.ts stops a run whose version cannot be read with these alone.
 type RunContext = Pick<StepContext, "db" | "run" | "now" | "random"> & { version?: number };
 
-type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: { node: string; count: number }; vars?: Record<string, string> };
+type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: { node: string; count: number }; vars?: Record<string, Json> };
 type Detail = Record<string, string | number | boolean | null>;
 type Texts = { subject?: string; body: string };
 type StepRow = { id: number; status: string; error_code: string | null; provider: string | null };
@@ -416,7 +420,7 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
     let until: number;
     if (w.kind === "duration") until = ctx.now + w.minutes * MINUTE;
     else if (w.kind === "until") until = Date.parse(w.at);
-    else if (w.kind === "recurring") until = await nextFire(ctx, w);
+    else if (w.kind === "recurring" || w.kind === "business_days") until = await nextFire(ctx, w);
     // EN18: an event wait's own timeout, else its limit; EN116: or its time around the appointment, if that comes first
     else until = Math.min(ctx.now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE, await endsBy(ctx, w) ?? Number.POSITIVE_INFINITY);
     if (Number.isNaN(until)) return void (await stop(ctx, "failed", "INVALID_DEFINITION")); // no next time: not a recurring wait's days
@@ -550,10 +554,11 @@ async function runInvoiceWait(ctx: StepContext, node: WaitNode, w: Extract<WaitN
 
 // The recurring wait's next day and time after now, in the workflow's zone (settings.timezone): the contact's, else the client's (null:
 // engine_next_fire reads the client's). private.next_fire keeps the local time across daylight-saving changes, moves a time the clocks
-// skip to the moment they change, and fires a time that happens twice once, at its first occurrence.
-async function nextFire(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "recurring" }>): Promise<number> {
-  const days = w.weekdays ? { weekdays: w.weekdays } : { month_days: w.month_days };
-  const at = await call<string | null>(ctx, "engine_next_fire", { p_params: { ...days, at: w.at }, p_tz: await workflowZone(ctx), p_after: iso(ctx.now) });
+// skip to the moment they change, and fires a time that happens twice once, at its first occurrence. Task R6b-2 (EN428 C10): a business-days
+// wait is `days` weekdays later at the same local time (private.add_business_days, the same rule; src/lib/time/business-days.ts).
+async function nextFire(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "recurring" | "business_days" }>): Promise<number> {
+  const days = w.kind === "business_days" ? { business_days: w.days } : w.weekdays ? { weekdays: w.weekdays, at: w.at } : { month_days: w.month_days, at: w.at };
+  const at = await call<string | null>(ctx, "engine_next_fire", { p_params: days, p_tz: await workflowZone(ctx), p_after: iso(ctx.now) });
   return typeof at === "string" ? Date.parse(at) : Number.NaN;
 }
 
@@ -738,6 +743,7 @@ async function runAction(ctx: StepContext, node: ActionNode) {
     const texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
     return sendMessage(ctx, step, spec, spec.sends, texts, emailTexts(params.email_fallback));
   }
+  if (node.kind === "ai_draft" && params.mode === "outreach") return runOutreach(ctx, step, spec, params);
   if (spec.group === "AI") return runAi(ctx, step, spec, params);
   if (spec.delivery === "internal") return runInternal(ctx, step, spec, params);
   const rendered = await renderFields(ctx, spec, params);
@@ -990,7 +996,7 @@ async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 
 // ---------------------------------------------------------------- AI steps (Task 33)
 
-const AI_KINDS: Record<string, Exclude<AiKind, "call" | "reply" | "autopilot">> = { ai_classify: "classify", ai_draft: "draft", ai_summarize: "summarize" };
+const AI_KINDS: Record<string, Exclude<AiKind, "call" | "reply" | "autopilot" | "outreach_draft" | "fact_check">> = { ai_classify: "classify", ai_draft: "draft", ai_summarize: "summarize" };
 // What a demo client's AI step writes: no call, no cost (a demo agency never spends on Trifecta's key).
 const DEMO_AI = { draft: "Thank you for taking the time to share this. We are glad you visited and hope to see you again soon.", summarize: "Demo summary: the AI writes the real one for a client with the AI add-on." };
 
@@ -1003,12 +1009,8 @@ const DEMO_AI = { draft: "Thank you for taking the time to share this. We are gl
 async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
   const { run } = ctx;
   const kind = AI_KINDS[node.kind]!;
-  if (ctx.statusOnly) return fail(ctx, node, spec, "AI_PACK_EXCLUDED");
-  const { data, error } = await ctx.db.rpc("ai_step_facts", {});
-  if (error) throw new DbError("read the AI add-on", error.code);
-  const facts = data as AiFacts | null;
-  const blocked = aiBlocked(false, facts);
-  if (blocked) return fail(ctx, node, spec, blocked);
+  const facts = await aiReady(ctx, node, spec);
+  if (!facts) return;
   const keys = kind === "classify" ? [params.source as AiInputKey] : (params.inputs as AiInputKey[]);
   const input = await aiInput(ctx, keys);
   if (input === "REVIEW_GONE") return void (await stop(ctx, "exited", "REVIEW_GONE"));
@@ -1022,17 +1024,13 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
     // nothing is called. Stripe's add-on alone and the agency's own client are held by the dollar cap only (their plan has no count).
     // Task 92 C84: with no key (and no client handed in) nothing can be called, so no written reply is taken for it.
     if (!aiConfigured(ctx.providers.ai)) return fail(ctx, node, spec, "AI_NOT_CONFIGURED");
-    if (facts!.plan_counts) {
-      const taken = await ctx.db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false });
-      if (taken.error) throw new DbError("count the written replies", taken.error.code);
-      if (taken.data === "limit") return fail(ctx, node, spec, "AI_REPLIES_USED_UP");
-    }
+    if (!(await takeReply(ctx, facts))) return fail(ctx, node, spec, "AI_REPLIES_USED_UP");
     try {
       const out = await runAiStep({
         kind,
         input,
-        guardrails: facts!.never,
-        facts: facts!.jobs,
+        guardrails: facts.never,
+        facts: facts.jobs,
         labels,
         instructions: typeof params.instructions === "string" ? params.instructions : undefined,
         model: params.model === "opus" ? "opus" : "default",
@@ -1044,11 +1042,7 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
     } catch (failure) {
       if (!(failure instanceof AiError)) throw failure;
       if (failure.usage) await aiSpent(ctx, failure.usage);
-      if (!failure.retryable) return fail(ctx, node, spec, failure.code);
-      ctx.log.error("engine: an AI call failed", { code: failure.code, runId: run.id, nodeId: node.id, clientId: run.client_id });
-      const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
-      if (delay === null) return fail(ctx, node, spec, failure.code);
-      return void (await hold(ctx, iso(ctx.now + Math.max(delay, failure.retryAfterMs ?? 0)), "TRANSIENT", { attempt: run.attempt + 1, detail: { code: failure.code } }));
+      return aiFailed(ctx, node, spec, failure);
     }
   }
 
@@ -1059,6 +1053,101 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
     await apply(ctx, effect, { node_id: nextNodeId(ctx.def, node.id), ...(vars && { vars }) });
   } catch (failure) {
     // 23514: a note needs a contact or a deal and a tag a contact; a contact keeps at most 50 tags
+    await refused(ctx, failure, (code) => fail(ctx, node, spec, code));
+  }
+}
+
+// The checks before an AI step reads or calls anything (Task 33): the funding and credit exclusion, then having AI, the pack's healthcare flag
+// and the dollar cap (ai_step_facts). The facts, or null once the step has failed.
+async function aiReady(ctx: StepContext, node: ActionNode, spec: ActionSpec): Promise<AiFacts | null> {
+  if (ctx.statusOnly) {
+    await fail(ctx, node, spec, "AI_PACK_EXCLUDED");
+    return null;
+  }
+  const { data, error } = await ctx.db.rpc("ai_step_facts", {});
+  if (error) throw new DbError("read the AI add-on", error.code);
+  const facts = data as AiFacts | null;
+  const blocked = aiBlocked(false, facts);
+  if (blocked) {
+    await fail(ctx, node, spec, blocked);
+    return null;
+  }
+  return facts;
+}
+
+// EN217: a plan's AI tier counts each call against the plan's written replies, taken under a row lock before the call; at the limit nothing is
+// called. Stripe's add-on alone and the agency's own client are held by the dollar cap only (their plan has no count).
+async function takeReply(ctx: StepContext, facts: AiFacts): Promise<boolean> {
+  if (!facts.plan_counts) return true;
+  const taken = await ctx.db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false });
+  if (taken.error) throw new DbError("count the written replies", taken.error.code);
+  return taken.data !== "limit";
+}
+
+// A call Claude could not answer (no answer, too many requests, its own failure) waits on the retry ladder; any other takes the step's on_fail.
+async function aiFailed(ctx: StepContext, node: ActionNode, spec: ActionSpec, failure: AiError) {
+  const { run } = ctx;
+  if (!failure.retryable) return fail(ctx, node, spec, failure.code);
+  ctx.log.error("engine: an AI call failed", { code: failure.code, runId: run.id, nodeId: node.id, clientId: run.client_id });
+  const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
+  if (delay === null) return fail(ctx, node, spec, failure.code);
+  return void (await hold(ctx, iso(ctx.now + Math.max(delay, failure.retryAfterMs ?? 0)), "TRANSIENT", { attempt: run.attempt + 1, detail: { code: failure.code } }));
+}
+
+// Task R6b-2 (EN428 C3, C5, C11): ai_draft in outreach mode, a prospecting email for one step of Trifecta's sequence, for the run's lead (its
+// contact's lead in the prospecting run whose workflow this is; none: OUTREACH_NO_LEAD). Step 1 takes the lead's first email as a person
+// approved it with the lead (approvedFirstEmail; none: OUTREACH_NOT_APPROVED) and calls no model: its text is the draft and the approved text
+// at once (EN23 holds: the send step sends exactly that). Steps 2 and 3 pass the AI checks, then write and check a draft in at most 2 attempts
+// (outreach-draft.ts), store it as the check of (run, step, visit) and put its text in the draft vars for the approval after it, which only
+// outreach_draft_approve decides (enrollment_approve refuses it, OB025). A second attempt starts only with time for it before the platform
+// stops the tick (AI_TIMEOUT_MS inside ROUTE_SLACK_MS past the claims' deadline); else the run holds a minute and the step starts again.
+// Logs keep codes, ids, the model and token counts, never a prompt, a fact or a draft.
+const ROUTE_SLACK_MS = 20_000; // the engine route's 60 s, less the 35 s of claims, less 5 s to write the result
+async function runOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
+  const { run } = ctx;
+  const name = String(params.name);
+  const step = params.step as OutreachStep;
+  if (run.contact_id === null) return fail(ctx, node, spec, "NO_CONTACT");
+  const leadId = await leadOfRun(ctx.db, run.workflow_id, run.contact_id);
+  if (leadId === null) return fail(ctx, node, spec, "OUTREACH_NO_LEAD");
+  const texts = (body: string, subject: string) => ({ [`draft_${name}`]: body, [`draft_${name}_subject`]: subject });
+
+  if (step === 1) {
+    const first = await approvedFirstEmail(ctx.db, leadId);
+    if (!first) return fail(ctx, node, spec, "OUTREACH_NOT_APPROVED");
+    const approved = { ...runDrafts(run).approved, [name]: first.body, [`${name}_subject`]: first.subject };
+    return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id), vars: { ...texts(first.body, first.subject), approved } }));
+  }
+
+  const facts = await aiReady(ctx, node, spec);
+  if (!facts) return;
+  if (!aiConfigured(ctx.providers.ai)) return fail(ctx, node, spec, "AI_NOT_CONFIGURED");
+  let result: ChecksResult;
+  try {
+    const context = await outreachContext(ctx.db, leadId, step, { now: new Date(ctx.now) });
+    if (!(await takeReply(ctx, facts))) return fail(ctx, node, spec, "AI_REPLIES_USED_UP");
+    const deadline = ctx.deadline;
+    ({ result } = await writeOutreachDraft({
+      ...context,
+      step,
+      guardrails: facts.never,
+      client: ctx.providers.ai,
+      spend: (usage) => aiSpent(ctx, usage),
+      canRetry: () => deadline === undefined || Date.now() + AI_TIMEOUT_MS <= deadline + ROUTE_SLACK_MS,
+      log: { info: (message: string, detail: unknown) => ctx.log.info?.(`engine: ${message}`, detail) },
+      ids: { runId: run.id, nodeId: node.id, clientId: run.client_id },
+    }));
+  } catch (failure) {
+    if (failure instanceof AiError) return aiFailed(ctx, node, spec, failure);
+    if (failure instanceof OutreachDraftError && failure.code === "OUTREACH_NO_TIME") return void (await hold(ctx, iso(ctx.now + MINUTE), "TRANSIENT", { detail: { code: failure.code } }));
+    if (failure instanceof OutreachDraftError || failure instanceof CompanyFactError) return fail(ctx, node, spec, failure.code);
+    throw failure;
+  }
+  try {
+    await saveCheck(ctx.db, { leadId, key: { kind: "draft", enrollmentId: run.id, nodeId: node.id, visitNo: run.visit_no }, result });
+    await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id), vars: texts(result.rendered!.body, result.rendered!.subject) });
+  } catch (failure) {
+    // EN43: contention waits on the ladder; a refusal (OB001 an account not Trifecta's own, 22023 a run of another contact) takes on_fail
     await refused(ctx, failure, (code) => fail(ctx, node, spec, code));
   }
 }

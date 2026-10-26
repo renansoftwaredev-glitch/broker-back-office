@@ -70,13 +70,16 @@ grant select on fx to authenticated, service_role;
 create function pg_temp.as_user(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
 $$;
--- a check through the service role's save: an engine step (p_enrollment), a first email (p_step) or an answer (p_reply)
+-- a check through the service role's save: an engine step (p_enrollment), a first email (p_step) or an answer (p_reply). Task R6b-2: with
+-- the text it checked, whose hash it keeps
 create function pg_temp.save(p_client bigint, p_lead bigint, p_kind text, p_step int, p_enrollment bigint, p_reply bigint, p_rules text, p_fact text,
                              p_sender uuid default null, p_previous bigint default null)
 returns bigint language sql as $$
   select public.outreach_check_save(p_client, p_lead, p_kind, p_step, p_enrollment, case when p_enrollment is null then null else 'n_write' end,
-    case when p_enrollment is null then null else 1 end, p_reply, repeat('a', 64), '{"subject": {"phrase": "subject_site", "slots": []}, "sentences": []}',
-    'Trifecta', p_sender, p_previous, p_rules, case when p_rules = 'passed' then '[]' else '[{"code": "UNBOUND"}]' end::jsonb, p_fact, '[]');
+    case when p_enrollment is null then null else 1 end, p_reply, encode(sha256(convert_to('About the site' || E'\n\n' || 'Hello.', 'UTF8')), 'hex'),
+    '{"subject": {"phrase": "subject_site", "slots": []}, "sentences": []}',
+    'Trifecta', p_sender, p_previous, p_rules, case when p_rules = 'passed' then '[]' else '[{"code": "UNBOUND"}]' end::jsonb, p_fact, '[]',
+    'About the site', 'Hello.');
 $$;
 create temp table ids (k text primary key, id bigint);
 grant all on ids to service_role;
