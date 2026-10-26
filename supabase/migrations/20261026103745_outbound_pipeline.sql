@@ -50,6 +50,8 @@ as $$
   select nullif(replace(regexp_replace(btrim(regexp_replace(upper(replace(p_name, '&', ' AND ')), '[^A-Z0-9]+', ' ', 'g')),
                                        '( (LLC|INC|CO|CORP|COMPANY|LTD|LLP|PA|PLLC))+$', ''), ' ', ''), '');
 $$;
+-- the candidates' licence match by name (outbound_candidates), per state and trade
+create index licence_records_name_key_idx on private.licence_records (state, trade, private.business_name_key(business_name));
 
 -- Seen within 12 months [A]: the client's seen ledger holds the business's domain, number, or name and postal code.
 create function private.outbound_place_seen(p_client_id bigint, p_domain text, p_phone text, p_name text, p_postal text) returns boolean
