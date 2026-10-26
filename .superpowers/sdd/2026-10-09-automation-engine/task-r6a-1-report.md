@@ -1,6 +1,7 @@
 # Task R6a-1 report: outreach data, access and the single block writer (lane 2)
 
-Status: DONE_WITH_CONCERNS (gate green; concerns at the end). Pushed `feat/lane2-r6a-1` (20773ad7).
+Status: fix round 1 done and merged (EN434): `origin/feat/automation-engine` 3e205a20..1e3c27b7, fast-forward; the gate is in
+`merge-r6a-1-report.md`. The first round's status was DONE_WITH_CONCERNS (branch `feat/lane2-r6a-1` at 20773ad7).
 
 - Worktree `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\lane2`, branch `feat/lane2-r6a-1`, BASE origin `feat/automation-engine` f2b08748.
 - Stack: Supabase 563xx (project AI_CRM_Platform_Lane2), app 3200.
