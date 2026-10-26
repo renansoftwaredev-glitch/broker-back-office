@@ -476,15 +476,18 @@ test.describe.serial("conversations", () => {
     await thread.getByRole("button", { name: "Edit the scheduled text to Dex" }).click();
     const edit = thread.getByRole("form", { name: "Edit the scheduled text" });
     const at = edit.getByLabel("Date and time (Chicago time)");
-    const later = new Date(Date.parse(`${await at.inputValue()}:00Z`) + 3_600_000).toISOString().slice(0, 16); // an hour later, as typed
-    const hour = Number(later.slice(11, 13));
+    // C212: half an hour earlier, as typed, never later. Dex lives where it is afternoon now (12:00-17:59, seedComposer) and the default is at
+    // least an hour from now, so the new time is still ahead, after 12:30 there and before the quiet hours start at 20:00 (any day, Sunday's
+    // 12:00 start too). An hour later could land at 20:00 or after: refused, by the time of day alone.
+    const moved = new Date(Date.parse(`${await at.inputValue()}:00Z`) - 1_800_000).toISOString().slice(0, 16);
+    const hour = Number(moved.slice(11, 13));
     await edit.getByLabel("Message").fill("Can we do 4 PM?");
-    await at.fill(later);
+    await at.fill(moved);
     await axe(page);
     await edit.getByRole("button", { name: "Save" }).click();
     await expect(thread).toContainText("Can we do 4 PM?");
     await expect(thread).not.toContainText("Can we do 3 PM?");
-    await expect(thread.getByText(new RegExp(`^Scheduled for (Today|Tomorrow) ${hour % 12 || 12}:00 ${hour < 12 ? "AM" : "PM"}, Chicago time$`))).toBeVisible();
+    await expect(thread.getByText(new RegExp(`^Scheduled for (Today|Tomorrow) ${hour % 12 || 12}:30 ${hour < 12 ? "AM" : "PM"}, Chicago time$`))).toBeVisible();
 
     await thread.getByRole("button", { name: "Cancel the scheduled text to Dex" }).click();
     await expect(thread).not.toContainText("Can we do 4 PM?");
