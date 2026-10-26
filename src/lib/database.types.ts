@@ -2331,6 +2331,56 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"outreach_checks": {
+                  Row: {
+                    "approved_at": string | null,"approved_by": string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at": string,"enrollment_id": number | null,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"kind": string,"lead_id": number,"node_id": string | null,"passed": boolean | null,"previous_message_id": number | null,"reply_message_id": number | null,"revision": number,"rules_problems": NonNullable<Json>,"rules_result": string,"sender_id": string | null,"sent_by": string | null,"step": number | null,"structure": NonNullable<Json>,"superseded_by": number | null,"updated_at": string,"visit_no": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind": string,"lead_id": number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision": number,"rules_problems"?: NonNullable<Json>,"rules_result": string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure": NonNullable<Json>,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                  }
+                  Update: {
+                    "approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"company_name"?: string,"content_sha256"?: string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind"?: string,"lead_id"?: number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision"?: number,"rules_problems"?: NonNullable<Json>,"rules_result"?: string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure"?: NonNullable<Json>,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "outreach_checks_client_id_enrollment_id_fkey"
+      columns: ["client_id","enrollment_id"]
+isOneToOne: false
+      referencedRelation: "enrollments"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outreach_checks_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outreach_checks_client_id_lead_id_fkey"
+      columns: ["client_id","lead_id"]
+isOneToOne: false
+      referencedRelation: "outbound_leads"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outreach_checks_client_id_previous_message_id_fkey"
+      columns: ["client_id","previous_message_id"]
+isOneToOne: false
+      referencedRelation: "messages"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outreach_checks_client_id_reply_message_id_fkey"
+      columns: ["client_id","reply_message_id"]
+isOneToOne: false
+      referencedRelation: "messages"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outreach_checks_client_id_superseded_by_fkey"
+      columns: ["client_id","superseded_by"]
+isOneToOne: false
+      referencedRelation: "outreach_checks"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"packs": {
                   Row: {
                     "archetype": string,"created_at": string,"definition": NonNullable<Json>,"id": number,"key": string,"name": string,"published_at": string,"updated_at": string,"version": number
@@ -4858,6 +4908,9 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "call_id": number,"calls": Json,"client_id": number,"lead_id": number,"phone10": string,"placed_at": string,"zone": string
             }[]
+                           },
+"outreach_check_save":
+{ Args: { "p_client_id": number,"p_company_name": string,"p_content_sha256": string,"p_enrollment_id": number,"p_fact_reasons": Json,"p_fact_result": string,"p_kind": string,"p_lead_id": number,"p_node_id": string,"p_previous_message_id": number,"p_reply_message_id": number,"p_rules_problems": Json,"p_rules_result": string,"p_sender_id": string,"p_step": number,"p_structure": Json,"p_visit_no": number }; Returns: number
                            },
 "override_delete":
 { Args: { "p_id": number }; Returns: undefined
