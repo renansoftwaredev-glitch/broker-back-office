@@ -535,7 +535,7 @@ export async function reassignAppointment(input: z.input<typeof reassignSchema>)
   return attempt(async () => {
     const { data, supabase } = await begin(reassignSchema, input);
     const { error } = await supabase.rpc("appointment_reassign", {
-      p_id: data.id, p_member: data.memberId, ...(data.anyway && { p_anyway: true, p_reason: data.reason }),
+      p_id: data.id, p_member: data.memberId, ...(data.anyway && { p_anyway: true, p_reason: data.reason ?? undefined }),
     });
     if (error?.code && REASSIGN_ANYWAY.has(error.code) && !data.anyway) return { ok: false, error: CODE_MESSAGES[error.code]!, anyway: error.code };
     if (error) throw dbFailure(error, "reassign the appointment");
