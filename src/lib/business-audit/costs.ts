@@ -67,10 +67,11 @@ export async function loadAuditCosts(supabase: Supabase, clientId: number, agenc
     ["the AI limit", settings], ["the Google use", usage]] as const) {
     if (read.error) throw fail(what, read.error);
   }
-  // a deleted audit counts in the month it started (BA003's rule)
+  // a deleted full audit counts in the month it started (BA003's rule); a light one has its own cap (a row logged before the mode was
+  // recorded is a full audit's)
   const deletedThisMonth = (deleted.data ?? []).filter((row) => {
-    const started = (row.before as { started_at?: unknown } | null)?.started_at;
-    return typeof started === "string" && Date.parse(started) >= start.getTime();
+    const before = row.before as { started_at?: unknown; mode?: unknown } | null;
+    return typeof before?.started_at === "string" && Date.parse(before.started_at) >= start.getTime() && before.mode !== "light";
   }).length;
   return auditCosts({
     started: audits.count ?? 0,

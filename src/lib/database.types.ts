@@ -567,14 +567,14 @@ isOneToOne: false
                   ]
                 },"business_audits": {
                   Row: {
-                    "city": string | null,"client_id": number,"company_id": number,"cost_microcents": number,"created_at": string,"id": number,"mode": string,"opportunity_id": number | null,"pack_key": string | null,"place_id": string | null,"report": Json | null,"requested_by": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"started_at": string,"status": string,"tasks_optional": boolean,"updated_at": string,"url": string
+                    "city": string | null,"client_id": number,"company_id": number,"cost_microcents": number,"created_at": string,"id": number,"mode": string,"opportunity_id": number | null,"pack_key": string | null,"place_id": string | null,"reason_code": string | null,"report": Json | null,"requested_by": string | null,"reviewed_at": string | null,"reviewed_by": string | null,"started_at": string,"status": string,"tasks_optional": boolean,"updated_at": string,"url": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "city"?: string | null,"client_id": number,"company_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"mode"?: string,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"tasks_optional"?: boolean,"updated_at"?: string,"url": string
+                    "city"?: string | null,"client_id": number,"company_id": number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"mode"?: string,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"reason_code"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"tasks_optional"?: boolean,"updated_at"?: string,"url": string
                   }
                   Update: {
-                    "city"?: string | null,"client_id"?: number,"company_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"mode"?: string,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"tasks_optional"?: boolean,"updated_at"?: string,"url"?: string
+                    "city"?: string | null,"client_id"?: number,"company_id"?: number,"cost_microcents"?: number,"created_at"?: string,"id"?: never,"mode"?: string,"opportunity_id"?: number | null,"pack_key"?: string | null,"place_id"?: string | null,"reason_code"?: string | null,"report"?: Json | null,"requested_by"?: string | null,"reviewed_at"?: string | null,"reviewed_by"?: string | null,"started_at"?: string,"status"?: string,"tasks_optional"?: boolean,"updated_at"?: string,"url"?: string
                   }
                   Relationships: [
                     {

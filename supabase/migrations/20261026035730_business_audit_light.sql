@@ -1,8 +1,13 @@
 -- Task R6a-3 (lead engine spec, Ruling EN414; EN428 C2, C22, C28): the light audit and the finding contract v2.
 --  * business_audits.mode: 'full' (the default: every audit before this one, and every audit a person starts) or 'light'. A light audit has
 --    exactly the 7 automated checks the lead engine needs (speed, search, booking, tools, offers, basics, industry; LIGHT_CHECKS in
---    src/lib/business-audit/checks.ts), makes no person task and ends in its own status, auto_done, never review or done. So it has no
---    review, no frozen report and no printed report (a table check says so), and people add nothing to it (business_audit_open).
+--    src/lib/business-audit/checks.ts), makes no person task and ends in its own status, never review or done: auto_done, or auto_failed
+--    with its reason (business_audits.reason_code) when none of its checks could be done (the site could not be read) or a person's full
+--    audit of the company stopped it (FULL_AUDIT_STARTED). So it has no review, no frozen report and no printed report (a table check says
+--    so), and people add nothing to it (business_audit_open).
+--  * Fix round 1 (EN440; review I1, m1 to m5): the worker claims a person's (full) audits before the engine's light ones
+--    (business_audit_claim); a person's start stops a running light audit of the company instead of answering BA004; the deletion log
+--    records the mode, and BA003 counts deleted full audits only.
 --  * business_audit_findings.origin: 'automatic' (the worker's) or 'person' (a person's: Not on Google, the person checks). The rows kept
 --    from before are classified by where they came from: the person checks (response, reviews, ads), Not on Google (profile), the social
 --    check's person finding and the test call's after-hours gap under booking.
@@ -13,27 +18,30 @@
 --      - private.business_audit_start_impl; the people's business_audit_start (require_client_access first, as before), and the service
 --        role's business_audit_light_start and business_audit_reply_start (EN428 C28: a full audit for a positive reply, its person tasks
 --        the run owner's and marked optional; the owner must reach the client);
---      - private.business_audit_findings_v2, the contract v2 (EN414 point 4): the open gaps of the newest reviewed audit, as version 1,
---        and those of the newest auto_done light audit when no reviewed audit started after it, with each row's mode, origin and audit
---        status. The people's business_audit_findings_for_company (version 1, unchanged: reviewed audits only) reads its reviewed rows;
---        the service role's business_audit_findings_v2_for_worker reads all of it.
+--      - private.business_audit_findings_v2, the contract v2 (EN414 point 4), for the service role's
+--        business_audit_findings_v2_for_worker: the open gaps of the newest reviewed audit and of the newest auto_done light audit when no
+--        reviewed audit started after it, one row per key (the newest), never a key a person dismissed on a reviewed audit of the company,
+--        with each row's mode, origin and audit status. Version 1 (business_audit_findings_for_company: reviewed audits only, every
+--        reviewed gap) is not touched.
 -- Re-created from their newest bodies, grants restated, no overloads: business_audit_start (20261024153716_business_audit_usage.sql),
 -- business_audit_check_save (20261024203747_business_audit_check_save_person_gaps.sql), business_audit_findings_replace
--- (20261024192246_business_audit_person_finding_checks.sql), business_audit_findings_for_company (20261024225552_business_audit_contract.sql),
--- private.business_audit_open (20261024010200_business_audit_functions.sql) and private.business_audit_settle
--- (20261024010300_business_audit_worker.sql).
+-- (20261024192246_business_audit_person_finding_checks.sql), business_audit_claim (20261024013922_business_audit_claim_skip_locked.sql),
+-- business_audit_delete (20261024011745_business_audit_cap_counts_deleted.sql), private.business_audit_open
+-- (20261024010200_business_audit_functions.sql) and private.business_audit_settle (20261024010300_business_audit_worker.sql).
 
 -- ---------------------------------------------------------------- columns
 
 alter table public.business_audits
   add column mode text not null default 'full' check (mode in ('full', 'light')),
   add column tasks_optional boolean not null default false, -- EN428 C28: a reply-started audit's person tasks are offered, not required
+  add column reason_code text check (reason_code ~ '^[A-Z][A-Z0-9_]{2,39}$'), -- why a light audit ended auto_failed: a code, never a message
   drop constraint business_audits_status_check,
-  add constraint business_audits_status_check check (status in ('running', 'review', 'done', 'failed', 'auto_done')),
-  -- a light audit is never reviewed, frozen or printed; only a light audit ends auto_done
+  add constraint business_audits_status_check check (status in ('running', 'review', 'done', 'failed', 'auto_done', 'auto_failed')),
+  -- a light audit is never reviewed, frozen or printed; only a light audit ends auto_done or auto_failed, and only auto_failed has a reason
   add constraint business_audits_mode_status_check check (
-    case mode when 'light' then status in ('running', 'auto_done', 'failed') and report is null and reviewed_at is null
-              else status <> 'auto_done' end);
+    (case mode when 'light' then status in ('running', 'auto_done', 'auto_failed') and report is null and reviewed_at is null
+               else status not in ('auto_done', 'auto_failed') end)
+    and (reason_code is null or status = 'auto_failed'));
 
 alter table public.business_audit_findings add column origin text not null default 'automatic' check (origin in ('automatic', 'person'));
 update public.business_audit_findings f set origin = 'person'
@@ -43,15 +51,100 @@ where f.check_key in ('response', 'reviews', 'ads', 'profile', 'competitors')
 
 -- ---------------------------------------------------------------- the worker's side
 
--- An audit with no check queued or running moves on: a full one to review, a light one to auto_done.
+-- An audit with no check queued or running moves on: a full one to review; a light one to auto_done, or to auto_failed when none of its
+-- checks was done (the site could not be read: review m3), with the site read's reason (the search check's), else the first check's.
 create or replace function private.business_audit_settle(p_client_id bigint, p_audit_id bigint) returns void
 language sql security definer set search_path = ''
 as $$
-  update public.business_audits a set status = case when a.mode = 'light' then 'auto_done' else 'review' end
+  with outcome as (
+    select exists (select 1 from public.business_audit_checks k where k.audit_id = p_audit_id and k.status = 'done') as any_done,
+           (select k.reason_code from public.business_audit_checks k where k.audit_id = p_audit_id and k.reason_code is not null
+            order by k.check_key = 'search' desc, k.id limit 1) as reason
+  )
+  update public.business_audits a
+  set status = case when a.mode = 'full' then 'review' when o.any_done then 'auto_done' else 'auto_failed' end,
+      reason_code = case when a.mode = 'light' and not o.any_done then coalesce(o.reason, 'NO_CHECK_DONE') end
+  from outcome o
   where a.id = p_audit_id and a.client_id = p_client_id and a.status = 'running'
     and not exists (select 1 from public.business_audit_checks k where k.audit_id = p_audit_id and k.status in ('queued', 'running'));
 $$;
 revoke execute on function private.business_audit_settle(bigint, bigint) from public, anon, authenticated, service_role;
+
+-- New (review I1): a person's (full) audits are picked before the lead engine's light ones, oldest first within each, so a light day's
+-- queue never delays a person's audit. Otherwise its newest body (20261024013922), grants restated.
+create or replace function public.business_audit_claim(p_keys text[], p_audits int)
+returns table (id bigint, client_id bigint, audit_id bigint, check_key text, locked_until timestamptz, url text, pack_key text)
+language plpgsql security definer set search_path = ''
+as $$
+#variable_conflict use_column
+declare
+  r record;
+  v_audits bigint[];
+begin
+  with lost as (
+    select k.id from public.business_audit_checks k
+    where k.status = 'running' and k.locked_until < now() and k.attempts >= 2
+    order by k.id
+    for update of k skip locked
+  ), failed as (
+    update public.business_audit_checks k set status = 'failed', reason_code = 'CHECK_LOST', locked_until = null
+    from lost l where k.id = l.id
+    returning k.audit_id
+  )
+  select coalesce(array_agg(f.audit_id), '{}') into v_audits from failed f;
+
+  -- the opt-out list, read again: the audit's host in lower case without www., as business_audit_start reads it
+  with opted as (
+    select k.id from public.business_audit_checks k
+    join public.business_audits a on a.id = k.audit_id
+    join public.clients c on c.id = k.client_id
+    where k.check_key = any (p_keys)
+      and (k.status = 'queued' or k.status = 'running')
+      and (k.locked_until is null or k.locked_until < now())
+      and exists (select 1 from public.business_audit_optouts o,
+                    lateral (select regexp_replace(rtrim(substring(lower(a.url) from '^https?://([a-z0-9.-]+)'), '.'), '^www\.', '') as host) h
+                  where o.agency_id = c.agency_id and (h.host = o.domain or h.host like ('%.' || o.domain)))
+    order by k.id
+    for update of k skip locked
+  ), skipped as (
+    update public.business_audit_checks k set status = 'skipped', reason_code = 'OPTED_OUT', locked_until = null
+    from opted o where k.id = o.id
+    returning k.audit_id
+  )
+  select v_audits || coalesce(array_agg(s.audit_id), '{}') into v_audits from skipped s;
+
+  for r in select a.client_id, a.id from public.business_audits a where a.id = any (v_audits) order by a.id loop
+    perform private.business_audit_settle(r.client_id, r.id);
+  end loop;
+
+  -- ponytail: every due row of these keys is locked to pick the audits; a few hundred audits a month keeps that small. Pick the audits in
+  -- a subquery first if the queue ever holds thousands.
+  return query
+  with due as (
+    select k.id, k.audit_id, a.mode
+    from public.business_audit_checks k
+    join public.business_audits a on a.id = k.audit_id
+    join public.clients c on c.id = k.client_id
+    join public.agencies g on g.id = c.agency_id
+    where k.check_key = any (p_keys)
+      and (k.status = 'queued' or k.status = 'running')
+      and (k.locked_until is null or k.locked_until < now())
+      and c.deleted_at is null and not g.is_demo
+    order by k.id
+    for update of k skip locked
+  ),
+  picked as (
+    select d.audit_id from due d group by d.audit_id, d.mode order by (d.mode = 'full') desc, min(d.id) limit greatest(coalesce(p_audits, 0), 0)
+  )
+  update public.business_audit_checks k
+  set status = 'running', locked_until = now() + interval '150 seconds', attempts = k.attempts + 1
+  from due d, public.business_audits a
+  where k.id = d.id and d.audit_id in (select p.audit_id from picked p) and a.id = k.audit_id
+  returning k.id, k.client_id, k.audit_id, k.check_key, k.locked_until, a.url, a.pack_key;
+end;
+$$;
+revoke execute on function public.business_audit_claim(text[], int) from public, anon, authenticated;
+grant execute on function public.business_audit_claim(text[], int) to service_role;
 
 -- New: its findings are automatic; a light audit makes no test-text task; a reply-started audit's is marked optional.
 create or replace function public.business_audit_check_save(p_client_id bigint, p_check_id bigint, p_lock timestamptz, p_status text, p_reason_code text,
@@ -263,12 +356,14 @@ begin
         where c.agency_id = v_client.agency_id and a.mode = 'light' and a.started_at >= date_trunc('month', now(), 'UTC')) >= 1000 then
       raise exception 'This month''s light check limit is reached.' using errcode = 'BA008';
     end if;
-  -- AUDIT_MONTHLY_CAP: 200 full audits started this calendar month (UTC) across the agency's clients, the deleted ones too (their audit-log rows)
+  -- AUDIT_MONTHLY_CAP: 200 full audits started this calendar month (UTC) across the agency's clients, the deleted ones too (their audit-log
+  -- rows; a row logged before the mode was recorded is a full audit's)
   elsif (select count(*) from public.business_audits a join public.clients c on c.id = a.client_id
          where c.agency_id = v_client.agency_id and a.mode = 'full' and a.started_at >= date_trunc('month', now(), 'UTC'))
         + (select count(*) from public.audit_log l
            where l.agency_id = v_client.agency_id and l.action = 'business_audit.deleted' and l.created_at >= date_trunc('month', now(), 'UTC')
-             and (l.before ->> 'started_at')::timestamptz >= date_trunc('month', now(), 'UTC')) >= 200 then
+             and (l.before ->> 'started_at')::timestamptz >= date_trunc('month', now(), 'UTC')
+             and (l.before ->> 'mode') is distinct from 'light') >= 200 then
     raise exception 'This month''s audit limit is reached.' using errcode = 'BA003';
   end if;
 
@@ -294,6 +389,18 @@ begin
     if not found then
       raise exception 'Deal not found.' using errcode = '23503';
     end if;
+  end if;
+
+  -- a person's full audit is never blocked by the lead engine's light one (review m5): a running light audit of the company stops, and its
+  -- checks are skipped, so the worker neither claims nor saves them (check_save keeps only a running check's result)
+  if not v_light then
+    with stopped as (
+      update public.business_audits a set status = 'auto_failed', reason_code = 'FULL_AUDIT_STARTED'
+      where a.client_id = p_client_id and a.company_id = v_company_id and a.mode = 'light' and a.status = 'running'
+      returning a.id
+    )
+    update public.business_audit_checks k set status = 'skipped', reason_code = 'FULL_AUDIT_STARTED', locked_until = null
+    from stopped s where k.audit_id = s.id and k.status in ('queued', 'running');
   end if;
 
   v_demo := coalesce((select g.is_demo from public.agencies g where g.id = v_client.agency_id), false);
@@ -416,11 +523,34 @@ $$;
 revoke execute on function public.business_audit_reply_start(bigint, bigint, uuid) from public, anon, authenticated;
 grant execute on function public.business_audit_reply_start(bigint, bigint, uuid) to service_role;
 
+-- Owners and admins (CR007), as before (20261024011745). New (review m4): the log row also keeps the audit's mode, so BA003 and the cost
+-- panel count a deleted full audit only.
+create or replace function public.business_audit_delete(p_client_id bigint, p_audit_id bigint) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_started timestamptz;
+  v_mode text;
+begin
+  perform private.require_client_admin(p_client_id);
+  delete from public.business_audits a where a.id = p_audit_id and a.client_id = p_client_id returning a.started_at, a.mode into v_started, v_mode;
+  if found then
+    perform private.audit((select c.agency_id from public.clients c where c.id = p_client_id), p_client_id, 'business_audit.deleted', 'business_audit',
+                          p_audit_id::text, jsonb_build_object('started_at', v_started, 'mode', v_mode), null, (select auth.uid()));
+  end if;
+end;
+$$;
+revoke execute on function public.business_audit_delete(bigint, bigint) from public, anon;
+grant execute on function public.business_audit_delete(bigint, bigint) to authenticated;
+
 -- ---------------------------------------------------------------- the finding contract
 
--- Version 2 (EN414 point 4): the open gaps of the company's newest reviewed audit (version 1's rows), and those of its newest auto_done
--- light audit when no reviewed audit started after it, each with its audit's mode and status and its own origin. `stale`: measured more
--- than 30 days ago (FINDING_RECHECK_DAYS). Not a definer: only the entry points (definers) call it.
+-- Version 2 (EN414 point 4): the open gaps of the company's newest reviewed audit (version 1's choice of audit), and those of its newest
+-- auto_done light audit when no reviewed audit started after it (an auto_failed one read nothing, so it is skipped), each with its audit's
+-- mode and status and its own origin. Fix round 1 (review m2): one row per key, the newest (measured_at, then id), and never a key a person
+-- dismissed on any reviewed audit of the company, so a light re-check never undoes a person's dismissal. `stale`: measured more than 30
+-- days ago (FINDING_RECHECK_DAYS). Not a definer: only the entry point (a definer) calls it. Version 1 (business_audit_findings_for_company)
+-- is not touched: the reviewed audit's open gaps, every one.
 create function private.business_audit_findings_v2(p_client_id bigint, p_company_id bigint)
 returns table (v smallint, id bigint, kind text, severity smallint, measured_at timestamptz, evidence_ids bigint[], sentence text, key text, check_key text,
                audit_id bigint, stale boolean, mode text, origin text, status text)
@@ -436,33 +566,21 @@ as $$
       and not exists (select 1 from public.business_audits r
                       where r.client_id = p_client_id and r.company_id = p_company_id and r.status = 'done' and (r.started_at, r.id) > (a.started_at, a.id))
     order by a.started_at desc, a.id desc limit 1
+  ), newest as (
+    select distinct on (f.key) f.id, f.kind, f.severity, f.measured_at, f.evidence_ids, f.sentence, f.key, f.check_key, f.audit_id, a.mode, f.origin, a.status
+    from public.business_audit_findings f join public.business_audits a on a.id = f.audit_id
+    where f.client_id = p_client_id and f.kind = 'lack' and f.status = 'open'
+      and f.audit_id in (select r.id from reviewed r union all select l.id from light l)
+      and not exists (select 1 from public.business_audit_findings d join public.business_audits r on r.id = d.audit_id
+                      where d.client_id = p_client_id and d.company_id = p_company_id and d.status = 'dismissed' and d.key = f.key and r.status = 'done')
+    order by f.key, f.measured_at desc, f.id desc
   )
-  select 2::smallint, f.id, f.kind, f.severity, f.measured_at, f.evidence_ids, f.sentence, f.key, f.check_key, f.audit_id,
-         f.measured_at < now() - interval '30 days', a.mode, f.origin, a.status
-  from public.business_audit_findings f join public.business_audits a on a.id = f.audit_id
-  where f.client_id = p_client_id and f.kind = 'lack' and f.status = 'open'
-    and f.audit_id in (select r.id from reviewed r union all select l.id from light l)
-  order by f.severity desc, f.id;
+  select 2::smallint, n.id, n.kind, n.severity, n.measured_at, n.evidence_ids, n.sentence, n.key, n.check_key, n.audit_id,
+         n.measured_at < now() - interval '30 days', n.mode, n.origin, n.status
+  from newest n
+  order by n.severity desc, n.id;
 $$;
 revoke execute on function private.business_audit_findings_v2(bigint, bigint) from public, anon, authenticated, service_role;
-
--- Version 1, unchanged for its callers (the proposal feed, the report): version 2's rows of the reviewed audit.
-create or replace function public.business_audit_findings_for_company(p_client_id bigint, p_company_id bigint)
-returns table (v smallint, id bigint, kind text, severity smallint, measured_at timestamptz, evidence_ids bigint[], sentence text, key text, check_key text,
-               audit_id bigint, stale boolean)
-language plpgsql stable security definer set search_path = ''
-as $$
-begin
-  perform private.require_client_access(p_client_id);
-  return query
-  select 1::smallint, f.id, f.kind, f.severity, f.measured_at, f.evidence_ids, f.sentence, f.key, f.check_key, f.audit_id, f.stale
-  from private.business_audit_findings_v2(p_client_id, p_company_id) f
-  where f.status = 'done'
-  order by f.severity desc, f.id;
-end;
-$$;
-revoke execute on function public.business_audit_findings_for_company(bigint, bigint) from public, anon;
-grant execute on function public.business_audit_findings_for_company(bigint, bigint) to authenticated;
 
 -- Version 2 for the lead engine (the service role, through scopedDb for Trifecta's own account).
 create function public.business_audit_findings_v2_for_worker(p_client_id bigint, p_company_id bigint)

@@ -350,7 +350,11 @@ export async function removeListedEvidence({ admin, deadline, now = Date.now }: 
 
 /** A finding as the contract's version 1 gives it (business_audit_findings_for_company: the newest reviewed audit's open gaps). */
 export type ContractFinding = Database["public"]["Functions"]["business_audit_findings_for_company"]["Returns"][number];
-/** Version 2: also the newest light audit's gaps when no reviewed audit is newer, with the audit's mode and status and the finding's origin. */
+/**
+ * Version 2: also the newest auto_done light audit's gaps when no reviewed audit is newer (an auto_failed one, which read nothing, is
+ * skipped), with the audit's mode and status and the finding's origin. One row per key, the newest; never a key a person dismissed on a
+ * reviewed audit of the company.
+ */
 export type ContractFindingV2 = ContractFinding & { mode: "full" | "light"; origin: "automatic" | "person"; status: string };
 
 const must = <T>({ data, error }: { data: T | null; error: { code?: string } | null }, what: string): T => {

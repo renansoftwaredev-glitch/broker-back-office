@@ -75,3 +75,15 @@ test("the panel counts full audits only", async () => {
   await loadAuditCosts(fake.client() as never, 7, 1, new Date("2026-10-24T12:00:00Z"));
   expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "mode", "full"]]));
 });
+
+// Task R6a-3 fix round 1 (review m4): the deletion log names the audit's mode; a deleted light audit is not one of the 200 (BA003 agrees)
+test("a deleted light audit is not counted; a deleted full one, or one logged before the mode was recorded, is", async () => {
+  fake.count("business_audits.select", 0);
+  fake.ok("audit_log.select", [
+    { before: { started_at: "2026-10-02T10:00:00Z", mode: "light" } }, { before: { started_at: "2026-10-03T10:00:00Z", mode: "full" } },
+    { before: { started_at: "2026-10-04T10:00:00Z" } },
+  ]);
+  for (const read of ["business_audit_checks.select", "business_audit_usage.select"]) fake.ok(read, []);
+  for (const read of ["ai_usage.select", "messaging_settings.select"]) fake.ok(read, null);
+  expect((await loadAuditCosts(fake.client() as never, 7, 1, new Date("2026-10-24T12:00:00Z"))).audits.started).toBe(2);
+});

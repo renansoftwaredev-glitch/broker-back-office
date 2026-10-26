@@ -183,6 +183,14 @@ test("an upload is signed only for an open audit the member reads, into that aud
   expect(fake.all("business_audits.select")[2]!.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 41]]));
 });
 
+// Task R6a-3 fix round 1 (review m5): a light audit (the lead engine's) takes nothing from people, so no upload is signed into its folder
+test("no upload is signed into a light audit, running or not", async () => {
+  const s = storage();
+  fake.okOnce("business_audits.select", { id: 41, status: "running", mode: "light" });
+  expect(await beginEvidenceUpload({ clientId: 7, auditId: 41, mime: "image/png" })).toEqual({ ok: false, error: "A light check takes no additions; run a full check." });
+  expect(s.createSignedUploadUrl).not.toHaveBeenCalled();
+});
+
 test("a screenshot's address is signed for a minute, only for an evidence row the member reads that holds a file", async () => {
   const s = storage();
   fake.okOnce("business_audit_evidence.select", null);

@@ -149,11 +149,13 @@ const EVIDENCE_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": 
 const evidencePath = (clientId: number, auditId: number, path: string | null | undefined) =>
   !path || new RegExp(`^${clientId}/${auditId}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(png|jpg|webp)$`).test(path);
 
-// The audit as the member's session reads it (row-level security), still open to people (running or in review).
+// The audit as the member's session reads it (row-level security), still open to people (a full one, running or in review): a light audit
+// (the lead engine's) takes nothing from people, as business_audit_open says (Task R6a-3 fix round 1, review m5).
 async function openAudit(supabase: Supabase, clientId: number, auditId: number) {
-  const { data, error } = await supabase.from("business_audits").select("id, status").eq("client_id", clientId).eq("id", auditId).maybeSingle();
+  const { data, error } = await supabase.from("business_audits").select("id, status, mode").eq("client_id", clientId).eq("id", auditId).maybeSingle();
   if (error) throw dbFailure(error, "load the audit");
   if (!data) throw fail("Audit not found.");
+  if (data.mode === "light") throw fail("A light check takes no additions; run a full check.");
   if (data.status !== "running" && data.status !== "review") throw fail("This audit is reviewed; start a new one.");
 }
 
