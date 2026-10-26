@@ -145,11 +145,13 @@ test.describe.serial("after a booking", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     await plainWords(page);
-    // Tab to the month's day, Enter, Tab to a time (the second: the first may be the booking's own), Enter, Continue, then the move
-    await tabTo(page, (el) => el.day !== null);
+    // Tab to the month's day, Enter, Tab to a time other than the booking's own (the list offers it, C210), Enter, Continue, then the move
+    const own = sql<{ day: string; time: string }>(`select to_char(starts_at at time zone 'America/New_York', 'YYYY-MM-DD') as day,
+      to_char(starts_at at time zone 'America/New_York', 'FMHH12:MI AM') as time from appointments where calendar_id = ${calendarId}`)[0]!;
+    let day: string | null = null;
+    await tabTo(page, (el) => (day = el.day) !== null);
     await page.keyboard.press("Enter");
-    let seen = 0;
-    await tabTo(page, (el) => /^\d{1,2}:\d{2} (AM|PM)$/.test(el.text) && ++seen === 2);
+    await tabTo(page, (el) => /^\d{1,2}:\d{2} (AM|PM)$/.test(el.text) && !(day === own.day && el.text === own.time));
     const label = await page.evaluate(() => (document.activeElement as HTMLElement).innerText.trim());
     await page.keyboard.press("Enter");
     await tabTo(page, (el) => el.text.startsWith("Continue with"));
