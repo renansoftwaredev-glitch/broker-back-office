@@ -219,6 +219,22 @@ test("a business's own site on a platform-like name is read, and a robots.txt th
   expect(calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
 });
 
+// Task R6a-5 fix round 2 (EN451): the one shared-host list (hosts.ts): directories, link pages and a site builder's own domain are refused
+// like the platforms; a business's own site on a builder's subdomain is read.
+test.each(["https://linktr.ee/lumenspa", "https://www.angi.com/companylist/us/tx/austin/lumen.htm", "https://www.yellowpages.com/austin-tx/mip/lumen",
+  "https://www.bbb.org/us/tx/austin/profile/lumen", "https://nextdoor.com/pages/lumen/", "https://www.wix.com/", "https://wixsite.com/", "https://www.linkedin.com/company/lumen"])(
+  "a directory, a link page or a builder's own domain is refused before any request: %s", async (url) => {
+    const { reader, spies } = setup({});
+    expect(await reader.page(url)).toMatchObject({ code: "READER_PLATFORM_REFUSED", status: 0, html: null });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+test("a business's own site on a site builder's subdomain is read", async () => {
+  for (const url of ["https://lumen.wixsite.com/spa", "https://lumen.weebly.com/", "https://lumen.squarespace.com/"]) {
+    expect((await setup({ [url]: { status: 200, body: "<p>ok</p>" } }).reader.page(url)).code, url).toBeNull();
+  }
+});
+
 // Review M7: a robots.txt that does not answer in full closes the site, even when the page itself would answer.
 test("a robots.txt whose connection fails, or breaks off after its headers, closes the site and the page is not asked", async () => {
   const failed = setup({ "https://lumen.example/robots.txt": { error: "ECONNRESET" }, "https://lumen.example/": { status: 200, body: "<p>open</p>" } });

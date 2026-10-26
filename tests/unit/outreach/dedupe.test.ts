@@ -43,10 +43,13 @@ test("a chain of keys joins: a domain to a number to another domain", () => {
 // its origin, so facebook.com/joes is facebook.com), and a business's site is its own one among its records.
 test("a shared host is never a key: two Facebook-only businesses stay two, and a Facebook record joins a real site by its number only", () => {
   expect(dedupeKey(rec(1, { domain: "facebook.com", phone_e164: "+18135550101" }))).toBe("phone:8135550101");
-  for (const domain of ["www.facebook.com", "m.facebook.com", "instagram.com", "yelp.com", "sites.google.com", "linktr.ee", "wixsite.com", "joes.weebly.com", "godaddysites.com"]) {
+  // fix round 2 (EN451): the one list (hosts.ts), directories and link pages included; a builder's subdomain is the business's own
+  for (const domain of ["www.facebook.com", "m.facebook.com", "instagram.com", "yelp.com", "sites.google.com", "linktr.ee", "wixsite.com", "weebly.com", "godaddysites.com",
+    "www.angi.com", "yellowpages.com", "nextdoor.com", "bbb.org"]) {
     expect(dedupeKey(rec(9, { domain })), domain).toBe("record:9");
   }
   expect(dedupeKey(rec(2, { domain: "joesplumbing.wixsite.com" }))).toBe("domain:joesplumbing.wixsite.com"); // a builder's own subdomain is the business's
+  expect(dedupeKey(rec(3, { domain: "joes.weebly.com" }))).toBe("domain:joes.weebly.com");
   const groups = dedupe([
     rec(1, { domain: "facebook.com", website: "https://www.facebook.com", phone_e164: "+18135550101", city: "Tampa", postal: "33602" }),
     rec(2, { domain: "facebook.com", website: "https://www.facebook.com", phone_e164: "+18135550102" }),

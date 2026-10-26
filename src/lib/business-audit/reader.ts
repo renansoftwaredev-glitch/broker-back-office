@@ -11,6 +11,7 @@ import type https from "node:https";
 import { ProviderError } from "@/lib/automation/errors";
 import { createSafePage, type SafePage } from "@/lib/automation/net";
 import { defaultSleep } from "@/lib/ghl/throttle";
+import { isSharedHost } from "./hosts";
 import { siteHost } from "./parse";
 import { crawlDelayMs, isAllowed, robotsFrom, type RobotsRules } from "./robots";
 import { BOT_TOKEN, READER_MAX_BYTES, READER_MAX_REDIRECTS, READER_MIN_GAP_MS, READER_TIMEOUT_MS, ROBOTS_MAX_BYTES, ROBOTS_MAX_REDIRECTS } from "./thresholds";
@@ -75,11 +76,11 @@ const codeOf = (error: unknown): ReaderCode => (error instanceof ProviderError ?
 // fb.me, fb.watch, m.me and messenger.com; Instagram's instagr.am and ig.me; Google's goo.gl, goo.gle, g.page, g.co and any host under its
 // own .google domain, such as share.google; YouTube, a Google platform, and its youtu.be). Yelp under any country domain. Every
 // google.<country> host but sites.google.<country>, where a business's own site lives.
-const PLATFORM_HOSTS = ["facebook.com", "fb.com", "fb.me", "fb.watch", "m.me", "messenger.com", "instagram.com", "instagr.am", "ig.me", "tiktok.com", "goo.gl",
-  "goo.gle", "g.page", "g.co", "youtube.com", "youtu.be"];
+// Task R6a-5 fix round 2 (EN451): the hosts are the one shared-host list (hosts.ts), so directories, link pages and a site builder's own
+// domain are refused too; a business's own site on a builder's subdomain (joes.wixsite.com) is read.
 export const isPlatformHost = (hostname: string): boolean => {
   const host = hostname.toLowerCase().replace(/\.$/, "");
-  return PLATFORM_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
+  return (isSharedHost(host) && !/^sites\.google\./.test(host))
     || /(?:^|\.)google$/.test(host)
     || /(?:^|\.)yelp\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host)
     || (/(?:^|\.)google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host) && !/^sites\.google\./.test(host));

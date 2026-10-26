@@ -22,15 +22,23 @@ test("no MX, a null MX (RFC 7505), an unknown domain or an empty one is no MX", 
   expect(await hasMx("  ", dns({ resolveMx: async () => [{ exchange: "mx.x", priority: 1 }] }))).toBe(false);
 });
 
-test("a lookup that does not answer in 2 s is no answer", async () => {
+// Task R6a-5 fix round 2 (EN451): a lookup that does not answer in 2 s, or that a server fails, is unknown (null), never "no": the finder
+// asks again in a later call before a business is set aside for a year as dead or without mail.
+test("a lookup that does not answer in 2 s, or fails at the server, is unknown, not no", async () => {
   vi.useFakeTimers();
   expect(DNS_TIMEOUT_MS).toBe(2_000);
   const never = () => new Promise<never>(() => {});
   const mx = hasMx("slow.example", dns({ resolveMx: never }));
   const up = resolves("slow.example", dns({ resolve4: never, resolve6: never }));
   await vi.advanceTimersByTimeAsync(DNS_TIMEOUT_MS);
-  expect(await mx).toBe(false);
-  expect(await up).toBe(false);
+  expect(await mx).toBeNull();
+  expect(await up).toBeNull();
+  vi.useRealTimers();
+  const failing = () => Promise.reject(Object.assign(new Error("queryA ESERVFAIL"), { code: "ESERVFAIL" }));
+  expect(await hasMx("broken.example", dns({ resolveMx: failing }))).toBeNull();
+  expect(await resolves("broken.example", dns({ resolve4: failing, resolve6: failing }))).toBeNull();
+  expect(await resolves("half.example", dns({ resolve4: failing, resolve6: notFound }))).toBeNull(); // one side unknown: unknown
+  expect(await resolves("v6.example", dns({ resolve4: failing, resolve6: async () => ["2001:db8::1"] }))).toBe(true); // an address is an address
 });
 
 test("a host resolves when it has an IPv4 or IPv6 address", async () => {

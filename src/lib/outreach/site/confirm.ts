@@ -3,12 +3,14 @@
 // page on that domain must show the record's phone (its last 10 digits) or one of the record's licence numbers (from private.licence_records'
 // licence_number, matched to the record by the caller). A page on another domain (a privacy policy hosted elsewhere, fix round 1) confirms
 // nothing. Pure.
+import { SITE_BUILDERS as BUILDERS } from "@/lib/business-audit/hosts";
 import type { ParsedPage } from "@/lib/business-audit/parse";
 
 // ponytail: the last two labels, three under a two-part suffix: a country's (co.uk, com.au), a US state's (fl.us) or a site builder's shared
-// domain (joes.wixsite.com, review m5). Not the Public Suffix List. Upgrade: the PSL (tldts) if other hosts or countries matter.
+// domain (joes.wixsite.com, review m5; the builders are the one shared-host list's, R6a-5 fix round 2). Not the Public Suffix List.
+// Upgrade: the PSL (tldts) if other hosts or countries matter.
 const TWO_PART = /^(?:(?:co|com|net|org|gov|edu|ac)\.[a-z]{2}|[a-z]{2}\.us)$/;
-const SITE_BUILDERS = new Set(["wixsite.com", "godaddysites.com", "business.site", "square.site", "myshopify.com", "github.io"]);
+const SITE_BUILDERS = new Set(BUILDERS);
 export function registrableDomain(hostname: string): string {
   const labels = hostname.trim().toLowerCase().replace(/\.+$/, "").split(".");
   const last2 = labels.slice(-2).join(".");

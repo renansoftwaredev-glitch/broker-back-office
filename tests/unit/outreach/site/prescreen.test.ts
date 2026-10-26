@@ -43,6 +43,15 @@ test("a domain that does not resolve fails on DNS, with no request", async () =>
   expect(reader.asked).toEqual([]);
 });
 
+// Task R6a-5 fix round 2 (EN451): a lookup that times out is not "does not resolve": the finder asks again in a later call
+test("a domain whose lookup times out is unknown, with no request", async () => {
+  const slow: Dns = { ...up, resolve4: () => Promise.reject(Object.assign(new Error("queryA ETIMEOUT"), { code: "ETIMEOUT" })),
+    resolve6: () => Promise.reject(Object.assign(new Error("queryAaaa ETIMEOUT"), { code: "ETIMEOUT" })) };
+  const { reader, result } = run({ html: fixture("harbor-air-home") }, HOME, slow);
+  expect(await result).toEqual({ ok: false, reason: "dns_unknown", phoneOnly: false });
+  expect(reader.asked).toEqual([]);
+});
+
 test("a parked or domain-sale page fails", async () => {
   expect(await run({ html: fixture("parked") }).result).toEqual({ ok: false, reason: "parked", phoneOnly: false });
   const sale = `<html><head><script src="https://sedoparking.com/x.js"></script></head><body><p>Welcome</p></body></html>`;

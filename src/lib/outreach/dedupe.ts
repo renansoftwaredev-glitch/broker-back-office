@@ -3,6 +3,7 @@
 // kept as a source, and the richest one (the most fields filled) leads. A free-mail domain is never a key. Pure.
 // Fix round 1 (EN448, review I2): nor is a shared host (a platform, a directory or a site builder's own domain; Overture cuts a website to
 // its origin, so facebook.com/joes is facebook.com), and a business's site is its own one among its records (siteOf).
+import { isSharedHost } from "@/lib/business-audit/hosts";
 import { isFreeMail } from "./free-mail";
 import { registrableDomain } from "./site/confirm";
 
@@ -16,17 +17,13 @@ export type DedupeRecord = {
   postal: string | null;
 };
 
-// The registrable domains many businesses share. A builder's own subdomain (joes.wixsite.com, registrableDomain's) stays the business's.
-// ponytail: a fixed list of the common ones; add hosts as runs meet them.
-const SHARED_HOSTS = new Set(["facebook.com", "fb.com", "fb.me", "instagram.com", "tiktok.com", "youtube.com", "linkedin.com", "twitter.com", "x.com", "google.com",
-  "g.page", "goo.gl", "business.site", "linktr.ee", "yelp.com", "yelp.ca", "nextdoor.com", "angi.com", "homeadvisor.com", "thumbtack.com", "bbb.org",
-  "yellowpages.com", "houzz.com", "porch.com", "manta.com", "mapquest.com", "wix.com", "wixsite.com", "godaddy.com", "godaddysites.com", "square.site",
-  "squareup.com", "squarespace.com", "weebly.com", "wordpress.com", "blogspot.com", "webflow.io", "carrd.co", "myshopify.com", "github.io"]);
+// The registrable domains many businesses share: the one shared-host list (fix round 2, EN451). A builder's own subdomain (joes.wixsite.com,
+// registrableDomain's) stays the business's.
 const ownDomain = (r: DedupeRecord) => {
   const domain = r.domain?.trim().toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
   if (!domain || isFreeMail(domain)) return null;
   const registrable = registrableDomain(domain);
-  return SHARED_HOSTS.has(registrable) ? null : registrable;
+  return isSharedHost(registrable) ? null : registrable;
 };
 const domainKey = (r: DedupeRecord) => {
   const domain = ownDomain(r);

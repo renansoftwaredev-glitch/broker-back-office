@@ -9,7 +9,8 @@ import type { Reader } from "@/lib/business-audit/reader";
 import { leadGenPattern } from "./leadgen";
 import { type Dns, resolves, systemDns } from "./mx";
 
-export type PrescreenFail = "dns" | "http" | "robots" | "parked" | "national_brand" | "not_html";
+// dns_unknown (R6a-5 fix round 2, EN451): the lookup timed out or failed at a server; the finder asks again in a later call
+export type PrescreenFail = "dns" | "dns_unknown" | "http" | "robots" | "parked" | "national_brand" | "not_html";
 export type Prescreen = { ok: true; flagged: "leadgen" | null } | { ok: false; reason: PrescreenFail; phoneOnly: boolean };
 
 // The sample's national-brand pages (feasibility appendix rows 74, 102, 122, 123, 144). Code-owned; a domain and its subdomains.
@@ -41,7 +42,9 @@ export async function prescreen(url: string, reader: Reader, dns: Dns = systemDn
   if (!start) return fail("http");
   const host = new URL(start).hostname;
   if (under(siteHost(start), NATIONAL_BRAND_DOMAINS)) return fail("national_brand");
-  if (!(await resolves(host, dns))) return fail("dns");
+  const resolved = await resolves(host, dns);
+  if (resolved === null) return fail("dns_unknown");
+  if (!resolved) return fail("dns");
   const home = await reader.page(start);
   if (home.code === "ROBOTS_DISALLOWED" || home.code === "ROBOTS_UNREADABLE") return fail("robots", true);
   if (home.code === "READER_NOT_HTML") return fail("not_html");

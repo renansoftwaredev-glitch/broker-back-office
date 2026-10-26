@@ -2,6 +2,7 @@
 // literals (which pgTAP checks against private.free_mail_domains() and private.email_canonical()) must equal the shared fixtures.
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { SHARED_HOSTS, SITE_BUILDERS } from "@/lib/business-audit/hosts";
 import { FREE_MAIL_DOMAINS } from "@/lib/outreach/free-mail";
 import { OB_WORDS_FL } from "@/lib/outreach/words";
 
@@ -43,4 +44,19 @@ test("addresses.json's canonical forms are what trim, toLowerCase and dropping t
   const pairs = addresses as { input: string; canonical: string | null }[];
   expect(pairs.length).toBeGreaterThanOrEqual(12);
   for (const { input, canonical } of pairs) expect(input.trim().toLowerCase().replace(/\.+$/, "") || null, JSON.stringify(input)).toBe(canonical);
+});
+
+// Task R6a-5 fix round 2 (EN451): the one shared-host list, src/lib/business-audit/hosts.ts, and its SQL copies private.shared_hosts() and
+// private.site_builders(), which outbound_pipeline.test.sql checks against these literals
+const sharedHosts = json("tests/fixtures/outreach/shared-hosts.json") as { shared: string[]; builders: string[] };
+test("SHARED_HOSTS and SITE_BUILDERS are shared-hosts.json's lists, in order", () => {
+  expect(SHARED_HOSTS).toEqual(sharedHosts.shared);
+  expect(SITE_BUILDERS).toEqual(sharedHosts.builders);
+});
+
+test("the pgTAP file checks private.shared_hosts() and private.site_builders() against the same lists", () => {
+  const sql = readFileSync("supabase/tests/outbound_pipeline.test.sql", "utf8");
+  const tagged = (tag: string): unknown => JSON.parse(sql.match(new RegExp(`\\$${tag}\\$(.*?)\\$${tag}\\$`, "s"))![1]!);
+  expect(tagged("shared_hosts")).toEqual(sharedHosts.shared);
+  expect(tagged("site_builders")).toEqual(sharedHosts.builders);
 });

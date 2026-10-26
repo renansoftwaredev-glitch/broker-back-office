@@ -22,11 +22,17 @@
 // phone-only lead; m1 a pause stops the call; m2 the plan moves by an area's key; m3 a person's skip is never undone; m4 Ready and its
 // signals in one step; m5 no re-check loop; m6 the day's pull in its own columns, the run's totals beside the plan's areas; m8 weekdays
 // only; m9 a system skip keeps no address; m12 later areas while Texas waits; m13 lead-gen and a person's skips counted.
+// Fix round 2 (Ruling EN451; re-review task-r6a-5-re-review-1.md): N1 a deferred read is a deadline cut only when the call's time is short;
+// with time left it is the site's own Crawl-delay, and the call goes on; a business cut twice waits as a phone-only lead; N2 each area's
+// supply is counted again before the plan moves; N3 the candidates bring each record's unseen twins; m2 the current area by its key;
+// a failed try's second try is a later call's; every shared host's origin is no site (one list, hosts.ts); settle stops at a pause; a DNS
+// lookup that times out is asked again by a later call before any 12-month verdict.
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import { phoneKey } from "@/lib/business-audit/live";
+import { isSharedHost } from "@/lib/business-audit/hosts";
 import { normaliseAuditUrl, type ParsedPage, siteHost } from "@/lib/business-audit/parse";
 import { isPlatformHost, type Reader } from "@/lib/business-audit/reader";
 import { findingsV2, runLightAuditSite, startLightAudit } from "@/lib/business-audit/server";
@@ -54,7 +60,7 @@ const PARALLEL = 4; // [A] businesses checked at once: different sites, each wit
 const SETTLE_MAX = 50; // leads looked at per call
 const START_MARGIN_MS = 45_000; // [A] no new business is started with less time than one takes (about 10 s a site plus slow answers)
 const DEFAULT_BUDGET_MS = 240_000;
-const MAX_ATTEMPTS = 2; // I1: tries of a business or lead whose check throws
+const MAX_ATTEMPTS = 2; // I1, N1, the DNS rule: tries of a business or lead, one a call
 // I1: errors a retry cannot mend (a value the database refuses: bad input, a broken reference, a check), given up at once
 const PERMANENT = new Set(["DB_22001", "DB_22023", "DB_22P02", "DB_23502", "DB_23503", "DB_23514"]);
 const ATTEMPTS_KEPT = 500; // ponytail: the open tries are forgotten all at once past this (rows replaced by a release); per-row expiry if it matters
@@ -87,14 +93,17 @@ type Counts = {
   today?: { day: string; pulled: number; finished: number; didnt: Partial<Record<DidntMakeItReason, number>> };
   total?: AreaCounts; // m6: the run's, for the yield gate; `areas` keeps only the plan's areas
   areas?: Record<string, AreaCounts>;
-  attempts?: Record<string, number>; // I1: failed tries not yet given up, by place:<record id> or lead:<lead id>
+  // I1, N1, the DNS rule: tries not yet given up, by place:<id> (it threw), cut:<id> (a read deferred), dns:<id> (a lookup timed out), with
+  // <id> the business's lowest record id, or lead:<lead id>
+  attempts?: Record<string, number>;
 };
 type Run = { id: number; name: string; status: string; kind: string; trades: string[]; coverage_plan: CoveragePlan; weekly_target: number | null; min_strength: number;
   find_counts: Counts; find_day: string | null; find_left: number; yield_gate: Gate };
 type Lead = { id: number; state: string; company_id: number | null; audit_id: number | null; reason: string | null; place_record_ids: number[] };
 type Fact = { lead_id: number; kind: string; value: Json };
+// `tried`: the businesses (their lowest record id) already tried in this call: a later batch of the call leaves them for a later call
 type Ctx = { db: ScopedDb; run: Run; zone: string; now: Date; deadline: number; reader: Reader; dns: Dns; hooks: FindHooks; counts: Counts; plan: CoveragePlan;
-  result: FindDayResult; capped: boolean; cut: boolean };
+  result: FindDayResult; capped: boolean; tried: Set<number> };
 
 const codeOf = (error: unknown) => (error instanceof ProviderError ? error.code : failureCode(error));
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -139,11 +148,12 @@ function gateOf(counts: Counts): Gate {
   return yieldGate({ settled: t.finished + didnt, finished: t.finished, qualified: t.qualified, addressed: t.addressed });
 }
 
-// I1: a failed try of `key`; true when it is given up (a permanent error, or the last try), so the caller skips it.
-function givenUp(ctx: Ctx, key: string, code: string): boolean {
+// I1: a failed try of `key`, at most one a call (the caller tries each business and lead once a call); true when it is given up (a
+// permanent error, or the second try, in a later call), so the caller settles it.
+function givenUp(ctx: Ctx, key: string, code?: string): boolean {
   const attempts = (ctx.counts.attempts ??= {});
   const tries = (attempts[key] ?? 0) + 1;
-  if (PERMANENT.has(code) || tries >= MAX_ATTEMPTS) {
+  if ((code !== undefined && PERMANENT.has(code)) || tries >= MAX_ATTEMPTS) {
     delete attempts[key];
     return true;
   }
@@ -209,25 +219,27 @@ async function personSkips(ctx: Ctx): Promise<number> {
 
 const sortAddresses = (addresses: FoundAddress[]) => [...addresses].sort((a, b) => Number(b.role) - Number(a.role) || Number(a.personal) - Number(b.personal));
 
-async function addressOf(ctx: Ctx, pages: ParsedPage[]): Promise<{ address: FoundAddress | null; reason: DidntMakeItReason | null }> {
+// `unknown`: no address has MX and a lookup could not tell (the DNS rule: asked again by a later call before no_mx stands)
+async function addressOf(ctx: Ctx, pages: ParsedPage[]): Promise<{ address: FoundAddress | null; reason: DidntMakeItReason | null; unknown?: boolean }> {
   const found = findAddresses(pages);
   if (found.notice === "email") return { address: null, reason: "notice" }; // an SMS-only notice does not refuse
   if (found.addresses.length === 0) return { address: null, reason: "no_address" };
-  const mx = new Map<string, boolean>();
+  const mx = new Map<string, boolean | null>();
   for (const a of sortAddresses(found.addresses)) {
     if (!mx.has(a.domain)) mx.set(a.domain, await hasMx(a.domain, ctx.dns));
     if (mx.get(a.domain)) return { address: a, reason: null };
   }
-  return { address: null, reason: "no_mx" };
+  return { address: null, reason: "no_mx", unknown: [...mx.values()].includes(null) };
 }
 
 // C1: one business's reads, each stopped at the call's deadline. A deferred request (its turn came after it) means the business was read
-// only in part: `state.cut`, and the call starts nothing more.
+// only in part: `state.cut`. N1: the call itself stops only when its time is short (timeLeft, before each business): a deferral with time
+// left is the site's own Crawl-delay.
 function cutReader(ctx: Ctx) {
   const state = { cut: false };
   const until = notAfter(ctx);
   const mark = <T extends { code: string | null }>(result: T): T => {
-    if (result.code === "READER_DEFERRED") state.cut = ctx.cut = true;
+    if (result.code === "READER_DEFERRED") state.cut = true;
     return result;
   };
   const reader: Reader = { robots: async (origin) => mark(await ctx.reader.robots(origin, until)), page: async (url) => mark(await ctx.reader.page(url, until)) };
@@ -258,7 +270,7 @@ const sourceRefs = (kept: Candidate[]) => kept.map((r) => ({ source: "overture",
 
 // I3 (spec step 5, "Phone-only leads"): a site that refuses our reader is never read under another name; the business waits as a phone-only
 // lead (skipped by nobody, with its reason and its published number, no light audit) for Phone first, which waits for the national registry.
-async function phoneOnly(ctx: Ctx, group: Candidate[], reason: DidntMakeItReason): Promise<boolean> {
+async function phoneOnly(ctx: Ctx, group: Candidate[], reason: DidntMakeItReason, host: string): Promise<boolean> {
   const rec = group[0]!;
   const phone = group.map((r) => r.phone_e164).find((p) => p) ?? null;
   if (!phone) return dropped(ctx, group, reason);
@@ -267,7 +279,7 @@ async function phoneOnly(ctx: Ctx, group: Candidate[], reason: DidntMakeItReason
   const leadId = ok(await ctx.db.rpc("outbound_leads_add", {
     p_run_id: ctx.run.id,
     p_lead: {
-      name: rec.name, domain: rec.domain, place_record_ids: kept.map((r) => r.id), state: "skipped", reason, source_refs: sourceRefs(kept),
+      name: rec.name, domain: host, place_record_ids: kept.map((r) => r.id), state: "skipped", reason, source_refs: sourceRefs(kept),
       facts: [...facts, { kind: "phone", value: { label: "Phone", phone }, source_kind: "overture", attribution }],
     } as Json,
   }), "add the phone-only lead");
@@ -277,27 +289,38 @@ async function phoneOnly(ctx: Ctx, group: Candidate[], reason: DidntMakeItReason
   return true;
 }
 
-// True when the business is settled (dropped, or a lead); false when it is unfinished (C1: cut short; m1: the run stopped), checked again later.
-async function checkBusiness(ctx: Ctx, group: Candidate[]): Promise<boolean> {
+// N1: a business whose read was deferred is unfinished: never a verdict, never seen. With the call's time short that was the deadline; with
+// time left, the site's own Crawl-delay put its pages past the call's window. At its second deferral, in a later call, it waits as a
+// phone-only lead (the I3 path).
+async function unfinished(ctx: Ctx, group: Candidate[], id: number, host: string): Promise<boolean> {
+  return givenUp(ctx, `cut:${id}`) ? phoneOnly(ctx, group, "refused_reader", host) : false;
+}
+
+// True when the business is settled (dropped, or a lead); false when it is unfinished (C1, N1: cut short; m1: the run stopped; the DNS
+// rule: a lookup that could not tell), checked again by a later call. `id`: its lowest record id.
+async function checkBusiness(ctx: Ctx, group: Candidate[], id: number): Promise<boolean> {
   const rec = group[0]!;
   const cleaned = group.map((r) => r.drop_reason).find((r) => r !== null);
   if (cleaned) return dropped(ctx, group, cleaned);
-  // I2: the business's own site among its records; a platform's page (Facebook, Instagram, Yelp, ...) is no site of its own
+  // I2: the business's own site among its records; a shared host's page (a platform, a directory, a link page, a builder's own domain, a
+  // Google Site's origin: hosts.ts) is no site of its own
   const website = siteOf(group);
   const start = website ? normaliseAuditUrl(website) : null;
-  if (!start || isPlatformHost(new URL(start).hostname)) return dropped(ctx, group, "no_site");
+  if (!start || isSharedHost(new URL(start).hostname) || isPlatformHost(new URL(start).hostname)) return dropped(ctx, group, "no_site");
   const host = siteHost(start);
   if (restrictedLead({ name: rec.name, domain: host })) return dropped(ctx, group, "restricted_word");
 
   const { reader, state } = cutReader(ctx);
   const screened = await prescreen(start, reader, ctx.dns);
-  if (state.cut) return false;
+  if (state.cut) return unfinished(ctx, group, id, host);
   if (!screened.ok) {
     if (screened.reason === "national_brand") return dropped(ctx, group, "national_brand");
-    return screened.phoneOnly ? phoneOnly(ctx, group, "refused_reader") : dropped(ctx, group, "dead_site");
+    // the DNS rule: a lookup that timed out is asked again by a later call; the second time it stands as dead
+    if (screened.reason === "dns_unknown") return givenUp(ctx, `dns:${id}`) ? dropped(ctx, group, "dead_site") : false;
+    return screened.phoneOnly ? phoneOnly(ctx, group, "refused_reader", host) : dropped(ctx, group, "dead_site");
   }
   const pages = await readSitePages(start, reader); // never after a phone-only pre-screen (review m9)
-  if (state.cut) return false;
+  if (state.cut) return unfinished(ctx, group, id, host);
   if (pages.length === 0) return dropped(ctx, group, "dead_site");
   const phones = [...new Set(group.map((r) => r.phone_e164 && phoneKey(r.phone_e164)).filter((p): p is string => !!p))];
   const licences = group.flatMap((r) => r.licences ?? []);
@@ -306,7 +329,8 @@ async function checkBusiness(ctx: Ctx, group: Candidate[]): Promise<boolean> {
   if (!own) return dropped(ctx, group, "wrong_site");
   // the licence: its number on the site, or the licence file's number for this phone (TSBPE); no match only means no licence fact
   const licence = licences.find((l) => confirmOwnSite(pages, { licenceNumbers: [l.number], host })) ?? licences.find((l) => l.by === "phone") ?? null;
-  const { address, reason } = await addressOf(ctx, pages);
+  const { address, reason, unknown } = await addressOf(ctx, pages);
+  if (unknown && !givenUp(ctx, `dns:${id}`)) return false; // the DNS rule: no_mx stands only at the second unknown lookup
   // a published main line (R6a-6: test calls need one): the record's number, else the site's own
   const recordPhone = group.map((r) => r.phone_e164).find((p) => p) ?? null;
   const siteKey = pages.flatMap((p) => p.tel).map(phoneKey).find((k) => k !== null);
@@ -343,14 +367,16 @@ async function checkBusiness(ctx: Ctx, group: Candidate[]): Promise<boolean> {
   return true;
 }
 
-// C1 and I1: one business of a batch. False when it waits for a later batch: not started (too little time left), cut short, or a failed
-// try that is not given up yet; a given-up one is seen and counted as check_failed.
+// C1 and I1: one business of a batch, at most once a call. False when it waits for a later call: not started (too little time left), cut
+// short, a lookup that could not tell, or a failed try that is not given up yet; a given-up one is seen and counted as check_failed.
 async function tryBusiness(ctx: Ctx, group: Candidate[]): Promise<boolean> {
-  if (!timeLeft(ctx) || ctx.cut) return false;
-  const key = `place:${group[0]!.id}`;
+  const id = Math.min(...group.map((r) => r.id));
+  if (!timeLeft(ctx) || ctx.tried.has(id)) return false;
+  ctx.tried.add(id);
+  const key = `place:${id}`;
   try {
-    const settled = await checkBusiness(ctx, group);
-    if (settled) forget(ctx, key);
+    const settled = await checkBusiness(ctx, group, id);
+    if (settled) for (const kind of ["place", "cut", "dns"]) forget(ctx, `${kind}:${id}`);
     return settled;
   } catch (error) {
     const code = codeOf(error);
@@ -429,8 +455,8 @@ async function startAudit(ctx: Ctx, lead: Pick<Lead, "id" | "company_id" | "plac
   const { data: linked, error } = await ctx.db.update("outbound_leads", { state: "finding", audit_id: auditId }).eq("id", lead.id).in("state", ["kept", "finding"]).select("id");
   if (error) throw new DbError("link the light audit", error.code);
   if (!linked?.length) return; // its hold runs out and the worker reads it
-  const { cut } = await runLightAuditSite(ctx.db, auditId, ctx.reader, notAfter(ctx), ctx.zone);
-  if (cut) ctx.cut = true; // C1: queued again for the worker; the call starts nothing more
+  // C1: a read cut short is queued again for the worker; N1: the call stops only when its time is short (timeLeft, before each business)
+  await runLightAuditSite(ctx.db, auditId, ctx.reader, notAfter(ctx), ctx.zone);
 }
 
 const factOf = (facts: Fact[], kind: string): Record<string, unknown> | null => {
@@ -486,7 +512,7 @@ async function settle(ctx: Ctx) {
   const audits = new Map(((auditIds.length ? ok(await ctx.db.select("business_audits", "id, status").in("id", auditIds), "read the light audits") : []) as { id: number; status: string }[])
     .map((a) => [a.id, a.status]));
   for (const lead of leads) {
-    if (!timeLeft(ctx) || ctx.cut) break;
+    if (!timeLeft(ctx) || !(await running(ctx))) break; // m1 (re-review M6): a pause that lands during settle starts no more light audits
     const own = facts.filter((f) => f.lead_id === lead.id);
     const area = String(factOf(own, "area")?.key ?? ctx.plan.areas[ctx.plan.current]?.key ?? "unknown");
     const status = lead.audit_id === null ? null : audits.get(lead.audit_id);
@@ -510,17 +536,22 @@ async function setDay(ctx: Ctx, day: string) {
   const week = localPeriod("week", ctx.now, ctx.zone).start;
   const recent = (ok(await ctx.db.select("outbound_leads", "state").eq("run_id", ctx.run.id).gte("created_at", week), "count the week's leads") ?? []) as { state: string }[];
   const waiting = (ok(await ctx.db.select("outbound_leads", "id").eq("run_id", ctx.run.id).in("state", ["check", "kept", "finding"]), "count the leads in progress") ?? []) as unknown[];
-  const target = ctx.run.weekly_target ?? DEFAULT_WEEKLY_TARGET;
   ctx.run.find_day = day;
-  ctx.run.find_left = pullSize(target, recent.filter((l) => FINISHED_STATES.includes(l.state)).length + waiting.length);
-  // the supply left in each area from the current one on, in weeks at the run's target
-  const supply = (ok(await ctx.db.rpc("outbound_supply", { p_run_id: ctx.run.id }), "count the supply") ?? []) as { area: string; candidates: number }[];
-  const weeks = new Map(supply.map((s) => [s.area, weeksOf(Number(s.candidates), target)]));
-  ctx.plan = { ...ctx.plan, areas: ctx.plan.areas.map((a) => (weeks.has(a.key) ? { ...a, weeks: weeks.get(a.key)! } : a)) };
+  ctx.run.find_left = pullSize(ctx.run.weekly_target ?? DEFAULT_WEEKLY_TARGET, recent.filter((l) => FINISHED_STATES.includes(l.state)).length + waiting.length);
+  await countSupply(ctx);
   const warned = ctx.plan.warn;
   await movePlan(ctx, ctx.plan.areas[ctx.plan.current]?.weeks ?? 0);
   if (ctx.plan.warn !== warned) await savePlan(ctx);
   ctx.counts.supply_weeks = Math.round(ctx.plan.areas.slice(ctx.plan.current).reduce((s, a) => s + (a.weeks ?? 0), 0) * 10) / 10;
+}
+
+// The supply left in each area from the current one on, in weeks at the run's target. N2: counted again whenever the plan may move (each
+// area's weeks live only in memory), so an area that runs out in a later call moves the plan to the next area with supply, never past it.
+async function countSupply(ctx: Ctx) {
+  const target = ctx.run.weekly_target ?? DEFAULT_WEEKLY_TARGET;
+  const supply = (ok(await ctx.db.rpc("outbound_supply", { p_run_id: ctx.run.id }), "count the supply") ?? []) as { area: string; candidates: number }[];
+  const weeks = new Map(supply.map((s) => [s.area, weeksOf(Number(s.candidates), target)]));
+  ctx.plan = { ...ctx.plan, areas: ctx.plan.areas.map((a) => (weeks.has(a.key) ? { ...a, weeks: weeks.get(a.key)! } : a)) };
 }
 
 // m12: the plan's next area after `after` (null: after the current one), pulled while the current one is skipped (Texas while it is off)
@@ -537,11 +568,14 @@ async function pull(ctx: Ctx) {
   if (ctx.run.find_day !== day && hour >= FIND_HOUR) await setDay(ctx, day);
   if (ctx.run.find_day !== day) return; // a day's pull is that day's: none before 05:00, and a remainder never carries over
   let borrowed: string | null = null; // m12: a later area of the plan, while the current one is skipped
-  while (ctx.run.find_left > 0 && !ctx.capped && !ctx.cut && timeLeft(ctx)) {
+  while (ctx.run.find_left > 0 && !ctx.capped && timeLeft(ctx)) {
     if (!(await running(ctx))) return; // m1
-    const { data, error } = await ctx.db.rpc("outbound_candidates", {
-      p_run_id: ctx.run.id, p_limit: Math.min(BATCH, ctx.run.find_left), ...(borrowed ? { p_area: borrowed } : {}),
-    });
+    const area = borrowed ?? ctx.plan.areas[ctx.plan.current]?.key; // m2: by the area's key
+    if (!area) {
+      ctx.run.find_left = 0; // the plan is used up
+      return;
+    }
+    const { data, error } = await ctx.db.rpc("outbound_candidates", { p_run_id: ctx.run.id, p_limit: Math.min(BATCH, ctx.run.find_left), p_area: area });
     if (error?.code === "OB017") {
       // Texas is off (EN416): the area is skipped today (the owner sees OB017's words on the run); the plan's later areas go on
       ctx.counts.skipped = "OB017";
@@ -559,6 +593,7 @@ async function pull(ctx: Ctx) {
         if (!borrowed) return;
         continue;
       }
+      await countSupply(ctx); // N2
       await movePlan(ctx, 0); // the current area is used up
       if (ctx.plan.current >= ctx.plan.areas.length) ctx.run.find_left = 0;
       continue;
@@ -570,6 +605,7 @@ async function pull(ctx: Ctx) {
     }
     ctx.run.find_left = Math.max(0, ctx.run.find_left - settled); // C1: a business not settled stays unseen and is pulled again
     await saveCounts(ctx);
+    if (settled === 0) return; // I1: what is left of this batch waits for a later call (each business is tried once a call)
   }
 }
 
@@ -582,10 +618,14 @@ const asCounts = (v: unknown): Counts => {
   counts.total ??= sumOf(counts.areas);
   return counts;
 };
+// m2: the current area where its current_key is (outbound_run_plan_set writes it), else the number `current`, as private.outbound_plan_current
+// reads it, so a person's edit of the areas before it never moves the work
 const asPlan = (v: unknown): CoveragePlan => {
   const plan = isObject(v) ? v : {};
-  return { areas: Array.isArray(plan.areas) ? (plan.areas as CoveragePlan["areas"]) : [], current: typeof plan.current === "number" ? plan.current : 0,
-    ...(typeof plan.warn === "boolean" ? { warn: plan.warn } : {}) };
+  const areas = Array.isArray(plan.areas) ? (plan.areas as CoveragePlan["areas"]) : [];
+  const byKey = typeof plan.current_key === "string" ? areas.findIndex((a) => a.key === plan.current_key) : -1;
+  const current = byKey >= 0 ? byKey : Math.min(typeof plan.current === "number" ? plan.current : 0, areas.length);
+  return { areas, current, ...(typeof plan.warn === "boolean" ? { warn: plan.warn } : {}) };
 };
 
 export async function findDay(db: ScopedDb, runId: number, now: Date, hooks: FindHooks = {}): Promise<FindDayResult> {
@@ -603,7 +643,7 @@ export async function findDay(db: ScopedDb, runId: number, now: Date, hooks: Fin
     if (counts.today?.day !== day) counts.today = { day, pulled: 0, finished: 0, didnt: {} };
     const ctx: Ctx = {
       db, run: row, zone, now, deadline: hooks.deadline ?? Date.now() + DEFAULT_BUDGET_MS, reader: hooks.reader ?? auditServices().reader,
-      dns: hooks.dns ?? systemDns(), hooks, counts, plan: asPlan(row.coverage_plan), result, capped: false, cut: false,
+      dns: hooks.dns ?? systemDns(), hooks, counts, plan: asPlan(row.coverage_plan), result, capped: false, tried: new Set(),
     };
     try {
       await settle(ctx);

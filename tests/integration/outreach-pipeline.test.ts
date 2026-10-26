@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { PageResult, Reader } from "@/lib/business-audit/reader";
 import { auditServices } from "@/lib/business-audit/services";
-import { runAuditWorker } from "@/lib/business-audit/server";
+import { runAuditWorker, runLightAuditSite, startLightAudit } from "@/lib/business-audit/server";
 import { expireJob } from "@/lib/outreach/jobs/expire";
 import { findDay, type FindHooks } from "@/lib/outreach/pipeline";
 import type { Dns } from "@/lib/outreach/site/mx";
@@ -402,13 +402,85 @@ test("a platform page is never a business's site: no site alone, its own site wh
     place("fb1", "Page Only Air", "facebook.com", "+19415550801", { website: "https://www.facebook.com", city: "Tampa", postal: "33602" }),
     place("fb2", "Both Ways Air", "facebook.com", "+19415550802", { website: "https://www.facebook.com", city: "Tampa", postal: "33603", address: "1 Main St" }),
     place("own2", "Both Ways Air", "bothways-air.example", "+19415550802", { postal: "34236" }),
+    // fix round 2 (EN451, M5): every shared host's origin is no site, a Google Site's origin and a link page included
+    place("link", "Link Only Air", "linktr.ee", "+19415550803", { website: "https://linktr.ee", postal: "34237" }),
+    place("gsite", "Google Site Air", "sites.google.com", "+19415550804", { website: "https://sites.google.com", postal: "34238" }),
   ]);
   ownSite("bothways-air.example", "+19415550802");
+  site.html("https://sites.google.com/", page("Google Sites", `<p>Call <a href="tel:+19415550804">941-555-0804</a></p>${FILLER}`));
   const platform = await run("Platform", area);
-  const day = await findDay(scopedDb(admin, clientId), platform, MONDAY, hooks());
-  expect(day).toMatchObject({ pulled: 2, didntMakeIt: expect.objectContaining({ no_site: 1, dead_site: 0 }) });
+  const db = scopedDb(admin, clientId);
+  const day = await findDay(db, platform, MONDAY, hooks());
+  expect(day).toMatchObject({ pulled: 4, didntMakeIt: expect.objectContaining({ no_site: 3, dead_site: 0, wrong_site: 0 }) });
   expect((await leads(platform)).map((l) => l.companies.name)).toEqual(["Both Ways Air"]);
-  expect(site.asked.filter((a) => a.url.includes("facebook"))).toEqual([]);
+  expect(site.asked.filter((a) => /facebook|linktr|sites\.google/.test(a.url))).toEqual([]);
+  // M4: the first Facebook-only business left no Facebook key in the seen ledger, so another one found later is still checked
+  expect(seen("facebook.com")).toBe(0);
+  places(area, [place("fb3", "Page Three Air", "facebook.com", "+19415550805", { website: "https://www.facebook.com", postal: "34239" })]);
+  ok(await admin.from("outbound_runs").update({ coverage_plan: { areas: [{ key: area, name: "Tampa Bay", state: "FL" }], current: 0 }, find_left: 5 } as never)
+    .eq("id", platform).select("id"), "the area again"); // the first call used the area up
+  expect(await findDay(db, platform, MONDAY, hooks())).toMatchObject({ pulled: 1, didntMakeIt: expect.objectContaining({ no_site: 1 }) });
+});
+
+// N3 (I2 across batches): a business whose no-site or platform record comes before its own-site record, in another batch, is read at its
+// own site: the candidates bring each record's unseen twins (the same number, the same own domain).
+test("a business's records in different batches settle together: its own site is read, never hidden by its no-site or platform record", { timeout: 120_000 }, async () => {
+  const area = `r6a5-split-${stamp}`;
+  areas.push(area);
+  places(area, [
+    place("split1", "Split Air", null, "+19415551001"),
+    place("split2", "Split Page Air", "facebook.com", "+19415551002", { website: "https://www.facebook.com", postal: "34231" }),
+    place("split3", "Split Air", "split-air.example", "+19415551001", { postal: "34232" }),
+    place("split4", "Split Page Air", "splitpage-air.example", "+19415551002", { postal: "34233" }),
+  ]);
+  ownSite("split-air.example", "+19415551001");
+  ownSite("splitpage-air.example", "+19415551002");
+  // two candidates a batch: the first two records only, without their twins, under the old reading
+  const split = await run("Split", area, "FL", { find_day: "2026-10-26", find_left: 2 });
+  const day = await findDay(scopedDb(admin, clientId), split, MONDAY, hooks());
+  expect(day).toMatchObject({ pulled: 2, didntMakeIt: expect.objectContaining({ no_site: 0 }) });
+  const rows = await leads(split);
+  expect(rows.map((l) => `${l.companies.name}:${l.state}`).sort()).toEqual(["Split Air:finding", "Split Page Air:finding"]);
+  const websites = ok(await admin.from("lead_facts").select("value").in("lead_id", rows.map((l) => l.id)).eq("kind", "website"), "their websites")
+    .map((f) => (f.value as { url: string }).url).sort();
+  expect(websites).toEqual(["https://split-air.example/", "https://splitpage-air.example/"]);
+});
+
+// N2: an area that runs out in any call of the day moves the plan to the next area, whose supply is counted again first, and the next area
+// is pulled in the same call (spec step 12).
+test("an area that runs out after the day's first call moves the plan to the next area, which is pulled", { timeout: 60_000 }, async () => {
+  const first = `r6a5-n2a-${stamp}`;
+  const next = `r6a5-n2b-${stamp}`;
+  areas.push(first, next);
+  places(first, [place("n2a", "First Pipes", null, "+19415551101", { category: "plumbing" })]); // no site
+  places(next, [place("n2b", "Second Pipes", null, "+19415551102", { category: "plumbing", postal: "34231" })]);
+  const two = await run("Two areas", first, "FL", {
+    find_day: "2026-10-26", find_left: 5,
+    coverage_plan: { areas: [{ key: first, name: "First", state: "FL" }, { key: next, name: "Next", state: "FL" }], current: 0 },
+  });
+  const day = await findDay(scopedDb(admin, clientId), two, MONDAY, hooks());
+  expect(day).toMatchObject({ pulled: 2, didntMakeIt: expect.objectContaining({ no_site: 2 }) });
+  expect(ok(await admin.from("outbound_runs").select("coverage_plan").eq("id", two).single(), "the run").coverage_plan).toMatchObject({ current: 2 });
+});
+
+// m2: the current area by its key: a person who removes an area before it never moves the work onto the next one, and the plan still
+// moves on to the area after it when it runs out.
+test("a person's edit of the areas before the current one never moves the work", { timeout: 60_000 }, async () => {
+  const keys = ["k1", "k2", "k3"].map((k) => `r6a5-m2${k}-${stamp}`);
+  areas.push(...keys);
+  keys.forEach((key, i) => places(key, [place(`m2${i}`, `Edit Pipes ${i}`, null, `+1941555120${i}`, { category: "plumbing", postal: `3427${i}` })]));
+  const edited = await run("Edited", keys[0]!, "FL", { coverage_plan: { areas: keys.map((key, i) => ({ key, name: `Area ${i}`, state: "FL" })), current: 0 } });
+  const db = scopedDb(admin, clientId);
+  expect((await db.rpc("outbound_run_plan_set", { p_run_id: edited, p_area_key: keys[1]!, p_warn: false })).error).toBeNull(); // the plan moves to the second area
+  const plan = ok(await admin.from("outbound_runs").select("coverage_plan").eq("id", edited).single(), "the plan").coverage_plan as { areas: unknown[] };
+  ok(await admin.from("outbound_runs").update({ coverage_plan: { ...plan, areas: plan.areas.slice(1) }, find_day: "2026-10-26", find_left: 5 } as never).eq("id", edited)
+    .select("id"), "a person removes the first area");
+  const day = await findDay(db, edited, MONDAY, hooks());
+  expect(day.pulled).toBe(2); // the second area's business, then the third's
+  // (no sites: their numbers are their seen keys) the first area's business, removed with its area, was never pulled
+  const keyed = (phone: string) => (superuserQuery(`select count(*)::int as n from public.outbound_seen where client_id = ${clientId} and key_kind = 'phone'
+    and key_hash = private.outbound_seen_hash('phone', ${lit(phone)})`) as { n: number }[])[0]!.n;
+  expect([keyed('+19415551200'), keyed('+19415551201'), keyed('+19415551202')]).toEqual([0, 1, 1]);
 });
 
 // C1: the deadline is checked before each business, and a business it cuts short is unfinished: never skipped or counted, never in the seen
@@ -416,7 +488,7 @@ test("a platform page is never a business's site: no site alone, its own site wh
 test("a business the deadline cuts short is unfinished, never skipped or seen, and is checked again later", { timeout: 240_000 }, async () => {
   const area = `r6a5-cut-${stamp}`;
   areas.push(area);
-  const names = ["One", "Two", "Three", "Four", "Five", "Six"];
+  const names = ["One", "Two", "Three", "Four", "Five", "Six", "Seven"];
   const host = (n: string) => `${n.toLowerCase()}-air.example`;
   places(area, names.map((n, i) => place(`cut${i}`, `${n} Air`, host(n), `+1941555030${i}`, { postal: `3424${i}` })));
   for (const [i, n] of names.entries()) ownSite(host(n), `+1941555030${i}`, { extra: '<p><a href="/services">Our services</a></p>' });
@@ -427,27 +499,65 @@ test("a business the deadline cuts short is unfinished, never skipped or seen, a
   const first = await findDay(db, cut, MONDAY, hooks({ deadline: Date.now() + 50_000 }));
   expect(first.pulled).toBe(4);
   expect((await leads(cut)).map((l) => l.companies.name).sort()).toEqual(["Four Air", "One Air", "Three Air", "Two Air"]);
-  expect(seen(host("Five")) + seen(host("Six"))).toBe(0);
-  // reads cut short: Five's contact page (the finder's own read), Six's services page (only its light audit reads it)
-  const second = await findDay(db, cut, MONDAY, hooks({ reader: deferring(new Set(["https://five-air.example/contact-us", "https://six-air.example/services"])) }));
+  expect(seen(host("Five")) + seen(host("Six")) + seen(host("Seven"))).toBe(0);
+  // reads cut short: Five's contact page (the finder's own read), Six's services page (only its light audit reads it), Seven's home page
+  // (the pre-screen's)
+  const second = await findDay(db, cut, MONDAY, hooks({
+    reader: deferring(new Set(["https://five-air.example/contact-us", "https://six-air.example/services", "https://seven-air.example/"])),
+  }));
   expect(second).toMatchObject({ pulled: 1, finished: 0 });
   expect(Object.values(second.didntMakeIt).every((n) => n === 0)).toBe(true); // nothing failed or skipped
-  expect(seen(host("Five"))).toBe(0);
+  expect(seen(host("Five")) + seen(host("Seven"))).toBe(0);
   const six = byName(await leads(cut))["Six Air"]!;
   expect(six.state).toBe("finding");
   const checks = superuserQuery(`select status, attempts, locked_until from public.business_audit_checks where audit_id = ${six.audit_id}
     and check_key in ('search', 'booking', 'tools', 'offers', 'basics', 'industry', 'social')`) as { status: string; attempts: number; locked_until: string | null }[];
   expect(checks.length).toBeGreaterThan(0);
   expect(checks.every((c) => c.status === "queued" && c.attempts === 0 && c.locked_until === null)).toBe(true); // for the worker, never a verdict
-  // a later call checks Five again; the worker reads Six's site; every business finishes
-  expect(await findDay(db, cut, MONDAY, hooks())).toMatchObject({ pulled: 1 });
+  // a later call checks Five and Seven again; the worker reads Six's site; every business finishes
+  expect(await findDay(db, cut, MONDAY, hooks())).toMatchObject({ pulled: 2 });
   await worker();
   await findDay(db, cut, MONDAY, hooks());
   expect((await leads(cut)).map((l) => `${l.companies.name}:${l.state}`).sort()).toEqual(names.map((n) => `${n} Air:ready`).sort());
 });
 
-// I1: a permanent error marks that lead with its reason and the run goes on; a business whose check throws is tried at most twice, then
-// counted and seen.
+// C1 (fix round 2, re-review M1): with less than a whole read's time left a light audit claims nothing and reads nothing: its checks wait,
+// untouched, for the worker.
+test("a light audit with too little time left claims nothing and reads nothing", { timeout: 60_000 }, async () => {
+  ownSite("short-air.example", "+19415551301");
+  const company = ok(await admin.from("companies").insert({ client_id: clientId, name: "Short Air", domain: "short-air.example" }).select("id").single(), "a company").id;
+  const db = scopedDb(admin, clientId);
+  const audit = await startLightAudit(db, { companyId: company, url: "https://short-air.example/", packKey: "hvac" });
+  expect(await runLightAuditSite(db, audit, auditServices().reader, Date.now() + 20_000, "America/New_York")).toEqual({ saved: 0, cut: true });
+  const checks = superuserQuery(`select status, attempts, locked_until from public.business_audit_checks where audit_id = ${audit}`) as { status: string; attempts: number; locked_until: string | null }[];
+  expect(checks.length).toBeGreaterThan(0);
+  expect(checks.every((c) => c.status === "queued" && c.attempts === 0 && c.locked_until === null)).toBe(true);
+  expect(site.asked.filter((a) => a.url.includes("short-air"))).toEqual([]);
+});
+
+// N1: a site whose Crawl-delay puts its pages past any call's window is not a deadline cut: the call goes on with the other businesses, and
+// at its second deferral, in a later call, the slow site waits as a phone-only lead. Its reads stop at the call's deadline: never slept through.
+test("a site with a long Crawl-delay never stalls the run and becomes a phone-only lead at its second call", { timeout: 120_000 }, async () => {
+  const area = `r6a5-slow-${stamp}`;
+  areas.push(area);
+  const names = ["Slow", "Fast One", "Fast Two", "Fast Three", "Fast Four", "Fast Five"];
+  const host = (n: string) => `${n.toLowerCase().replace(" ", "")}-air.example`;
+  places(area, names.map((n, i) => place(`slow${i}`, `${n} Air`, host(n), `+1941555140${i}`, { postal: `3428${i}` })));
+  for (const [i, n] of names.entries()) ownSite(host(n), `+1941555140${i}`);
+  site.pages.set("https://slow-air.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: *\nCrawl-delay: 300\nAllow: /\n" });
+  const slow = await run("Slow", area);
+  const db = scopedDb(admin, clientId);
+  const first = await findDay(db, slow, MONDAY, hooks());
+  expect(first.pulled).toBe(5); // the five others, though the slow one opened the first group of four
+  expect(seen("slow-air.example")).toBe(0);
+  expect(byName(await leads(slow))["Slow Air"]).toBeUndefined();
+  const second = await findDay(db, slow, MONDAY, hooks());
+  expect(second).toMatchObject({ pulled: 1, didntMakeIt: expect.objectContaining({ refused_reader: 1 }) });
+  expect(byName(await leads(slow))["Slow Air"]).toMatchObject({ state: "skipped", reason: "refused_reader", audit_id: null });
+});
+
+// I1: a permanent error marks that lead with its reason and the run goes on; a business whose check throws is tried at most twice, the
+// second time in a later call (never seconds apart), then counted and seen.
 test("a lead whose light audit cannot start is skipped, a throwing business is tried twice, and the run goes on", { timeout: 120_000 }, async () => {
   const area = `r6a5-err-${stamp}`;
   areas.push(area);
@@ -472,8 +582,12 @@ test("a lead whose light audit cannot start is skipped, a throwing business is t
     throw new Error("socket closed");
   });
   const day = await findDay(db, errors, MONDAY, hooks({ reader }));
-  expect(day.didntMakeIt).toMatchObject({ check_failed: 2 });
-  expect(shaky).toBe(2); // tried twice, then given up
+  expect(day.didntMakeIt).toMatchObject({ check_failed: 1 }); // the lead, at once (a permanent error)
+  expect(shaky).toBe(1); // once in this call
+  expect(seen("shaky-air.example")).toBe(0);
+  const later = await findDay(db, errors, MONDAY, hooks({ reader }));
+  expect(later.didntMakeIt).toMatchObject({ check_failed: 1 });
+  expect(shaky).toBe(2); // tried again by the later call, then given up
   expect(seen("shaky-air.example")).toBeGreaterThan(0);
   const rows = byName(await leads(errors));
   expect(rows["Under Score Air"]).toMatchObject({ state: "skipped", reason: "check_failed" });
@@ -485,9 +599,14 @@ test("a lead whose light audit cannot start is skipped, a throwing business is t
 test("a person's skip made while the finder starts a kept lead's light audit stays a skip", { timeout: 120_000 }, async () => {
   const area = `r6a5-keep-${stamp}`;
   areas.push(area);
-  places(area, [place("k1", "Keep One Air", "keepone-air.example", "+19415550501"), place("k2", "Keep Two Air", "keeptwo-air.example", "+19415550502", { postal: "34261" })]);
+  places(area, [place("k1", "Keep One Air", "keepone-air.example", "+19415550501"), place("k2", "Keep Two Air", "keeptwo-air.example", "+19415550502", { postal: "34261" }),
+    place("k3", "Keep Three Air", "keepthree-air.example", "+19415550503", { postal: "34262" })]);
   ownSite("keepone-air.example", "+19415550501");
   ownSite("keeptwo-air.example", "+19415550502");
+  ownSite("keepthree-air.example", "+19415550503");
+  // the third business's site asked not to be read: its light audit start answers BA002 and the finder skips it (opted out), unless a person
+  // decided it first (fix round 2, re-review M2)
+  ok(await admin.from("business_audit_optouts").insert({ agency_id: fx.agencyId, domain: "keepthree-air.example" }).select("id"), "an opt-out");
   const keep = await run("Keep", area);
   const db = scopedDb(admin, clientId);
   const add = async (sourceId: string, name: string, host: string) => ok(await db.rpc("outbound_leads_add", { p_run_id: keep, p_lead: { name, domain: host,
@@ -496,20 +615,76 @@ test("a person's skip made while the finder starts a kept lead's light audit sta
   "add a lead") as number;
   const one = await add("k1", "Keep One Air", "keepone-air.example");
   const two = await add("k2", "Keep Two Air", "keeptwo-air.example");
-  ok(await admin.from("outbound_leads").update({ state: "kept" }).in("id", [one, two]).select("id"), "a person keeps both");
-  // the person skips the second while the finder reads the first one's site for its light audit
+  const three = await add("k3", "Keep Three Air", "keepthree-air.example");
+  ok(await admin.from("outbound_leads").update({ state: "kept" }).in("id", [one, two, three]).select("id"), "a person keeps all three");
+  // the person skips the second and the third while the finder reads the first one's site for its light audit
   let skipped = false;
+  const skip = async (id: number) => expect((await owner.client.rpc("outbound_lead_decide", { p_client_id: clientId, p_lead_id: id, p_decision: "skip", p_reason: "not_our_kind",
+    p_note: null as unknown as string, p_licence_board: null as unknown as string, p_licence_number: null as unknown as string })).error).toBeNull();
   const reader = deferring(new Set(), async (url) => {
     if (skipped || !url.startsWith("https://keepone-air.example")) return;
     skipped = true;
-    expect((await owner.client.rpc("outbound_lead_decide", { p_client_id: clientId, p_lead_id: two, p_decision: "skip", p_reason: "not_our_kind",
-      p_note: null as unknown as string, p_licence_board: null as unknown as string, p_licence_number: null as unknown as string })).error).toBeNull();
+    await skip(two);
+    await skip(three);
   });
-  await findDay(db, keep, MONDAY, hooks({ reader }));
+  const day = await findDay(db, keep, MONDAY, hooks({ reader }));
   expect(skipped).toBe(true);
   const rows = Object.fromEntries((await leads(keep)).map((l) => [l.id, l]));
   expect(rows[one]).toMatchObject({ state: "finding" });
   expect(rows[two]).toMatchObject({ state: "skipped", audit_id: null });
+  expect(rows[three]).toMatchObject({ state: "skipped", reason: null }); // the person's skip, not the finder's "opted out"
+  expect(day.didntMakeIt.opted_out).toBe(0);
+});
+
+// m1 (re-review M6): a pause that lands during settle starts no more light audits in that call.
+test("a pause that lands during settle starts no more light audits", { timeout: 120_000 }, async () => {
+  const area = `r6a5-settle-pause-${stamp}`;
+  areas.push(area);
+  places(area, [place("sp1", "Pause One Air", "pauseone-air.example", "+19415551501"), place("sp2", "Pause Two Air", "pausetwo-air.example", "+19415551502", { postal: "34263" })]);
+  ownSite("pauseone-air.example", "+19415551501");
+  ownSite("pausetwo-air.example", "+19415551502");
+  const pausing = await run("Pausing", area);
+  const db = scopedDb(admin, clientId);
+  const add = async (sourceId: string, name: string, host: string) => ok(await db.rpc("outbound_leads_add", { p_run_id: pausing, p_lead: { name, domain: host,
+    place_record_ids: [placeId(sourceId)], state: "check", facts: [{ kind: "website", value: { label: "Website", url: `https://${host}/` }, source_kind: "site" },
+      { kind: "trade", value: { label: "Trade", trade: "hvac" }, source_kind: "overture" }, { kind: "area", value: { label: "Area", key: area, name: "Sarasota" }, source_kind: "overture" }] } }),
+  "add a lead") as number;
+  const one = await add("sp1", "Pause One Air", "pauseone-air.example");
+  const two = await add("sp2", "Pause Two Air", "pausetwo-air.example");
+  ok(await admin.from("outbound_leads").update({ state: "kept" }).in("id", [one, two]).select("id"), "a person keeps both");
+  const reader = deferring(new Set(), async () => {
+    ok(await admin.from("outbound_runs").update({ status: "paused" }).eq("id", pausing).select("id"), "a person pauses the run");
+  });
+  await findDay(db, pausing, MONDAY, hooks({ reader }));
+  const rows = Object.fromEntries((await leads(pausing)).map((l) => [l.id, l]));
+  expect(rows[one]!.audit_id).not.toBeNull();
+  expect(rows[two]).toMatchObject({ state: "kept", audit_id: null });
+});
+
+// The DNS rule (EN451): a lookup that times out is asked again by a later call before a business is set aside for a year as dead or
+// without mail; a second timeout settles it.
+test("a lookup that times out is asked again by a later call before a business is set aside as dead or without mail", { timeout: 120_000 }, async () => {
+  const area = `r6a5-dns-${stamp}`;
+  areas.push(area);
+  places(area, [place("fog", "Fog Air", "fog-air.example", "+19415551601"), place("mist", "Mist Air", "mist-air.example", "+19415551602", { postal: "34264" })]);
+  ownSite("fog-air.example", "+19415551601");
+  ownSite("mist-air.example", "+19415551602");
+  const timeout = () => Promise.reject(Object.assign(new Error("query ETIMEOUT"), { code: "ETIMEOUT" }));
+  let mistAnswers = false;
+  const cloudy: Dns = {
+    resolve4: async (h) => (h === "fog-air.example" ? timeout() : ["192.0.2.10"]),
+    resolve6: async (h) => (h === "fog-air.example" ? timeout() : []),
+    resolveMx: async (h) => (h === "mist-air.example" && !mistAnswers ? timeout() : dns.resolveMx(h)),
+  };
+  const foggy = await run("Foggy", area);
+  const db = scopedDb(admin, clientId);
+  const first = await findDay(db, foggy, MONDAY, hooks({ dns: cloudy }));
+  expect(first.pulled).toBe(0);
+  expect(seen("fog-air.example") + seen("mist-air.example")).toBe(0);
+  mistAnswers = true;
+  const second = await findDay(db, foggy, MONDAY, hooks({ dns: cloudy }));
+  expect(second).toMatchObject({ pulled: 2, didntMakeIt: expect.objectContaining({ dead_site: 1, no_mx: 0 }) });
+  expect(byName(await leads(foggy))["Mist Air"]).toMatchObject({ state: "finding", email: "office@mist-air.example" });
 });
 
 // m1: a pause that lands during a call: no lead is added after it, the business in progress waits unseen, and no later batch is read.
