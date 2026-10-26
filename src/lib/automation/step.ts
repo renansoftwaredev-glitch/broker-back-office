@@ -24,6 +24,7 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { AI_TIMEOUT_MS, AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
+import { demoFactCheck } from "@/lib/outreach/fact-check";
 import { CompanyFactError } from "@/lib/outreach/company-facts";
 import { actionSpec, type AiInputKey, aiLabels, aiTag } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
@@ -1102,7 +1103,9 @@ async function aiFailed(ctx: StepContext, node: ActionNode, spec: ActionSpec, fa
 // as it comes) and put the draft's newest revision in the draft vars for the approval after it, which only outreach_draft_approve decides
 // (enrollment_approve refuses it, OB025). A second call starts only with time for it before the platform stops the tick (AI_TIMEOUT_MS
 // inside ROUTE_SLACK_MS past the claims' deadline); else the run holds a minute and resumes at attempt 2. A demo agency's draft is written
-// without the model (review M4; runAi's demo rule). Logs keep codes, ids, the model and token counts, never a prompt, a fact or a draft.
+// without the model (review M4; runAi's demo rule), and its Fact check answers without it too (R6b-3). Task R6b-3: each written draft's
+// Fact check ends by the same limit (factDeadline), else it is unavailable (fail closed). Logs keep codes, ids, the model and token counts,
+// never a prompt, a fact or a draft.
 const ROUTE_SLACK_MS = 20_000; // the engine route's 60 s, less the 35 s of claims, less 5 s to write the result
 async function runOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
   const { run } = ctx;
@@ -1128,7 +1131,7 @@ async function runOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   try {
     const context = await outreachContext(ctx.db, leadId, step, { now: new Date(ctx.now) });
     if (ctx.demo) {
-      const result = await runChecks({ structure: demoStructure(context), ...context });
+      const result = await runChecks({ structure: demoStructure(context), ...context, fact: demoFactCheck });
       await saveCheck(ctx.db, { leadId, key, result });
       draft = { subject: result.rendered!.subject, body: result.rendered!.body };
     } else {
@@ -1143,6 +1146,7 @@ async function runOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec,
         client: ctx.providers.ai,
         spend: (usage) => aiSpent(ctx, usage),
         canRetry: () => deadline === undefined || Date.now() + AI_TIMEOUT_MS <= deadline + ROUTE_SLACK_MS,
+        factDeadline: deadline === undefined ? undefined : deadline + ROUTE_SLACK_MS,
         beforeFirstCall: () => takeReply(ctx, facts),
         log: { info: (message: string, detail: unknown) => ctx.log.info?.(`engine: ${message}`, detail) },
         ids: { runId: run.id, nodeId: node.id, clientId: run.client_id },

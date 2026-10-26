@@ -61,7 +61,8 @@ export type RenderCtx = {
 
 export type RenderedDraft = {
   subject: string;
-  sentences: { text: string; paragraph: number }[]; // in the structure's order, NFC
+  subjectFacts: string[] | null; // Task R6b-3: the fact ids a fact-bound subject states (null: a library subject), for the Fact check
+  sentences: { text: string; paragraph: number; facts: string[] | null }[]; // in the structure's order, NFC; facts: as subjectFacts
   body: string; // exactly what is sent above the footer: sentences joined by spaces, paragraphs by a blank line
   footer: string | null; // null when a part is missing: the sender, company_name, the postal address, the site or a day the site was read
   companyName: string | null;
@@ -93,13 +94,14 @@ export function renderDraft(s: DraftStructure, sheet: FactSheet, ctx: RenderCtx)
     const phrase = "phrase" in sentence ? phraseOf(sentence.phrase) : null;
     if (i > 0 && (previous?.greeting || previous?.closing || phrase?.closing)) paragraph += 1;
     previous = phrase;
-    return { text: ("phrase" in sentence ? phraseText(sentence) : sentence.text).normalize("NFC"), paragraph };
+    return { text: ("phrase" in sentence ? phraseText(sentence) : sentence.text).normalize("NFC"), paragraph, facts: "facts" in sentence ? sentence.facts : null };
   });
   const paragraphs: string[][] = [];
   for (const { text, paragraph: p } of sentences) if (text) (paragraphs[p] ??= []).push(text);
   const company = sheet.company.find((f) => f.id === "company_name")?.value ?? null;
   return {
     subject,
+    subjectFacts: "facts" in s.subject ? s.subject.facts : null,
     sentences,
     body: paragraphs.filter(Boolean).map((p) => p.join(" ")).join("\n\n"),
     footer: footer(sheet, ctx, company)?.normalize("NFC") ?? null,

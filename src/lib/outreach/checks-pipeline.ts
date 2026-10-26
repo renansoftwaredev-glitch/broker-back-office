@@ -1,10 +1,12 @@
 // Task R6b-1 (EN428 C4, C5; fix round 1, Ruling EN444): the checks seam, owned by lane 2. R6b-2 calls runChecks from the engine's ai_draft
-// step (src/lib/automation/step.ts) and stores the result with saveCheck; R6b-3 fills the Fact check in runChecks. A check is passed only when
-// the Rules check passed and the Fact check says supported (outreach_checks.passed, computed in SQL), so nothing is sendable while the Fact
-// check is pending.
+// step (src/lib/automation/step.ts) and stores the result with saveCheck. Task R6b-3: runChecks runs the Fact check its caller hands in
+// (fact-check.ts; the writer's, a person's save, a demo's) on a draft the Rules check passed. A check is passed only when the Rules check passed
+// and the Fact check says supported (outreach_checks.passed, computed in SQL): a Fact check that did not run (pending, stored as null) or
+// could not (unavailable) is never passed.
 import { DbError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import type { FactCheck } from "./fact-check";
 import type { FactSheet } from "./fact-sheet";
 import { type CheckCtx, type RuleProblem, rulesCheck } from "./rules-check";
 import { contentSha256, type DraftStructure, draftStructureSchema, type RenderCtx, type RenderedDraft, renderDraft } from "./structure";
@@ -15,16 +17,19 @@ export type ChecksResult = { structure: DraftStructure | null; rendered: Rendere
 
 /**
  * Validates the writer's output (review M3: malformed output is a STRUCTURE refusal, never an exception), renders it and runs the Rules
- * check; the Fact check stays "pending" until R6b-3.
+ * check, then `fact` (R6b-3) when the Rules check passed: a refused draft is never passed whatever the Fact check says, and its retry or a
+ * person's edit is checked again, so no call is spent on it. Without `fact` the Fact check stays "pending".
  */
-export async function runChecks(input: { structure: unknown; sheet: FactSheet; ctx: CheckCtx; render: RenderCtx }): Promise<ChecksResult> {
+export async function runChecks(input: { structure: unknown; sheet: FactSheet; ctx: CheckCtx; render: RenderCtx; fact?: FactCheck }): Promise<ChecksResult> {
   const parsed = draftStructureSchema.safeParse(input.structure);
   if (!parsed.success) {
     const rules = parsed.error.issues.map((i): RuleProblem => ({ code: "STRUCTURE", at: "draft", message: i.message }));
     return { structure: null, rendered: null, rules, fact: "pending", factReasons: [] };
   }
   const rendered = renderDraft(parsed.data, input.sheet, input.render);
-  return { structure: parsed.data, rendered, rules: rulesCheck(parsed.data, rendered, input.sheet, input.ctx), fact: "pending", factReasons: [] };
+  const rules = rulesCheck(parsed.data, rendered, input.sheet, input.ctx);
+  const fact = rules.length === 0 && input.fact ? await input.fact(input.sheet, rendered) : null;
+  return { structure: parsed.data, rendered, rules, fact: fact?.result ?? "pending", factReasons: fact?.reasons ?? [] };
 }
 
 /** Which draft a check is for: a lead's first email (before it has an enrollment), an engine step, or the answer to a reply. */

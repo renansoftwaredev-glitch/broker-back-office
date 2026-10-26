@@ -175,7 +175,7 @@ type Answered = { raw: unknown; usage: AiUsage; out: { model: string; tokens: { 
 // One call with structured output (the documented form: output_config.format from the zod schema, no beta header for it): the answer's JSON,
 // not yet checked against the schema, and what the call cost. A refusal (stop_reason first), a cut-off or unreadable answer and an API
 // failure throw AiError, with the usage of a billed call.
-async function ask(p: { client?: Anthropic; model: string; system: string; data: string; schema: z.ZodType; maxTokens: number }): Promise<Answered> {
+async function ask(p: { client?: Anthropic; model: string; system: string; data: string; schema: z.ZodType; maxTokens: number; timeoutMs?: number }): Promise<Answered> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!aiConfigured(p.client)) throw new AiError("AI_NOT_CONFIGURED");
   // the engine's own retry ladder decides when to try again, so the SDK does not retry; a minute is the most a step waits for an answer
@@ -198,7 +198,7 @@ async function ask(p: { client?: Anthropic; model: string; system: string; data:
       output_config: { effort: "low", format: betaZodOutputFormat(p.schema) },
       ...(p.model !== "claude-haiku-5-5" && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       stream: false,
-    });
+    }, p.timeoutMs === undefined ? undefined : { timeout: p.timeoutMs, maxRetries: 0 }); // Task R6b-3: a caller's own time limit, never retried
   } catch (error) {
     throw apiFailure(error);
   }
@@ -222,15 +222,16 @@ const STRUCTURED_MAX_TOKENS = 8_192;
 /**
  * The outreach kinds (Task R6b-2): one call on Trifecta's key whose answer is the caller's schema (outreach_draft: R6b-1's draft structure;
  * fact_check: R6b-3's verdicts), validated here before it is used (AI_BAD_OUTPUT otherwise, its cost kept on the error). The caller writes the
- * whole system prompt; `input` is the data, JSON, sent inside input tags. Nothing is logged here.
+ * whole system prompt; `input` is the data, JSON, sent inside input tags. `timeoutMs` (R6b-3): that call's own time limit, with no retry,
+ * whichever client makes it (a timeout is AI_NO_ANSWER). Nothing is logged here.
  */
-export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic }): Promise<{
+export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number }): Promise<{
   output: T;
   model: string;
   tokens: { input: number; output: number };
   costMicrocents: number;
 }> {
-  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data: step.input, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS });
+  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data: step.input, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs });
   const parsed = step.schema.safeParse(answered.raw);
   if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);
   return { ...answered.out, output: parsed.data };

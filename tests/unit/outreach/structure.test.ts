@@ -69,11 +69,12 @@ test("the renderer fills the slots, lays out greeting, body and close, and build
   const r = renderDraft(valid, sheet, RENDER);
   expect(r.subject).toBe("About the Harbor Air website");
   expect(r.sentences).toEqual([
-    { text: "Hi Harbor Air team,", paragraph: 0 },
-    { text: "I'm Dana at Trifecta.", paragraph: 1 },
-    { text: "On the 7 pages we read on your site on Oct 25, there was no way to book online.", paragraph: 1 },
-    { text: "If it would help, just reply to this email.", paragraph: 2 },
+    { text: "Hi Harbor Air team,", paragraph: 0, facts: null },
+    { text: "I'm Dana at Trifecta.", paragraph: 1, facts: null },
+    { text: "On the 7 pages we read on your site on Oct 25, there was no way to book online.", paragraph: 1, facts: ["finding:5001"] },
+    { text: "If it would help, just reply to this email.", paragraph: 2, facts: null },
   ]);
+  expect(r.subjectFacts).toBeNull(); // Task R6b-3: a library subject states no fact of its own
   expect(r.body).toBe("Hi Harbor Air team,\n\nI'm Dana at Trifecta. On the 7 pages we read on your site on Oct 25, there was no way to book online.\n\nIf it would help, just reply to this email.");
   expect(r.footer).toBe(
     "Dana Reyes, Trifecta, 100 Example Way, Tampa, FL 33602. This is a sales email from Trifecta. Why you got it: we looked at harbor-air.example on Oct 25, 2026. " +

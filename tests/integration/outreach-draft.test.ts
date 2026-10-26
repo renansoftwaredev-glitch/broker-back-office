@@ -74,7 +74,7 @@ const checkOf = async (id: number) =>
     .eq("id", id).single(), "read the check");
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const codes = (problems: Json) => (problems as { code: string }[]).map((p) => p.code);
-// stands in for R6b-3's Fact check, which will write it
+// sets the Fact check's result by hand (the mock's queue answers the writer; R6b-3's own tests answer the Fact check, outreach-fact-check.test.ts)
 const supported = async (id: number) => ok(await admin.from("outreach_checks").update({ fact_result: "supported" }).eq("id", id).select("id"), "the Fact check supports it");
 const runsOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, node_id, vars, wait, error_code, next_run_at").eq("workflow_id", workflowId).order("id"), "read the runs");
 const failedLines = async (workflowId: number) =>
@@ -206,18 +206,19 @@ test("H3: an unbound sentence twice is a refused check after exactly 2 calls, th
   expect(mock.requests.length - before).toBe(2);
 });
 
-test("H3: a valid structure is one call, the Rules check passed, the Fact check not run, so not passed; its text is its hash's", async () => {
+test("H3: a valid structure is one writer call, the Rules check passed; the Fact check's two calls answer outside its schema, so unavailable, not passed; its text is its hash's", async () => {
   answers(valid(main));
   const before = mock.requests.length;
   const { checkId } = await draftOutreachForLead(db(), main.leadId, 1);
-  expect(mock.requests.length - before).toBe(1);
+  // Task R6b-3: the Fact check runs once the Rules check passed (the queue's next answers are drafts, which its schema refuses)
+  expect(mock.requests.slice(before).map((r) => r.model)).toEqual(["claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5"]);
   const check = await checkOf(checkId);
-  expect([check.revision, check.rules_result, check.fact_result, check.passed, check.sender_id, check.company_name]).toEqual([1, "passed", null, false, owner.id, "Trifecta"]);
+  expect([check.revision, check.rules_result, check.fact_result, check.passed, check.sender_id, check.company_name]).toEqual([1, "passed", "unavailable", false, owner.id, "Trifecta"]);
   expect(check.subject).toBe("About the Harbor Air website");
   expect(check.body).toBe("Hi Maria,\n\nI'm Dana at Trifecta. Your site has no way to book online.\n\nIf it would help, just reply to this email.");
   expect(check.content_sha256).toBe(sha(`${check.subject}\n\n${check.body}`));
-  // the input names facts by id and offers only the phrases this lead can take
-  const input = JSON.parse(JSON.parse(mock.bodies.at(-1)!).messages[0].content.replace(/^<input>\n|\n<\/input>$/g, "")) as { facts: { id: string }[]; phrases: { id: string }[] };
+  // the writer's input names facts by id and offers only the phrases this lead can take
+  const input = JSON.parse(bodies(before)[0]!.messages[0]!.content.replace(/^<input>\n|\n<\/input>$/g, "")) as { facts: { id: string }[]; phrases: { id: string }[] };
   expect(input.facts.map((f) => f.id)).toEqual([`finding:${main.findingId}`]);
   expect(input.phrases.map((p) => p.id)).toEqual(["intro", "greet_team", "greet_name", "close_reply"]); // no offer, no local intro, no follow-up yet
   expect(callsOf(main.leadId).map((c) => [c.attempt, c.outcome, c.check_id])).toEqual([[1, "passed", checkId]]);
@@ -229,7 +230,8 @@ test("H3 (review T6): an answer outside the structure is retried once, told why,
   answers({ subject: "not a structure" }, valid(lead));
   const before = mock.requests.length;
   const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
-  expect(mock.requests.length - before).toBe(2);
+  // 2 writer calls, then the passed draft's Fact check (Task R6b-3)
+  expect(mock.requests.slice(before).map((r) => r.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5"]);
   const [first, second] = bodies(before);
   expect(first!.messages[0]!.content).not.toContain('"problems"');
   expect(second!.messages[0]!.content).toContain('"problems"');
@@ -326,7 +328,9 @@ test("steps 2 and 3: the engine drafts in at most 2 calls into the approval; a p
   const revision = await checkOf(edited.checkId);
   expect([revision.enrollment_id, revision.node_id, revision.revision, revision.rules_result, revision.sender_id]).toEqual([run!.id, "n_pdraft02", 3, "passed", owner.id]);
   expect((await checkOf(refused!.id)).superseded_by).toBe(edited.checkId);
-  expect(mock.requests.length - before).toBe(2); // an edit calls no model
+  // Task R6b-3: an edit calls no writer, but its save runs the Fact check (two calls; their answers here are drafts, so unavailable)
+  expect(mock.requests.slice(before).map((r) => r.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5"]);
+  expect([revision.fact_result, revision.passed]).toEqual(["unavailable", false]);
   // the consent the marketing gate asks for today
   ok(await admin.from("consents").insert({ client_id: own, contact_id: lead.contactId, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "consent");
   await supported(edited.checkId);
@@ -362,6 +366,25 @@ test("EN450 I1 / review T7: no time for a second call keeps attempt 1's refused 
   // the run waits for a person; however often the engine runs, no call is made
   for (let i = 0; i < 3; i++) await tick();
   expect(mock.requests.length - before).toBe(2);
+  quiet();
+}, 60_000);
+
+// Task R6b-3: the Fact check after the writer ends by the same limit as a second writer call (the tick's claims deadline plus ROUTE_SLACK_MS),
+// so a tick never runs past the platform's stop. A 1 s tick and a writer answering at 3 s leave the Fact check about 18 s; its answers at
+// 19 s come too late (without the limit, the AI layer's own 20 s would have taken them): unavailable, not passed.
+test("R6b-3: an engine draft's Fact check ends within the tick's limit; a later answer is unavailable and the draft is not passed", async () => {
+  const { lead, enrollmentId } = await startStep2();
+  mock.reply = async (raw) => {
+    const body = raw as unknown as { model: string; messages: { content: string }[] };
+    const checker = body.model === "claude-haiku-5-5";
+    await new Promise((resolve) => setTimeout(resolve, checker ? 19_000 : 3_000));
+    const input = checker ? (JSON.parse(body.messages[0]!.content.replace(/^<input>\n|\n<\/input>$/g, "")) as { items?: { item: number }[] }) : null;
+    const answer = !checker ? valid(lead) : input!.items ? { verdicts: input!.items.map((i) => ({ item: i.item, verdict: "supported", reason: "Its fact says this." })) } : { verdict: "supported", reason: "Every claim is in the facts." };
+    return { status: 200, body: { id: "msg_late", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(answer) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1_000, output_tokens: 100 } } };
+  };
+  await tick({ budgetMs: 1_000 });
+  const [check] = ok(await admin.from("outreach_checks").select("rules_result, fact_result, passed").eq("enrollment_id", enrollmentId), "the step's check");
+  expect([check!.rules_result, check!.fact_result, check!.passed]).toEqual(["passed", "unavailable", false]);
   quiet();
 }, 60_000);
 
@@ -434,9 +457,11 @@ test("review M4: a demo agency's outreach step writes its draft without the mode
     expect(callsOf(demo.lead.leadId)).toEqual([]);
     const [run] = await runsOf(demo.workflowId);
     expect(run!.node_id).toBe("n_pappr002");
-    const [check] = ok(await admin.from("outreach_checks").select("id, body, subject").eq("enrollment_id", demo.enrollmentId), "the demo draft's check");
+    const [check] = ok(await admin.from("outreach_checks").select("id, body, subject, fact_result, passed").eq("enrollment_id", demo.enrollmentId), "the demo draft's check");
     expect((run!.vars as Record<string, string>).draft_second).toBe(check!.body);
     expect(check!.subject).toBe("About the Harbor Air website");
+    // Task R6b-3: its Fact check answers without the model too, so a demo can approve it (a demo agency's sends go nowhere)
+    expect([check!.fact_result, check!.passed]).toEqual(["supported", true]);
   } finally {
     ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is not a demo again");
   }

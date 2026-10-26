@@ -1,8 +1,9 @@
 // Task R6b-2 (lead engine spec rev 8 "Sequences" and "Structured writing"; EN428 C3, C5, C11): writing a lead's prospecting email. The
 // writer (claude-sonnet-5-5, src/lib/ai/step.ts runAiStructured) answers R6b-1's structure; the checks seam (src/lib/outreach/checks-pipeline.ts)
-// validates, renders and checks it (the Rules check; the Fact check is R6b-3's, "pending" until then, so nothing is passed yet). At most 2
-// model calls a draft in all (EN428 C11; Ruling EN450: across runs, ticks and retries, each call recorded in the database): one retry
-// after a Rules-check refusal or an answer outside the structure, each logged by codes only.
+// validates, renders and checks it: the Rules check, then (Task R6b-3) the Fact check (src/lib/outreach/fact-check.ts) on a draft the Rules
+// check passed, its cost counted like the writer's. At most 2 writer calls a draft in all (EN428 C11; Ruling EN450: across runs, ticks and
+// retries, each call recorded in the database): one retry after a Rules-check refusal or an answer outside the structure, each logged by
+// codes only. An unsupported or unavailable Fact check is not retried by the writer: the draft goes to a person with its reasons (H5).
 //   H3 draftOutreachForLead: a lead's first email (or step 2 or 3), kept as an outreach_checks revision of (lead, step).
 //   The engine's ai_draft in outreach mode (step.ts runOutreach) writes steps 2 and 3 the same way, keyed by (run, step, visit), and step 1
 //   sends the lead's approved first email (approvedFirstEmail) without writing again.
@@ -16,6 +17,7 @@ import { appUrl } from "@/lib/app-url";
 import type { Database, Json } from "@/lib/database.types";
 import { type CheckKey, runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { loadCompanyFacts } from "@/lib/outreach/company-facts";
+import { demoFactCheck, FACT_UNAVAILABLE, type FactCheck, factCheck } from "@/lib/outreach/fact-check";
 import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
 import type { CheckCtx, RuleProblem } from "@/lib/outreach/rules-check";
@@ -251,6 +253,7 @@ async function problemsAfter(db: ScopedDb, call: Call | undefined): Promise<Rule
  * at attempt 2). A failed call that may succeed later (AiError.retryable) goes up for the caller's retry rules, and counts. Once the draft's
  * calls are made it answers its newest revision (a refused one is for a person, H5), or OUTREACH_NO_DRAFT when no answer was usable.
  * `beforeFirstCall` (the plan's written reply) runs once, before attempt 1. Every call's cost goes to `spend`; logs keep codes and ids only.
+ * Task R6b-3: each answer the Rules check passes gets the Fact check before it is saved, ending by `factDeadline` (epoch ms) when given.
  */
 export async function writeOutreachDraft(p: DraftContext & {
   db: ScopedDb;
@@ -262,10 +265,12 @@ export async function writeOutreachDraft(p: DraftContext & {
   spend: (usage: Usage) => Promise<void>;
   canRetry?: () => boolean;
   beforeFirstCall?: () => Promise<boolean>;
+  factDeadline?: number;
   log?: Log;
   ids?: Record<string, number | string>;
 }): Promise<WrittenDraft & { calls: number }> {
   const log = p.log ?? console;
+  const fact: FactCheck = (sheet, r) => factCheck(sheet, r, { client: p.client, spend: p.spend, deadline: p.factDeadline, log });
   for (let made = 0; ; ) {
     const calls = await callsOf(p.db, p.leadId, p.key);
     const last = calls.at(-1);
@@ -285,10 +290,10 @@ export async function writeOutreachDraft(p: DraftContext & {
     try {
       const out = await runAiStructured({ kind: "outreach_draft", system: systemFor(p.step, p.guardrails), input: inputFor(p, p.step, problems), schema: draftStructureSchema, client: p.client });
       await p.spend(out);
-      const result = await runChecks({ structure: out.output, sheet: p.sheet, ctx: p.ctx, render: p.render });
+      const result = await runChecks({ structure: out.output, sheet: p.sheet, ctx: p.ctx, render: p.render, fact });
       const checkId = await saveCheck(p.db, { leadId: p.leadId, key: p.key, result });
       await settle(p.db, callId, result.rules.length === 0 ? "passed" : "refused", checkId);
-      log.info("outreach: a draft was written and checked", { attempt, model: out.model, inputTokens: out.tokens.input, outputTokens: out.tokens.output, rules: result.rules.map((r) => r.code), ...p.ids });
+      log.info("outreach: a draft was written and checked", { attempt, model: out.model, inputTokens: out.tokens.input, outputTokens: out.tokens.output, rules: result.rules.map((r) => r.code), fact: result.fact, ...p.ids });
     } catch (failure) {
       if (!(failure instanceof AiError)) throw failure; // the call stays taken, unsettled: it counts
       if (failure.usage) await p.spend(failure.usage);
@@ -388,7 +393,8 @@ export async function approvedFirstEmail(db: ScopedDb, leadId: number): Promise<
  * H5 (EN428 C5): a person's edit of a draft (R6b-4's structured editor). Their own session asks outreach_draft_revise (membership, aal2,
  * Trifecta's own account, the newest revision of a draft not yet approved); then the edit is checked here with the context of the check it
  * revises (its step, sender and earlier email) and saved through the service role as the key's next revision, superseding it. Answers the
- * new check and the Rules check's problems; an edit outside the structure is refused (STRUCTURE) and stores nothing.
+ * new check and the Rules check's problems; an edit outside the structure is refused (STRUCTURE) and stores nothing. Task R6b-3: the Fact
+ * check runs on save (spec "the model check on Save") when the Rules check passes (saveFactCheck), so saving again checks again.
  */
 export async function reviseOutreachDraft(
   people: SupabaseClient<Database>,
@@ -400,10 +406,22 @@ export async function reviseOutreachDraft(
   const key = data as { lead_id: number; step: number | null; enrollment_id: number | null; node_id: string | null; visit_no: number | null; sender_id: string | null; previous_message_id: number | null };
   const step = (key.step ?? (await engineStep(db, key.enrollment_id!, key.node_id!))) as OutreachStep;
   const context = await outreachContext(db, key.lead_id, step, { senderId: key.sender_id, previousMessageId: key.previous_message_id });
-  const result = await runChecks({ structure: input.structure, ...context });
+  const result = await runChecks({ structure: input.structure, ...context, fact: await saveFactCheck(people, db, input.clientId) });
   if (!result.structure) throw new OutreachDraftError("STRUCTURE");
   const checkKey: CheckKey = key.enrollment_id === null ? { kind: "draft", step } : { kind: "draft", enrollmentId: key.enrollment_id, nodeId: key.node_id!, visitNo: key.visit_no! };
   return { checkId: await saveCheck(db, { leadId: key.lead_id, key: checkKey, result }), rules: result.rules };
+}
+
+// Task R6b-3: the Fact check of a person's save. A demo agency's calls no model (demoFactCheck, as runAi's demo text). With no AI for the
+// account, its healthcare flag or the dollar cap reached (ai_step_facts), it is unavailable and calls nothing (fail closed); with no key
+// factCheck itself calls nothing. Else on Trifecta's key, its cost added to the month (ai_usage_add).
+async function saveFactCheck(people: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<FactCheck> {
+  const { data, error } = await people.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle();
+  if (error) throw new DbError("read the account", error.code);
+  const agency = (data as { agencies: { is_demo: boolean } | { is_demo: boolean }[] | null } | null)?.agencies;
+  if ((Array.isArray(agency) ? agency[0] : agency)?.is_demo === true) return demoFactCheck;
+  if (aiBlocked(false, await aiFacts(db))) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
+  return (sheet, r) => factCheck(sheet, r, { spend: spendOn(db) });
 }
 
 // An engine draft's step: its ai_draft node's, in the run's version.
