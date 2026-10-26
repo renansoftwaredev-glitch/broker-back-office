@@ -4,6 +4,8 @@
 // contract never stores live Google findings, and the lead's place_id is never read.
 // What R6a-5 writes for this sheet: lead facts of kind `trade` ({trade}), `area` ({key, name}) and `location` ({city, county, state}) give the
 // lead's trade, area and place; without them the run's only trade and its current area are used.
+// Fix round 1 (Ruling EN444, review I6): only a finding can back a sentence that speaks for Trifecta (a record of our own action on the
+// prospect); a lead fact never does, whatever its source, since a site fact holds the prospect's own words.
 import { CHECK_LABELS, type CheckKey, FINDINGS, isFindingKey } from "@/lib/business-audit/checks";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { findingsV2 } from "@/lib/business-audit/server";
@@ -21,10 +23,10 @@ export type SheetFact = {
   key: string; // the finding's key, or the lead fact's kind
   text: string; // the finding's sentence, or the lead fact's label and values
   need: string | null; // what fixes a finding (its default need); null for lead facts
+  check: string | null; // a finding's check key ("booking"); null for lead facts
   topic: string | null; // a finding's check, in words ("online booking and after-hours")
   date: string; // YYYY-MM-DD it was measured or recorded, in Eastern time
   source: string; // "light audit", "full audit", or the lead fact's source kind
-  ours: boolean; // its evidence is our own recorded action: we read the site, called, or a person of ours looked
 };
 
 export type FactSheet = {
@@ -40,7 +42,6 @@ export type FactSheet = {
 // ponytail: one zone, Eastern, for the pilot's Florida leads; the run's own zone when prospecting leaves it
 const SHEET_ZONE = "America/New_York";
 const dayOf = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: SHEET_ZONE }).format(new Date(iso));
-const OURS = new Set(["site", "audit", "person"]);
 const SHEET_FIELDS = new Set(["trade", "area", "location"]);
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -105,14 +106,14 @@ export async function buildFactSheet(db: ScopedDb, leadId: number, companyFacts:
       ...findings
         .filter((f) => !f.stale)
         .map((f): SheetFact => ({
-          id: `finding:${f.id}`, kind: "finding", key: f.key, text: f.sentence, need: needOf(f.key), topic: topicOf(f.check_key), date: dayOf(f.measured_at),
-          source: `${f.mode} audit`, ours: true,
+          id: `finding:${f.id}`, kind: "finding", key: f.key, check: f.check_key, text: f.sentence, need: needOf(f.key), topic: topicOf(f.check_key),
+          date: dayOf(f.measured_at), source: `${f.mode} audit`,
         })),
       ...facts
         .filter((f) => !SHEET_FIELDS.has(f.kind))
         .map((f): SheetFact => ({
-          id: `fact:${f.id}`, kind: "lead", key: f.kind, text: leadFactText(f.value), need: null, topic: null, date: dayOf(f.fetched_at), source: f.source_kind,
-          ours: OURS.has(f.source_kind),
+          id: `fact:${f.id}`, kind: "lead", key: f.kind, check: null, text: leadFactText(f.value), need: null, topic: null, date: dayOf(f.fetched_at),
+          source: f.source_kind,
         })),
     ],
     company: companyFacts,

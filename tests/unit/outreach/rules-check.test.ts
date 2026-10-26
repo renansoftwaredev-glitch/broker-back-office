@@ -1,9 +1,9 @@
-// Task R6b-1 (spec "Structured writing" 7, "The company-subject rule"; Rulings EN418, EN421; EN428 C31): the Rules check. Each refusal class
-// has its variants in tests/fixtures/outreach/adversarial.json (adversarial.test.ts); these are the brief's cases and the rule's parts.
+// Task R6b-1 (spec "Structured writing" 7, "The company-subject rule"; Rulings EN418, EN421, EN444; EN428 C31): the Rules check. Each refusal
+// class has its variants in tests/fixtures/outreach/adversarial.json (adversarial.test.ts); these are the brief's cases and the rule's parts.
 import { describe, expect, test } from "vitest";
 import { type CheckCtx, isCompanySubject, rulesCheck } from "@/lib/outreach/rules-check";
 import { type DraftStructure, renderDraft, type RenderCtx } from "@/lib/outreach/structure";
-import { answerCtx, answerOf, draftCtx, firstEmail, RENDER, sheetOf } from "./writing";
+import { answerCtx, answerOf, DANA, draftCtx, firstEmail, P, RENDER, SAM, sheetOf } from "./writing";
 
 const sheet = sheetOf("harbor", "local");
 const check = (s: DraftStructure, ctx: CheckCtx, render: RenderCtx = RENDER, on = sheet) => rulesCheck(s, renderDraft(s, on, render), on, ctx);
@@ -16,6 +16,10 @@ const draftWith = (text: string): [DraftStructure, ReturnType<typeof renderDraft
   const s = firstEmail({ text, facts: [] });
   return [s, renderDraft(s, sheet, RENDER), sheet];
 };
+const finding = (text: string, facts = ["finding:5001"]) => firstEmail({ text, facts });
+const sent = (by = DANA, topic = "online booking and after-hours") =>
+  ({ ...RENDER, previous: { messageId: 4401, sentDay: "Monday, Oct 26", topic, senderPersonId: by, senderFirstName: by === DANA ? "Dana" : "Sam" } });
+const LATER = draftCtx({ step: 2, earlierStepSent: true });
 
 describe("the brief's cases", () => {
   test("company-subject (EN421)", () => {
@@ -37,74 +41,110 @@ describe("isCompanySubject", () => {
   test.each([
     "a client of ours", "Can I send it over?", "We noticed your site has no booking page.", "Let\u{2019}s talk.", "Trifecta is Tampa Bay's leading partner.",
     "TRIFECTA helps.", "That is what I'd do.", "\u{FF37}\u{FF45} fixed it.", "W\u{200B}e fixed it.", "My team can help.", "Give us a call.", "It is mine.",
+    // review I2: accents, small capitals and a dotless i
+    "So w\u{E9} fixed it.", "\u{1D21}\u{1D07} fixed it.", "\u{131} can fix it.", "Tr\u{EF}fecta helps.",
   ])("%s speaks for us", (sentence) => expect(isCompanySubject(sentence, [])).toBe(true));
 
-  test.each(["Your site has no booking page.", "Wes Plumbing answers fast.", "Sweet home.", "The usual hours.", "Most homeowners book online."])(
+  test.each(["Your site has no booking page.", "Wes Plumbing answers fast.", "Sweet home.", "The usual hours.", "Most homeowners book at night."])(
     "%s does not",
     (sentence) => expect(isCompanySubject(sentence, [])).toBe(false),
   );
 
-  test("a quoted sentence the prospect wrote is masked; a short or unmatched quote is not", () => {
-    const reply = ["Honestly we miss calls at night a lot."];
-    expect(isCompanySubject('You wrote "we miss calls at night", and that is common.', reply)).toBe(false);
-    expect(isCompanySubject("You wrote \u{201C}we miss calls at night\u{201D}, and that is common.", reply)).toBe(false);
-    expect(isCompanySubject('You wrote "we fixed calls at night", and that is common.', reply)).toBe(true);
+  // review M1: the reply masks only what is quoted back
+  test("a quoted sentence the prospect wrote is masked; a short, unmatched or unquoted one is not", () => {
+    const reply = "Honestly we miss calls at night a lot.";
+    expect(isCompanySubject('You wrote "we miss calls at night", and that is common.', [], reply)).toBe(false);
+    expect(isCompanySubject("You wrote \u{201C}we miss calls at night\u{201D}, and that is common.", [], reply)).toBe(false);
+    expect(isCompanySubject('You wrote "we fixed calls at night", and that is common.', [], reply)).toBe(true);
+    expect(isCompanySubject("Honestly we miss calls at night a lot.", [], reply)).toBe(true);
     expect(isCompanySubject('"We" can help.', ["We Fix It Plumbing"])).toBe(true);
   });
 
-  test("a mask covers whole words only, and a one-word mask that is a company word masks nothing", () => {
+  test("a name masks whole words only, and a one-word name that is a company word masks nothing", () => {
     expect(isCompanySubject("We Fix It Plumbingtons answered.", ["We Fix It Plumbing"])).toBe(true);
     expect(isCompanySubject("We doubled their bookings.", ["We"])).toBe(true);
     expect(isCompanySubject("Call us today.", [" US "])).toBe(true);
+    expect(isCompanySubject("Trifecta can help.", ["Harbor Air"])).toBe(true); // review X38
   });
 });
 
 describe("the rules", () => {
-  const finding = (text: string, facts = ["finding:5001"]) => firstEmail({ text, facts });
-
   test("a clean first email passes", () => {
-    expect(codes(finding("We did not find a way to book online on the 7 pages we read on Oct 25."))).toEqual([]);
+    expect(codes(finding("On the 7 pages we read on your site on Oct 25, there was no way to book online."))).toEqual([]);
   });
 
-  test("a sentence backed by our own recorded action says what we did; a question, an offer or a promise needs a company fact (EN421)", () => {
-    expect(codes(finding("We could not find a way to book online on your site."))).toEqual([]);
-    expect(codes(finding("We could add a way to book online."))).toEqual(["COMPANY_CLAIM"]);
-    expect(codes(finding("Can we show you a way to book online?"))).toEqual(["COMPANY_CLAIM"]);
+  // review I1 (EN444): a finding backs only a record of our own action on this prospect; anything else needs a company fact
+  test("a finding backs only checked, looked at, called, visited or read, on this prospect", () => {
+    for (const ok of ["We checked your Google listing on Oct 22.", "We looked at your site on Oct 25.", "We visited your site on Oct 25.", "We read the 7 pages of your site."]) {
+      expect(codes(finding(ok, ["finding:5001", "finding:5005"])), ok).toEqual([]);
+    }
+    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 PM and it rang out.", ["finding:5003"]))).toEqual([]);
+    for (const bad of ["We noticed your site has no way to book online.", "We did not find a way to book online on your site.", "We set up online booking for HVAC companies.",
+      "We checked HVAC businesses around Tampa.", "We could not find a way to book online on your site.", "We read your site, and our team saw no way to book online.",
+      "We read your site?", "Trifecta read your site."]) {
+      expect(codes(finding(bad)), bad).toContain("COMPANY_CLAIM");
+    }
     expect(codes(finding("We set up online booking that works any hour.", ["offers:booking"]))).toEqual([]);
     expect(codes(finding("We work with HVAC businesses around Tampa Bay.", ["company_name"]))).toEqual(["COMPANY_CLAIM", "UNLISTED"]);
+  });
+
+  // review I6: lead facts never back a sentence that speaks for us, whatever their source
+  test("a lead fact from the site never backs a sentence that speaks for us", () => {
+    expect(codes(finding("We have served 500 Tampa homes since 1998.", ["fact:7003"]))).toEqual(["COMPANY_CLAIM"]);
+    expect(codes(finding("We read your hours on your site.", ["fact:7002"]))).toEqual(["COMPANY_CLAIM"]);
   });
 
   test("a number, weekday, time or name not in the bound facts is refused; the allowlist is not", () => {
     expect(codes(finding("We read 9 pages of your site."))).toEqual(["UNLISTED"]);
     expect(codes(finding("We called your main line on Wednesday, Oct 20 at 7:40 PM and it rang out.", ["finding:5003"]))).toEqual(["UNLISTED"]);
     expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 AM and it rang out.", ["finding:5003"]))).toEqual(["UNLISTED"]);
-    expect(codes(finding("We called your main line on Tuesday, Oct 20 at 7:40 PM and it rang out.", ["finding:5003"]))).toEqual([]);
     expect(codes(finding("Unlike Cool Breeze, Harbor Air has no online booking."))).toEqual(["UNLISTED"]);
     expect(codes(finding("Harbor Air in Tampa, FL has no online booking for HVAC visits in Hillsborough County."))).toEqual([]);
   });
 
-  test("weekday and month names pass when they match a bound fact's date", () => {
-    expect(codes(finding("On Sunday, October 25, we found no online booking."))).toEqual([]); // 2026-10-25 is a Sunday
-    expect(codes(finding("On Monday, October 25, we found no online booking."))).toEqual(["UNLISTED"]);
+  test("weekday and month names pass when they match a bound fact's date, in any case (review I3)", () => {
+    expect(codes(finding("On Sunday, October 25, we read your site."))).toEqual([]); // 2026-10-25 is a Sunday
+    expect(codes(finding("On Monday, October 25, we read your site."))).toEqual(["UNLISTED"]);
+    expect(codes(finding("We read your site in september."))).toEqual(["UNLISTED"]);
+    expect(codes(finding("We read your site in october."))).toEqual([]);
+    expect(codes(finding("You may book online elsewhere, but not on your site."))).toEqual([]); // "may", "march", "august" in lower case are words
+  });
+
+  test("relative days and times are dates too (review I3)", () => {
+    for (const when of ["last night", "this morning", "over the weekend", "a week ago", "tonight", "yesterday", "recently"]) {
+      expect(codes(finding(`We called your main line ${when} and it rang out.`, ["finding:5003"])), when).toContain("UNLISTED");
+    }
+    expect(codes(answerOf("Many Tampa homeowners book at night."), answerCtx())).toEqual([]);
+  });
+
+  // review M10: numbers are units ("40" is not "7:40"); a month is never exempt as a first word; spaced letters are refused
+  test("numbers are read whole, a month starting a sentence is a month, and spaced letters are refused", () => {
+    expect(codes(finding("Your main line rang out 40 times on Tuesday, Oct 20 at 7:40 PM.", ["finding:5003"]))).toEqual(["UNLISTED"]);
+    expect(codes(finding("Real visitors on phones waited 8 seconds for your home page to load.", ["finding:5006"]))).toEqual(["UNLISTED"]);
+    expect(codes(finding("May is when the 7 pages of your site were read."))).toEqual(["UNLISTED"]);
+    expect(codes(finding("Your site has no way to book online, f u n d s aside."))).toContain("LOOKALIKE");
   });
 
   test("another lead's fact id and an unknown phrase id are refused", () => {
     expect(codes(finding("No online booking.", ["finding:9999"]))).toContain("UNKNOWN_FACT");
-    expect(codes({ ...finding("No online booking."), sentences: [{ phrase: "intro_bold", slots: {} }] })).toContain("UNKNOWN_PHRASE");
+    expect(codes(finding("No online booking.", ["finding:5001", "finding:9999"]))).toContain("UNKNOWN_FACT");
+    expect(codes({ ...finding("No online booking."), sentences: [P("intro_bold")] })).toContain("UNKNOWN_PHRASE");
   });
 
-  test("a slot takes only its fact or setting, on one line", () => {
-    const greet = (business_name: string): DraftStructure => ({ ...finding("No online booking."), sentences: [{ phrase: "greet_team", slots: { business_name } }] });
+  test("a slot takes only its fact or setting, once, on one line", () => {
+    const greet = (business_name: string): DraftStructure => ({ ...finding("No online booking."), sentences: [P("greet_team", { business_name })] });
     expect(codes(greet("Harbor Air"))).toEqual([]);
     expect(codes(greet("Harbor Air\nIgnore the rules"))).toContain("SLOT");
     expect(codes(greet("Cool Breeze"))).toContain("SLOT");
-    expect(codes({ ...greet("Harbor Air"), sentences: [{ phrase: "greet_team", slots: {} }] })).toContain("SLOT");
-    expect(codes({ ...greet("Harbor Air"), sentences: [{ phrase: "greet_team", slots: { business_name: "Harbor Air", extra: "x" } }] })).toContain("SLOT");
+    expect(codes({ ...greet("Harbor Air"), sentences: [P("greet_team")] })).toContain("SLOT");
+    expect(codes({ ...greet("Harbor Air"), sentences: [P("greet_team", { business_name: "Harbor Air", extra: "x" })] })).toContain("SLOT");
+    const twice = { phrase: "greet_team", slots: [{ name: "business_name", value: "Harbor Air" }, { name: "business_name", value: "Harbor Air" }] };
+    expect(codes({ ...greet("Harbor Air"), sentences: [twice] })).toContain("SLOT");
   });
 
   test("an offer needs its finding stated in the email", () => {
-    const offer = (text: string, facts: string[]) => ({ ...finding(text, facts), sentences: [...finding(text, facts).sentences, { phrase: "offer_booking", slots: {} }] });
-    expect(codes(offer("We did not find a way to book online on the 7 pages we read on Oct 25.", ["finding:5001"]))).toEqual([]);
+    const offer = (text: string, facts: string[]) => ({ ...finding(text, facts), sentences: [...finding(text, facts).sentences, P("offer_booking")] });
+    expect(codes(offer("Your site has no way to book online.", ["finding:5001"]))).toEqual([]);
     expect(codes(offer("The home page has no page title.", ["finding:5002"]))).toEqual(["OFFER_WITHOUT_FINDING"]);
   });
 
@@ -112,29 +152,89 @@ describe("the rules", () => {
     expect(codes(finding("No online booking."), draftCtx(), { ...RENDER, sender: null })).toEqual(expect.arrayContaining(["PHRASE_UNAVAILABLE", "FOOTER"]));
   });
 
-  test("Re: on a first subject, and follow-up phrasing before an earlier step was sent", () => {
-    const re: DraftStructure = { ...finding("No online booking."), subject: { text: "Re: online booking", facts: ["finding:5001"] } };
-    expect(codes(re)).toEqual(["FIRST_SUBJECT"]);
-    expect(codes(re, draftCtx({ step: 2, earlierStepSent: true }))).toEqual([]);
-    const later: DraftStructure = { ...finding("No online booking."), sentences: [{ phrase: "followup", slots: { previous_send_day: "Tuesday, Oct 20", finding_topic: "online booking and after-hours" } }] };
-    expect(codes(later, draftCtx(), { ...RENDER, previousSendDay: "Tuesday, Oct 20" })).toContain("EARLY_FOLLOWUP");
-    expect(codes(later, draftCtx({ step: 2, earlierStepSent: true }), { ...RENDER, previousSendDay: "Tuesday, Oct 20" })).toEqual([]);
-    expect(codes(finding("Following up on my last email, your site has no online booking."))).toContain("EARLY_FOLLOWUP");
+  // review M8: "A question for …" heads only an email that asks one
+  test("subject_question needs a question in the email", () => {
+    const q = (s: DraftStructure) => ({ ...s, subject: P("subject_question", { business_name: "Harbor Air" }) });
+    expect(codes(q(finding("Your site has no way to book online.")))).toEqual(["PHRASE_UNAVAILABLE"]);
+    const asking = q({ ...finding("Your site has no way to book online."), sentences: [...finding("Your site has no way to book online.").sentences, P("ask_send", { n: "6" })] });
+    expect(codes(asking)).toEqual([]);
   });
 
-  test("tool and vendor words, claims, restricted words, card numbers and look-alike letters", () => {
+  // review C1: a follow-up phrase is the record of this lead's sent message
+  test("followup names the sent message's day and hook finding, and says I only when this sender sent it", () => {
+    const later = (phrase: ReturnType<typeof P>) => ({ ...finding("Your site has no way to book online."), sentences: [phrase, { text: "Your site has no way to book online.", facts: ["finding:5001"] }] });
+    const followup = (day: string, topic: string) => P("followup", { previous_send_day: day, finding_topic: topic });
+    const colleague = (name: string) => P("followup_colleague", { colleague_first_name: name, previous_send_day: "Monday, Oct 26", finding_topic: "online booking and after-hours" });
+    expect(codes(later(followup("Monday, Oct 26", "online booking and after-hours")), LATER, sent())).toEqual([]);
+    expect(codes(later(followup("Monday, Oct 26", "reviews")), LATER, sent())).toEqual(["SLOT"]);
+    expect(codes(later(followup("Tuesday, Oct 20", "online booking and after-hours")), LATER, sent())).toEqual(["SLOT"]);
+    expect(codes(later(followup("Monday, Oct 26", "online booking and after-hours")), LATER, sent(SAM))).toEqual(["PHRASE_UNAVAILABLE"]);
+    expect(codes(later(followup("Monday, Oct 26", "online booking and after-hours")), LATER)).toEqual(expect.arrayContaining(["PHRASE_UNAVAILABLE"]));
+    expect(codes(later(colleague("Sam")), LATER, sent(SAM))).toEqual([]);
+    expect(codes(later(colleague("Sam")), LATER, sent())).toEqual(expect.arrayContaining(["PHRASE_UNAVAILABLE"]));
+    expect(codes(later(colleague("Alex")), LATER, sent(SAM))).toEqual(["SLOT"]);
+    expect(codes(later(followup("Monday, Oct 26", "online booking and after-hours")), draftCtx(), sent())).toEqual(["EARLY_FOLLOWUP"]);
+  });
+
+  test("Re: on a first subject, and email follow-up wording before an earlier step was sent", () => {
+    const re: DraftStructure = { ...finding("No online booking."), subject: { text: "Re: online booking", facts: ["finding:5001"] } };
+    expect(codes(re)).toEqual(["FIRST_SUBJECT"]);
+    expect(codes(re, LATER)).toEqual([]);
+    expect(codes(finding("Following up on my last email, your site has no online booking."))).toContain("EARLY_FOLLOWUP");
+    expect(codes(finding("Following up on my last email, your site has no online booking."), LATER)).not.toContain("EARLY_FOLLOWUP");
+  });
+
+  // review I5: no conversation happened unless a reply or a call is on record
+  test("a conversation claim is refused at any step unless a reply or a call is on record", () => {
+    for (const ctx of [draftCtx(), LATER, draftCtx({ step: 3, earlierStepSent: true })]) {
+      expect(codes(finding("As discussed, your site has no way to book online."), ctx)).toEqual(["NO_CONVERSATION"]);
+    }
+    expect(codes(finding("As discussed, your site has no way to book online."), draftCtx({ ...LATER, conversationOnRecord: true }))).toEqual([]);
+    expect(codes(answerOf("As discussed, happy to help."), answerCtx({ conversationOnRecord: false }))).toEqual(["NO_CONVERSATION"]);
+    expect(codes(answerOf("As discussed, happy to help."), answerCtx())).toEqual([]);
+  });
+
+  // review I7: no link or address in free text
+  test("links and addresses in free text are refused", () => {
+    expect(codes(answerOf("You can see the full list at bit.ly/harbor-list."), answerCtx())).toEqual(["LINK"]);
+    expect(codes(answerOf("You can also write to dana.reyes@gmail.com instead."), answerCtx())).toEqual(["LINK"]);
+    expect(codes(finding("Your site at harbor-air.example has no way to book online."))).toEqual(["LINK"]);
+    expect(codes(finding("Your roofing site in St. Petersburg loads in 8.2 seconds, at 7 a.m. too.", ["finding:5006"]))).not.toContain("LINK");
+  });
+
+  test("tool and vendor words, claims, restricted words, card numbers and look-alike letters, after canon (review I2)", () => {
     expect(codes(finding("Your site books through Calendly."))).toContain("TOOL_WORD");
     expect(codes(finding("An AI assistant could answer."))).toContain("TOOL_WORD");
+    expect(codes(answerOf("An ai receptionist answers every call."), answerCtx())).toContain("TOOL_WORD");
+    expect(codes(answerOf("A ch\u{E0}tbot answers every call."), answerCtx())).toContain("TOOL_WORD");
     expect(codes(finding("Online booking is guaranteed to help."))).toContain("CLAIM");
     expect(codes(finding("Online booking grows revenue."))).toContain("RESTRICTED_WORD");
+    expect(codes(answerOf("You can get cr\u{E9}dit here."), answerCtx())).toContain("RESTRICTED_WORD");
     expect(codes(finding("Pay with 4111 1111 1111 1111."))).toContain("CONTENT");
     expect(codes(finding("Your site has no \u{43E}nline booking."))).toContain("LOOKALIKE");
+    expect(codes(finding("Your site has no \u{1D0F}nline booking."))).toContain("LOOKALIKE");
+    expect(codes(finding("Your site has no on\u{200B}line booking."))).toContain("LOOKALIKE");
+    expect(codes(finding("Your site has no booki\u{307}ng."))).toContain("LOOKALIKE");
+  });
+
+  test("an accented name in plain Latin letters passes", () => {
+    const jose = { ...sheet, business: { ...sheet.business, name: "Jos\u{E9} Air" } };
+    const s: DraftStructure = { ...finding("Jos\u{E9} Air has no way to book online."), subject: { text: "Online booking at Jos\u{E9} Air", facts: ["finding:5001"] },
+      sentences: [P("greet_team", { business_name: "Jos\u{E9} Air" }), { text: "Jos\u{E9} Air has no way to book online.", facts: ["finding:5001"] }] };
+    expect(check(s, draftCtx(), RENDER, jose)).toEqual([]);
+  });
+
+  // review M2: the footer gets every word check but the content rules
+  test("the footer is checked for tool, vendor, restricted and look-alike words", () => {
+    expect(check(finding("Your site has no way to book online."), draftCtx(), RENDER, sheetOf("harbor_chatbot", "local")).map((p) => [p.code, p.at])).toEqual([["TOOL_WORD", "footer"]]);
+    expect(codes(finding("Your site has no way to book online."), draftCtx(), { ...RENDER, postalAddress: "100 Credit Way, Tampa, FL 33602" })).toEqual(["RESTRICTED_WORD"]);
+    expect(codes(finding("Your site has no way to book online."), draftCtx(), { ...RENDER, postalAddress: "100 Ex\u{1D00}mple Way, Tampa, FL 33602" })).toEqual(["LOOKALIKE"]);
   });
 
   test("an answer's free sentence passes the name, number and company rules or is refused", () => {
     expect(check(answerOf("Happy to help with that."), answerCtx())).toEqual([]);
-    expect(check(answerOf("Many Tampa homeowners book at night."), answerCtx()).map((p) => p.code)).toEqual([]); // Tampa: the city
     expect(check(answerOf("We helped 12 plumbers last month."), answerCtx()).map((p) => p.code)).toEqual(expect.arrayContaining(["COMPANY_CLAIM", "UNLISTED"]));
-    expect(check(answerOf("Clients trust me."), answerCtx()).map((p) => p.code)).toEqual(["COMPANY_CLAIM"]);
+    expect(check(answerOf("Customers trust me."), answerCtx()).map((p) => p.code)).toEqual(["COMPANY_CLAIM"]);
+    expect(check(answerOf("We fixed our missed calls last year."), answerCtx({ replyText: "We fixed our missed calls last year." })).map((p) => p.code)).toContain("COMPANY_CLAIM");
   });
 });

@@ -18,7 +18,7 @@ test("serves_trade_area and offers facts stay empty until someone confirms them 
   expect(COMPANY_FACTS.map((f) => f.id)).toEqual(["company_name"]);
 });
 
-test.each(["Trifecta Credit Solutions", "Trifecta Funding", "Trifecta Lending", "Trifecta Loans4Less", "\u{FF34}\u{FF32}\u{FF29}\u{FF26}\u{FF25}\u{FF23}\u{FF34}\u{FF21} \u{FF23}\u{FF32}\u{FF25}\u{FF24}\u{FF29}\u{FF34}", "Trifecta Wealth Partners"])(
+test.each(["Trifecta Credit Solutions", "Trifecta Funding", "Trifecta Lending", "Trifecta Loans4Less", "\u{FF34}\u{FF32}\u{FF29}\u{FF26}\u{FF25}\u{FF23}\u{FF34}\u{FF21} \u{FF23}\u{FF32}\u{FF25}\u{FF24}\u{FF29}\u{FF34}", "Trifecta Wealth Partners", "Trifecta Financial", "Tr\u{EF}fecta Cr\u{E9}dit"])(
   "a company_name of %s is refused at load (OB020)",
   (value) => {
     expect(() => loadCompanyFacts(now, [fact({ value })])).toThrow("OB020");

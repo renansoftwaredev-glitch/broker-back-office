@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(42);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -10,11 +10,12 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Task R6b-1 (lead engine spec rev 8 "Structured writing", "Data"; EN428 C4, C6, C8): the checks table, its computed `passed`, its revisions,
--- the service role's save, row-level security, and the one SQL copy of OB_WORDS_FL.
+-- Task R6b-1 (lead engine spec rev 8 "Structured writing", "Data"; EN428 C4, C6, C8; fix round 1, EN444): the checks table, its computed
+-- `passed`, its revisions, the service role's save, row-level security, and the one SQL copy of OB_WORDS_FL.
 -- Fixtures (superuser; rolled back). Agency 1 is Trifecta's (the platform setting names it): client A, its own ai-agency account. Agency 2 is
 -- another agency: client C, its own ai-agency account. M owner, S staff assigned to A, U staff with no assignment (agency 1); M2 owner of
--- agency 2. A has two leads (L1, L2), a contact, a workflow run (enrollment) and an inbound message; C has one lead.
+-- agency 2. A has two leads (L1, L2) of the contact Maria, and a second contact, Ben; each contact has a workflow run (enrollment) and an
+-- inbound message, and Maria an email we sent. C has one lead.
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('44444444-4444-4444-4444-444444444444'),
   ('66666666-6666-6666-6666-666666666666');
@@ -32,9 +33,10 @@ insert into client_plans (client_id, internal) select id, true from clients on c
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1');
 insert into contacts (client_id, first_name) select id, 'Maria' from clients;
+insert into contacts (client_id, first_name) select id, 'Ben' from clients where name = 'A';
 insert into outbound_runs (client_id, kind, name) select id, 'prospecting', 'Run' from clients;
 insert into outbound_leads (client_id, run_id, state, contact_id)
-  select r.client_id, r.id, 'ready', (select k.id from contacts k where k.client_id = r.client_id) from outbound_runs r, generate_series(1, 2) g
+  select r.client_id, r.id, 'ready', (select k.id from contacts k where k.client_id = r.client_id and k.first_name = 'Maria') from outbound_runs r, generate_series(1, 2) g
   where g = 1 or r.client_id = (select id from clients where name = 'A');
 insert into workflows (client_id, name, draft) select id, 'W', '{}' from clients where name = 'A';
 insert into workflow_versions (client_id, workflow_id, version, definition) select client_id, id, 1, '{}' from workflows;
@@ -42,6 +44,9 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
   select v.client_id, v.workflow_id, v.id, k.id, 'contact', k.id from workflow_versions v join contacts k on k.client_id = v.client_id;
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body)
   select client_id, id, 'email', 'in', 'transactional', 'received', 'Sure, send it.' from contacts where client_id = (select id from clients where name = 'A');
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body, subject)
+  select client_id, id, 'email', 'out', 'transactional', 'sent', 'About your site.', 'About the site' from contacts
+  where client_id = (select id from clients where name = 'A') and first_name = 'Maria';
 
 create temp table fx as
 select
@@ -50,18 +55,22 @@ select
   (select min(l.id) from outbound_leads l join clients k on k.id = l.client_id where k.name = 'A') as l1,
   (select max(l.id) from outbound_leads l join clients k on k.id = l.client_id where k.name = 'A') as l2,
   (select l.id from outbound_leads l join clients k on k.id = l.client_id where k.name = 'C') as lc,
-  (select id from enrollments) as enr,
-  (select id from messages) as msg;
+  (select e.id from enrollments e join contacts k on k.id = e.contact_id where k.first_name = 'Maria') as enr,
+  (select e.id from enrollments e join contacts k on k.id = e.contact_id where k.first_name = 'Ben') as enr_ben,
+  (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Maria' and m.direction = 'in') as msg,
+  (select m.id from messages m join contacts k on k.id = m.contact_id where k.first_name = 'Ben' and m.direction = 'in') as msg_ben,
+  (select m.id from messages m where m.direction = 'out') as sent;
 grant select on fx to authenticated, service_role;
 create function pg_temp.as_user(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
 $$;
 -- a check through the service role's save: an engine step (p_enrollment), a first email (p_step) or an answer (p_reply)
-create function pg_temp.save(p_client bigint, p_lead bigint, p_kind text, p_step int, p_enrollment bigint, p_reply bigint, p_rules text, p_fact text)
+create function pg_temp.save(p_client bigint, p_lead bigint, p_kind text, p_step int, p_enrollment bigint, p_reply bigint, p_rules text, p_fact text,
+                             p_sender uuid default null, p_previous bigint default null)
 returns bigint language sql as $$
   select public.outreach_check_save(p_client, p_lead, p_kind, p_step, p_enrollment, case when p_enrollment is null then null else 'n_write' end,
-    case when p_enrollment is null then null else 1 end, p_reply, repeat('a', 64), '{"subject": {"phrase": "subject_question", "slots": {}}, "sentences": []}',
-    'Trifecta', p_rules, case when p_rules = 'passed' then '[]' else '[{"code": "UNBOUND"}]' end::jsonb, p_fact, '[]');
+    case when p_enrollment is null then null else 1 end, p_reply, repeat('a', 64), '{"subject": {"phrase": "subject_site", "slots": []}, "sentences": []}',
+    'Trifecta', p_sender, p_previous, p_rules, case when p_rules = 'passed' then '[]' else '[{"code": "UNBOUND"}]' end::jsonb, p_fact, '[]');
 $$;
 create temp table ids (k text primary key, id bigint);
 grant all on ids to service_role;
@@ -75,8 +84,8 @@ select is(
 select is(
   (select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r where has_function_privilege(r, 'private.ob_words()', 'execute')),
   0::bigint, 'private.ob_words() is executable by no API role');
--- EN428 C8: the one SQL copy of OB_WORDS_FL; tests/unit/outreach/parity.test.ts checks this literal against the TypeScript list
-select is(private.ob_words(), array(select jsonb_array_elements_text($ob_words$["funding","fund","funds","loan","loans","lending","lender","credit","financing","finance","income","profit","profits","profitable","invest","investment","investing","investor","ROI","return on investment","earn","earnings","revenue","make money","business opportunity","passive income","wealth"]$ob_words$::jsonb)),
+-- EN428 C8, EN444: the one SQL copy of OB_WORDS_FL ("*": a stem); tests/unit/outreach/parity.test.ts checks this literal against the TypeScript list
+select is(private.ob_words(), array(select jsonb_array_elements_text($ob_words$["funding","fund","funds","loan*","lend*","credit*","financ*","income","profit*","invest*","ROI","return on investment","earn*","revenue","make money","business opportunit*","passive income","wealth"]$ob_words$::jsonb)),
   'private.ob_words() is OB_WORDS_FL, in order');
 select is(
   (select relrowsecurity from pg_class where oid = 'public.outreach_checks'::regclass), true, 'outreach_checks has row-level security');
@@ -90,7 +99,8 @@ reset role;
 select is((select passed from outreach_checks where id = (select id from ids where k = 'step1')), false,
   'the Rules check passed but the Fact check has not run: not passed (a null Fact check is never passed)');
 set local role service_role;
-insert into ids select 'first' || v.n, pg_temp.save((select a from fx), (select l1 from fx), 'draft', 1, null, null, v.r, v.f)
+-- each its own first email (steps 1 to 5), so each is the newest revision of its key
+insert into ids select 'first' || v.n, pg_temp.save((select a from fx), (select l1 from fx), 'draft', v.n, null, null, v.r, v.f)
   from (values (1, 'passed', 'supported'), (2, 'passed', 'unsupported'), (3, 'passed', 'unavailable'), (4, 'refused', 'supported'), (5, 'refused', null)) v (n, r, f)
   order by v.n;
 select is(
@@ -105,6 +115,9 @@ reset role;
 -- ---------------------------------------------------------------- revisions (EN428 C6)
 set local role service_role;
 insert into ids select 'step2', pg_temp.save((select a from fx), (select l1 from fx), 'draft', null, (select enr from fx), null, 'passed', 'supported');
+reset role;
+select is((select passed from outreach_checks where id = (select id from ids where k = 'step2')), true, 'a passed revision, while it is the newest');
+set local role service_role;
 insert into ids select 'step3', pg_temp.save((select a from fx), (select l1 from fx), 'draft', null, (select enr from fx), null, 'refused', null);
 reset role;
 select is(
@@ -113,10 +126,13 @@ select is(
    from outreach_checks where enrollment_id = (select enr from fx)),
   array['1:true:false', '2:true:false', '3:false:true'],
   'a second revision of the same (enrollment, node, visit) is accepted and supersedes the first; the newest is superseded by none');
-select is((select count(*) from outreach_checks where lead_id = (select l1 from fx) and step = 1 and superseded_by is null), 1::bigint,
-  'a first email''s revisions (lead, step): only the newest stands');
-select is((select array_agg(revision order by revision) from outreach_checks where lead_id = (select l1 from fx) and step = 1), array[1, 2, 3, 4, 5],
-  'and they count up');
+-- review M5: an edited-away version is never sendable
+select is((select passed from outreach_checks where id = (select id from ids where k = 'step2')), false, 'a superseded revision is never passed');
+set local role service_role;
+select pg_temp.save((select a from fx), (select l1 from fx), 'draft', 6, null, null, 'passed', null) from generate_series(1, 3);
+reset role;
+select is((select array_agg(revision || ':' || (superseded_by is null) order by revision) from outreach_checks where lead_id = (select l1 from fx) and step = 6),
+  array['1:false', '2:false', '3:true'], 'a first email''s revisions (lead, step) count up, and only the newest stands');
 set local role service_role;
 insert into ids select 'answer1', pg_temp.save((select a from fx), (select l2 from fx), 'answer', null, null, (select msg from fx), 'passed', null);
 insert into ids select 'answer2', pg_temp.save((select a from fx), (select l2 from fx), 'answer', null, null, (select msg from fx), 'passed', 'supported');
@@ -129,14 +145,24 @@ select is(
 set local role service_role;
 select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'answer', null, null, (select msg from fx), 'passed', null) $$, '22023', null,
   'an answer to a message whose checks belong to another lead is refused');
+-- review M6: a key of another contact never carries this lead's check
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'draft', null, (select enr_ben from fx), null, 'passed', null) $$, '22023', null,
+  'an engine step of another contact''s run is refused');
+select throws_ok($$ select pg_temp.save((select a from fx), (select l1 from fx), 'answer', null, null, (select msg_ben from fx), 'passed', null) $$, '22023', null,
+  'an answer to another contact''s message is refused');
+-- review C1 and the hash's reach: who the draft was checked for, and the sent message a follow-up stands on
+insert into ids select 'with_sender', pg_temp.save((select a from fx), (select l1 from fx), 'draft', 7, null, null, 'passed', null,
+  '11111111-1111-1111-1111-111111111111', (select sent from fx));
 reset role;
+select is((select sender_id::text || ':' || (previous_message_id = (select sent from fx)) from outreach_checks where id = (select id from ids where k = 'with_sender')),
+  '11111111-1111-1111-1111-111111111111:true', 'the check keeps its sender and the earlier message it stands on');
 
 -- the keys, written straight in (as a racing save would)
 select throws_ok($$ insert into public.outreach_checks (client_id, lead_id, kind, enrollment_id, node_id, visit_no, revision, content_sha256, structure,
                      company_name, rules_result) values ((select a from fx), (select l1 from fx), 'draft', (select enr from fx), 'n_write', 1, 1,
                      repeat('b', 64), '{}', 'Trifecta', 'passed') $$, '23505', null, 'one row per (enrollment, node, visit, revision)');
 select throws_ok($$ insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result)
-                     values ((select a from fx), (select l1 from fx), 'draft', 1, 2, repeat('b', 64), '{}', 'Trifecta', 'passed') $$, '23505', null,
+                     values ((select a from fx), (select l1 from fx), 'draft', 6, 2, repeat('b', 64), '{}', 'Trifecta', 'passed') $$, '23505', null,
   'one row per (lead, step, revision)');
 select throws_ok($$ insert into public.outreach_checks (client_id, lead_id, kind, reply_message_id, revision, content_sha256, structure, company_name, rules_result)
                      values ((select a from fx), (select l2 from fx), 'answer', (select msg from fx), 1, repeat('b', 64), '{}', 'Trifecta', 'passed') $$, '23505', null,
@@ -218,6 +244,9 @@ select is((select count(*) from outreach_checks where lead_id = (select l2 from 
 delete from outreach_checks where id = (select id from ids where k = 'step2');
 select is((select superseded_by from outreach_checks where id = (select id from ids where k = 'step1')), null::bigint,
   'removing a revision clears the pointer to it, never the row before');
+delete from messages where id = (select sent from fx);
+select is((select previous_message_id from outreach_checks where id = (select id from ids where k = 'with_sender')), null::bigint,
+  'removing the earlier message clears the pointer to it, never the check');
 
 select * from finish();
 rollback;
