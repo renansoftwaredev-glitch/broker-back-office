@@ -104,7 +104,7 @@ test.describe.serial("calls out", () => {
     await expect(thread.getByText("Call, 4 min")).toBeVisible();
     await expect(thread.getByText("Outgoing call by you, answered")).toBeVisible();
     const outcome = thread.getByRole("group", { name: "Outcome of this call" });
-    await expect(outcome.getByRole("button")).toHaveText(["Connected", "Left voicemail", "No answer", "Wrong number", "Booked"]);
+    await expect(outcome.getByRole("button")).toHaveText(["Connected", "Left voicemail", "No answer", "Wrong number", "Booked", "Do not call"]); // R6a-6: Do not call
     await outcome.getByRole("button", { name: "Booked" }).click();
     await expect(thread.getByRole("status").filter({ hasText: "Outcome saved: Booked." })).toBeVisible();
     await expect(outcome.getByRole("button", { name: "Booked" })).toHaveAttribute("aria-pressed", "true");

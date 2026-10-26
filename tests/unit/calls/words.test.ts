@@ -6,13 +6,14 @@ import { claimProblems } from "@/lib/funding/claims";
 // Task R4b-1: the rules and words of calls out (ring-my-phone), their outcomes and each person's My calls settings. The outcome rules are
 // call_outcome_set's (calls_outbound.test.sql): five outcomes, offered on a call made or answered, changeable for 15 minutes after the first.
 
-test("five outcomes, in the order the buttons show them", () => {
+test("six outcomes, in the order the buttons show them (Task R6a-6: Do not call, which writes a phone block)", () => {
   expect(OUTCOMES.map((o) => [o.key, o.words])).toEqual([
     ["connected", "Connected"],
     ["left_voicemail", "Left voicemail"],
     ["no_answer", "No answer"],
     ["wrong_number", "Wrong number"],
     ["booked", "Booked"],
+    ["do_not_call", "Do not call"],
   ]);
 });
 

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { type DncList, DncLists } from "@/components/dnc-lists";
 import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
 import { isStatusOnly } from "@/lib/automation/content";
 import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
@@ -11,6 +12,7 @@ export const metadata = { title: "Phone numbers" };
 // Connections page) and add a number while Twilio is connected. Nothing here calls Twilio on load. Funding and credit-repair clients text
 // through GoHighLevel only, so they have no numbers here (the menu leaves the page out). Task C174 (C169): "Allow calls to other
 // countries" (every member reads it, only an owner changes it), and under each number the forward numbers a call does not ring, and why.
+// Task R6a-6: in Trifecta's own account, the national do-not-call lists sales calls check (every member reads them, an owner uploads one).
 export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[clientId]/settings/phone-numbers">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
@@ -39,6 +41,10 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
     ? (await supabase.from("packs").select("flags:definition->compliance_flags").eq("key", client.pack_key).eq("version", client.pack_version ?? 0).maybeSingle()).data
     : null;
   const hipaa = Array.isArray(flags?.flags) && flags.flags.includes("hipaa");
+  // null for every account but Trifecta's own (dnc_list_status); only an ai-agency account can be that one
+  const dnc = client.pack_key === "ai-agency" ? await supabase.rpc("dnc_list_status", { p_client_id: clientId }) : null;
+  if (dnc?.error) throw new Error(`could not load the do-not-call lists (${dnc.error.code})`);
+  const dncLists = (dnc?.data ?? null) as DncList[] | null;
   const connections = `/clients/${clientId}/settings/connections`;
 
   return (
@@ -86,6 +92,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
       </section>
       {connected && !isStatusOnly(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
       {admin && connected && !isStatusOnly(client.pack_key) && <AddNumber clientId={clientId} />}
+      {dncLists && <DncLists clientId={clientId} lists={dncLists} owner={owner} />}
     </div>
   );
 }

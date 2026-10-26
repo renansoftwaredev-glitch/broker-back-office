@@ -213,16 +213,16 @@ select is((select count(*) from calls where direction = 'in' and way is not null
 select col_is_null('public', 'calls', 'answered_by', 'answered_by: who answered a call in, in the browser');
 select is((select count(*) from pg_proc where proname = 'call_start' and pronamespace = 'public'::regnamespace), 1::bigint, 'one call_start (no overload)');
 select is((select count(*) from pg_proc p
-           where p.oid in ('public.call_start(bigint, bigint, bigint, text, boolean, text)'::regprocedure, 'public.call_browser_members(bigint)'::regprocedure,
+           where p.oid in ('public.call_start(bigint, bigint, bigint, text, boolean, text, text)'::regprocedure, 'public.call_browser_members(bigint)'::regprocedure,
                            'public.call_voice_claim(bigint, uuid, text)'::regprocedure, 'public.call_voice_store(bigint, uuid, text)'::regprocedure,
                            'private.twilio_disconnected()'::regprocedure)
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
   5::bigint, 'postgres-owned definers with an empty search_path');
 select is((select array_agg(f || ':' || r order by f, r) from unnest(array['anon', 'authenticated', 'service_role']) r,
-             unnest(array['public.call_start(bigint, bigint, bigint, text, boolean, text)', 'public.call_browser_members(bigint)',
+             unnest(array['public.call_start(bigint, bigint, bigint, text, boolean, text, text)', 'public.call_browser_members(bigint)',
                           'public.call_voice_claim(bigint, uuid, text)', 'public.call_voice_store(bigint, uuid, text)', 'private.twilio_disconnected()']) f
            where has_function_privilege(r, f, 'execute')),
-  array['public.call_browser_members(bigint):service_role', 'public.call_start(bigint, bigint, bigint, text, boolean, text):authenticated',
+  array['public.call_browser_members(bigint):service_role', 'public.call_start(bigint, bigint, bigint, text, boolean, text, text):authenticated',
         'public.call_voice_claim(bigint, uuid, text):service_role', 'public.call_voice_store(bigint, uuid, text):service_role'],
   'members start calls; only the service role reads the members and holds the key; the trigger is nobody''s');
 select is((select count(*) from information_schema.role_table_grants where table_schema = 'private' and table_name = 'voice_leases'

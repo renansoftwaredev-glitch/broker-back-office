@@ -13,6 +13,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
+import { rebuildAuditFindings } from "@/lib/business-audit/rebuild";
 import { kickEngine } from "@/lib/automation/kick";
 import { voiceAccessToken, voiceIdentity } from "@/lib/calls/token";
 import { askWords, CALL_MODES, callRefusal, cellE164, dialE164, MY_CALLS_WORDS, OUTCOME_KEYS, type Outcome, pickNumber, type QuietWhy, spokenNumber, takesBrowserCalls } from "@/lib/calls/words";
@@ -20,6 +21,7 @@ import { inactiveCode, twilioCredentials } from "@/lib/connectors/twilio/client"
 import { outStatusUrl, outUrl, ringAgent } from "@/lib/connectors/twilio/voice";
 import { voiceApp } from "@/lib/connectors/twilio/voice-app";
 import { maskPhone } from "@/lib/contacts/phone";
+import { DNC_CHUNK, DNC_MAX_AGE_DAYS } from "@/lib/outreach/dnc";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -47,7 +49,15 @@ export async function saveMyCalls(input: z.input<typeof cellSchema>): Promise<Ac
   });
 }
 
-const startSchema = z.object({ clientId: recordId(), contactId: recordId(), anyway: z.boolean().optional(), way: z.enum(["phone", "browser"]).optional() });
+// Task R6a-6: a test call (never recorded; its outcome goes on the lead's audit) or a sales call (the registry and state rules); call_start
+// treats a prospect called with no purpose as a sales call
+const startSchema = z.object({
+  clientId: recordId(),
+  contactId: recordId(),
+  anyway: z.boolean().optional(),
+  way: z.enum(["phone", "browser"]).optional(),
+  purpose: z.enum(["test", "sales"]).optional(),
+});
 // a call that started (or a demo one), or the question to confirm first (a closed day, the contact's quiet hours: EN312, EN313); a browser
 // call also gets its random key, which the browser hands to Twilio with the call's id (R4b-2)
 export type StartedCall = { callId: number; demo: boolean; cellEnding: string | null; key?: string } | { ask: string };
@@ -98,6 +108,7 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
       p_key_sha256: createHash("sha256").update(key).digest("hex"),
       p_anyway: data.anyway ?? false,
       p_way: data.way ?? "phone",
+      ...(data.purpose && { p_purpose: data.purpose }),
     });
     if (started.error) throw dbFailure(started.error, "start the call");
     const result = (started.data ?? {}) as Started;
@@ -275,14 +286,73 @@ export async function incomingCaller(input: z.input<typeof callerSchema>): Promi
 
 const outcomeSchema = z.object({ callId: recordId(), outcome: z.enum(OUTCOME_KEYS, "Choose an outcome") });
 
-/** One outcome click: stored on the call (call_outcome_set), and an After a call workflow starts within the minute. */
+/** One outcome click: stored on the call (call_outcome_set), and an After a call workflow starts within the minute. Task R6a-6: Do not call
+ *  blocks the number for this business; a test call's outcome is logged on its lead's audit, whose findings are rebuilt here (the
+ *  definer checked the member reaches the call first). */
 export async function setCallOutcome(input: z.input<typeof outcomeSchema>): Promise<ActionResult<{ outcome: Outcome }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(outcomeSchema, input);
-    const { error } = await supabase.rpc("call_outcome_set", { p_call_id: data.callId, p_outcome: data.outcome });
+    const { data: logged, error } = await supabase.rpc("call_outcome_set", { p_call_id: data.callId, p_outcome: data.outcome });
     if (error) throw dbFailure(error, "save the call's outcome");
+    const audit = logged as { client_id: number; audit_id: number } | null;
+    if (audit) {
+      const client = await supabase.from("clients").select("timezone").eq("id", audit.client_id).maybeSingle();
+      if (client.error) throw dbFailure(client.error, "update the audit");
+      await rebuildAuditFindings(scopedDb(createAdminSupabase(), audit.client_id), audit.audit_id, client.data?.timezone ?? "UTC");
+    }
     kickEngine();
     refresh();
     return { ok: true, data: { outcome: data.outcome } };
+  });
+}
+
+// ---------------------------------------------------------------- Task R6a-6: the national do-not-call registry
+
+// An owner of Trifecta's own account uploads the lists downloaded with Trifecta's SAN; the browser parses the file (parseDncFile) and sends
+// it in chunks. The definers check reach, owner (CR007) and Trifecta's own account (OB001); call_start reads the lists (OB021, OB022).
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+const dncStartSchema = z.object({
+  clientId: recordId(),
+  downloadedOn: z.iso.date({ error: "Enter the day you downloaded the list" }).refine((day) => {
+    const today = new Date();
+    return day <= isoDay(today) && day >= isoDay(new Date(today.getTime() - DNC_MAX_AGE_DAYS * 86_400_000));
+  }, `Upload a list downloaded in the last ${DNC_MAX_AGE_DAYS} days.`),
+});
+const dncAddSchema = z.object({
+  clientId: recordId(),
+  importId: recordId(),
+  numbers: z.array(z.string().regex(/^[2-9][0-9]{2}[2-9][0-9]{6}$/)).min(1).max(DNC_CHUNK),
+});
+const dncFinishSchema = z.object({ clientId: recordId(), importId: recordId() });
+
+/** Starts an upload of the lists downloaded on `downloadedOn` (no later than today, no more than 31 days ago). */
+export async function startDncImport(input: z.input<typeof dncStartSchema>): Promise<ActionResult<{ importId: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(dncStartSchema, input);
+    const { data: importId, error } = await supabase.rpc("dnc_import_start", { p_client_id: data.clientId, p_downloaded_on: data.downloadedOn });
+    if (error) throw dbFailure(error, "start the upload");
+    return { ok: true, data: { importId: importId as number } };
+  });
+}
+
+/** One chunk of the upload's numbers (10 digits each, up to 50,000). */
+export async function addDncNumbers(input: z.input<typeof dncAddSchema>): Promise<ActionResult<{ added: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(dncAddSchema, input);
+    const { data: added, error } = await supabase.rpc("dnc_import_add", { p_client_id: data.clientId, p_import_id: data.importId, p_numbers: data.numbers });
+    if (error) throw dbFailure(error, "upload the numbers");
+    return { ok: true, data: { added: added as number } };
+  });
+}
+
+/** Ends the upload: each of its area codes gets this list, replacing the one before. */
+export async function finishDncImport(input: z.input<typeof dncFinishSchema>): Promise<ActionResult<{ areaCodes: string[]; numbers: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(dncFinishSchema, input);
+    const { data: done, error } = await supabase.rpc("dnc_import_finish", { p_client_id: data.clientId, p_import_id: data.importId });
+    if (error) throw dbFailure(error, "finish the upload");
+    const result = done as { area_codes: string[]; numbers: number };
+    refresh();
+    return { ok: true, data: { areaCodes: result.area_codes, numbers: result.numbers } };
   });
 }

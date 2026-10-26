@@ -4,8 +4,8 @@ import { type MockAccount, startTwilioMock, type TwilioMock } from "../integrati
 import { TWILIO_MOCK_PORT } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  callContact, contactsWithPhone, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, phoneNumbersOf, seedCallingClient,
-  seedThreadWith, setCallMode, setForwardTo, setMessagingService,
+  callContact, contactsWithPhone, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, makePlatformOwner, phoneNumbersOf,
+  putOnPlan, restorePlatformOwner, seedCallingClient, seedThreadWith, setCallMode, setForwardTo, setMessagingService,
 } from "./users";
 import { installVoiceShim, type VoiceLog } from "./voice-shim";
 
@@ -14,11 +14,14 @@ import { installVoiceShim, type VoiceLog } from "./voice-shim";
 // Call starts a call in this browser; a typed number (keypad and keyboard) that is a contact's calls that contact, and a new one asks
 // first, then makes the contact (source Dialer) and calls it; the thread header's "Call <first name>" calls on a ready client, says what is
 // missing on one that is not set up, and is disabled for a contact with no phone; Settings, Phone numbers renames a number, buys one after
-// the price question, and makes it the default. axe at each step, and nothing scrolls sideways at 390 px.
+// the price question, and makes it the default. Task R6a-6: the outcome Do not call asks first, then the number is never called again; in
+// Trifecta's own account an owner uploads the national do-not-call list on Settings, Phone numbers (a client account has no such section).
+// axe at each step, and nothing scrolls sideways at 390 px.
 const ownerEmail = "e2e-calls-dialer-owner@example.com";
 const READY = "E2E Dialer Ready";
 const NOT_READY = "E2E Dialer Not Ready";
 const FUNDING = "E2E Dialer Funding";
+const OWN = "E2E Dialer Trifecta"; // Task R6a-6: an ai-agency own account, made Trifecta's own for one test
 const NUMBER = "+13125550176";
 const ANN_PHONE = "(312) 555-0111";
 let owner: Credentials;
@@ -74,6 +77,7 @@ test.describe.serial("calling where people expect it", () => {
     await deleteClientsNamed(READY); // left by an interrupted run
     await deleteClientsNamed(NOT_READY);
     await deleteClientsNamed(FUNDING);
+    await deleteClientsNamed(OWN);
     twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
     const made = await createMember(ownerEmail, { role: "owner" });
     owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
@@ -89,6 +93,7 @@ test.describe.serial("calling where people expect it", () => {
     await deleteClientsNamed(READY);
     await deleteClientsNamed(NOT_READY);
     await deleteClientsNamed(FUNDING);
+    await deleteClientsNamed(OWN);
     await deleteUserByEmail(ownerEmail);
     await twilio.close();
   });
@@ -312,6 +317,77 @@ test.describe.serial("calling where people expect it", () => {
     await expect(abroad.getByRole("status")).toHaveText("Saved. Calls go to US and Canada numbers only.");
     await expect(notRung).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
+    await context.close();
+  });
+  // Task R6a-6: Do not call writes a phone block for this business (never deleted), so it asks first; Cancel gives focus back
+  test("the outcome Do not call asks first, then the number is never called again from this business", async ({ browser }) => {
+    await endCallsOf(ownerEmail);
+    const { context, page } = await signedIn(browser);
+    const dot = await seedThreadWith(clientId, "Dot", "+13125550135");
+    const thread = `/clients/${clientId}/conversations?c=${dot.conversationId}`;
+    const callDot = async () => {
+      await page.getByRole("button", { name: "Call Dot (312) 555-0135" }).click();
+      await page.getByRole("group", { name: "Call how?" }).getByRole("button", { name: "My phone" }).click();
+    };
+    await page.goto(thread);
+    await hydrated(page);
+    await callDot();
+    await calling(page.locator("body"));
+    await endCallsOf(ownerEmail);
+    await page.goto(thread);
+    await hydrated(page);
+    const outcome = page.getByRole("group", { name: "Outcome of this call" });
+    await expect(outcome.getByRole("button")).toHaveText(["Connected", "Left voicemail", "No answer", "Wrong number", "Booked", "Do not call"]);
+    const ask = page.getByRole("group", { name: "Never call this number again from this business? This cannot be undone." });
+    await outcome.getByRole("button", { name: "Do not call" }).click();
+    await expect(ask.getByRole("button", { name: "Yes, do not call" })).toBeFocused();
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(outcome.getByRole("button", { name: "Do not call" })).toBeFocused();
+    await expect(outcome.getByRole("button", { name: "Do not call" })).toHaveAttribute("aria-pressed", "false"); // nothing saved
+    await outcome.getByRole("button", { name: "Do not call" }).click();
+    await axe(page);
+    await noSidewaysScroll(page, "the Do not call question");
+    await ask.getByRole("button", { name: "Yes, do not call" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Outcome saved: Do not call." })).toBeVisible();
+    await expect(outcome.getByRole("button", { name: "Do not call" })).toHaveAttribute("aria-pressed", "true");
+    const placed = account.calls.length;
+    await callDot();
+    await expect(page.getByRole("alert").filter({ hasText: "This number asked not to be called." })).toBeVisible();
+    expect(account.calls).toHaveLength(placed); // nothing rang
+    await axe(page);
+    await context.close();
+  });
+
+  test("Settings, Phone numbers in Trifecta's own account: an owner uploads the do-not-call list; a client account has none", async ({ browser }) => {
+    const { context, page } = await signedIn(browser);
+    await page.goto(`/clients/${clientId}/settings/phone-numbers`);
+    await hydrated(page);
+    await expect(page.getByRole("list", { name: "Phone numbers" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Do-not-call lists" })).toHaveCount(0); // a client account
+
+    const own = await createPackClient(owner, OWN, "ai-agency");
+    await putOnPlan(own, { internal: true });
+    const before = await makePlatformOwner(own);
+    try {
+      await page.goto(`/clients/${own}/settings/phone-numbers`);
+      await hydrated(page);
+      const lists = page.getByRole("region", { name: "Do-not-call lists" });
+      await expect(lists).toContainText("No lists yet, so no sales calls go out.");
+      await lists.getByLabel("List file").setInputFiles("tests/fixtures/outreach/dnc-sample.txt");
+      await axe(page);
+      await lists.getByRole("button", { name: "Upload list" }).click();
+      await expect(lists.getByRole("status")).toHaveText("Uploaded 6 numbers for area codes 727, 813. 2 lines were not a phone number.");
+      const listed = lists.getByRole("list", { name: "Do-not-call lists" });
+      await expect(listed).toContainText("727: 2 numbers, downloaded");
+      await expect(listed).toContainText("813: 4 numbers, downloaded");
+      await expect(listed).toContainText("Counts until");
+      await axe(page);
+      await noSidewaysScroll(page, "the do-not-call lists");
+    } finally {
+      await restorePlatformOwner(before, ownerEmail);
+      await deleteClientsNamed(OWN);
+    }
     await context.close();
   });
 });

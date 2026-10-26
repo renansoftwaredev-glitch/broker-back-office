@@ -87,7 +87,7 @@ select is((select count(*) from calls), (select n from before_cell), 'and nothin
 
 select is(
   (select array_agg(r.rolname::text order by r.rolname::text) from pg_roles r
-    where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.rolname, 'public.call_start(bigint, bigint, bigint, text, boolean, text)', 'execute')),
+    where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.rolname, 'public.call_start(bigint, bigint, bigint, text, boolean, text, text)', 'execute')),
   array['authenticated'], 'call_start: members, never anon (its grants restated)');
 select is((select count(*)::int from pg_proc where proname = 'call_start'), 1, 'one call_start, no overload');
 select is(

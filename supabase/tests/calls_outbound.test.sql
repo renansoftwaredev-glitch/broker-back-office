@@ -403,7 +403,7 @@ select is((select indexdef from pg_indexes where indexname = 'calls_out_live_idx
 -- ---------------------------------------------------------------- the functions
 
 select is((select count(*) from pg_proc p
-           where p.oid in ('public.call_start(bigint, bigint, bigint, text, boolean, text)'::regprocedure, 'public.call_connect(bigint, bigint, text)'::regprocedure,
+           where p.oid in ('public.call_start(bigint, bigint, bigint, text, boolean, text, text)'::regprocedure, 'public.call_connect(bigint, bigint, text)'::regprocedure,
                            'public.call_outcome_set(bigint, text)'::regprocedure, 'public.call_record(bigint, jsonb)'::regprocedure,
                            'private.enrollment_from_call()'::regprocedure)
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
@@ -413,12 +413,12 @@ select is((select count(*) from pg_proc p where p.oid in ('private.send_gate(big
              and not p.prosecdef and p.proconfig @> array['search_path=""']),
   2::bigint, 'the gate and the preview stay invokers with an empty search_path');
 select is((select array_agg(f || ':' || r order by f, r) from unnest(array['anon', 'authenticated', 'service_role']) r,
-             unnest(array['public.call_start(bigint, bigint, bigint, text, boolean, text)', 'public.call_connect(bigint, bigint, text)', 'public.call_outcome_set(bigint, text)',
+             unnest(array['public.call_start(bigint, bigint, bigint, text, boolean, text, text)', 'public.call_connect(bigint, bigint, text)', 'public.call_outcome_set(bigint, text)',
                           'public.call_record(bigint, jsonb)', 'private.send_gate(bigint, bigint, text, text, bigint, text, text, boolean, timestamptz)',
                           'private.call_preview(public.calls)', 'private.enrollment_from_call()']) f
            where has_function_privilege(r, f, 'execute')),
   array['public.call_connect(bigint, bigint, text):service_role', 'public.call_outcome_set(bigint, text):authenticated',
-        'public.call_record(bigint, jsonb):service_role', 'public.call_start(bigint, bigint, bigint, text, boolean, text):authenticated'],
+        'public.call_record(bigint, jsonb):service_role', 'public.call_start(bigint, bigint, bigint, text, boolean, text, text):authenticated'],
   'members start calls and choose outcomes; only the service role connects and records; the gate, the preview and the trigger are nobody''s');
 
 select * from finish();

@@ -57,9 +57,9 @@ test("once the time budget is used no job starts, and each one left is reported 
   expect(calls).toEqual([]);
 });
 
-test("the registry holds the import job, under one of the plan's ten names", () => {
+test("the registry holds the import, callback and dnc jobs, under the plan's ten names (R6a-6 adds callback and dnc)", () => {
   expect(JOB_NAMES).toEqual(["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"]);
-  expect(Object.keys(JOBS)).toEqual(["import"]);
+  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc"]);
 });
 
 // EN430: the worker route's cold start and the other jobs never pay for DuckDB's native module; only the import loads it, when it runs.

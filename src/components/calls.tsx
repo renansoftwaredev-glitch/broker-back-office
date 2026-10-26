@@ -11,7 +11,7 @@ import { useSubmit } from "@/components/use-submit";
 import { saveMyCalls, setCallOutcome, startCall } from "@/lib/actions/calls";
 import type { CallReady } from "@/lib/calls/ready";
 import { micProblem } from "@/lib/calls/mic";
-import { CALL_MODES, type CallMode, missingWords, MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
+import { CALL_MODES, type CallMode, DO_NOT_CALL_WORDS, missingWords, MY_CALLS_WORDS, type Outcome, OUTCOMES } from "@/lib/calls/words";
 
 // Calls out by ring-my-phone (Task R4b-1) and in this browser (Task R4b-2, through the client's PhoneProvider): the Call button on a phone
 // number (the thread's header, a call's Call back, the contact page, the deal page), a call's outcome buttons in the thread, and Settings > My calls. Each press is one action; what happened is said in a
@@ -22,8 +22,10 @@ const OFFLINE = "Could not reach the server. Check your connection and try again
  *  device first. A browser call checks the microphone first; a blocked or missing one says what to do and offers the phone instead (when
  *  they have a cell). Task R4b-4 (EN344): the button always shows; when the person cannot call yet, pressing it says what is missing and
  *  where to add it (missingWords, the dialer's words). `compact`: the words are for screen readers below 768 px (the thread's header);
- *  `start`: pressed once as it appears (the dialer, after it found or made the contact). */
-export function CallButton({ clientId, contactId, phone, ready, admin, label = "Call", compact = false, start = false }: {
+ *  `start`: pressed once as it appears (the dialer, after it found or made the contact). Task R6a-6 (EN428 C14): `purpose` makes it a test
+ *  call (never recorded, no voicemail; `script`, the test-call script, shown with it) or a sales call (call_start's registry and state
+ *  rules); the lead drawer's Test call (R6a-7) passes them. */
+export function CallButton({ clientId, contactId, phone, ready, admin, label = "Call", compact = false, start = false, purpose, script }: {
   clientId: number;
   contactId: number;
   phone: string; // as people write it: (312) 555-0111
@@ -32,6 +34,8 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
   label?: string;
   compact?: boolean;
   start?: boolean;
+  purpose?: "test" | "sales";
+  script?: string;
 }) {
   const browser = usePhone();
   const [busy, setBusy] = useState(false);
@@ -91,7 +95,7 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
           return;
         }
       }
-      const result = await startCall({ clientId, contactId, anyway: confirmed, way: chosen });
+      const result = await startCall({ clientId, contactId, anyway: confirmed, way: chosen, ...(purpose && { purpose }) });
       if (!result.ok) setProblem(result.error);
       else if ("ask" in result.data) {
         setStatus(result.data.ask);
@@ -127,6 +131,12 @@ export function CallButton({ clientId, contactId, phone, ready, admin, label = "
         <Phone aria-hidden="true" />
         <span className={compact ? "max-md:sr-only" : undefined}>{label}</span>
       </Button>
+      {purpose === "test" && script && (
+        <span className="max-w-prose text-xs">
+          <span className="font-medium">What to say: </span>
+          {script} <span className="text-muted-foreground">Test calls are not recorded and leave no voicemail.</span>
+        </span>
+      )}
 
       {choosing && (
         <span role="group" aria-label={MY_CALLS_WORDS.howAsk} className="flex flex-wrap gap-1.5" onKeyDown={(event) => event.key === "Escape" && notNow()}>
@@ -243,11 +253,23 @@ export function CallOutcome({ callId, outcome, locked }: { callId: number; outco
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [problem, setProblem] = useState("");
+  const [asking, setAsking] = useState(false); // Task R6a-6: Do not call blocks the number for good, so it asks first
+  const yes = useRef<HTMLButtonElement>(null);
+  const doNotCall = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asking) yes.current?.focus();
+  }, [asking]);
   const words = (key: string | null) => OUTCOMES.find((o) => o.key === key)?.words ?? null;
   if (locked) return words(chosen) ? <p className="text-xs text-muted-foreground">Outcome: {words(chosen)}</p> : null;
 
-  async function choose(next: Outcome) {
+  async function choose(next: Outcome, sure = false) {
     if (busy || next === chosen) return;
+    if (next === "do_not_call" && !sure) {
+      setStatus("");
+      setProblem("");
+      return setAsking(true);
+    }
+    setAsking(false);
     setBusy(true);
     setStatus("");
     setProblem("");
@@ -268,11 +290,39 @@ export function CallOutcome({ callId, outcome, locked }: { callId: number; outco
     <div className="flex max-w-full flex-col items-center gap-1">
       <div role="group" aria-label="Outcome of this call" className="flex flex-wrap justify-center gap-1">
         {OUTCOMES.map((o) => (
-          <Button key={o.key} type="button" size="xs" variant={chosen === o.key ? "default" : "outline"} aria-pressed={chosen === o.key} aria-disabled={busy} onClick={() => choose(o.key)}>
+          <Button
+            key={o.key}
+            ref={o.key === "do_not_call" ? doNotCall : undefined}
+            type="button"
+            size="xs"
+            variant={chosen === o.key ? "default" : "outline"}
+            aria-pressed={chosen === o.key}
+            aria-disabled={busy}
+            onClick={() => choose(o.key)}
+          >
             {o.words}
           </Button>
         ))}
       </div>
+      {asking && (
+        <div role="group" aria-label={DO_NOT_CALL_WORDS.ask} className="flex flex-wrap items-center justify-center gap-1.5 text-xs">
+          <span>{DO_NOT_CALL_WORDS.ask}</span>
+          <Button ref={yes} type="button" size="xs" variant="destructive" onClick={() => choose("do_not_call", true)} aria-disabled={busy}>
+            {DO_NOT_CALL_WORDS.yes}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setAsking(false);
+              doNotCall.current?.focus();
+            }}
+          >
+            Cancel
+          </Button>
+        </div>
+      )}
       <p role="status" className="text-xs text-muted-foreground">
         {status}
       </p>

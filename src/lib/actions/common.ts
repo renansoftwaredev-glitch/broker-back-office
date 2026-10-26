@@ -229,8 +229,18 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB003: "Clear Check these before starting the run.",
   OB004: "This run cannot start yet: it needs a postal address, a valid sequence and, for email, an outreach mailbox that passed its latest seed test.",
   OB005: "This run has finished and cannot change. Duplicate it to run again.",
+  // Task R6a-6 (spec "Phone rules"; EN416, EN419, EN425, EN428 C1): call_start's phone rules. A number that asked not to be called (OB013),
+  // sales calls to Texas (OB016) and into Florida (OB019) while their settings are off; the national registry for sales calls (OB021 a
+  // registered number, OB022 no list downloaded in the last 31 days) and calling hours for test and sales calls (OB023), codes the spec
+  // left open.
+  OB013: "This number asked not to be called.",
+  OB016: "Sales calls to Texas need registration first.",
   OB017: "Texas is off: prospecting in Texas needs Trifecta's Texas registration or counsel's written confirmation first.",
   OB018: "Open map data is available to Trifecta's own account only.",
+  OB019: "Sales calls into Florida wait for counsel's written answer.",
+  OB021: "This number is on the national do-not-call list, so it is not called for sales. It can still be emailed.",
+  OB022: "Sales calls to this area code wait for a do-not-call list downloaded in the last 31 days. An owner uploads it in Settings, Phone numbers.",
+  OB023: "Prospecting calls go out from 8 a.m. to 9 p.m. where the business is. If its time zone is missing, set it on the contact.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

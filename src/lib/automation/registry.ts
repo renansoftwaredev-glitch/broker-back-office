@@ -116,6 +116,7 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   no_answer: "No answer",
   wrong_number: "Wrong number",
   booked: "Booked",
+  do_not_call: "Do not call", // Task R6a-6
   out: "Calls made",
   in: "Calls answered",
 };

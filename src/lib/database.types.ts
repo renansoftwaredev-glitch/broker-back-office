@@ -515,17 +515,23 @@ isOneToOne: false
                   ]
                 },"business_audit_tests": {
                   Row: {
-                    "answer_seconds": number | null,"audit_id": number,"channel": string,"checked_until": string | null,"client_id": number,"created_at": string,"evidence_id": number | null,"id": number,"note": string | null,"outcome": string,"outside_hours": boolean | null,"placed_at": string,"placed_by": string | null,"reply_at": string | null,"to_number": string | null,"updated_at": string
+                    "answer_seconds": number | null,"audit_id": number,"call_id": number | null,"channel": string,"checked_until": string | null,"client_id": number,"created_at": string,"evidence_id": number | null,"id": number,"note": string | null,"outcome": string,"outside_hours": boolean | null,"placed_at": string,"placed_by": string | null,"reply_at": string | null,"to_number": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "answer_seconds"?: number | null,"audit_id": number,"channel": string,"checked_until"?: string | null,"client_id": number,"created_at"?: string,"evidence_id"?: number | null,"id"?: never,"note"?: string | null,"outcome": string,"outside_hours"?: boolean | null,"placed_at": string,"placed_by"?: string | null,"reply_at"?: string | null,"to_number"?: string | null,"updated_at"?: string
+                    "answer_seconds"?: number | null,"audit_id": number,"call_id"?: number | null,"channel": string,"checked_until"?: string | null,"client_id": number,"created_at"?: string,"evidence_id"?: number | null,"id"?: never,"note"?: string | null,"outcome": string,"outside_hours"?: boolean | null,"placed_at": string,"placed_by"?: string | null,"reply_at"?: string | null,"to_number"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "answer_seconds"?: number | null,"audit_id"?: number,"channel"?: string,"checked_until"?: string | null,"client_id"?: number,"created_at"?: string,"evidence_id"?: number | null,"id"?: never,"note"?: string | null,"outcome"?: string,"outside_hours"?: boolean | null,"placed_at"?: string,"placed_by"?: string | null,"reply_at"?: string | null,"to_number"?: string | null,"updated_at"?: string
+                    "answer_seconds"?: number | null,"audit_id"?: number,"call_id"?: number | null,"channel"?: string,"checked_until"?: string | null,"client_id"?: number,"created_at"?: string,"evidence_id"?: number | null,"id"?: never,"note"?: string | null,"outcome"?: string,"outside_hours"?: boolean | null,"placed_at"?: string,"placed_by"?: string | null,"reply_at"?: string | null,"to_number"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "business_audit_tests_call_fkey"
+      columns: ["client_id","call_id"]
+isOneToOne: false
+      referencedRelation: "calls"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "business_audit_tests_client_id_audit_id_fkey"
       columns: ["client_id","audit_id"]
 isOneToOne: false
@@ -717,14 +723,14 @@ isOneToOne: false
                   ]
                 },"calls": {
                   Row: {
-                    "answered": boolean | null,"answered_by": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
+                    "answered": boolean | null,"answered_by": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"purpose": string | null,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Update: {
-                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Relationships: [
                     {
@@ -4116,13 +4122,13 @@ isOneToOne: false
 { Args: { "p_call_id": number,"p_call_sid": string,"p_client_id": number }; Returns: Json
                            },
 "call_outcome_set":
-{ Args: { "p_call_id": number,"p_outcome": string }; Returns: undefined
+{ Args: { "p_call_id": number,"p_outcome": string }; Returns: Json
                            },
 "call_record":
 { Args: { "p_call": Json,"p_client_id": number }; Returns: number
                            },
 "call_start":
-{ Args: { "p_anyway"?: boolean,"p_client_id": number,"p_contact_id": number,"p_key_sha256": string,"p_phone_number_id": number,"p_way"?: string }; Returns: Json
+{ Args: { "p_anyway"?: boolean,"p_client_id": number,"p_contact_id": number,"p_key_sha256": string,"p_phone_number_id": number,"p_purpose"?: string,"p_way"?: string }; Returns: Json
                            },
 "call_voice_claim":
 { Args: { "p_client_id": number,"p_gone"?: string,"p_lease": string }; Returns: string
@@ -4374,6 +4380,21 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "deleted_at": string,"id": number,"kept_reason": string,"name": string,"pack": string,"purge_on": string
             }[]
+                           },
+"dnc_check":
+{ Args: { "p_today"?: string }; Returns: Json
+                           },
+"dnc_import_add":
+{ Args: { "p_client_id": number,"p_import_id": number,"p_numbers": (string)[] }; Returns: number
+                           },
+"dnc_import_finish":
+{ Args: { "p_client_id": number,"p_import_id": number }; Returns: Json
+                           },
+"dnc_import_start":
+{ Args: { "p_client_id": number,"p_downloaded_on": string }; Returns: number
+                           },
+"dnc_list_status":
+{ Args: { "p_client_id": number }; Returns: Json
                            },
 "document_link_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number }; Returns: number
@@ -4818,6 +4839,14 @@ isOneToOne: false
                            },
 "outbound_run_save":
 { Args: { "p_client_id": number,"p_run": Json }; Returns: number
+                           },
+"outreach_callback_set":
+{ Args: { "p_checked_until": string,"p_client_id": number,"p_reply_at": string,"p_test_id": number }; Returns: number
+                           },
+"outreach_callback_watch":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "audit_id": number,"calls": Json,"client_id": number,"phone10": string,"placed_at": string,"test_id": number,"zone": string
+            }[]
                            },
 "override_delete":
 { Args: { "p_id": number }; Returns: undefined

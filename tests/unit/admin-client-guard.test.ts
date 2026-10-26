@@ -446,6 +446,17 @@ test("the audit actions call the service role only for the evidence bucket, each
   }
 });
 
+// Task R6a-6: Call's outcome rebuilds a dialer test call's audit findings through scopedDb only after call_outcome_set ran under the
+// member's own session (it checks the member reaches the call, and names that call's client and audit)
+test("setCallOutcome reaches the service role only after the member's own call_outcome_set", () => {
+  const text = readFileSync("src/lib/actions/calls.ts", "utf8");
+  const start = text.indexOf("export async function setCallOutcome(");
+  const body = text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
+  expect(body.indexOf('supabase.rpc("call_outcome_set"')).toBeGreaterThan(-1);
+  expect(body.indexOf('supabase.rpc("call_outcome_set"')).toBeLessThan(body.indexOf("createAdminSupabase()"));
+  expect(body.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+});
+
 test("the ruling 53 scan catches what it must", () => {
   const uses = (code: string) => serviceRoleUses("x.ts", code);
   // allowed: declarations, a property of something else, words in a string, scopedDb and the client row's read, the client made as `admin`
@@ -535,6 +546,10 @@ test("the booking page calls the service-role client only for its definers, and 
 // as engine_claim). Later jobs add their own lines (EN428 C13).
 const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/app/api/outreach-worker/route.ts: createAdminSupabase() in CallExpression", // made per run and handed to runJobs, the registry
+  // Task R6a-6: the callback job reads the watched dialer test calls across clients, then records each answer and rebuilds that audit's
+  // findings through scopedDb for its client; the dnc job's check of the platform's do-not-call lists (it alerts Trifecta's owners only)
+  "src/lib/outreach/jobs/callback.ts: rpc outreach_callback_watch",
+  "src/lib/outreach/jobs/dnc.ts: rpc dnc_check",
   "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check
   "src/lib/outreach/jobs/import.ts: handed to importDue", // and the run's own read of what to do
   "src/lib/outreach/jobs/import.ts: handed to importOverture", // one wanted area box: its chunks planned, then run

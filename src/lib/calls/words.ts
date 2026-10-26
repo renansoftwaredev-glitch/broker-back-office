@@ -3,14 +3,25 @@
 import type { CallReady } from "@/lib/calls/ready";
 import { normalizePhone } from "@/lib/contacts/phone";
 
-/** The outcome buttons, in order [A]; the database accepts these five only (calls_outcome_choice). */
+/** The outcome buttons, in order [A]; the database accepts these six only (calls_outcome_choice). Task R6a-6: Do not call writes a phone
+ *  block (the number is never called again from this business), so the button asks first. */
 export const OUTCOMES = [
   { key: "connected", words: "Connected" },
   { key: "left_voicemail", words: "Left voicemail" },
   { key: "no_answer", words: "No answer" },
   { key: "wrong_number", words: "Wrong number" },
   { key: "booked", words: "Booked" },
+  { key: "do_not_call", words: "Do not call" },
 ] as const;
+export const DO_NOT_CALL_WORDS = {
+  ask: "Never call this number again from this business? This cannot be undone.",
+  yes: "Yes, do not call",
+} as const;
+
+/** Task R6a-6 (spec "Evidence tiers"; lawyer packet item 6): what to say on a test call. True for the trades: it never poses as a
+ *  customer, and it asks a genuine question with no offer. */
+export const testCallScript = (s: { first: string; company: string; trade: string; city: string }): string =>
+  `Hi, this is ${s.first} from ${s.company}. I'm checking how quickly local ${s.trade} businesses answer. Do you take new customers in ${s.city}?`;
 export type Outcome = (typeof OUTCOMES)[number]["key"];
 export const OUTCOME_KEYS = OUTCOMES.map((o) => o.key) as [Outcome, ...Outcome[]];
 

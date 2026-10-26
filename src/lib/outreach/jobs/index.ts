@@ -6,6 +6,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ProviderError } from "@/lib/automation/errors";
 import type { Database } from "@/lib/database.types";
 import { failureCode } from "@/lib/sync/worker";
+import { callbackJob } from "./callback";
+import { dncJob } from "./dnc";
 import { importJob } from "./import";
 
 export type Admin = SupabaseClient<Database>;
@@ -22,6 +24,8 @@ export type Job = {
 // can use the whole budget, so it takes only what the others left.
 export const JOBS: Partial<Record<JobName, Job>> = {
   import: importJob,
+  callback: callbackJob, // Task R6a-6: the 48-hour call-back watch
+  dnc: dncJob, // Task R6a-6: the do-not-call lists' age
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */

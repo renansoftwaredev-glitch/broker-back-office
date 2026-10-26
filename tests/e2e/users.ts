@@ -2080,3 +2080,21 @@ export async function textInQueued(clientId: number, contactId: number, body: st
 export async function sentMarks(contactId: number): Promise<{ ai_assist: string | null; body: string | null }[]> {
   return must(await adminClient().from("messages").select("ai_assist, body").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages");
 }
+
+// Task R6a-6: a spec's own ai-agency account made Trifecta's own account (private.platform_settings names its agency; no API role writes it),
+// and put back to what it was after; the do-not-call lists a person uploaded go with them (the registry is the platform's).
+const superuserRows = (sql: string) =>
+  JSON.parse(execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" })) as unknown[];
+export async function makePlatformOwner(clientId: number): Promise<number | null> {
+  const before = (superuserRows("select own_agency_id from private.platform_settings")[0] as { own_agency_id: number | null } | undefined)?.own_agency_id ?? null;
+  const agency = must(await adminClient().from("clients").select("agency_id").eq("id", clientId).single(), "find the client's agency").agency_id;
+  superuser(`update private.platform_settings set own_agency_id = ${agency}`);
+  return before;
+}
+export async function restorePlatformOwner(before: number | null, uploaderEmail: string): Promise<void> {
+  superuser(`update private.platform_settings set own_agency_id = ${before ?? "null"}`);
+  const user = await findUserByEmail(adminClient(), uploaderEmail);
+  if (!user) return;
+  superuser(`delete from private.dnc_lists where import_id in (select id from private.dnc_imports where started_by = '${user.id}')`);
+  superuser(`delete from private.dnc_imports where started_by = '${user.id}'`);
+}
