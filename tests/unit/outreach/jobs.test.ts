@@ -2,6 +2,9 @@
 // its own: the run goes on with the next.
 import { readFileSync, globSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
+
+const pipeline = vi.hoisted(() => ({ findDay: vi.fn() }));
+vi.mock("@/lib/outreach/pipeline", () => pipeline);
 import { ProviderError } from "@/lib/automation/errors";
 import { JOB_NAMES, JOBS, runJobs, type Admin, type Job, type JobName } from "@/lib/outreach/jobs";
 import { importJob, runChunks } from "@/lib/outreach/jobs/import";
@@ -57,9 +60,16 @@ test("once the time budget is used no job starts, and each one left is reported 
   expect(calls).toEqual([]);
 });
 
-test("the registry holds the import, callback and dnc jobs, under the plan's ten names (R6a-6 adds callback and dnc)", () => {
+test("the registry holds the import, callback, dnc, find and expire jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire)", () => {
   expect(JOB_NAMES).toEqual(["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"]);
-  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc"]);
+  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "find", "expire"]);
+});
+
+// Task R6a-5: find is due every minute (findDay sets each run's pull once a weekday from 05:00 in the run's zone); expire at 03:15 UTC.
+test("find is due every minute, expire at 03:15 UTC only", async () => {
+  expect(await JOBS.find!.due(new Date("2026-10-25T08:07:00Z"), admin)).toBe(true);
+  expect(await JOBS.expire!.due(new Date("2026-10-26T03:15:00Z"), admin)).toBe(true);
+  for (const at of ["2026-10-26T03:14:00Z", "2026-10-26T03:16:00Z", "2026-10-26T15:15:00Z"]) expect(await JOBS.expire!.due(new Date(at), admin)).toBe(false);
 });
 
 // EN430: the worker route's cold start and the other jobs never pay for DuckDB's native module; only the import loads it, when it runs.
@@ -134,4 +144,20 @@ test("no chunk is claimed in the run's last 30 seconds", async () => {
   expect(db.calls).toEqual([]);
   await runChunks(db.admin, Date.now() + 31_000, ["overture"]);
   expect(db.calls).toEqual(["import_chunk_claim"]);
+});
+
+// Task R6a-5: the find job works each running run through scopedDb for its client; one run's failure is its own (logged with its code).
+test("the find job works each running run, and one run's failure is its own", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const rpc = vi.fn(async () => ({ data: [{ client_id: 1, run_id: 11 }, { client_id: 2, run_id: 22 }], error: null }));
+  const from = vi.fn(() => ({}));
+  pipeline.findDay.mockImplementation(async (_db: unknown, runId: number) => {
+    if (runId === 11) throw new ProviderError("READER_TIMEOUT", null, true, null);
+    return { pulled: 3, finished: 1, didntMakeIt: {}, gate: "ok" };
+  });
+  const now = new Date("2026-10-26T14:00:00Z");
+  expect(await JOBS.find!.run({ rpc, from } as unknown as Admin, now, Date.now() + 60_000)).toEqual({ runs: 1, pulled: 3, finished: 1, failed: 1 });
+  expect(rpc).toHaveBeenCalledWith("outbound_find_runs");
+  expect(pipeline.findDay.mock.calls.map((c) => [c[1], c[2]])).toEqual([[11, now], [22, now]]);
+  expect(log.mock.calls).toEqual([["find run failed", { runId: 11, code: "READER_TIMEOUT" }]]);
 });

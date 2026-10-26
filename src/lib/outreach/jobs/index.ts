@@ -8,6 +8,8 @@ import type { Database } from "@/lib/database.types";
 import { failureCode } from "@/lib/sync/worker";
 import { callbackJob } from "./callback";
 import { dncJob } from "./dnc";
+import { expireJob } from "./expire";
+import { findJob } from "./find";
 import { importJob } from "./import";
 
 export type Admin = SupabaseClient<Database>;
@@ -26,6 +28,8 @@ export const JOBS: Partial<Record<JobName, Job>> = {
   import: importJob,
   callback: callbackJob, // Task R6a-6: the 48-hour call-back watch
   dnc: dncJob, // Task R6a-6: the do-not-call lists' age
+  find: findJob, // Task R6a-5: the daily finding pipeline
+  expire: expireJob, // Task R6a-5: leads never contacted, after 90 days
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */

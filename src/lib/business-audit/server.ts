@@ -372,6 +372,25 @@ export async function findingsV2(db: ScopedDb, companyId: number): Promise<Contr
   return must(await db.rpc("business_audit_findings_v2_for_worker", { p_company_id: companyId }), "read the audit findings") as ContractFindingV2[];
 }
 
+/**
+ * Task R6a-5 (review m9, EN428 C26): a light audit's site checks now, read through the caller's reader (the finder's), so the one-second gap
+ * per site holds across the finder's reads and the audit's. business_audit_light_claim holds the audit's other checks (speed) meanwhile and
+ * lets them go after, for the worker. The checks saved.
+ */
+export async function runLightAuditSite(db: ScopedDb, auditId: number, reader: Reader, notAfter: number, zone: string): Promise<number> {
+  // no keys: the waiting checks go back to the worker
+  const claim = async (keys: string[], until: number) =>
+    must(await db.rpc("business_audit_light_claim", { p_audit_id: auditId, p_keys: keys, p_until: new Date(until).toISOString() }), "claim the light audit's site checks");
+  const claimed = await claim([...SITE_CHECKS], notAfter + LAST_REQUEST_MS);
+  try {
+    if (claimed.length === 0) return 0;
+    const outcomes = await runSite(claimed, reader, notAfter, zone);
+    return (await Promise.all(claimed.map((c) => save(db, c, outcomes.get(c.id)!)))).filter(Boolean).length;
+  } finally {
+    await claim([], Date.now());
+  }
+}
+
 /** A full audit for a positive reply: the company's site from its newest audit, its person tasks the run owner's and marked optional. Its id. */
 export async function startFullAuditForReply(db: ScopedDb, companyId: number, ownerUserId: string): Promise<number> {
   return must(await db.rpc("business_audit_reply_start", { p_company_id: companyId, p_owner_user_id: ownerUserId }), "start the full audit");

@@ -1,0 +1,304 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(58);
+
+-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+-- the platform tables too, under the same guard
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from private.place_records;
+  delete from private.licence_records;
+end $$;
+
+-- Task R6a-5 (spec "What runs, every weekday", yield gates, "Retention and clean-up"; EN414, EN415, EN416; EN428 C2, C22): the finding
+-- pipeline's database side. Fixtures (superuser; rolled back): agency 1 is Trifecta's (the platform setting names it), with its owner and an
+-- admin: client A its own ai-agency account (a running run over Tampa Bay then a Texas area, and a paused run), client B a client account
+-- of the agency named like a business, client D a deleted own account; agency 2 is a demo agency. Areas, businesses and licences are made up.
+insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222');
+insert into agencies (name, is_demo) values ('agency-1', false), ('agency-demo', true);
+insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies where name = 'agency-1';
+insert into agency_members (agency_id, user_id, role) select id, '22222222-2222-2222-2222-222222222222', 'admin' from agencies where name = 'agency-1';
+insert into packs (key, version, archetype, name, definition) values ('ai-agency', 1, 'consult', 'AI agency', '{}') on conflict (key, version) do nothing;
+insert into clients (agency_id, name, pack_key, pack_version, timezone)
+  select a.id, v.n, 'ai-agency', 1, 'America/New_York' from agencies a join (values ('agency-1', 'A'), ('agency-1', 'Gulf Coast Plumbing LLC'), ('agency-1', 'D'),
+                                                                                    ('agency-demo', 'Dm')) v (g, n) on v.g = a.name;
+insert into client_plans (client_id, internal) select id, name in ('A', 'D', 'Dm') from clients on conflict (client_id) do update set internal = excluded.internal;
+update clients set deleted_at = now() where name = 'D';
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1');
+insert into outbound_runs (client_id, kind, name, status, trades, coverage_plan)
+  select c.id, 'prospecting', v.n, v.s, '{hvac,plumbing}', v.plan::jsonb
+  from clients c join (values
+    ('A', 'Tampa', 'running', '{"areas": [{"key": "tampa-bay", "name": "Tampa Bay", "state": "FL"}, {"key": "harris", "name": "Harris County", "state": "TX"}], "current": 0}'),
+    ('A', 'Paused', 'paused', '{"areas": [{"key": "tampa-bay", "name": "Tampa Bay", "state": "FL"}], "current": 0}'),
+    ('D', 'Deleted', 'running', '{"areas": [{"key": "tampa-bay", "name": "Tampa Bay", "state": "FL"}], "current": 0}'),
+    ('Dm', 'Demo', 'running', '{"areas": [{"key": "tampa-bay", "name": "Tampa Bay", "state": "FL"}], "current": 0}')) v (c, n, s, plan) on v.c = c.name;
+update outbound_runs set paused_reason = 'manual' where status = 'paused';
+insert into companies (client_id, name, domain) select id, 'Known Co', 'www.known-co.example' from clients where name = 'A';
+insert into contacts (client_id, first_name, phone) select id, 'Pat', '+18135550107' from clients where name = 'A';
+insert into business_audit_optouts (agency_id, domain) select id, 'opted.example' from agencies where name = 'agency-1';
+select private.outreach_block_write('client', (select id from clients where name = 'A'), 'phone', '+18135550106', 'manual');
+
+-- the area's open map data: a business to keep, then one per reason it is cleaned out, a Texas row, another trade, and a row with almost
+-- nothing in it
+insert into private.place_records (source, source_id, release, area, name, category, city, state, postal, phone_e164, website, domain, brand, operating_status)
+values ('overture', 'p1', 'r1', 'tampa-bay', 'Cool Breeze Air Conditioning', 'hvac', 'Tampa', 'FL', '33602', '+18135550101', 'https://coolbreeze.example', 'coolbreeze.example', null, 'open'),
+       ('overture', 'p2', 'r1', 'tampa-bay', 'Shut Air', 'hvac', 'Tampa', 'FL', '33602', '+18135550102', 'https://shut.example', 'shut.example', null, 'closed'),
+       ('overture', 'p3', 'r1', 'tampa-bay', 'Big Brand Air', 'hvac', 'Tampa', 'FL', '33602', '+18135550103', 'https://bigbrand.example', 'bigbrand.example', 'Big Brand', 'open'),
+       ('overture', 'p4', 'r1', 'tampa-bay', 'Opted Air', 'hvac', 'Tampa', 'FL', '33602', '+18135550104', 'https://www.opted.example', 'www.opted.example', null, 'open'),
+       ('overture', 'p5', 'r1', 'tampa-bay', 'Known Co', 'plumbing', 'Tampa', 'FL', '33602', '+18135550105', 'https://known-co.example', 'known-co.example', null, null),
+       ('overture', 'p6', 'r1', 'tampa-bay', 'Blocked Pipes', 'plumbing', 'Tampa', 'FL', '33602', '+18135550106', 'https://blocked.example', 'blocked.example', null, null),
+       ('overture', 'p7', 'r1', 'tampa-bay', 'Pat Plumbing', 'plumbing', 'Tampa', 'FL', '33602', '+18135550107', 'https://pat.example', 'pat.example', null, null),
+       ('overture', 'p8', 'r1', 'tampa-bay', 'Gulf Coast Plumbing', 'plumbing', 'Tampa', 'FL', '33602', '+18135550108', null, null, null, null),
+       ('overture', 'p9', 'r1', 'tampa-bay', 'Lone Star Air', 'hvac', 'Tampa', 'TX', '77001', '+17135550109', 'https://lonestar.example', 'lonestar.example', null, null),
+       ('overture', 'p10', 'r1', 'tampa-bay', 'Peak Roofing', 'roofing', 'Tampa', 'FL', '33602', '+18135550110', 'https://peak.example', 'peak.example', null, null),
+       ('overture', 'p11', 'r1', 'tampa-bay', 'Bare Bones', 'plumbing', null, null, null, null, null, null, null, null),
+       ('overture', 'h1', 'r1', 'harris', 'Houston Air', 'hvac', 'Houston', 'TX', '77002', '+17135550111', 'https://houston-air.example', 'houston-air.example', null, null);
+insert into private.licence_records (state, board, licence_type, licence_number, business_name, trade, phone_e164, expires_on)
+values ('FL', 'dbpr_construction', 'CAC', 'CAC1810001', 'COOL BREEZE AIR CONDITIONING, LLC', 'hvac', null, current_date + 300),
+       ('FL', 'dbpr_construction', 'CAC', 'CAC1810002', 'Someone Else Air', 'hvac', '+18135550101', current_date + 300),
+       ('FL', 'dbpr_construction', 'CAC', 'CAC1810003', 'Cool Breeze Air Conditioning', 'hvac', null, current_date - 1),
+       ('FL', 'dbpr_construction', 'CFC', 'CFC1810004', 'Cool Breeze Air Conditioning', 'plumbing', null, current_date + 300);
+
+create temp table fx as select (select id from clients where name = 'A') as a, (select id from clients where name = 'Gulf Coast Plumbing LLC') as b,
+  (select id from outbound_runs where name = 'Tampa') as run, (select id from outbound_runs where name = 'Paused') as paused;
+grant select on fx to service_role;
+create temp table pl as select source_id, id from private.place_records;
+grant select on pl to service_role;
+create function pg_temp.place(p_source_id text) returns bigint language sql as $$ select id from pl where source_id = p_source_id $$;
+create function pg_temp.lead(p_name text, p_ids bigint[], p_extra jsonb default '{}') returns jsonb language sql as $$
+  select jsonb_build_object('name', p_name, 'domain', p_name || '.example', 'place_record_ids', to_jsonb(p_ids), 'state', 'finding',
+                            'source_refs', '[{"source": "overture", "id": "x"}]'::jsonb,
+                            'facts', '[{"kind": "trade", "value": {"label": "Trade", "trade": "hvac"}, "source_kind": "overture"}]'::jsonb) || p_extra;
+$$;
+
+-- ---------------------------------------------------------------- catalog
+select is(
+  (select array_agg(p.proname || ':' || has_function_privilege('anon', p.oid, 'execute') || ',' || has_function_privilege('authenticated', p.oid, 'execute')
+                    || ',' || has_function_privilege('service_role', p.oid, 'execute') || ',' || p.prosecdef || ',' || coalesce(p.proconfig @> array['search_path=""'], false)
+                    order by p.proname)
+   from pg_proc p where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('outbound_run_lease', 'outbound_find_runs', 'outbound_supply', 'outbound_candidates', 'outbound_seen_add', 'outbound_leads_add',
+                       'lead_signal_add', 'outbound_run_notice', 'business_audit_light_claim', 'outbound_expire')),
+  array['business_audit_light_claim:false,false,true,true,true', 'lead_signal_add:false,false,true,true,true', 'outbound_candidates:false,false,true,true,true',
+        'outbound_expire:false,false,true,true,true', 'outbound_find_runs:false,false,true,true,true', 'outbound_leads_add:false,false,true,true,true',
+        'outbound_run_lease:false,false,true,true,true', 'outbound_run_notice:false,false,true,true,true', 'outbound_seen_add:false,false,true,true,true',
+        'outbound_supply:false,false,true,true,true'],
+  'the pipeline''s entry points: one each, the service role''s only, security definer with an empty search_path');
+select is((select count(*) from unnest(array['anon', 'authenticated', 'service_role']) r,
+                                unnest(array['private.business_name_key(text)', 'private.outbound_place_seen(bigint,text,text,text,text)',
+                                             'private.outbound_seen_put(bigint,bigint[],bigint,text)', 'private.outbound_lead_remove(bigint,bigint)']) f
+           where has_function_privilege(r, f, 'execute')),
+  0::bigint, 'the private helpers are executable by no API role');
+select is((select yield_gate || ':' || find_counts::text from outbound_runs where id = (select run from fx)), 'ok:{}', 'a run''s yield gate starts ok, its counts empty');
+select is(private.business_name_key('Cool Breeze Air & Heat, L.L.C.'), 'COOLBREEZEAIRANDHEATLLC', 'a name key: upper case, & as AND, letters and digits');
+select is(private.business_name_key('Gulf Coast Plumbing LLC'), private.business_name_key('Gulf Coast Plumbing'), 'a trailing LLC is dropped');
+
+-- ---------------------------------------------------------------- the lease
+set local role service_role;
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000a', 300), 'America/New_York',
+  'a free run''s lease is taken: the account''s time zone');
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000b', 300), null,
+  'a second worker does not get it');
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000a', 300), 'America/New_York', 'the holder renews it');
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000b', 0), null, 'only the holder lets go');
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000b', 300), null, 'so it is still held');
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000a', 0), null, 'the holder lets go');
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000b', 300), 'America/New_York', 'and another takes it');
+reset role;
+update outbound_runs set find_lease_until = now() - interval '1 second' where id = (select run from fx);
+set local role service_role;
+select is(public.outbound_run_lease((select a from fx), (select run from fx), '00000000-0000-0000-0000-00000000000c', 300), 'America/New_York',
+  'a lease that ran out is taken over');
+select is((select array_agg(run_id) from public.outbound_find_runs()), array[(select run from fx)],
+  'the find job works the running run of Trifecta''s own account only: not a paused run, a deleted client''s or a demo agency''s');
+
+-- ---------------------------------------------------------------- candidates
+select is((select array_agg(c.name || ':' || coalesce(c.drop_reason, '-') order by c.id) from public.outbound_candidates((select a from fx), (select run from fx), 50) c),
+  array['Cool Breeze Air Conditioning:-', 'Shut Air:closed', 'Big Brand Air:chain', 'Opted Air:opted_out', 'Known Co:in_crm', 'Blocked Pipes:blocked',
+        'Pat Plumbing:in_crm', 'Gulf Coast Plumbing:client', 'Bare Bones:-'],
+  'the area''s candidates of the run''s trades, each with what cleans it out; no Texas row while Texas is off, no other trade');
+select is((select c.licences from public.outbound_candidates((select a from fx), (select run from fx), 1) c),
+  jsonb_build_array(jsonb_build_object('board', 'dbpr_construction', 'type', 'CAC', 'number', 'CAC1810001', 'expires_on', current_date + 300, 'by', 'name'),
+                    jsonb_build_object('board', 'dbpr_construction', 'type', 'CAC', 'number', 'CAC1810002', 'expires_on', current_date + 300, 'by', 'phone')),
+  'its licences: the trade''s current ones matched by its name or its number, never an expired one or another trade''s');
+select is((select count(*) from public.outbound_candidates((select a from fx), (select run from fx), 2)), 2::bigint, 'the limit holds');
+select is((select array_agg(s.area || ':' || s.candidates order by s.area desc) from public.outbound_supply((select a from fx), (select run from fx)) s),
+  array['tampa-bay:10', 'harris:1'], 'the supply of each area from the current one on; a Texas area is skipped while Texas is off, never used up');
+reset role;
+update messaging_settings set state_settings = state_settings || '{"texas_prospecting": true}' where client_id = (select a from fx);
+insert into messaging_settings (client_id, state_settings) select a, '{"texas_prospecting": true}' from fx on conflict (client_id) do nothing;
+set local role service_role;
+select is((select count(*) from public.outbound_candidates((select a from fx), (select run from fx), 50)), 10::bigint, 'with Texas on, the Texas row is a candidate too');
+reset role;
+update messaging_settings set state_settings = state_settings || '{"texas_prospecting": false}' where client_id = (select a from fx);
+update outbound_runs set coverage_plan = jsonb_set(coverage_plan, '{current}', '1') where id = (select run from fx);
+set local role service_role;
+select throws_ok($$ select * from public.outbound_candidates((select a from fx), (select run from fx), 50) $$, 'OB017', null,
+  'a Texas area is refused while Texas is off (EN416)');
+reset role;
+update outbound_runs set coverage_plan = jsonb_set(coverage_plan, '{current}', '2') where id = (select run from fx);
+set local role service_role;
+select is((select count(*) from public.outbound_candidates((select a from fx), (select run from fx), 50)), 0::bigint, 'a plan used up has no candidates');
+reset role;
+update outbound_runs set coverage_plan = jsonb_set(coverage_plan, '{current}', '0') where id = (select run from fx);
+set local role service_role;
+select throws_ok($$ select * from public.outbound_candidates((select b from fx), (select run from fx), 50) $$, 'OB018', null,
+  'open map data is Trifecta''s own account''s only');
+select throws_ok($$ select * from public.outbound_candidates((select a from fx), (select paused from fx) + 1000, 50) $$, '42501', null, 'a run of the account only');
+
+-- ---------------------------------------------------------------- the seen ledger
+select lives_ok($$ select public.outbound_seen_add((select a from fx), array[pg_temp.place('p2'), pg_temp.place('p11')], null) $$,
+  'what did not make it is seen');
+reset role;
+select is((select array_agg(key_kind || ':' || reason order by key_kind) from outbound_seen where client_id = (select a from fx)),
+  array['domain:not_finished', 'name_postal:not_finished', 'name_postal:not_finished', 'phone:not_finished'],
+  'by its domain, number, and name and postal code (a row with no postal code still has a key)');
+set local role service_role;
+select is((select array_agg(c.name order by c.id) from public.outbound_candidates((select a from fx), (select run from fx), 50) c where c.name in ('Shut Air', 'Bare Bones')),
+  null, 'and is no candidate again');
+reset role;
+update outbound_seen set first_seen = now() - interval '13 months' where client_id = (select a from fx);
+set local role service_role;
+select is((select count(*) from public.outbound_candidates((select a from fx), (select run from fx), 50) c where c.name in ('Shut Air', 'Bare Bones')), 2::bigint,
+  'after 12 months it is a candidate again');
+
+-- ---------------------------------------------------------------- adding a lead
+create temp table added (what text, id bigint);
+grant all on added to service_role;
+insert into added select 'cool', public.outbound_leads_add((select a from fx), (select run from fx),
+  pg_temp.lead('coolbreeze', array[pg_temp.place('p1')], '{"email": " Office@CoolBreeze.example. ", "email_personal": false, "place_id": "x"}'
+                || jsonb_build_object('place_id', repeat('a', 256))));
+reset role;
+select is((select l.state || ':' || l.email || ':' || l.email_status || ':' || l.address_source || ':' || l.company_created_by_finder || ':' || coalesce(l.place_id, 'none')
+                  || ':' || (l.expires_at between now() + interval '89 days' and now() + interval '91 days') || ':' || c.name || ':' || c.domain
+           from outbound_leads l join companies c on c.id = l.company_id where l.id = (select id from added where what = 'cool')),
+  'finding:office@coolbreeze.example:mx_ok:site:true:none:true:coolbreeze:coolbreeze.example',
+  'a lead: the finder''s company, the canonical address, 90 days to live; a Google id longer than 255 characters is kept as none');
+select is((select array_agg(kind || ':' || source_kind) from lead_facts where lead_id = (select id from added where what = 'cool')), array['trade:overture'], 'its facts');
+select is((select array_agg(distinct reason || ':' || (lead_id = (select id from added where what = 'cool'))) from outbound_seen s
+           where s.client_id = (select a from fx) and s.first_seen > now() - interval '1 day'),
+  array['offered:true'], 'its keys are seen as offered, with the lead');
+set local role service_role;
+select is(public.outbound_leads_add((select a from fx), (select run from fx), pg_temp.lead('again', array[pg_temp.place('p1')])), null,
+  'the same business again is not added: another worker had it');
+select is((select count(*) from public.outbound_candidates((select a from fx), (select run from fx), 50) c where c.name = 'Cool Breeze Air Conditioning'), 0::bigint,
+  'and it is no candidate any more');
+reset role;
+select private.outreach_block_write('client', (select a from fx), 'email', 'office@bigbrand.example', 'manual');
+set local role service_role;
+insert into added select 'blocked', public.outbound_leads_add((select a from fx), (select run from fx),
+  pg_temp.lead('bigbrand', array[pg_temp.place('p3')], '{"email": "office@bigbrand.example"}'));
+reset role;
+select is((select coalesce(email, 'none') || ':' || reason || ':' || email_status from outbound_leads where id = (select id from added where what = 'blocked')),
+  'none:blocked:none', 'a blocked address is never stored: the lead keeps the reason blocked');
+set local role service_role;
+select throws_ok($$ select public.outbound_leads_add((select a from fx), (select run from fx), pg_temp.lead('x', array[pg_temp.place('p4')], '{"state": "ready"}')) $$,
+  '22023', null, 'a lead starts in Check these or being checked only');
+select throws_ok($$ select public.outbound_leads_add((select b from fx), (select run from fx), pg_temp.lead('x', array[pg_temp.place('p4')])) $$, 'OB018', null,
+  'Trifecta''s own account only');
+
+-- ---------------------------------------------------------------- not finished, signals
+select lives_ok($$ select public.outbound_seen_add((select a from fx), array[pg_temp.place('p1')], (select id from added where what = 'cool')) $$, 'a lead that did not make it');
+reset role;
+select is((select array_agg(distinct reason) from outbound_seen s where s.lead_id = (select id from added where what = 'cool')), array['not_finished'],
+  'its keys are not_finished now');
+update outbound_seen set reason = 'not_our_kind' where lead_id = (select id from added where what = 'blocked');
+set local role service_role;
+select lives_ok($$ select public.outbound_seen_add((select a from fx), array[pg_temp.place('p3')], (select id from added where what = 'blocked')) $$, 'a lead a person skipped');
+reset role;
+select is((select array_agg(distinct reason) from outbound_seen s where s.lead_id = (select id from added where what = 'blocked')), array['not_our_kind'],
+  'keeps the person''s reason');
+
+insert into business_audits (client_id, company_id, url, mode, status) select l.client_id, l.company_id, 'https://coolbreeze.example/', 'light', 'auto_done'
+  from outbound_leads l where l.id = (select id from added where what = 'cool');
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at)
+  select client_id, id, 'booking', 'page', url, now() from business_audits where url = 'https://coolbreeze.example/';
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select e.client_id, e.audit_id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online.', array[e.id], now()
+  from business_audit_evidence e join business_audits a on a.id = e.audit_id where a.url = 'https://coolbreeze.example/';
+set local role service_role;
+select isnt(public.lead_signal_add((select a from fx), (select id from added where what = 'cool'), 'no_online_booking', 3::smallint,
+                                   (select f.id from business_audit_findings f join business_audits a on a.id = f.audit_id where a.url = 'https://coolbreeze.example/')),
+  null, 'a signal names its finding');
+select throws_ok($$ select public.lead_signal_add((select a from fx), (select id from added where what = 'blocked'), 'no_online_booking', 3::smallint,
+                                                (select f.id from business_audit_findings f join business_audits a on a.id = f.audit_id where a.url = 'https://coolbreeze.example/')) $$,
+  '22023', null, 'never another business''s finding');
+
+-- ---------------------------------------------------------------- the light audit's site, claimed for the finder's reader (review m9)
+reset role;
+insert into business_audits (client_id, company_id, url, mode, status) select l.client_id, l.company_id, 'https://blocked.example/', 'light', 'running'
+  from outbound_leads l where l.id = (select id from added where what = 'blocked');
+insert into business_audit_checks (client_id, audit_id, check_key, status)
+  select a.client_id, a.id, k, 'queued' from business_audits a, unnest(array['speed', 'search', 'booking']) k where a.url = 'https://blocked.example/';
+set local role service_role;
+select is((select array_agg(c.check_key || ':' || c.url order by c.check_key)
+           from public.business_audit_light_claim((select a from fx), (select id from business_audits where url = 'https://blocked.example/'), array['search', 'booking'],
+                                                  now() + interval '3 minutes') c),
+  array['booking:https://blocked.example/', 'search:https://blocked.example/'], 'the light audit''s site checks are claimed for the pipeline');
+reset role;
+select is((select array_agg(check_key || ':' || status || ':' || (locked_until between now() + interval '170 seconds' and now() + interval '190 seconds') order by check_key)
+           from business_audit_checks where audit_id = (select id from business_audits where url = 'https://blocked.example/')),
+  array['booking:running:true', 'search:running:true', 'speed:queued:true'], 'and the speed check waits as long, so the worker never reads the site beside it');
+set local role service_role;
+select is((select count(*) from public.business_audit_light_claim((select a from fx), (select id from business_audits where url = 'https://blocked.example/'),
+                                                                  array['search', 'booking'], now())), 0::bigint, 'a check claimed already is not claimed twice');
+select is((select count(*) from public.business_audit_light_claim((select a from fx), (select id from business_audits where url = 'https://blocked.example/'),
+                                                                  '{}', null)), 0::bigint, 'with no keys the pipeline lets the waiting checks go');
+reset role;
+select is((select array_agg(check_key || ':' || status || ':' || coalesce(locked_until::text, 'free') order by check_key)
+           from business_audit_checks where audit_id = (select id from business_audits where url = 'https://blocked.example/') and status = 'queued'),
+  array['speed:queued:free'], 'so the worker may take the speed check now');
+set local role service_role;
+select is((select count(*) from public.business_audit_light_claim((select a from fx), (select id from business_audits where url = 'https://coolbreeze.example/'),
+                                                                  array['search'], now())), 0::bigint, 'an audit that is not running has nothing to claim');
+select is((select count(*) from public.business_audit_light_claim((select b from fx), (select id from business_audits where url = 'https://blocked.example/'),
+                                                                  array['speed'], now())), 0::bigint, 'nor another client''s audit');
+
+-- ---------------------------------------------------------------- notices
+select lives_ok($$ select public.outbound_run_notice((select a from fx), (select run from fx), 'low_yield', '2026-10-26') $$, 'the yield gate tells the owners');
+select lives_ok($$ select public.outbound_run_notice((select a from fx), (select run from fx), 'low_yield', '2026-10-26') $$, 'again the same day');
+reset role;
+select is((select array_agg(user_id::text || ':' || text) from notifications where client_id = (select a from fx)),
+  array['11111111-1111-1111-1111-111111111111:Free sources are running low for the run Tampa: few new businesses make it. Add areas or trades, or turn on paid contact data.'],
+  'each owner once, never an admin, in plain words');
+set local role service_role;
+select throws_ok($$ select public.outbound_run_notice((select a from fx), (select run from fx), 'bogus', 'x') $$, '22023', null, 'only the notices it knows');
+
+-- ---------------------------------------------------------------- expiry
+reset role;
+update outbound_leads set expires_at = now() - interval '1 day' where id = (select id from added where what = 'cool'); -- found 91 days ago
+update outbound_leads set expires_at = now() - interval '1 day' where id = (select id from added where what = 'blocked');
+insert into pipelines (client_id, key, name) select a, 'sales', 'Sales' from fx;
+insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines where client_id = (select a from fx);
+insert into opportunities (client_id, name, pipeline_id, stage_id, company_id)
+  select l.client_id, 'A deal', p.id, s.id, l.company_id from outbound_leads l
+  join pipelines p on p.client_id = l.client_id join pipeline_stages s on s.pipeline_id = p.id
+  where l.id = (select id from added where what = 'blocked');
+insert into outbound_leads (client_id, run_id, company_id, state, expires_at)
+  select a, run, (select id from companies where name = 'Known Co'), 'contacted', now() - interval '1 day' from fx;
+insert into outbound_leads (client_id, run_id, state, expires_at) select a, run, 'ready', now() + interval '1 day' from fx;
+create temp table before as select count(*) as blocks from private.outreach_blocks;
+create temp table cool as select company_id from outbound_leads where id = (select id from added where what = 'cool');
+create temp table kept as select company_id from outbound_leads where id = (select id from added where what = 'blocked');
+set local role service_role;
+select is(public.outbound_expire(), 2, 'the leads never contacted whose 90 days are over go');
+reset role;
+select is((select array_agg(state order by state) from outbound_leads where client_id = (select a from fx)), array['contacted', 'ready'],
+  'a contacted lead and a lead still in its 90 days stay');
+select is((select count(*) from companies where id = (select company_id from cool)) + (select count(*) from business_audits where company_id = (select company_id from cool)),
+  0::bigint, 'the finder''s company goes with its lead, and its light audit with it');
+select is((select count(*) from companies where id = (select company_id from kept)), 1::bigint, 'a finder''s company with a deal stays');
+select is((select count(*) from private.outreach_blocks), (select blocks from before), 'every block stays');
+select is((select count(*) from outbound_seen where client_id = (select a from fx) and lead_id is null and reason = 'not_finished'), 7::bigint,
+  'the seen keys stay, unlinked, so the business is not offered again');
+
+select * from finish();
+rollback;

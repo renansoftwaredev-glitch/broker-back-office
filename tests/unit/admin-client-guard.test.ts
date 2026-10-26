@@ -406,7 +406,8 @@ test("the audit worker calls the service-role client directly only for the claim
 
 // Task R6a-3 (EN428 C2): the lead engine's audit entry points are the service role's only (revoked from members). Each is called in one place,
 // server.ts, through a scopedDb its caller hands in (`db.rpc`), never on the service-role client itself.
-const AUDIT_ENGINE_ENTRY_POINTS = ["business_audit_findings_v2_for_worker", "business_audit_light_start", "business_audit_reply_start"];
+// Task R6a-5 (review m9): business_audit_light_claim, the light audit's site checks read through the finder's reader.
+const AUDIT_ENGINE_ENTRY_POINTS = ["business_audit_findings_v2_for_worker", "business_audit_light_claim", "business_audit_light_start", "business_audit_reply_start"];
 
 test("the lead engine's audit entry points are called only from the audit's server file, through scopedDb", () => {
   const callers = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts")
@@ -581,6 +582,10 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/lib/outreach/jobs/callback.ts: rpc outreach_callback_rebuilds",
   "src/lib/outreach/jobs/callback.ts: rpc outreach_callback_watch",
   "src/lib/outreach/jobs/dnc.ts: rpc dnc_check",
+  // Task R6a-5: the expire job deletes the leads never contacted after 90 days, across clients (blocks never); the find job lists the running
+  // prospecting runs of Trifecta's own account, then works each through scopedDb for its client (findDay)
+  "src/lib/outreach/jobs/expire.ts: rpc outbound_expire",
+  "src/lib/outreach/jobs/find.ts: rpc outbound_find_runs",
   "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check
   "src/lib/outreach/jobs/import.ts: handed to importDue", // and the run's own read of what to do
   "src/lib/outreach/jobs/import.ts: handed to importOverture", // one wanted area box: its chunks planned, then run

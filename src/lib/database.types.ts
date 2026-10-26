@@ -2275,14 +2275,14 @@ isOneToOne: false
                   ]
                 },"outbound_runs": {
                   Row: {
-                    "calendar_id": number | null,"client_id": number,"coverage_plan": NonNullable<Json>,"created_at": string,"created_by": string | null,"daily_cap": number | null,"email_mode": string,"ends_on": string | null,"id": number,"kind": string,"min_strength": number,"name": string,"paused_reason": string | null,"reviewers": (string)[],"sources": (string)[],"status": string,"trades": (string)[],"updated_at": string,"weekly_target": number | null,"workflow_id": number | null
+                    "calendar_id": number | null,"client_id": number,"coverage_plan": NonNullable<Json>,"created_at": string,"created_by": string | null,"daily_cap": number | null,"email_mode": string,"ends_on": string | null,"find_counts": NonNullable<Json>,"find_lease": string | null,"find_lease_until": string | null,"id": number,"kind": string,"min_strength": number,"name": string,"paused_reason": string | null,"reviewers": (string)[],"sources": (string)[],"status": string,"trades": (string)[],"updated_at": string,"weekly_target": number | null,"workflow_id": number | null,"yield_gate": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "calendar_id"?: number | null,"client_id": number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"id"?: never,"kind": string,"min_strength"?: number,"name": string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null
+                    "calendar_id"?: number | null,"client_id": number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_lease"?: string | null,"find_lease_until"?: string | null,"id"?: never,"kind": string,"min_strength"?: number,"name": string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
                   }
                   Update: {
-                    "calendar_id"?: number | null,"client_id"?: number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"id"?: never,"kind"?: string,"min_strength"?: number,"name"?: string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null
+                    "calendar_id"?: number | null,"client_id"?: number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_lease"?: string | null,"find_lease_until"?: string | null,"id"?: never,"kind"?: string,"min_strength"?: number,"name"?: string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
                   }
                   Relationships: [
                     {
@@ -4096,6 +4096,11 @@ isOneToOne: false
               "audit_id": number,"check_key": string,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"mode": string,"origin": string,"sentence": string,"severity": number,"stale": boolean,"status": string,"v": number
             }[]
                            },
+"business_audit_light_claim":
+{ Args: { "p_audit_id": number,"p_client_id": number,"p_keys": (string)[],"p_until": string }; Returns: {
+              "audit_id": number,"check_key": string,"client_id": number,"id": number,"locked_until": string,"pack_key": string,"url": string
+            }[]
+                           },
 "business_audit_light_start":
 { Args: { "p_client_id": number,"p_company_id": number,"p_pack_key": string,"p_url": string }; Returns: number
                            },
@@ -4811,6 +4816,9 @@ isOneToOne: false
 "invoice_void":
 { Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number }; Returns: boolean
                            },
+"lead_signal_add":
+{ Args: { "p_client_id": number,"p_finding_id": number,"p_kind": string,"p_lead_id": number,"p_strength": number }; Returns: number
+                           },
 "lender_criteria_sourced":
 { Args: { "p_sources": Json,"p_stated": Json }; Returns: boolean
                            },
@@ -4881,17 +4889,47 @@ isOneToOne: false
 "outbound_block_add":
 { Args: { "p_client_id": number,"p_kind": string,"p_value": string }; Returns: undefined
                            },
+"outbound_candidates":
+{ Args: { "p_client_id": number,"p_limit": number,"p_run_id": number }; Returns: {
+              "address": string,"area": string,"brand": string,"category": string,"city": string,"domain": string,"drop_reason": string,"id": number,"licence_lines": (string)[],"licences": Json,"name": string,"operating_status": string,"phone_e164": string,"postal": string,"release": string,"source_id": string,"state": string,"website": string
+            }[]
+                           },
+"outbound_expire":
+{ Args: Record<PropertyKey, never>; Returns: number
+                           },
+"outbound_find_runs":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "client_id": number,"run_id": number
+            }[]
+                           },
 "outbound_lead_decide":
 { Args: { "p_client_id": number,"p_decision": string,"p_lead_id": number,"p_licence_board": string,"p_licence_number": string,"p_note": string,"p_reason": string }; Returns: undefined
                            },
 "outbound_lead_erase":
 { Args: { "p_client_id": number,"p_lead_id": number }; Returns: undefined
                            },
+"outbound_leads_add":
+{ Args: { "p_client_id": number,"p_lead": Json,"p_run_id": number }; Returns: number
+                           },
+"outbound_run_lease":
+{ Args: { "p_client_id": number,"p_run_id": number,"p_seconds": number,"p_token": string }; Returns: string
+                           },
 "outbound_run_move":
 { Args: { "p_client_id": number,"p_run_id": number,"p_to": string }; Returns: undefined
                            },
+"outbound_run_notice":
+{ Args: { "p_client_id": number,"p_key": string,"p_kind": string,"p_run_id": number }; Returns: undefined
+                           },
 "outbound_run_save":
 { Args: { "p_client_id": number,"p_run": Json }; Returns: number
+                           },
+"outbound_seen_add":
+{ Args: { "p_client_id": number,"p_lead_id": number,"p_place_record_ids": (number)[] }; Returns: undefined
+                           },
+"outbound_supply":
+{ Args: { "p_client_id": number,"p_run_id": number }; Returns: {
+              "area": string,"candidates": number
+            }[]
                            },
 "outreach_callback_rebuilds":
 { Args: Record<PropertyKey, never>; Returns: {
