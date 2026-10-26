@@ -1,8 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
 import { TWILIO_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   callContact, contactsWithPhone, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, makePlatformOwner, phoneNumbersOf,
   putOnPlan, restorePlatformOwner, seedCallingClient, seedThreadWith, setCallMode, setForwardTo, setMessagingService,
@@ -32,10 +31,8 @@ let ann = 0;
 let twilio: TwilioMock;
 let account: MockAccount;
 
-const axe = async (page: Page) => {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
-};
+// axe: the shared one (helpers.ts), which waits for running animations first. This file's own scanned at once and once read the "Make a
+// call" panel half-way through its 100 ms fade-in (color-contrast on its heading, R6a-6 gate), which no person sees.
 // polled: an open panel is placed again a frame after the window changes size
 const noSidewaysScroll = async (page: Page, what: string) => {
   await page.setViewportSize({ width: 390, height: 844 });
