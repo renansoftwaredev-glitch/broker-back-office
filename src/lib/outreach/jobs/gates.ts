@@ -1,0 +1,71 @@
+// Task R6c-4 (the plan's job table: gates, daily; spec "Pilot gates"; Rulings EN417, EN420; EN428 C13, C22): per outreach domain of Trifecta's
+// own account, gate 1 once its first 200 sends went (deliverability only) and gate 2 once its first 1,000 went and every lead behind them has
+// matured (10 business days after its last step or its stop). Each gate is written pending with its counts until it is decided, then pass or
+// fail once (outreach_gate_apply, through scopedDb). A failed gate holds the domain's ramp (the health job reads it) until an owner chooses.
+// Due from 7:00 to 7:14 in New York; a domain checked within the hour is skipped.
+import { DbError } from "@/lib/automation/errors";
+import type { Json } from "@/lib/database.types";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
+import { cohortOf, type CohortRow, gate2 } from "../deliverability/cohort";
+import { GATE1_SENDS, GATE2_SENDS, gate1, type Gate1Counts } from "../deliverability/gates";
+import { HEALTH_ZONE } from "./health";
+import type { Admin, Job } from "./index";
+
+const LOCAL = new Intl.DateTimeFormat("en-US", { timeZone: HEALTH_ZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" });
+const CHECKED_WITHIN_MS = 60 * 60 * 1000;
+
+/** Whether `now` is the gates' time: 7:00 to 7:14 in New York. */
+export function gatesDue(now: Date): boolean {
+  const parts = Object.fromEntries(LOCAL.formatToParts(now).map((p) => [p.type, p.value]));
+  return Number(parts.hour) === 7 && Number(parts.minute) < 15;
+}
+
+type GateRow = { client_id: number; domain_id: number; zone: string; sends: number; gate1: Json; cohort: Json; decided: number[]; checked_at: string | null };
+type Gate1Read = { sends: number; bounces: Record<string, number>; spam_replies: number; spam_rate: number | null; major_seed_spam: number };
+
+/** Gate 2's counts as Sending today shows them: sends of the 1,000, the cohort, ready (matured) and still waiting, positive, booked, the day. */
+export type Gate2Counts = { sends: number; cohort: number; ready: number; waiting: number; positive: number; booked: number; judged_on: string | null };
+
+export async function judgeGates(admin: Admin, now: Date): Promise<{ judged: number; decided: number; failed: number }> {
+  const report = { judged: 0, decided: 0, failed: 0 };
+  const { data, error } = await admin.rpc("outreach_gates_read", { p_at: now.toISOString() });
+  if (error) throw new DbError("read the gates", error.code);
+  for (const row of (data ?? []) as GateRow[]) {
+    if (row.decided.includes(1) && row.decided.includes(2)) continue;
+    if (row.checked_at !== null && now.getTime() - Date.parse(row.checked_at) < CHECKED_WITHIN_MS) continue;
+    try {
+      const db = scopedDb(admin, row.client_id);
+      const apply = async (gate: 1 | 2, result: string, counts: object) => {
+        const { error: applyError } = await db.rpc("outreach_gate_apply", { p_domain_id: row.domain_id, p_gate: gate, p_result: result, p_counts: counts as Json });
+        if (applyError) throw new DbError("write the gate", applyError.code);
+        if (result !== "pending") report.decided++;
+      };
+      if (!row.decided.includes(1)) {
+        const g = row.gate1 as Gate1Read;
+        const counts: Gate1Counts = { sends: g.sends, bounces: g.bounces, spamReplies: g.spam_replies, spamRate: g.spam_rate === null ? null : Number(g.spam_rate), majorSeedSpam: g.major_seed_spam };
+        await apply(1, counts.sends >= GATE1_SENDS ? gate1(counts) : "pending", row.gate1 as object);
+      }
+      if (!row.decided.includes(2)) {
+        const rows = row.cohort as CohortRow[];
+        const { leads, judgedOn } = cohortOf(rows, row.zone, now);
+        const ready = leads.filter((l) => l.matured).length;
+        const counts: Gate2Counts = {
+          sends: Math.min(row.sends, GATE2_SENDS), cohort: leads.length, ready, waiting: leads.length - ready, positive: leads.filter((l) => l.positive).length,
+          booked: leads.filter((l) => l.booked).length, judged_on: judgedOn === null ? null : judgedOn.toISOString(),
+        };
+        await apply(2, row.sends >= GATE2_SENDS ? gate2(leads) : "pending", counts);
+      }
+      report.judged++;
+    } catch (failure) {
+      report.failed++;
+      console.error("gate failed", { code: failureCode(failure), clientId: row.client_id, domainId: row.domain_id });
+    }
+  }
+  return report;
+}
+
+export const gatesJob: Job = {
+  due: async (now) => gatesDue(now),
+  run: async (admin, now) => judgeGates(admin, now),
+};

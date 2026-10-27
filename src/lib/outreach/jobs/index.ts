@@ -10,6 +10,8 @@ import { callbackJob } from "./callback";
 import { dncJob } from "./dnc";
 import { expireJob } from "./expire";
 import { findJob } from "./find";
+import { gatesJob } from "./gates";
+import { healthJob } from "./health";
 import { importJob } from "./import";
 import { releaseJob } from "./release";
 
@@ -32,6 +34,8 @@ export const JOBS: Partial<Record<JobName, Job>> = {
   expire: expireJob, // Task R6a-5: leads never contacted, after 90 days (before find: fix round 1, m7)
   find: findJob, // Task R6a-5: the daily finding pipeline
   release: releaseJob, // Task R6c-3: approved leads into their sequence, up to the day's room
+  health: healthJob, // Task R6c-4: every 6 hours, each outreach mailbox's cap_today and pause; steps held too long end
+  gates: gatesJob, // Task R6c-4: daily, the pilot gates per outreach domain
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */

@@ -63,9 +63,20 @@ test("once the time budget is used no job starts, and each one left is reported 
   expect(calls).toEqual([]);
 });
 
-test("the registry holds the import, callback, dnc, find, expire and release jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire, R6c-3 release)", () => {
+test("the registry holds the import, callback, dnc, find, expire, release, health and gates jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire, R6c-3 release, R6c-4 health and gates)", () => {
   expect(JOB_NAMES).toEqual(["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"]);
-  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find", "release"]); // expire before find (fix round 1, m7): find may use 150 s
+  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find", "release", "health", "gates"]); // expire before find (fix round 1, m7): find may use 150 s
+});
+
+// Task R6c-4: health every 6 hours, from :45 to :59 of 2, 8, 14 and 20 o'clock in New York (the 8:45 run sets cap_today before the 9:00 window);
+// gates daily from 7:00 to 7:14 in New York
+test("health is due from :45 to :59 every 6 hours in New York, gates from 7:00 to 7:14", async () => {
+  for (const at of ["2026-10-27T12:45:00Z", "2026-10-27T12:59:59Z", "2026-10-27T18:50:00Z", "2026-10-28T00:45:00Z", "2026-10-27T06:45:00Z", "2026-11-03T13:45:00Z"]) {
+    expect(await JOBS.health!.due(new Date(at), admin), at).toBe(true); // Nov 3 is EST: 13:45Z is 8:45
+  }
+  for (const at of ["2026-10-27T12:44:59Z", "2026-10-27T13:00:00Z", "2026-10-27T13:45:00Z", "2026-11-03T12:45:00Z"]) expect(await JOBS.health!.due(new Date(at), admin), at).toBe(false);
+  for (const at of ["2026-10-27T11:00:00Z", "2026-10-27T11:14:59Z"]) expect(await JOBS.gates!.due(new Date(at), admin), at).toBe(true);
+  for (const at of ["2026-10-27T10:59:59Z", "2026-10-27T11:15:00Z", "2026-10-27T23:00:00Z"]) expect(await JOBS.gates!.due(new Date(at), admin), at).toBe(false);
 });
 
 // Task R6c-3: the release is due every 15 minutes from 9:00 to 17:00 on weekdays in New York (the window's first zone); it asks

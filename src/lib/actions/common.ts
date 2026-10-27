@@ -261,6 +261,13 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB029: "This email was written for another sender than the mailbox it goes from. Write it again for this mailbox.",
   OB030: "Approve this email before you send it.",
   OB031: "These contacts are in a prospecting email sequence, and the published version has no prospecting email step. Publish a version with one before you move them.",
+  // Task R6c-4 (spec "Deliverability plan", Screen decision 12; EN461: lane 1 uses OB040 and up): the seed tests, Google's spam rate and
+  // moving a paused mailbox's leads. The next free lane 1 code is OB045.
+  OB040: "Record where the email landed in each of the 8 seed inboxes: Inbox, Promotions or another tab, Spam, or Not arrived.",
+  OB041: "A seed test is recorded for a connected outreach mailbox, for an email sent in the last 14 days.",
+  OB042: "Enter Google's spam rate for a week that has ended, within the last 8 weeks: a number from 0 to 100, or tick that Google shows no number.",
+  OB043: "Leads move only to a mailbox on the same domain that is connected, not paused or slowed, and has room today for each of them.",
+  OB044: "Only the waiting leads of a paused or unreadable mailbox move: leads that were emailed, are still in their sequence and have not replied.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

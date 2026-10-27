@@ -129,6 +129,10 @@ const ALLOWED = [
   // client reached through scopedDb, for the New run preview (previewRun: outbound_candidates, service role only, which refuses any account
   // but Trifecta's own, OB018) and the kick after Start or Resume (findRun, the find job's own call for that one run)
   "src/lib/actions/prospecting.ts",
+  // Task R6c-4: the deliverability actions (a seed test, Google's spam rate, Resume). Each runs its definer with the member's own session
+  // first (membership, aal2, Trifecta's own account, the role where it needs one); only then does it ask the health job's check for that
+  // account's own mailboxes (checkHealth: outreach_health_read for that client, sender_health_apply through scopedDb); pinned below
+  "src/lib/actions/deliverability.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -458,9 +462,10 @@ test("outreach_senders, the draft calls and winback_start are called only from t
 test("sender_domain_checked and a mailbox's token and connection are called only from their one file, through scopedDb", () => {
   const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
   const seam = "src/lib/outreach/mailboxes.ts";
-  for (const [name, at] of [["sender_domain_checked", "src/lib/actions/sending.ts"], ["sender_mailbox_secret_read", seam], ["sender_mailbox_connected", seam]]) {
+  // Task R6c-4: the health job checks each domain's records again every 6 hours (spec "Deliverability plan"), saving them the same way
+  for (const [name, at] of [["sender_domain_checked", ["src/lib/actions/sending.ts", "src/lib/outreach/jobs/health.ts"]], ["sender_mailbox_secret_read", [seam]], ["sender_mailbox_connected", [seam]]] as const) {
     const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
-    expect(mentions).toEqual([`${at}: db.rpc("${name}"`]);
+    expect(mentions.sort()).toEqual(at.map((f) => `${f}: db.rpc("${name}"`).sort());
   }
   const action = readFileSync("src/lib/actions/sending.ts", "utf8");
   expect(action.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
@@ -616,6 +621,18 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   // prospecting runs of Trifecta's own account, then works each through scopedDb for its client (findDay)
   "src/lib/outreach/jobs/expire.ts: rpc outbound_expire",
   "src/lib/outreach/jobs/find.ts: rpc outbound_find_runs",
+  // Task R6c-4: the health job (every 6 hours) and the gates job (daily), across Trifecta's own account: steps held too long end
+  // (outbound_held_end), each domain's records and link address are checked again and each mailbox's signals read (outreach_health_read),
+  // and each write goes through scopedDb for its client (sender_domain_checked, sender_domain_links_checked, sender_health_apply,
+  // outreach_gate_apply); the gates read every domain's gates (outreach_gates_read). Never a deleted client or another account
+  "src/lib/outreach/jobs/gates.ts: handed to judgeGates",
+  "src/lib/outreach/jobs/gates.ts: rpc outreach_gates_read",
+  "src/lib/outreach/jobs/health.ts: handed to checkDomain",
+  "src/lib/outreach/jobs/health.ts: handed to checkHealth",
+  "src/lib/outreach/jobs/health.ts: handed to read",
+  "src/lib/outreach/jobs/health.ts: handed to read",
+  "src/lib/outreach/jobs/health.ts: rpc outbound_held_end",
+  "src/lib/outreach/jobs/health.ts: rpc outreach_health_read",
   "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check
   "src/lib/outreach/jobs/import.ts: handed to importDue", // and the run's own read of what to do
   "src/lib/outreach/jobs/import.ts: handed to importOverture", // one wanted area box: its chunks planned, then run
@@ -658,4 +675,18 @@ test("the outreach worker calls the service role only for the import's definers,
   const files = ["src/app/api/outreach-worker/route.ts", ...outreach];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(OUTREACH_WORKER_DIRECT_CALLS);
   for (const file of outreach) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+});
+
+// Task R6c-4: the deliverability actions reach the service role only to run the health check for their own account's mailboxes, each after its
+// definer ran with the member's own session (which checks the membership, aal2, Trifecta's own account and the role)
+test("the deliverability actions hand the service role only to checkHealth, each after its definer", () => {
+  const file = "src/lib/actions/deliverability.ts";
+  const text = readFileSync(file, "utf8");
+  expect(serviceRoleUses(file, text)).toEqual(Array(3).fill(`${file}: createAdminSupabase() in CallExpression`));
+  for (const [name, rpc] of [["recordSeedTest", "seed_test_record"], ["saveSpamRate", "postmaster_entry_save"], ["resumeMailbox", "sender_mailbox_resume"]]) {
+    const start = text.indexOf(`export async function ${name}(`);
+    const body = text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
+    expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeGreaterThan(-1);
+    expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeLessThan(body.indexOf("checkHealth(createAdminSupabase(), new Date(), { clientId: data.client_id"));
+  }
 });

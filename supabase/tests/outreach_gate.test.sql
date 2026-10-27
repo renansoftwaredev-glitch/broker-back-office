@@ -550,6 +550,11 @@ reset role;
 
 -- ---------------------------------------------------------------- H12: the start problems
 
+-- Task R6c-4 adds 'mailbox' (a readable mailbox whose newest seed test passed; outreach_deliverability.test.sql tests it): one passed here
+insert into seed_tests (client_id, mailbox_id, sent_at, results)
+  select a, pg_temp.box('dana@t1.example'), now(), '{"gmail_1": "inbox", "gmail_2": "inbox", "google_workspace": "inbox", "outlook_1": "inbox", "outlook_2": "inbox", "microsoft_365": "inbox", "godaddy": "inbox", "yahoo": "inbox"}'
+  from fx;
+
 select is(private.outbound_start_problems((select a from fx), (select run from fx)), array['sequence'], 'a workflow with no published version is not a valid sequence');
 insert into workflow_versions (client_id, workflow_id, version, definition)
   select a, (select id from workflows), 1, '{"nodes": [{"id": "n1", "type": "action", "kind": "ai_draft", "params": {"name": "first", "mode": "outreach", "step": 1}},
