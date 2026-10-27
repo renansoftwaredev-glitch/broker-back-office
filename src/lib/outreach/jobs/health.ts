@@ -5,8 +5,8 @@
 //  3. reads every connected outreach mailbox's signals (outreach_health_read) and writes what planHealth decides (sender_health_apply,
 //     through scopedDb for its client): cap_today and paused_reason, never send_gate.
 // Fix round 1 (Ruling EN463): one domain's failed check is logged and counted, and the run goes on (D9); the standing rule stops an address
-// source above 10 hard bounces of a domain's last 200 sends (outreach_source_stops_apply), and a stopped source's waiting addresses are
-// re-checked (a mail exchanger; DNS only) before their first email (D3); a Google warning lowers the account's runs to by hand once per
+// source above 10 hard bounces of a domain's last 200 sends (outreach_source_stops_apply; it stays stopped until an owner or admin lifts it
+// on Sending today, fix round 2, EN465 N1) (D3); a Google warning lowers the account's runs to by hand once per
 // warning, audited (outreach_warning_fallback, D8); each write carries the time of its read, so it never overwrites a newer Resume (D10).
 // Due from :45 to :59 of 2, 8, 14 and 20 o'clock in New York (Trifecta's own zone [A], as the release's), so the 8:45 run sets cap_today
 // before the 9:00 window opens; a mailbox checked within the hour is skipped, so the window's later minutes cost a read. People's actions
@@ -17,15 +17,12 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { type HealthRow, planHealth, type RawSignals, type SlowReason } from "../deliverability/health";
 import { checkDomainRecords, checkLinkAlias } from "../dns-check";
-import { type Dns, hasMx, systemDns } from "../site/mx";
 import type { Admin, Job } from "./index";
 
 export const HEALTH_ZONE = "America/New_York"; // [A] Trifecta's own zone (the Florida pilot)
 const HOURS = new Set([2, 8, 14, 20]);
 const LOCAL = new Intl.DateTimeFormat("en-US", { timeZone: HEALTH_ZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" });
 const CHECKED_WITHIN_MS = 60 * 60 * 1000;
-/** The re-checks of a stopped source's addresses one run makes at most [A]; the rest wait for the next run. */
-export const RECHECKS_PER_RUN = 200;
 
 /** Whether `now` is a health time: from :45 to :59 of 2, 8, 14 and 20 o'clock in New York. */
 export function healthDue(now: Date): boolean {
@@ -66,34 +63,10 @@ async function checkDomain(admin: Admin, clientId: number, domainId: number, dom
   }
 }
 
-type RecheckRow = { client_id: number; lead_id: number; email: string };
-
-// A stopped source's waiting addresses (EN463 D3): each domain asked for a mail exchanger once (DNS only, never SMTP); a yes lets the lead
-// be released, a no ends it, and an unknown answer leaves it for the next run.
-async function recheck(admin: Admin, dns: Dns): Promise<{ rechecked: number; ended: number }> {
-  const done = { rechecked: 0, ended: 0 };
-  const { data, error } = await admin.rpc("outreach_recheck_due", { p_limit: RECHECKS_PER_RUN });
-  if (error) throw new DbError("read the addresses to re-check", error.code);
-  const answers = new Map<string, Promise<boolean | null>>();
-  for (const r of (data ?? []) as RecheckRow[]) {
-    const domain = r.email.slice(r.email.lastIndexOf("@") + 1);
-    if (!answers.has(domain)) answers.set(domain, hasMx(domain, dns));
-    const ok = await answers.get(domain)!;
-    if (ok === null) continue;
-    const { error: recordError } = await scopedDb(admin, r.client_id).rpc("outreach_recheck_record", { p_lead_id: r.lead_id, p_ok: ok });
-    if (recordError) throw new DbError("save the address re-check", recordError.code);
-    done.rechecked++;
-    if (!ok) done.ended++;
-  }
-  return done;
-}
-
 export type HealthScope = { clientId: number; mailboxIds?: number[]; domainId?: number };
 export type HealthReport = {
-  ended: number; domains: number; checked: number; paused: number; slowed: number; failed: number; sourcesStopped: number; rechecked: number; lowered: number;
+  ended: number; domains: number; checked: number; paused: number; slowed: number; failed: number; sourcesStopped: number; lowered: number;
 };
-/** What the job reaches outside the database, handed in by tests. */
-export type HealthDeps = { dns?: Dns };
 
 const logged = (what: string, error: unknown, ids: Record<string, number>) =>
   console.error(what, { code: error instanceof ProviderError ? error.code : failureCode(error), ...ids });
@@ -103,8 +76,8 @@ const logged = (what: string, error: unknown, ids: Record<string, number>) =>
  * not checked within the hour gets its write. With a scope (a person's action, after their own definer allowed it): only those mailboxes of
  * that client, at once, with no lookups.
  */
-export async function checkHealth(admin: Admin, now: Date, scope?: HealthScope, deps: HealthDeps = {}): Promise<HealthReport> {
-  const report: HealthReport = { ended: 0, domains: 0, checked: 0, paused: 0, slowed: 0, failed: 0, sourcesStopped: 0, rechecked: 0, lowered: 0 };
+export async function checkHealth(admin: Admin, now: Date, scope?: HealthScope): Promise<HealthReport> {
+  const report: HealthReport = { ended: 0, domains: 0, checked: 0, paused: 0, slowed: 0, failed: 0, sourcesStopped: 0, lowered: 0 };
   if (!scope) {
     const { data, error } = await admin.rpc("outbound_held_end", { p_at: now.toISOString() });
     if (error) throw new DbError("end the steps held too long", error.code);
@@ -112,12 +85,6 @@ export async function checkHealth(admin: Admin, now: Date, scope?: HealthScope, 
     const stops = await admin.rpc("outreach_source_stops_apply", { p_at: now.toISOString() });
     if (stops.error) throw new DbError("stop the address sources that bounce", stops.error.code);
     report.sourcesStopped = stops.data ?? 0;
-    try {
-      report.rechecked = (await recheck(admin, deps.dns ?? systemDns())).rechecked;
-    } catch (error) {
-      report.failed++;
-      logged("address re-check failed", error, {});
-    }
   }
   const inScope = (r: ReadRow) =>
     scope

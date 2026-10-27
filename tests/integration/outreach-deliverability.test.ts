@@ -27,7 +27,7 @@ vi.mock("@/lib/outreach/jobs/health", async (importOriginal) => {
   };
 });
 
-import { moveLeads, recordSeedTest, resumeMailbox, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
+import { keepDomain, liftSourceStop, moveLeads, recordSeedTest, resumeMailbox, retireDomain, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
 import { moveRun } from "@/lib/actions/outreach";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { outreachContext } from "@/lib/automation/outreach-draft";
@@ -259,7 +259,8 @@ test("EN463 D10, D14: an action answers what was saved when the check after it f
   checks.fail = true;
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    await expect(recordSeedTest({ client_id: own, mailbox_id: id, sent_at: at, results: seeds() })).resolves.toEqual({ ok: true, data: { passed: true, spam: 0, checked: false } });
+    await expect(recordSeedTest({ client_id: own, mailbox_id: id, sent_at: at, results: seeds() }))
+      .resolves.toEqual({ ok: true, data: { passed: true, spam: 0, checked: false, updated: false } });
     await expect(recordSeedTest({ client_id: own, mailbox_id: id, sent_at: at, results: seeds() })).resolves.toMatchObject({ ok: true, data: { passed: true } });
     expect(ok(await admin.from("seed_tests").select("id").eq("mailbox_id", id), "the seed tests")).toHaveLength(1);
     await expect(resumeMailbox({ client_id: own, mailbox_id: id })).resolves.toEqual({ ok: true, data: { mailbox_id: id, checked: false } });
@@ -273,4 +274,47 @@ test("EN463 D10, D14: an action answers what was saved when the check after it f
   expect(refused).toMatchObject({ ok: false });
   expect(JSON.stringify(refused)).toContain("This mailbox is not paused");
   await admin.from("sender_mailboxes").delete().eq("id", id).then(() => undefined);
+}, 60_000);
+
+test("EN465 N5, N1, N3: a corrected seed test replaces its results; a stopped source is lifted by an admin; an owner keeps or retires a stopped domain", async () => {
+  // N5: the same mailbox and time with other results: one seed test, its results replaced, and the answer says so
+  const id = await box("corrected");
+  const at = ago(0.03);
+  await expect(recordSeedTest({ client_id: own, mailbox_id: id, sent_at: at, results: seeds() })).resolves.toMatchObject({ ok: true, data: { passed: true, updated: false } });
+  await expect(recordSeedTest({ client_id: own, mailbox_id: id, sent_at: at, results: seeds(["gmail_1", "yahoo"]) }))
+    .resolves.toMatchObject({ ok: true, data: { passed: false, spam: 2, updated: true } });
+  expect(ok(await admin.from("seed_tests").select("spam").eq("mailbox_id", id), "the seed tests")).toEqual([{ spam: 2 }]);
+
+  // N1: the site source the standing rule stopped (first test) waits for a person; an admin lifts it
+  as(jordan);
+  await expect(liftSourceStop({ client_id: own, source: "site" })).resolves.toEqual({ ok: true, data: { source: "site" } });
+  expect(ok(await admin.from("outreach_source_stops").select("lifted_at, lifted_by").eq("client_id", own).eq("address_source", "site").single(), "the stop"))
+    .toMatchObject({ lifted_by: jordan.id });
+  const again = await liftSourceStop({ client_id: own, source: "site" });
+  expect(again).toMatchObject({ ok: false });
+  expect(JSON.stringify(again)).toContain("This address source is not stopped");
+  expect(JSON.stringify(await liftSourceStop({ client_id: own, source: "web" }))).toContain("Choose the address source"); // only the four sources
+
+  // N3: a domain gate 1 stopped: an admin cannot decide; an owner keeps one and retires another
+  const stopped = async (name: string) => {
+    const d = ok(await admin.from("sender_domains").insert({ client_id: own, domain: `${name}-${randomUUID().slice(0, 6)}.example`, records: { mx: true, spf: true, dkim: true, dmarc: "none" },
+      gate_stopped_at: new Date().toISOString() }).select("id").single(), "a stopped domain").id;
+    const m = ok(await admin.from("sender_mailboxes").insert({ client_id: own, domain_id: d, person_id: owner.id, first_name: "Dana", last_name: "Reyes", address: `${name}@${d}.example`,
+      status: "connected", readable: true, connected_at: ago(90), ramp_cap: 25, cap_today: 0 }).select("id, paused_kind").single(), "its mailbox");
+    expect(m.paused_kind).toBe("gate_stop"); // added to a stopped domain: paused
+    return { d, m: m.id };
+  };
+  const kept = await stopped("kept");
+  const retired = await stopped("retired");
+  const refused = await keepDomain({ client_id: own, domain_id: kept.d });
+  expect(refused).toMatchObject({ ok: false });
+  as(owner);
+  await expect(resumeMailbox({ client_id: own, mailbox_id: kept.m })).resolves.toMatchObject({ ok: false });
+  await expect(keepDomain({ client_id: own, domain_id: kept.d })).resolves.toEqual({ ok: true, data: { domain_id: kept.d } });
+  expect(await read(kept.m)).toMatchObject({ paused_reason: null, paused_kind: null });
+  await expect(retireDomain({ client_id: own, domain_id: retired.d })).resolves.toEqual({ ok: true, data: { domain_id: retired.d } });
+  expect(await read(retired.m)).toMatchObject({ paused_kind: "gate_stop", paused_reason: "An owner retired this domain, so prospecting email from it is off for good." });
+  const twice = await keepDomain({ client_id: own, domain_id: retired.d });
+  expect(JSON.stringify(twice)).toContain("Only a domain that gate 1 stopped, and that is not retired, is kept or retired.");
+  await admin.from("sender_mailboxes").delete().in("id", [id, kept.m, retired.m]).then(() => undefined);
 }, 60_000);

@@ -6,7 +6,7 @@ import { type FormEvent, useId, useMemo, useState } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { moveLeads, type NotMoved, recordSeedTest, resumeMailbox, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
+import { keepDomain, liftSourceStop, moveLeads, type NotMoved, recordSeedTest, resumeMailbox, retireDomain, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
 
 // Task R6c-4 (spec "Deliverability plan", "Today's sends", Screen decisions 10 and 12; mocks todays-sends and settings-sending): Resume and Move
 // on Sending today; the seed test entry, Google's spam rate and the person-time rate on Settings → Sending. Words and a shape for every state;
@@ -26,6 +26,61 @@ export function ResumeButton({ clientId, mailboxId, address }: { clientId: numbe
         <Play aria-hidden="true" />
         {busy ? "Resuming…" : "Resume"}
       </Button>
+      <FormError id={errorId} message={error} />
+    </div>
+  );
+}
+
+/** Lifts a stopped address source (owners and admins; fix round 2, EN465 N1): its Ready leads are released again from the next window. */
+export function LiftSourceButton({ clientId, source, label }: { clientId: number; source: string; label: string }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const errorId = useId();
+  async function lift() {
+    if ((await submit(() => liftSourceStop({ client_id: clientId, source }))) !== null) router.refresh();
+  }
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Button type="button" variant="outline" disabled={busy} aria-label={`Lift the stop on ${label}`} aria-describedby={error ? errorId : undefined} onClick={lift}>
+        {busy ? "Lifting…" : "Lift the stop"}
+      </Button>
+      <FormError id={errorId} message={error} />
+    </div>
+  );
+}
+
+/**
+ * An owner's decision on a domain gate 1 stopped (fix round 2, EN465 N3): Keep this domain (gate 1 is judged again on the next 200 sends) or
+ * Retire this domain (prospecting email from it stays off for good; asked twice, as it cannot be undone).
+ */
+export function DomainDecision({ clientId, domainId, domain }: { clientId: number; domainId: number; domain: string }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [confirming, setConfirming] = useState(false);
+  const errorId = useId();
+  async function decide(action: typeof keepDomain) {
+    if ((await submit(() => action({ client_id: clientId, domain_id: domainId }))) !== null) router.refresh();
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {confirming ? (
+        <div role="group" aria-label={`Retire ${domain}`} className="flex flex-col gap-2">
+          <p className="text-sm font-medium">{`Retire ${domain} for good? Prospecting email from it stays off, and this cannot be undone.`}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="destructive" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => decide(retireDomain)}>
+              {busy ? "Retiring…" : "Retire for good"}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={busy} aria-label={`Keep ${domain}`} aria-describedby={error ? errorId : undefined} onClick={() => decide(keepDomain)}>
+            {busy ? "Keeping…" : "Keep this domain"}
+          </Button>
+          <Button type="button" variant="outline" disabled={busy} aria-label={`Retire ${domain}`} onClick={() => setConfirming(true)}>Retire this domain</Button>
+        </div>
+      )}
       <FormError id={errorId} message={error} />
     </div>
   );
@@ -183,7 +238,8 @@ export function SeedTestForm({ clientId, mailboxes }: { clientId: number; mailbo
     }));
     if (!saved) return;
     const later = saved.checked ? "" : " The mailbox's health is checked at the next health time.";
-    setStatus(`${saved.passed ? "Seed test saved: it passed." : `Seed test saved: ${saved.spam} in Spam. The mailbox's ramp holds or it pauses, as said above.`}${later}`);
+    const how = saved.updated ? "Seed test updated (its results were replaced):" : "Seed test saved:"; // EN465 N5: a correction says so
+    setStatus(`${how} ${saved.passed ? "it passed." : `${saved.spam} in Spam. The mailbox's ramp holds or it pauses, as said above.`}${later}`);
     setResults({});
     formRef.current?.reset();
     router.refresh();

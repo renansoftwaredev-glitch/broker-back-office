@@ -2237,14 +2237,14 @@ isOneToOne: false
                   ]
                 },"outbound_leads": {
                   Row: {
-                    "address_source": string | null,"audit_id": number | null,"client_id": number,"company_created_by_finder": boolean,"company_id": number | null,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string | null,"email_personal": boolean,"email_rechecked_at": string | null,"email_status": string,"expires_at": string | null,"id": number,"mailbox_id": number | null,"opportunity_id": number | null,"place_id": string | null,"place_record_ids": (number)[],"reason": string | null,"released_at": string | null,"run_id": number,"source_refs": NonNullable<Json>,"state": string,"strength": number | null,"tier": string | null,"updated_at": string,"verdict": string | null
+                    "address_source": string | null,"audit_id": number | null,"client_id": number,"company_created_by_finder": boolean,"company_id": number | null,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string | null,"email_personal": boolean,"email_status": string,"expires_at": string | null,"id": number,"mailbox_id": number | null,"opportunity_id": number | null,"place_id": string | null,"place_record_ids": (number)[],"reason": string | null,"released_at": string | null,"run_id": number,"source_refs": NonNullable<Json>,"state": string,"strength": number | null,"tier": string | null,"updated_at": string,"verdict": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_source"?: string | null,"audit_id"?: number | null,"client_id": number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_rechecked_at"?: string | null,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id": number,"source_refs"?: NonNullable<Json>,"state": string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id": number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id": number,"source_refs"?: NonNullable<Json>,"state": string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
                   }
                   Update: {
-                    "address_source"?: string | null,"audit_id"?: number | null,"client_id"?: number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_rechecked_at"?: string | null,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id"?: number,"source_refs"?: NonNullable<Json>,"state"?: string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id"?: number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id"?: number,"source_refs"?: NonNullable<Json>,"state"?: string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
                   }
                   Relationships: [
                     {
@@ -2427,14 +2427,14 @@ isOneToOne: false
                   ]
                 },"outreach_source_stops": {
                   Row: {
-                    "address_source": string,"client_id": number,"counts": NonNullable<Json>,"created_at": string,"domain_id": number | null,"id": number,"reason": string,"stopped_at": string,"updated_at": string
+                    "address_source": string,"client_id": number,"counts": NonNullable<Json>,"created_at": string,"domain_id": number | null,"id": number,"lifted_at": string | null,"lifted_by": string | null,"reason": string,"stopped_at": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_source": string,"client_id": number,"counts"?: NonNullable<Json>,"created_at"?: string,"domain_id"?: number | null,"id"?: never,"reason": string,"stopped_at"?: string,"updated_at"?: string
+                    "address_source": string,"client_id": number,"counts"?: NonNullable<Json>,"created_at"?: string,"domain_id"?: number | null,"id"?: never,"lifted_at"?: string | null,"lifted_by"?: string | null,"reason": string,"stopped_at"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "address_source"?: string,"client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"domain_id"?: number | null,"id"?: never,"reason"?: string,"stopped_at"?: string,"updated_at"?: string
+                    "address_source"?: string,"client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"domain_id"?: number | null,"id"?: never,"lifted_at"?: string | null,"lifted_by"?: string | null,"reason"?: string,"stopped_at"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3213,14 +3213,14 @@ isOneToOne: false
                   ]
                 },"sender_domains": {
                   Row: {
-                    "added_by": string | null,"checked_at": string | null,"client_id": number,"created_at": string,"domain": string,"id": number,"links_aligned_at": string | null,"passed_at": string | null,"records": Json | null,"status": string | null,"updated_at": string
+                    "added_by": string | null,"checked_at": string | null,"client_id": number,"created_at": string,"domain": string,"gate_stopped_at": string | null,"id": number,"links_aligned_at": string | null,"passed_at": string | null,"records": Json | null,"retired_at": string | null,"status": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "added_by"?: string | null,"checked_at"?: string | null,"client_id": number,"created_at"?: string,"domain": string,"id"?: never,"links_aligned_at"?: string | null,"passed_at"?: string | null,"records"?: Json | null,"status"?: never,"updated_at"?: string
+                    "added_by"?: string | null,"checked_at"?: string | null,"client_id": number,"created_at"?: string,"domain": string,"gate_stopped_at"?: string | null,"id"?: never,"links_aligned_at"?: string | null,"passed_at"?: string | null,"records"?: Json | null,"retired_at"?: string | null,"status"?: never,"updated_at"?: string
                   }
                   Update: {
-                    "added_by"?: string | null,"checked_at"?: string | null,"client_id"?: number,"created_at"?: string,"domain"?: string,"id"?: never,"links_aligned_at"?: string | null,"passed_at"?: string | null,"records"?: Json | null,"status"?: never,"updated_at"?: string
+                    "added_by"?: string | null,"checked_at"?: string | null,"client_id"?: number,"created_at"?: string,"domain"?: string,"gate_stopped_at"?: string | null,"id"?: never,"links_aligned_at"?: string | null,"passed_at"?: string | null,"records"?: Json | null,"retired_at"?: string | null,"status"?: never,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -5144,6 +5144,12 @@ isOneToOne: false
 "outreach_check_save":
 { Args: { "p_body": string,"p_client_id": number,"p_company_name": string,"p_content_sha256": string,"p_enrollment_id": number,"p_fact_reasons": Json,"p_fact_result": string,"p_kind": string,"p_lead_id": number,"p_node_id": string,"p_previous_message_id": number,"p_reply_message_id": number,"p_rules_problems": Json,"p_rules_result": string,"p_sender_id": string,"p_step": number,"p_structure": Json,"p_subject": string,"p_visit_no": number }; Returns: number
                            },
+"outreach_domain_keep":
+{ Args: { "p_client_id": number,"p_domain_id": number }; Returns: undefined
+                           },
+"outreach_domain_retire":
+{ Args: { "p_client_id": number,"p_domain_id": number }; Returns: undefined
+                           },
 "outreach_draft_approve":
 { Args: { "p_check_id": number,"p_client_id": number }; Returns: undefined
                            },
@@ -5181,14 +5187,6 @@ isOneToOne: false
 "outreach_rate_set":
 { Args: { "p_cents": number,"p_client_id": number }; Returns: undefined
                            },
-"outreach_recheck_due":
-{ Args: { "p_limit": number }; Returns: {
-              "client_id": number,"email": string,"lead_id": number
-            }[]
-                           },
-"outreach_recheck_record":
-{ Args: { "p_client_id": number,"p_lead_id": number,"p_ok": boolean }; Returns: undefined
-                           },
 "outreach_senders":
 { Args: { "p_client_id": number,"p_user_ids": (string)[] }; Returns: {
               "first_name": string,"name": string,"user_id": string
@@ -5198,6 +5196,9 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: {
               "held": Json,"mailbox_id": number,"movable": Json,"next_at": string,"room": number,"seed_required": boolean,"sent_today": number
             }[]
+                           },
+"outreach_source_lift":
+{ Args: { "p_client_id": number,"p_source": string }; Returns: undefined
                            },
 "outreach_source_stops_apply":
 { Args: { "p_at": string }; Returns: number

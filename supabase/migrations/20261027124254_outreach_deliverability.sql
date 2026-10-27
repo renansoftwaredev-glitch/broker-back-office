@@ -24,19 +24,31 @@
 --  * D2 + Q3: a bounce is recorded on the send in its own fields (messages.bounced_at, bounce_code; a hard bounce's code ends _BOUNCED, a
 --    soft one's _BOUNCED_SOFT), and the send keeps its status, so it stays a send for the caps (R6c-3's code, unchanged) and the signals.
 --  * D1: lifting a records pause hands over to any pause the signals call for, in the same write (the cap stays 0).
---  * D3 + Q2 + Q5: gate 1's failure path: the ramp holds; a source above 10 bounces of the round's 200 stops (outreach_source_stops) and its
---    addresses are re-checked before their first email (outreach_recheck_due, outreach_recheck_record; the release waits for it); a spam
+--  * D3 + Q2 + Q5: gate 1's failure path: the ramp holds; a source above 10 bounces of the round's 200 stops (outreach_source_stops); a spam
 --    signal asks a new seed test; gate 1 is judged again on the next 200 sends (outreach_gates.round); a second failure stops prospecting
---    email on the domain (every mailbox paused, kind gate_stop) with a Health problem and a 14-day decision date. The standing rule (more
---    than 10 of a domain's last 200 sends bouncing from one address source stops it) runs in the health job (outreach_source_stops_apply).
---    The job judges gate 1 two business days after its 200th send (TypeScript).
+--    email on the domain with a Health problem and a 14-day decision date. The standing rule (more than 10 of a domain's last 200 sends
+--    bouncing from one address source stops it) runs in the health job (outreach_source_stops_apply). The job judges gate 1 two business
+--    days after its 200th send (TypeScript).
 --  * D4: a lead whose run the engine holds now, or whose run is paused, is not moved and is listed with why. D11: Move's room is one
 --    function, which Sending today shows. D5 + D6: one function says when a held run ends (outreach_hold_ends), counted from the later of
 --    its first hold and its mailbox's Resume; the job and the screens read it. D7: the spam-rate weeks are one rule (postmaster_week_ok),
 --    offered by postmaster_weeks. D8: a Google warning lowers the modes once per warning, audited (outreach_warning_fallback). D10: a seed
 --    test saved again answers the saved one; a job write read before a Resume is skipped. D14: Resume refuses a mailbox that is not paused
 --    (OB045).
--- Called, not re-created (newest bodies at dispatch): private.require_client_access, require_client_admin (20261009064258), require_own_account,
+--  Fix round 2 (Ruling EN465; the review's "Re-review of fix round 1"), in place:
+--  * N1 + R1: a stopped address source stays stopped until an owner or admin lifts it on Sending today (outreach_source_lift, audited); the
+--    MX re-check is gone (every address passed it already). While stopped its leads are not released (they stay Ready; the 90-day rule
+--    applies as to any lead). After a lift, the standing rule counts only the source's sends after it.
+--  * N2: a second gate 1 failure marks the domain (sender_domains.gate_stopped_at, whatever its mailboxes' state) and gives every mailbox on
+--    it the gate_stop pause, replacing any other: gate_stop outranks every pause (the pause trigger refuses to clear it while the domain is
+--    stopped or retired, and pauses a mailbox added to such a domain), and Resume refuses it (OB046). Health keys its problem on the domain.
+--  * N3 + R2: an owner decides on Sending today: Keep this domain (outreach_domain_keep: gate_stop lifts and gate 1 is judged again on the
+--    next 200 sends; another failure stops it again with a new decision date) or Retire this domain (outreach_domain_retire: prospecting
+--    email from it stays off for good). Both audited; refused for a domain not awaiting the decision (OB048). Words say "an owner".
+--  * N5: a seed test saved again for the same mailbox and time with other results replaces them (audited); the same results answer the
+--    saved one.
+-- Called, not re-created (newest bodies at dispatch): private.require_client_access, require_client_admin (20261009064258), require_client_owner
+-- (20261012194253), require_own_account,
 -- is_trifecta_account (20261025192817), private.add_business_days (20261026120058), private.outreach_day, outreach_caps_lock,
 -- outbound_lead_live (20261027064349), private.engine_history (20261011050739), private.audit, private.set_updated_at.
 
@@ -63,7 +75,26 @@ comment on column public.sender_mailboxes.ramp_cap is
 create function private.sender_mailbox_paused() returns trigger
 language plpgsql set search_path = ''
 as $$
+declare
+  v_retired boolean;
 begin
+  -- fix round 2 (EN465 N2, N3): a domain gate 1 stopped, or one an owner retired, sends nothing. A mailbox added to it is paused gate_stop;
+  -- its gate_stop pause is never cleared or replaced while the domain stays so (only an owner's Keep lifts it); and a gate_stop pause takes
+  -- its words here (the one place): "an owner", never a name
+  select d.retired_at is not null into v_retired from public.sender_domains d
+  where d.client_id = new.client_id and d.id = new.domain_id and (d.gate_stopped_at is not null or d.retired_at is not null);
+  if v_retired is not null then
+    if tg_op = 'UPDATE' then
+      if old.paused_kind = 'gate_stop' and (new.paused_reason is null or new.paused_kind is distinct from 'gate_stop') then
+        raise exception 'Gate 1 stopped this mailbox''s domain, or an owner retired it.' using errcode = 'OB046';
+      end if;
+    end if;
+    if tg_op = 'INSERT' or new.paused_kind = 'gate_stop' then
+      new.paused_kind := 'gate_stop';
+      new.paused_reason := case when v_retired then 'An owner retired this domain, so prospecting email from it is off for good.'
+                                else 'Gate 1 failed twice, so prospecting email from this domain stopped until an owner keeps or retires it.' end;
+    end if;
+  end if;
   if new.paused_reason is null then
     new.paused_kind := null;
     new.paused_at := null;
@@ -88,8 +119,9 @@ alter table public.messages
   add constraint messages_bounce_check check ((bounced_at is null) = (bounce_code is null) and (bounced_at is null or (purpose = 'outreach' and direction = 'out')));
 -- Fix round 1 (EN463 D8): the newest Google warning the fallback to by hand has handled
 alter table public.messaging_settings add column google_warning_handled_at timestamptz;
--- Fix round 1 (EN463 D3): when the lead's address was last re-checked (a stopped address source's leads are, before their first email)
-alter table public.outbound_leads add column email_rechecked_at timestamptz;
+-- Fix round 2 (EN465 N2, N3): gate 1 stopped the domain (its second failure, or one after an owner kept it) and an owner has not decided yet;
+-- an owner retired it (prospecting email from it is off for good)
+alter table public.sender_domains add column gate_stopped_at timestamptz, add column retired_at timestamptz;
 
 -- C226: an ended lead's reason may name the hold that ended it (held_too_long:<code>)
 alter table public.outbound_leads drop constraint outbound_leads_reason_check,
@@ -149,7 +181,7 @@ create table public.outreach_gates (
   client_id bigint not null references public.clients (id) on delete cascade,
   domain_id bigint not null,
   gate smallint not null check (gate in (1, 2)),
-  round smallint not null default 1 check (round between 1 and 2), -- fix round 1 (EN463 D3): gate 1 is judged again after a failure
+  round smallint not null default 1 check (round >= 1), -- EN463 D3, EN465 N3: gate 1 is judged again after a failure, and after an owner keeps the domain
   result text not null check (result in ('pending', 'pass', 'fail')),
   counts jsonb not null default '{}' check (jsonb_typeof(counts) = 'object' and octet_length(counts::text) <= 4000),
   checked_at timestamptz not null default now(),
@@ -163,8 +195,9 @@ create table public.outreach_gates (
 );
 create trigger set_updated_at before update on public.outreach_gates for each row execute function private.set_updated_at();
 
--- Fix round 1 (EN463 D3): an address source stopped for bounces (by gate 1, or the standing rule: more than 10 of a domain's last 200 sends):
--- its leads' addresses are re-checked before their first email. One stop per source and account.
+-- Fix round 1 (EN463 D3): an address source stopped for bounces (by gate 1, or the standing rule: more than 10 of a domain's last 200 sends).
+-- Fix round 2 (EN465 N1): its leads get no first email until an owner or admin lifts it (lifted_at). One row per source and account: a later
+-- stop of a lifted source stops it again.
 create table public.outreach_source_stops (
   id bigint generated always as identity primary key,
   client_id bigint not null references public.clients (id) on delete cascade,
@@ -173,6 +206,8 @@ create table public.outreach_source_stops (
   domain_id bigint,
   counts jsonb not null default '{}' check (jsonb_typeof(counts) = 'object' and octet_length(counts::text) <= 2000),
   stopped_at timestamptz not null default now(),
+  lifted_at timestamptz,
+  lifted_by uuid references auth.users (id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint outreach_source_stops_client_id_id_key unique (client_id, id),
@@ -180,6 +215,7 @@ create table public.outreach_source_stops (
   foreign key (client_id, domain_id) references public.sender_domains (client_id, id) on delete set null (domain_id)
 );
 create index outreach_source_stops_domain_idx on public.outreach_source_stops (client_id, domain_id);
+create index outreach_source_stops_lifted_by_idx on public.outreach_source_stops (lifted_by);
 create trigger set_updated_at before update on public.outreach_source_stops for each row execute function private.set_updated_at();
 alter table public.outreach_source_stops enable row level security;
 create policy outreach_source_stops_select on public.outreach_source_stops for select to authenticated using (client_id = any (array(select private.accessible_client_ids())));
@@ -206,6 +242,7 @@ language plpgsql security definer set search_path = ''
 as $$
 declare
   v_id bigint;
+  v_old jsonb;
 begin
   perform private.require_client_access(p_client_id);
   perform private.require_own_account(p_client_id);
@@ -213,18 +250,26 @@ begin
      or p_sent_at is null or p_sent_at > now() + interval '5 minutes' or p_sent_at < now() - interval '14 days' then
     raise exception 'A seed test is recorded for a connected outreach mailbox, sent in the last 14 days.' using errcode = 'OB041';
   end if;
+  -- fix round 2 (EN465 N5): one seed test per mailbox and sending time: saved again with other results, they replace the saved ones
+  -- (a correction, audited); the same results answer the saved one
+  select s.id, s.results into v_id, v_old from public.seed_tests s
+  where s.client_id = p_client_id and s.mailbox_id = p_mailbox_id and s.sent_at = p_sent_at for update;
+  if v_id is not null and v_old = p_results then
+    return v_id;
+  end if;
   begin
-    insert into public.seed_tests (client_id, mailbox_id, sent_at, results, recorded_by)
-    values (p_client_id, p_mailbox_id, p_sent_at, p_results, (select auth.uid()))
-    on conflict (client_id, mailbox_id, sent_at) do nothing
-    returning id into v_id;
+    if v_id is null then
+      insert into public.seed_tests (client_id, mailbox_id, sent_at, results, recorded_by)
+      values (p_client_id, p_mailbox_id, p_sent_at, p_results, (select auth.uid()))
+      returning id into v_id;
+    else
+      update public.seed_tests s set results = p_results, recorded_by = (select auth.uid()) where s.id = v_id;
+    end if;
   exception when check_violation or not_null_violation then
     raise exception 'Record where the email landed in each of the 8 seed inboxes.' using errcode = 'OB040';
   end;
-  if v_id is null then -- fix round 1 (EN463 D10): saved already (a retried save): the saved one, recorded once
-    return (select s.id from public.seed_tests s where s.client_id = p_client_id and s.mailbox_id = p_mailbox_id and s.sent_at = p_sent_at);
-  end if;
-  perform private.audit(k.agency_id, k.id, 'outreach.seed_recorded', 'seed_test', v_id::text, null,
+  perform private.audit(k.agency_id, k.id, case when v_old is null then 'outreach.seed_recorded' else 'outreach.seed_updated' end, 'seed_test', v_id::text,
+                        case when v_old is not null then jsonb_build_object('results', v_old) end,
                         jsonb_build_object('mailbox_id', p_mailbox_id, 'spam', s.spam, 'passed', s.passed), (select auth.uid()))
   from public.clients k, public.seed_tests s where k.id = p_client_id and s.id = v_id;
   return v_id;
@@ -294,6 +339,7 @@ begin
   if v_reason is null then -- fix round 1 (EN463 D14): only a paused mailbox (its signals would be wiped for nothing)
     raise exception 'This mailbox is not paused.' using errcode = 'OB045';
   end if;
+  -- a gate_stop pause is refused by the pause trigger (OB046, fix round 2, EN465 N2): only an owner's Keep lifts it
   update public.sender_mailboxes b set paused_reason = null, resumed_at = now() where b.client_id = p_client_id and b.id = p_mailbox_id;
   perform private.audit(k.agency_id, k.id, 'outreach.mailbox_resumed', 'sender_mailbox', p_mailbox_id::text, jsonb_build_object('paused_reason', v_reason), null,
                         (select auth.uid()))
@@ -676,23 +722,26 @@ begin
 end;
 $$;
 
--- ---------------------------------------------------------------- address sources stopped for bounces (fix round 1, EN463 D3)
+-- ---------------------------------------------------------------- address sources stopped for bounces (EN463 D3; EN465 N1)
 
--- Stops an address source of the account (one stop per source; a later one changes nothing). True when it stopped now.
+-- Stops an address source of the account: once (a later stop of a standing one changes nothing), and again after a lift. True when it
+-- stopped now.
 create function private.outreach_source_stop(p_client bigint, p_source text, p_reason text, p_domain bigint, p_counts jsonb) returns boolean
 language plpgsql set search_path = ''
 as $$
 begin
-  insert into public.outreach_source_stops (client_id, address_source, reason, domain_id, counts)
+  insert into public.outreach_source_stops as s (client_id, address_source, reason, domain_id, counts)
   values (p_client, coalesce(p_source, 'unknown'), p_reason, p_domain, coalesce(p_counts, '{}'::jsonb))
-  on conflict on constraint outreach_source_stops_key do nothing;
+  on conflict on constraint outreach_source_stops_key do update
+    set reason = excluded.reason, domain_id = excluded.domain_id, counts = excluded.counts, stopped_at = now(), lifted_at = null, lifted_by = null
+    where s.lifted_at is not null;
   return found;
 end;
 $$;
 
 -- The standing rule (spec "Thresholds as counts", hard bounces: more than 10 of 200 stops that address source), each health run: per outreach
--- domain of Trifecta's own account, its last 200 sends; a source with more than 10 hard bounces among them stops. Service role. Answers how
--- many stopped now.
+-- domain of Trifecta's own account, its last 200 sends; a source with more than 10 hard bounces among them stops (fix round 2, EN465 N1:
+-- of a lifted source, only its sends after the lift count). Service role. Answers how many stopped now.
 create function public.outreach_source_stops_apply(p_at timestamptz) returns int
 language plpgsql security definer set search_path = ''
 as $$
@@ -702,10 +751,12 @@ declare
 begin
   for r in
     with went as (
-      select b.client_id, b.domain_id, coalesce(m.address_source, 'unknown') as src, coalesce(m.bounce_code ~ '_BOUNCED$', false) as bounced,
+      select b.client_id, b.domain_id, coalesce(m.address_source, 'unknown') as src,
+             coalesce(m.bounce_code ~ '_BOUNCED$', false) and m.created_at > coalesce(s.lifted_at, '-infinity') as bounced,
              row_number() over (partition by b.client_id, b.domain_id order by m.created_at desc, m.id desc) as n
       from public.messages m join public.sender_mailboxes b on b.client_id = m.client_id and b.id = m.mailbox_id
       join public.clients c on c.id = m.client_id and c.deleted_at is null
+      left join public.outreach_source_stops s on s.client_id = m.client_id and s.address_source = coalesce(m.address_source, 'unknown')
       where m.purpose = 'outreach' and m.direction = 'out' and m.created_at <= p_at and m.status in ('sent', 'delivered', 'undelivered', 'unknown')
         and private.is_trifecta_account(m.client_id))
     select w.client_id, w.domain_id, w.src, count(*) filter (where w.bounced) as bounces
@@ -719,35 +770,26 @@ begin
 end;
 $$;
 
--- The leads whose address waits for its re-check (a stopped source's, approved and not released, never re-checked since the stop), oldest
--- first. Service role.
-create function public.outreach_recheck_due(p_limit int) returns table (client_id bigint, lead_id bigint, email text)
-language sql stable security definer set search_path = ''
-as $$
-  select l.client_id, l.id, l.email
-  from public.outbound_leads l
-  join public.outreach_source_stops s on s.client_id = l.client_id and s.address_source = coalesce(l.address_source, 'unknown')
-  join public.clients c on c.id = l.client_id and c.deleted_at is null
-  where l.state = 'approved' and l.released_at is null and l.email is not null and (l.email_rechecked_at is null or l.email_rechecked_at < s.stopped_at)
-    and private.is_trifecta_account(l.client_id)
-  order by l.id
-  limit greatest(coalesce(p_limit, 0), 0);
-$$;
-
--- A lead's address re-checked (through scopedDb): passed, it may be released; failed (no mail exchanger), the lead ends.
-create function public.outreach_recheck_record(p_client_id bigint, p_lead_id bigint, p_ok boolean) returns void
+-- Fix round 2 (EN465 N1): an owner or admin lifts a stopped address source on Sending today, once its cause is fixed; its leads are
+-- released again from the next window, and the standing rule counts only its sends after the lift. Audited.
+create function public.outreach_source_lift(p_client_id bigint, p_source text) returns void
 language plpgsql security definer set search_path = ''
 as $$
+declare
+  v public.outreach_source_stops;
 begin
-  if p_ok is null then
-    raise exception 'passed or failed' using errcode = '22023';
+  perform private.require_client_admin(p_client_id);
+  perform private.require_own_account(p_client_id);
+  update public.outreach_source_stops s set lifted_at = now(), lifted_by = (select auth.uid())
+  where s.client_id = p_client_id and s.address_source = p_source and s.lifted_at is null
+  returning * into v;
+  if v.id is null then
+    raise exception 'This address source is not stopped.' using errcode = 'OB047';
   end if;
-  update public.outbound_leads l
-  set email_rechecked_at = now(),
-      state = case when p_ok then l.state else 'ended' end,
-      reason = case when p_ok then l.reason else 'address_recheck_failed' end,
-      email_status = case when p_ok then l.email_status else 'no_mx' end
-  where l.client_id = p_client_id and l.id = p_lead_id and l.state = 'approved' and l.released_at is null;
+  perform private.audit(k.agency_id, k.id, 'outreach.source_lifted', 'outreach_source_stop', v.id::text,
+                        jsonb_build_object('address_source', v.address_source, 'reason', v.reason, 'stopped_at', v.stopped_at, 'counts', v.counts), null,
+                        (select auth.uid()))
+  from public.clients k where k.id = p_client_id;
 end;
 $$;
 
@@ -792,7 +834,7 @@ returns table (client_id bigint, domain_id bigint, zone text, sends int, gate1_r
 language sql stable security definer set search_path = ''
 as $$
   with d as (
-    select d.client_id, d.id, c.timezone,
+    select d.client_id, d.id, c.timezone, d.gate_stopped_at is not null or d.retired_at is not null as stopped,
            (select count(*)::int from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 1 and g.result = 'fail') as fails,
            exists (select 1 from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 1 and g.result = 'pass') as passed,
            (select max(g.decided_at) from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 1 and g.result = 'fail') as failed_at
@@ -806,9 +848,10 @@ as $$
       and m.status in ('sent', 'delivered', 'undelivered', 'unknown'))
   select d.client_id, d.id, d.timezone,
     (select count(*)::int from went w where w.domain_id = d.id),
-    -- gate 1's round to judge: 1, or 2 after one failure; none once a round passed or two failed (fix round 1, EN463 D3)
-    case when d.passed or d.fails >= 2 then null else d.fails + 1 end,
-    private.gate1_counts(d.client_id, d.id, case when d.fails = 1 and not d.passed then d.failed_at end, p_at),
+    -- gate 1's round to judge: 1, then one more after each failure (EN463 D3), counted after the newest failure; none once a round passed,
+    -- or while gate 1 stopped the domain or an owner retired it (EN465 N3: an owner's Keep starts the next round)
+    case when d.passed or d.stopped then null else d.fails + 1 end,
+    private.gate1_counts(d.client_id, d.id, case when not d.passed then d.failed_at end, p_at),
     (select coalesce(jsonb_agg(jsonb_build_object('contact_id', k.contact_id, 'last_at', k.last_at, 'positive', k.positive, 'booked', k.booked)
                                order by k.contact_id), '[]'::jsonb)
      from (select w.contact_id,
@@ -828,7 +871,7 @@ as $$
                           and a.created_at <= p_at and a.created_at >= w.first_at) as booked
            from (select x.contact_id, min(x.created_at) as first_at from went x where x.domain_id = d.id and x.n <= 1000 and x.contact_id is not null
                  group by x.contact_id) w) k),
-    array_remove(array[case when d.passed or d.fails >= 2 then 1 end,
+    array_remove(array[case when d.passed or d.stopped then 1 end,
                        (select 2 from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 2 and g.decided_at is not null limit 1)], null),
     (select min(g.checked_at) from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.decided_at is null)
   from d
@@ -853,21 +896,66 @@ begin
   on conflict on constraint outreach_gates_key do update
     set result = excluded.result, counts = excluded.counts, checked_at = excluded.checked_at, decided_at = excluded.decided_at
     where g.decided_at is null;
-  -- fix round 1 (EN463 D3): gate 1's failure acts. A source above 10 hard bounces of the round's 200 stops (its addresses are re-checked
-  -- before their first email); the ramp holds (outreach_health_read); a spam signal asks a new seed test (likewise); a second failure stops
-  -- prospecting email on the domain: each of its mailboxes pauses (gate_stop), and Health asks Renan to decide within 14 days.
+  -- fix round 1 (EN463 D3): gate 1's failure acts. A source above 10 hard bounces of the round's 200 stops (until an owner or admin lifts it,
+  -- EN465 N1); the ramp holds (outreach_health_read); a spam signal asks a new seed test (likewise); a second failure (and one after an
+  -- owner kept the domain) stops prospecting email on the domain (EN465 N2): the domain is marked, whatever its mailboxes' state, every
+  -- mailbox on it takes the gate_stop pause in place of any other, and Health asks an owner to decide within 14 days.
   if p_gate = 1 and p_result = 'fail' then
     for v_src in select e.key as src, e.value::int as n from jsonb_each_text(coalesce(p_counts -> 'bounces', '{}'::jsonb)) e where e.value::int > 10 loop
       perform private.outreach_source_stop(p_client_id, v_src.src, 'gate_1', p_domain_id, jsonb_build_object('bounces', v_src.n, 'of', 200));
     end loop;
     if p_round >= 2 then
-      update public.sender_mailboxes b
-      set paused_reason = 'Gate 1 failed twice, so prospecting email from this domain stopped until Renan decides whether to retire it.', paused_kind = 'gate_stop'
-      where b.client_id = p_client_id and b.domain_id = p_domain_id and b.paused_reason is null;
+      update public.sender_domains d set gate_stopped_at = now() where d.client_id = p_client_id and d.id = p_domain_id and d.retired_at is null;
+      update public.sender_mailboxes b set paused_kind = 'gate_stop' -- the pause trigger writes its words
+      where b.client_id = p_client_id and b.domain_id = p_domain_id and b.paused_kind is distinct from 'gate_stop';
     end if;
   end if;
 exception when foreign_key_violation then
   raise exception 'domain not found' using errcode = '42501';
+end;
+$$;
+
+-- ---------------------------------------------------------------- an owner's decision on a domain gate 1 stopped (fix round 2, EN465 N3 + R2)
+
+-- Keep this domain: gate_stop lifts from its mailboxes (their signals count from now, as after a Resume) and gate 1 is judged again on the
+-- next 200 sends: a pass lets the ramp step up again; a failure stops the domain again, with a new decision date. Owners. Audited.
+create function public.outreach_domain_keep(p_client_id bigint, p_domain_id bigint) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform private.require_client_owner(p_client_id);
+  perform private.require_own_account(p_client_id);
+  update public.sender_domains d set gate_stopped_at = null
+  where d.client_id = p_client_id and d.id = p_domain_id and d.gate_stopped_at is not null and d.retired_at is null;
+  if not found then
+    raise exception 'Only a domain gate 1 stopped, and not retired, is kept or retired.' using errcode = 'OB048';
+  end if;
+  update public.sender_mailboxes b set paused_reason = null, resumed_at = now()
+  where b.client_id = p_client_id and b.domain_id = p_domain_id and b.paused_kind = 'gate_stop';
+  perform private.audit(k.agency_id, k.id, 'outreach.domain_kept', 'sender_domain', p_domain_id::text, null,
+                        jsonb_build_object('gate1_failures', (select count(*) from public.outreach_gates g where g.client_id = p_client_id and g.domain_id = p_domain_id
+                                                              and g.gate = 1 and g.result = 'fail')), (select auth.uid()))
+  from public.clients k where k.id = p_client_id;
+end;
+$$;
+
+-- Retire this domain: prospecting email from it stays off for good (its mailboxes keep the gate_stop pause, with the retired words, and one
+-- added later is paused too). Owners. Audited.
+create function public.outreach_domain_retire(p_client_id bigint, p_domain_id bigint) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform private.require_client_owner(p_client_id);
+  perform private.require_own_account(p_client_id);
+  update public.sender_domains d set retired_at = now()
+  where d.client_id = p_client_id and d.id = p_domain_id and d.gate_stopped_at is not null and d.retired_at is null;
+  if not found then
+    raise exception 'Only a domain gate 1 stopped, and not retired, is kept or retired.' using errcode = 'OB048';
+  end if;
+  update public.sender_mailboxes b set paused_kind = 'gate_stop' -- the pause trigger writes the retired words
+  where b.client_id = p_client_id and b.domain_id = p_domain_id;
+  perform private.audit(k.agency_id, k.id, 'outreach.domain_retired', 'sender_domain', p_domain_id::text, null, null, (select auth.uid()))
+  from public.clients k where k.id = p_client_id;
 end;
 $$;
 
@@ -962,9 +1050,9 @@ begin
                     where c.client_id = x.client_id and c.lead_id = x.id and c.kind = 'draft' and c.step = 1 and c.passed and c.approved_at is not null
                     order by c.revision desc limit 1) c on true
       where x.client_id = r.client_id and x.run_id = r.id and x.state = 'approved' and x.released_at is null and x.contact_id is not null
-        -- Task R6c-4 fix round 1 (EN463 D3): a stopped address source's lead waits until its address passed a re-check made since the stop
+        -- Task R6c-4 (EN463 D3, EN465 N1): a stopped address source's lead waits until an owner or admin lifts the stop
         and not exists (select 1 from public.outreach_source_stops s where s.client_id = x.client_id and s.address_source = coalesce(x.address_source, 'unknown')
-                        and (x.email_rechecked_at is null or x.email_rechecked_at < s.stopped_at))
+                        and s.lifted_at is null)
       order by c.approved_at, x.id
     loop
       exit when v_room <= 0;
@@ -1218,15 +1306,16 @@ begin
     where b.paused_reason is not null and b.paused_kind is distinct from 'gate_stop' and b.status = 'connected' and c.deleted_at is null
       and private.is_trifecta_account(c.id)
     union all
-    -- Task R6c-4 fix round 1 (EN463 D3): gate 1 failed twice: prospecting email from the domain stopped; Renan decides within 14 days
+    -- Task R6c-4 (EN463 D3, EN465 N2): gate 1 stopped the domain (keyed on the domain, whatever its mailboxes' state); an owner keeps or
+    -- retires it within 14 days
     select 'outreach_gate_stop:' || d.id,
-           format('Gate 1 failed twice for %s: prospecting email from it stopped. Decide by %s whether to retire the domain.', left(d.domain, 100),
-                  to_char((g.decided_at + interval '14 days') at time zone c.timezone, 'Mon FMDD')),
-           'Open Settings, Sending, then Sending today, in Trifecta''s own account to see what failed. Retire the domain (remove its mailboxes, ' ||
-           'then the domain), or fix the cause and resume its mailboxes. This clears by itself once no mailbox on it is stopped by the gate.'
-    from public.outreach_gates g join public.sender_domains d on d.client_id = g.client_id and d.id = g.domain_id join public.clients c on c.id = g.client_id
-    where g.gate = 1 and g.round = 2 and g.result = 'fail' and c.deleted_at is null and private.is_trifecta_account(c.id)
-      and exists (select 1 from public.sender_mailboxes b where b.client_id = d.client_id and b.domain_id = d.id and b.paused_kind = 'gate_stop')
+           format('Gate 1 stopped prospecting email from %s. An owner decides by %s whether to keep or retire the domain.', left(d.domain, 100),
+                  to_char((d.gate_stopped_at + interval '14 days') at time zone c.timezone, 'Mon FMDD')),
+           'Open Settings, Sending, then Sending today, in Trifecta''s own account to see what failed. An owner selects Keep this domain (gate 1 ' ||
+           'is judged again on the next 200 sends) or Retire this domain (prospecting email from it stays off for good). This clears by itself ' ||
+           'once an owner decides.'
+    from public.sender_domains d join public.clients c on c.id = d.client_id
+    where d.gate_stopped_at is not null and d.retired_at is null and c.deleted_at is null and private.is_trifecta_account(c.id)
   loop
     v_keys := v_keys || v_found.key;
     insert into public.health_problems as h (key, words, todo) values (v_found.key, left(v_found.words, 220), v_found.todo)
@@ -1264,11 +1353,13 @@ revoke execute on function private.sender_mailbox_paused(), private.outbound_lea
 -- the people's (Trifecta's own account; each checks access first)
 revoke execute on function public.seed_test_record(bigint, bigint, timestamptz, jsonb), public.postmaster_entry_save(bigint, bigint, date, numeric),
   public.sender_mailbox_resume(bigint, bigint), public.outbound_leads_move(bigint, bigint, bigint, bigint[]), public.outreach_rate_set(bigint, int),
-  public.outreach_sending_today(bigint), public.postmaster_weeks(bigint)
+  public.outreach_sending_today(bigint), public.postmaster_weeks(bigint), public.outreach_source_lift(bigint, text), public.outreach_domain_keep(bigint, bigint),
+  public.outreach_domain_retire(bigint, bigint)
   from public, anon, service_role;
 grant execute on function public.seed_test_record(bigint, bigint, timestamptz, jsonb), public.postmaster_entry_save(bigint, bigint, date, numeric),
   public.sender_mailbox_resume(bigint, bigint), public.outbound_leads_move(bigint, bigint, bigint, bigint[]), public.outreach_rate_set(bigint, int),
-  public.outreach_sending_today(bigint), public.postmaster_weeks(bigint)
+  public.outreach_sending_today(bigint), public.postmaster_weeks(bigint), public.outreach_source_lift(bigint, text), public.outreach_domain_keep(bigint, bigint),
+  public.outreach_domain_retire(bigint, bigint)
   to authenticated;
 -- re-created: restated as before (20261027064349)
 revoke execute on function public.outbound_waiting(bigint) from public, anon;
@@ -1276,11 +1367,11 @@ grant execute on function public.outbound_waiting(bigint) to authenticated;
 -- the service role's (the health and gates jobs)
 revoke execute on function public.outreach_health_read(timestamptz, bigint), public.sender_health_apply(bigint, bigint, jsonb), public.outbound_held_end(timestamptz),
   public.outreach_gates_read(timestamptz), public.outreach_gate_apply(bigint, bigint, smallint, smallint, text, jsonb), public.outreach_warning_fallback(bigint),
-  public.outreach_source_stops_apply(timestamptz), public.outreach_recheck_due(int), public.outreach_recheck_record(bigint, bigint, boolean)
+  public.outreach_source_stops_apply(timestamptz)
   from public, anon, authenticated;
 grant execute on function public.outreach_health_read(timestamptz, bigint), public.sender_health_apply(bigint, bigint, jsonb), public.outbound_held_end(timestamptz),
   public.outreach_gates_read(timestamptz), public.outreach_gate_apply(bigint, bigint, smallint, smallint, text, jsonb), public.outreach_warning_fallback(bigint),
-  public.outreach_source_stops_apply(timestamptz), public.outreach_recheck_due(int), public.outreach_recheck_record(bigint, bigint, boolean)
+  public.outreach_source_stops_apply(timestamptz)
   to service_role;
 -- re-created: restated as before (20261027064349)
 revoke execute on function public.outbound_release(timestamptz) from public, anon, authenticated;

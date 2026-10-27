@@ -5,7 +5,9 @@
 // only then do the seed test, the spam-rate entry and Resume ask the health job's check for that account's own mailboxes at once
 // (checkHealth, the service role through scopedDb), so a pause or a step up does not wait up to 6 hours. Refusals come back in words.
 // Fix round 1 (Ruling EN463 D10): each action answers what was saved: the change is saved once its definer answered, so the check after it
-// is best effort (a failure is logged, and the job checks again at its next time); a seed test saved again is the same one.
+// is best effort (a failure is logged, and the job checks again at its next time); a seed test saved again is the same one. Fix round 2
+// (Ruling EN465): a seed test saved again with other results replaces them (N5); an owner or admin lifts a stopped address source (N1); an
+// owner keeps or retires a domain gate 1 stopped (N3).
 import { z } from "zod";
 import { kickEngine } from "@/lib/automation/kick";
 import { checkHealth, type HealthScope } from "@/lib/outreach/jobs/health";
@@ -41,16 +43,17 @@ const seedSchema = z.object({
 
 /** A seed test's results (8 inboxes; only Spam counts). The mailbox's health is checked at once: 2 or more in Spam pause it. */
 export async function recordSeedTest(input: { client_id: number; mailbox_id: number; sent_at: string; results: Record<string, string> }): Promise<
-  ActionResult<{ passed: boolean; spam: number; checked: boolean }>
+  ActionResult<{ passed: boolean; spam: number; checked: boolean; updated: boolean }>
 > {
   return attempt(async () => {
     const { data, supabase } = await begin(seedSchema, input);
     const { data: id, error } = await supabase.rpc("seed_test_record", { p_client_id: data.client_id, p_mailbox_id: data.mailbox_id, p_sent_at: data.sent_at, p_results: data.results });
     if (error || id === null) throw dbFailure(error ?? {}, "record the seed test");
-    const { data: seed, error: readError } = await supabase.from("seed_tests").select("passed, spam").eq("id", id).single();
+    const { data: seed, error: readError } = await supabase.from("seed_tests").select("passed, spam, created_at, updated_at").eq("id", id).single();
     if (readError) throw dbFailure(readError, "read the seed test");
     const checked = await checkNow({ clientId: data.client_id, mailboxIds: [data.mailbox_id] });
-    return { ok: true, data: { passed: seed.passed === true, spam: seed.spam ?? 0, checked } }; // generated columns, never null
+    const updated = Date.parse(seed.updated_at) > Date.parse(seed.created_at); // EN465 N5: its results were replaced by this save
+    return { ok: true, data: { passed: seed.passed === true, spam: seed.spam ?? 0, checked, updated } }; // generated columns, never null
   });
 }
 
@@ -119,6 +122,41 @@ export async function moveLeads(input: { client_id: number; from: number; to: nu
     if (!result?.moved && notMoved.length === 0) throw fail("No lead could move: none of them is waiting on this mailbox any more.");
     if (result!.moved > 0) kickEngine(); // the runs sent back to their draft step are due now
     return { ok: true, data: { moved: result!.moved, notMoved } };
+  });
+}
+
+const sourceSchema = z.object({ client_id: clientId, source: z.enum(["site", "paid", "upload", "unknown"], "Choose the address source") });
+
+/** Lifts a stopped address source (owners and admins, once its cause is fixed): its Ready leads are released again from the next window. */
+export async function liftSourceStop(input: { client_id: number; source: string }): Promise<ActionResult<{ source: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(sourceSchema, input);
+    const { error } = await supabase.rpc("outreach_source_lift", { p_client_id: data.client_id, p_source: data.source });
+    if (error) throw dbFailure(error, "lift the stop");
+    return { ok: true, data: { source: data.source } };
+  });
+}
+
+const domainSchema = z.object({ client_id: clientId, domain_id: recordId("Choose the domain") });
+
+/** Keep this domain (owners): gate_stop lifts from its mailboxes and gate 1 is judged again on the next 200 sends. */
+export async function keepDomain(input: { client_id: number; domain_id: number }): Promise<ActionResult<{ domain_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(domainSchema, input);
+    const { error } = await supabase.rpc("outreach_domain_keep", { p_client_id: data.client_id, p_domain_id: data.domain_id });
+    if (error) throw dbFailure(error, "keep the domain");
+    kickEngine(); // its mailboxes' held emails try again
+    return { ok: true, data: { domain_id: data.domain_id } };
+  });
+}
+
+/** Retire this domain (owners): prospecting email from it stays off for good. */
+export async function retireDomain(input: { client_id: number; domain_id: number }): Promise<ActionResult<{ domain_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(domainSchema, input);
+    const { error } = await supabase.rpc("outreach_domain_retire", { p_client_id: data.client_id, p_domain_id: data.domain_id });
+    if (error) throw dbFailure(error, "retire the domain");
+    return { ok: true, data: { domain_id: data.domain_id } };
   });
 }
 

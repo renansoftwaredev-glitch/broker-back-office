@@ -323,9 +323,6 @@ function healthAdmin(over: Record<string, (args: Record<string, unknown>) => { d
   const answers: Record<string, (args: Record<string, unknown>) => { data: unknown; error: { code: string } | null }> = {
     outbound_held_end: () => ({ data: 0, error: null }),
     outreach_source_stops_apply: () => ({ data: 1, error: null }),
-    outreach_recheck_due: () => ({ data: [{ client_id: 1, lead_id: 7, email: "a@gone.example" }, { client_id: 1, lead_id: 8, email: "b@fine.example" },
-      { client_id: 1, lead_id: 9, email: "c@slow.example" }], error: null }),
-    outreach_recheck_record: () => ({ data: null, error: null }),
     outreach_health_read: () => ({ data: read, error: null }),
     sender_domain_checked: () => ({ data: null, error: null }),
     sender_domain_links_checked: () => ({ data: null, error: null }),
@@ -338,19 +335,12 @@ function healthAdmin(over: Record<string, (args: Record<string, unknown>) => { d
 }
 const dnsChecks = vi.hoisted(() => ({ checkDomainRecords: vi.fn(async () => ({ mx: true, spf: true, dkim: true, dmarc: "none" })), checkLinkAlias: vi.fn(async () => true) }));
 vi.mock("@/lib/outreach/dns-check", () => dnsChecks);
-const mxDns = {
-  resolveMx: async (host: string) => {
-    if (host === "slow.example") throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
-    return host === "gone.example" ? [] : [{ exchange: "mx." + host, priority: 10 }];
-  },
-  resolve4: async () => [], resolve6: async () => [],
-};
 
 test("D9: one domain's failed save is logged and the run goes on to the other domains and every mailbox write", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const { checkHealth } = await import("@/lib/outreach/jobs/health");
   const { admin, calls } = healthAdmin({ sender_domain_checked: (a) => ({ data: null, error: a.p_domain_id === 10 ? { code: "23503" } : null }) });
-  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns });
+  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"));
   expect(report).toMatchObject({ domains: 1, checked: 2, paused: 1, failed: 1 });
   expect(calls.filter((c) => c.name === "sender_health_apply").map((c) => c.args.p_mailbox_id)).toEqual([100, 200]);
   expect(log.mock.calls).toContainEqual(["domain check failed", { code: "DB_23503", clientId: 1, domainId: 10 }]);
@@ -359,25 +349,25 @@ test("D9: one domain's failed save is logged and the run goes on to the other do
 test("D10: each write carries its read's time, and one the database skips (a newer Resume) is not counted", async () => {
   const { checkHealth } = await import("@/lib/outreach/jobs/health");
   const { admin, calls } = healthAdmin({ sender_health_apply: (a) => ({ data: a.p_mailbox_id !== 200, error: null }) });
-  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns });
+  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"));
   expect(calls.filter((c) => c.name === "sender_health_apply").map((c) => (c.args.p_health as { read_at: string }).read_at)).toEqual(["2026-10-27T12:45:00Z", "2026-10-27T12:45:00Z"]);
   expect(report).toMatchObject({ checked: 1, paused: 0 });
 });
 
-test("D3: the standing source rule runs, and a stopped source's addresses are re-checked by DNS: no mail exchanger ends it, no answer waits", async () => {
+// fix round 2 (EN465 N1): the job only stops; it never re-checks or lifts a stop (an owner or admin lifts it on Sending today)
+test("D3, N1: the standing source rule runs each health run, and nothing in the job lifts a stop", async () => {
   const { checkHealth } = await import("@/lib/outreach/jobs/health");
   const { admin, calls } = healthAdmin();
-  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns });
+  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"));
   expect(calls.find((c) => c.name === "outreach_source_stops_apply")!.args).toEqual({ p_at: "2026-10-27T12:45:00.000Z" });
-  expect(calls.filter((c) => c.name === "outreach_recheck_record").map((c) => c.args)).toEqual([
-    { p_client_id: 1, p_lead_id: 7, p_ok: false }, { p_client_id: 1, p_lead_id: 8, p_ok: true },
-  ]);
-  expect(report).toMatchObject({ sourcesStopped: 1, rechecked: 2 });
+  expect(calls.map((c) => c.name).filter((n) => /recheck|lift/.test(n))).toEqual([]);
+  expect(report).toMatchObject({ sourcesStopped: 1 });
+  expect(report).not.toHaveProperty("rechecked");
 });
 
 test("D8: each account's Google-warning fallback runs every health run, through its own scope", async () => {
   const { checkHealth } = await import("@/lib/outreach/jobs/health");
   const { admin, calls } = healthAdmin({ outreach_warning_fallback: () => ({ data: true, error: null }) });
-  expect(await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns })).toMatchObject({ lowered: 1 });
+  expect(await checkHealth(admin, new Date("2026-10-27T12:45:00Z"))).toMatchObject({ lowered: 1 });
   expect(calls.filter((c) => c.name === "outreach_warning_fallback").map((c) => c.args)).toEqual([{ p_client_id: 1 }]);
 });

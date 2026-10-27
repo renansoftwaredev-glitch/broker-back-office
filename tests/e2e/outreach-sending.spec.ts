@@ -311,6 +311,8 @@ test.describe.serial("Settings → Sending", () => {
             from r, k returning contact_id)
       insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, next_run_at)
       select ${clientId}, w.id, v.id, l.contact_id, 'contact', l.contact_id, 'active', 'n_pwait001', now() + interval '2 days' from w, v, l returning id`);
+    // fix round 2 (EN465 N1, N4): an address source the standing rule stopped, shown once for the account
+    localQuery(`insert into public.outreach_source_stops (client_id, address_source, reason) values (${clientId}, 'upload', 'bounces') returning id`);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
@@ -326,6 +328,11 @@ test.describe.serial("Settings → Sending", () => {
     const slowed = ramp.getByRole("listitem", { name: "slow@e2e-ramp-outreach.example" });
     await expect(slowed).toContainText("Slowed: bounces");
     await expect(slowed).toContainText(/4 hard bounces in the last 50 sends, so the cap is halved to 12 a day until \w+ \d+\. 6 in the last 50 would pause the mailbox\./);
+    const stops = page.getByRole("region", { name: "Stopped address sources: 1" });
+    await expect(stops).toContainText(/Uploaded addresses stopped on \w+ \d+: more than 10 hard bounces in a domain's last 200 sends\./);
+    await expect(stops).toContainText("0 Ready leads wait.");
+    await expect(stops).toContainText("Lift only after the cause is fixed.");
+    await expect(ramp).not.toContainText("Uploaded addresses"); // N4: once, for the account, not under a domain
     await expect(ramp).toContainText("Gate 1 passed");
     await expect(ramp).toContainText("Gate 2: 1,000 of 1,000 sends");
     await expect(ramp).toContainText("Gate 2 pending: 287 of 357 leads ready to judge; 70 still in their sequence or reply window.");
@@ -358,6 +365,10 @@ test.describe.serial("Settings → Sending", () => {
     await expect(held.getByRole("listitem", { name: "paused@e2e-held-outreach.example" })).not.toContainText("Paused: needs you", { timeout: PAGE_LOAD_MS });
     expect(localQuery<{ paused_reason: string | null }>(`select paused_reason from public.sender_mailboxes where address = 'paused@e2e-held-outreach.example'`)[0]!.paused_reason).toBeNull();
     await axe(page);
+    // N1: an owner or admin lifts the stop
+    await stops.getByRole("button", { name: "Lift the stop on Uploaded addresses" }).click();
+    await expect(page.getByRole("region", { name: /Stopped address sources/ })).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+    expect(localQuery<{ lifted: boolean }>(`select lifted_at is not null as lifted from public.outreach_source_stops where client_id = ${clientId} and address_source = 'upload'`)[0]!.lifted).toBe(true);
 
     // never in an account that is not Trifecta's own
     const other = (localQuery<{ id: number }>(`select id from public.clients where name = '${CLIENT}'`))[0]?.id ?? (await createPackClient(owner, CLIENT, "ai-agency"));

@@ -109,27 +109,45 @@ test("D6: held leads end on the job's own date, the earliest first", () => {
 
 test("D3: gate 1's first failure says what its causes did and that it is judged again; the second stops the domain with a decision date", () => {
   const fail1 = { result: "fail", round: 1, counts: { sends: 200, bounces: { paid: 12, site: 2 }, spam_replies: 1, spam_rate: null, major_seed_spam: 0 }, decided_at: "2026-11-24T12:00:00Z" };
-  const stop = { address_source: "paid", reason: "gate_1", stopped_at: "2026-11-24T12:00:00Z" };
-  const standing = { address_source: "upload", reason: "bounces", stopped_at: "2026-11-20T12:00:00Z" }; // the standing rule's: said on its own, not as the gate's
-  const once = gate1View([fail1], ZONE, [stop, standing]);
-  expect(once).toMatchObject({ title: "Gate 1, judged again: 0 of 200 sends", again: true, chip: null });
+  const once = gate1View([fail1], ZONE);
+  expect(once).toMatchObject({ title: "Gate 1, judged again: 0 of 200 sends", again: true, decision: false, chip: null });
   expect(once.failed).toBe(
     "Gate 1 failed on Nov 24: hard bounces, 12 so far from one address source; fails above 10 of 200; spam or abuse replies, 1; fails at 1. The ramp holds. " +
-      "Addresses from paid lookups stopped on Nov 24 for bounces: each is re-checked before its first email, and one that fails ends. " +
+      "An address source above 10 hard bounces of the 200 is stopped (Stopped address sources, above). " +
       "A new seed test is required from each of its mailboxes. Gate 1 is judged again on the next 200 sends, 2 business days after the 200th; " +
       "a second failure stops prospecting email from this domain.",
   );
   const round2 = { result: "pending", round: 2, counts: { sends: 57, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 }, decided_at: null };
-  expect(gate1View([round2, fail1], ZONE, [stop])).toMatchObject({ title: "Gate 1, judged again: 57 of 200 sends", again: true });
-  const twice = gate1View([fail1, { ...round2, result: "fail", counts: { sends: 200, bounces: { site: 11 } }, decided_at: "2026-12-14T12:00:00Z" }], ZONE, [stop]);
-  expect(twice).toMatchObject({ again: false, chip: null });
+  expect(gate1View([round2, fail1], ZONE)).toMatchObject({ title: "Gate 1, judged again: 57 of 200 sends", again: true });
+  // EN465 N2, N3: the second failure stops the domain until an owner decides, by the date the domain's stop gives
+  const fail2 = { ...round2, result: "fail", counts: { sends: 200, bounces: { site: 11 } }, decided_at: "2026-12-14T12:00:00Z" };
+  const twice = gate1View([fail1, fail2], ZONE, { stoppedAt: "2026-12-14T12:00:00Z", retiredAt: null });
+  expect(twice).toMatchObject({ again: false, decision: true, chip: null });
   expect(twice.failed).toBe(
-    "Gate 1 failed twice, on Nov 24 and Dec 14: hard bounces, 11 so far; fails above 10 of 200. Prospecting email from this domain stopped: each of its mailboxes is paused. " +
-      "An owner decides by Monday, Dec 28 whether to retire the domain; Health lists it.",
+    "Gate 1 failed twice, last on Dec 14: hard bounces, 11 so far; fails above 10 of 200. Prospecting email from this domain stopped: each of its mailboxes is paused. " +
+      "An owner decides by Monday, Dec 28: keep the domain, and gate 1 is judged again on the next 200 sends, or retire it, and prospecting email from it stays off for good.",
   );
-  expect(gate1View([fail1, { ...round2, result: "pass", decided_at: "2026-12-14T12:00:00Z" }], ZONE).chip).toBe("Gate 1 passed Dec 14");
-  // the standing rule's stop, in words
+  expect(twice.failed).not.toContain("Renan");
+  // kept: the next round runs
+  const kept = gate1View([fail1, fail2], ZONE);
+  expect(kept).toMatchObject({ title: "Gate 1, judged again: 0 of 200 sends", again: true, decision: false });
+  expect(kept.failed).toBe(
+    "Gate 1 failed twice, last on Dec 14: hard bounces, 11 so far; fails above 10 of 200. An owner kept the domain, so gate 1 is judged again on the next 200 sends, " +
+      "2 business days after the 200th; another failure stops prospecting email from it again.",
+  );
+  const fail3 = { ...fail2, round: 3, decided_at: "2027-01-11T12:00:00Z" };
+  expect(gate1View([fail1, fail2, fail3], ZONE, { stoppedAt: "2027-01-11T12:00:00Z", retiredAt: null }).failed)
+    .toContain("Gate 1 failed 3 times, last on Jan 11: hard bounces, 11 so far; fails above 10 of 200. Prospecting email from this domain stopped");
+  expect(gate1View([fail1, fail2], ZONE, { stoppedAt: "2026-12-14T12:00:00Z", retiredAt: "2026-12-16T15:00:00Z" })).toMatchObject({
+    decision: false, failed: "An owner retired this domain on Dec 16, so prospecting email from it is off for good.",
+  });
+  expect(gate1View([fail1, fail2, { ...round2, round: 3, result: "pass", decided_at: "2027-01-11T12:00:00Z" }], ZONE).chip).toBe("Gate 1 passed Jan 11");
+  // EN465 N1, N4: a stopped source in words, once for the account
   expect(stopWords({ address_source: "upload", reason: "bounces", stopped_at: "2026-12-14T12:00:00Z" }, ZONE)).toBe(
-    "Uploaded addresses stopped on Dec 14 for bounces (more than 10 of a domain's last 200 sends): each is re-checked before its first email, and one that fails ends.",
+    "Uploaded addresses stopped on Dec 14: more than 10 hard bounces in a domain's last 200 sends. Their leads stay Ready (\"Its address source is stopped\") and get " +
+      "no email until an owner or admin lifts the stop; a lead not emailed in 90 days expires as usual.",
+  );
+  expect(stopWords({ address_source: "paid", reason: "gate_1", stopped_at: "2026-11-24T12:00:00Z" }, ZONE)).toContain(
+    "Addresses from paid lookups stopped on Nov 24: gate 1 failed with more than 10 hard bounces from them.",
   );
 });

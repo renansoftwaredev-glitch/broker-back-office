@@ -625,19 +625,16 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   // (outbound_held_end), each domain's records and link address are checked again and each mailbox's signals read (outreach_health_read),
   // and each write goes through scopedDb for its client (sender_domain_checked, sender_domain_links_checked, sender_health_apply,
   // outreach_gate_apply); the gates read every domain's gates (outreach_gates_read). Never a deleted client or another account.
-  // Fix round 1 (Ruling EN463 D3): the standing rule stops an address source that bounces (outreach_source_stops_apply), and a stopped
-  // source's waiting addresses are listed for their DNS re-check (outreach_recheck_due), each answer saved through scopedDb
-  // (outreach_recheck_record); the Google-warning fallback goes through scopedDb too (outreach_warning_fallback, D8)
+  // Fix round 1 (Ruling EN463 D3): the standing rule stops an address source that bounces (outreach_source_stops_apply; an owner or admin
+  // lifts it, EN465 N1); the Google-warning fallback goes through scopedDb (outreach_warning_fallback, D8)
   "src/lib/outreach/jobs/gates.ts: handed to judgeGates",
   "src/lib/outreach/jobs/gates.ts: rpc outreach_gates_read",
   "src/lib/outreach/jobs/health.ts: handed to checkDomain",
   "src/lib/outreach/jobs/health.ts: handed to checkHealth",
   "src/lib/outreach/jobs/health.ts: handed to read",
   "src/lib/outreach/jobs/health.ts: handed to read",
-  "src/lib/outreach/jobs/health.ts: handed to recheck",
   "src/lib/outreach/jobs/health.ts: rpc outbound_held_end",
   "src/lib/outreach/jobs/health.ts: rpc outreach_health_read",
-  "src/lib/outreach/jobs/health.ts: rpc outreach_recheck_due",
   "src/lib/outreach/jobs/health.ts: rpc outreach_source_stops_apply",
   "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check
   "src/lib/outreach/jobs/import.ts: handed to importDue", // and the run's own read of what to do

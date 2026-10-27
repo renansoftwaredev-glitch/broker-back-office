@@ -3,7 +3,8 @@
 // domain, the gates' progress; for the account, what went today and the room left under the three caps (25 a mailbox, 50 a domain, 100).
 // Fix round 1 (Ruling EN463): when held leads end is the job's own computation (D6), said from when each was held; each mailbox's last seed
 // test, and a seed test due every 14 days at any cap (D12); gate 1's failure path (D3); gate 2's failure holds sending at its cap, with no
-// control promised (C233); the ramp's next step on a weekday, and a ramp held at 0 said so (D13).
+// control promised (C233); the ramp's next step on a weekday, and a ramp held at 0 said so (D13). Fix round 2 (Ruling EN465): a stopped
+// address source is said once for the account, with its Lift (N1, N4); a domain gate 1 stopped waits for an owner's Keep or Retire (N2, N3).
 import { reasonText } from "@/lib/automation/describe";
 import { formatCount } from "@/lib/format";
 import { addBusinessDays } from "@/lib/time/business-days";
@@ -180,17 +181,28 @@ export function accountLine(mailboxes: TodayMailbox[], now: Date, zone: string):
 
 export type GateRow = { result: string; counts: Record<string, unknown>; decided_at: string | null; round?: number };
 export type GateCondition = { ok: boolean; name: string; words: string };
-/** An address source stopped for bounces (outreach_source_stops): by gate 1, or the standing rule (more than 10 of a domain's last 200). */
+/** An address source stopped for bounces (outreach_source_stops, not lifted): by gate 1, or the standing rule (more than 10 of a domain's last 200). */
 export type SourceStop = { address_source: string; reason: string; stopped_at: string };
+/** A domain gate 1 stopped (awaiting an owner's decision) or an owner retired (sender_domains). */
+export type DomainStop = { stoppedAt: string | null; retiredAt: string | null };
+/** The line a Ready lead of a stopped source shows (EN465 N1). */
+export const SOURCE_STOPPED_LINE = "Its address source is stopped";
+/** Said beside each Lift (EN465 N1). */
+export const LIFT_ONLY_WHEN = "Lift only after the cause is fixed.";
+export const DECISION_DAYS = 14;
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0));
 const SOURCE_WORDS: Record<string, string> = {
   site: "Addresses found on business websites", paid: "Addresses from paid lookups", upload: "Uploaded addresses", unknown: "Addresses with no recorded source",
 };
 
-/** An address source's stop, in words: what stopped, and that its addresses are re-checked before their first email. */
+/** An address source in words: "Uploaded addresses". */
+export const sourceLabel = (source: string): string => SOURCE_WORDS[source] ?? SOURCE_WORDS.unknown!;
+
+/** An address source's stop, in words: what stopped and why, and that its leads get no email until an owner or admin lifts it. */
 export const stopWords = (s: SourceStop, zone: string): string =>
-  `${SOURCE_WORDS[s.address_source] ?? SOURCE_WORDS.unknown} stopped on ${day(new Date(s.stopped_at), zone)} for bounces` +
-  `${s.reason === "bounces" ? " (more than 10 of a domain's last 200 sends)" : ""}: each is re-checked before its first email, and one that fails ends.`;
+  `${sourceLabel(s.address_source)} stopped on ${day(new Date(s.stopped_at), zone)}: ` +
+  `${s.reason === "bounces" ? "more than 10 hard bounces in a domain's last 200 sends" : "gate 1 failed with more than 10 hard bounces from them"}. ` +
+  `Their leads stay Ready ("${SOURCE_STOPPED_LINE}") and get no email until an owner or admin lifts the stop; a lead not emailed in 90 days expires as usual.`;
 
 function gate1Conditions(c: Record<string, unknown>): GateCondition[] {
   const bounces = Object.values((c.bounces as Record<string, number> | undefined) ?? {});
@@ -208,39 +220,55 @@ const failing = (list: GateCondition[]) => list.filter((x) => !x.ok).map((x) => 
 const spamSignal = (c: Record<string, unknown>) => num(c.spam_replies) > 0 || num(c.major_seed_spam) > 0 || (c.spam_rate !== null && c.spam_rate !== undefined && num(c.spam_rate) >= 0.1);
 
 /**
- * Gate 1 from its rounds (round 1, and round 2 after a failure; EN463 D3): the current round's progress, its pass, or its failure in words:
- * a first failure holds the ramp, says what its causes did (a stopped address source, a new seed test) and that gate 1 is judged again on the
- * next 200 sends; a second stops prospecting email on the domain, with the owner's decision date (14 days) that Health shows.
+ * Gate 1 from its rounds (EN463 D3; EN465 N2, N3): the current round's progress, its pass, or its failures in words. A first failure holds
+ * the ramp, says what its causes did (an address source stopped, a new seed test) and that gate 1 is judged again on the next 200 sends; a
+ * second failure stops the domain until an owner decides by the date Health shows (decision: Keep this domain judges gate 1 again, Retire
+ * keeps it off for good); after a Keep, the next round runs, and its failure stops the domain again.
  */
-export function gate1View(rounds: GateRow[], zone: string, stops: SourceStop[] = []): {
-  title: string; chip: string | null; failed: string | null; again: boolean; conditions: GateCondition[];
+export function gate1View(rounds: GateRow[], zone: string, domain: DomainStop = { stoppedAt: null, retiredAt: null }): {
+  title: string; chip: string | null; failed: string | null; again: boolean; decision: boolean; conditions: GateCondition[];
 } {
   const sorted = [...rounds].sort((a, b) => (a.round ?? 1) - (b.round ?? 1));
-  const first: GateRow = sorted[0] ?? { result: "pending", counts: { sends: 0 }, decided_at: null, round: 1 };
-  const second = sorted.find((g) => (g.round ?? 1) === 2) ?? null;
-  const current: GateRow = second ?? (first.result === "fail" ? { result: "pending", counts: { sends: 0 }, decided_at: null, round: 2 } : first);
+  const fails = sorted.filter((g) => g.result === "fail");
+  const last: GateRow = sorted[sorted.length - 1] ?? { result: "pending", counts: { sends: 0 }, decided_at: null, round: 1 };
+  const stopped = domain.stoppedAt !== null || domain.retiredAt !== null;
+  const current: GateRow = last.result === "fail" && !stopped ? { result: "pending", counts: { sends: 0 }, decided_at: null, round: (last.round ?? 1) + 1 } : last;
   const conditions = gate1Conditions(current.counts);
   const on = (g: GateRow) => (g.decided_at ? day(new Date(g.decided_at), zone) : "");
-  const title = `${first.result === "fail" ? "Gate 1, judged again" : "Gate 1"}: ${formatCount(Math.min(num(current.counts.sends), 200))} of 200 sends`;
+  const title = `${fails.length ? "Gate 1, judged again" : "Gate 1"}: ${formatCount(Math.min(num(current.counts.sends), 200))} of 200 sends`;
+  const view = { title, chip: null, failed: null, again: false, decision: false, conditions };
   const passed = sorted.find((g) => g.result === "pass");
-  if (passed) return { title, chip: `Gate 1 passed ${on(passed)}`, failed: null, again: false, conditions };
-  if (first.result !== "fail") return { title, chip: null, failed: null, again: false, conditions };
-  if (second?.result === "fail" && second.decided_at) {
-    const decideBy = day(new Date(Date.parse(second.decided_at) + 14 * DAY_MS), zone, true);
+  if (passed) return { ...view, chip: `Gate 1 passed ${on(passed)}` };
+  if (domain.retiredAt) {
+    return { ...view, failed: `An owner retired this domain on ${day(new Date(domain.retiredAt), zone)}, so prospecting email from it is off for good.` };
+  }
+  if (fails.length === 0) return view;
+  const lastFail = fails[fails.length - 1]!;
+  const why = failing(gate1Conditions(lastFail.counts));
+  const times = fails.length === 2 ? "twice" : `${formatCount(fails.length)} times`;
+  if (domain.stoppedAt) {
+    const decideBy = day(new Date(Date.parse(domain.stoppedAt) + DECISION_DAYS * DAY_MS), zone, true);
     return {
-      title, chip: null, again: false, conditions,
-      failed: `Gate 1 failed twice, on ${on(first)} and ${on(second)}: ${failing(conditions)}. Prospecting email from this domain stopped: each of its mailboxes is paused. ` +
-        `An owner decides by ${decideBy} whether to retire the domain; Health lists it.`,
+      ...view, decision: true,
+      failed: `Gate 1 failed ${times}, last on ${on(lastFail)}: ${why}. Prospecting email from this domain stopped: each of its mailboxes is paused. ` +
+        `An owner decides by ${decideBy}: keep the domain, and gate 1 is judged again on the next 200 sends, or retire it, and prospecting email from it stays off for good.`,
+    };
+  }
+  if (fails.length >= 2) {
+    return {
+      ...view, again: true,
+      failed: `Gate 1 failed ${times}, last on ${on(lastFail)}: ${why}. An owner kept the domain, so gate 1 is judged again on the next 200 sends, ` +
+        "2 business days after the 200th; another failure stops prospecting email from it again.",
     };
   }
   const acted = [
     "The ramp holds.",
-    ...stops.filter((x) => x.reason === "gate_1").map((x) => stopWords(x, zone)),
-    ...(spamSignal(first.counts) ? ["A new seed test is required from each of its mailboxes."] : []),
+    ...(gate1Conditions(lastFail.counts)[0]!.ok ? [] : ["An address source above 10 hard bounces of the 200 is stopped (Stopped address sources, above)."]),
+    ...(spamSignal(lastFail.counts) ? ["A new seed test is required from each of its mailboxes."] : []),
   ];
   return {
-    title, chip: null, again: true, conditions,
-    failed: `Gate 1 failed on ${on(first)}: ${failing(gate1Conditions(first.counts))}. ${acted.join(" ")} Gate 1 is judged again on the next 200 sends, ` +
+    ...view, again: true,
+    failed: `Gate 1 failed on ${on(lastFail)}: ${why}. ${acted.join(" ")} Gate 1 is judged again on the next 200 sends, ` +
       "2 business days after the 200th; a second failure stops prospecting email from this domain.",
   };
 }
