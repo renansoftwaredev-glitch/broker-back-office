@@ -25,6 +25,11 @@
 --  failed send stays waiting, with its error, and Send may be pressed again; M5 the release counts earlier days' unsent releases; M7 the
 --  caps lock's day is the account's zone's, never the session's; M10 above; M11 the postal address's change is audited; M12 the release
 --  picks only a mailbox of the draft's person and first name.
+--  Fix round 2 (Ruling EN460; the re-review in task-r6c-3-review.md), in place as well: I3 a prospecting run that ends before its lead's
+--  email went (completed, exited or failed) ends the lead (a new state, ended, with the run's reason; outreach_lead_ended on the runs), and
+--  the release counts a lead released on an earlier day only while its run is live (active or paused); R2 workflow_move_runs (newest
+--  20261011185029) refuses to move runs that write prospecting email onto a version with no prospecting email step (OB031). R1 and R4 are
+--  the engine's (step.ts); R3 is tests only.
 --  * outbound_send_now (by hand: the person's Send on an approved email), outbound_waiting (Waiting for Send), outbound_release (the release
 --    job: approved leads into the run's sequence, each with its mailbox, up to the run's cap and the room under the caps).
 --  * private.outbound_start_problems (H12, owned by lane 1 from here; EN428 C12): a postal address, a valid sequence, a clean company_name.
@@ -54,6 +59,11 @@ alter table private.platform_settings add column app_origin text check (app_orig
 -- the day the release job put the lead into its run's sequence, with its mailbox
 alter table public.outbound_leads add column released_at timestamptz;
 create index outbound_leads_released_idx on public.outbound_leads (client_id, released_at) where released_at is not null;
+-- fix round 2 (EN460 I3): ended, a released lead whose run ended before its email went, with the run's reason (reason). Not 'done' (kept
+-- for good, as a contacted lead is) nor 'skipped' (a person's or the finder's choice before approval): an ended lead was never emailed, so
+-- expiry deletes it at 90 days like any lead never contacted, unless it has an outreach message (C220).
+alter table public.outbound_leads drop constraint outbound_leads_state_check,
+  add constraint outbound_leads_state_check check (state in ('check', 'kept', 'finding', 'ready', 'approved', 'skipped', 'contacted', 'done', 'ended'));
 
 -- ---------------------------------------------------------------- the unsubscribe links (never expire)
 
@@ -589,14 +599,15 @@ revoke execute on function public.message_begin(bigint, bigint, jsonb) from publ
 grant execute on function public.message_begin(bigint, bigint, jsonb) to service_role;
 
 -- Fix round 1 (EN457 M10; C217, EN454 M7): a lead is contacted once an outreach email of its check went or may have gone (sent, delivered,
--- unknown, demo), whichever path recorded it (engine_finish, message_finish); a begun email that failed leaves it as it was.
+-- unknown, demo), whichever path recorded it (engine_finish, message_finish); a begun email that failed leaves it as it was. Fix round 2
+-- (EN460 I3): an ended lead too (its run failed, then a person's Retry sent it).
 create function private.outreach_lead_contacted() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
 begin
   update public.outbound_leads l set state = 'contacted'
   from public.outreach_checks c
-  where c.client_id = new.client_id and c.id = new.check_id and l.client_id = c.client_id and l.id = c.lead_id and l.state in ('ready', 'kept', 'approved');
+  where c.client_id = new.client_id and c.id = new.check_id and l.client_id = c.client_id and l.id = c.lead_id and l.state in ('ready', 'kept', 'approved', 'ended');
   return null;
 end;
 $$;
@@ -604,6 +615,35 @@ revoke execute on function private.outreach_lead_contacted() from public, anon, 
 create trigger outreach_lead_contacted after insert or update of status on public.messages
   for each row when (new.purpose = 'outreach' and new.status in ('sent', 'delivered', 'unknown', 'demo') and new.check_id is not null)
   execute function private.outreach_lead_contacted();
+
+-- Fix round 2 (EN460 I3): a prospecting run that ends (completed, exited or failed) while its lead was released and not emailed yet ends the
+-- lead: state ended, its reason the run's code in lower case (outreach_blocked, gmail_bad_recipient), else the run's status (a code the
+-- reason column cannot hold, such as OB015, or none). A person's Retry of a failed run may still send it (then contacted, above).
+create function private.outreach_lead_ended() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  update public.outbound_leads l
+  set state = 'ended', reason = case when lower(new.error_code) ~ '^[a-z_]{1,40}$' then lower(new.error_code) else new.status end
+  from public.outbound_runs o
+  where o.client_id = new.client_id and o.workflow_id = new.workflow_id and o.kind = 'prospecting'
+    and l.client_id = o.client_id and l.run_id = o.id and l.contact_id = new.contact_id and l.state = 'approved' and l.released_at is not null;
+  return null;
+end;
+$$;
+revoke execute on function private.outreach_lead_ended() from public, anon, authenticated, service_role;
+create trigger outreach_lead_ended after update of status on public.enrollments
+  for each row when (new.status in ('completed', 'exited', 'failed') and old.status is distinct from new.status and new.contact_id is not null and not new.test)
+  execute function private.outreach_lead_ended();
+
+-- Fix round 2 (EN460 I3): whether a released lead's run is live: its contact has a run of its run's workflow that is active or paused
+create function private.outbound_lead_live(p_client bigint, p_run bigint, p_contact bigint) returns boolean
+language sql stable set search_path = ''
+as $$
+  select exists (select 1 from public.outbound_runs o
+                 join public.enrollments e on e.client_id = o.client_id and e.workflow_id = o.workflow_id
+                 where o.client_id = p_client and o.id = p_run and e.contact_id = p_contact and e.status in ('active', 'paused') and not e.test)
+$$;
 
 -- ---------------------------------------------------------------- engine_begin (newest body: 20261016150426_engine_fix_round_1.sql)
 
@@ -879,7 +919,7 @@ begin
   where c.client_id = p_client_id and c.kind = 'draft' and c.passed and c.approved_at is not null
     and not exists (select 1 from public.messages m where m.client_id = c.client_id and m.check_id = c.id
                     and m.status in ('sending', 'sent', 'delivered', 'unknown', 'demo'))
-    and o.status = 'running' and l.state not in ('skipped', 'done')
+    and o.status = 'running' and l.state not in ('skipped', 'done', 'ended')
     and (c.step is null or l.released_at is not null)
     and least(array_position(c_modes, coalesce((select s.outreach_email_mode from public.messaging_settings s where s.client_id = p_client_id), 'by_hand')),
               array_position(c_modes, o.email_mode)) = 2
@@ -893,7 +933,8 @@ $$;
 -- prospecting run of Trifecta's own account (not in Deleted; email not stopped or off) whose workflow is on and starts by hand: its approved
 -- leads with an approved first email that passed, oldest approval first, each with its mailbox (its own, else a mailbox of the person the
 -- email was written for with the most room), until the run's daily cap (none: 100) or the room is used: a mailbox's cap_today, its domain's
--- 50 and the account's 100, less what went out today and what was released and has not gone yet (fix round 1, EN457 M5: of any day). The
+-- 50 and the account's 100, less what went out today and what was released and has not gone yet (fix round 1, EN457 M5: of any day;
+-- fix round 2, EN460 I3: of an earlier day only while its run is live, so a lead whose run ended or never started frees its slot). The
 -- mailbox's person and first name are the draft's (EN457 M12). Each released lead's contact starts the run's workflow (a manual start,
 -- once per lead). Answers how many were released. The gate still decides every email.
 create function public.outbound_release(p_at timestamptz) returns int
@@ -925,7 +966,8 @@ begin
     perform private.outreach_caps_lock(r.client_id, p_at); -- the caps' lock (EN457 M7)
     v_room := coalesce(r.daily_cap, 100)
               - (select count(*) from public.outbound_leads x where x.client_id = r.client_id and x.run_id = r.id
-                 and (x.released_at >= v_day or (x.released_at is not null and x.state = 'approved')));
+                 and (x.released_at >= v_day
+                      or (x.released_at is not null and x.state = 'approved' and private.outbound_lead_live(x.client_id, x.run_id, x.contact_id))));
     for l in
       select x.id, x.contact_id, x.mailbox_id, c.sender_id,
              (select s ->> 'value' from jsonb_path_query(c.structure, '$.**.slots[*] ? (@.name == "sender_first_name")') s limit 1) as first_name
@@ -949,7 +991,8 @@ begin
               where m.client_id = r.client_id and m.purpose = 'outreach' and m.direction = 'out' and m.status = any (c_counted) and m.created_at >= v_day
               union all
               select x2.mailbox_id from public.outbound_leads x2
-              where x2.client_id = r.client_id and x2.released_at is not null and x2.state = 'approved') y
+              where x2.client_id = r.client_id and x2.released_at is not null and x2.state = 'approved'
+                and (x2.released_at >= v_day or private.outbound_lead_live(x2.client_id, x2.run_id, x2.contact_id))) y
         join public.sender_mailboxes z on z.client_id = r.client_id and z.id = y.mailbox_id
       ) used
       where b.client_id = r.client_id and b.status = 'connected' and b.readable and b.paused_reason is null
@@ -1270,10 +1313,79 @@ $$;
 
 revoke execute on function private.health_check() from public, anon, authenticated, service_role;
 
+-- ---------------------------------------------------------------- moving runs (fix round 2, EN460 R2; newest body: 20261011185029_workflow_trash_guards.sql)
+
+-- Whether a workflow version writes prospecting email: an ai_draft step in outreach mode (step.ts prospecting(), the engine's own test)
+create function private.workflow_writes_outreach(p_definition jsonb) returns boolean
+language sql immutable set search_path = ''
+as $$
+  select coalesce(jsonb_path_exists(p_definition, 'strict $.** ? (@.type == "action" && @.kind == "ai_draft" && @.params.mode == "outreach")'), false)
+$$;
+
+-- As in 20261011185029_workflow_trash_guards.sql, and (fix round 2, EN460 R2) a move that would take runs on a version that writes
+-- prospecting email onto one that does not is refused (OB031): such a run would send its follow-ups as ordinary email. The count (p_apply
+-- false) still answers, so the builder shows the move; the move itself says why.
+create or replace function public.workflow_move_runs(p_workflow_id bigint, p_apply boolean) returns int
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_client_id bigint;
+  v_version_id bigint;
+  v_node_ids text[];
+  v_count int;
+  v_ids bigint[];
+  v_deleted timestamptz;
+begin
+  select w.client_id into v_client_id from public.workflows w where w.id = p_workflow_id;
+  perform private.require_client_admin(v_client_id);
+  select w.current_version_id, w.deleted_at into v_version_id, v_deleted from public.workflows w where w.id = p_workflow_id for update;
+  if v_deleted is not null then
+    raise exception 'restore this workflow first' using errcode = 'WF007';  -- Task 78: its paused runs wait for the restore as they are
+  end if;
+  -- every id in the current version, read once (no version: none, so nothing moves)
+  v_node_ids := array(select jsonb_path_query(v.definition, '$.**.id') #>> '{}' from public.workflow_versions v where v.id = v_version_id);
+
+  if p_apply and not private.workflow_writes_outreach((select v.definition from public.workflow_versions v where v.id = v_version_id))
+     and exists (select 1 from public.enrollments e join public.workflow_versions v on v.client_id = e.client_id and v.id = e.version_id
+                 where e.client_id = v_client_id and e.workflow_id = p_workflow_id and e.status in ('active', 'paused', 'failed') and not e.test
+                   and e.version_id <> v_version_id and e.node_id = any (v_node_ids) and private.workflow_writes_outreach(v.definition)) then
+    raise exception 'These runs send prospecting email, and the published version has no prospecting email step.' using errcode = 'OB031';
+  end if;
+
+  with candidates as (
+    select e.id
+    from public.enrollments e
+    where e.client_id = v_client_id and e.workflow_id = p_workflow_id
+      and e.status in ('active', 'paused', 'failed') and not e.test
+      and e.version_id <> v_version_id
+      and (e.locked_until is null or e.locked_until < now())
+      and e.node_id = any (v_node_ids)
+    for update),
+  moved as (
+    update public.enrollments e
+    set version_id = v_version_id, locked_until = null
+    from candidates c
+    where p_apply and e.id = c.id
+    returning e.id)
+  select (select count(*) from candidates), (select array_agg(id) from moved) into v_count, v_ids;
+
+  if v_ids is not null then
+    perform private.enrollment_events_add(v_ids, 'moved');
+    perform private.audit(c.agency_id, c.id, 'workflow.runs_moved', 'workflow', p_workflow_id::text, null,
+                          jsonb_build_object('runs', cardinality(v_ids)), (select auth.uid()))
+    from public.clients c where c.id = v_client_id;
+  end if;
+  return v_count;
+end;
+$$;
+revoke execute on function public.workflow_move_runs(bigint, boolean) from public, anon;
+grant execute on function public.workflow_move_runs(bigint, boolean) to authenticated;
+
 -- ---------------------------------------------------------------- grants
 
 revoke execute on function private.outreach_window_opens(timestamptz, text), private.outreach_day(bigint, timestamptz), private.outreach_caps_lock(bigint, timestamptz),
-  private.outreach_name_restricted(text), private.outbound_start_problems(bigint, bigint)
+  private.outreach_name_restricted(text), private.outbound_start_problems(bigint, bigint), private.outbound_lead_live(bigint, bigint, bigint),
+  private.workflow_writes_outreach(jsonb)
   from public, anon, authenticated, service_role;
 -- the people's (Trifecta's own account; each checks access first)
 revoke execute on function public.outreach_stop_set(bigint, boolean), public.outreach_mode_set(bigint, text), public.outreach_postal_set(bigint, text),

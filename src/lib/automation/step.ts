@@ -1313,14 +1313,19 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
       // last rung the step and the run fail with RATE_LIMIT (the dead letter), the provider's code on the step. Each wait is the longer of
       // the Retry-After asked for and the rung, never under 30 s. The step is freed (engine_hold): the call was refused, nothing was done.
       const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
-      if (delay === null) {
-        if (await finish(ctx, stepRunId, "failed", null, code, null)) await stop(ctx, "failed", "RATE_LIMIT", { code });
-        return;
-      }
       // Gmail's daily sending limit (Task 21, carry 17): it waits for the next day in the client's zone, on the same bounded ladder; Resend's
       // daily quota (Free plan) waits for midnight UTC and its monthly quota for the first of the next month (Task 58, carry 11: never a
       // short retry)
       const until = code === "GMAIL_DAILY_LIMIT" ? nextLocalDay(ctx.now, ctx.client.timezone) : code in QUOTA_RESETS ? QUOTA_RESETS[code]!(ctx.now) : null;
+      if (delay === null) {
+        // fix round 2 (EN460 R4, EN459(3)): a prospecting email past the last rung keeps holding, an hour at least (Gmail's daily limit: the
+        // next day), never ending its lead's sequence; R6c-4 ends a lead held too long
+        if (provider === OUTREACH_PROVIDER) {
+          return void (await hold(ctx, iso(ctx.now + Math.max(HOUR, until === null ? 0 : until - ctx.now)), until === null ? "RATE_LIMIT" : code, { detail: { code }, release: true }));
+        }
+        if (await finish(ctx, stepRunId, "failed", null, code, null)) await stop(ctx, "failed", "RATE_LIMIT", { code });
+        return;
+      }
       const wait = Math.max((error as ProviderError).retryAfterMs ?? 0, delay, RATE_LIMIT_FLOOR_MS, until === null ? 0 : until - ctx.now);
       // released: the call was refused, nothing was sent, so the step begins again (engine_hold frees only RATE_LIMIT by itself; a daily or
       // monthly hold left begun would read as interrupted and never be sent)
@@ -1331,6 +1336,8 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
       // nothing was done, or doing it again is safe: the next rung of the ladder, then the dead letter
       const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
       if (delay === null) {
+        // fix round 2 (EN460 R4): a prospecting email past the last rung holds an hour at a time (nothing was sent: freed)
+        if (provider === OUTREACH_PROVIDER) return void (await hold(ctx, iso(ctx.now + HOUR), "TRANSIENT", { detail: { code }, release: true }));
         if (await finish(ctx, stepRunId, "failed", null, code, null)) await stop(ctx, "failed", code);
         return;
       }
@@ -1530,8 +1537,13 @@ const outreachHold = async (ctx: StepContext, code: string, until = ctx.now + HO
 // sendFromMailbox (the mailbox's own token, the unsubscribe headers). A mailbox's failure is that mailbox's (carry C223).
 async function sendOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec, texts: Texts) {
   if (ctx.run.contact_id === null) return outreachHold(ctx, "NO_CONTACT");
+  // fix round 2 (EN460 R1): a step recorded failed whose run was not stopped (the lease ran out during the send, or the process died between
+  // the two writes) ends the run now; never its on_fail (a task, then the follow-ups)
+  const resume = async (row: StepRow) => row.status === "failed"
+    ? void (await stop(ctx, row.error_code === "GMAIL_BAD_RECIPIENT" ? "exited" : "failed", row.error_code ?? "FAILED"))
+    : resumeStep(ctx, node, spec, row);
   const existing = await stepAt(ctx);
-  if (existing) return resumeStep(ctx, node, spec, existing);
+  if (existing) return resume(existing);
   const rendered = await render(ctx, texts, true);
   if (!rendered.ok) return outreachHold(ctx, rendered.code, ctx.now + HOUR, keyDetail(rendered.key));
   const out = rendered.values as Texts;
@@ -1546,7 +1558,7 @@ async function sendOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec
   }
   const begun = await begin(ctx, node, spec, OUTREACH_PROVIDER, prepared.send, "email", (code) => outreachHold(ctx, code));
   if (!begun) return;
-  if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!);
+  if ("existing" in begun) return resume((await stepAt(ctx))!);
   if (!("go" in begun)) return; // stale lease or the visit limit
   if (!begun.go) {
     const reason = begun.reason ?? "GATE_ERROR";

@@ -408,6 +408,7 @@ export const REASON_TEXT: Record<string, string> = {
   OUTREACH_RE_FIRST: "a first email never starts its subject with Re: or Fwd:",
   OUTREACH_EMAIL_ONLY: "a prospecting run sends email only, never a text",
   OB030: "the email is sent once a person approved it",
+  OB031: "runs that send prospecting email move only onto a version with a prospecting email step",
   MAILBOX_PAUSED: "the lead's mailbox is paused (Settings, Sending)",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
   APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",

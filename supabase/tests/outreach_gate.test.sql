@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(172);
+select plan(192);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -689,6 +689,12 @@ select is(outbound_release('2026-11-02 14:00+00'), 1, 'the release: one lead (th
 reset role;
 select is((select count(*) from outbound_leads where run_id = (select id from outbound_runs where name = 'x-run') and released_at is not null), 0::bigint,
           'M6: a run outside Trifecta''s own account is never released, though its account has a mailbox');
+-- fix round 2 (EN460 I3): a run of the lead's run's workflow started for lead p_k's contact (p_status), at the send step
+create function pg_temp.started(p_k text, p_run text, p_status text default 'active') returns void language sql as $$
+  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id)
+  select o.client_id, o.workflow_id, w.current_version_id, pg_temp.id(p_k || '.contact'), 'contact', pg_temp.id(p_k || '.contact'), p_status, 'n2'
+  from public.outbound_runs o join public.workflows w on w.id = o.workflow_id where o.name = p_run $$;
+select pg_temp.started('d1', 'r457'); -- its run started and has not ended
 set local role service_role;
 select is(outbound_release('2026-11-03 14:00+00'), 0, 'M5: the next day the lead released and not sent yet still uses the run''s room');
 reset role;
@@ -745,6 +751,125 @@ set local role service_role;
 select outreach_unsubscribe(pg_temp.token('aaaaaaaa-0000-4000-8000-000000000457'));
 reset role;
 select is(private.outreach_blocked((select a from fx), 'erased@harborair.example', null, null), 'unsubscribe', 'I2: and its use still blocks the address');
+
+-- ---------------------------------------------------------------- fix round 2 (Ruling EN460)
+
+-- R3: every arm of the contacted trigger (EN457 M10): an email recorded at once as delivered, one begun and then unknown or demo, and a lead
+-- whose run ended that a person's retry then sent
+create function pg_temp.msg(p_k text, p_status text) returns void language sql as $$
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, status, subject, body, check_id, mailbox_id, content_sha256)
+  select a, pg_temp.id(p_k || '.contact'), 'email', 'out', 'outreach', p_status, 'S', 'B', pg_temp.id(p_k || '.check'), pg_temp.box('dana@t1.example'),
+         repeat('e', 64) from fx $$;
+create function pg_temp.state(p_k text) returns text language sql as $$
+  select concat_ws(':', l.state, l.reason) from public.outbound_leads l where l.id = pg_temp.id(p_k) $$;
+select pg_temp.lead('k1');
+select pg_temp.lead('k2');
+select pg_temp.lead('k3');
+select pg_temp.lead('k4');
+select pg_temp.msg('k1', 'delivered');
+select is(pg_temp.state('k1'), 'contacted', 'R3: an outreach email recorded as delivered when it is written marks its lead contacted');
+select pg_temp.msg('k2', 'sending');
+update messages set status = 'unknown' where check_id = pg_temp.id('k2.check');
+select is(pg_temp.state('k2'), 'contacted', 'R3: one begun and then unknown (it may have gone) marks it contacted');
+select pg_temp.msg('k3', 'sending');
+update messages set status = 'demo' where check_id = pg_temp.id('k3.check');
+select is(pg_temp.state('k3'), 'contacted', 'R3: one begun and then recorded as a demo send marks it contacted');
+update outbound_leads set state = 'ended', reason = 'failed' where id = pg_temp.id('k4');
+select pg_temp.msg('k4', 'sent');
+select is(pg_temp.state('k4'), 'contacted:failed', 'R3: a lead whose run ended, sent once a person retried the run, is contacted');
+
+-- I3: a released lead whose run ended before its email went ends too, with the run's reason, and leaves the release's room; a lead
+-- released on an earlier day uses the room only while its run is live (active or paused)
+update outbound_runs set status = 'paused', paused_reason = 'manual' where name = 'r457';
+update sender_mailboxes set paused_reason = null, cap_today = 25;
+insert into outbound_runs (client_id, kind, name, status, email_mode, workflow_id, daily_cap)
+  select a, 'prospecting', 'r460', 'running', 'automatic', (select workflow_id from outbound_runs where id = (select run from fx)), 1 from fx;
+create function pg_temp.ended(p_k text, p_status text, p_code text) returns void language sql as $$
+  update public.enrollments set status = p_status, error_code = p_code where contact_id = pg_temp.id(p_k || '.contact') $$;
+select pg_temp.lead('e1', (select id from outbound_runs where name = 'r460'));
+select pg_temp.lead('e2', (select id from outbound_runs where name = 'r460'));
+select pg_temp.lead('e3', (select id from outbound_runs where name = 'r460'));
+select pg_temp.lead('e4', (select id from outbound_runs where name = 'r460'));
+select pg_temp.lead('e5', (select id from outbound_runs where name = 'r460'));
+select pg_temp.lead('e6', (select id from outbound_runs where name = 'r460'));
+set local role service_role;
+select is(outbound_release('2026-11-16 14:00+00'), 1, 'I3: the release takes one lead (a daily cap of 1)');
+reset role;
+select pg_temp.started('e1', 'r460');
+set local role service_role;
+select is(outbound_release('2026-11-17 14:00+00'), 0, 'I3: the next day, its run live and its email not gone yet, it still uses the run''s room');
+reset role;
+select pg_temp.ended('e1', 'exited', 'OUTREACH_BLOCKED');
+select is(pg_temp.state('e1'), 'ended:outreach_blocked', 'I3: its run stopped (the address is blocked): the lead ends, with the reason');
+set local role service_role;
+select is(outbound_release('2026-11-17 15:00+00'), 1, 'I3: and the release fills its slot');
+reset role;
+select pg_temp.started('e2', 'r460');
+select pg_temp.msg('e2', 'failed');
+select pg_temp.ended('e2', 'exited', 'GMAIL_BAD_RECIPIENT');
+select is(pg_temp.state('e2'), 'ended:gmail_bad_recipient', 'I3: its run stopped because Gmail refused the address for good: the lead ends');
+set local role service_role;
+select is(outbound_release('2026-11-18 14:00+00'), 1, 'I3: and no longer uses the room (it keeps its failed email, so expiry keeps it: C220)');
+reset role;
+select pg_temp.started('e3', 'r460');
+select pg_temp.ended('e3', 'completed', null);
+select is(pg_temp.state('e3'), 'ended:completed', 'I3: its run reached its end with no email sent: the lead ends, the run''s status its reason');
+set local role service_role;
+select is(outbound_release('2026-11-19 14:00+00'), 1, 'I3: and its slot is filled');
+-- e4 was released and its run never started (nothing ends it): from the next day it uses no room
+select is(outbound_release('2026-11-20 14:00+00'), 1, 'I3: a lead released on an earlier day whose run never started uses none of the run''s room');
+reset role;
+-- the mailbox's room: e5 (released, its run never started) on the one mailbox with room, a cap of 1
+update outbound_runs set daily_cap = null where name = 'r460';
+update sender_mailboxes set paused_reason = 'Paused.' where address <> 'dana@t3.example';
+update sender_mailboxes set cap_today = 1 where address = 'dana@t3.example';
+update outbound_leads set mailbox_id = pg_temp.box('dana@t3.example') where id = pg_temp.id('e5');
+set local role service_role;
+select is(outbound_release('2026-11-23 14:00+00'), 1, 'I3: nor any of its mailbox''s room');
+reset role;
+update sender_mailboxes set paused_reason = null, cap_today = 25;
+select pg_temp.started('e5', 'r460');
+select pg_temp.ended('e5', 'failed', 'OB015');
+select is(pg_temp.state('e5'), 'ended:failed', 'I3: a run that failed ends its lead too (a code with digits gives the run''s status as the reason)');
+create function pg_temp.live_as(p_k text, p_status text) returns boolean language sql as $$
+  update public.enrollments set status = p_status where contact_id = pg_temp.id(p_k || '.contact');
+  select private.outbound_lead_live(l.client_id, l.run_id, l.contact_id) from public.outbound_leads l where l.id = pg_temp.id(p_k) $$;
+select pg_temp.started('e6', 'r460');
+select is(array[pg_temp.live_as('e6', 'active'), pg_temp.live_as('e6', 'paused'), pg_temp.live_as('e6', 'failed'), pg_temp.live_as('e6', 'completed'),
+                pg_temp.live_as('e6', 'exited')], array[true, true, false, false, false], 'I3: a lead''s run is live while it is active or paused');
+-- Waiting for Send lists no ended lead
+update messaging_settings set outreach_email_mode = 'by_hand' where client_id = (select a from fx);
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+set local role authenticated;
+select is((select array_agg(w.lead_id order by w.lead_id) from outbound_waiting((select a from fx)) w where w.lead_id in (pg_temp.id('e1'), pg_temp.id('e4'))),
+          array[pg_temp.id('e4')], 'I3: Waiting for Send lists a released lead, never one that ended');
+reset role;
+update messaging_settings set outreach_email_mode = 'automatic' where client_id = (select a from fx);
+
+-- R2: runs that write prospecting email never move onto a version with no prospecting email step (OB031)
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Move test', '{}', false, '{manual}' from fx;
+insert into workflow_versions (client_id, workflow_id, version, definition)
+  select a, (select id from workflows where name = 'Move test'), v.n, v.d::jsonb from fx, (values
+    (1, '{"nodes": [{"id": "n1", "type": "action", "kind": "ai_draft", "params": {"name": "first", "mode": "outreach", "step": 1}}, {"id": "n2", "type": "action", "kind": "send_email", "purpose": "marketing", "params": {}}]}'),
+    (2, '{"nodes": [{"id": "n2", "type": "action", "kind": "send_email", "purpose": "marketing", "params": {}}]}'),
+    (3, '{"nodes": [{"id": "n1", "type": "action", "kind": "ai_draft", "params": {"name": "first", "mode": "outreach", "step": 1}}, {"id": "n2", "type": "action", "kind": "send_email", "purpose": "marketing", "params": {}}]}')) v (n, d);
+create function pg_temp.move_to(p_version int) returns void language sql as $$
+  update public.workflows w set current_version_id = (select v.id from public.workflow_versions v where v.workflow_id = w.id and v.version = p_version)
+  where w.name = 'Move test' $$;
+select pg_temp.move_to(2);
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id)
+  select a, w.id, v.id, pg_temp.id('k1.contact'), 'contact', pg_temp.id('k1.contact'), 'active', 'n2'
+  from fx, workflows w join workflow_versions v on v.workflow_id = w.id and v.version = 1 where w.name = 'Move test';
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is(workflow_move_runs((select id from workflows where name = 'Move test'), false), 1, 'R2: the count of runs that could move still answers');
+select throws_ok($$select workflow_move_runs((select id from workflows where name = 'Move test'), true)$$, 'OB031', null,
+                 'R2: runs that write prospecting email never move onto a version with no prospecting email step');
+reset role;
+select pg_temp.move_to(3);
+set local role authenticated;
+select is(workflow_move_runs((select id from workflows where name = 'Move test'), true), 1, 'R2: onto a version with one they move');
+reset role;
 
 select * from finish();
 rollback;

@@ -6,8 +6,9 @@ export type RunKind = (typeof RUN_KINDS)[number];
 export const RUN_STATUSES = ["draft", "review", "running", "paused", "done"] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
-// check: "Check these"; kept: a person kept a flagged site; finding: its light audit runs (R6a-5); ready: "Ready to approve"
-export const LEAD_STATES = ["check", "kept", "finding", "ready", "approved", "skipped", "contacted", "done"] as const;
+// check: "Check these"; kept: a person kept a flagged site; finding: its light audit runs (R6a-5); ready: "Ready to approve"; ended: released,
+// and its run ended before its email went, with the run's reason (R6c-3 fix round 2, EN460 I3)
+export const LEAD_STATES = ["check", "kept", "finding", "ready", "approved", "skipped", "contacted", "done", "ended"] as const;
 export type LeadState = (typeof LEAD_STATES)[number];
 
 // Screen decision 13

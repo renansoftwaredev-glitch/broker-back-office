@@ -66,7 +66,7 @@ const PERMANENT = new Set(["DB_22001", "DB_22023", "DB_22P02", "DB_23502", "DB_2
 const ATTEMPTS_KEPT = 500; // ponytail: the open tries are forgotten all at once past this (rows replaced by a release); per-row expiry if it matters
 // the industry block each trade's light audit reads (packs/overlays); electrical has none
 const TRADE_PACK: Record<Trade, string> = { hvac: "hvac", plumbing: "plumbing", roofing: "roofing", electrical: "", law: "law-firm" };
-const FINISHED_STATES = ["ready", "approved", "contacted", "done"];
+const FINISHED_STATES = ["ready", "approved", "contacted", "done", "ended"]; // ended: finished, and its run ended later (R6c-3, EN460 I3)
 
 export const DIDNT_MAKE_IT = ["closed", "chain", "national_brand", "opted_out", "blocked", "client", "in_crm", "restricted_word", "no_site", "dead_site",
   "lead_gen", "refused_reader", "wrong_site", "no_phone", "no_address", "notice", "no_mx", "below_tier", "check_failed"] as const;

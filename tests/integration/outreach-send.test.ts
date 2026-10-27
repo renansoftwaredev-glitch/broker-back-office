@@ -321,6 +321,8 @@ test("blocks first and forever: an email to an address that asked to stop ends i
   const run = (await runOf(lead.contactId))!;
   expect([run.status, run.error_code]).toEqual(["exited", "OUTREACH_BLOCKED"]);
   expect(google.sent).toHaveLength(before);
+  // fix round 2 (EN460 I3): the lead ends with its run, with the reason, and leaves the release's room
+  expect(ok(await admin.from("outbound_leads").select("state, reason").eq("id", lead.leadId).single(), "the lead")).toEqual({ state: "ended", reason: "outreach_blocked" });
 });
 
 test("once u.<domain> answers, the link is on it; a word prospecting email never uses in the footer is refused at send (carry C217)", async () => {
@@ -507,3 +509,60 @@ test("M4: Send answers the email's true state: sent again after a failure; being
     await settings({ outreach_email_mode: "automatic" });
   }
 });
+
+// ---------------------------------------------------------------- fix round 2 (Ruling EN460)
+
+// A lead's run held at its send step, by hand, waiting for a person's Send (no email begun yet)
+async function heldAtSend(): Promise<{ lead: Lead; runId: number }> {
+  const lead = await newLead(boxes[1]!.id);
+  expect(await release()).toBe(1);
+  await startRuns();
+  await tick();
+  await tick();
+  const held = (await runOf(lead.contactId))!;
+  expect([held.node_id, held.error_code]).toEqual(["n_psend001", "WAITING_FOR_SEND"]);
+  return { lead, runId: held.id };
+}
+const tasksOf = async (contactId: number) => (await admin.from("tasks").select("id", { count: "exact", head: true }).eq("contact_id", contactId)).count;
+
+// R1: a send step recorded failed whose run was never stopped (the lease ran out during the send, or the process died between the two
+// writes) ends the run at its next claim; it never follows on_fail (a task, then the follow-ups)
+test("R1: a failed send step whose run was not stopped ends the run at its next claim; no task, no follow-up", async () => {
+  await settings({ outreach_email_mode: "by_hand" });
+  try {
+    const { lead, runId: held } = await heldAtSend();
+    superuserExec(`insert into public.step_runs (client_id, enrollment_id, node_id, visit_no, status, error_code)
+                   select client_id, id, node_id, visit_no, 'failed', 'GMAIL_BAD_RECIPIENT' from public.enrollments where id = ${held}`);
+    await due(held);
+    await tick();
+    const run = (await runOf(lead.contactId))!;
+    expect([run.status, run.error_code]).toEqual(["exited", "GMAIL_BAD_RECIPIENT"]);
+    expect(run.node_id).not.toBe("n_pwait001");
+    expect(await tasksOf(lead.contactId)).toBe(0);
+    expect(ok(await admin.from("outbound_leads").select("state, reason").eq("id", lead.leadId).single(), "the lead")).toEqual({ state: "ended", reason: "gmail_bad_recipient" });
+  } finally {
+    await settings({ outreach_email_mode: "automatic" });
+  }
+});
+
+// R4 (EN459(3)): retries that run out hold the step, an hour at least each time, and never end the run (R6c-4 ends a lead held too long)
+for (const [name, failure, code] of [
+  ["Gmail's rate limit (429)", { status: 429, body: { error: { code: 429, message: "Rate Limit Exceeded", errors: [{ reason: "rateLimitExceeded" }] } } }, "RATE_LIMIT"],
+  ["a failure Gmail did not process (408)", { status: 408, body: { error: { code: 408, message: "Request Timeout" } } }, "TRANSIENT"],
+] as const) {
+  test(`R4: past the last retry, ${name} holds the send step an hour at least; the run goes on holding`, async () => {
+    await settings({ outreach_email_mode: "by_hand" });
+    const { lead, runId } = await heldAtSend().finally(() => settings({ outreach_email_mode: "automatic" }));
+    ok(await admin.from("enrollments").update({ attempt: 6 }).eq("id", runId).select("id"), "past the last rung of the retries");
+    google.failNext.push(failure);
+    const before = google.sent.length;
+    await due(runId);
+    await tick();
+    const run = (await runOf(lead.contactId))!;
+    expect([run.status, run.node_id, run.error_code]).toEqual(["active", "n_psend001", code]);
+    expect(Date.parse(run.next_run_at!)).toBeGreaterThan(Date.now() + 59 * 60_000);
+    expect(google.sent).toHaveLength(before);
+    expect(ok(await admin.from("outbound_leads").select("state").eq("id", lead.leadId).single(), "the lead").state).toBe("approved");
+    ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
+  });
+}

@@ -253,12 +253,14 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB026: "Connect mailboxes once the domain's records pass. Check the records again after adding them.",
   OB027: "Prospecting email never goes out from the account's main email domain. Add a separate domain for it.",
   OB028: "This domain has mailboxes, so it stays.",
-  // Task R6c-3 (spec "The one gate"; EN428 C32; carry C225; EN453): the gate's mailbox holds, a draft written for another sender, and Send
-  // by hand on an email no person approved. The next free code is OB031.
+  // Task R6c-3 (spec "The one gate"; EN428 C32; carry C225; EN453; EN460 R2): the gate's mailbox holds, a draft written for another
+  // sender, Send by hand on an email no person approved, and runs that write prospecting email moved onto a version with no prospecting
+  // email step. The next free code is OB032.
   OB011: "This mailbox is paused. A person resumes it on Settings → Sending.",
   OB015: "Prospecting email is off until an outreach mailbox is connected.",
   OB029: "This email was written for another sender than the mailbox it goes from. Write it again for this mailbox.",
   OB030: "Approve this email before you send it.",
+  OB031: "These contacts are in a prospecting email sequence, and the published version has no prospecting email step. Publish a version with one before you move them.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
