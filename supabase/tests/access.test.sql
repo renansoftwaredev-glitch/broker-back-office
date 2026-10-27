@@ -275,6 +275,7 @@ insert into seed_tests (client_id, mailbox_id, sent_at, results)
   from sender_mailboxes;
 insert into postmaster_entries (client_id, domain_id, week_start) select client_id, id, '2026-10-19' from sender_domains;
 insert into outreach_gates (client_id, domain_id, gate, result) select client_id, id, 1, 'pending' from sender_domains;
+insert into outreach_source_stops (client_id, address_source, reason) select distinct client_id, 'paid', 'gate_1' from sender_domains;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

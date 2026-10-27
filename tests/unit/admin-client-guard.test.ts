@@ -624,15 +624,21 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   // Task R6c-4: the health job (every 6 hours) and the gates job (daily), across Trifecta's own account: steps held too long end
   // (outbound_held_end), each domain's records and link address are checked again and each mailbox's signals read (outreach_health_read),
   // and each write goes through scopedDb for its client (sender_domain_checked, sender_domain_links_checked, sender_health_apply,
-  // outreach_gate_apply); the gates read every domain's gates (outreach_gates_read). Never a deleted client or another account
+  // outreach_gate_apply); the gates read every domain's gates (outreach_gates_read). Never a deleted client or another account.
+  // Fix round 1 (Ruling EN463 D3): the standing rule stops an address source that bounces (outreach_source_stops_apply), and a stopped
+  // source's waiting addresses are listed for their DNS re-check (outreach_recheck_due), each answer saved through scopedDb
+  // (outreach_recheck_record); the Google-warning fallback goes through scopedDb too (outreach_warning_fallback, D8)
   "src/lib/outreach/jobs/gates.ts: handed to judgeGates",
   "src/lib/outreach/jobs/gates.ts: rpc outreach_gates_read",
   "src/lib/outreach/jobs/health.ts: handed to checkDomain",
   "src/lib/outreach/jobs/health.ts: handed to checkHealth",
   "src/lib/outreach/jobs/health.ts: handed to read",
   "src/lib/outreach/jobs/health.ts: handed to read",
+  "src/lib/outreach/jobs/health.ts: handed to recheck",
   "src/lib/outreach/jobs/health.ts: rpc outbound_held_end",
   "src/lib/outreach/jobs/health.ts: rpc outreach_health_read",
+  "src/lib/outreach/jobs/health.ts: rpc outreach_recheck_due",
+  "src/lib/outreach/jobs/health.ts: rpc outreach_source_stops_apply",
   "src/lib/outreach/jobs/import.ts: handed to importDue", // the due check
   "src/lib/outreach/jobs/import.ts: handed to importDue", // and the run's own read of what to do
   "src/lib/outreach/jobs/import.ts: handed to importOverture", // one wanted area box: its chunks planned, then run
@@ -678,15 +684,18 @@ test("the outreach worker calls the service role only for the import's definers,
 });
 
 // Task R6c-4: the deliverability actions reach the service role only to run the health check for their own account's mailboxes, each after its
-// definer ran with the member's own session (which checks the membership, aal2, Trifecta's own account and the role)
+// definer ran with the member's own session (which checks the membership, aal2, Trifecta's own account and the role). Fix round 1 (EN463
+// D10): one helper (checkNow) holds it, best effort; each action calls it only after its definer answered
 test("the deliverability actions hand the service role only to checkHealth, each after its definer", () => {
   const file = "src/lib/actions/deliverability.ts";
   const text = readFileSync(file, "utf8");
-  expect(serviceRoleUses(file, text)).toEqual(Array(3).fill(`${file}: createAdminSupabase() in CallExpression`));
+  expect(serviceRoleUses(file, text)).toEqual([`${file}: createAdminSupabase() in CallExpression`]);
+  const helper = text.slice(text.indexOf("async function checkNow("), text.indexOf("async function checkNow(") + 400);
+  expect(helper).toContain("await checkHealth(createAdminSupabase(), new Date(), scope);");
   for (const [name, rpc] of [["recordSeedTest", "seed_test_record"], ["saveSpamRate", "postmaster_entry_save"], ["resumeMailbox", "sender_mailbox_resume"]]) {
     const start = text.indexOf(`export async function ${name}(`);
     const body = text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
     expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeGreaterThan(-1);
-    expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeLessThan(body.indexOf("checkHealth(createAdminSupabase(), new Date(), { clientId: data.client_id"));
+    expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeLessThan(body.indexOf("checkNow({ clientId: data.client_id"));
   }
 });

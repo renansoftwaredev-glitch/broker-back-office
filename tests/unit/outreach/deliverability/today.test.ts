@@ -1,6 +1,6 @@
 // Task R6c-4 (spec "Today's sends"; mocks todays-sends, settings-sending): Sending today's words, from the mailboxes, today's sends and the gates.
 import { expect, test } from "vitest";
-import { accountLine, gate1View, gate2View, mailboxView, type TodayMailbox } from "@/lib/outreach/deliverability/today";
+import { accountLine, gate1View, gate2View, heldEndWords, mailboxView, stopWords, type TodayMailbox } from "@/lib/outreach/deliverability/today";
 
 const ZONE = "America/New_York";
 const DAY = 86_400_000;
@@ -9,7 +9,7 @@ const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 const mailbox = (over: Partial<TodayMailbox> = {}): TodayMailbox => ({
   id: 1, domainId: 1, address: "jordan@trifectateam.example", name: "Jordan Hale", connected: true, readable: true, pausedReason: null, pausedAt: null,
   cap: 25, rampCap: 25, rampAt: ago(60), rampHeld: null, connectedAt: ago(90), slowedUntil: null, slowedReason: null,
-  signals: { sends: 400, bounces: 0, stops: 0 }, sentToday: 21, held: [], nextAt: null, seed: null, ...over,
+  signals: { sends: 400, bounces: 0, stops: 0 }, sentToday: 21, room: 4, held: [], nextAt: null, seed: null, seedRequired: false, ...over,
 });
 
 test("the account's line: sent today, the room under the three caps, the slowed and paused mailboxes, the window", () => {
@@ -35,7 +35,7 @@ test("a healthy mailbox, a ramping one with its next step, a slowed one with its
   expect(mailboxView(mailbox(), NOW, ZONE)).toMatchObject({ label: "Healthy", tone: "success", used: "21 of 25 sent", why: null, ramp: null });
   const ramping = mailboxView(mailbox({ rampCap: 10, cap: 10, rampAt: ago(3), connectedAt: ago(24), sentToday: 6 }), NOW, ZONE);
   expect(ramping).toMatchObject({ label: "Ramping: 10 a day", used: "6 of 10 sent", seedDue: true }); // past 10: a seed test since the last step
-  expect(ramping.ramp).toBe("Goes to 15 a day on Saturday, Dec 19 if this week stays clean and a seed test passes first.");
+  expect(ramping.ramp).toBe("Goes to 15 a day on Monday, Dec 21 if this week stays clean and a seed test passes first."); // EN463 D13: due Saturday, sends Monday
   const slowed = mailboxView(mailbox({ cap: 12, sentToday: 12, slowedUntil: new Date("2026-12-21T15:00:00Z"), slowedReason: "bounces", signals: { sends: 400, bounces: 4, stops: 0 } }), NOW, ZONE);
   expect(slowed).toMatchObject({ label: "Slowed: bounces", tone: "warning", used: "12 of 12 sent" });
   expect(slowed.why).toBe("4 hard bounces in the last 50 sends, so the cap is halved to 12 a day until Dec 21. 6 in the last 50 would pause the mailbox.");
@@ -49,19 +49,19 @@ test("warming up, a held ramp, a paused mailbox with when its leads end, a broke
   expect(held.ramp).toBe("The ramp is held at 10 a day: a Gmail or Microsoft seed landed in Spam. A new seed test is due.");
   const paused = mailboxView(mailbox({ cap: 0, sentToday: 0, pausedReason: "A reply called our email spam.", pausedAt: new Date("2026-12-14T20:12:00Z") }), NOW, ZONE);
   expect(paused).toMatchObject({ label: "Paused: needs you", tone: "danger", used: "0 of 0 sent", next: "Nothing until resumed" });
-  expect(paused.paused).toBe("Paused Dec 14 at 3:12 PM: A reply called our email spam. This mailbox's leads wait up to 5 business days (until Dec 21), then end.");
+  expect(paused.paused).toBe("Paused Dec 14 at 3:12 PM: A reply called our email spam. Held leads end 5 business days after each was held. Resume starts the 5 days again.");
   expect(mailboxView(mailbox({ readable: false, cap: 0 }), NOW, ZONE)).toMatchObject({ label: "Broken: reconnect", next: "Held until it is reconnected" });
 });
 
 test("the held leads in words and the next try", () => {
-  const v = mailboxView(mailbox({ held: [{ code: "OUTREACH_CAP", n: 3, until: "2026-12-16T05:00:00Z" }], nextAt: "2026-12-16T14:00:00Z" }), NOW, ZONE);
+  const v = mailboxView(mailbox({ held: [{ code: "OUTREACH_CAP", n: 3, until: "2026-12-16T05:00:00Z", ends: null }], nextAt: "2026-12-16T14:00:00Z" }), NOW, ZONE);
   expect(v.held).toEqual(["3 · the mailbox, its domain or the account reached today's cap (25, 50, 100)"]);
   expect(v.next).toBe("Next tomorrow, 9 AM");
   expect(mailboxView(mailbox({ nextAt: "2026-12-15T18:48:00Z" }), NOW, ZONE).next).toBe("Next 1:48 PM");
 });
 
 test("gate 1 in progress, passed or failed; gate 2 pending with its waiting count, passed or failed", () => {
-  const g1 = gate1View({ result: "pending", counts: { sends: 143, bounces: { site: 3 }, spam_replies: 0, spam_rate: null, major_seed_spam: 0 }, decided_at: null }, ZONE);
+  const g1 = gate1View([{ result: "pending", counts: { sends: 143, bounces: { site: 3 }, spam_replies: 0, spam_rate: null, major_seed_spam: 0 }, decided_at: null }], ZONE);
   expect(g1).toMatchObject({ title: "Gate 1: 143 of 200 sends", chip: null });
   expect(g1.conditions).toEqual([
     { ok: true, name: "Hard bounces", words: "3 so far; fails above 10 of 200" },
@@ -69,8 +69,8 @@ test("gate 1 in progress, passed or failed; gate 2 pending with its waiting coun
     { ok: true, name: "Gmail and Microsoft seeds", words: "None in Spam" },
     { ok: true, name: "Google's spam rate", words: "No number yet; must stay below 0.10%" },
   ]);
-  expect(gate1View({ result: "pass", counts: { sends: 200 }, decided_at: "2026-11-24T12:00:00Z" }, ZONE).chip).toBe("Gate 1 passed Nov 24");
-  expect(gate1View({ result: "fail", counts: { sends: 200, bounces: { paid: 11 } }, decided_at: "2026-11-24T12:00:00Z" }, ZONE).failed).toContain("Gate 1 failed");
+  expect(gate1View([{ result: "pass", counts: { sends: 200 }, decided_at: "2026-11-24T12:00:00Z" }], ZONE).chip).toBe("Gate 1 passed Nov 24");
+  expect(gate1View([{ result: "fail", counts: { sends: 200, bounces: { paid: 11 } }, decided_at: "2026-11-24T12:00:00Z" }], ZONE).failed).toContain("Gate 1 failed");
 
   const g2 = gate2View({ result: "pending", counts: { sends: 1000, cohort: 357, ready: 287, waiting: 70, positive: 9, booked: 5, judged_on: null }, decided_at: null }, ZONE);
   expect(g2.title).toBe("Gate 2: 1,000 of 1,000 sends");
@@ -83,6 +83,53 @@ test("gate 1 in progress, passed or failed; gate 2 pending with its waiting coun
     .toBe("Gate 2 pending: 287 of 357 leads ready to judge; 70 still in their sequence or reply window; judged on Jan 14.");
   const failed = gate2View({ result: "fail", counts: { sends: 1000, cohort: 357, ready: 357, waiting: 0, positive: 1, booked: 0, judged_on: null }, decided_at: "2027-01-14T12:00:00Z" }, ZONE);
   expect(failed.failed).toBe(
-    "Gate 2 failed: 1 positive reply and 0 booked calls in 1,000 sends (it needs at least 2 and at least 1), judged on all 357 leads behind the first 1,000 sends, once each had finished its sequence and 10 business days had passed. Its mailboxes stay at their cap until an owner chooses what happens next.",
+    "Gate 2 failed: 1 positive reply and 0 booked calls in 1,000 sends (it needs at least 2 and at least 1), judged on all 357 leads behind the first 1,000 sends, once each had finished its sequence and 10 business days had passed. Sending from this domain holds at its cap: its mailboxes do not step up.",
+  );
+});
+
+// ---------------------------------------------------------------- fix round 1 (Ruling EN463)
+
+test("D12: each mailbox's last seed test in words, and a seed test due every 14 days at any cap", () => {
+  const at25 = (seed: TodayMailbox["seed"], over: Partial<TodayMailbox> = {}) => mailboxView(mailbox({ seed, ...over }), NOW, ZONE);
+  expect(at25(null)).toMatchObject({ seed: "No seed test yet", seedDue: true });
+  expect(at25({ sentAt: ago(10), passed: true, majorSpam: 0, spam: 0 })).toMatchObject({ seed: "Last seed test Dec 5: passed", seedDue: false });
+  expect(at25({ sentAt: ago(10), passed: true, majorSpam: 0, spam: 1 })).toMatchObject({ seed: "Last seed test Dec 5: passed, 1 in Spam", seedDue: false });
+  expect(at25({ sentAt: ago(15), passed: true, majorSpam: 0, spam: 0 })).toMatchObject({ seedDue: true }); // over 14 days, at the top of the ramp
+  expect(at25({ sentAt: ago(2), passed: false, majorSpam: 1, spam: 1 })).toMatchObject({ seed: "Last seed test Dec 13: not passed, 1 in Spam", seedDue: true });
+  // D3: a gate's spam signal asks a new seed test, even after a recent pass
+  expect(at25({ sentAt: ago(2), passed: true, majorSpam: 0, spam: 0 }, { seedRequired: true })).toMatchObject({ seedDue: true });
+});
+
+test("D6: held leads end on the job's own date, the earliest first", () => {
+  const box = mailbox({ held: [{ code: "OB011", n: 2, until: null, ends: "2026-12-21T15:00:00Z" }, { code: "OUTREACH_WINDOW", n: 1, until: null, ends: "2026-12-18T15:00:00Z" }] });
+  expect(heldEndWords(box, ZONE)).toBe("Held leads end 5 business days after each was held; the first on Friday, Dec 18.");
+  const paused = mailboxView({ ...box, cap: 0, pausedReason: "A reply called our email spam.", pausedAt: ago(1) }, NOW, ZONE);
+  expect(paused.paused).toContain("Held leads end 5 business days after each was held; the first on Friday, Dec 18. Resume starts the 5 days again.");
+});
+
+test("D3: gate 1's first failure says what its causes did and that it is judged again; the second stops the domain with a decision date", () => {
+  const fail1 = { result: "fail", round: 1, counts: { sends: 200, bounces: { paid: 12, site: 2 }, spam_replies: 1, spam_rate: null, major_seed_spam: 0 }, decided_at: "2026-11-24T12:00:00Z" };
+  const stop = { address_source: "paid", reason: "gate_1", stopped_at: "2026-11-24T12:00:00Z" };
+  const standing = { address_source: "upload", reason: "bounces", stopped_at: "2026-11-20T12:00:00Z" }; // the standing rule's: said on its own, not as the gate's
+  const once = gate1View([fail1], ZONE, [stop, standing]);
+  expect(once).toMatchObject({ title: "Gate 1, judged again: 0 of 200 sends", again: true, chip: null });
+  expect(once.failed).toBe(
+    "Gate 1 failed on Nov 24: hard bounces, 12 so far from one address source; fails above 10 of 200; spam or abuse replies, 1; fails at 1. The ramp holds. " +
+      "Addresses from paid lookups stopped on Nov 24 for bounces: each is re-checked before its first email, and one that fails ends. " +
+      "A new seed test is required from each of its mailboxes. Gate 1 is judged again on the next 200 sends, 2 business days after the 200th; " +
+      "a second failure stops prospecting email from this domain.",
+  );
+  const round2 = { result: "pending", round: 2, counts: { sends: 57, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 }, decided_at: null };
+  expect(gate1View([round2, fail1], ZONE, [stop])).toMatchObject({ title: "Gate 1, judged again: 57 of 200 sends", again: true });
+  const twice = gate1View([fail1, { ...round2, result: "fail", counts: { sends: 200, bounces: { site: 11 } }, decided_at: "2026-12-14T12:00:00Z" }], ZONE, [stop]);
+  expect(twice).toMatchObject({ again: false, chip: null });
+  expect(twice.failed).toBe(
+    "Gate 1 failed twice, on Nov 24 and Dec 14: hard bounces, 11 so far; fails above 10 of 200. Prospecting email from this domain stopped: each of its mailboxes is paused. " +
+      "An owner decides by Monday, Dec 28 whether to retire the domain; Health lists it.",
+  );
+  expect(gate1View([fail1, { ...round2, result: "pass", decided_at: "2026-12-14T12:00:00Z" }], ZONE).chip).toBe("Gate 1 passed Dec 14");
+  // the standing rule's stop, in words
+  expect(stopWords({ address_source: "upload", reason: "bounces", stopped_at: "2026-12-14T12:00:00Z" }, ZONE)).toBe(
+    "Uploaded addresses stopped on Dec 14 for bounces (more than 10 of a domain's last 200 sends): each is re-checked before its first email, and one that fails ends.",
   );
 });

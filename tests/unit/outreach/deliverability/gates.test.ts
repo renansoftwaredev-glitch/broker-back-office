@@ -55,3 +55,11 @@ test("a lead still in its sequence has no maturity yet; the gate's day is known 
   const ended = cohortOf([{ contact_id: 1, last_at: "2026-10-20T14:00:00Z", positive: false, booked: false }, { contact_id: 2, last_at: "2026-10-01T14:00:00Z", positive: true, booked: true }], ZONE, now);
   expect(ended.judgedOn?.toISOString()).toBe("2026-11-03T15:00:00.000Z"); // the latest maturity: Tue Oct 20 + 10 business days
 });
+
+// fix round 1 (Ruling EN463 Q5): gate 1 is judged 2 business days after the round's 200th send, in the account's zone
+test("Q5: gate 1 waits 2 business days after its 200th send for late bounces", async () => {
+  const { gate1JudgedAt } = await import("@/lib/outreach/deliverability/gates");
+  expect(gate1JudgedAt(null, "America/New_York")).toBeNull();
+  expect(gate1JudgedAt(new Date("2026-10-23T15:00:00Z"), "America/New_York")!.toISOString()).toBe("2026-10-27T15:00:00.000Z"); // Friday to Tuesday
+  expect(gate1JudgedAt(new Date("2026-10-26T15:00:00Z"), "America/New_York")!.toISOString()).toBe("2026-10-28T15:00:00.000Z");
+});

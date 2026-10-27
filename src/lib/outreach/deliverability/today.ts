@@ -1,6 +1,9 @@
 // Task R6c-4 (lead engine spec rev 8 "Today's sends"; mocks todays-sends and settings-sending): Sending today's words. Per mailbox: its health
 // in words, cap and sends, what is held and why, the next try, why it is slowed, its ramp's next step, its pause and when its leads end; per
 // domain, the gates' progress; for the account, what went today and the room left under the three caps (25 a mailbox, 50 a domain, 100).
+// Fix round 1 (Ruling EN463): when held leads end is the job's own computation (D6), said from when each was held; each mailbox's last seed
+// test, and a seed test due every 14 days at any cap (D12); gate 1's failure path (D3); gate 2's failure holds sending at its cap, with no
+// control promised (C233); the ramp's next step on a weekday, and a ramp held at 0 said so (D13).
 import { reasonText } from "@/lib/automation/describe";
 import { formatCount } from "@/lib/format";
 import { addBusinessDays } from "@/lib/time/business-days";
@@ -28,9 +31,11 @@ export type TodayMailbox = {
   slowedReason: SlowReason | null;
   signals: { sends?: number; bounces?: number; stops?: number; spam_rate?: number | null } | null;
   sentToday: number;
-  held: { code: string; n: number; until: string | null }[];
+  room: number; // its room today under its own cap (Move's rule, outreach_mailbox_room)
+  held: { code: string; n: number; until: string | null; ends: string | null }[]; // ends: the earliest a held run of that kind ends (C226)
   nextAt: string | null;
   seed: { sentAt: Date; passed: boolean; majorSpam: number; spam: number } | null; // its newest seed test
+  seedRequired: boolean; // gate 1 failed on a spam signal and no seed test passed since (EN463 D3)
 };
 
 const day = (d: Date, zone: string, weekday = false) =>
@@ -38,6 +43,11 @@ const day = (d: Date, zone: string, weekday = false) =>
 const time = (d: Date, zone: string) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(d).replace(":00", "");
 const localDay = (d: Date, zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 const count = (n: number) => (n === 1 ? "one" : formatCount(n));
+const isWeekend = (d: Date, zone: string) => ["Sat", "Sun"].includes(new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short" }).format(d));
+/** The day a step takes effect for sending: the window is open on weekdays only, so a Saturday or Sunday reads as the Monday after. */
+export const weekdayOn = (d: Date, zone: string): Date => (isWeekend(d, zone) ? addBusinessDays(d, 1, zone) : d);
+/** A seed test runs every 2 weeks at any cap [A] (EN463 D12). */
+export const SEED_EVERY_DAYS = 14;
 
 /** When, as Sending today says it: a time today, "tomorrow, 9 AM", else the day and time. */
 export function when(at: Date, now: Date, zone: string): string {
@@ -58,7 +68,7 @@ const HELD_WORDS: Record<RampHeld, string> = {
   seed_spam: "a Gmail or Microsoft seed landed in Spam. A new seed test is due",
   not_clean: "last week was not clean",
   no_replies: "no replies of any kind in 150 sends. A seed test is due",
-  gate: "a pilot gate failed. An owner chooses what happens next",
+  gate: "a pilot gate failed; the gate below says why",
 };
 
 /** The health word, its chip's tone and the label Sending today and Settings → Sending show. */
@@ -76,6 +86,7 @@ export type MailboxView = {
   next: string;
   why: string | null;
   ramp: string | null;
+  seed: string; // its last seed test, in words
   seedDue: boolean;
   paused: string | null;
 };
@@ -88,19 +99,39 @@ function slowWhy(m: TodayMailbox, zone: string): string {
   return `${s.bounces ?? 0} hard bounces in the last 50 sends, ${halved}. ${THRESHOLDS.bouncePause} in the last 50 would pause the mailbox.`;
 }
 
-function rampWords(m: TodayMailbox, word: HealthWord, now: Date, zone: string): { ramp: string | null; seedDue: boolean } {
+/** Its last seed test in words: the day and the verdict, or none yet. */
+export function seedWords(seed: TodayMailbox["seed"], zone: string): string {
+  if (seed === null) return "No seed test yet";
+  const verdict = seed.passed ? (seed.spam > 0 ? `passed, ${seed.spam} in Spam` : "passed") : `not passed, ${seed.spam} in Spam`;
+  return `Last seed test ${day(seed.sentAt, zone)}: ${verdict}`;
+}
+
+/** A seed test is due: none yet, the newest is over 14 days old or did not pass, or a gate's spam signal asked a new one (any cap). */
+export function seedDue(m: TodayMailbox, now: Date): boolean {
+  if (m.seedRequired || m.seed === null || !m.seed.passed) return true;
+  return now.getTime() - m.seed.sentAt.getTime() > SEED_EVERY_DAYS * DAY_MS;
+}
+
+function rampWords(m: TodayMailbox, word: HealthWord, zone: string): { ramp: string | null; stepSeed: boolean } {
   const input = { connectedAt: m.connectedAt, rampCap: m.rampCap, rampAt: m.rampAt };
   const due = nextStepAt(input);
-  if (due === null || word === "paused" || word === "broken") return { ramp: null, seedDue: false };
-  const seedDue = seedNeeded(input, m.seed && { sentAt: m.seed.sentAt, passed: m.seed.passed, majorSpam: m.seed.majorSpam }, due) !== null;
-  if (m.rampHeld) return { ramp: `The ramp is held at ${m.rampCap} a day: ${HELD_WORDS[m.rampHeld]}.`, seedDue };
+  if (due === null || word === "paused" || word === "broken") return { ramp: null, stepSeed: false };
+  const stepSeed = m.seedRequired || seedNeeded(input, m.seed && { sentAt: m.seed.sentAt, passed: m.seed.passed, majorSpam: m.seed.majorSpam }, due) !== null;
+  const on = day(weekdayOn(due, zone), zone, true);
+  if (m.rampHeld) return { ramp: `The ramp is held at ${m.rampCap} a day: ${HELD_WORDS[m.rampHeld]}.`, stepSeed };
   if (m.rampCap === 0 && word === "warming_up") {
     return {
-      ramp: `Real mail by hand to people who know you, no prospecting. Prospecting email starts on ${day(due, zone, true)} at ${RAMP_STEP} a day${seedDue ? " once a seed test passes" : ""}.`,
-      seedDue,
+      ramp: `Real mail by hand to people who know you, no prospecting. Prospecting email starts on ${on} at ${RAMP_STEP} a day${stepSeed ? " once a seed test passes" : ""}.`,
+      stepSeed,
     };
   }
-  return { ramp: `Goes to ${m.rampCap + RAMP_STEP} a day on ${day(due, zone, true)} if this week stays clean${seedDue ? " and a seed test passes first" : ""}.`, seedDue };
+  return { ramp: `Goes to ${m.rampCap + RAMP_STEP} a day on ${on} if this week stays clean${stepSeed ? " and a seed test passes first" : ""}.`, stepSeed };
+}
+
+/** When held leads end (C226; EN463 D6): 5 business days after each was held, the first on the job's own date. */
+export function heldEndWords(m: TodayMailbox, zone: string): string {
+  const ends = m.held.map((h) => h.ends).filter((e): e is string => e !== null).sort((a, b) => Date.parse(a) - Date.parse(b));
+  return `Held leads end 5 business days after each was held${ends.length ? `; the first on ${day(new Date(ends[0]!), zone, true)}` : ""}.`;
 }
 
 export function mailboxView(m: TodayMailbox, now: Date, zone: string): MailboxView {
@@ -110,8 +141,9 @@ export function mailboxView(m: TodayMailbox, now: Date, zone: string): MailboxVi
   const next = paused ? "Nothing until resumed" : broken ? "Held until it is reconnected" : m.nextAt ? `Next ${when(new Date(m.nextAt), now, zone)}` : "Nothing waiting";
   const pausedLine = paused
     ? `${m.pausedAt ? `Paused ${day(m.pausedAt, zone)} at ${time(m.pausedAt, zone)}: ` : "Paused: "}${m.pausedReason!.trim()}${/[.!?]$/.test(m.pausedReason!.trim()) ? "" : "."} ` +
-      `This mailbox's leads wait up to 5 business days${m.pausedAt ? ` (until ${day(addBusinessDays(m.pausedAt, 5, zone), zone)})` : ""}, then end.`
+      `${heldEndWords(m, zone)} Resume starts the 5 days again.`
     : null;
+  const ramp = rampWords(m, chip.word, zone);
   return {
     label: chip.label,
     tone: chip.tone,
@@ -119,7 +151,9 @@ export function mailboxView(m: TodayMailbox, now: Date, zone: string): MailboxVi
     held: m.held.map((h) => `${h.n} · ${h.code === "OB011" && m.pausedReason ? "the mailbox is paused" : reasonText(h.code)}`),
     next,
     why: chip.word === "slowed" && isSlowed(m, now) ? slowWhy(m, zone) : null,
-    ...rampWords(m, chip.word, now, zone),
+    ramp: ramp.ramp,
+    seed: seedWords(m.seed, zone),
+    seedDue: chip.word !== "not_connected" && (ramp.stepSeed || seedDue(m, now)),
     paused: pausedLine,
   };
 }
@@ -144,29 +178,70 @@ export function accountLine(mailboxes: TodayMailbox[], now: Date, zone: string):
 
 // ---------------------------------------------------------------- the gates
 
-export type GateRow = { result: string; counts: Record<string, unknown>; decided_at: string | null };
+export type GateRow = { result: string; counts: Record<string, unknown>; decided_at: string | null; round?: number };
 export type GateCondition = { ok: boolean; name: string; words: string };
+/** An address source stopped for bounces (outreach_source_stops): by gate 1, or the standing rule (more than 10 of a domain's last 200). */
+export type SourceStop = { address_source: string; reason: string; stopped_at: string };
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0));
+const SOURCE_WORDS: Record<string, string> = {
+  site: "Addresses found on business websites", paid: "Addresses from paid lookups", upload: "Uploaded addresses", unknown: "Addresses with no recorded source",
+};
 
-export function gate1View(g: GateRow, zone: string): { title: string; chip: string | null; failed: string | null; conditions: GateCondition[] } {
-  const c = g.counts;
+/** An address source's stop, in words: what stopped, and that its addresses are re-checked before their first email. */
+export const stopWords = (s: SourceStop, zone: string): string =>
+  `${SOURCE_WORDS[s.address_source] ?? SOURCE_WORDS.unknown} stopped on ${day(new Date(s.stopped_at), zone)} for bounces` +
+  `${s.reason === "bounces" ? " (more than 10 of a domain's last 200 sends)" : ""}: each is re-checked before its first email, and one that fails ends.`;
+
+function gate1Conditions(c: Record<string, unknown>): GateCondition[] {
   const bounces = Object.values((c.bounces as Record<string, number> | undefined) ?? {});
   const worst = bounces.length ? Math.max(...bounces) : 0;
   const rate = c.spam_rate === null || c.spam_rate === undefined ? null : num(c.spam_rate);
-  const conditions: GateCondition[] = [
+  return [
     { ok: worst <= 10, name: "Hard bounces", words: `${worst} so far${bounces.length > 1 ? " from one address source" : ""}; fails above 10 of 200` },
     { ok: num(c.spam_replies) === 0, name: "Spam or abuse replies", words: `${num(c.spam_replies)}; fails at 1` },
     { ok: num(c.major_seed_spam) === 0, name: "Gmail and Microsoft seeds", words: num(c.major_seed_spam) === 0 ? "None in Spam" : `${num(c.major_seed_spam)} in Spam` },
     { ok: rate === null || rate < 0.1, name: "Google's spam rate", words: rate === null ? "No number yet; must stay below 0.10%" : `${rate.toFixed(2)}%; must stay below 0.10%` },
   ];
-  const on = g.decided_at ? day(new Date(g.decided_at), zone) : "";
+}
+
+const failing = (list: GateCondition[]) => list.filter((x) => !x.ok).map((x) => `${x.name.toLowerCase()}, ${x.words}`).join("; ");
+const spamSignal = (c: Record<string, unknown>) => num(c.spam_replies) > 0 || num(c.major_seed_spam) > 0 || (c.spam_rate !== null && c.spam_rate !== undefined && num(c.spam_rate) >= 0.1);
+
+/**
+ * Gate 1 from its rounds (round 1, and round 2 after a failure; EN463 D3): the current round's progress, its pass, or its failure in words:
+ * a first failure holds the ramp, says what its causes did (a stopped address source, a new seed test) and that gate 1 is judged again on the
+ * next 200 sends; a second stops prospecting email on the domain, with the owner's decision date (14 days) that Health shows.
+ */
+export function gate1View(rounds: GateRow[], zone: string, stops: SourceStop[] = []): {
+  title: string; chip: string | null; failed: string | null; again: boolean; conditions: GateCondition[];
+} {
+  const sorted = [...rounds].sort((a, b) => (a.round ?? 1) - (b.round ?? 1));
+  const first: GateRow = sorted[0] ?? { result: "pending", counts: { sends: 0 }, decided_at: null, round: 1 };
+  const second = sorted.find((g) => (g.round ?? 1) === 2) ?? null;
+  const current: GateRow = second ?? (first.result === "fail" ? { result: "pending", counts: { sends: 0 }, decided_at: null, round: 2 } : first);
+  const conditions = gate1Conditions(current.counts);
+  const on = (g: GateRow) => (g.decided_at ? day(new Date(g.decided_at), zone) : "");
+  const title = `${first.result === "fail" ? "Gate 1, judged again" : "Gate 1"}: ${formatCount(Math.min(num(current.counts.sends), 200))} of 200 sends`;
+  const passed = sorted.find((g) => g.result === "pass");
+  if (passed) return { title, chip: `Gate 1 passed ${on(passed)}`, failed: null, again: false, conditions };
+  if (first.result !== "fail") return { title, chip: null, failed: null, again: false, conditions };
+  if (second?.result === "fail" && second.decided_at) {
+    const decideBy = day(new Date(Date.parse(second.decided_at) + 14 * DAY_MS), zone, true);
+    return {
+      title, chip: null, again: false, conditions,
+      failed: `Gate 1 failed twice, on ${on(first)} and ${on(second)}: ${failing(conditions)}. Prospecting email from this domain stopped: each of its mailboxes is paused. ` +
+        `An owner decides by ${decideBy} whether to retire the domain; Health lists it.`,
+    };
+  }
+  const acted = [
+    "The ramp holds.",
+    ...stops.filter((x) => x.reason === "gate_1").map((x) => stopWords(x, zone)),
+    ...(spamSignal(first.counts) ? ["A new seed test is required from each of its mailboxes."] : []),
+  ];
   return {
-    title: `Gate 1: ${formatCount(Math.min(num(c.sends), 200))} of 200 sends`,
-    chip: g.result === "pass" ? `Gate 1 passed ${on}` : null,
-    failed: g.result === "fail"
-      ? `Gate 1 failed on ${on}: ${conditions.filter((x) => !x.ok).map((x) => `${x.name.toLowerCase()}, ${x.words}`).join("; ")}. The ramp holds until an owner chooses what happens next.`
-      : null,
-    conditions,
+    title, chip: null, again: true, conditions,
+    failed: `Gate 1 failed on ${on(first)}: ${failing(gate1Conditions(first.counts))}. ${acted.join(" ")} Gate 1 is judged again on the next 200 sends, ` +
+      "2 business days after the 200th; a second failure stops prospecting email from this domain.",
   };
 }
 
@@ -184,7 +259,7 @@ export function gate2View(g: GateRow, zone: string): { title: string; chip: stri
     failed: g.result === "fail"
       ? `Gate 2 failed: ${positive} positive repl${positive === 1 ? "y" : "ies"} and ${booked} booked call${booked === 1 ? "" : "s"} in 1,000 sends (it needs at least 2 and at least 1), ` +
         `judged on all ${formatCount(num(c.cohort))} leads behind the first 1,000 sends, once each had finished its sequence and 10 business days had passed. ` +
-        "Its mailboxes stay at their cap until an owner chooses what happens next."
+        "Sending from this domain holds at its cap: its mailboxes do not step up."
       : null,
     conditions: [
       { ok: positive >= 2, name: "Positive replies", words: `${positive} so far, needs at least 2` },

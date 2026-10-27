@@ -6,7 +6,8 @@ import { VoiceSection } from "@/components/prospecting/voice-section";
 import { AddDomainForm, ConnectMailboxForm, DomainList, type DomainRow, MailboxList, type MailboxRow } from "@/components/prospecting/sending-settings";
 import { buttonVariants } from "@/components/ui/button";
 import { googleConfigured } from "@/lib/connectors/google/oauth";
-import { getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
+import { notFound } from "next/navigation";
+import { getClient, getClientPowers, getOwnAccount, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import type { SlowReason } from "@/lib/outreach/deliverability/health";
@@ -55,17 +56,11 @@ type RateRead = { id: number; domain_id: number; week_start: string; rate: numbe
 
 const day = (iso: string, zone: string) => new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric" }).format(new Date(iso));
 const dateDay = (ymd: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(new Date(`${ymd}T12:00:00Z`));
-// The last 8 weeks that have ended, newest first, each from its Monday (the account's zone): "Dec 7 to Dec 13"
-function endedWeeks(now: Date, zone: string): { value: string; label: string }[] {
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  const at = new Date(`${today}T12:00:00Z`);
-  const monday = new Date(at.getTime() - (((at.getUTCDay() + 6) % 7) + 7) * 86_400_000);
-  return Array.from({ length: 8 }, (_, i) => {
-    const start = new Date(monday.getTime() - i * 7 * 86_400_000).toISOString().slice(0, 10);
-    const end = new Date(monday.getTime() - i * 7 * 86_400_000 + 6 * 86_400_000).toISOString().slice(0, 10);
-    return { value: start, label: `${dateDay(start)} to ${dateDay(end)}` };
-  });
-}
+/** A week the database offers (postmaster_weeks: exactly the weeks postmaster_entry_save accepts, EN463 D7), from its Monday: "Dec 7 to Dec 13". */
+const weekOption = (start: string): { value: string; label: string } => {
+  const end = new Date(Date.parse(`${start}T12:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+  return { value: start, label: `${dateDay(start)} to ${dateDay(end)}` };
+};
 const RAMP = [
   ["Weeks 1–2", "Warm-up", "real mail only"],
   ["Week 3", "5", "a day"],
@@ -78,8 +73,10 @@ const RAMP = [
 export default async function SendingPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/sending">) {
   const clientId = parseId((await params).clientId);
   const returned = returnedNotice(await searchParams);
+  // the layout answers 404 for any other account; the page renders beside it, so it asks too (cached) before the own account's reads
+  if (!(await getOwnAccount(clientId, (await getClient(clientId)).pack_key))) notFound();
   const supabase = await createServerSupabase();
-  const [client, powers, domainRead, mailboxRead, team, settingsRead, seedRead, rateRead] = await Promise.all([
+  const [client, powers, domainRead, mailboxRead, team, settingsRead, seedRead, rateRead, weekRead] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("sender_domains").select("id, domain, status, records, checked_at, links_aligned_at").eq("client_id", clientId).order("domain"),
@@ -90,6 +87,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     supabase.from("messaging_settings").select("outreach_stopped, outreach_email_mode, postal_address, rate_cents_per_hour").eq("client_id", clientId).maybeSingle(),
     supabase.from("seed_tests").select("id, mailbox_id, sent_at, spam, major_spam, passed").eq("client_id", clientId).order("sent_at", { ascending: false }).limit(50),
     supabase.from("postmaster_entries").select("id, domain_id, week_start, rate").eq("client_id", clientId).order("week_start", { ascending: false }).limit(12),
+    supabase.rpc("postmaster_weeks", { p_client_id: clientId }),
   ]);
   if (settingsRead.error) throw new Error(`could not load the sending settings (${settingsRead.error.code})`);
   const settings: SettingsRead = (settingsRead.data as SettingsRead | null) ?? { outreach_stopped: false, outreach_email_mode: "by_hand", postal_address: null, rate_cents_per_hour: 2500 };
@@ -97,6 +95,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
   const now = new Date();
   const seeds = rows(seedRead, "load the seed tests") as SeedRead[];
   const entries = rows(rateRead, "load Google's spam rates") as RateRead[];
+  const weeks = (rows(weekRead, "load the weeks for Google's spam rate") as string[]).map(weekOption);
   const boxes = rows(mailboxRead, "load the mailboxes") as MailboxRead[];
   const domainRows = rows(domainRead, "load the domains") as DomainRead[];
   const domains: DomainRow[] = domainRows.map((d) => ({
@@ -116,7 +115,8 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     const chip = healthChip({
       id: m.id, domainId: m.domain_id, address: m.address, name: "", connected: m.status === "connected", readable: m.readable, pausedReason: m.paused_reason,
       pausedAt: null, cap: m.cap_today, rampCap: m.ramp_cap, rampAt: null, rampHeld: null, connectedAt: m.connected_at ? new Date(m.connected_at) : null,
-      slowedUntil: m.slowed_until ? new Date(m.slowed_until) : null, slowedReason: m.slowed_reason as SlowReason | null, signals: null, sentToday: 0, held: [], nextAt: null, seed: null,
+      slowedUntil: m.slowed_until ? new Date(m.slowed_until) : null, slowedReason: m.slowed_reason as SlowReason | null, signals: null, sentToday: 0, room: 0, held: [], nextAt: null,
+      seed: null, seedRequired: false,
     }, now);
     return {
       id: m.id,
@@ -310,7 +310,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
             ))}
           </ul>
         )}
-        <SpamRateForm clientId={clientId} domains={domainRows.map((d) => ({ id: d.id, domain: d.domain }))} weeks={endedWeeks(now, zone)} />
+        <SpamRateForm clientId={clientId} domains={domainRows.map((d) => ({ id: d.id, domain: d.domain }))} weeks={weeks} />
       </section>
 
       <section aria-labelledby="person-time-title" className="card flex min-w-0 flex-col">

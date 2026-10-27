@@ -31,7 +31,8 @@ export function capFor(m: Mailbox, today: Date): number {
 export type RampInput = { connectedAt: Date | null; rampCap: number; rampAt: Date | null };
 export type RampHeld = "seed_due" | "seed_spam" | "not_clean" | "no_replies" | "gate";
 export type Seed = { sentAt: Date; passed: boolean; majorSpam: number };
-export type RampConditions = { clean: boolean; gateFailed: boolean; noReplies: boolean; seed: Seed | null };
+// seedRequired: gate 1 failed on a spam signal and no seed test passed since (fix round 1, Ruling EN463 D3)
+export type RampConditions = { clean: boolean; gateFailed: boolean; seedRequired?: boolean; noReplies: boolean; seed: Seed | null };
 
 /** When the next step up is due: 14 days after connecting for the first, a week after the last for each next; null at the top or unconnected. */
 export function nextStepAt(m: RampInput): Date | null {
@@ -48,11 +49,14 @@ export function seedNeeded(m: RampInput, seed: Seed | null, today: Date): "seed_
   return fresh ? null : "seed_due";
 }
 
-/** The ramp after today's check: one step up once due, unless held (a failed gate, an unclean week, no replies in 150 sends, the seed test). */
+/**
+ * The ramp after today's check: one step up once due, unless held (a failed gate, an unclean week, no replies in 150 sends, the seed test,
+ * a new seed test a gate's spam signal asked for).
+ */
 export function rampStep(m: RampInput, today: Date, c: RampConditions): { rampCap: number; rampAt: Date | null; held: RampHeld | null } {
   const due = nextStepAt(m);
   if (due === null || today < due) return { rampCap: m.rampCap, rampAt: m.rampAt, held: null };
-  const held = c.gateFailed ? "gate" : !c.clean ? "not_clean" : c.noReplies ? "no_replies" : seedNeeded(m, c.seed, today);
+  const held = c.gateFailed ? "gate" : !c.clean ? "not_clean" : c.seedRequired ? "seed_spam" : c.noReplies ? "no_replies" : seedNeeded(m, c.seed, today);
   if (held !== null) return { rampCap: m.rampCap, rampAt: m.rampAt, held };
   return { rampCap: Math.min(m.rampCap + RAMP_STEP, MAX_CAP), rampAt: today, held: null };
 }

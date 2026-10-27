@@ -173,7 +173,7 @@ select is(
                                  'outbound_runs', 'outbound_leads', 'lead_facts', 'lead_signals', 'outbound_seen', -- R6a-1: the lead engine's definers write
                                  'outreach_checks', -- R6b-1: written by outreach_check_save (the service role) only
                                  'sender_domains', 'sender_mailboxes', -- R6c-2: written by the sender_* functions and the service role only
-                                 'seed_tests', 'postmaster_entries', 'outreach_gates', -- R6c-4: written by their definers and the health and gates jobs only
+                                 'seed_tests', 'postmaster_entries', 'outreach_gates', 'outreach_source_stops', -- R6c-4: written by their definers and the health and gates jobs only
                                  'appointments') -- R5a-3 (C181, fix round 1 I1): members change appointments only through the calendar functions
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')

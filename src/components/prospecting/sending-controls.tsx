@@ -16,11 +16,13 @@ import { savePostalAddress, sendOutreachNow, setOutreachMode, setOutreachStopped
 // Words and a shape for every state.
 
 export type EmailMode = "off" | "by_hand" | "automatic";
+// C226 "any hold" (Ruling EN463 Q1, D6): Off, Stop all and Waiting for Send each say that a held run ends after 5 business days
+const HELD_END = "A run held 5 business days ends, so a follow-up never goes out late.";
 
 const MODES: { value: EmailMode; label: string; words: string }[] = [
   { value: "automatic", label: "Automatic", words: "Approved emails send by themselves inside the window, Monday to Friday, 9 a.m. to 5 p.m. where each business is." },
   { value: "by_hand", label: "By hand", words: "A person presses Send on each approved email, on Sending today." },
-  { value: "off", label: "Off", words: "No prospecting email. Finding, drafting, test calls and LinkedIn tasks go on." },
+  { value: "off", label: "Off", words: `No prospecting email. Finding, drafting, test calls and LinkedIn tasks go on. ${HELD_END}` },
 ];
 
 export function EmailModeForm({ clientId, mode, admin }: { clientId: number; mode: EmailMode; admin: boolean }) {
@@ -85,11 +87,11 @@ export function StopAllControl({ clientId, stopped, admin }: { clientId: number;
           <OctagonPause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
           <span>
             <b>All prospecting email is stopped.</b> Nothing sends from any run until an owner or admin turns it back on. Finding, drafting and
-            replies go on.
+            replies go on. {HELD_END}
           </span>
         </p>
       ) : (
-        <p className="meta max-w-prose">Holds every prospecting email in every run at once. Finding, drafting and replies go on.</p>
+        <p className="meta max-w-prose">{`Holds every prospecting email in every run at once. Finding, drafting and replies go on. ${HELD_END}`}</p>
       )}
       {admin ? (
         <div>
@@ -150,6 +152,7 @@ export type WaitingRow = {
   held: string | null; // why the email waits now, in words
   canSend: boolean;
   failed: string | null; // its last send failed (fix round 1, EN457 M4): why, in words; it waits for Send again
+  ends?: string | null; // when its held run ends unless it goes (C226; EN463 D6), in words
 };
 
 function SendButton({ clientId, row, stopped }: { clientId: number; row: WaitingRow; stopped: boolean }) {
@@ -193,6 +196,7 @@ export function WaitingForSend({ clientId, rows, stopped, caption = "Approved em
         <span className="flex min-w-0 flex-col">
           <span className="font-semibold [overflow-wrap:anywhere]">{row.business || "A lead"}</span>
           <span className="meta whitespace-normal">{`${row.step === 1 || row.step === null ? "First email" : `Follow-up, step ${row.step}`}. ${row.approved}`}</span>
+          {row.ends && <span className="meta whitespace-normal">{row.ends}</span>}
         </span>
       ),
     },
@@ -213,6 +217,7 @@ export function WaitingForSend({ clientId, rows, stopped, caption = "Approved em
         </p>
       )}
       <DataList caption={caption} rows={rows} rowKey={(row) => row.checkId} columns={columns} bare className="border-t" />
+      {notice && <p className="meta border-t px-5 py-3 max-md:px-4">{`An email waiting for Send is held too. ${HELD_END}`}</p>}
     </>
   );
 }

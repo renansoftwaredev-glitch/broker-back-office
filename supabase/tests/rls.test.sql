@@ -288,6 +288,7 @@ insert into seed_tests (client_id, mailbox_id, sent_at, results)
   from sender_mailboxes;
 insert into postmaster_entries (client_id, domain_id, week_start) select client_id, id, '2026-10-19' from sender_domains;
 insert into outreach_gates (client_id, domain_id, gate, result) select client_id, id, 1, 'pending' from sender_domains;
+insert into outreach_source_stops (client_id, address_source, reason) select distinct client_id, 'paid', 'gate_1' from sender_domains;
 
 create temp table fx as
 select
@@ -597,7 +598,7 @@ select is(
                                  'outbound_runs', 'outbound_leads', 'lead_facts', 'lead_signals', 'outbound_seen', -- R6a-1: the lead engine's definers write
                                  'outreach_checks', -- R6b-1: written by outreach_check_save (the service role) only
                                  'sender_domains', 'sender_mailboxes', -- R6c-2: written by the sender_* functions and the service role only
-                                 'seed_tests', 'postmaster_entries', 'outreach_gates', -- R6c-4: written by their definers and the health and gates jobs only
+                                 'seed_tests', 'postmaster_entries', 'outreach_gates', 'outreach_source_stops', -- R6c-4: written by their definers and the health and gates jobs only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

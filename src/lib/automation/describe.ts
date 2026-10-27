@@ -418,6 +418,7 @@ export const REASON_TEXT: Record<string, string> = {
   OB042: "Google's spam rate is entered for a week that has ended, within the last 8 weeks",
   OB043: "leads move only to a healthy mailbox on the same domain with room today",
   OB044: "only the waiting leads of a paused or unreadable mailbox move",
+  OB045: "only a paused mailbox is resumed",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
   APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",
   UNKNOWN_FIELD: "a condition uses a field that does not exist",

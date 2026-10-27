@@ -66,7 +66,7 @@ test("the health words: warming up, ramping, healthy, slowed, paused, broken", (
 
 const row = (over: Partial<HealthRow> = {}): HealthRow => ({
   connectedAt: ago(90), readable: true, paused: false, pausedKind: null, rampCap: 25, rampAt: ago(40), slowedUntil: null, slowedReason: null, gateFailed: false,
-  signals: { sends: 100, bounces: 0, stops: 0, spam_replies: 0, sends150: 100, replies150: 3, seed: null, spam_rate: null, google_warning: false, dns_failing: false },
+  seedRequired: false, signals: { sends: 100, bounces: 0, stops: 0, spam_replies: 0, sends150: 100, replies150: 3, seed: null, spam_rate: null, google_warning: false, dns_failing: false },
   ...over,
 });
 
@@ -111,3 +111,26 @@ test("the ramp steps in the job: due, clean and with a passed seed test", () => 
   expect(planHealth({ ...m, signals: { ...m.signals, sends150: 150, replies150: 1 } }, NOW)).toMatchObject({ ramp_held: null });
 });
 
+
+// ---------------------------------------------------------------- fix round 1 (Ruling EN463)
+
+test("D1: lifting a records pause hands over at once to a pause the signals call for, so the cap stays 0", () => {
+  const plan = planHealth(row({ paused: true, pausedKind: "dns", signals: { ...row().signals, bounces: 6 } }), NOW);
+  expect(plan).toMatchObject({ clear: true, cap_today: 0, pause: { kind: "bounces", reason: "6 hard bounces in the last 50 sends." } });
+  // and a slow the signals call for applies in the same run
+  expect(planHealth(row({ paused: true, pausedKind: "dns", signals: { ...row().signals, bounces: 4 } }), NOW))
+    .toMatchObject({ clear: true, pause: null, cap_today: 12, slowed_reason: "bounces" });
+  // a standing pause of another kind is never replaced
+  expect(planHealth(row({ paused: true, pausedKind: "stops", signals: { ...row().signals, bounces: 6 } }), NOW)).toMatchObject({ clear: false, pause: null, cap_today: 0 });
+});
+
+test("D13: a ramp held at 0 after the warm-up says so, not 'Ramping: 0 a day'", () => {
+  expect(healthLabel("ramping", { day: 15, cap: 0, slowedReason: null })).toBe("Ramp held at 0 a day");
+  expect(healthLabel("ramping", { day: 25, cap: 5, slowedReason: null })).toBe("Ramping: 5 a day");
+});
+
+test("D3: a new seed test a gate's spam signal asked for holds the ramp until one passes", () => {
+  const m = row({ connectedAt: ago(21), rampCap: 5, rampAt: ago(7), signals: { ...row().signals, seed: { sent_at: ago(2).toISOString(), spam: 0, major_spam: 0, passed: true } } });
+  expect(planHealth({ ...m, seedRequired: true }, NOW)).toMatchObject({ ramp_cap: 5, ramp_held: "seed_spam", cap_today: 5 });
+  expect(planHealth(m, NOW)).toMatchObject({ ramp_cap: 10, ramp_held: null });
+});

@@ -6,7 +6,7 @@ import { type FormEvent, useId, useMemo, useState } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { moveLeads, recordSeedTest, resumeMailbox, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
+import { moveLeads, type NotMoved, recordSeedTest, resumeMailbox, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
 
 // Task R6c-4 (spec "Deliverability plan", "Today's sends", Screen decisions 10 and 12; mocks todays-sends and settings-sending): Resume and Move
 // on Sending today; the seed test entry, Google's spam rate and the person-time rate on Settings → Sending. Words and a shape for every state;
@@ -31,49 +31,79 @@ export function ResumeButton({ clientId, mailboxId, address }: { clientId: numbe
   );
 }
 
-export type MoveTarget = { id: number; address: string };
+export type MoveTarget = { id: number; address: string; room: number }; // room: today, under its own cap (EN463 D11)
 export type MovableLead = { leadId: number; business: string };
+
+const WHY: Record<NotMoved["why"], string> = {
+  busy: "its run is being worked on right now; try again in a minute",
+  paused: "its run is paused; resume the run first",
+};
+const withRoom = (t: MoveTarget) => `${t.address} (room for ${t.room} today)`;
 
 /**
  * Move a paused or unreadable mailbox's waiting leads to a healthy mailbox on the same domain (Screen decision 12): all of them at once, or
- * one at a time from the list. Each moved lead's next email is written from the new mailbox.
+ * one at a time from the list. Each moved lead's next email is written from the new mailbox. Fix round 1 (Ruling EN463): the targets offered
+ * are those with room today, with their room shown, and all at once only to one with room for every lead (D11); a lead whose run is busy or
+ * paused stays, listed with why (D4).
  */
 export function MoveLeads({ clientId, from, fromAddress, targets, leads }: { clientId: number; from: number; fromAddress: string; targets: MoveTarget[]; leads: MovableLead[] }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
-  const [to, setTo] = useState(targets[0]?.id ?? 0);
+  const [to, setTo] = useState(0);
   const [status, setStatus] = useState("");
+  const [stayed, setStayed] = useState<NotMoved[]>([]);
   const errorId = useId();
   const target = targets.find((t) => t.id === to) ?? targets[0];
+  const bulk = targets.filter((t) => t.room >= leads.length); // all at once: only a mailbox with room for every one of them
   // the outcome stays said after the list refreshes, also once no lead is left to move
-  const said = <p role="status" className="min-h-5 text-sm">{status}</p>;
+  const said = (
+    <div className="flex flex-col gap-1">
+      <p role="status" className="min-h-5 text-sm">{status}</p>
+      {stayed.length > 0 && (
+        <ul aria-label="Leads not moved" className="flex flex-col text-sm">
+          {stayed.map((n) => <li key={n.leadId} className="[overflow-wrap:anywhere]">{`${n.business || "A lead"} was not moved: ${WHY[n.why]}.`}</li>)}
+        </ul>
+      )}
+    </div>
+  );
   if (leads.length === 0) return <div className="flex flex-col gap-1"><p className="meta">No waiting lead to move: none of its leads was emailed and is still in its sequence without a reply.</p>{said}</div>;
-  if (!target) return <div className="flex flex-col gap-1"><p className="meta">No healthy mailbox on this domain can take its leads today.</p>{said}</div>;
+  if (!target) return <div className="flex flex-col gap-1"><p className="meta">No healthy mailbox on this domain has room for its leads today.</p>{said}</div>;
 
-  async function move(ids: number[] | null, what: string) {
+  async function move(into: MoveTarget, ids: number[] | null, what: string) {
     setStatus("");
-    const moved = await submit(() => moveLeads({ client_id: clientId, from, to: target!.id, lead_ids: ids }));
+    setStayed([]);
+    const moved = await submit(() => moveLeads({ client_id: clientId, from, to: into.id, lead_ids: ids }));
     if (moved === null) return;
-    setStatus(`${what} moved to ${target!.address}. ${moved.moved === 1 ? "Its" : "Their"} next email is written from that mailbox.`);
+    setStayed(moved.notMoved);
+    const how = moved.moved === 1 ? "Its" : "Their";
+    setStatus(moved.moved === 0 ? "No lead moved." : `${ids === null ? `${moved.moved} lead${moved.moved === 1 ? "" : "s"}` : what} moved to ${into.address}. ${how} next email is written from that mailbox.`);
     router.refresh();
   }
 
   const all = leads.length === 1 ? "its waiting lead" : `its ${leads.length} waiting leads`;
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {targets.length > 1 && (
+      {targets.length > 1 ? (
         <div className="w-full max-w-sm">
           <SelectField id={`move-to-${from}`} label="Move to" value={String(target.id)} onChange={(e) => setTo(Number(e.currentTarget.value))} disabled={busy}>
-            {targets.map((t) => <option key={t.id} value={t.id}>{t.address}</option>)}
+            {targets.map((t) => <option key={t.id} value={t.id}>{withRoom(t)}</option>)}
           </SelectField>
         </div>
+      ) : (
+        <p className="text-sm [overflow-wrap:anywhere]">{`Moves to ${withRoom(target)}.`}</p>
       )}
       <div>
-        <Button type="button" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => move(null, leads.length === 1 ? "1 lead" : `${leads.length} leads`)}
-          className="h-auto min-h-9 whitespace-normal text-left">
-          <ArrowRightLeft aria-hidden="true" />
-          {`Move ${all} to ${target.address}`}
-        </Button>
+        {target.room >= leads.length ? (
+          <Button type="button" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => move(target, null, "")}
+            className="h-auto min-h-9 whitespace-normal text-left">
+            <ArrowRightLeft aria-hidden="true" />
+            {`Move ${all} to ${target.address}`}
+          </Button>
+        ) : (
+          <p className="meta">{bulk.length > 0
+            ? `${target.address} has room for ${target.room} today, fewer than ${leads.length}. Choose ${bulk.map((t) => t.address).join(" or ")} to move them all at once, or move them one at a time.`
+            : `No mailbox on this domain has room for all ${leads.length} today. Move them one at a time, up to each mailbox's room.`}</p>
+        )}
       </div>
       <details className="group">
         <summary className="cursor-pointer text-sm font-medium">{`Or move one at a time (${leads.length})`}</summary>
@@ -82,7 +112,7 @@ export function MoveLeads({ clientId, from, fromAddress, targets, leads }: { cli
             <li key={l.leadId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
               <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{l.business || "A lead"}</span>
               <Button type="button" size="sm" variant="outline" disabled={busy} aria-label={`Move ${l.business || "this lead"} to ${target.address}`}
-                onClick={() => move([l.leadId], l.business || "The lead")}>
+                onClick={() => move(target, [l.leadId], l.business || "The lead")}>
                 Move
               </Button>
             </li>
@@ -152,7 +182,8 @@ export function SeedTestForm({ clientId, mailboxes }: { clientId: number; mailbo
       results: results as Record<string, string>,
     }));
     if (!saved) return;
-    setStatus(saved.passed ? "Seed test saved: it passed." : `Seed test saved: ${saved.spam} in Spam. The mailbox's ramp holds or it pauses, as said above.`);
+    const later = saved.checked ? "" : " The mailbox's health is checked at the next health time.";
+    setStatus(`${saved.passed ? "Seed test saved: it passed." : `Seed test saved: ${saved.spam} in Spam. The mailbox's ramp holds or it pauses, as said above.`}${later}`);
     setResults({});
     formRef.current?.reset();
     router.refresh();
@@ -224,7 +255,7 @@ export function SpamRateForm({ clientId, domains, weeks }: { clientId: number; d
       client_id: clientId, domain_id: Number(form.get("rate_domain")), week_start: String(form.get("rate_week") ?? ""), rate: none ? null : String(form.get("spam_rate") ?? ""),
     }));
     if (!saved) return;
-    setStatus("Saved. The domain's mailboxes were checked against it now.");
+    setStatus(saved.checked ? "Saved. The domain's mailboxes were checked against it now." : "Saved. The domain's mailboxes are checked against it at the next health time.");
     router.refresh();
   }
 

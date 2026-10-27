@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(111);
+select plan(149);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -81,6 +81,15 @@ create function pg_temp.sent(p_box bigint, p_n int, p_at timestamptz, p_status t
          p_at - g * interval '1 minute'
   from generate_series(1, p_n) g
 $$;
+-- Fix round 1 (EN463 D2): p_n outreach sends of mailbox p_box that bounced (the bounce recorded on the send, which stays sent)
+create function pg_temp.bounced(p_box bigint, p_n int, p_at timestamptz, p_code text default 'GMAIL_BOUNCED', p_source text default 'site') returns void language sql as $$
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256, address_source, created_at,
+                               bounced_at, bounce_code)
+  select (select a from fx), pg_temp.contact('b' || p_box || '_' || extract(epoch from p_at)::bigint || '_' || g || '_' || p_code || '_' || p_source),
+         'email', 'out', 'outreach', 'sent', 'S', 'B', p_box, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), p_source,
+         p_at - g * interval '1 minute', p_at, p_code
+  from generate_series(1, p_n) g
+$$;
 -- an inbound reply to mailbox p_box from p_contact, labelled
 create function pg_temp.reply(p_box bigint, p_contact bigint, p_label text, p_at timestamptz) returns void language sql as $$
   insert into public.messages (client_id, contact_id, channel, direction, purpose, status, body, mailbox_id, reply_label, label_by, created_at)
@@ -93,8 +102,8 @@ $$;
 -- ---------------------------------------------------------------- catalog
 
 select is((select array_agg(c.relname::text || ':' || c.relrowsecurity order by c.relname) from pg_class c
-           where c.oid in ('public.seed_tests'::regclass, 'public.postmaster_entries'::regclass, 'public.outreach_gates'::regclass)),
-          array['outreach_gates:true', 'postmaster_entries:true', 'seed_tests:true'], 'the three new tables, row-level security on');
+           where c.oid in ('public.seed_tests'::regclass, 'public.postmaster_entries'::regclass, 'public.outreach_gates'::regclass, 'public.outreach_source_stops'::regclass)),
+          array['outreach_gates:true', 'outreach_source_stops:true', 'postmaster_entries:true', 'seed_tests:true'], 'the four new tables, row-level security on');
 select is(
   (select array_agg(t || ':' || r || ':' || has_table_privilege(r, t, 'select') || ',' || has_table_privilege(r, t, 'insert,update,delete') order by t, r)
    from unnest(array['public.outreach_gates', 'public.postmaster_entries', 'public.seed_tests']) t, unnest(array['anon', 'authenticated']) r),
@@ -107,17 +116,21 @@ select is(
                     order by p.proname)
    from pg_proc p where p.pronamespace = 'public'::regnamespace
      and p.proname in ('seed_test_record', 'postmaster_entry_save', 'sender_mailbox_resume', 'outbound_leads_move', 'outreach_rate_set', 'outreach_sending_today',
-                       'outreach_health_read', 'sender_health_apply', 'outbound_held_end', 'outreach_gates_read', 'outreach_gate_apply', 'outbound_waiting')),
+                       'outreach_health_read', 'sender_health_apply', 'outbound_held_end', 'outreach_gates_read', 'outreach_gate_apply', 'outbound_waiting',
+                       'postmaster_weeks', 'outreach_source_stops_apply', 'outreach_recheck_due', 'outreach_recheck_record', 'outreach_warning_fallback')),
   array['outbound_held_end:false,false,true,true,true', 'outbound_leads_move:false,true,false,true,true', 'outbound_waiting:false,true,false,true,true',
         'outreach_gate_apply:false,false,true,true,true', 'outreach_gates_read:false,false,true,true,true', 'outreach_health_read:false,false,true,true,true',
-        'outreach_rate_set:false,true,false,true,true', 'outreach_sending_today:false,true,false,true,true', 'postmaster_entry_save:false,true,false,true,true',
+        'outreach_rate_set:false,true,false,true,true', 'outreach_recheck_due:false,false,true,true,true', 'outreach_recheck_record:false,false,true,true,true',
+        'outreach_sending_today:false,true,false,true,true', 'outreach_source_stops_apply:false,false,true,true,true', 'outreach_warning_fallback:false,false,true,true,true',
+        'postmaster_entry_save:false,true,false,true,true', 'postmaster_weeks:false,true,false,true,true',
         'seed_test_record:false,true,false,true,true', 'sender_health_apply:false,false,true,true,true', 'sender_mailbox_resume:false,true,false,true,true'],
   'the people''s functions are members'' only, the health and gates jobs'' the service role''s only; definers with an empty search_path; grants restated');
 select is((select array_agg(has_function_privilege(r, p.oid, 'execute'))
            from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
            where p.pronamespace = 'private'::regnamespace and p.proname in ('mailbox_signals', 'sender_mailbox_paused', 'outbound_lead_movable',
-                                                                              'outbound_start_problems', 'health_check')),
-          array_fill(false, array[15]), 'the private helpers are no API role''s');
+                                                                              'outbound_start_problems', 'health_check', 'outreach_hold_ends', 'outreach_mailbox_room',
+                                                                              'postmaster_week_ok', 'outreach_source_stop', 'gate1_counts', 'outreach_seed_required')),
+          array_fill(false, array[33]), 'the private helpers are no API role''s');
 
 -- ---------------------------------------------------------------- seed tests (8 inboxes; only Spam fails)
 
@@ -130,10 +143,10 @@ select is((select array[spam, major_spam]::int[] || array[passed::int] from seed
 select is((select recorded_by::text from seed_tests where id = pg_temp.id('seed1')), '44444444-4444-4444-4444-444444444444', 'who recorded it is kept');
 select is((select count(*) from audit_log where action = 'outreach.seed_recorded'), 1::bigint, 'recording a seed test is audited');
 set local role authenticated;
-insert into ids select 'seed_promo', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now(), pg_temp.seeds('{}', array['gmail_1', 'gmail_2', 'outlook_1']));
-insert into ids select 'seed_gmail', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now(), pg_temp.seeds(array['gmail_2']));
-insert into ids select 'seed_yahoo', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now(), pg_temp.seeds(array['yahoo']));
-insert into ids select 'seed_two', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now(), pg_temp.seeds(array['godaddy', 'yahoo']));
+insert into ids select 'seed_promo', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now() - interval '4 minutes', pg_temp.seeds('{}', array['gmail_1', 'gmail_2', 'outlook_1']));
+insert into ids select 'seed_gmail', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now() - interval '3 minutes', pg_temp.seeds(array['gmail_2']));
+insert into ids select 'seed_yahoo', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now() - interval '2 minutes', pg_temp.seeds(array['yahoo']));
+insert into ids select 'seed_two', seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now() - interval '1 minutes', pg_temp.seeds(array['godaddy', 'yahoo']));
 reset role;
 select is((select passed from seed_tests where id = pg_temp.id('seed_promo')), true, 'a seed in Promotions passes (Screen decision 10)');
 select is((select array[spam, major_spam]::int[] || array[passed::int] from seed_tests where id = pg_temp.id('seed_gmail')), array[1, 1, 0], 'one Gmail seed in Spam: not passed');
@@ -199,13 +212,13 @@ select is((select array_agg(r.mailbox_id order by r.mailbox_id) from outreach_he
 reset role;
 -- dana@t2: 60 sends (the newest first): 4 hard bounces among the newest 50, one more before them, a soft bounce, Gmail's daily limit and a rate
 -- limit (neither went), one may have gone
-select pg_temp.sent(pg_temp.box('dana@t2.example'), 4, (select t from fx), 'failed', 'GMAIL_BOUNCED');
+select pg_temp.bounced(pg_temp.box('dana@t2.example'), 4, (select t from fx));
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 2, (select t from fx) - interval '1 hour', 'failed', 'GMAIL_DAILY_LIMIT');
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 1, (select t from fx) - interval '1 hour', 'failed', 'RATE_LIMIT');
-select pg_temp.sent(pg_temp.box('dana@t2.example'), 1, (select t from fx) - interval '2 hours', 'undelivered', 'GMAIL_BOUNCED_SOFT');
+select pg_temp.bounced(pg_temp.box('dana@t2.example'), 1, (select t from fx) - interval '2 hours', 'GMAIL_BOUNCED_SOFT');
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 1, (select t from fx) - interval '2 hours', 'unknown');
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 44, (select t from fx) - interval '3 hours');
-select pg_temp.sent(pg_temp.box('dana@t2.example'), 1, (select t from fx) - interval '1 day', 'failed', 'GMAIL_BOUNCED');
+select pg_temp.bounced(pg_temp.box('dana@t2.example'), 1, (select t from fx) - interval '1 day');
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 9, (select t from fx) - interval '2 days');
 select is((pg_temp.signals(pg_temp.box('dana@t2.example')) ->> 'sends')::int, 60, 'sends count what went or may have; a daily or rate limit is no send');
 select is((pg_temp.signals(pg_temp.box('dana@t2.example')) ->> 'bounces')::int, 4, 'hard bounces in the last 50 sends: a soft bounce, a limit and an older bounce do not count');
@@ -213,10 +226,10 @@ select is((pg_temp.signals(pg_temp.box('dana@t2.example'), (select t from fx) - 
 -- stops: an unsubscribe on a window email, a stop reply, both from one person; a stop reply from someone outside the window
 insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256, unsubscribed_at)
   select sha256(convert_to('tok' || m.id, 'UTF8')), m.client_id, m.id, sha256(convert_to('e' || m.id, 'UTF8')), (select t from fx) - interval '10 minutes'
-  from messages m where m.mailbox_id = pg_temp.box('dana@t2.example') and m.status = 'sent' order by m.created_at desc limit 2;
+  from messages m where m.mailbox_id = pg_temp.box('dana@t2.example') and m.status = 'sent' and m.bounced_at is null order by m.created_at desc limit 2;
 select pg_temp.reply(pg_temp.box('dana@t2.example'), (select contact_id from messages m join private.outreach_links k on k.message_id = m.id order by m.created_at desc limit 1),
                      'stop', (select t from fx) - interval '5 minutes');
-select pg_temp.reply(pg_temp.box('dana@t2.example'), (select contact_id from messages where mailbox_id = pg_temp.box('dana@t2.example') and status = 'sent' order by created_at desc offset 5 limit 1),
+select pg_temp.reply(pg_temp.box('dana@t2.example'), (select contact_id from messages where mailbox_id = pg_temp.box('dana@t2.example') and status = 'sent' and bounced_at is null order by created_at desc offset 5 limit 1),
                      'stop', (select t from fx) - interval '5 minutes');
 select pg_temp.reply(pg_temp.box('dana@t2.example'), pg_temp.contact('stranger'), 'stop', (select t from fx) - interval '5 minutes');
 select is((pg_temp.signals(pg_temp.box('dana@t2.example')) ->> 'stops')::int, 3,
@@ -281,6 +294,11 @@ select is((select array[paused_reason, paused_kind, paused_at::text] from sender
           'it clears a pause of the domain''s records once they pass again');
 set local role service_role;
 select pg_temp.apply('priya@t1.example', '{"cap_today": 0, "pause": {"kind": "google_warning", "reason": "Google sent a warning."}}');
+reset role;
+-- fix round 1 (EN463 D8): the fallback to by hand is its own step, once per warning, audited
+update sender_mailboxes set google_warning_at = (select t from fx) where address = 'priya@t1.example';
+set local role service_role;
+select outreach_warning_fallback((select a from fx));
 reset role;
 select is(array[(select outreach_email_mode from messaging_settings where client_id = (select a from fx)), (select email_mode from outbound_runs where id = (select run from fx))],
           array['by_hand', 'by_hand'], 'a Google warning: the account and its runs fall back to by hand');
@@ -411,6 +429,8 @@ update sender_mailboxes set cap_today = 25 where address = 'jordan@t1.example';
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
 select is((select count(*) from outbound_waiting((select a from fx)) w where w.lead_id = pg_temp.id('m_send.lead')), 1::bigint, 'before the move, its email waits for Send');
+select is((select ends_at from outbound_waiting((select a from fx)) w where w.lead_id = pg_temp.id('m_send.lead')), '2026-11-02 15:00+00'::timestamptz,
+          'D6: Waiting for Send says when its held run ends, as the job computes it (held Monday Oct 26, 10 AM; 5 business days on, across the clock change)');
 select throws_ok($$select outbound_leads_move((select a from fx), pg_temp.box('priya@t1.example'), pg_temp.box('dana@t2.example'), null)$$, 'OB043', null,
                  'never to a mailbox on another domain');
 select throws_ok($$select outbound_leads_move((select a from fx), pg_temp.box('dana@t1.example'), pg_temp.box('jordan@t1.example'), null)$$, 'OB044', null,
@@ -435,8 +455,8 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 set local role authenticated;
 select throws_ok($$select outbound_leads_move((select a from fx), pg_temp.box('priya@t1.example'), pg_temp.box('jordan@t1.example'), null)$$, 'CR007', null, 'staff do not move leads');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(outbound_leads_move((select a from fx), pg_temp.box('priya@t1.example'), pg_temp.box('jordan@t1.example'), array[pg_temp.id('m_wait.lead')]), 1, 'one lead moves');
-select is(outbound_leads_move((select a from fx), pg_temp.box('priya@t1.example'), pg_temp.box('jordan@t1.example'), null), 1, 'in bulk, the rest that can');
+select is((outbound_leads_move((select a from fx), pg_temp.box('priya@t1.example'), pg_temp.box('jordan@t1.example'), array[pg_temp.id('m_wait.lead')]) ->> 'moved')::int, 1, 'one lead moves');
+select is((outbound_leads_move((select a from fx), pg_temp.box('priya@t1.example'), pg_temp.box('jordan@t1.example'), null) ->> 'moved')::int, 1, 'in bulk, the rest that can');
 reset role;
 select is((select array_agg(k || ':' || b.address order by k) from ids join outbound_leads l on l.id = ids.id join sender_mailboxes b on b.id = l.mailbox_id where k like 'm\_%.lead'),
           array['m_new.lead:priya@t1.example', 'm_replied.lead:priya@t1.example', 'm_send.lead:jordan@t1.example', 'm_wait.lead:jordan@t1.example'],
@@ -472,15 +492,15 @@ reset role;
 -- t2: 205 sends; in the first 200, 11 bounced from paid addresses and 3 from site ones; a spam reply from one of them
 delete from messages where mailbox_id = pg_temp.box('dana@t2.example');
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 186, '2026-10-01 14:00+00');
-select pg_temp.sent(pg_temp.box('dana@t2.example'), 11, '2026-10-02 14:00+00', 'failed', 'GMAIL_BOUNCED', null, 'paid');
-select pg_temp.sent(pg_temp.box('dana@t2.example'), 3, '2026-10-02 18:00+00', 'failed', 'GMAIL_BOUNCED');
-select pg_temp.sent(pg_temp.box('dana@t2.example'), 5, '2026-10-05 14:00+00', 'failed', 'GMAIL_BOUNCED');
+select pg_temp.bounced(pg_temp.box('dana@t2.example'), 11, '2026-10-02 14:00+00', 'GMAIL_BOUNCED', 'paid');
+select pg_temp.bounced(pg_temp.box('dana@t2.example'), 3, '2026-10-02 18:00+00');
+select pg_temp.bounced(pg_temp.box('dana@t2.example'), 5, '2026-10-05 14:00+00');
 select pg_temp.reply(pg_temp.box('dana@t2.example'), (select contact_id from messages where mailbox_id = pg_temp.box('dana@t2.example') order by created_at limit 1), 'spam', '2026-10-03 14:00+00');
 insert into seed_tests (client_id, mailbox_id, sent_at, results) select a, pg_temp.box('dana@t2.example'), '2026-10-20 14:00+00', pg_temp.seeds(array['microsoft_365']) from fx;
 set local role service_role;
 select is((select gate1 - 'spam_rate' from outreach_gates_read((select t from fx)) where domain_id = (select t2 from fx)),
-          '{"sends": 200, "bounces": {"paid": 11, "site": 3}, "spam_replies": 1, "major_seed_spam": 1}'::jsonb,
-          'gate 1 reads the first 200 sends: bounces by address source, spam replies, the newest seeds');
+          '{"sends": 200, "bounces": {"paid": 11, "site": 3}, "last_at": "2026-10-02T17:59:00+00:00", "spam_replies": 1, "major_seed_spam": 1}'::jsonb,
+          'gate 1 reads the first 200 sends: bounces by address source, spam replies, the newest seeds, when the 200th went (Q5)');
 select is((select sends from outreach_gates_read((select t from fx)) where domain_id = (select t2 from fx)), 205, 'and every send so far');
 select is((select count(*) from outreach_gates_read((select t from fx)) where client_id = (select x from fx)), 0::bigint, 'never a domain of an account that is not Trifecta''s own');
 reset role;
@@ -508,19 +528,19 @@ reset role;
 -- ---------------------------------------------------------------- the gates: the write
 
 set local role service_role;
-select lives_ok($$select outreach_gate_apply((select a from fx), (select t2 from fx), 2::smallint, 'pending', '{"cohort": 3, "waiting": 1}')$$, 'the job writes gate 2 pending with its counts');
-select outreach_gate_apply((select a from fx), (select t2 from fx), 1::smallint, 'fail', '{"sends": 200}');
-select outreach_gate_apply((select a from fx), (select t2 from fx), 1::smallint, 'pass', '{"sends": 200}');
+select lives_ok($$select outreach_gate_apply((select a from fx), (select t2 from fx), 2::smallint, 1::smallint, 'pending', '{"cohort": 3, "waiting": 1}')$$, 'the job writes gate 2 pending with its counts');
+select outreach_gate_apply((select a from fx), (select t2 from fx), 1::smallint, 1::smallint, 'fail', '{"sends": 200}');
+select outreach_gate_apply((select a from fx), (select t2 from fx), 1::smallint, 1::smallint, 'pass', '{"sends": 200}');
 reset role;
 select is((select array_agg(gate || ':' || result || ':' || (decided_at is not null) order by gate) from outreach_gates where domain_id = (select t2 from fx)),
           array['1:fail:true', '2:pending:false'], 'a decided gate never changes; a pending one is not decided');
 set local role service_role;
-select is((select array[gate_failed::text, (select decided::text from outreach_gates_read((select t from fx)) where domain_id = (select t2 from fx))]
+select is((select array[gate_failed::text, (select decided::text || ':' || gate1_round from outreach_gates_read((select t from fx)) where domain_id = (select t2 from fx))]
            from outreach_health_read((select t from fx)) where mailbox_id = pg_temp.box('dana@t2.example')),
-          array['true', '{1}'], 'the health job sees the domain''s failed gate (its ramp holds); the gates job sees which are decided');
+          array['true', '{}:2'], 'the health job sees the domain''s failed gate (its ramp holds); gate 1 is judged again, in its round 2 (EN463 D3)');
 reset role;
 set local role authenticated;
-select throws_ok($$select outreach_gate_apply((select a from fx), (select t2 from fx), 2::smallint, 'pass', '{}')$$, '42501', null, 'never a member''s');
+select throws_ok($$select outreach_gate_apply((select a from fx), (select t2 from fx), 2::smallint, 1::smallint, 'pass', '{}')$$, '42501', null, 'never a member''s');
 reset role;
 
 -- ---------------------------------------------------------------- H12: Start needs a readable mailbox with a passed seed test
@@ -557,6 +577,212 @@ select is((select count(*) from health_problems where key like 'outreach\_paused
 select lives_ok($$update outbound_leads set state = 'ended', reason = 'held_too_long:outreach_window' where id = pg_temp.id('h_recent.lead')$$,
                 'an ended lead''s reason may name the hold that ended it');
 select throws_ok($$update outbound_leads set reason = 'held:too:long' where id = pg_temp.id('h_recent.lead')$$, '23514', null, 'one code after the colon at most');
+
+-- ---------------------------------------------------------------- fix round 1 (Ruling EN463)
+
+-- t3: three mailboxes of M's for the round's cases (Dana, as the drafts are written)
+insert into sender_domains (client_id, domain, records) select a, 't3.example', '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}' from fx;
+insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, cap_today, ramp_cap, connected_at)
+  select a, (select id from sender_domains where domain = 't3.example'), '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', v.addr, 'connected', true, 25, 25, '2026-09-01 14:00+00'
+  from fx, (values ('f1@t3.example'), ('f2@t3.example'), ('f3@t3.example')) v (addr);
+insert into ids select 't3', id from sender_domains where domain = 't3.example';
+
+-- D2: a bounce recorded on a send keeps it a send: the caps count it, the signals read the bounce from its own field
+select pg_temp.sent(pg_temp.box('f2@t3.example'), 24, now());
+select pg_temp.bounced(pg_temp.box('f2@t3.example'), 1, now());
+set local role service_role;
+select is(sender_mailbox_take(pg_temp.box('f2@t3.example'), now()), false, 'D2: 25 sent today, one of them bounced: the mailbox''s 25 is reached');
+select is((select (signals ->> 'sends') || ':' || (signals ->> 'bounces') from outreach_health_read(now() + interval '1 minute') where mailbox_id = pg_temp.box('f2@t3.example')),
+          '25:1', 'D2: the bounced send is a send and a hard bounce');
+reset role;
+select throws_ok($$insert into messages (client_id, contact_id, channel, direction, purpose, status, body, bounced_at, bounce_code)
+                   select a, pg_temp.id('stranger'), 'email', 'out', 'transactional', 'sent', 'B', now(), 'GMAIL_BOUNCED' from fx$$, '23514', null,
+                 'D2: only an outreach email carries a bounce');
+delete from messages where mailbox_id = pg_temp.box('f2@t3.example');
+
+-- D1: lifting a records pause hands over to the pause the signals call for, in the same write (the cap stays 0)
+update sender_mailboxes set paused_reason = 'The domain''s records stopped passing.', paused_kind = 'dns' where address = 'f1@t3.example';
+update sender_mailboxes set paused_at = now() - interval '2 days' where address = 'f1@t3.example'; -- paused 2 days ago (the trigger stamps only a new reason)
+set local role service_role;
+select pg_temp.apply('f1@t3.example', '{"cap_today": 0, "clear": true, "pause": {"kind": "bounces", "reason": "6 hard bounces in the last 50 sends."}}');
+reset role;
+select is((select array[paused_kind, paused_reason, cap_today::text, (paused_at > now() - interval '1 minute')::text] from sender_mailboxes where address = 'f1@t3.example'),
+          array['bounces', '6 hard bounces in the last 50 sends.', '0', 'true'], 'D1: the records pause is lifted and the bounces pause takes its place, stamped now');
+
+-- D14: Resume refuses a mailbox that is not paused (its signals stay)
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+set local role authenticated;
+select throws_ok($$select sender_mailbox_resume((select a from fx), pg_temp.box('f3@t3.example'))$$, 'OB045', null, 'D14: Resume refuses a mailbox that is not paused');
+select lives_ok($$select sender_mailbox_resume((select a from fx), pg_temp.box('f1@t3.example'))$$, 'and resumes a paused one');
+reset role;
+
+-- D10: a job write read before a Resume never overwrites it
+update sender_mailboxes set cap_today = 25 where address = 'f1@t3.example';
+set local role service_role;
+select is(sender_health_apply((select a from fx), pg_temp.box('f1@t3.example'),
+            jsonb_build_object('cap_today', 0, 'ramp_cap', 25, 'ramp_at', null, 'ramp_held', null, 'slowed_until', null, 'slowed_reason', null, 'signals', '{}'::jsonb,
+                               'pause', jsonb_build_object('kind', 'bounces', 'reason', 'Stale.'), 'read_at', now() - interval '1 minute')),
+          false, 'D10: a write read before the Resume is skipped');
+reset role;
+select is((select array[cap_today::text, coalesce(paused_reason, '')] from sender_mailboxes where address = 'f1@t3.example'), array['25', ''], 'the resumed mailbox keeps its cap and stays resumed');
+-- D10: a seed test recorded twice (a retried save) is one row
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+insert into ids select 'seed_a', seed_test_record((select a from fx), pg_temp.box('f3@t3.example'), date_trunc('minute', now()), pg_temp.seeds());
+insert into ids select 'seed_b', seed_test_record((select a from fx), pg_temp.box('f3@t3.example'), date_trunc('minute', now()), pg_temp.seeds());
+reset role;
+select is(array[pg_temp.id('seed_a') = pg_temp.id('seed_b'), (select count(*) = 1 from seed_tests where mailbox_id = pg_temp.box('f3@t3.example'))], array[true, true],
+          'D10: the same seed test saved again answers the saved one and records nothing more');
+
+-- D5 and D6: Resume restarts the 5-business-day clock for the mailbox's held leads; the end shown is the job's own (one function)
+select pg_temp.held('r5', 'contacted', 'f1@t3.example', 'n_psend002', 'OB011', '2026-10-19 14:00+00');
+update enrollment_events set created_at = '2026-10-19 14:00+00' where enrollment_id = pg_temp.id('r5.run') and kind = 'held';
+update sender_mailboxes set resumed_at = '2026-10-23 14:00+00' where address = 'f1@t3.example'; -- resumed on Friday Oct 23: held leads end Oct 30
+select is(private.outreach_hold_ends((select a from fx), pg_temp.id('r5.run'), pg_temp.box('f1@t3.example')), '2026-10-30 14:00+00'::timestamptz,
+          'D5: the hold counts from the Resume');
+set local role service_role;
+select is(outbound_held_end('2026-10-30 13:59+00'), 0, 'D5: not ended a minute before (without the Resume it would have ended on Oct 26)');
+reset role;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select is((select (held -> 0 ->> 'ends')::timestamptz from outreach_sending_today((select a from fx)) where mailbox_id = pg_temp.box('f1@t3.example')),
+          '2026-10-30 14:00+00'::timestamptz, 'D6: Sending today shows the job''s own end');
+reset role;
+set local role service_role;
+select is(outbound_held_end('2026-10-30 14:00+00'), 1, 'D6: and the job ends it then');
+reset role;
+
+-- D4: a lead whose run the engine holds now, or whose run is paused, is not moved, and is listed with why
+update sender_mailboxes set paused_reason = 'A reply called our email spam.', paused_kind = 'spam_reply' where address = 'f2@t3.example';
+select pg_temp.held('mv1', 'contacted', 'f2@t3.example', 'n_pwait001', null, now() - interval '1 day');
+select pg_temp.held('mv2', 'contacted', 'f2@t3.example', 'n_pwait001', null, now() - interval '1 day');
+select pg_temp.held('mv3', 'contacted', 'f2@t3.example', 'n_pwait001', null, now() - interval '1 day');
+update enrollments set error_code = null where id in (pg_temp.id('mv1.run'), pg_temp.id('mv2.run'), pg_temp.id('mv3.run'));
+update enrollments set locked_until = now() + interval '5 minutes' where id = pg_temp.id('mv2.run');
+update enrollments set status = 'paused' where id = pg_temp.id('mv3.run');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is((select (r ->> 'moved') || ':' || (select string_agg(n ->> 'why', ',' order by n ->> 'why') from jsonb_array_elements(r -> 'not_moved') n)
+           from (select outbound_leads_move((select a from fx), pg_temp.box('f2@t3.example'), pg_temp.box('f3@t3.example'), null) r) x),
+          '1:busy,paused', 'D4: one lead moves; the one whose run is busy and the one whose run is paused do not, each with why');
+reset role;
+select is((select array_agg(k || ':' || b.address order by k) from ids join outbound_leads l on l.id = ids.id join sender_mailboxes b on b.id = l.mailbox_id where k like 'mv_.lead'),
+          array['mv1.lead:f3@t3.example', 'mv2.lead:f2@t3.example', 'mv3.lead:f2@t3.example'], 'D4: the leads not moved stay on their mailbox');
+
+-- D11: Sending today shows each mailbox's room under its caps, as Move counts it (25, less one sent today)
+select pg_temp.sent(pg_temp.box('f3@t3.example'), 1, now());
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select is((select room from outreach_sending_today((select a from fx)) where mailbox_id = pg_temp.box('f3@t3.example')), 24, 'D11: the room Move would accept');
+-- D7: the spam-rate weeks offered are exactly those the database accepts
+select lives_ok(format($$select postmaster_entry_save((select a from fx), (select t1 from fx), %L, 0.01)$$, (select min(w) from postmaster_weeks((select a from fx)) w)),
+                'D7: the oldest week offered is accepted');
+select throws_ok(format($$select postmaster_entry_save((select a from fx), (select t1 from fx), %L, 0.01)$$, (select min(w) - 7 from postmaster_weeks((select a from fx)) w)),
+                 'OB042', null, 'and the week before it is not offered because it is refused');
+reset role;
+select is(array[private.postmaster_week_ok('2026-09-07', '2026-10-27'), private.postmaster_week_ok('2026-08-31', '2026-10-27'), private.postmaster_week_ok('2026-10-19', '2026-10-27'),
+                private.postmaster_week_ok('2026-10-26', '2026-10-27'), private.postmaster_week_ok('2026-10-20', '2026-10-27')],
+          array[true, false, true, false, false], 'D7: the one rule: a Monday whose week has ended, within the last 8 weeks');
+
+-- D8: a Google warning lowers the account and its runs to by hand, audited, once per warning, even when every mailbox is paused already
+update messaging_settings set outreach_email_mode = 'automatic' where client_id = (select a from fx);
+update outbound_runs set email_mode = 'automatic' where name = 'run';
+update sender_mailboxes set google_warning_at = (select t from fx) + interval '1 day' where address = 'f2@t3.example';
+set local role service_role;
+select is(outreach_warning_fallback((select a from fx)), true, 'D8: a new warning lowers the modes');
+select is(outreach_warning_fallback((select a from fx)), false, 'and only once');
+reset role;
+select is(array[(select outreach_email_mode from messaging_settings where client_id = (select a from fx)), (select email_mode from outbound_runs where name = 'run'),
+                (select count(*)::text from audit_log where action = 'outreach.mode_lowered')], array['by_hand', 'by_hand', '2'], 'D8: by hand, audited (each warning once)');
+update sender_mailboxes set google_warning_at = null;
+
+-- D3: gate 1 failing on bounces stops that address source; gate 1 is judged again on the next 200 sends; a second failure stops the domain
+update sender_mailboxes set paused_reason = null where domain_id = pg_temp.id('t3');
+set local role service_role;
+select outreach_gate_apply((select a from fx), pg_temp.id('t3'), 1::smallint, 1::smallint, 'fail',
+  '{"sends": 200, "bounces": {"paid": 11, "site": 10}, "spam_replies": 0, "spam_rate": null, "major_seed_spam": 0}');
+reset role;
+select is((select array_agg(address_source || ':' || reason order by address_source) from outreach_source_stops where client_id = (select a from fx)), array['paid:gate_1'],
+          'D3: the source above 10 bounces of 200 stops; the other does not');
+select pg_temp.sent(pg_temp.box('f3@t3.example'), 5, now() + interval '1 hour');
+set local role service_role;
+select is((select gate1_round || ':' || (gate1 ->> 'sends') || ':' || coalesce(gate1 ->> 'last_at', 'none') from outreach_gates_read(now() + interval '2 hours')
+            where domain_id = pg_temp.id('t3')), '2:5:none',
+          'D3: round 2 counts only the sends after the first failure (no 200th send yet: Q5 waits from it)');
+select outreach_gate_apply((select a from fx), pg_temp.id('t3'), 1::smallint, 2::smallint, 'fail',
+  '{"sends": 200, "bounces": {}, "spam_replies": 1, "spam_rate": null, "major_seed_spam": 0}');
+reset role;
+select is((select array_agg(distinct coalesce(paused_kind, 'none')) from sender_mailboxes where domain_id = pg_temp.id('t3')), array['gate_stop'],
+          'D3: a second gate 1 failure stops prospecting email on the domain: every mailbox on it pauses');
+-- a decided gate never acts again: a mailbox a person resumed stays resumed when the same failure is written again
+update sender_mailboxes set paused_reason = null where address = 'f3@t3.example';
+set local role service_role;
+select outreach_gate_apply((select a from fx), pg_temp.id('t3'), 1::smallint, 2::smallint, 'fail', '{"sends": 200, "bounces": {}, "spam_replies": 1}');
+reset role;
+select is((select paused_reason from sender_mailboxes where address = 'f3@t3.example'), null, 'D3: a decided gate never changes or acts again');
+update sender_mailboxes set paused_reason = 'Gate 1 failed twice.', paused_kind = 'gate_stop' where address = 'f3@t3.example';
+set local role service_role;
+select is((select coalesce(gate1_round::text, 'settled') || ':' || decided::text from outreach_gates_read(now() + interval '2 hours') where domain_id = pg_temp.id('t3')), 'settled:{1}',
+          'D3: gate 1 is settled after a second failure');
+reset role;
+select private.health_check();
+select ok((select words like '%t3.example%' and words like '%' || to_char((now() + interval '14 days') at time zone 'America/New_York', 'Mon FMDD') || '%'
+           from health_problems where key = 'outreach_gate_stop:' || pg_temp.id('t3') and resolved_at is null),
+          'D3: Renan gets a Health problem naming the domain and a decision date 14 days on');
+-- t4: a spam failure needs a new seed test; round 2 passing lifts the hold
+insert into sender_domains (client_id, domain, records) select a, 't4.example', '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}' from fx;
+insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, cap_today, ramp_cap, connected_at)
+  select a, (select id from sender_domains where domain = 't4.example'), '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'g1@t4.example', 'connected', true, 25, 25,
+         '2026-09-01 14:00+00' from fx;
+insert into ids select 't4', id from sender_domains where domain = 't4.example';
+-- a seed test that passed before the failure does not answer it
+insert into seed_tests (client_id, mailbox_id, sent_at, results) select a, pg_temp.box('g1@t4.example'), now() - interval '1 day', pg_temp.seeds() from fx;
+set local role service_role;
+select outreach_gate_apply((select a from fx), pg_temp.id('t4'), 1::smallint, 1::smallint, 'fail', '{"sends": 200, "bounces": {}, "spam_replies": 1, "spam_rate": null, "major_seed_spam": 0}');
+select is((select gate_failed::text || ':' || seed_required from outreach_health_read(now() + interval '1 minute') where mailbox_id = pg_temp.box('g1@t4.example')), 'true:true',
+          'D3: a gate failing on a spam signal holds the ramp and asks a new seed test');
+reset role;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select is((select seed_required from outreach_sending_today((select a from fx)) where mailbox_id = pg_temp.box('g1@t4.example')), true,
+          'D3: Sending today asks the same seed test (one rule)');
+reset role;
+insert into seed_tests (client_id, mailbox_id, sent_at, results) select a, pg_temp.box('g1@t4.example'), now() + interval '30 seconds', pg_temp.seeds() from fx;
+set local role service_role;
+select outreach_gate_apply((select a from fx), pg_temp.id('t4'), 1::smallint, 2::smallint, 'pass', '{"sends": 200}');
+select is((select gate_failed::text || ':' || seed_required from outreach_health_read(now() + interval '1 minute') where mailbox_id = pg_temp.box('g1@t4.example')), 'false:false',
+          'D3: a new passed seed test and gate 1 passing on its round 2 lift the hold');
+-- the standing rule: more than 10 of a domain's last 200 sends bouncing from one address source stops that source
+reset role;
+select pg_temp.sent(pg_temp.box('g1@t4.example'), 179, now() - interval '1 day');
+select pg_temp.bounced(pg_temp.box('g1@t4.example'), 10, now() - interval '1 day', 'GMAIL_BOUNCED', 'site');
+select pg_temp.bounced(pg_temp.box('g1@t4.example'), 11, now() - interval '1 day', 'GMAIL_BOUNCED', 'upload');
+select pg_temp.bounced(pg_temp.box('g1@t4.example'), 5, now() - interval '2 days', 'GMAIL_BOUNCED', 'site'); -- older than the last 200: not counted
+set local role service_role;
+select is(outreach_source_stops_apply(now()), 1, 'D3: 11 of 200 from uploads stops uploads; 10 from sites does not');
+reset role;
+select is((select reason from outreach_source_stops where client_id = (select a from fx) and address_source = 'upload'), 'bounces', 'the stop names its rule');
+-- a stopped source's addresses are re-checked before their first email; one that fails ends
+insert into contacts (client_id, first_name, email, company_id) select a, v.k, v.k || '@upload.example', company from fx, (values ('up1'), ('up2')) v (k);
+insert into outbound_leads (client_id, run_id, company_id, contact_id, state, email, address_source)
+  select a, run, company, k.id, 'approved', k.email, 'upload' from fx, contacts k where k.first_name in ('up1', 'up2');
+insert into ids select 'up' || right(k.first_name, 1), l.id from outbound_leads l join contacts k on k.id = l.contact_id where k.first_name in ('up1', 'up2');
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
+  select a, l.id, 'draft', 1, 1, encode(sha256(convert_to('S' || chr(10) || chr(10) || 'B' || l.id, 'UTF8')), 'hex'),
+         '{"sentences": [{"phrase": "intro", "slots": [{"name": "sender_first_name", "value": "Dana"}]}]}', 'Trifecta', '11111111-1111-1111-1111-111111111111',
+         'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'S', 'B' || l.id
+  from fx, outbound_leads l where l.id in (pg_temp.id('up1'), pg_temp.id('up2'));
+update outbound_runs set status = 'running', email_mode = 'automatic' where name = 'run';
+update messaging_settings set outreach_email_mode = 'automatic', outreach_stopped = false where client_id = (select a from fx);
+set local role service_role;
+select is(outbound_release(now()), 0, 'D3: a stopped source''s lead is not released before its address is re-checked');
+select is((select array_agg(lead_id order by lead_id) from outreach_recheck_due(10)), array[pg_temp.id('up1'), pg_temp.id('up2')], 'its addresses are listed for the re-check');
+select outreach_recheck_record((select a from fx), pg_temp.id('up1'), true);
+select outreach_recheck_record((select a from fx), pg_temp.id('up2'), false);
+select is(outbound_release(now()), 1, 'D3: once its address passed the re-check, it is released');
+reset role;
+select is((select state || ':' || reason || ':' || email_status from outbound_leads where id = pg_temp.id('up2')), 'ended:address_recheck_failed:no_mx',
+          'D3: an address that fails the re-check ends its lead');
 
 select * from finish();
 rollback;

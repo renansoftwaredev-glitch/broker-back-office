@@ -334,7 +334,9 @@ test.describe.serial("Settings → Sending", () => {
     await expect(held).toContainText("Gate 1: 143 of 200 sends");
     const paused = held.getByRole("listitem", { name: "paused@e2e-held-outreach.example" });
     await expect(paused).toContainText("Paused: needs you");
-    await expect(paused).toContainText(/Paused \w+ \d+ at .*: A reply called our email spam\. This mailbox's leads wait up to 5 business days \(until \w+ \d+\), then end\./);
+    // fix round 1 (EN463 D6): when held leads end is the job's own date, from when each was held
+    await expect(paused).toContainText(/Paused \w+ \d+ at .*: A reply called our email spam\. Held leads end 5 business days after each was held(; the first on \w+, \w+ \d+)?\. Resume starts the 5 days again\./);
+    await expect(paused).toContainText(/Moves to healthy@e2e-held-outreach\.example \(room for \d+ today\)\./); // D11: the target's room
     await axe(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await noSidewaysScroll(page);

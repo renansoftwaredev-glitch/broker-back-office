@@ -268,6 +268,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB042: "Enter Google's spam rate for a week that has ended, within the last 8 weeks: a number from 0 to 100, or tick that Google shows no number.",
   OB043: "Leads move only to a mailbox on the same domain that is connected, not paused or slowed, and has room today for each of them.",
   OB044: "Only the waiting leads of a paused or unreadable mailbox move: leads that were emailed, are still in their sequence and have not replied.",
+  OB045: "This mailbox is not paused, so there is nothing to resume. Its signals keep counting.", // fix round 1 (EN463 D14)
 };
 
 // Plain messages only: the database error text is never passed on to the user.

@@ -1,8 +1,13 @@
 // Task R6c-4 (lead engine spec rev 8 "Pilot gates"; Ruling EN417): gate 1, after a domain's first 200 outreach sends, judges deliverability
 // only: at most 10 hard bounces of the 200 per address source, no spam or abuse reply, Google's spam rate below 0.10% if shown, no Gmail or
-// Microsoft seed in Spam. Replies are judged at gate 2 (cohort.ts). A failed gate holds the domain's ramp until an owner chooses.
+// Microsoft seed in Spam. Replies are judged at gate 2 (cohort.ts). Fix round 1 (Ruling EN463 D3, Q5): gate 1 is judged 2 business days
+// after its 200th send (late bounces and replies count), in the account's zone. A failure holds the ramp, stops a source above 10 bounces
+// (its addresses are re-checked), asks a new seed test for a spam signal, and gate 1 is judged again on the next 200 sends; a second failure
+// stops prospecting email on the domain (outreach_gate_apply).
+import { addBusinessDays } from "@/lib/time/business-days";
 
 export const GATE1_SENDS = 200;
+export const GATE1_WAIT_BUSINESS_DAYS = 2; // [A] (EN463 Q5)
 export const GATE1_BOUNCES = 10; // per address source, of the first 200 [A]
 export const GATE2_SENDS = 1000;
 
@@ -18,3 +23,6 @@ export function gate1(c: Gate1Counts): "pass" | "fail" {
   const ok = Object.values(c.bounces).every((n) => n <= GATE1_BOUNCES) && c.spamReplies === 0 && (c.spamRate === null || c.spamRate < 0.1) && c.majorSeedSpam === 0;
   return ok ? "pass" : "fail";
 }
+
+/** When gate 1 may be judged: 2 business days after the round's 200th send, in `zone`; null before the 200th. */
+export const gate1JudgedAt = (lastAt: Date | null, zone: string): Date | null => (lastAt === null ? null : addBusinessDays(lastAt, GATE1_WAIT_BUSINESS_DAYS, zone));

@@ -4,14 +4,28 @@
 // actions. Each runs its definer with the member's own session first (membership, aal2, Trifecta's own account; the role where it needs one);
 // only then do the seed test, the spam-rate entry and Resume ask the health job's check for that account's own mailboxes at once
 // (checkHealth, the service role through scopedDb), so a pause or a step up does not wait up to 6 hours. Refusals come back in words.
+// Fix round 1 (Ruling EN463 D10): each action answers what was saved: the change is saved once its definer answered, so the check after it
+// is best effort (a failure is logged, and the job checks again at its next time); a seed test saved again is the same one.
 import { z } from "zod";
 import { kickEngine } from "@/lib/automation/kick";
-import { checkHealth } from "@/lib/outreach/jobs/health";
+import { checkHealth, type HealthScope } from "@/lib/outreach/jobs/health";
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { failureCode } from "@/lib/sync/worker";
 import { attempt, begin, dbFailure, fail, recordId } from "./common";
 import type { ActionResult } from "./result";
 
 const clientId = recordId("Choose a client");
+
+/** The health check for the account's own mailboxes right after a saved change; false when it failed (the job runs it at its next time). */
+async function checkNow(scope: HealthScope): Promise<boolean> {
+  try {
+    await checkHealth(createAdminSupabase(), new Date(), scope);
+    return true;
+  } catch (error) {
+    console.error("health check after an action failed", { code: failureCode(error), clientId: scope.clientId });
+    return false;
+  }
+}
 export type SeedKey = "gmail_1" | "gmail_2" | "google_workspace" | "outlook_1" | "outlook_2" | "microsoft_365" | "godaddy" | "yahoo";
 export type SeedPlace = "inbox" | "promotions" | "spam" | "not_arrived";
 const SEED_KEYS: SeedKey[] = ["gmail_1", "gmail_2", "google_workspace", "outlook_1", "outlook_2", "microsoft_365", "godaddy", "yahoo"];
@@ -27,7 +41,7 @@ const seedSchema = z.object({
 
 /** A seed test's results (8 inboxes; only Spam counts). The mailbox's health is checked at once: 2 or more in Spam pause it. */
 export async function recordSeedTest(input: { client_id: number; mailbox_id: number; sent_at: string; results: Record<string, string> }): Promise<
-  ActionResult<{ passed: boolean; spam: number }>
+  ActionResult<{ passed: boolean; spam: number; checked: boolean }>
 > {
   return attempt(async () => {
     const { data, supabase } = await begin(seedSchema, input);
@@ -35,8 +49,8 @@ export async function recordSeedTest(input: { client_id: number; mailbox_id: num
     if (error || id === null) throw dbFailure(error ?? {}, "record the seed test");
     const { data: seed, error: readError } = await supabase.from("seed_tests").select("passed, spam").eq("id", id).single();
     if (readError) throw dbFailure(readError, "read the seed test");
-    await checkHealth(createAdminSupabase(), new Date(), { clientId: data.client_id, mailboxIds: [data.mailbox_id] });
-    return { ok: true, data: { passed: seed.passed === true, spam: seed.spam ?? 0 } }; // generated columns, never null
+    const checked = await checkNow({ clientId: data.client_id, mailboxIds: [data.mailbox_id] });
+    return { ok: true, data: { passed: seed.passed === true, spam: seed.spam ?? 0, checked } }; // generated columns, never null
   });
 }
 
@@ -49,29 +63,31 @@ const rateSchema = z.object({
 });
 
 /** Google's spam rate for one domain and week (null: Google shows no number). The domain's mailboxes are checked at once (0.30% stops it). */
-export async function saveSpamRate(input: { client_id: number; domain_id: number; week_start: string; rate: string | null }): Promise<ActionResult<{ week_start: string }>> {
+export async function saveSpamRate(input: { client_id: number; domain_id: number; week_start: string; rate: string | null }): Promise<
+  ActionResult<{ week_start: string; checked: boolean }>
+> {
   return attempt(async () => {
     const { data, supabase } = await begin(rateSchema, input);
     const { error } = await supabase.rpc("postmaster_entry_save", {
       p_client_id: data.client_id, p_domain_id: data.domain_id, p_week_start: data.week_start, p_rate: (data.rate === null ? null : Number(data.rate)) as number,
     });
     if (error) throw dbFailure(error, "save Google's spam rate");
-    await checkHealth(createAdminSupabase(), new Date(), { clientId: data.client_id, domainId: data.domain_id });
-    return { ok: true, data: { week_start: data.week_start } };
+    const checked = await checkNow({ clientId: data.client_id, domainId: data.domain_id });
+    return { ok: true, data: { week_start: data.week_start, checked } };
   });
 }
 
 const mailboxSchema = z.object({ client_id: clientId, mailbox_id: recordId("Choose a mailbox") });
 
 /** Resume: a person ends a mailbox's pause (owners and admins); its cap for today is set again at once. */
-export async function resumeMailbox(input: { client_id: number; mailbox_id: number }): Promise<ActionResult<{ mailbox_id: number }>> {
+export async function resumeMailbox(input: { client_id: number; mailbox_id: number }): Promise<ActionResult<{ mailbox_id: number; checked: boolean }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(mailboxSchema, input);
     const { error } = await supabase.rpc("sender_mailbox_resume", { p_client_id: data.client_id, p_mailbox_id: data.mailbox_id });
     if (error) throw dbFailure(error, "resume the mailbox");
-    await checkHealth(createAdminSupabase(), new Date(), { clientId: data.client_id, mailboxIds: [data.mailbox_id] });
+    const checked = await checkNow({ clientId: data.client_id, mailboxIds: [data.mailbox_id] });
     kickEngine(); // its held emails try again
-    return { ok: true, data: { mailbox_id: data.mailbox_id } };
+    return { ok: true, data: { mailbox_id: data.mailbox_id, checked } };
   });
 }
 
@@ -82,17 +98,27 @@ const moveSchema = z.object({
   lead_ids: z.array(recordId("Choose a lead")).min(1).max(500).nullable(),
 });
 
-/** Moves a paused or unreadable mailbox's waiting leads (one, or every one when lead_ids is null) to a healthy mailbox on its domain. */
-export async function moveLeads(input: { client_id: number; from: number; to: number; lead_ids: number[] | null }): Promise<ActionResult<{ moved: number }>> {
+export type NotMoved = { leadId: number; business: string; why: "busy" | "paused" };
+type MoveRead = { moved: number; not_moved: { lead_id: number; business: string; why: "busy" | "paused" }[] };
+
+/**
+ * Moves a paused or unreadable mailbox's waiting leads (one, or every one when lead_ids is null) to a healthy mailbox on its domain. A lead
+ * whose run the engine is working on this moment, or whose run is paused, stays and is listed with why (EN463 D4).
+ */
+export async function moveLeads(input: { client_id: number; from: number; to: number; lead_ids: number[] | null }): Promise<
+  ActionResult<{ moved: number; notMoved: NotMoved[] }>
+> {
   return attempt(async () => {
     const { data, supabase } = await begin(moveSchema, input);
-    const { data: moved, error } = await supabase.rpc("outbound_leads_move", {
+    const { data: read, error } = await supabase.rpc("outbound_leads_move", {
       p_client_id: data.client_id, p_from: data.from, p_to: data.to, p_lead_ids: data.lead_ids as number[],
     });
     if (error) throw dbFailure(error, "move the leads");
-    if (!moved) throw fail("No lead could move: none of them is waiting on this mailbox any more.");
-    kickEngine(); // the runs sent back to their draft step are due now
-    return { ok: true, data: { moved } };
+    const result = read as MoveRead | null;
+    const notMoved = (result?.not_moved ?? []).map((n) => ({ leadId: n.lead_id, business: n.business, why: n.why }));
+    if (!result?.moved && notMoved.length === 0) throw fail("No lead could move: none of them is waiting on this mailbox any more.");
+    if (result!.moved > 0) kickEngine(); // the runs sent back to their draft step are due now
+    return { ok: true, data: { moved: result!.moved, notMoved } };
   });
 }
 

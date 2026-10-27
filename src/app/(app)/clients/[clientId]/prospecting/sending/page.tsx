@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleDashed, CircleX, Flag, Hourglass, Info, OctagonPause, Pause, Plug, TrendingDown, TrendingUp } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleX, FlaskConical, Flag, Hourglass, Info, OctagonPause, Pause, Plug, TrendingDown, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
@@ -14,7 +14,9 @@ import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import type { SlowReason } from "@/lib/outreach/deliverability/health";
 import type { RampHeld } from "@/lib/outreach/deliverability/ramp";
-import { accountLine, type GateCondition, gate1View, gate2View, type GateRow, mailboxView, type TodayMailbox } from "@/lib/outreach/deliverability/today";
+import {
+  accountLine, type GateCondition, gate1View, gate2View, type GateRow, heldEndWords, mailboxView, type SourceStop, stopWords, type TodayMailbox,
+} from "@/lib/outreach/deliverability/today";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Sending today" };
@@ -24,7 +26,9 @@ export const metadata = { title: "Sending today" };
 // mailbox (carry C226: moved here from Settings → Sending); then each outreach domain: its mailboxes with their health in words, cap, sends,
 // what is held and why, the next try, why one is slowed, the ramp's next step, a paused one's reason with Move (per lead and in bulk) and
 // Resume, a broken one's way back; and the pilot gates' progress (gate 1 deliverability, gate 2 with its leads still waiting). Every member
-// who reaches the account reads it; owners and admins resume and move (the definers refuse anyone else).
+// who reaches the account reads it; owners and admins resume and move (the definers refuse anyone else). Fix round 1 (Ruling EN463): each
+// mailbox's last seed test (D12); Move offers only targets with room for the leads and shows it (D11); gate 1's rounds and the address
+// sources stopped for bounces (D3); when held leads end, from the job's own computation (D6); a failed settings read is an error (D13).
 const INTRO = "Each outreach mailbox today: what it sent, what waits and why, and the pilot gates. Nothing goes out until a person approves it.";
 
 type BoxRead = {
@@ -32,11 +36,14 @@ type BoxRead = {
   paused_at: string | null; cap_today: number; ramp_cap: number; ramp_at: string | null; ramp_held: string | null; connected_at: string | null;
   slowed_until: string | null; slowed_reason: string | null; signals: TodayMailbox["signals"];
 };
-type TodayRead = { mailbox_id: number; sent_today: number; held: { code: string; n: number; until: string | null }[]; next_at: string | null; movable: { lead_id: number; business: string }[] };
-type GateRead = GateRow & { domain_id: number; gate: number; checked_at: string };
+type TodayRead = {
+  mailbox_id: number; sent_today: number; room: number; held: TodayMailbox["held"]; next_at: string | null; movable: { lead_id: number; business: string }[]; seed_required: boolean;
+};
+type GateRead = GateRow & { domain_id: number; gate: number; round: number; checked_at: string };
+type StopRead = SourceStop & { domain_id: number | null };
 type SeedRead = { mailbox_id: number; sent_at: string; passed: boolean; major_spam: number; spam: number };
 type WaitingRead = { check_id: number; business: string; step: number | null; approved_by: string | null; approved_at: string; mailbox: string | null; sent_by: string | null;
-  held: string | null; held_until: string | null; can_send: boolean; failed: string | null; paused: string | null };
+  held: string | null; held_until: string | null; can_send: boolean; failed: string | null; paused: string | null; ends_at: string | null };
 
 const date = (at: string | null) => (at === null ? null : new Date(at));
 const TONE_ICON: Record<ChipTone, typeof CircleCheck> = { success: CircleCheck, warning: TrendingDown, danger: Pause, info: TrendingUp, neutral: CircleDashed, brand: CircleCheck };
@@ -80,7 +87,7 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
   // the layout answers 404 for any other account; the page and the layout render side by side, so the page asks too (cached) before reading
   if (!(await getOwnAccount(clientId, (await getClient(clientId)).pack_key))) notFound();
   const supabase = await createServerSupabase();
-  const [client, powers, team, me, domainRead, boxRead, todayRead, gateRead, seedRead, settingsRead, waitingRead] = await Promise.all([
+  const [client, powers, team, me, domainRead, boxRead, todayRead, gateRead, seedRead, settingsRead, waitingRead, stopRead] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getClientTeam(clientId),
@@ -90,14 +97,18 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
       .select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, paused_at, cap_today, ramp_cap, ramp_at, ramp_held, connected_at, slowed_until, slowed_reason, signals")
       .eq("client_id", clientId).order("id"),
     supabase.rpc("outreach_sending_today", { p_client_id: clientId }),
-    supabase.from("outreach_gates").select("domain_id, gate, result, counts, decided_at, checked_at").eq("client_id", clientId),
+    supabase.from("outreach_gates").select("domain_id, gate, round, result, counts, decided_at, checked_at").eq("client_id", clientId),
     supabase.from("seed_tests").select("mailbox_id, sent_at, passed, major_spam, spam").eq("client_id", clientId).order("sent_at", { ascending: false }).limit(200),
     supabase.from("messaging_settings").select("outreach_stopped").eq("client_id", clientId).maybeSingle(),
     supabase.rpc("outbound_waiting", { p_client_id: clientId }),
+    supabase.from("outreach_source_stops").select("domain_id, address_source, reason, stopped_at").eq("client_id", clientId).order("stopped_at"),
   ]);
   const zone = client.timezone;
   const now = new Date();
+  // Stop all decides whether Send is offered: a failed read is an error, never "not stopped" (EN463 D13)
+  if (settingsRead.error) throw new Error(`could not load the sending settings (${settingsRead.error.code})`);
   const stopped = Boolean((settingsRead.data as { outreach_stopped?: boolean } | null)?.outreach_stopped);
+  const stops = rows(stopRead, "load the stopped address sources") as StopRead[];
   const domains = rows(domainRead, "load the domains") as { id: number; domain: string }[];
   const today = new Map((rows(todayRead, "load today's sends") as TodayRead[]).map((t) => [t.mailbox_id, t]));
   const seeds = new Map<number, SeedRead>();
@@ -110,8 +121,8 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
       id: b.id, domainId: b.domain_id, address: b.address, name: `${b.first_name} ${b.last_name}`, connected: b.status === "connected", readable: b.readable,
       pausedReason: b.paused_reason, pausedAt: date(b.paused_at), cap: b.cap_today, rampCap: b.ramp_cap, rampAt: date(b.ramp_at), rampHeld: b.ramp_held as RampHeld | null,
       connectedAt: date(b.connected_at), slowedUntil: date(b.slowed_until), slowedReason: b.slowed_reason as SlowReason | null, signals: b.signals,
-      sentToday: t?.sent_today ?? 0, held: t?.held ?? [], nextAt: t?.next_at ?? null,
-      seed: seed ? { sentAt: new Date(seed.sent_at), passed: seed.passed, majorSpam: seed.major_spam, spam: seed.spam } : null,
+      sentToday: t?.sent_today ?? 0, room: t?.room ?? 0, held: t?.held ?? [], nextAt: t?.next_at ?? null,
+      seed: seed ? { sentAt: new Date(seed.sent_at), passed: seed.passed, majorSpam: seed.major_spam, spam: seed.spam } : null, seedRequired: t?.seed_required ?? false,
     };
   });
   const connected = boxes.filter((b) => b.connected);
@@ -128,6 +139,7 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
     held: w.sent_by && w.held && w.held !== "WAITING_FOR_SEND"
       ? `${w.held === "OB011" && w.paused ? pausedWords(w.paused) : reasonText(w.held)}${w.held_until ? ` (until ${formatDateTime(w.held_until, zone)})` : ""}`
       : null,
+    ends: w.ends_at ? `Unless it goes, its run ends ${formatDateTime(w.ends_at, zone)}, 5 business days after it was held.` : null,
     canSend: w.can_send,
     failed: w.failed ? reasonText(w.failed) : null,
     from: w.mailbox ?? "No mailbox yet",
@@ -182,13 +194,15 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
       {domains.map((d) => {
         const mine = connected.filter((b) => b.domainId === d.id);
         if (mine.length === 0) return null;
-        const g1 = gates.find((g) => g.domain_id === d.id && g.gate === 1);
+        const g1 = gates.filter((g) => g.domain_id === d.id && g.gate === 1).sort((a, b) => b.round - a.round);
         const g2 = gates.find((g) => g.domain_id === d.id && g.gate === 2);
-        const one = gate1View(g1 ?? { result: "pending", counts: { sends: 0 }, decided_at: null }, zone);
-        const two = g2 && g1?.result === "pass" ? gate2View(g2, zone) : null;
+        const domainStops = stops.filter((s) => s.domain_id === d.id);
+        const one = gate1View(g1, zone, domainStops);
+        const two = g2 && one.chip ? gate2View(g2, zone) : null;
+        // Move's targets: healthy mailboxes on the domain with room today under their own cap (the database's rule, outreach_mailbox_room)
         const healthyTargets = (from: number) => mine
-          .filter((b) => b.id !== from && b.readable && b.pausedReason === null && !(b.slowedUntil && b.slowedUntil > now) && b.cap - b.sentToday > 0 && b.address)
-          .map((b) => ({ id: b.id, address: b.address! }));
+          .filter((b) => b.id !== from && b.readable && b.pausedReason === null && !(b.slowedUntil && b.slowedUntil > now) && b.room > 0 && b.address)
+          .map((b) => ({ id: b.id, address: b.address!, room: b.room }));
         return (
           <section key={d.id} aria-labelledby={`domain-${d.id}`} className="card flex min-w-0 flex-col">
             <div className="flex flex-wrap items-center gap-2 px-5 pt-4 pb-3 max-md:px-4">
@@ -232,11 +246,16 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
                       <p className="flex flex-wrap items-start gap-x-2 gap-y-1 text-sm">
                         <TrendingUp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info" />
                         <span className="min-w-0 flex-1">{v.ramp}</span>
-                        {v.seedDue && (
-                          <Link href={`/clients/${clientId}/settings/sending#seed-tests-title`} className="font-medium underline underline-offset-2">Seed test due: record it</Link>
-                        )}
                       </p>
                     )}
+                    <p className="flex flex-wrap items-start gap-x-2 gap-y-1 text-sm">
+                      <FlaskConical aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">{`${v.seed}.`}</span>
+                      {v.seedDue && (
+                        <Link href={`/clients/${clientId}/settings/sending#seed-tests-title`} className="font-medium underline underline-offset-2">Seed test due: record it</Link>
+                      )}
+                    </p>
+                    {!v.paused && b.held.length > 0 && <p className="meta">{heldEndWords(b, zone)}</p>}
                     {v.paused && (
                       <Panel tone="danger" icon={<Pause className="size-4" />}>
                         <p>{v.paused}</p>
@@ -266,15 +285,17 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
               })}
             </ul>
             <div className="flex min-w-0 flex-col gap-3 border-t bg-secondary/30 px-5 py-4 max-md:px-4">
-              {one.failed ? (
-                <Panel tone="danger" icon={<Flag className="size-4" />}><p>{one.failed}</p></Panel>
-              ) : !one.chip ? (
+              {domainStops.filter((s) => s.reason === "bounces").map((s) => (
+                <Panel key={s.address_source} tone="warning" icon={<CircleAlert className="size-4" />}><p>{stopWords(s, zone)}</p></Panel>
+              ))}
+              {one.failed && <Panel tone="danger" icon={<Flag className="size-4" />}><p>{one.failed}</p></Panel>}
+              {one.failed && !one.again ? null : !one.chip ? (
                 <>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h3 className="flex items-center gap-1.5 font-semibold"><Flag aria-hidden="true" className="size-4" />{one.title}</h3>
-                    <span className="meta">{g1 ? `Checked daily; last ${formatDateTime(g1.checked_at, zone)}` : "Checked daily"}</span>
+                    <span className="meta">{g1[0] ? `Checked daily; last ${formatDateTime(g1[0].checked_at, zone)}` : "Checked daily"}</span>
                   </div>
-                  <Bar value={Number(g1?.counts.sends ?? 0)} of={200} label={one.title} />
+                  <Bar value={Number((one.again ? g1.find((g) => g.round === 2) : g1[0])?.counts.sends ?? 0)} of={200} label={one.title} />
                   <Conditions list={one.conditions} />
                   <p className="meta">Gate 1 checks deliverability only. Replies are judged at Gate 2, after 1,000 sends.</p>
                 </>

@@ -1,8 +1,9 @@
 // Task R6c-4 (lead engine spec rev 8 "Deliverability plan": thresholds as counts and the self-pause table; "Today's sends": health in words;
 // EN428 C9, C32): from a mailbox's signals, whether it goes on, slows (half its cap for 7 days) or pauses (a person resumes it), and what the
 // health job writes for it (planHealth: cap_today, the ramp, the slow, a pause). The job never touches send_gate: R6c-3's gate reads cap_today
-// and paused_reason. The signals come from the database (outreach_health_read): hard bounces are failed *_BOUNCED sends, so a send refused
-// for Gmail's daily limit or a rate limit is never one; stops are stop replies plus unsubscribes (C226), one per person.
+// and paused_reason. The signals come from the database (outreach_health_read): a bounce is recorded on its send (bounce_code *_BOUNCED for
+// a hard one; fix round 1, Ruling EN463 D2), which stays a send, so a send refused for Gmail's daily limit or a rate limit is never one; stops
+// are stop replies plus unsubscribes (C226), one per person.
 import { capFor, type RampHeld, rampStep } from "./ramp";
 
 const DAY_MS = 86_400_000;
@@ -95,7 +96,7 @@ export function healthLabel(word: HealthWord, at: { day: number; cap: number; sl
   switch (word) {
     case "not_connected": return "Not connected yet";
     case "warming_up": return `Warming up, day ${at.day} of 14`;
-    case "ramping": return `Ramping: ${at.cap} a day`;
+    case "ramping": return at.cap === 0 ? "Ramp held at 0 a day" : `Ramping: ${at.cap} a day`; // EN463 D13: past the warm-up, held at 0
     case "healthy": return "Healthy";
     case "slowed": return `Slowed: ${at.slowedReason ? SLOW_WORDS[at.slowedReason] : "signals"}`;
     case "paused": return "Paused: needs you";
@@ -141,6 +142,7 @@ export type HealthRow = {
   slowedUntil: Date | null;
   slowedReason: SlowReason | null;
   gateFailed: boolean;
+  seedRequired: boolean; // gate 1 failed on a spam signal and no seed test passed since (EN463 D3)
   signals: RawSignals;
 };
 export type HealthPlan = {
@@ -159,8 +161,8 @@ const iso = (d: Date | null) => (d === null ? null : d.toISOString());
 
 /**
  * What the health job writes for one connected mailbox now: a pause the signals call for (once; a standing pause keeps its reason), the lift
- * of a records pause once they pass (every other pause needs a person), a slow of 7 days (one running keeps its end), the ramp's step, and
- * cap_today from them.
+ * of a records pause once they pass (every other pause needs a person; fix round 1, Ruling EN463 D1: a lift hands over at once to a pause the
+ * signals call for, so the cap stays 0), a slow of 7 days (one running keeps its end), the ramp's step, and cap_today from them.
  */
 export function planHealth(m: HealthRow, now: Date): HealthPlan {
   const r = m.signals;
@@ -171,8 +173,8 @@ export function planHealth(m: HealthRow, now: Date): HealthPlan {
     spamRate: r.spam_rate === null ? null : Number(r.spam_rate), googleWarning: r.google_warning, dnsFailing: r.dns_failing,
   };
   const d = decide(s);
-  const pause = d.action === "pause" && !m.paused ? { kind: d.reason as PauseKind, reason: pauseWords(d.reason as PauseKind, s) } : null;
   const clear = m.paused && m.pausedKind === "dns" && !s.dnsFailing;
+  const pause = d.action === "pause" && (!m.paused || clear) ? { kind: d.reason as PauseKind, reason: pauseWords(d.reason as PauseKind, s) } : null;
   const paused = (m.paused && !clear) || pause !== null;
   const running = m.slowedUntil !== null && m.slowedUntil > now;
   let slowedUntil = running ? m.slowedUntil : null;
@@ -184,7 +186,7 @@ export function planHealth(m: HealthRow, now: Date): HealthPlan {
   // a clean previous week: nothing calls for a slow or a pause now, and no slow ran in the last 7 days
   const clean = d.action === "none" && !(m.slowedUntil !== null && m.slowedUntil.getTime() > now.getTime() - THRESHOLDS.slowDays * DAY_MS);
   const ramp = rampStep({ connectedAt: m.connectedAt, rampCap: m.rampCap, rampAt: m.rampAt }, now, {
-    clean, gateFailed: m.gateFailed, noReplies: s.sends150 >= THRESHOLDS.noRepliesSends && s.replies150 === 0,
+    clean, gateFailed: m.gateFailed, seedRequired: m.seedRequired, noReplies: s.sends150 >= THRESHOLDS.noRepliesSends && s.replies150 === 0,
     seed: s.seed && { sentAt: s.seed.sentAt, passed: s.seed.passed, majorSpam: s.seed.majorSpam },
   });
   const cap = capFor({ connectedAt: m.connectedAt, readable: m.readable, pausedReason: paused ? "paused" : null, rampCap: ramp.rampCap, slowedUntil }, now);

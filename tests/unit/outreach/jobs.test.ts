@@ -261,20 +261,20 @@ test("the gates job: gate 1 from 200 sends, gate 2 from 1,000 with the cohort ma
   const applied: { domain: number; gate: number; result: string; counts: Record<string, unknown> }[] = [];
   const old = "2026-09-01T14:00:00Z";
   const reads = [
-    { client_id: 1, domain_id: 10, zone: "America/New_York", sends: 150, decided: [], checked_at: null, cohort: [],
-      gate1: { sends: 150, bounces: { paid: 11 }, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
-    { client_id: 1, domain_id: 11, zone: "America/New_York", sends: 1200, decided: [1], checked_at: null,
+    { client_id: 1, domain_id: 10, zone: "America/New_York", sends: 150, gate1_round: 1, decided: [], checked_at: null, cohort: [],
+      gate1: { sends: 150, last_at: null, bounces: { paid: 11 }, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
+    { client_id: 1, domain_id: 11, zone: "America/New_York", sends: 1200, gate1_round: null, decided: [1], checked_at: null,
       gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
       cohort: [{ contact_id: 1, last_at: old, positive: true, booked: true }, { contact_id: 2, last_at: old, positive: true, booked: false }] },
-    { client_id: 1, domain_id: 12, zone: "America/New_York", sends: 1000, decided: [1], checked_at: null,
+    { client_id: 1, domain_id: 12, zone: "America/New_York", sends: 1000, gate1_round: null, decided: [1], checked_at: null,
       gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
       cohort: [{ contact_id: 3, last_at: old, positive: true, booked: true }, { contact_id: 4, last_at: null, positive: true, booked: false }] },
-    { client_id: 1, domain_id: 13, zone: "America/New_York", sends: 999, decided: [1], checked_at: null,
+    { client_id: 1, domain_id: 13, zone: "America/New_York", sends: 999, gate1_round: null, decided: [1], checked_at: null,
       gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
       cohort: [{ contact_id: 5, last_at: old, positive: true, booked: true }, { contact_id: 6, last_at: old, positive: true, booked: false }] },
-    { client_id: 1, domain_id: 14, zone: "America/New_York", sends: 300, decided: [1, 2], checked_at: null, cohort: [], gate1: { sends: 200, bounces: {} } },
-    { client_id: 1, domain_id: 15, zone: "America/New_York", sends: 300, decided: [2], checked_at: null, cohort: [],
-      gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
+    { client_id: 1, domain_id: 14, zone: "America/New_York", sends: 300, gate1_round: null, decided: [1, 2], checked_at: null, cohort: [], gate1: { sends: 200, bounces: {} } },
+    { client_id: 1, domain_id: 15, zone: "America/New_York", sends: 300, gate1_round: 1, decided: [2], checked_at: null, cohort: [],
+      gate1: { sends: 200, last_at: "2026-10-20T15:00:00Z", bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
   ];
   const admin = {
     rpc: async (name: string, args: Record<string, unknown>) => {
@@ -286,4 +286,98 @@ test("the gates job: gate 1 from 200 sends, gate 2 from 1,000 with the cohort ma
   await JOBS.gates!.run(admin, new Date("2026-10-27T11:05:00Z"), Date.now() + 60_000);
   expect(applied.map((a) => `${a.domain}:${a.gate}:${a.result}`)).toEqual(["10:1:pending", "10:2:pending", "11:2:pass", "12:2:pending", "13:2:pending", "15:1:pass"]);
   expect(applied.find((a) => a.domain === 12 && a.gate === 2)!.counts).toMatchObject({ sends: 1000, cohort: 2, ready: 1, waiting: 1, positive: 2, booked: 1, judged_on: null });
+});
+
+// ---------------------------------------------------------------- fix round 1 (Ruling EN463)
+
+// Q5 and D3: gate 1 waits 2 business days after its round's 200th send, then judges that round; after a failure the read gives round 2
+test("the gates job judges gate 1's round 2 business days after its 200th send", async () => {
+  const applied: string[] = [];
+  const gate1 = (lastAt: string) => ({ sends: 200, last_at: lastAt, bounces: { paid: 12 }, spam_replies: 0, spam_rate: null, major_seed_spam: 0 });
+  const reads = [
+    { client_id: 1, domain_id: 20, zone: "America/New_York", sends: 200, gate1_round: 1, decided: [], checked_at: null, cohort: [], gate1: gate1("2026-10-26T15:00:00Z") },
+    { client_id: 1, domain_id: 21, zone: "America/New_York", sends: 420, gate1_round: 2, decided: [], checked_at: null, cohort: [], gate1: gate1("2026-10-22T15:00:00Z") },
+  ];
+  const admin = {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      if (name === "outreach_gates_read") return { data: reads, error: null };
+      if (name === "outreach_gate_apply" && args.p_gate === 1) applied.push(`${args.p_domain_id}:${args.p_round}:${args.p_result}:${(args.p_counts as { judged_on: string }).judged_on}`);
+      return { data: null, error: null };
+    },
+  } as unknown as Admin;
+  await JOBS.gates!.run(admin, new Date("2026-10-27T11:05:00Z"), Date.now() + 60_000);
+  expect(applied).toEqual(["20:1:pending:2026-10-28T15:00:00.000Z", "21:2:fail:2026-10-26T15:00:00.000Z"]);
+});
+
+type Call = { name: string; args: Record<string, unknown> };
+function healthAdmin(over: Record<string, (args: Record<string, unknown>) => { data: unknown; error: { code: string } | null }> = {}) {
+  const calls: Call[] = [];
+  const read = [
+    { client_id: 1, mailbox_id: 100, domain_id: 10, domain: "a.example", connected_at: "2026-08-01T14:00:00Z", readable: true, paused: false, paused_kind: null, ramp_cap: 25,
+      ramp_at: "2026-09-01T14:00:00Z", slowed_until: null, slowed_reason: null, health_checked_at: null, gate_failed: false, seed_required: false, read_at: "2026-10-27T12:45:00Z",
+      signals: { sends: 100, bounces: 0, stops: 0, spam_replies: 0, sends150: 100, replies150: 3, seed: null, spam_rate: null, google_warning: false, dns_failing: false } },
+    { client_id: 1, mailbox_id: 200, domain_id: 20, domain: "b.example", connected_at: "2026-08-01T14:00:00Z", readable: true, paused: false, paused_kind: null, ramp_cap: 25,
+      ramp_at: "2026-09-01T14:00:00Z", slowed_until: null, slowed_reason: null, health_checked_at: null, gate_failed: false, seed_required: false, read_at: "2026-10-27T12:45:00Z",
+      signals: { sends: 100, bounces: 6, stops: 0, spam_replies: 0, sends150: 100, replies150: 3, seed: null, spam_rate: null, google_warning: false, dns_failing: false } },
+  ];
+  const answers: Record<string, (args: Record<string, unknown>) => { data: unknown; error: { code: string } | null }> = {
+    outbound_held_end: () => ({ data: 0, error: null }),
+    outreach_source_stops_apply: () => ({ data: 1, error: null }),
+    outreach_recheck_due: () => ({ data: [{ client_id: 1, lead_id: 7, email: "a@gone.example" }, { client_id: 1, lead_id: 8, email: "b@fine.example" },
+      { client_id: 1, lead_id: 9, email: "c@slow.example" }], error: null }),
+    outreach_recheck_record: () => ({ data: null, error: null }),
+    outreach_health_read: () => ({ data: read, error: null }),
+    sender_domain_checked: () => ({ data: null, error: null }),
+    sender_domain_links_checked: () => ({ data: null, error: null }),
+    sender_health_apply: () => ({ data: true, error: null }),
+    outreach_warning_fallback: () => ({ data: false, error: null }),
+    ...over,
+  };
+  const admin = { rpc: async (name: string, args: Record<string, unknown>) => (calls.push({ name, args }), (answers[name] ?? (() => ({ data: null, error: null })))(args)) };
+  return { admin: admin as unknown as Admin, calls };
+}
+const dnsChecks = vi.hoisted(() => ({ checkDomainRecords: vi.fn(async () => ({ mx: true, spf: true, dkim: true, dmarc: "none" })), checkLinkAlias: vi.fn(async () => true) }));
+vi.mock("@/lib/outreach/dns-check", () => dnsChecks);
+const mxDns = {
+  resolveMx: async (host: string) => {
+    if (host === "slow.example") throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
+    return host === "gone.example" ? [] : [{ exchange: "mx." + host, priority: 10 }];
+  },
+  resolve4: async () => [], resolve6: async () => [],
+};
+
+test("D9: one domain's failed save is logged and the run goes on to the other domains and every mailbox write", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { checkHealth } = await import("@/lib/outreach/jobs/health");
+  const { admin, calls } = healthAdmin({ sender_domain_checked: (a) => ({ data: null, error: a.p_domain_id === 10 ? { code: "23503" } : null }) });
+  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns });
+  expect(report).toMatchObject({ domains: 1, checked: 2, paused: 1, failed: 1 });
+  expect(calls.filter((c) => c.name === "sender_health_apply").map((c) => c.args.p_mailbox_id)).toEqual([100, 200]);
+  expect(log.mock.calls).toContainEqual(["domain check failed", { code: "DB_23503", clientId: 1, domainId: 10 }]);
+});
+
+test("D10: each write carries its read's time, and one the database skips (a newer Resume) is not counted", async () => {
+  const { checkHealth } = await import("@/lib/outreach/jobs/health");
+  const { admin, calls } = healthAdmin({ sender_health_apply: (a) => ({ data: a.p_mailbox_id !== 200, error: null }) });
+  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns });
+  expect(calls.filter((c) => c.name === "sender_health_apply").map((c) => (c.args.p_health as { read_at: string }).read_at)).toEqual(["2026-10-27T12:45:00Z", "2026-10-27T12:45:00Z"]);
+  expect(report).toMatchObject({ checked: 1, paused: 0 });
+});
+
+test("D3: the standing source rule runs, and a stopped source's addresses are re-checked by DNS: no mail exchanger ends it, no answer waits", async () => {
+  const { checkHealth } = await import("@/lib/outreach/jobs/health");
+  const { admin, calls } = healthAdmin();
+  const report = await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns });
+  expect(calls.find((c) => c.name === "outreach_source_stops_apply")!.args).toEqual({ p_at: "2026-10-27T12:45:00.000Z" });
+  expect(calls.filter((c) => c.name === "outreach_recheck_record").map((c) => c.args)).toEqual([
+    { p_client_id: 1, p_lead_id: 7, p_ok: false }, { p_client_id: 1, p_lead_id: 8, p_ok: true },
+  ]);
+  expect(report).toMatchObject({ sourcesStopped: 1, rechecked: 2 });
+});
+
+test("D8: each account's Google-warning fallback runs every health run, through its own scope", async () => {
+  const { checkHealth } = await import("@/lib/outreach/jobs/health");
+  const { admin, calls } = healthAdmin({ outreach_warning_fallback: () => ({ data: true, error: null }) });
+  expect(await checkHealth(admin, new Date("2026-10-27T12:45:00Z"), undefined, { dns: mxDns })).toMatchObject({ lowered: 1 });
+  expect(calls.filter((c) => c.name === "outreach_warning_fallback").map((c) => c.args)).toEqual([{ p_client_id: 1 }]);
 });
