@@ -66,3 +66,8 @@ export const AUDIT_SITE_MOCK_URL = `http://127.0.0.1:${AUDIT_SITE_MOCK_PORT}`;
 // e2e run never reaches Google's Places API. Clear of 3100, 4691-4699, 553xx and 543xx.
 export const PLACES_MOCK_PORT = parsePort(process.env.PLACES_MOCK_PORT, 4690, "PLACES_MOCK_PORT");
 export const PLACES_MOCK_URL = `http://127.0.0.1:${PLACES_MOCK_PORT}`;
+
+// The port of the DNS stand-in (tests/integration/mocks/dns.ts, Task R6c-2): the app is started with DNS_BASE_URL pointing at it, so an e2e
+// run never looks up a real domain's records. Clear of 3100, 4690-4699, 553xx and 543xx.
+export const DNS_MOCK_PORT = parsePort(process.env.DNS_MOCK_PORT, 4689, "DNS_MOCK_PORT");
+export const DNS_MOCK_URL = `http://127.0.0.1:${DNS_MOCK_PORT}`;

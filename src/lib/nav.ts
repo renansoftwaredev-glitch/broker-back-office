@@ -191,6 +191,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     ],
   },
   {
+    label: "Prospecting",
+    pages: [
+      // Task R6c-2: Trifecta's own account's outreach domains and mailboxes (an ai-agency account; the database refuses any other, OB001)
+      { slug: "sending", label: "Sending", does: "Where prospecting email comes from: the outreach domains, their mailboxes and what each may send.", packs: ["ai-agency"] },
+    ],
+  },
+  {
     label: "Payments",
     pages: [
       { slug: "payments", label: "Payment providers", does: "Which account takes payments, and what invoices say by default.", admin: true },

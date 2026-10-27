@@ -246,9 +246,13 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task R6b-1 (EN424): the company-facts loader refuses a sending name with a listed word; R6c-3's send gate raises it too
   OB020: "Prospecting email needs a sending name with none of the restricted words. Check Settings → Data sources.",
   // Task R6b-2 (EN428 C5): outreach_draft_approve refuses an email that has not passed both checks; the generic approval refuses a
-  // prospecting email, which is approved where both checks show. The next free code is OB026.
+  // prospecting email, which is approved where both checks show.
   OB024: "This email can be approved once it passes the Rules check and the Fact check.",
   OB025: "Approve prospecting emails on the Prospecting page, where both checks show.",
+  // Task R6c-2 (spec "Sending setup", the tenancy decision): the outreach domains and mailboxes on Settings → Sending. The next free code is OB029.
+  OB026: "Connect mailboxes once the domain's records pass. Check the records again after adding them.",
+  OB027: "Prospecting email never goes out from the account's main email domain. Add a separate domain for it.",
+  OB028: "This domain has mailboxes, so it stays.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

@@ -38,6 +38,7 @@ export default defineConfig({
       ANTHROPIC_BASE_URL: "http://127.0.0.1:9", // Task R4b-3: a test that wants the AI hands runAiStep a fake client
       OVERTURE_BASE_URL: "http://127.0.0.1:9", // Task R6a-2: outreach-imports.test.ts points it at a local folder (mocks/outreach-data.ts)
       LICENCE_BASE_URL: "http://127.0.0.1:9", // Task R6a-2: and this at its licence-file mock
+      DNS_BASE_URL: "http://127.0.0.1:9", // Task R6c-2: outreach-mailboxes.test.ts points it at its DNS stand-in (mocks/dns.ts)
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",
     },

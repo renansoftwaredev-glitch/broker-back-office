@@ -118,8 +118,8 @@ describe("menuHome", () => {
 });
 
 describe("settings", () => {
-  it("has the seven groups of the direction", () => {
-    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
+  it("has the seven groups of the direction, and Prospecting (Task R6c-2)", () => {
+    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
   });
   it("lists every settings route once", () => {
     const slugs = SETTINGS_GROUPS.flatMap((g) => g.pages.map((p) => p.slug)).sort();
@@ -142,5 +142,8 @@ describe("settings", () => {
     expect(funding).not.toContain("ai-replies"); // Task R4c-2: never for funding and credit repair
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("phone-numbers");
     expect(settingsFor({ admin: true, packKey: null }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("phone-numbers");
+    // Task R6c-2: Sending is the ai-agency pack's (Trifecta's own account prospects); every member who reaches it reads it
+    expect(staff).not.toContain("sending");
+    expect(settingsFor({ admin: false, packKey: "ai-agency" }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("sending");
   });
 });

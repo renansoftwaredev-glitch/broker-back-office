@@ -46,6 +46,9 @@ export const TEST_OVERRIDES = {
   OVERTURE_BASE_URL: { vendor: "Overture Maps import", origins: [] },
   // Task R6a-2: the licence files: Florida DBPR's downloads, TSBPE's lists and the Texas Open Data Portal (TDLR); tests point all three at one mock
   LICENCE_BASE_URL: { vendor: "licence file import", origins: ["https://www2.myfloridalicense.com", "https://tsbpe.texas.gov", "https://data.texas.gov"] },
+  // Task R6c-2: an outreach domain's records are looked up through node:dns in production (no address to name here); tests and the e2e run
+  // point the check at a stand-in that answers as Google Public DNS's JSON API (tests/integration/mocks/dns.ts)
+  DNS_BASE_URL: { vendor: "DNS record check", origins: [] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;
 export type OverrideName = keyof typeof TEST_OVERRIDES;
 

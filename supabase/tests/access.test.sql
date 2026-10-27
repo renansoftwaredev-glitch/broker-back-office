@@ -266,6 +266,9 @@ insert into outbound_seen (client_id, key_kind, key_hash, lead_id, reason) selec
 -- Task R6b-1: a lead's first-email check (written by outreach_check_save only)
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result)
   select client_id, id, 'draft', 1, 1, repeat('a', 64), '{}', 'Trifecta', 'passed' from outbound_leads;
+-- Task R6c-2: an outreach domain and a mailbox on it (written by the sender_* functions and the service role only)
+insert into sender_domains (client_id, domain) select id, 'outreach' || id || '.example' from clients;
+insert into sender_mailboxes (client_id, domain_id, first_name, last_name) select client_id, id, 'Dana', 'Reyes' from sender_domains;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

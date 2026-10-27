@@ -1,0 +1,157 @@
+// Task R6c-2 (spec "Sending setup", the tenancy decision; EN426; EN428 C9, C32): the outreach mailboxes. Each is a real person's mailbox in the
+// separate outreach workspace, connected through that workspace's own Internal app with both gmail.send and gmail.readonly (the Settings →
+// Sending page's "Connect a mailbox"); its refresh token is the Vault secret mbx_<client>_<id>, read for one call and never logged. It may
+// send only while connected and readable (bounces and stop replies arrive there; R6d-1's poll keeps `readable`), and never while paused.
+// Gmail's profile, read once at connect, proves the app can read it and gives the history cursor: GET /gmail/v1/users/me/profile
+// ({emailAddress, messagesTotal, threadsTotal, historyId}; gmail.readonly is one of its scopes; developers.google.com/workspace/gmail/api/
+// reference/rest/v1/users/getProfile, read 2026-10-26). Every send carries the one-click unsubscribe pair of RFC 8058 3.1 ("List-Unsubscribe"
+// with one HTTPS URI, "List-Unsubscribe-Post: List-Unsubscribe=One-Click"); Gmail signs them with the domain's DKIM key (section 4).
+// Failures leave as codes; no token, address or Google's words reach an error or a log.
+import "server-only";
+import { randomUUID } from "node:crypto";
+import { DbError, ProviderError } from "@/lib/automation/errors";
+import { buildMime, GMAIL_MAX_RAW, gmailError } from "@/lib/connectors/google/gmail";
+import { accessFromRefresh, exchangeGoogleCode, googleAuthUrl, googleRedirectUri, googleUrl } from "@/lib/connectors/google/oauth";
+import { providerFetch } from "@/lib/connectors/http";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { bannedWordIn } from "./words";
+
+const GMAIL = "https://gmail.googleapis.com";
+/** The OAuth state's provider key for a mailbox connect (private.oauth_states.provider). */
+export const OUTREACH_PROVIDER = "outreach";
+/** The Internal app's two scopes: send, and read (bounces, stops and replies arrive in the mailbox). */
+export const OUTREACH_SCOPES = { send: "https://www.googleapis.com/auth/gmail.send", read: "https://www.googleapis.com/auth/gmail.readonly" } as const;
+
+// The state's one scope key names the mailbox it connects (oauth_states keeps the app's keys; "mailbox_<id>" fits their pattern).
+export const mailboxStateKey = (mailboxId: number): string => `mailbox_${mailboxId}`;
+const mailboxOfState = (keys: readonly string[]): number | null => {
+  const match = keys.length === 1 ? /^mailbox_([1-9][0-9]{0,17})$/.exec(keys[0]!) : null;
+  return match ? Number(match[1]) : null;
+};
+
+/** The word of OB_WORDS_FL a sender's name holds (EN424: the name is in every email's intro and footer), without its "*", or null. */
+export function senderNameWord(name: string): string | null {
+  return bannedWordIn(name)?.replace(/\*$/, "") ?? null;
+}
+
+/** The outreach workspace's sign-in page for this state, asking for both scopes (the address comes with the token answer). */
+export const mailboxAuthUrl = (state: string): string => googleAuthUrl(state, [OUTREACH_SCOPES.send, OUTREACH_SCOPES.read], googleRedirectUri(), "outreach");
+
+/** How a mailbox connect ended: the callback's ?connected=mailbox or ?error=<kind> on Settings → Sending. */
+export type MailboxConnectOutcome = "connected" | "state" | "denied" | "no_refresh_token" | "admin" | "scopes" | "domain" | "address" | "in_use" | "unreadable" | "google";
+
+const codeOf = (error: unknown): string => (error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "unknown"}` : "UNEXPECTED");
+const lower = (address: string) => address.trim().toLowerCase();
+
+// Gmail's profile with an access token: the mailbox's address and its history cursor; null when Gmail did not answer with them.
+async function readProfile(token: string): Promise<{ address: string; historyId: string } | null> {
+  const response = await providerFetch("gmail", googleUrl(GMAIL, "/gmail/v1/users/me/profile"), { method: "GET", headers: { authorization: `Bearer ${token}`, accept: "application/json" } });
+  const profile = (await response.json().catch(() => null)) as { emailAddress?: unknown; historyId?: unknown } | null;
+  return typeof profile?.emailAddress === "string" && typeof profile.historyId === "string" && /^[0-9]{1,20}$/.test(profile.historyId)
+    ? { address: lower(profile.emailAddress), historyId: profile.historyId }
+    : null;
+}
+
+/**
+ * The callback's half of a mailbox connect (GET /api/oauth/google/callback, a state with provider "outreach"), for the client of `db` (the
+ * service role through scopedDb, after the member's own state was taken): Google's answer, the code for a refresh token of the outreach
+ * app, both scopes granted, a verified address on the mailbox's own domain (a connected mailbox reconnects as its own address only), one
+ * read of Gmail's profile as that address; then the token into Vault and the mailbox marked connected and readable. Nothing is kept on any
+ * failure before the token. Logs carry a code and the client id only.
+ */
+export async function finishMailboxConnect(
+  db: ScopedDb,
+  clientId: number,
+  input: { keys: readonly string[]; code: string | null; denied: boolean; userId: string },
+): Promise<MailboxConnectOutcome> {
+  const mailboxId = mailboxOfState(input.keys);
+  if (mailboxId === null) return "state";
+  if (input.denied) return "denied";
+  if (!input.code) return "google";
+  const fail = (outcome: MailboxConnectOutcome, error: unknown): MailboxConnectOutcome => {
+    console.error("mailbox connect: not connected", { code: codeOf(error), clientId });
+    return outcome;
+  };
+
+  const { data: row, error: readError } = await db.select("sender_mailboxes", "address, sender_domains(domain)").eq("id", mailboxId).maybeSingle();
+  if (readError) return fail("google", new DbError("read the mailbox", readError.code));
+  const box = row as { address: string | null; sender_domains: { domain: string } | null } | null;
+  if (!box?.sender_domains) return "state";
+
+  let exchanged: Awaited<ReturnType<typeof exchangeGoogleCode>>;
+  try {
+    exchanged = await exchangeGoogleCode(input.code, googleRedirectUri(), "outreach");
+  } catch (error) {
+    const code = codeOf(error);
+    return fail(code === "GOOGLE_NO_REFRESH_TOKEN" ? "no_refresh_token" : code === "GOOGLE_ADMIN_BLOCKED" ? "admin" : "google", error);
+  }
+  if (!exchanged.scopes.includes(OUTREACH_SCOPES.send) || !exchanged.scopes.includes(OUTREACH_SCOPES.read)) return "scopes";
+  const address = exchanged.email ? lower(exchanged.email) : null;
+  if (!address) return "google";
+  if (address.slice(address.lastIndexOf("@") + 1) !== box.sender_domains.domain) return "domain";
+  if (box.address !== null && box.address !== address) return "address";
+
+  let profile: { address: string; historyId: string } | null;
+  try {
+    profile = await readProfile(exchanged.accessToken);
+  } catch (error) {
+    return fail("unreadable", error);
+  }
+  if (profile?.address !== address) return "unreadable";
+
+  const stored = await db.rpc("sender_mailbox_secret_store", { p_mailbox_id: mailboxId, p_secret: exchanged.refreshToken });
+  if (stored.error) return fail("google", new DbError("store the mailbox's token", stored.error.code));
+  const connected = await db.rpc("sender_mailbox_connected", { p_mailbox_id: mailboxId, p_address: address, p_history_id: profile.historyId, p_user: input.userId });
+  if (connected.error?.code === "23505") return "in_use";
+  if (connected.error) return fail("google", new DbError("mark the mailbox connected", connected.error.code));
+  return "connected";
+}
+
+/** An outreach email: one recipient, plain text (the footer is the body's last paragraph), and the lead's one-click unsubscribe address. */
+export type OutgoingEmail = { to: string; subject: string; body: string; unsubscribeUrl: string };
+
+/**
+ * Sends `email` from the mailbox `mailboxId` of the client of `db`, with that mailbox's own token (read from Vault for this call), From its
+ * person's name and its address, and the two unsubscribe headers. Refused before anything leaves: a mailbox that is not this client's or not
+ * connected (MAILBOX_NOT_CONNECTED, 401), one the app cannot read (MAILBOX_UNREADABLE, 401), a paused one (MAILBOX_PAUSED), an unsubscribe
+ * address that is not one https address (MAILBOX_BAD_MESSAGE, 400). The caps, the window and the content rules are the gate's (R6c-3).
+ */
+export async function sendFromMailbox(db: ScopedDb, mailboxId: number, email: OutgoingEmail): Promise<{ providerId: string }> {
+  const { data, error } = await db.select("sender_mailboxes", "address, first_name, last_name, status, readable, paused_reason").eq("id", mailboxId).maybeSingle();
+  if (error) throw new DbError("read the mailbox", error.code);
+  const box = data as { address: string | null; first_name: string; last_name: string; status: string; readable: boolean; paused_reason: string | null } | null;
+  if (box?.status !== "connected" || !box.address) throw new ProviderError("MAILBOX_NOT_CONNECTED", 401, false, null);
+  if (!box.readable) throw new ProviderError("MAILBOX_UNREADABLE", 401, false, null);
+  if (box.paused_reason !== null) throw new ProviderError("MAILBOX_PAUSED", null, false, null);
+  const link = URL.canParse(email.unsubscribeUrl) ? new URL(email.unsubscribeUrl) : null;
+  if (link?.protocol !== "https:" || link.href !== email.unsubscribeUrl) throw new ProviderError("MAILBOX_BAD_MESSAGE", 400, false, null);
+
+  let raw: string;
+  try {
+    raw = buildMime({
+      from: box.address,
+      fromName: `${box.first_name} ${box.last_name}`,
+      to: email.to,
+      subject: email.subject,
+      body: email.body,
+      headers: { "List-Unsubscribe": `<${email.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+    });
+  } catch {
+    throw new ProviderError("MAILBOX_BAD_MESSAGE", 400, false, null);
+  }
+  if (raw.length > GMAIL_MAX_RAW) throw new ProviderError("MESSAGE_TOO_LARGE", 400, false, null);
+
+  const { data: secret, error: secretError } = await db.rpc("sender_mailbox_secret_read", { p_mailbox_id: mailboxId });
+  if (secretError) throw new DbError("read the mailbox's token", secretError.code);
+  if (!secret) throw new ProviderError("MAILBOX_NOT_CONNECTED", 401, false, null);
+  const token = await accessFromRefresh(secret, "outreach");
+  const response = await providerFetch(
+    "gmail",
+    googleUrl(GMAIL, "/gmail/v1/users/me/messages/send"),
+    { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ raw }) },
+    { mapError: gmailError },
+  );
+  const answer = (await response.json().catch(() => null)) as { id?: unknown } | null;
+  // accepted; an answer without an id still went, so it is recorded under an id of ours (as the client's own Gmail sender does)
+  return { providerId: typeof answer?.id === "string" && answer.id ? answer.id : `gmail-${randomUUID()}` };
+}

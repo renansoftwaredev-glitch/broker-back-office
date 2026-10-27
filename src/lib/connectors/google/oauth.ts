@@ -22,15 +22,22 @@ export function googleUrl(origin: string, path: string): string {
   return `${base || origin}${path}`;
 }
 
-function credentials(): { id: string; secret: string } {
-  const id = process.env.GOOGLE_CLIENT_ID?.trim();
-  const secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+// Task R6c-2 (the tenancy decision; EN426): the outreach mailboxes connect through another OAuth client, the outreach workspace's own Internal
+// app (OUTREACH_GOOGLE_CLIENT_ID and OUTREACH_GOOGLE_CLIENT_SECRET), so Trifecta's main app never holds a prospecting mailbox. Same endpoints.
+export type GoogleApp = "main" | "outreach";
+const clientOf = (app: GoogleApp) =>
+  app === "outreach"
+    ? { id: process.env.OUTREACH_GOOGLE_CLIENT_ID?.trim(), secret: process.env.OUTREACH_GOOGLE_CLIENT_SECRET?.trim() }
+    : { id: process.env.GOOGLE_CLIENT_ID?.trim(), secret: process.env.GOOGLE_CLIENT_SECRET?.trim() };
+
+function credentials(app: GoogleApp = "main"): { id: string; secret: string } {
+  const { id, secret } = clientOf(app);
   if (!id || !secret) throw new ProviderError("GOOGLE_NOT_SET_UP", null, false, null);
   return { id, secret };
 }
 
-/** Whether this app has a Google OAuth client set (both values); without one, Connect Google fails closed in words (EN88). */
-export const googleConfigured = (): boolean => !!process.env.GOOGLE_CLIENT_ID?.trim() && !!process.env.GOOGLE_CLIENT_SECRET?.trim();
+/** Whether this app has that Google OAuth client set (both values); without one, Connect fails closed in words (EN88). */
+export const googleConfigured = (app: GoogleApp = "main"): boolean => !!clientOf(app).id && !!clientOf(app).secret;
 
 /** Where Google sends the person back (EF14: APP_URL plus the path; throws APP_URL_MISSING without one). */
 export const googleRedirectUri = (): string => appUrl(GOOGLE_CALLBACK_PATH);
@@ -40,8 +47,8 @@ export const googleRedirectUri = (): string => appUrl(GOOGLE_CALLBACK_PATH);
  * scopes already granted (EN87), so a reconnect gets a fresh refresh token where Google gives one and keeps what was allowed before.
  * `redirectUri`: the owner's own callback, or an invite's (/c/callback/google, Task 69); the code exchange must name the same one.
  */
-export function googleAuthUrl(state: string, scopes: string[], redirectUri: string = googleRedirectUri()): string {
-  const { id } = credentials();
+export function googleAuthUrl(state: string, scopes: string[], redirectUri: string = googleRedirectUri(), app: GoogleApp = "main"): string {
+  const { id } = credentials(app);
   const params: Record<string, string> = {
     client_id: id,
     redirect_uri: redirectUri,
@@ -96,8 +103,8 @@ const tokenErrorCode = (invalidGrant: string) => (_status: number, body: unknown
   return null;
 };
 
-async function tokenCall(form: Record<string, string>, invalidGrant: string) {
-  const { id, secret } = credentials();
+async function tokenCall(form: Record<string, string>, invalidGrant: string, app: GoogleApp = "main") {
+  const { id, secret } = credentials(app);
   const body = new URLSearchParams({ ...form, client_id: id, client_secret: secret });
   const response = await providerFetch(
     "google",
@@ -115,10 +122,15 @@ async function tokenCall(form: Record<string, string>, invalidGrant: string) {
  * refresh token only "the first time" (verify row 4c), so an answer without one is GOOGLE_NO_REFRESH_TOKEN and nothing is kept (EN87).
  * `email`: the account's verified address from the ID token (EN96), or null; it becomes the From of every Gmail send.
  */
-export async function exchangeGoogleCode(code: string, redirectUri: string): Promise<{ refreshToken: string; scopes: string[]; email: string | null }> {
-  const answer = await tokenCall({ grant_type: "authorization_code", code, redirect_uri: redirectUri }, "GOOGLE_CODE_INVALID");
+export async function exchangeGoogleCode(
+  code: string,
+  redirectUri: string,
+  app: GoogleApp = "main",
+): Promise<{ refreshToken: string; accessToken: string; scopes: string[]; email: string | null }> {
+  const answer = await tokenCall({ grant_type: "authorization_code", code, redirect_uri: redirectUri }, "GOOGLE_CODE_INVALID", app);
   if (!answer.refresh_token) throw new ProviderError("GOOGLE_NO_REFRESH_TOKEN", null, true, null);
-  return { refreshToken: answer.refresh_token, scopes: (answer.scope ?? "").split(" ").filter(Boolean), email: accountEmail(answer.id_token) };
+  // the access token is used once, at once (R6c-2 reads the outreach mailbox with it), and never kept
+  return { refreshToken: answer.refresh_token, accessToken: answer.access_token, scopes: (answer.scope ?? "").split(" ").filter(Boolean), email: accountEmail(answer.id_token) };
 }
 
 // One access token per tick: the engine gives each step its own ScopedDb for the tick, and nothing keeps the token after that handle is
@@ -150,8 +162,13 @@ async function refreshAccess(db: ScopedDb): Promise<string> {
   const { data: secret, error: readError } = await db.rpc("connection_secret_read", { p_name: row.vault_secret_name });
   if (readError) throw new DbError("read the Google token", readError.code);
   if (!secret) throw new ProviderError("GOOGLE_NOT_CONNECTED", 401, false, null);
+  return accessFromRefresh(secret, "main");
+}
+
+/** An access token for a refresh token of that app's client, with refreshAccess's codes (Task R6c-2: an outreach mailbox's token too). */
+export async function accessFromRefresh(refreshToken: string, app: GoogleApp): Promise<string> {
   try {
-    return (await tokenCall({ grant_type: "refresh_token", refresh_token: secret }, "GOOGLE_AUTH_REVOKED")).access_token;
+    return (await tokenCall({ grant_type: "refresh_token", refresh_token: refreshToken }, "GOOGLE_AUTH_REVOKED", app)).access_token;
   } catch (failure) {
     if (!(failure instanceof ProviderError)) throw failure;
     if (failure.code === "GOOGLE_AUTH_REVOKED") throw new ProviderError("GOOGLE_AUTH_REVOKED", 401, false, null);

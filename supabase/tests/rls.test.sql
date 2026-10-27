@@ -279,6 +279,9 @@ insert into outbound_seen (client_id, key_kind, key_hash, lead_id, reason) selec
 -- Task R6b-1: a lead's first-email check (written by outreach_check_save only)
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result)
   select client_id, id, 'draft', 1, 1, repeat('a', 64), '{}', 'Trifecta', 'passed' from outbound_leads;
+-- Task R6c-2: an outreach domain and a mailbox on it (written by the sender_* functions and the service role only)
+insert into sender_domains (client_id, domain) select id, 'outreach' || id || '.example' from clients;
+insert into sender_mailboxes (client_id, domain_id, first_name, last_name) select client_id, id, 'Dana', 'Reyes' from sender_domains;
 
 create temp table fx as
 select
@@ -587,6 +590,7 @@ select is(
                                  'business_audit_observations', 'business_audit_optouts', 'business_audit_usage',
                                  'outbound_runs', 'outbound_leads', 'lead_facts', 'lead_signals', 'outbound_seen', -- R6a-1: the lead engine's definers write
                                  'outreach_checks', -- R6b-1: written by outreach_check_save (the service role) only
+                                 'sender_domains', 'sender_mailboxes', -- R6c-2: written by the sender_* functions and the service role only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

@@ -193,6 +193,7 @@ describe("exchangeGoogleCode", () => {
     });
     expect(await exchangeGoogleCode("4/code-from-google", "https://app.example.test/api/oauth/google/callback")).toEqual({
       refreshToken: REFRESH,
+      accessToken: "ya29.x", // Task R6c-2: used once at once (an outreach mailbox's first read), never kept
       scopes: [GOOGLE_SCOPES.calendar, GOOGLE_SCOPES.gmail],
       email: null, // no ID token in this answer
     });
@@ -204,6 +205,21 @@ describe("exchangeGoogleCode", () => {
       client_id: CLIENT_ID,
       client_secret: CLIENT_SECRET,
     });
+  });
+
+  // Task R6c-2 (the tenancy decision): an outreach mailbox goes through the outreach workspace's own Internal app, never the main app's client
+  test("the outreach app: its own client id and secret, at the same endpoints; not set up without both", async () => {
+    vi.stubEnv("OUTREACH_GOOGLE_CLIENT_ID", "unit-outreach-client");
+    vi.stubEnv("OUTREACH_GOOGLE_CLIENT_SECRET", "unit-outreach-secret");
+    expect(googleConfigured("outreach")).toBe(true);
+    expect(new URL(googleAuthUrl(STATE, [GOOGLE_SCOPES.gmail], "https://app.example.test/api/oauth/google/callback", "outreach")).searchParams.get("client_id")).toBe("unit-outreach-client");
+    tokenEndpoint(200, { access_token: "ya29.o", refresh_token: REFRESH, scope: GOOGLE_SCOPES.gmail, token_type: "Bearer" });
+    await exchangeGoogleCode("4/code", "https://app.example.test/api/oauth/google/callback", "outreach");
+    expect(Object.fromEntries(sent[0]!.body)).toMatchObject({ client_id: "unit-outreach-client", client_secret: "unit-outreach-secret" });
+    vi.stubEnv("OUTREACH_GOOGLE_CLIENT_SECRET", " ");
+    expect(googleConfigured("outreach")).toBe(false);
+    expect(googleConfigured()).toBe(true); // the main app's own client is untouched
+    expect(() => googleAuthUrl(STATE, [GOOGLE_SCOPES.gmail], "https://app.example.test/api/oauth/google/callback", "outreach")).toThrow(ProviderError);
   });
 
   test("a token answer with no refresh token is GOOGLE_NO_REFRESH_TOKEN and gives nothing back (EN87)", async () => {

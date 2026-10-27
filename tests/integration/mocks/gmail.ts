@@ -4,6 +4,9 @@
 // (task-21-verify.md rows 1-2): POST /gmail/v1/users/me/messages/send, Authorization: Bearer <access token>, JSON {"raw": "<base64url
 // RFC 2822 message>"}; the answer is a Message resource {id, threadId, labelIds}. An access token the token endpoint never gave is 401, as
 // Gmail answers it (row 31); anything else is the Google mock's 404, so a wrong path fails a test. Port 0, GOOGLE_BASE_URL set until closed.
+// Task R6c-2: users.getProfile too (an outreach mailbox is read once when it connects): GET /gmail/v1/users/me/profile with an access token
+// the token endpoint gave answers {emailAddress, messagesTotal, threadsTotal, historyId} (developers.google.com/workspace/gmail/api/reference/
+// rest/v1/users/getProfile, read 2026-10-26), the address being the signed-in account's (the Google mock's accountEmail).
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { type GoogleMock, startGoogleMock } from "./google";
@@ -27,6 +30,12 @@ export type GmailMock = GoogleMock & {
   requests: number;
   /** The next answers to give instead of accepting (status and Gmail's error body), one per send, in order. */
   failNext: { status: number; body: unknown }[];
+  /** Every profile read's access token, in order (Task R6c-2). */
+  profileReads: string[];
+  /** The next profile reads' answers instead of the profile (status and Gmail's error body), in order. */
+  failProfileNext: { status: number; body: unknown }[];
+  /** The history cursor the profile answers. */
+  historyId: string;
 };
 
 // RFC 2047 "B" words back to text, as a mail reader does.
@@ -47,19 +56,27 @@ export function readRaw(raw: string): Omit<SentMail, "token" | "raw"> {
   return { from: one("from"), to: one("to"), subject: decodeWords(one("subject")), headers, body: Buffer.from(text.slice(split + 4).replace(/\r\n/g, ""), "base64").toString("utf8") };
 }
 
-export async function startGmailMock(options: { clientId: string; clientSecret: string }): Promise<GmailMock> {
+export async function startGmailMock(options: { port?: number; clientId: string; clientSecret: string }): Promise<GmailMock> {
   const holder: { mock?: GmailMock } = {}; // set before the server answers anything
   const route = async (request: IncomingMessage, response: ServerResponse, path: string): Promise<boolean> => {
-    if (request.method !== "POST" || path !== "/gmail/v1/users/me/messages/send") return false;
+    const profile = request.method === "GET" && path === "/gmail/v1/users/me/profile";
+    if (!profile && (request.method !== "POST" || path !== "/gmail/v1/users/me/messages/send")) return false;
     const mock = holder.mock!;
-    mock.requests += 1;
     const json = (status: number, body: unknown) => {
       response.writeHead(status, { "content-type": "application/json; charset=UTF-8" });
       response.end(JSON.stringify(body));
     };
     const token = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
+    if (profile) mock.profileReads.push(token);
+    else mock.requests += 1;
     if (!mock.accessTokens.includes(token)) {
       json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", errors: [{ reason: "authError" }], status: "UNAUTHENTICATED" } });
+      return true;
+    }
+    if (profile) {
+      const fail = mock.failProfileNext.shift();
+      if (fail) json(fail.status, fail.body);
+      else json(200, { emailAddress: mock.accountEmail, messagesTotal: 12, threadsTotal: 9, historyId: mock.historyId });
       return true;
     }
     const chunks: Buffer[] = [];
@@ -79,6 +96,13 @@ export async function startGmailMock(options: { clientId: string; clientSecret: 
     json(200, { id, threadId: id, labelIds: ["SENT"] });
     return true;
   };
-  holder.mock = Object.assign(await startGoogleMock({ ...options, route }), { sent: [] as SentMail[], requests: 0, failNext: [] as { status: number; body: unknown }[] });
+  holder.mock = Object.assign(await startGoogleMock({ ...options, route }), {
+    sent: [] as SentMail[],
+    requests: 0,
+    failNext: [] as { status: number; body: unknown }[],
+    profileReads: [] as string[],
+    failProfileNext: [] as { status: number; body: unknown }[],
+    historyId: "4242",
+  });
   return holder.mock;
 }

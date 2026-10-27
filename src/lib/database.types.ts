@@ -2105,6 +2105,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "messages_mailbox_id_fkey"
+      columns: ["client_id","mailbox_id"]
+isOneToOne: false
+      referencedRelation: "sender_mailboxes"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"messaging_settings": {
@@ -2231,14 +2237,14 @@ isOneToOne: false
                   ]
                 },"outbound_leads": {
                   Row: {
-                    "address_source": string | null,"audit_id": number | null,"client_id": number,"company_created_by_finder": boolean,"company_id": number | null,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string | null,"email_personal": boolean,"email_status": string,"expires_at": string | null,"id": number,"opportunity_id": number | null,"place_id": string | null,"place_record_ids": (number)[],"reason": string | null,"run_id": number,"source_refs": NonNullable<Json>,"state": string,"strength": number | null,"tier": string | null,"updated_at": string,"verdict": string | null
+                    "address_source": string | null,"audit_id": number | null,"client_id": number,"company_created_by_finder": boolean,"company_id": number | null,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string | null,"email_personal": boolean,"email_status": string,"expires_at": string | null,"id": number,"mailbox_id": number | null,"opportunity_id": number | null,"place_id": string | null,"place_record_ids": (number)[],"reason": string | null,"run_id": number,"source_refs": NonNullable<Json>,"state": string,"strength": number | null,"tier": string | null,"updated_at": string,"verdict": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_source"?: string | null,"audit_id"?: number | null,"client_id": number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"run_id": number,"source_refs"?: NonNullable<Json>,"state": string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id": number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"run_id": number,"source_refs"?: NonNullable<Json>,"state": string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
                   }
                   Update: {
-                    "address_source"?: string | null,"audit_id"?: number | null,"client_id"?: number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"run_id"?: number,"source_refs"?: NonNullable<Json>,"state"?: string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id"?: number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"run_id"?: number,"source_refs"?: NonNullable<Json>,"state"?: string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
                   }
                   Relationships: [
                     {
@@ -2276,6 +2282,12 @@ isOneToOne: false
       columns: ["client_id","run_id"]
 isOneToOne: false
       referencedRelation: "outbound_runs"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "outbound_leads_mailbox_id_fkey"
+      columns: ["client_id","mailbox_id"]
+isOneToOne: false
+      referencedRelation: "sender_mailboxes"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -3089,6 +3101,52 @@ isOneToOne: false
                   Relationships: [
                     {
       foreignKeyName: "segments_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"sender_domains": {
+                  Row: {
+                    "added_by": string | null,"checked_at": string | null,"client_id": number,"created_at": string,"domain": string,"id": number,"passed_at": string | null,"records": Json | null,"status": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "added_by"?: string | null,"checked_at"?: string | null,"client_id": number,"created_at"?: string,"domain": string,"id"?: never,"passed_at"?: string | null,"records"?: Json | null,"status"?: never,"updated_at"?: string
+                  }
+                  Update: {
+                    "added_by"?: string | null,"checked_at"?: string | null,"client_id"?: number,"created_at"?: string,"domain"?: string,"id"?: never,"passed_at"?: string | null,"records"?: Json | null,"status"?: never,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sender_domains_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"sender_mailboxes": {
+                  Row: {
+                    "address": string | null,"cap_today": number,"client_id": number,"connected_at": string | null,"connected_by": string | null,"created_at": string,"domain_id": number,"first_name": string,"history_id": string | null,"id": number,"last_name": string,"last_poll_at": string | null,"last_send_at": string | null,"paused_reason": string | null,"person_id": string | null,"readable": boolean,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "address"?: string | null,"cap_today"?: number,"client_id": number,"connected_at"?: string | null,"connected_by"?: string | null,"created_at"?: string,"domain_id": number,"first_name": string,"history_id"?: string | null,"id"?: never,"last_name": string,"last_poll_at"?: string | null,"last_send_at"?: string | null,"paused_reason"?: string | null,"person_id"?: string | null,"readable"?: boolean,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "address"?: string | null,"cap_today"?: number,"client_id"?: number,"connected_at"?: string | null,"connected_by"?: string | null,"created_at"?: string,"domain_id"?: number,"first_name"?: string,"history_id"?: string | null,"id"?: never,"last_name"?: string,"last_poll_at"?: string | null,"last_send_at"?: string | null,"paused_reason"?: string | null,"person_id"?: string | null,"readable"?: boolean,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sender_mailboxes_client_id_domain_id_fkey"
+      columns: ["client_id","domain_id"]
+isOneToOne: false
+      referencedRelation: "sender_domains"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "sender_mailboxes_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: false
       referencedRelation: "clients"
@@ -5248,6 +5306,30 @@ isOneToOne: false
                            },
 "send_gate_preview":
 { Args: { "p_at"?: string,"p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_send_anyway"?: boolean,"p_workflow_id": number }; Returns: Json
+                           },
+"sender_domain_add":
+{ Args: { "p_client_id": number,"p_domain": string }; Returns: number
+                           },
+"sender_domain_checked":
+{ Args: { "p_client_id": number,"p_domain_id": number,"p_records": Json }; Returns: string
+                           },
+"sender_domain_remove":
+{ Args: { "p_client_id": number,"p_domain_id": number }; Returns: undefined
+                           },
+"sender_mailbox_add":
+{ Args: { "p_client_id": number,"p_domain_id": number,"p_first_name": string,"p_last_name": string,"p_person_id": string }; Returns: number
+                           },
+"sender_mailbox_connected":
+{ Args: { "p_address": string,"p_client_id": number,"p_history_id": string,"p_mailbox_id": number,"p_user": string }; Returns: undefined
+                           },
+"sender_mailbox_remove":
+{ Args: { "p_client_id": number,"p_mailbox_id": number }; Returns: boolean
+                           },
+"sender_mailbox_secret_read":
+{ Args: { "p_client_id": number,"p_mailbox_id": number }; Returns: string
+                           },
+"sender_mailbox_secret_store":
+{ Args: { "p_client_id": number,"p_mailbox_id": number,"p_secret": string }; Returns: undefined
                            },
 "service_delete":
 { Args: { "p_id": number }; Returns: undefined

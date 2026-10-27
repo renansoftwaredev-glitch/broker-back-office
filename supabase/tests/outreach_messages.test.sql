@@ -30,6 +30,10 @@ insert into contacts (client_id, first_name, email, timezone)
 insert into outbound_runs (client_id, kind, name) select id, 'prospecting', 'Run' from clients;
 insert into outbound_leads (client_id, run_id, state, contact_id, email, address_source)
   select r.client_id, r.id, 'approved', k.id, k.email, 'site' from outbound_runs r join contacts k on k.client_id = r.client_id;
+-- Task R6c-2 (carry C218): messages.mailbox_id names a mailbox of the same client, so A has mailbox 7 on an outreach domain
+insert into sender_domains (client_id, domain) select id, 'trifectateam.example' from clients;
+insert into sender_mailboxes (id, client_id, domain_id, first_name, last_name) overriding system value
+  select 7, d.client_id, d.id, 'Dana', 'Reyes' from sender_domains d;
 
 create temp table fx as
 select (select id from clients) as a,

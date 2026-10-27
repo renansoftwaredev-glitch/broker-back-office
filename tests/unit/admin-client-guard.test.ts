@@ -121,6 +121,10 @@ const ALLOWED = [
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
+  // Task R6c-2: Settings → Sending. The member's own session checks the role first (requireClientAdmin: row-level security, aal2), and the
+  // sender_* functions check it again with Trifecta's own account; only then is the client reached through scopedDb, to save a domain's
+  // live record check (sender_domain_checked, service role only); pinned below
+  "src/lib/actions/sending.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -442,6 +446,29 @@ test("outreach_senders, the draft calls and winback_start are called only from t
   expect(action).toMatch(/scopedDb\(createAdminSupabase\(\), data\.client_id\)/);
   expect(action.indexOf("requireClientAdmin(supabase, userId, data.client_id)")).toBeGreaterThan(-1);
   expect(action.indexOf("requireClientAdmin(supabase, userId, data.client_id)")).toBeLessThan(action.indexOf("createAdminSupabase()"));
+}, 30_000);
+
+// Task R6c-2: the sending setup's service-role functions are named in one place each, through a scopedDb: a domain's record check saved by
+// the Sending actions (once, after requireClientAdmin in each action that checks), a mailbox's token and connection by the mailbox seam (the
+// OAuth callback hands it its scopedDb), the token read by the sender there too.
+test("sender_domain_checked and a mailbox's token and connection are called only from their one file, through scopedDb", () => {
+  const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
+  const seam = "src/lib/outreach/mailboxes.ts";
+  for (const [name, at] of [["sender_domain_checked", "src/lib/actions/sending.ts"], ["sender_mailbox_secret_store", seam], ["sender_mailbox_secret_read", seam],
+                            ["sender_mailbox_connected", seam]]) {
+    const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
+    expect(mentions).toEqual([`${at}: db.rpc("${name}"`]);
+  }
+  const action = readFileSync("src/lib/actions/sending.ts", "utf8");
+  expect(action.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(action).toMatch(/scopedDb\(createAdminSupabase\(\), client\)/);
+  for (const name of ["addSenderDomain", "checkSenderDomain"]) {
+    const start = action.indexOf(`export async function ${name}(`);
+    const body = action.slice(start, start + action.slice(start).search(/\r?\n\}\r?\n/));
+    expect(body.indexOf("requireClientAdmin(supabase, userId, data.client_id)"), name).toBeGreaterThan(-1);
+    expect(body.indexOf("requireClientAdmin(supabase, userId, data.client_id)"), name).toBeLessThan(body.indexOf("checkAndSave("));
+  }
+  expect(action.match(/checkAndSave\(/g)).toHaveLength(3); // its definition and the two actions above
 }, 30_000);
 
 // Audit Task 10: the audit actions' service-role uses: the two signed addresses. The findings go through scopedDb for the audit's client.
