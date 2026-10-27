@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
@@ -16,6 +17,9 @@ const CLIENT = "E2E Winback Heating";
 const OTHER = "E2E Winback Other";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6a-8"; // the ledger's design record: never staged
 const PREVIEW = "public.winback_preview(bigint, jsonb)";
+// a statement that returns no rows (a grant), as the superuser: localQuery reads rows as JSON
+const localStatement = (sql: string) =>
+  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", sql], { encoding: "utf8", stdio: "pipe" });
 let owner: Credentials;
 let other: Credentials;
 let clientId = 0;
@@ -60,7 +64,7 @@ test.describe.serial("win-back", () => {
       returning id`);
   });
   test.afterAll(async () => {
-    localQuery(`grant execute on function ${PREVIEW} to authenticated`); // in case the failed-count test stopped half-way
+    localStatement(`grant execute on function ${PREVIEW} to authenticated`); // in case the failed-count test stopped half-way
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(OTHER);
     for (const email of [otherEmail, ownerEmail]) await deleteUserByEmail(email);
@@ -96,7 +100,7 @@ test.describe.serial("win-back", () => {
 
   test("when the count fails, the screen says so and nothing else breaks (M2)", async ({ page }) => {
     await loginWithMfa(page, owner);
-    localQuery(`revoke execute on function ${PREVIEW} from authenticated`);
+    localStatement(`revoke execute on function ${PREVIEW} from authenticated`);
     try {
       await page.goto(`/clients/${clientId}/win-back?audience=no_visit`);
       await hydrated(page);
@@ -107,7 +111,7 @@ test.describe.serial("win-back", () => {
       await axe(page);
       await shot(page, "winback-failed-1440");
     } finally {
-      localQuery(`grant execute on function ${PREVIEW} to authenticated`);
+      localStatement(`grant execute on function ${PREVIEW} to authenticated`);
     }
   });
 
