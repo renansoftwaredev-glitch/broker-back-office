@@ -5611,6 +5611,9 @@ isOneToOne: false
 "webhook_outcome":
 { Args: { "p_account": string,"p_provider": string,"p_refused": boolean }; Returns: undefined
                            },
+"winback_preview":
+{ Args: { "p_client_id": number,"p_filter": Json }; Returns: Json
+                           },
 "winback_start":
 { Args: { "p_client_id": number,"p_definition": Json,"p_filter": Json,"p_name": string,"p_needs": (string)[],"p_started_by": string,"p_template_key": string }; Returns: Json
                            },

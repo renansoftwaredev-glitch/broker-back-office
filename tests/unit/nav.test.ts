@@ -9,8 +9,11 @@ describe("clientMenu", () => {
   it("holds only the client's jobs, grouped by job, in the order of the day", () => {
     const groups = clientMenu(7, { funding: false });
     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Automate", "Get paid"]);
-    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
+    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Win-back", "Payments", "Documents"]);
     expect(clientFooter(7).map((i) => i.label)).toEqual(["Settings", "Agency HQ"]);
+  });
+  it("shows Win-back under Automate on the campaigns module (Task R6a-8)", () => {
+    expect(clientMenu(7, { funding: false })[2]!.items.at(-1)).toMatchObject({ href: "/clients/7/win-back", label: "Win-back", module: "campaigns" });
   });
   it("adds the funding group on a funding client, its hub items gated by the plan", () => {
     const funding = clientMenu(7, { funding: true })[1]!; // right after Home (Funding Task 29, spec §9.3)

@@ -1,6 +1,6 @@
 import {
   Ban, BadgeCheck, Building2, CalendarDays, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
-  Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
+  Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
 import type { ModuleKey } from "@/lib/proposals/modules";
@@ -75,6 +75,8 @@ export function clientMenu(clientId: number, { funding, audits = false }: { fund
         { href: `${base}/workflows`, label: "Workflows", icon: Workflow, below: true, count: "attention" },
         // messages workflows wait on before they send them (engine Task 32)
         { href: `${base}/approvals`, label: "Approvals", icon: CircleCheck, below: true, count: "approvals" },
+        // past customers who gave marketing consent, emailed; the rest a call list (Task R6a-8, lead engine spec "Win-back audiences")
+        { href: `${base}/win-back`, label: "Win-back", icon: Undo2, module: "campaigns" },
       ],
     },
     {
