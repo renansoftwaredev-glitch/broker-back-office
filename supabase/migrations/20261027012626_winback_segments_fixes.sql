@@ -3,11 +3,11 @@
 --    inbound message, or since the contact was made; never missing), next_visit_at (M4: the next booked or confirmed visit still to come) and
 --    last_open_deal_at (M4: when the newest open deal was made; -infinity when none, so it is never missing). A derived number takes a whole JSON
 --    number, and a never-missing field takes no is_empty or not_empty (M1: src/lib/segments/schema.ts takes exactly the same). Re-created from
---    its newest body (20261026222017_winback_segments.sql, pinned at dispatch, EN428 C24); grants restated.
+--    its newest body (20261027003300_winback_segments.sql, pinned at dispatch, EN428 C24); grants restated.
 --  * private.winback_emailable(p_client_id, p_contact_id, p_email): the one emailable test (an address that is not blank, the newest email
 --    marketing consent by capture time granted, no Do not disturb for email, no bounce in this client). winback_preview and winback_start both
 --    read it (I4), so one set of fixtures guards both. No API role may call it.
---  * public.winback_preview: re-created from 20261026222017_winback_segments.sql. It now returns
+--  * public.winback_preview: re-created from 20261027003300_winback_segments.sql. It now returns
 --    {match, emailable, call_list, unreachable} (I3): the call list is the matched contacts that cannot be emailed but have a phone and no Do
 --    not disturb for calls (an "all channels" Do not disturb is three rows, calls among them); unreachable is the rest.
 --  * public.winback_start: re-created from its newest body (20261026162726_outreach_engine_hooks_fixes.sql); its emailable test is now the
