@@ -2237,14 +2237,14 @@ isOneToOne: false
                   ]
                 },"outbound_leads": {
                   Row: {
-                    "address_source": string | null,"audit_id": number | null,"client_id": number,"company_created_by_finder": boolean,"company_id": number | null,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string | null,"email_personal": boolean,"email_status": string,"expires_at": string | null,"id": number,"mailbox_id": number | null,"opportunity_id": number | null,"place_id": string | null,"place_record_ids": (number)[],"reason": string | null,"released_at": string | null,"run_id": number,"source_refs": NonNullable<Json>,"state": string,"strength": number | null,"tier": string | null,"updated_at": string,"verdict": string | null
+                    "address_source": string | null,"audit_id": number | null,"client_id": number,"company_created_by_finder": boolean,"company_id": number | null,"contact_created_by_finder": boolean,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"email": string | null,"email_personal": boolean,"email_status": string,"expires_at": string | null,"id": number,"mailbox_id": number | null,"opportunity_id": number | null,"place_id": string | null,"place_record_ids": (number)[],"reason": string | null,"released_at": string | null,"run_id": number,"source_refs": NonNullable<Json>,"state": string,"strength": number | null,"tier": string | null,"updated_at": string,"verdict": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_source"?: string | null,"audit_id"?: number | null,"client_id": number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id": number,"source_refs"?: NonNullable<Json>,"state": string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id": number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_created_by_finder"?: boolean,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id": number,"source_refs"?: NonNullable<Json>,"state": string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
                   }
                   Update: {
-                    "address_source"?: string | null,"audit_id"?: number | null,"client_id"?: number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id"?: number,"source_refs"?: NonNullable<Json>,"state"?: string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
+                    "address_source"?: string | null,"audit_id"?: number | null,"client_id"?: number,"company_created_by_finder"?: boolean,"company_id"?: number | null,"contact_created_by_finder"?: boolean,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"email"?: string | null,"email_personal"?: boolean,"email_status"?: string,"expires_at"?: string | null,"id"?: never,"mailbox_id"?: number | null,"opportunity_id"?: number | null,"place_id"?: string | null,"place_record_ids"?: (number)[],"reason"?: string | null,"released_at"?: string | null,"run_id"?: number,"source_refs"?: NonNullable<Json>,"state"?: string,"strength"?: number | null,"tier"?: string | null,"updated_at"?: string,"verdict"?: string | null
                   }
                   Relationships: [
                     {
@@ -4969,11 +4969,20 @@ isOneToOne: false
               "client_id": number,"run_id": number
             }[]
                            },
+"outbound_lead_blocked":
+{ Args: { "p_client_id": number,"p_lead_id": number }; Returns: Json
+                           },
+"outbound_lead_contact":
+{ Args: { "p_client_id": number,"p_lead_id": number }; Returns: number
+                           },
 "outbound_lead_decide":
 { Args: { "p_client_id": number,"p_decision": string,"p_lead_id": number,"p_licence_board": string,"p_licence_number": string,"p_note": string,"p_reason": string }; Returns: undefined
                            },
 "outbound_lead_erase":
-{ Args: { "p_client_id": number,"p_lead_id": number }; Returns: undefined
+{ Args: { "p_client_id": number,"p_lead_id": number,"p_remove_crm"?: boolean }; Returns: Json
+                           },
+"outbound_lead_place_set":
+{ Args: { "p_client_id": number,"p_lead_id": number,"p_place_id": string }; Returns: undefined
                            },
 "outbound_lead_ready":
 { Args: { "p_client_id": number,"p_lead_id": number,"p_signals": Json,"p_strength": number,"p_tier": string }; Returns: boolean
@@ -4999,11 +5008,17 @@ isOneToOne: false
 "outbound_run_save":
 { Args: { "p_client_id": number,"p_run": Json }; Returns: number
                            },
+"outbound_run_start_problems":
+{ Args: { "p_client_id": number,"p_run_id": number }; Returns: (string)[]
+                           },
 "outbound_seen_add":
 { Args: { "p_client_id": number,"p_lead_id": number,"p_place_record_ids": (number)[] }; Returns: undefined
                            },
 "outbound_send_now":
 { Args: { "p_client": number,"p_message": number }; Returns: undefined
+                           },
+"outbound_state_settings":
+{ Args: { "p_client_id": number }; Returns: Json
                            },
 "outbound_supply":
 { Args: { "p_client_id": number,"p_run_id": number }; Returns: {
