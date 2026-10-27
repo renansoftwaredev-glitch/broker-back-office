@@ -142,8 +142,13 @@ describe("settings", () => {
     expect(funding).not.toContain("ai-replies"); // Task R4c-2: never for funding and credit repair
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("phone-numbers");
     expect(settingsFor({ admin: true, packKey: null }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("phone-numbers");
-    // Task R6c-2: Sending is the ai-agency pack's (Trifecta's own account prospects); every member who reaches it reads it
+    // Task R6c-2 fix round 1 (EN456 I1): Sending is Trifecta's own account's only (the database's private.is_trifecta_account); every member
+    // who reaches that account reads it; another ai-agency account (an AI agency client of Trifecta's) never sees it
     expect(staff).not.toContain("sending");
-    expect(settingsFor({ admin: false, packKey: "ai-agency" }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("sending");
+    const slugs = (own: boolean, admin = true) => settingsFor({ admin, packKey: "ai-agency", own }).flatMap((g) => g.pages.map((p) => p.slug));
+    expect(slugs(false)).not.toContain("sending");
+    expect(slugs(false, false)).not.toContain("sending");
+    expect(slugs(true)).toContain("sending");
+    expect(slugs(true, false)).toContain("sending");
   });
 });

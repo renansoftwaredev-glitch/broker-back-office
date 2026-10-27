@@ -14,8 +14,10 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // at 1440 and 390 px, and nothing scrolls sideways at 390 px.
 const ownerEmail = "e2e-outreach-sending-owner@example.com";
 const OWN = "E2E Sending Trifecta";
+const CLIENT = "E2E Sending AI Agency Client"; // fix round 1 (EN456 I1): an ai-agency account that is not Trifecta's own
 const GREEN = "e2e-green-outreach.example";
 const RED = "e2e-red-outreach.example";
+const SLOW = "e2e-slow-outreach.example"; // its lookups fail (EN456 M8)
 let owner: Credentials;
 let clientId = 0;
 let dns: DnsMock;
@@ -27,9 +29,12 @@ const noSidewaysScroll = async (page: Page) =>
 test.describe.serial("Settings → Sending", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(OWN); // left by an interrupted run
+    await deleteClientsNamed(CLIENT);
     dns = await startDnsMock({ port: DNS_MOCK_PORT });
     workspaceDomain(dns, GREEN);
     workspaceDomain(dns, RED, ["dkim", "dmarc"]);
+    workspaceDomain(dns, SLOW);
+    dns.failing.add(SLOW);
     const made = await createMember(ownerEmail, { role: "owner" });
     owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
     clientId = await createPackClient(owner, OWN, "ai-agency");
@@ -39,6 +44,7 @@ test.describe.serial("Settings → Sending", () => {
   test.afterAll(async () => {
     await restorePlatformOwner(ownerBefore, ownerEmail);
     await deleteClientsNamed(OWN);
+    await deleteClientsNamed(CLIENT);
     await deleteUserByEmail(ownerEmail);
     await dns.close();
   });
@@ -89,11 +95,40 @@ test.describe.serial("Settings → Sending", () => {
     await axe(page);
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    // each row's buttons name their domain (EN456 M9)
+    await expect(red.getByRole("button", { name: `Remove ${RED}`, exact: true })).toBeVisible();
+    // a lookup that fails still adds the domain, not checked yet, with Check again (EN456 M8)
+    await add.fill(SLOW);
+    await page.getByRole("button", { name: "Add a domain" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Domain added. The records could not be looked up just now. Try again in a minute." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    const slow = domains.getByRole("listitem").filter({ has: page.getByRole("heading", { name: SLOW }) });
+    await expect(slow.getByText("Not checked yet")).toBeVisible();
+    await expect(slow.getByRole("button", { name: `Check again ${SLOW}`, exact: true })).toBeVisible();
+    await slow.getByRole("button", { name: `Remove ${SLOW}`, exact: true }).click();
+    await expect(slow).toHaveCount(0);
+
     // the owner adds the two records; Check again finds them
     workspaceDomain(dns, RED);
-    await red.getByRole("button", { name: "Check again" }).click();
+    await red.getByRole("button", { name: `Check again ${RED}`, exact: true }).click();
     await expect(red.getByText("Records pass")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(red.getByRole("table")).toHaveCount(0);
+  });
+
+  // fix round 1 (EN456 I1): Settings → Sending is Trifecta's own account's only, by the database's own test
+  test("an AI agency client that is not Trifecta's own account has no Sending: not in its menu, 404 at its address", async ({ page }) => {
+    const other = await createPackClient(owner, CLIENT, "ai-agency");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${other}/settings/locations`);
+    const menu = page.getByRole("navigation", { name: "Settings pages" });
+    await expect(menu.getByRole("link", { name: "Locations", exact: true })).toBeVisible();
+    await expect(menu.getByRole("link", { name: "Sending", exact: true })).toHaveCount(0);
+    const response = await page.goto(`/clients/${other}/settings/sending`);
+    expect(response?.status()).toBe(404);
+    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    // the own account's menu has it
+    await page.goto(`/clients/${clientId}/settings/locations`);
+    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Sending", exact: true })).toBeVisible();
   });
 
   test("Connect a mailbox: a restricted word in the sender's name is refused; a real person's mailbox connects through the sign-in page", async ({ page }) => {

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(74);
+select plan(90);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -22,6 +22,8 @@ end $$;
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('44444444-4444-4444-4444-444444444444'),
   ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666');
+-- fix round 1 (EN456 M6): the owner signs in with an address on Trifecta's main domain, which never sends prospecting email either
+update auth.users set email = 'renan@trifectahq.example' where id = '11111111-1111-1111-1111-111111111111';
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a join (values
@@ -81,8 +83,15 @@ select is(
    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'sender\_%'),
   array['sender_domain_add:false,true,false,true,true', 'sender_domain_checked:false,false,true,true,true', 'sender_domain_remove:false,true,false,true,true',
         'sender_mailbox_add:false,true,false,true,true', 'sender_mailbox_connected:false,false,true,true,true', 'sender_mailbox_remove:false,true,false,true,true',
-        'sender_mailbox_secret_read:false,false,true,true,true', 'sender_mailbox_secret_store:false,false,true,true,true'],
-  'the people''s functions are members'' only, the token and check writers the service role''s only; one each, definers with an empty search_path');
+        'sender_mailbox_secret_read:false,false,true,true,true'],
+  'the people''s functions are members'' only, the token and check writers the service role''s only; one each, definers with an empty search_path (fix round 1, EN456 M1: the token is stored by sender_mailbox_connected, in the same transaction)');
+select is(
+  (select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'), has_function_privilege('service_role', p.oid, 'execute'),
+                p.prosecdef, coalesce(p.proconfig @> array['search_path=""'], false)]
+   from pg_proc p where p.oid = to_regprocedure('public.is_trifecta_account(bigint)')),
+  array[false, true, false, true, true], 'is_trifecta_account: the database''s own test, read-only for members (the menu and the page, EN456 I1)');
+select is(array[private.organizational_domain(' a.b.Example.com. '), private.organizational_domain('x.shop.co.uk'), private.organizational_domain('example.com')],
+  array['example.com', 'shop.co.uk', 'example.com'], 'the organizational domain, read as src/lib/connectors/dmarc.ts reads it (EN456 M6)');
 select is(
   (select array_agg(column_name || ':' || data_type || ':' || is_nullable || ':' || coalesce(column_default, '') order by column_name)
    from information_schema.columns where table_schema = 'public' and table_name = 'sender_mailboxes' and column_name in ('paused_reason', 'cap_today', 'readable')),
@@ -103,6 +112,12 @@ select throws_ok($$ select public.sender_domain_add((select a from fx), 'not a d
 select throws_ok($$ select public.sender_domain_add((select a from fx), 'gmail.com') $$, '22023', null, 'a free-mail domain is refused');
 select throws_ok($$ select public.sender_domain_add((select a from fx), 'Trifecta.example') $$, 'OB027', null,
   'the domain of the account''s main email never sends prospecting email (the tenancy decision)');
+select throws_ok($$ select public.sender_domain_add((select a from fx), 'outreach.trifecta.example') $$, 'OB027', null,
+  'nor a subdomain of it: the organizational domains are compared (EN456 M6)');
+select throws_ok($$ select public.sender_domain_add((select a from fx), 'mail.trifectahq.example') $$, 'OB027', null,
+  'nor the domain an owner of the account signs in with');
+select is(array[public.is_trifecta_account((select a from fx)), public.is_trifecta_account((select b from fx))], array[true, false],
+  'the owner learns which account is Trifecta''s own (A) and which is not (B)');
 select throws_ok($$ select public.sender_domain_add((select b from fx), 'clientteam.example') $$, 'OB001', null, 'a client account is refused (OB001)');
 select lives_ok($$ insert into ids select 'red', public.sender_domain_add((select a from fx), 'hellotrifecta.example') $$, 'the owner adds a second domain');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
@@ -111,6 +126,8 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$ select public.sender_domain_add((select a from fx), 'staff.example') $$, 'CR007', null, 'assigned staff cannot');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select throws_ok($$ select public.sender_domain_add((select a from fx), 'other.example') $$, '42501', null, 'another agency''s owner cannot reach the account');
+select is(public.is_trifecta_account((select c from fx)), false, 'another agency''s own ai-agency account is not Trifecta''s own');
+select throws_ok($$ select public.is_trifecta_account((select a from fx)) $$, '42501', null, 'and nobody learns it of an account they do not reach');
 select throws_ok($$ select public.sender_domain_add((select c from fx), 'other.example') $$, 'OB001', null,
   'another agency''s own ai-agency account is not Trifecta''s (OB001)');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -161,6 +178,10 @@ select throws_ok($$ select public.sender_mailbox_add((select a from fx), pg_temp
   'a name is one line');
 select throws_ok($$ select public.sender_mailbox_add((select a from fx), pg_temp.id('green'), '11111111-1111-1111-1111-111111111111', 'Jordan', '  ') $$, '22023', null,
   'and not blank');
+select throws_ok($$ select public.sender_mailbox_add((select a from fx), pg_temp.id('green'), '11111111-1111-1111-1111-111111111111', repeat('J', 35), repeat('H', 30)) $$,
+  '22023', null, 'first and last name together are 59 characters or fewer: the From name holds 60 with its space (EN456 M2)');
+select throws_ok($$ select public.sender_mailbox_add((select a from fx), pg_temp.id('green'), '11111111-1111-1111-1111-111111111111', E'Jor\u202Edan', 'Hale') $$, '22023', null,
+  'a format character (a right-to-left override) is refused (EN456 M7)');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$ select public.sender_mailbox_add((select a from fx), pg_temp.id('green'), '44444444-4444-4444-4444-444444444444', 'Priya', 'Nand') $$, 'CR007', null,
   'assigned staff cannot add one');
@@ -171,36 +192,44 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is((select count(*) from sender_domains) + (select count(*) from sender_mailboxes), 0::bigint, 'nor does another agency');
 
 -- ---------------------------------------------------------------- the token and the connection (service role)
+-- fix round 1 (EN456 M1): sender_mailbox_connected stores the token after the row's checks and update, in one transaction, so a refused
+-- connect (another domain, another address, an address already a mailbox) leaves no token behind
 reset role;
 set local role service_role;
-select throws_ok($$ select public.sender_mailbox_secret_store((select b from fx), pg_temp.id('jordan'), '1//refresh-jordan') $$, '42501', null,
-  'a token is stored for the mailbox''s own client only');
-select throws_ok($$ select public.sender_mailbox_secret_store((select a from fx), pg_temp.id('jordan'), '  ') $$, '22023', null, 'never a blank one');
-select lives_ok($$ select public.sender_mailbox_secret_store((select a from fx), pg_temp.id('jordan'), '1//refresh-jordan') $$, 'the callback stores the mailbox''s token');
-select lives_ok($$ select public.sender_mailbox_secret_store((select a from fx), pg_temp.id('priya'), '1//refresh-priya') $$, 'and the other''s');
+select throws_ok($$ select public.sender_mailbox_connected((select b from fx), pg_temp.id('jordan'), 'jordan@trifectateam.example', '1001', null, '1//refresh-jordan') $$, '42501', null,
+  'a mailbox connects for its own client only (EN456 M10)');
+select throws_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('jordan'), 'jordan@trifectateam.example', '1001', null, '  ') $$, '22023', null,
+  'never with a blank token');
+select throws_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('jordan'), 'jordan@hellotrifecta.example', '1001', '11111111-1111-1111-1111-111111111111', '1//refresh-jordan') $$,
+  '22023', null, 'the signed-in address is on the mailbox''s own domain');
+select lives_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('jordan'), ' Jordan@TrifectaTeam.example ', '1001', '11111111-1111-1111-1111-111111111111', '1//refresh-jordan') $$,
+  'connected and read once, with its token');
+select is((select array[status, readable::text, address, history_id, (connected_at is not null)::text, connected_by::text] from sender_mailboxes where id = pg_temp.id('jordan')),
+  array['connected', 'true', 'jordan@trifectateam.example', '1001', 'true', '11111111-1111-1111-1111-111111111111'], 'it is connected and readable, with its address and history cursor');
+select throws_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('priya'), 'jordan@trifectateam.example', '1002', null, '1//refresh-jordan-again') $$, '23505', null,
+  'one address is one mailbox');
+select is(public.sender_mailbox_secret_read((select a from fx), pg_temp.id('priya')), null, 'and the refused connect left no token (EN456 M1)');
+select lives_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('priya'), 'priya@trifectateam.example', '2001', '11111111-1111-1111-1111-111111111111', '1//refresh-priya') $$,
+  'the second mailbox connects');
 select is(public.sender_mailbox_secret_read((select a from fx), pg_temp.id('priya')), '1//refresh-priya', 'each mailbox reads its own token');
+select is(public.sender_mailbox_secret_read((select a from fx), pg_temp.id('jordan')), '1//refresh-jordan', 'and Jordan''s is Jordan''s');
 select throws_ok($$ select public.sender_mailbox_secret_read((select b from fx), pg_temp.id('priya')) $$, '42501', null, 'never through another client');
+select throws_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('jordan'), 'priya@trifectateam.example', '1002', null, '1//refresh-other') $$, '22023', null,
+  'a connected mailbox reconnects as its own address only');
+select is(public.sender_mailbox_secret_read((select a from fx), pg_temp.id('jordan')), '1//refresh-jordan', 'and its token stays as it was');
 reset role;
 select is((select count(*) from vault.secrets where name in ('mbx_' || (select a from fx) || '_' || pg_temp.id('jordan'), 'mbx_' || (select a from fx) || '_' || pg_temp.id('priya'))),
   2::bigint, 'each token is a Vault secret named mbx_<client>_<id>');
 set local role service_role;
-select throws_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('jordan'), 'jordan@hellotrifecta.example', '1001', '11111111-1111-1111-1111-111111111111') $$,
-  '22023', null, 'the signed-in address is on the mailbox''s own domain');
-select lives_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('jordan'), ' Jordan@TrifectaTeam.example ', '1001', '11111111-1111-1111-1111-111111111111') $$,
-  'connected and read once');
-select is((select array[status, readable::text, address, history_id, (connected_at is not null)::text, connected_by::text] from sender_mailboxes where id = pg_temp.id('jordan')),
-  array['connected', 'true', 'jordan@trifectateam.example', '1001', 'true', '11111111-1111-1111-1111-111111111111'], 'it is connected and readable, with its address and history cursor');
-select throws_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('jordan'), 'priya@trifectateam.example', '1002', null) $$, '22023', null,
-  'a connected mailbox reconnects as its own address only');
-select throws_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('priya'), 'jordan@trifectateam.example', '1002', null) $$, '23505', null,
-  'one address is one mailbox');
-select lives_ok($$ select public.sender_mailbox_connected((select a from fx), pg_temp.id('priya'), 'priya@trifectateam.example', '2001', '11111111-1111-1111-1111-111111111111') $$,
-  'the second mailbox connects');
 select throws_ok($$ update sender_mailboxes set cap_today = 26 where id = pg_temp.id('priya') $$, '23514', null, 'cap_today is 0 to 25 (the per-mailbox cap)');
 select lives_ok($$ update sender_mailboxes set cap_today = 25, paused_reason = 'A reply called our email spam.' where id = pg_temp.id('priya') $$,
   'the health job writes the cap and a pause reason');
 select throws_ok($$ insert into sender_mailboxes (client_id, domain_id, first_name, last_name, readable) select a, pg_temp.id('green'), 'Ana', 'Ruiz', true from fx $$,
   '23514', null, 'a mailbox that is not connected is never readable');
+select throws_ok($$ insert into sender_mailboxes (client_id, domain_id, first_name, last_name) select a, pg_temp.id('green'), repeat('A', 35), repeat('R', 30) from fx $$,
+  '23514', null, 'the table keeps first and last name to 59 characters together, whatever writes it (EN456 M2)');
+select throws_ok($$ insert into sender_mailboxes (client_id, domain_id, first_name, last_name) select a, pg_temp.id('green'), E'An\u200Ba', 'Ruiz' from fx $$,
+  '23514', null, 'and never a format character (a zero-width space, EN456 M7)');
 
 -- members see no token: the read function, Vault and the decrypted view are closed to them
 reset role;
@@ -210,6 +239,13 @@ select throws_ok($$ select public.sender_mailbox_secret_read((select a from fx),
 select throws_ok($$ select count(*) from vault.decrypted_secrets $$, '42501', null, 'nor Vault');
 
 -- ---------------------------------------------------------------- removing (owners and admins)
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$ select public.sender_mailbox_remove((select a from fx), pg_temp.id('jordan')) $$, 'CR007', null, 'assigned staff remove no mailbox (EN456 M10)');
+select throws_ok($$ select public.sender_domain_remove((select a from fx), pg_temp.id('spare')) $$, 'CR007', null, 'nor a domain');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$ select public.sender_mailbox_remove((select a from fx), pg_temp.id('jordan')) $$, '42501', null, 'another agency''s owner reaches neither');
+select throws_ok($$ select public.sender_domain_remove((select a from fx), pg_temp.id('spare')) $$, '42501', null, 'of the two');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(public.sender_mailbox_remove((select a from fx), pg_temp.id('jordan')), false, 'a connected mailbox stays (its sends point at it)');
 select lives_ok($$ insert into ids select 'later', public.sender_mailbox_add((select a from fx), pg_temp.id('green'), '11111111-1111-1111-1111-111111111111', 'Jordan', 'Later') $$,
   'a mailbox added and never connected');

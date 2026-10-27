@@ -12,7 +12,7 @@ import { ProviderError } from "@/lib/automation/errors";
 import { googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
 import { checkDomainRecords } from "@/lib/outreach/dns-check";
 import { isFreeMail } from "@/lib/outreach/free-mail";
-import { mailboxAuthUrl, mailboxStateKey, OUTREACH_PROVIDER, senderNameWord } from "@/lib/outreach/mailboxes";
+import { mailboxAuthUrl, mailboxStateKey, OUTREACH_PROVIDER, senderNameRefusal, senderNameWord } from "@/lib/outreach/mailboxes";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, dbFailure, fail, invalid, recordId, requireClientAdmin, type Supabase } from "./common";
@@ -25,20 +25,22 @@ const domainText = z
   .transform((text) => text.trim().toLowerCase().replace(/\.+$/, "").replace(/^www\./, ""))
   .refine((text) => text.length <= 253 && DOMAIN.test(text), "Enter a domain, like example.com.")
   .refine((text) => !isFreeMail(text), "A free email domain cannot send prospecting email. Use one of the outreach workspace's domains.");
+// fix round 1 (EN456 M7): no control or format character (a right-to-left override, a zero-width space), as the database refuses too
 const name = (what: string) =>
-  z.string(`Enter the ${what}`).trim().min(1, `Enter the ${what}`).max(40, "Use 40 characters or fewer").refine((text) => !/\p{Cc}/u.test(text), "Use one line");
+  z.string(`Enter the ${what}`).trim().min(1, `Enter the ${what}`).max(40, "Use 40 characters or fewer").refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text), "Use one line, with no hidden characters");
 
 const NOT_SET_UP = "Mailboxes cannot be connected yet: the outreach workspace is not connected to this app. Ask whoever runs the app.";
 const NO_APP_URL = "This app's web address is not set up yet, so a mailbox cannot be connected. Ask whoever runs the app.";
 const NO_LOOKUP = "The records could not be looked up just now. Try again in a minute.";
 
-// The domain's four records, looked up live and saved by the service role for this client only; the domain's status after it.
-async function checkAndSave(client: number, domainId: number, domain: string): Promise<string> {
+// The domain's four records, looked up live and saved by the service role for this client only; the domain's status after it, or null when
+// the lookup failed (nothing saved).
+async function checkAndSave(client: number, domainId: number, domain: string): Promise<string | null> {
   let records: Awaited<ReturnType<typeof checkDomainRecords>>;
   try {
     records = await checkDomainRecords(domain);
   } catch (error) {
-    if (error instanceof ProviderError) throw fail(NO_LOOKUP);
+    if (error instanceof ProviderError) return null;
     throw error;
   }
   const db = scopedDb(createAdminSupabase(), client);
@@ -49,15 +51,17 @@ async function checkAndSave(client: number, domainId: number, domain: string): P
 
 const addDomainSchema = z.object({ client_id: clientId, domain: domainText });
 
-/** "Add a domain": the outreach domain, then its records checked at once. Answers the domain's id and its status (passing or failing). */
-export async function addSenderDomain(input: { client_id: number; domain: string }): Promise<ActionResult<{ id: number; status: string }>> {
+/** "Add a domain": the outreach domain, then its records checked at once. Answers the domain's id and its status (passing or failing); when
+ *  the lookup failed, "waiting" and the words to check again (fix round 1, EN456 M8: the domain is there, "Not checked yet"). */
+export async function addSenderDomain(input: { client_id: number; domain: string }): Promise<ActionResult<{ id: number; status: string; note?: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(addDomainSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
     const { data: id, error } = await supabase.rpc("sender_domain_add", { p_client_id: data.client_id, p_domain: data.domain });
     if (error?.code === "23505") throw invalid({ domain: "This domain is already here." });
     if (error || id === null) throw dbFailure(error ?? {}, "add the domain");
-    return { ok: true, data: { id, status: await checkAndSave(data.client_id, id, data.domain) } };
+    const status = await checkAndSave(data.client_id, id, data.domain);
+    return { ok: true, data: status === null ? { id, status: "waiting", note: NO_LOOKUP } : { id, status } };
   });
 }
 
@@ -77,7 +81,9 @@ export async function checkSenderDomain(input: { client_id: number; id: number }
     const { data, supabase, userId } = await begin(domainSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
     const domain = await readDomain(supabase, data.client_id, data.id);
-    return { ok: true, data: { status: await checkAndSave(data.client_id, data.id, domain) } };
+    const status = await checkAndSave(data.client_id, data.id, domain);
+    if (status === null) throw fail(NO_LOOKUP);
+    return { ok: true, data: { status } };
   });
 }
 
@@ -110,13 +116,16 @@ function requireOutreachApp() {
   }
 }
 
-const addMailboxSchema = z.object({
-  client_id: clientId,
-  domain_id: recordId("Choose a domain"),
-  person_id: z.guid("Choose who writes from it"),
-  first_name: name("first name"),
-  last_name: name("last name"),
-});
+const addMailboxSchema = z
+  .object({
+    client_id: clientId,
+    domain_id: recordId("Choose a domain"),
+    person_id: z.guid("Choose who writes from it"),
+    first_name: name("first name"),
+    last_name: name("last name"),
+  })
+  // fix round 1 (EN456 M2): the From name is "first last", 60 characters at most (gmail.ts FROM_NAME); the database refuses the same
+  .refine((input) => input.first_name.length + input.last_name.length <= 59, { path: ["last_name"], message: "The first and last name together take 59 characters or fewer." });
 
 /**
  * "Connect a mailbox": a mailbox for a person on the team, on a domain whose records pass (OB026), named as the email is sent. A name with a
@@ -129,7 +138,7 @@ export async function addMailbox(input: { client_id: number; domain_id: number; 
     const restricted = Object.fromEntries(
       (["first_name", "last_name"] as const).flatMap((field) => {
         const word = senderNameWord(data[field]);
-        return word ? [[field, `Prospecting email never uses the word "${word}", so it cannot be in the sender's name.`]] : [];
+        return word ? [[field, senderNameRefusal(word)]] : [];
       }),
     );
     if (Object.keys(restricted).length > 0) throw invalid(restricted);

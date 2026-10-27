@@ -107,12 +107,13 @@ function DomainItem({ clientId, row, admin }: { clientId: number; row: DomainRow
         </div>
         {admin && (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={busy} aria-describedby={error ? errorId : undefined}
+            <Button type="button" variant="outline" size="sm" disabled={busy} aria-describedby={error ? errorId : undefined} aria-label={`Check again ${row.domain}`}
               onClick={() => run(() => checkSenderDomain({ client_id: clientId, id: row.id }))}>
               {busy ? "Checking…" : "Check again"}
             </Button>
             {row.mailboxes === 0 && (
-              <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => run(() => removeSenderDomain({ client_id: clientId, id: row.id }))}>
+              <Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${row.domain}`}
+                onClick={() => run(() => removeSenderDomain({ client_id: clientId, id: row.id }))}>
                 Remove
               </Button>
             )}
@@ -201,7 +202,13 @@ export function AddDomainForm({ clientId }: { clientId: number }) {
     const domain = String(new FormData(event.currentTarget).get("domain") ?? "");
     const added = await submit(() => addSenderDomain({ client_id: clientId, domain }));
     if (!added) return;
-    setStatus(added.status === "passing" ? "Domain added. Its records pass." : "Domain added. Some records are missing: see what to add below.");
+    setStatus(
+      added.status === "passing"
+        ? "Domain added. Its records pass."
+        : added.status === "waiting"
+          ? `Domain added. ${added.note ?? ""}`.trim() // the lookup failed: the domain is there, "Not checked yet" (EN456 M8)
+          : "Domain added. Some records are missing: see what to add below.",
+    );
     formRef.current?.reset();
     router.refresh();
   }

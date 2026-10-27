@@ -4880,6 +4880,9 @@ isOneToOne: false
 "invoice_void":
 { Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number }; Returns: boolean
                            },
+"is_trifecta_account":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
 "lead_signal_add":
 { Args: { "p_client_id": number,"p_finding_id": number,"p_kind": string,"p_lead_id": number,"p_strength": number }; Returns: number
                            },
@@ -5320,16 +5323,13 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_domain_id": number,"p_first_name": string,"p_last_name": string,"p_person_id": string }; Returns: number
                            },
 "sender_mailbox_connected":
-{ Args: { "p_address": string,"p_client_id": number,"p_history_id": string,"p_mailbox_id": number,"p_user": string }; Returns: undefined
+{ Args: { "p_address": string,"p_client_id": number,"p_history_id": string,"p_mailbox_id": number,"p_secret": string,"p_user": string }; Returns: undefined
                            },
 "sender_mailbox_remove":
 { Args: { "p_client_id": number,"p_mailbox_id": number }; Returns: boolean
                            },
 "sender_mailbox_secret_read":
 { Args: { "p_client_id": number,"p_mailbox_id": number }; Returns: string
-                           },
-"sender_mailbox_secret_store":
-{ Args: { "p_client_id": number,"p_mailbox_id": number,"p_secret": string }; Returns: undefined
                            },
 "service_delete":
 { Args: { "p_id": number }; Returns: undefined

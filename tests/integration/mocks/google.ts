@@ -34,6 +34,8 @@ export type GoogleMock = {
   grant: string[] | null;
   /** Answer a code exchange without a refresh_token (EN87: Google does not promise one). */
   omitRefreshToken: boolean;
+  /** Google's own error codes for the next token requests, in order (Task R6c-2 fix round 1: "admin_policy_enforced", a Workspace admin's block). */
+  tokenErrorNext: string[];
   /** Google stops a refresh token (the person revoked access, or a Testing app's 7 days ran out). */
   revoke(refreshToken: string): void;
   /** Whether a refresh token was revoked (by revoke() or POST /revoke). */
@@ -72,6 +74,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
     consent: "allow",
     grant: null,
     omitRefreshToken: false,
+    tokenErrorNext: [],
     revoke(refreshToken) {
       const known = refreshes.get(refreshToken);
       if (known) known.revoked = true;
@@ -139,6 +142,8 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
         const clientOk = form.client_id === clientId && form.client_secret === clientSecret;
         mock.tokenRequests.push({ ...form, ...(form.client_secret === undefined ? {} : { client_secret: clientOk ? "<secret>" : "<wrong>" }) });
         if (!clientOk) return json(401, { error: "invalid_client", error_description: "Unauthorized" });
+        const refusal = mock.tokenErrorNext.shift();
+        if (refusal) return json(400, { error: refusal });
         const access = token("ya29.");
         if (form.grant_type === "authorization_code") {
           const issued = form.code === undefined ? undefined : codes.get(form.code);

@@ -16,8 +16,9 @@ import { testBase } from "@/lib/connectors/test-override";
 export type DmarcPolicy = "none" | "quarantine" | "reject";
 export type DomainRecords = { mx: boolean; spf: boolean; dkim: boolean; dmarc: DmarcPolicy | null };
 
-/** A domain's MX exchanges and TXT strings (each record's parts joined); [] when there is none; throws when the lookup fails. */
-export type DomainDns = { mx(host: string): Promise<string[]>; txt(host: string): Promise<string[]> };
+/** A domain's MX records and TXT strings (each record's parts joined); [] when there is none; throws when the lookup fails. */
+export type MxRecord = { exchange: string; priority: number };
+export type DomainDns = { mx(host: string): Promise<MxRecord[]>; txt(host: string): Promise<string[]> };
 
 const TIMEOUT_MS = 2_000;
 const NONE = new Set(["ENODATA", "ENOTFOUND"]);
@@ -43,7 +44,7 @@ async function ask<T>(host: string, query: () => Promise<T[]>): Promise<T[]> {
 function systemDns(): DomainDns {
   const resolver = new Resolver({ timeout: TIMEOUT_MS, tries: 1 });
   return {
-    mx: async (host) => (await ask(host, () => resolver.resolveMx(host))).map((r) => r.exchange),
+    mx: async (host) => ask(host, () => resolver.resolveMx(host)),
     txt: async (host) => (await ask(host, () => resolver.resolveTxt(host))).map((parts) => parts.join("")),
   };
 }
@@ -63,7 +64,12 @@ export function dohDns(base: string, fetchImpl: typeof fetch = fetch): DomainDns
     return (answer.Answer ?? []).filter((a) => a.type === (type === "MX" ? 15 : 16) && typeof a.data === "string").map((a) => a.data as string);
   };
   return {
-    mx: async (host) => (await query(host, "MX")).map((data) => data.trim().split(/\s+/)[1] ?? ""),
+    // "<preference> <exchange>."
+    mx: async (host) =>
+      (await query(host, "MX")).map((data) => {
+        const [priority, exchange] = data.trim().split(/\s+/);
+        return { exchange: exchange ?? "", priority: Number(priority) };
+      }),
     txt: async (host) => (await query(host, "TXT")).map(txtData),
   };
 }
@@ -76,8 +82,15 @@ export function domainDns(): DomainDns {
 
 const host = (name: string) => name.trim().toLowerCase().replace(/\.+$/, "");
 
-// Google Workspace's mail servers: smtp.google.com, or the older aspmx.l.google.com and its alternates (some on googlemail.com).
+// Google Workspace's mail servers: smtp.google.com, or the older aspmx.l.google.com and its alternates (some on googlemail.com). Mail goes to
+// the lowest preference first (RFC 5321 5.1), so every MX there must be Google's (fix round 1, EN456 M4): a forwarding MX in front of
+// Google's would take the replies, bounces and stop replies the app reads.
 const isGoogleMx = (exchange: string) => /(^|\.)google(mail)?\.com$/.test(host(exchange));
+function mxPasses(records: MxRecord[]): boolean {
+  const lowest = Math.min(...records.map((r) => r.priority));
+  const first = records.filter((r) => r.priority === lowest);
+  return first.length > 0 && first.every((r) => isGoogleMx(r.exchange));
+}
 
 // SPF (RFC 7208 4.5): exactly one "v=spf1" record; Google may send when it includes _spf.google.com with a pass (+ or no) qualifier.
 function spfPasses(records: string[]): boolean {
@@ -107,13 +120,18 @@ function dkimPasses(records: string[]): boolean {
   }
 }
 
-// DMARC (RFC 7489 6.6.3): the one record that starts "v=DMARC1"; none, or more than one, is no policy.
-function dmarcPolicy(records: string[]): DmarcPolicy | null | undefined {
+// DMARC (RFC 7489 6.6.3): the one record that starts "v=DMARC1"; none, or more than one, is no policy. `fallback`: the record is the
+// organizational domain's, read for one of its subdomains, so a valid sp (6.3: the subdomains' policy) comes before p (fix round 1, EN456 M5).
+const POLICIES = new Set<string>(["none", "quarantine", "reject"]);
+function dmarcPolicy(records: string[], fallback = false): DmarcPolicy | null | undefined {
   const dmarc = records.filter((r) => /^v\s*=\s*DMARC1\s*(;|$)/i.test(r.trim()));
   if (dmarc.length === 0) return undefined; // none here: the organizational domain is asked next
   if (dmarc.length > 1) return null;
-  const p = tags(dmarc[0]!).get("p")?.toLowerCase();
-  return p === "none" || p === "quarantine" || p === "reject" ? p : null;
+  const t = tags(dmarc[0]!);
+  const p = t.get("p")?.toLowerCase();
+  const sp = t.get("sp")?.toLowerCase();
+  if (fallback && sp && POLICIES.has(sp)) return sp as DmarcPolicy;
+  return p && POLICIES.has(p) ? (p as DmarcPolicy) : null;
 }
 
 /** The domain's four records, checked live. Throws ProviderError DNS_UNAVAILABLE when a lookup fails (not "not found"). */
@@ -123,8 +141,8 @@ export async function checkDomainRecords(domain: string, dns: DomainDns = domain
   try {
     const [mx, txt, dkim, dmarc] = await Promise.all([dns.mx(name), dns.txt(name), dns.txt(`google._domainkey.${name}`), dns.txt(`_dmarc.${name}`)]);
     let policy = dmarcPolicy(dmarc);
-    if (policy === undefined && org !== name) policy = dmarcPolicy(await dns.txt(`_dmarc.${org}`));
-    return { mx: mx.some(isGoogleMx), spf: spfPasses(txt), dkim: dkimPasses(dkim), dmarc: policy ?? null };
+    if (policy === undefined && org !== name) policy = dmarcPolicy(await dns.txt(`_dmarc.${org}`), true);
+    return { mx: mxPasses(mx), spf: spfPasses(txt), dkim: dkimPasses(dkim), dmarc: policy ?? null };
   } catch {
     throw new ProviderError("DNS_UNAVAILABLE", null, true, null);
   }

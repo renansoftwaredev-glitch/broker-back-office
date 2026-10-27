@@ -12,10 +12,12 @@ const key = (bits: number) => generateKeyPairSync("rsa", { modulusLength: bits }
 const KEY_2048 = key(2048);
 const KEY_1024 = key(1024);
 
-// A domain's records: host → TXT strings, and the domain's MX exchanges. Anything not listed has no record.
-type Zone = { mx?: string[]; txt?: Record<string, string[]> };
+// A domain's records: host → TXT strings, and the domain's MX records (exchange, preference). Anything not listed has no record.
+type Mx = { exchange: string; priority: number };
+type Zone = { mx?: Mx[]; txt?: Record<string, string[]> };
+const mx = (...hosts: (string | [number, string])[]): Mx[] => hosts.map((h) => (typeof h === "string" ? { exchange: h, priority: 1 } : { exchange: h[1], priority: h[0] }));
 const GOOD: Zone = {
-  mx: ["smtp.google.com"],
+  mx: mx("smtp.google.com"),
   txt: {
     [DOMAIN]: ["google-site-verification=abc", "v=spf1 include:_spf.google.com ~all"],
     [`google._domainkey.${DOMAIN}`]: [`v=DKIM1; k=rsa; p=${KEY_2048}`],
@@ -29,7 +31,7 @@ function dns(zone: Zone, asked: string[] = []): DomainDns {
   };
 }
 const withTxt = (host: string, records: string[]): Zone => ({ ...GOOD, txt: { ...GOOD.txt, [host]: records } });
-const withMx = (mx: string[]): Zone => ({ ...GOOD, mx });
+const withMx = (records: Mx[]): Zone => ({ ...GOOD, mx: records });
 
 test("Google Workspace's four records pass; the domain is asked in one form", async () => {
   const asked: string[] = [];
@@ -38,12 +40,22 @@ test("Google Workspace's four records pass; the domain is asked in one form", as
 });
 
 test("MX: Google's mail servers only (replies and bounces must reach the outreach mailbox to be read)", async () => {
-  for (const mx of [["smtp.google.com"], ["aspmx.l.google.com", "alt1.aspmx.l.google.com"], ["SMTP.GOOGLE.COM."], ["aspmx2.googlemail.com"], ["mx.other.example", "smtp.google.com"]]) {
-    expect((await checkDomainRecords(DOMAIN, dns(withMx(mx)))).mx, mx.join()).toBe(true);
+  for (const records of [mx("smtp.google.com"), mx([1, "aspmx.l.google.com"], [5, "alt1.aspmx.l.google.com"]), mx("SMTP.GOOGLE.COM."), mx("aspmx2.googlemail.com"),
+    mx([1, "smtp.google.com"], [10, "mx.other.example"]), mx([5, "aspmx.l.google.com"], [5, "alt1.aspmx.l.google.com"])]) {
+    expect((await checkDomainRecords(DOMAIN, dns(withMx(records)))).mx, JSON.stringify(records)).toBe(true);
   }
-  for (const mx of [[], [""], ["."], ["mx.other.example"], ["smtp.google.com.evil.example"], ["evilgoogle.com"], ["google.com.example"]]) {
-    expect((await checkDomainRecords(DOMAIN, dns(withMx(mx)))).mx, mx.join()).toBe(false);
+  for (const records of [[], mx(""), mx("."), mx("mx.other.example"), mx("smtp.google.com.evil.example"), mx("evilgoogle.com"), mx("google.com.example")]) {
+    expect((await checkDomainRecords(DOMAIN, dns(withMx(records)))).mx, JSON.stringify(records)).toBe(false);
   }
+});
+
+// Fix round 1 (EN456 M4): mail goes to the lowest preference first, so every MX there must be Google's; a forwarding MX in front of Google's
+// takes the replies, bounces and stop replies the app must read
+test("MX: every mail server at the lowest preference is Google's", async () => {
+  const passes = async (records: Mx[]) => (await checkDomainRecords(DOMAIN, dns(withMx(records)))).mx;
+  expect(await passes(mx([0, "mx.other.example"], [10, "smtp.google.com"]))).toBe(false);
+  expect(await passes(mx([5, "smtp.google.com"], [5, "mx.other.example"]))).toBe(false);
+  expect(await passes(mx([10, "mx.other.example"], [0, "smtp.google.com"]))).toBe(true);
 });
 
 test("SPF: exactly one v=spf1 record, and it lets Google send", async () => {
@@ -85,11 +97,25 @@ test("DMARC: the policy of the one v=DMARC1 record, from the organizational doma
   expect(await dmarc(["v=spf1 include:_spf.google.com ~all"])).toBeNull();
   expect(await dmarc(["v=DMARC1; p=none", "v=DMARC1; p=reject"])).toBeNull(); // RFC 7489 6.6.3: more than one record is none
   const sub = "mail.trifectateam.example";
-  const zone: Zone = { mx: ["smtp.google.com"], txt: { [`_dmarc.${DOMAIN}`]: ["v=DMARC1; p=quarantine"] } };
+  const zone: Zone = { mx: mx("smtp.google.com"), txt: { [`_dmarc.${DOMAIN}`]: ["v=DMARC1; p=quarantine"] } };
   const asked: string[] = [];
   const subDns: DomainDns = { mx: async (h) => (h === sub ? zone.mx! : []), txt: async (h) => (asked.push(h), zone.txt![h] ?? []) };
   expect((await checkDomainRecords(sub, subDns)).dmarc).toBe("quarantine");
   expect(asked).toContain(`_dmarc.${sub}`);
+});
+
+// Fix round 1 (EN456 M5): RFC 7489 6.3: sp is the policy for the organizational domain's subdomains, so a policy found there names sp first
+test("DMARC: at the organizational domain a valid sp is the subdomain's policy; on the domain's own record p is", async () => {
+  const sub = "mail.trifectateam.example";
+  const policy = async (record: string, own = false) => {
+    const host = own ? `_dmarc.${sub}` : `_dmarc.${DOMAIN}`;
+    const subDns: DomainDns = { mx: async () => mx("smtp.google.com"), txt: async (h) => (h === host ? [record] : []) };
+    return (await checkDomainRecords(sub, subDns)).dmarc;
+  };
+  expect(await policy("v=DMARC1; p=reject; sp=none")).toBe("none");
+  expect(await policy("v=DMARC1; p=none; sp=quarantine")).toBe("quarantine");
+  expect(await policy("v=DMARC1; p=reject; sp=bogus")).toBe("reject"); // an invalid sp: p
+  expect(await policy("v=DMARC1; p=quarantine; sp=none", true)).toBe("quarantine"); // the domain's own record: p
 });
 
 test("a lookup that fails is not a missing record: the check says it could not look", async () => {
@@ -113,7 +139,7 @@ test("the test override's reader: Google Public DNS's JSON answers (MX data, TXT
     return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   });
   const reader = dohDns("http://127.0.0.1:4689", fetchImpl as typeof fetch);
-  expect(await reader.mx(DOMAIN)).toEqual(["smtp.google.com."]);
+  expect(await reader.mx(DOMAIN)).toEqual([{ exchange: "smtp.google.com.", priority: 1 }]);
   expect(await reader.txt(DOMAIN)).toEqual(["v=spf1 include:_spf.google.com ~all", "plain=unquoted"]);
   expect(await reader.txt(`google._domainkey.${DOMAIN}`)).toEqual(['v=DKIM1; k=rsa; p=AB"CD']); // the parts joined, escapes read
   expect(await reader.txt(`_dmarc.${DOMAIN}`)).toEqual([]); // NXDOMAIN: no record

@@ -150,7 +150,8 @@ export function menuHome(pathname: string, items: NavItem[]): NavItem | undefine
 // ---- Settings (Task 96f, direction §3.5): a home grouped by job instead of a row of 15 tabs. One list feeds the home, its sub-menu, the
 // palette and the route test. `admin`: owners and admins only (today's Access, Billing and Plan tabs); `packs`: only on those packs.
 
-export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean };
+// `own`: Trifecta's own account only (the database's private.is_trifecta_account, Task R6c-2 fix round 1).
+export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean; own?: boolean };
 export type SettingsGroup = { label: string; pages: SettingsPage[] };
 
 const FUNDING_AND_CREDIT = ["funding", "credit-repair"] as const;
@@ -193,8 +194,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
     label: "Prospecting",
     pages: [
-      // Task R6c-2: Trifecta's own account's outreach domains and mailboxes (an ai-agency account; the database refuses any other, OB001)
-      { slug: "sending", label: "Sending", does: "Where prospecting email comes from: the outreach domains, their mailboxes and what each may send.", packs: ["ai-agency"] },
+      // Task R6c-2: Trifecta's own account's outreach domains and mailboxes; never another account's menu (fix round 1, EN456 I1; the database
+      // refuses any other account, OB001)
+      { slug: "sending", label: "Sending", does: "Where prospecting email comes from: the outreach domains, their mailboxes and what each may send.", own: true },
     ],
   },
   {
@@ -228,12 +230,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   },
 ];
 
-/** The settings groups this member sees on this client: pages for other packs, and owner-and-admin pages for staff, are left out. */
-export function settingsFor({ admin, packKey }: { admin: boolean; packKey: string | null }): SettingsGroup[] {
+/** The settings groups this member sees on this client: pages for other packs, owner-and-admin pages for staff, and Trifecta's own account's
+ *  pages on any other account (`own`) are left out. */
+export function settingsFor({ admin, packKey, own = false }: { admin: boolean; packKey: string | null; own?: boolean }): SettingsGroup[] {
   return SETTINGS_GROUPS.map((group) => ({
     label: group.label,
     pages: group.pages.filter(
-      (page) => (!page.admin || admin) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)),
+      (page) =>
+        (!page.admin || admin) && (!page.own || own) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)),
     ),
   })).filter((group) => group.pages.length > 0);
 }

@@ -454,8 +454,7 @@ test("outreach_senders, the draft calls and winback_start are called only from t
 test("sender_domain_checked and a mailbox's token and connection are called only from their one file, through scopedDb", () => {
   const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
   const seam = "src/lib/outreach/mailboxes.ts";
-  for (const [name, at] of [["sender_domain_checked", "src/lib/actions/sending.ts"], ["sender_mailbox_secret_store", seam], ["sender_mailbox_secret_read", seam],
-                            ["sender_mailbox_connected", seam]]) {
+  for (const [name, at] of [["sender_domain_checked", "src/lib/actions/sending.ts"], ["sender_mailbox_secret_read", seam], ["sender_mailbox_connected", seam]]) {
     const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
     expect(mentions).toEqual([`${at}: db.rpc("${name}"`]);
   }

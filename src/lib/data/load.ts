@@ -137,6 +137,17 @@ export const getClientPowers = cache(async (clientId: number): Promise<{ admin: 
   return { admin: !!powers?.admin, money: !!powers?.money, vault: !!powers?.vault };
 });
 
+// Whether the client is Trifecta's own account (Task R6c-2 fix round 1, EN456 I1): the database's own test (private.is_trifecta_account,
+// through public.is_trifecta_account, read with the member's own session). Only an ai-agency account can be; any other answers false without
+// asking. Decides what to show and serve (Settings → Sending); the database refuses every other account itself (OB001).
+export const getOwnAccount = cache(async (clientId: number, packKey: string | null): Promise<boolean> => {
+  if (packKey !== "ai-agency") return false;
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("is_trifecta_account", { p_client_id: clientId });
+  if (error) throw new Error(`could not check the account (${error.code})`);
+  return data === true;
+});
+
 // The clients the user can see, by name. One query per request (none with the shell), shared by the app shell's sidebar and the client
 // list. The raw result is returned so that each caller decides what a failure means: the list shows the error page.
 // `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy; named by its foreign key, as agencies.alert_client_id

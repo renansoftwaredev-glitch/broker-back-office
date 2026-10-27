@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, getOwnAccount, parseId } from "@/lib/data/load";
 import { settingsFor } from "@/lib/nav";
 
 export const metadata = { title: "Settings" };
@@ -12,7 +12,7 @@ const slug = (words: string) => words.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 export default async function SettingsHomePage({ params }: PageProps<"/clients/[clientId]/settings">) {
   const clientId = parseId((await params).clientId);
   const [roles, client] = await Promise.all([getMemberRoles(), getClient(clientId)]);
-  const groups = settingsFor({ admin: canManageBilling(roles, client.agency_id), packKey: client.pack_key });
+  const groups = settingsFor({ admin: canManageBilling(roles, client.agency_id), packKey: client.pack_key, own: await getOwnAccount(clientId, client.pack_key) });
   return (
     <div className="grid gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-3">
       {groups.map((group) => (

@@ -114,6 +114,7 @@ beforeAll(async () => {
 beforeEach(() => {
   google.consent = "allow";
   google.grant = null;
+  google.omitRefreshToken = false;
   logged = [];
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
@@ -303,4 +304,132 @@ test("an unreadable mailbox cannot send, nor a paused one, one not connected, an
   expect(google.requests).toBe(requests); // nothing reached Gmail
   // members never read a token: the function is the service role's only
   expect((await owner.client.rpc("sender_mailbox_secret_read", { p_client_id: own, p_mailbox_id: jordan!.id })).error?.code).toBe("42501");
+});
+
+// ---------------------------------------------------------------- fix round 1 (Ruling EN456)
+
+// I2: the restricted-word check guards every send, whatever wrote the row (an owner can call sender_mailbox_add without the action)
+test("a sender's name with a restricted word written straight into the database never reaches a From line", async () => {
+  const domain = await domainId(GREEN);
+  const made = await owner.client.rpc("sender_mailbox_add", { p_client_id: own, p_domain_id: domain, p_person_id: owner.id, p_first_name: "Fund", p_last_name: "Hale" });
+  expect(made.error).toBeNull();
+  as(owner);
+  const go = await leaving(() => connectMailbox({ client_id: own, mailbox_id: made.data! }));
+  google.accountEmail = `fund@${GREEN}`;
+  expect(await signIn(owner, go.to!)).toBe(sending("connected=mailbox"));
+  const requests = google.requests;
+  const error = await sendFromMailbox(scopedDb(admin, own), made.data!, EMAIL).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(ProviderError);
+  expect((error as ProviderError).code).toBe("MAILBOX_NAME_RESTRICTED");
+  expect(google.requests).toBe(requests);
+  // the last name too
+  ok(await admin.from("sender_mailboxes").update({ first_name: "Jordan", last_name: "Lender" }).eq("id", made.data!).select("id"), "rename");
+  expect(((await sendFromMailbox(scopedDb(admin, own), made.data!, EMAIL).catch((e: unknown) => e)) as ProviderError).code).toBe("MAILBOX_NAME_RESTRICTED");
+  expect(google.requests).toBe(requests);
+});
+
+// M1: an address already another mailbox's is refused before any token is kept
+test("a connect as an address that is already another mailbox ends in_use and keeps no token", async () => {
+  const taken = await connect("Jo", "Other", `jordan@${GREEN}`);
+  expect(taken.page).toBe(sending("error=in_use"));
+  expect(await secretOf(taken.id)).toBeNull();
+  expect((await mailboxes()).find((m) => m.id === taken.id)).toMatchObject({ status: "connecting", address: null, readable: false });
+});
+
+// M2, M7: a name the From line cannot carry, refused at connect before anything is made
+test("a sender's name of 60 characters or more, or with a format character, is refused at connect", async () => {
+  as(owner);
+  const domain = await domainId(GREEN);
+  const before = (await mailboxes()).length;
+  const long = await leaving(() => addMailbox({ client_id: own, domain_id: domain, person_id: owner.id, first_name: "J".repeat(35), last_name: "H".repeat(30) }));
+  expect(long.refused).toMatchObject({ ok: false, fieldErrors: { last_name: "The first and last name together take 59 characters or fewer." } });
+  const hidden = await leaving(() => addMailbox({ client_id: own, domain_id: domain, person_id: owner.id, first_name: "Jor\u202Edan", last_name: "Hale" }));
+  expect(hidden.refused).toMatchObject({ ok: false, fieldErrors: { first_name: "Use one line, with no hidden characters" } });
+  expect((await mailboxes()).length).toBe(before);
+  expect(long.to).toBeNull();
+  expect(hidden.to).toBeNull();
+});
+
+// M3: a mailbox whose token Google refuses is marked unreadable at once (the page then says Broken: reconnect)
+test("a mailbox whose token Google stopped, or that Gmail answers 401, is marked unreadable as the send fails", async () => {
+  const [jordan, priya] = (await mailboxes()).filter((m) => m.status === "connected" && (m.address === `jordan@${GREEN}` || m.address === `priya@${GREEN}`));
+  const db = scopedDb(admin, own);
+  google.revoke((await secretOf(jordan!.id))!);
+  expect(((await sendFromMailbox(db, jordan!.id, EMAIL).catch((e: unknown) => e)) as ProviderError).code).toBe("GOOGLE_AUTH_REVOKED");
+  expect((await mailboxes()).find((m) => m.id === jordan!.id)!.readable).toBe(false);
+  google.failNext.push({ status: 401, body: { error: { code: 401, message: "Request had invalid authentication credentials.", errors: [{ reason: "authError" }] } } });
+  expect(((await sendFromMailbox(db, priya!.id, EMAIL).catch((e: unknown) => e)) as ProviderError).code).toBe("GMAIL_HTTP_401");
+  expect((await mailboxes()).find((m) => m.id === priya!.id)!.readable).toBe(false);
+  // any other failure leaves it readable
+  ok(await admin.from("sender_mailboxes").update({ readable: true }).eq("id", priya!.id).select("id"), "read again");
+  google.failNext.push({ status: 500, body: { error: { code: 500, message: "Backend Error" } } });
+  expect(((await sendFromMailbox(db, priya!.id, EMAIL).catch((e: unknown) => e)) as ProviderError).code).toBe("GMAIL_HTTP_500");
+  expect((await mailboxes()).find((m) => m.id === priya!.id)!.readable).toBe(true);
+});
+
+// M8: a lookup that fails still adds the domain, waiting to be checked again
+test("a domain whose lookup fails is added, waiting, with the words to check again", async () => {
+  as(owner);
+  const domain = "slow-dns.example";
+  workspaceDomain(dns, domain);
+  dns.failing.add(domain);
+  const added = await addSenderDomain({ client_id: own, domain });
+  expect(added).toEqual({ ok: true, data: { id: expect.any(Number), status: "waiting", note: "The records could not be looked up just now. Try again in a minute." } });
+  expect(ok(await admin.from("sender_domains").select("status, records").eq("id", added.ok ? added.data.id : 0).single(), "read it")).toEqual({ status: "waiting", records: null });
+  dns.failing.clear();
+  expect(await checkSenderDomain({ client_id: own, id: added.ok ? added.data.id : 0 })).toEqual({ ok: true, data: { status: "passing" } });
+});
+
+// M10: every branch the review listed
+test("the callback's other outcomes: no lasting access, a workspace admin's block, a state of the other kind or with two mailboxes", async () => {
+  const fresh = async (first: string) => {
+    as(owner);
+    const domain = await domainId(GREEN);
+    const started = await leaving(() => addMailbox({ client_id: own, domain_id: domain, person_id: owner.id, first_name: first, last_name: "Case" }));
+    return { to: started.to!, id: (await mailboxes()).at(-1)!.id };
+  };
+  google.accountEmail = `case@${GREEN}`;
+  google.omitRefreshToken = true;
+  const none = await fresh("Nora");
+  expect(await signIn(owner, none.to)).toBe(sending("error=no_refresh_token"));
+  google.omitRefreshToken = false;
+  google.tokenErrorNext.push("admin_policy_enforced");
+  const blocked = await fresh("Abe");
+  expect(await signIn(owner, blocked.to)).toBe(sending("error=admin"));
+  expect([await secretOf(none.id), await secretOf(blocked.id)]).toEqual([null, null]);
+
+  // a state the member made for the outreach kind, but naming no mailbox or two: refused, nothing read
+  const callbackWith = async (provider: string, keys: string[]) => {
+    const { data: state, error } = await owner.client.rpc("oauth_state_create", { p_client_id: own, p_provider: provider, p_scopes: keys });
+    expect(error).toBeNull();
+    session.client = owner.client;
+    const response = await GET(new NextRequest(`${APP}/api/oauth/google/callback?state=${own}.${state}&code=4%2Fnot-a-real-code&scope=x`));
+    const to = new URL(response.headers.get("location")!);
+    return to.pathname + to.search;
+  };
+  const exchanges = google.tokenRequests.length;
+  expect(await callbackWith("outreach", ["gmail"])).toBe(sending("error=state"));
+  expect(await callbackWith("outreach", [`mailbox_${none.id}`, `mailbox_${blocked.id}`])).toBe(sending("error=state"));
+  expect(google.tokenRequests.length).toBe(exchanges);
+  // a main Google state naming a mailbox goes the main way and connects no mailbox
+  expect(await callbackWith("google", [`mailbox_${none.id}`])).toMatch(new RegExp(`^/clients/${own}/settings/connections\\?error=`));
+  expect((await mailboxes()).find((m) => m.id === none.id)).toMatchObject({ status: "connecting", readable: false });
+  expect(await secretOf(none.id)).toBeNull();
+});
+
+test("a mailbox whose token is gone cannot send; OB026 and OB027 reach the owner in words", async () => {
+  const [priya] = (await mailboxes()).filter((m) => m.address === `priya@${GREEN}`);
+  superuserQuery(`delete from vault.secrets where name = 'mbx_${own}_${priya!.id}' returning id`);
+  const requests = google.requests;
+  expect(((await sendFromMailbox(scopedDb(admin, own), priya!.id, EMAIL).catch((e: unknown) => e)) as ProviderError).code).toBe("MAILBOX_NOT_CONNECTED");
+  expect(google.requests).toBe(requests);
+
+  as(owner);
+  workspaceDomain(dns, "half-done.example", ["dkim"]);
+  const half = await addSenderDomain({ client_id: own, domain: "half-done.example" });
+  expect(half).toMatchObject({ ok: true, data: { status: "failing" } });
+  const refused = await leaving(() => addMailbox({ client_id: own, domain_id: half.ok ? half.data.id : 0, person_id: owner.id, first_name: "Half", last_name: "Done" }));
+  expect(refused.refused).toEqual({ ok: false, error: CODE_MESSAGES.OB026 });
+  // the owner signs in with an address on example.test: no outreach domain under it
+  expect(await addSenderDomain({ client_id: own, domain: "outreach.example.test" })).toEqual({ ok: false, error: CODE_MESSAGES.OB027 });
 });
