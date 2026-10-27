@@ -3,17 +3,19 @@ import { expect, type Page, test } from "@playwright/test";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, putOnPlan } from "./users";
 
-// Task R6a-8 (lead engine spec rev 8 "Win-back audiences"; EN426 Q9; EN428 C17): the Win-back screen in a client account. This spec's own
-// owner and a staff member assigned only to a second client join the suite's agency. The first client is on a plan (the campaigns module);
-// its customers, all made here with the superuser: Ana (a completed visit 19 months ago, email marketing consent), Ben (19 months, an
-// address but no consent), Cy (19 months, no address) and Dee (17 months, consent). The owner picks "No visit in 18 months" and sees 3 match,
-// 1 can be emailed and 2 are the call list, at 1440 and 390 px with axe; the second client (no plan) shows no Win-back; staff of the second
-// client get a 404 at the first client's Win-back.
+// Task R6a-8 (lead engine spec rev 8 "Win-back audiences"; EN426 Q9; EN428 C17; fix round 1, EN455): the Win-back screen in a client
+// account. This spec's own owner and a staff member assigned only to a second client join the suite's agency. The first client is on a plan
+// (the campaigns module); its customers, all made here with the superuser, each with a completed visit 19 months ago: Ana (email marketing
+// consent), Ben (an address and a phone, no consent), Bo (a phone only), Cy (no address, no phone) and Eve (consent, but a visit booked next
+// week), and Dee (17 months, consent). The owner picks "No visit in 18 months" and sees 4 match, 1 can be emailed, 2 can be called and 1 can't
+// be reached, at 1440 and 390 px with axe; when the count fails the screen says so (M2). The second client (no plan) shows no Win-back; staff
+// of the second client get a 404 at the first client's Win-back.
 const ownerEmail = "e2e-winback-owner@example.com";
 const otherEmail = "e2e-winback-other@example.com";
 const CLIENT = "E2E Winback Heating";
 const OTHER = "E2E Winback Other";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6a-8"; // the ledger's design record: never staged
+const PREVIEW = "public.winback_preview(bigint, jsonb)";
 let owner: Credentials;
 let other: Credentials;
 let clientId = 0;
@@ -40,27 +42,31 @@ test.describe.serial("win-back", () => {
     other = await member(otherEmail, { role: "staff", clientIds: [otherId] });
     localQuery(`
       with k as (
-        insert into public.contacts (client_id, first_name, last_name, email)
-        values (${clientId}, 'Ana', 'Winback', 'ana.winback@example.test'), (${clientId}, 'Ben', 'Winback', 'ben.winback@example.test'),
-               (${clientId}, 'Cy', 'Winback', null), (${clientId}, 'Dee', 'Winback', 'dee.winback@example.test')
+        insert into public.contacts (client_id, first_name, last_name, email, phone)
+        values (${clientId}, 'Ana', 'Winback', 'ana.winback@example.test', null), (${clientId}, 'Ben', 'Winback', 'ben.winback@example.test', '+15555550121'),
+               (${clientId}, 'Bo', 'Winback', null, '+15555550122'), (${clientId}, 'Cy', 'Winback', null, null),
+               (${clientId}, 'Dee', 'Winback', 'dee.winback@example.test', null), (${clientId}, 'Eve', 'Winback', 'eve.winback@example.test', '+15555550123')
         returning id, first_name
       ), visits as (
         insert into public.appointments (client_id, contact_id, title, starts_at, ends_at, status)
-        select ${clientId}, k.id, 'Furnace tune-up', v.at, v.at + interval '1 hour', 'completed'
-        from k cross join lateral (select now() - case k.first_name when 'Dee' then interval '17 months' else interval '19 months' end as at) v
+        select ${clientId}, k.id, 'Furnace tune-up', v.at, v.at + interval '1 hour', v.status
+        from k cross join lateral (values (now() - case k.first_name when 'Dee' then interval '17 months' else interval '19 months' end, 'completed'),
+                                          (case when k.first_name = 'Eve' then now() + interval '7 days' end, 'booked')) v (at, status)
+        where v.at is not null
         returning id
       )
       insert into public.consents (client_id, contact_id, channel, purpose, status, source)
-      select ${clientId}, k.id, 'email', 'marketing', 'granted', 'import' from k where k.first_name in ('Ana', 'Dee')
+      select ${clientId}, k.id, 'email', 'marketing', 'granted', 'import' from k where k.first_name in ('Ana', 'Dee', 'Eve')
       returning id`);
   });
   test.afterAll(async () => {
+    localQuery(`grant execute on function ${PREVIEW} to authenticated`); // in case the failed-count test stopped half-way
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(OTHER);
     for (const email of [otherEmail, ownerEmail]) await deleteUserByEmail(email);
   });
 
-  test("the owner picks \"No visit in 18 months\" and sees how many match, can be emailed and are the call list", async ({ page }) => {
+  test("the owner picks \"No visit in 18 months\" and sees who can be emailed, who can be called and who neither", async ({ page }) => {
     await loginWithMfa(page, owner);
     for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
@@ -72,19 +78,36 @@ test.describe.serial("win-back", () => {
       await axe(page);
       const audiences = page.getByRole("list", { name: "Audiences" });
       await expect(audiences.getByRole("link")).toHaveText([
-        /^No visit in 18 months/, /^Open estimate older than 30 days with no reply/, /^Lost more than 90 days ago/, /^No reply in 90 days/,
+        /^No visit in 18 months/, /^Open deal older than 30 days with no reply/, /^Lost more than 90 days ago/, /^No reply in 90 days/,
       ]);
       await audiences.getByRole("link", { name: /^No visit in 18 months/ }).click();
       await expect(page).toHaveURL(/\/win-back\?audience=no_visit$/);
       await hydrated(page);
       await expect(audiences.getByRole("link", { name: /^No visit in 18 months/ })).toHaveAttribute("aria-current", "true");
       const split = page.getByRole("region", { name: "Who it reaches" });
-      await expect(split).toContainText("3 match. 1 can be emailed. 2 have no email permission (call list).");
-      await expect(split.getByRole("definition")).toHaveText(["3", "1", "2"]);
-      await expect(split.getByRole("term")).toHaveText(["Match", "Can be emailed", "Call list"]);
+      await expect(split).toContainText("4 match. 1 can be emailed. 2 can be called (call list). 1 can't be reached by email or phone.");
+      await expect(split.getByRole("term")).toHaveText(["Match", "Can be emailed", "Call list", "Can't reach"]);
+      await expect(split.getByRole("definition")).toHaveText(["4", "1", "2", "1"]);
       await expect(page.locator("html")).toHaveJSProperty("scrollWidth", width); // nothing scrolls sideways
       await axe(page);
       await shot(page, `winback-${width}`);
+    }
+  });
+
+  test("when the count fails, the screen says so and nothing else breaks (M2)", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    localQuery(`revoke execute on function ${PREVIEW} from authenticated`);
+    try {
+      await page.goto(`/clients/${clientId}/win-back?audience=no_visit`);
+      await hydrated(page);
+      const alert = page.getByRole("alert").filter({ hasText: "We couldn't count this audience." });
+      await expect(alert).toContainText("Try again in a moment.");
+      await expect(page.getByRole("list", { name: "Audiences" }).getByRole("link")).toHaveCount(4);
+      await expect(page.getByRole("region", { name: "Who it reaches" })).toHaveCount(0);
+      await axe(page);
+      await shot(page, "winback-failed-1440");
+    } finally {
+      localQuery(`grant execute on function ${PREVIEW} to authenticated`);
     }
   });
 
