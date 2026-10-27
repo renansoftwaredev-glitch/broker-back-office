@@ -5,8 +5,11 @@ import { afterEach, expect, test, vi } from "vitest";
 
 const pipeline = vi.hoisted(() => ({ findDay: vi.fn() }));
 vi.mock("@/lib/outreach/pipeline", () => pipeline);
+const writer = vi.hoisted(() => ({ draftOutreachForLead: vi.fn() }));
+vi.mock("@/lib/automation/outreach-draft", () => writer);
 import { ProviderError } from "@/lib/automation/errors";
 import { JOB_NAMES, JOBS, runJobs, type Admin, type Job, type JobName } from "@/lib/outreach/jobs";
+import { findRun } from "@/lib/outreach/jobs/find";
 import { importJob, runChunks } from "@/lib/outreach/jobs/import";
 
 const admin = {} as Admin;
@@ -171,4 +174,58 @@ test("the find job works each running run, and one run's failure is its own", as
   expect(rpc).toHaveBeenCalledWith("outbound_find_runs");
   expect(pipeline.findDay.mock.calls.map((c) => [c[1], c[2]])).toEqual([[11, now], [22, now]]);
   expect(log.mock.calls).toEqual([["find run failed", { runId: 11, code: "READER_TIMEOUT" }]]);
+});
+
+// Task R6a-7 (EN428 C3): step 10. Each lead that reaches Ready gets its CRM contact (outbound_lead_contact), then its first email
+// (draftOutreachForLead, step 1), through the hook the find job hands findDay; the kick after Start works one run the same way.
+test("the find job hands findDay the first-email hook: the lead's contact, then its step-1 draft", async () => {
+  const calls: string[] = [];
+  const rpc = vi.fn(async (name: string, args?: Record<string, unknown>) => {
+    calls.push(`${name}:${JSON.stringify(args ?? {})}`);
+    return name === "outbound_find_runs" ? { data: [{ client_id: 1, run_id: 11 }], error: null } : { data: 501, error: null };
+  });
+  const hooks: unknown[] = [];
+  pipeline.findDay.mockReset().mockImplementation(async (_db: unknown, _run: number, _now: Date, given: unknown) => {
+    hooks.push(given);
+    return { pulled: 0, finished: 0, didntMakeIt: {}, gate: "ok" };
+  });
+  writer.draftOutreachForLead.mockReset().mockImplementation(async (_db: unknown, leadId: number, step: number) => {
+    calls.push(`draft:${leadId}:${step}`);
+    return { checkId: 9 };
+  });
+  await JOBS.find!.run({ rpc, from: vi.fn() } as unknown as Admin, new Date(), Date.now() + 60_000);
+  const { draftFirstEmail } = hooks[0] as { draftFirstEmail?: (db: unknown, leadId: number) => Promise<void> };
+  expect(draftFirstEmail).toBeTypeOf("function");
+  const db = pipeline.findDay.mock.calls[0]![0];
+  await draftFirstEmail!(db, 7);
+  expect(calls.slice(1)).toEqual(['outbound_lead_contact:{"p_lead_id":7,"p_client_id":1}', "draft:7:1"]);
+  expect(writer.draftOutreachForLead.mock.calls[0]![0]).toBe(db);
+});
+
+test("a lead whose contact cannot be made gets no draft (the pipeline logs the code; the lead stays in Ready)", async () => {
+  const rpc = vi.fn(async (name: string) => (name === "outbound_find_runs" ? { data: [{ client_id: 1, run_id: 11 }], error: null } : { data: null, error: { code: "22023" } }));
+  const hooks: unknown[] = [];
+  pipeline.findDay.mockReset().mockImplementation(async (_db: unknown, _run: number, _now: Date, given: unknown) => {
+    hooks.push(given);
+    return { pulled: 0, finished: 0, didntMakeIt: {}, gate: "ok" };
+  });
+  writer.draftOutreachForLead.mockReset();
+  await JOBS.find!.run({ rpc, from: vi.fn() } as unknown as Admin, new Date(), Date.now() + 60_000);
+  const { draftFirstEmail } = hooks[0] as { draftFirstEmail: (db: unknown, leadId: number) => Promise<void> };
+  await expect(draftFirstEmail(pipeline.findDay.mock.calls[0]![0], 7)).rejects.toMatchObject({ code: "22023" });
+  expect(writer.draftOutreachForLead).not.toHaveBeenCalled();
+});
+
+test("the kick after Start works that one run, with the same hook and the deadline it was given", async () => {
+  const rpc = vi.fn(async () => ({ data: 501, error: null }));
+  pipeline.findDay.mockReset().mockResolvedValue({ pulled: 2, finished: 1, didntMakeIt: {}, gate: "ok" });
+  const now = new Date("2026-10-27T13:00:00Z");
+  const deadline = Date.now() + 30_000;
+  const db = { rpc, from: vi.fn() } as unknown as Parameters<typeof findRun>[0];
+  expect(await findRun(db, 44, now, deadline)).toMatchObject({ pulled: 2, finished: 1 });
+  const [given, runId, at, hooks] = pipeline.findDay.mock.calls[0]!;
+  expect(given).toBe(db);
+  expect([runId, at]).toEqual([44, now]);
+  expect(hooks).toMatchObject({ deadline });
+  expect((hooks as { draftFirstEmail?: unknown }).draftFirstEmail).toBeTypeOf("function");
 });
