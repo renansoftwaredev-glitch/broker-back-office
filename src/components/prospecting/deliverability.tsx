@@ -193,8 +193,9 @@ export function SeedTestForm({ clientId, mailboxes }: { clientId: number; mailbo
         two or more pause the mailbox.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <p aria-live="polite" className={`flex items-center gap-1.5 text-sm font-medium ${verdict.tone === "bad" ? "text-destructive" : verdict.tone === "warn" ? "text-warning" : ""}`}>
-          {verdict.tone === "ok" ? <CircleCheck aria-hidden="true" className="size-4" /> : <CircleAlert aria-hidden="true" className="size-4" />}
+        <p aria-live="polite" className="flex items-center gap-1.5 text-sm font-medium">
+          {verdict.tone === "ok" ? <CircleCheck aria-hidden="true" className="size-4 text-success" />
+            : <CircleAlert aria-hidden="true" className={`size-4 ${verdict.tone === "bad" ? "text-destructive" : "text-warning"}`} />}
           {missing > 0 ? `${missing} of 8 still to choose. ${verdict.words}` : verdict.words}
         </p>
         <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>{busy ? "Saving…" : "Save result"}</Button>
