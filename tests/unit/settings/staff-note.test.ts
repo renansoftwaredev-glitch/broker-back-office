@@ -10,6 +10,7 @@ vi.mock("@/lib/data/load", () => ({
   getMemberRoles: async () => [{ agency_id: 1, role: at.role }],
   getClient: async () => ({ id: 7, agency_id: 1, pack_key: "hvac" }),
   canManageBilling: (roles: { role: string }[]) => roles.some((m) => m.role === "owner" || m.role === "admin"),
+  getOwnAccount: async () => false, // Task R6c-2 fix round 1: the layout asks whether the account is Trifecta's own (an hvac client never is)
 }));
 import SettingsLayout from "@/app/(app)/clients/[clientId]/settings/layout";
 
