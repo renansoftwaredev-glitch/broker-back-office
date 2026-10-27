@@ -68,6 +68,14 @@ export const STRENGTHS: readonly [number, string][] = [
 
 export const RUN_STATUS_WORDS: Record<RunStatus, string> = { draft: "Draft", review: "Review", running: "Running", paused: "Paused", done: "Done" };
 
+// The trades as New run offers them, and the run page's setup says them (fix round 1, EN462, R8)
+export const TRADES: readonly [string, string][] = [["hvac", "HVAC"], ["plumbing", "Plumbing"], ["roofing", "Roofing"], ["electrical", "Electrical"], ["law", "Law firms"]];
+const TRADE_LABELS = new Map(TRADES);
+export const tradesWords = (trades: string[]): string => trades.map((t) => TRADE_LABELS.get(t) ?? t).join(", ") || "None";
+/** A run that paused by itself, in words (a person's pause, "manual", says nothing more). R8: never its code. */
+export const pausedWords = (reason: string | null): string | null =>
+  reason && reason !== "manual" ? "This run paused by itself. An owner or admin can resume it." : null;
+
 // private.outbound_start_problems' answers (lane 1's from R6c-3; the mailbox and its seed test from R6c-4)
 export const START_PROBLEM_WORDS: Record<string, string> = {
   postal_address: "A postal address for the email footer. Add it in Settings, Sending.",
@@ -132,7 +140,8 @@ export function approvableShown<T extends { id: number; email1: { passed: boolea
 }
 
 // R6c-3 fix round 2 (EN460 I3; Ruling EN461): a released lead whose run ended before its email went is "ended", its reason the run's code
-// in lower case, else the run's status. Plain words, no vendor's name; any other code in words.
+// in lower case, else the run's status. Plain words, no vendor's name. Fix round 1 (EN462, review R4): the engine's stops (step.ts
+// OUTREACH_STOPS) and R6c-4's held_too_long:<the hold's code> in words; any other code reads "its sequence stopped", never the code.
 const ENDED: Record<string, string> = {
   outreach_blocked: "its address or its domain asked not to get prospecting email",
   gmail_bad_recipient: "the address does not exist",
@@ -142,6 +151,58 @@ const ENDED: Record<string, string> = {
   completed: "its sequence finished before its first email went",
   exited: "its sequence was stopped before its first email went",
   failed: "its sending step failed",
+  dnd: "it is on Do not disturb",
+  opted_out: "it asked not to get more email",
+  email_bounced: "an email to the address bounced",
 };
-export const endedWords = (reason: string | null): string =>
-  `Ended: ${reason ? (ENDED[reason] ?? `its sequence stopped (${reason.replaceAll("_", " ")})`) : "its sequence stopped"}`;
+// why a step waited (R6c-4's hold codes, as the gate answers them)
+const HELD: Record<string, string> = {
+  ob011: "its mailbox was paused",
+  ob015: "no outreach mailbox was connected",
+  ob029: "it was written for another sender than its mailbox",
+};
+export function endedWords(reason: string | null): string {
+  if (reason?.startsWith("held_too_long")) {
+    const why = HELD[reason.split(":")[1] ?? ""];
+    return `Ended: it waited more than 5 business days to send${why ? `, because ${why}` : ""}`;
+  }
+  return `Ended: ${(reason && Object.hasOwn(ENDED, reason) && ENDED[reason]) || "its sequence stopped"}`;
+}
+
+/** A lead's first email that is not there (fix round 1, EN462, R1): still coming, could not be written (its model calls used), or at Ready. */
+export const firstEmailWords = (state: string, failed: boolean): string =>
+  state !== "ready" ? "Its first email is written once the lead is ready." : failed ? "We could not write this email." : "Its first email is being written.";
+
+// Fix round 1 (EN462, review R2): what Erase removed and what stayed, and why (outbound_lead_erase's reasons)
+const CONTACT_KEPT: Record<string, string> = {
+  not_made: "it was there before this lead",
+  message: "a message was sent to it or came from it, and send records are kept for the sending limits",
+  deal: "it has a deal",
+  appointment: "it has an appointment",
+  workflow: "it is in another workflow",
+  other_lead: "another lead uses it",
+};
+const COMPANY_KEPT: Record<string, string> = {
+  not_made: "it was there before this lead",
+  contact: "a contact still belongs to it",
+  deal: "it has a deal",
+  audit: "it has a full audit",
+  other_lead: "another lead uses it",
+};
+const keptLine = (what: string, where: string, code: string, reasons: Record<string, string>) =>
+  code === "removed" ? `Its ${what} was removed from ${where}.`
+    : code === "not_asked" ? `Its ${what} stays in ${where}, as you chose.`
+      : Object.hasOwn(reasons, code) ? `Its ${what} stays in ${where}: ${reasons[code]}.` : `Its ${what} stays in ${where}.`;
+/** After Erase: the lines to show, from what the erasure answered ("removed" or why it stays; absent when the lead had none). */
+export function erasedWords(result: { contact?: string; company?: string }): string[] {
+  return [
+    "The lead was erased.",
+    ...(result.contact ? [keptLine("contact", "Contacts", result.contact, CONTACT_KEPT)] : []),
+    ...(result.company ? [keptLine("company", "Companies", result.company, COMPANY_KEPT)] : []),
+  ];
+}
+
+const AND = new Intl.ListFormat("en-US", { type: "conjunction" });
+/** Which of the lead's numbered facts an email states (fix round 1, EN462, R8): "fact 2", "facts 2 and 3"; null for none. */
+export const statedWords = (numbers: number[]): string | null =>
+  numbers.length === 0 ? null : `It states ${numbers.length === 1 ? "fact" : "facts"} ${AND.format(numbers.map(String))} of this lead.`;

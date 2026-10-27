@@ -14,6 +14,9 @@
 //     company, its facts and its light audit, whose site checks are read through the same reader (review m9);
 //  4. count "Didn't make it" by reason, set the yield gate and tell the owners when it trips.
 // Step 10 (drafting the first email) is R6a-7's: `hooks.draftFirstEmail` is called once for each lead that reaches Ready (EN428 C3).
+// R6a-7 fix round 1 (Ruling EN462, review task-r6a-7-review.md): R1 a call first tries step 10 again for the run's Ready leads whose first
+// email was not written and that have a model call left (outbound_first_email_due), at most every 15 minutes of the job's time; R5 the hook
+// answers "in_crm" when the lead's address is already a contact (the lead is dropped, never linked), counted in Didn't make it.
 // The run never moves to Running by itself: a run that is not running is left as it is.
 // Fix round 1 (Ruling EN448; review task-r6a-5-review.md): C1 the deadline is checked before each business, and every read of a business
 // stops at it: a business cut short is unfinished (never a verdict, never counted, never seen; a later call checks it again), and a light
@@ -58,6 +61,10 @@ const LEASE_SECONDS = 300;
 const BATCH = 20; // candidates read at a time
 const PARALLEL = 4; // [A] businesses checked at once: different sites, each with its own one-second gap
 const SETTLE_MAX = 50; // leads looked at per call
+const REDRAFT_MAX = 20; // R6a-7 fix round 1 (R1): Ready leads whose first email is tried again per call
+// ponytail: the job is due every minute; a failure that lasts (the AI add-on off, no written replies left) would be tried and logged each
+// minute per lead, so one try per run every 15 minutes. A per-lead next-try time if a lead's own failures need their own clock.
+const REDRAFT_EVERY_MS = 15 * 60_000;
 const START_MARGIN_MS = 45_000; // [A] no new business is started with less time than one takes (about 10 s a site plus slow answers)
 const DEFAULT_BUDGET_MS = 240_000;
 const MAX_ATTEMPTS = 2; // I1, N1, the DNS rule: tries of a business or lead, one a call
@@ -73,7 +80,8 @@ export const DIDNT_MAKE_IT = ["closed", "chain", "national_brand", "opted_out", 
 export type DidntMakeItReason = (typeof DIDNT_MAKE_IT)[number];
 export type FindDayResult = { pulled: number; finished: number; didntMakeIt: Record<DidntMakeItReason, number>; gate: Gate; skipped?: "OB017" };
 export type FindHooks = {
-  draftFirstEmail?: (db: ScopedDb, leadId: number) => Promise<void>; // R6a-7 wires it (EN428 C3)
+  // R6a-7 wires it (EN428 C3); "in_crm" (fix round 1, R5): the lead's address is already a contact, and the lead was dropped as in_crm
+  draftFirstEmail?: (db: ScopedDb, leadId: number) => Promise<"in_crm" | void>;
   deadline?: number; // epoch ms; the job's share of the worker's budget
   reader?: Reader; // the audit's reader (tests: the site mock's)
   dns?: Dns; // tests: a fake resolver
@@ -96,6 +104,7 @@ type Counts = {
   // I1, N1, the DNS rule: tries not yet given up, by place:<id> (it threw), cut:<id> (a read deferred), dns:<id> (a lookup timed out), with
   // <id> the business's lowest record id, or lead:<lead id>
   attempts?: Record<string, number>;
+  redrafted_at?: string; // R6a-7 fix round 1 (R1): when the run's missed first emails were last tried again (the job's time, ISO)
 };
 type Run = { id: number; name: string; status: string; kind: string; trades: string[]; coverage_plan: CoveragePlan; weekly_target: number | null; min_strength: number;
   find_counts: Counts; find_day: string | null; find_left: number; yield_gate: Gate };
@@ -486,19 +495,40 @@ async function qualify(ctx: Ctx, lead: Lead, facts: Fact[], area: string) {
     p_signals: signalsOf(findings, person).map((s) => ({ kind: s.kind, strength: s.strength, finding_id: s.findingId })) as Json,
   }), "queue the lead");
   if (!moved) return;
+  const dropped = (await firstEmail(ctx, lead.id)) === "in_crm";
   bump(ctx, area, (a) => {
     a.qualified += 1;
     a.addressed += 1;
-    a.finished += 1;
+    if (!dropped) a.finished += 1;
   });
+  if (dropped) return countDidnt(ctx, area, "in_crm"); // R6a-7 fix round 1 (R5)
   today(ctx).finished += 1;
   ctx.result.finished += 1;
-  if (ctx.hooks.draftFirstEmail) {
-    try {
-      await ctx.hooks.draftFirstEmail(ctx.db, lead.id);
-    } catch (error) {
-      console.error("first email not drafted", { leadId: lead.id, code: codeOf(error) }); // the lead stays in Ready without one
-    }
+}
+
+// Step 10 for one lead (R6a-7): the hook; a failure is logged and the lead stays in Ready without an email, for redraft to try again.
+async function firstEmail(ctx: Ctx, leadId: number): Promise<"in_crm" | void> {
+  if (!ctx.hooks.draftFirstEmail) return;
+  try {
+    return await ctx.hooks.draftFirstEmail(ctx.db, leadId);
+  } catch (error) {
+    console.error("first email not drafted", { leadId, code: codeOf(error) });
+  }
+}
+
+// R6a-7 fix round 1 (R1): step 10 again for the run's Ready leads whose first email was not written (the model busy, the AI add-on off, no
+// written replies left, a function stopped mid-draft) and that have a model call left; the draft's call ledger caps the calls at 2 and the
+// contact is made once, so a try never writes twice. At most every REDRAFT_EVERY_MS of the job's time (a time before the last try runs).
+async function redraft(ctx: Ctx) {
+  if (!ctx.hooks.draftFirstEmail) return;
+  const since = ctx.now.getTime() - Date.parse(ctx.counts.redrafted_at ?? "");
+  if (since >= 0 && since < REDRAFT_EVERY_MS) return;
+  ctx.counts.redrafted_at = ctx.now.toISOString();
+  const due = (ok(await ctx.db.rpc("outbound_first_email_due", { p_run_id: ctx.run.id, p_limit: REDRAFT_MAX }), "read the first emails to write") ?? []) as number[];
+  for (const leadId of due) {
+    if (!timeLeft(ctx) || !(await running(ctx))) break;
+    // ponytail: a lead dropped here as in_crm (its contact failed at Ready, and one with its address came since) is not counted again
+    await firstEmail(ctx, leadId);
   }
 }
 
@@ -646,6 +676,8 @@ export async function findDay(db: ScopedDb, runId: number, now: Date, hooks: Fin
       dns: hooks.dns ?? systemDns(), hooks, counts, plan: asPlan(row.coverage_plan), result, capped: false, tried: new Set(),
     };
     try {
+      // the day's work goes on when the retry cannot be read
+      await redraft(ctx).catch((error) => console.error("first emails not tried again", { runId, code: codeOf(error) }));
       await settle(ctx);
       await pull(ctx);
     } finally {

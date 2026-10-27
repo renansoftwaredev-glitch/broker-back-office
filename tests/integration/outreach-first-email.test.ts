@@ -2,7 +2,8 @@
 // the Anthropic mock (a test-only key). A lead whose light audit is done reaches Ready through findDay's settle step; the job's hook makes
 // its CRM contact (the address, the published main line, the finder's company, source Prospecting, no workflow started) and writes its
 // first email (R6b-2's draftOutreachForLead, step 1), checked by the Rules check and the Fact check: Ready to approve shows the lead with
-// it. A lead whose email cannot be written stays in Ready with its contact and no email, and the code is logged.
+// it. A lead whose email cannot be written stays in Ready with its contact and no email, and the code is logged; fix round 1 (EN462): a
+// later call writes it (R1), and an address already a contact drops the lead as in_crm (R5).
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { findRun } from "@/lib/outreach/find-run";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -130,10 +131,15 @@ test("a lead that reaches Ready gets its contact and its first email, checked, w
   expect(emails[0]).toMatchObject({ step: 1, rules_result: "passed", fact_result: "supported", passed: true, subject: "About the Harbor Air website", approved_at: null });
 });
 
-test("a lead whose email cannot be written stays in Ready with its contact and no email; the code is logged", { timeout: 60_000 }, async () => {
+// Fix round 1 (EN462, review R1): a first email that was not written is written by a later call. findDay tries step 10 again for the run's
+// Ready leads with no email and a model call left, at most every 15 minutes of the job's time.
+const later = (minutes: number) => new Date(MONDAY.getTime() + minutes * 60_000);
+
+test("a lead whose email cannot be written waits in Ready with its contact; a later call writes it once it can", { timeout: 90_000 }, async () => {
   ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
+  let leadId = 0;
   try {
-    const { leadId } = await findingLead();
+    ({ leadId } = await findingLead());
     await findRun(scopedDb(admin, own), runId, MONDAY, Date.now() + 50_000);
     const lead = await leadOf(leadId);
     expect(lead).toMatchObject({ state: "ready", contact_created_by_finder: true });
@@ -143,4 +149,40 @@ test("a lead whose email cannot be written stays in Ready with its contact and n
   } finally {
     ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
   }
+  answers();
+  await findRun(scopedDb(admin, own), runId, later(10), Date.now() + 50_000);
+  expect(await firstEmails(leadId)).toEqual([]); // within 15 minutes of the last try: not yet
+  await findRun(scopedDb(admin, own), runId, later(16), Date.now() + 50_000);
+  const emails = await firstEmails(leadId);
+  expect(emails).toHaveLength(1);
+  expect(emails[0]).toMatchObject({ step: 1, rules_result: "passed", passed: true, approved_at: null });
+  expect((await leadOf(leadId)).state).toBe("ready");
+});
+
+test("a lead whose 2 model calls gave nothing usable is not tried again, and reads as could not be written", { timeout: 90_000 }, async () => {
+  mock.reply = async (raw) => reply(raw as unknown as Body, { nothing: "usable" });
+  const { leadId } = await findingLead();
+  await findRun(scopedDb(admin, own), runId, later(32), Date.now() + 50_000);
+  expect((await leadOf(leadId)).state).toBe("ready");
+  expect(await firstEmails(leadId)).toEqual([]);
+  const failed = await owner.client.rpc("outbound_first_email_failed", { p_client_id: own, p_lead_ids: [leadId] });
+  expect(failed).toMatchObject({ data: [leadId], error: null });
+  const asked = mock.requests.length;
+  await findRun(scopedDb(admin, own), runId, later(48), Date.now() + 50_000);
+  expect(mock.requests.length).toBe(asked); // its calls are used: never a third
+});
+
+// Fix round 1 (EN462, review R5): an address that became a contact of the account before Ready is dropped as in_crm, never linked
+test("a lead whose address became a contact before Ready is dropped as already in the CRM, with no email", { timeout: 60_000 }, async () => {
+  answers();
+  const { leadId } = await findingLead();
+  const known = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Form", email: `Office@harbor-air-first-${made}.example` }).select("id").single(), "the form's contact").id;
+  const asked = mock.requests.length;
+  const day = await findRun(scopedDb(admin, own), runId, later(50), Date.now() + 50_000);
+  expect(day).toMatchObject({ finished: 0 });
+  expect(day.didntMakeIt.in_crm).toBe(1);
+  expect(await leadOf(leadId)).toMatchObject({ state: "skipped", contact_id: null, contact_created_by_finder: false });
+  expect(await firstEmails(leadId)).toEqual([]);
+  expect(mock.requests.length).toBe(asked);
+  expect(ok(await admin.from("contacts").select("id").ilike("email", `office@harbor-air-first-${made}.example`), "its contacts").map((c) => c.id)).toEqual([known]);
 });

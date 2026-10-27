@@ -12,6 +12,7 @@ import type { PlaceLive } from "@/lib/business-audit/live";
 import { START_PROBLEM_WORDS } from "@/lib/outreach/lead-words";
 import { findRun } from "@/lib/outreach/find-run";
 import { type Preview, previewRun } from "@/lib/outreach/preview";
+import { perMinute } from "@/lib/rate-limit";
 import { RUN_STATUSES } from "@/lib/outreach/types";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -33,6 +34,9 @@ function kick(clientId: number, runId: number) {
 }
 
 const runSchema = z.object({ clientId: recordId(), runId: recordId() });
+// Fix round 1 (EN462, R9): a preview reads up to 50 businesses' own sites for up to 45 s, so one per account every 30 s (staff can press it)
+const previews = perMinute(1, 30_000);
+const PREVIEW_WAIT = "A preview of this account ran less than 30 seconds ago. Try again in a moment.";
 
 /** The New run preview (Screen decision 5): the free steps on up to 50 candidates; nothing paid, nothing written. */
 export async function previewRunAction(input: z.input<typeof runSchema>): Promise<ActionResult<Preview>> {
@@ -41,6 +45,8 @@ export async function previewRunAction(input: z.input<typeof runSchema>): Promis
     const run = await supabase.from("outbound_runs").select("id").eq("client_id", data.clientId).eq("id", data.runId).maybeSingle();
     if (run.error) throw dbFailure(run.error, "preview the run");
     if (!run.data) throw fail("This run is not in this account. Reload the page.");
+    if (previews.full(String(data.clientId))) throw fail(PREVIEW_WAIT);
+    previews.add(String(data.clientId));
     try {
       return { ok: true, data: await previewRun(scopedDb(createAdminSupabase(), data.clientId), data.runId) };
     } catch (error) {

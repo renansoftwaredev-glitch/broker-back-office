@@ -77,6 +77,7 @@ export type EmailCheck = {
 export type LeadCard = {
   id: number; name: string; domain: string | null; trade: string | null; city: string | null; state: string; strength: number | null; tier: string | null; reason: string | null;
   email: string | null; contactId: number | null; createdAt: string; why: string | null; email1: EmailCheck | null;
+  emailFailed: boolean; // fix round 1 (EN462, R1): in Ready with no first email, and its draft's model calls used: it could not be written
 };
 type LeadRow = {
   id: number; state: string; strength: number | null; tier: string | null; reason: string | null; email: string | null; contact_id: number | null; created_at: string;
@@ -123,13 +124,19 @@ async function cardsOf(supabase: Supabase, clientId: number, rows: LeadRow[]): P
   ]);
   const factRows = rowsOf<FactRow>(facts, "read the facts");
   const checkRows = rowsOf<CheckRow>(checks, "read the first emails");
-  const names = await senderNames(supabase, clientId, [...new Set(checkRows.map((c) => c.sender_id).filter((s): s is string => s !== null))]);
+  const missing = rows.filter((l) => l.state === "ready" && !checkRows.some((c) => c.lead_id === l.id)).map((l) => l.id);
+  const [names, failed] = await Promise.all([
+    senderNames(supabase, clientId, [...new Set(checkRows.map((c) => c.sender_id).filter((s): s is string => s !== null))]),
+    missing.length ? supabase.rpc("outbound_first_email_failed", { p_client_id: clientId, p_lead_ids: missing }) : Promise.resolve({ data: [] as number[], error: null }),
+  ]);
+  if (failed.error) throw new Error(`could not read the first emails not written (${failed.error.code})`);
+  const unwritten = new Set(failed.data ?? []);
   return rows.map((l) => {
     const c = checkRows.find((x) => x.lead_id === l.id);
     return {
       id: l.id, name: l.companies?.name ?? "A business", domain: l.companies?.domain ?? null, trade: factValue(factRows, l.id, "trade", "trade"),
       city: factValue(factRows, l.id, "location", "city"), state: l.state, strength: l.strength, tier: l.tier, reason: l.reason, email: l.email, contactId: l.contact_id,
-      createdAt: l.created_at, why: factValue(factRows, l.id, "site_flag", "why"),
+      createdAt: l.created_at, why: factValue(factRows, l.id, "site_flag", "why"), emailFailed: unwritten.has(l.id),
       email1: c ? {
         id: c.id, subject: c.subject, body: c.body, rules: c.rules_result, problems: texts(c.rules_problems, "message"), fact: c.fact_result, factReasons: texts(c.fact_reasons, "reason"),
         passed: c.passed === true, approvedAt: c.approved_at, sender: c.sender_id ? (names.get(c.sender_id) ?? null) : null, at: c.created_at, factIds: factIdsOf(c.structure),

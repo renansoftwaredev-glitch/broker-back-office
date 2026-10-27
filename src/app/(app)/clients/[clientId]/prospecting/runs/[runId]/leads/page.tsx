@@ -7,7 +7,7 @@ import { type ReadyLead, ReadyList } from "@/components/prospecting/ready-list";
 import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { formatCount } from "@/lib/format";
-import { DIDNT_WORDS, didntRows, endedWords, strengthWords } from "@/lib/outreach/lead-words";
+import { DIDNT_WORDS, didntRows, endedWords, erasedWords, strengthWords } from "@/lib/outreach/lead-words";
 import { type LeadCard, loadLead, loadLeads, loadRun } from "@/lib/outreach/screens";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -69,11 +69,12 @@ export default async function LeadsPage({ params, searchParams }: PageProps<"/cl
   const counts: Record<string, number> = { ready: data.ready.length, check: data.check.length, didnt: data.total };
   const readyLeads: ReadyLead[] = data.ready.map((l) => ({
     id: l.id, name: l.name, meta: meta(l), why: l.tier ? (WHY[l.tier] ?? null) : null, strength: l.strength === null ? "Strength not set" : strengthWords(l.strength, l.tier),
-    email1: l.email1, to: l.email,
+    email1: l.email1, to: l.email, emailFailed: l.emailFailed,
   }));
   const checkLeads: CheckLead[] = data.check.map((l) => ({ id: l.id, name: l.name, meta: meta(l), why: l.why }));
   const rows = didntRows(data.didnt, data.byPerson);
-  const erased = param(query.erased) === "1";
+  // fix round 1 (EN462, R2): what Erase removed and what stayed, and why (its reason codes in the query, never an address)
+  const erased = param(query.erased) === "1" ? erasedWords({ contact: param(query.contact) || undefined, company: param(query.company) || undefined }) : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -82,7 +83,11 @@ export default async function LeadsPage({ params, searchParams }: PageProps<"/cl
         title="Leads"
         intro="Finished leads wait here, each with its first email. Nothing goes out until a person approves it."
       />
-      {erased && <p role="status" className="card p-4 text-sm font-medium">The lead was erased.</p>}
+      {erased && (
+        <div role="status" className="card flex flex-col gap-1 p-4 text-sm">
+          {erased.map((line, i) => <p key={line} className={i === 0 ? "font-medium" : undefined}>{line}</p>)}
+        </div>
+      )}
       <nav aria-label="Lead queues" className="flex flex-wrap gap-2">
         {TABS.map(([key, label]) => (
           <Link key={key} href={`${base}?tab=${key}`} aria-current={tab === key ? "page" : undefined}

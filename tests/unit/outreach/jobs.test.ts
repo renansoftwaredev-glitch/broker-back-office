@@ -216,6 +216,22 @@ test("a lead whose contact cannot be made gets no draft (the pipeline logs the c
   expect(writer.draftOutreachForLead).not.toHaveBeenCalled();
 });
 
+// Fix round 1 (EN462, review R5): an address already a contact drops the lead as in_crm (outbound_lead_contact answers null): no draft,
+// and the hook tells findDay so, for its counts
+test("a lead whose address is already a contact gets no draft: the hook answers in_crm", async () => {
+  const rpc = vi.fn(async (name: string) => (name === "outbound_find_runs" ? { data: [{ client_id: 1, run_id: 11 }], error: null } : { data: null, error: null }));
+  const hooks: unknown[] = [];
+  pipeline.findDay.mockReset().mockImplementation(async (_db: unknown, _run: number, _now: Date, given: unknown) => {
+    hooks.push(given);
+    return { pulled: 0, finished: 0, didntMakeIt: {}, gate: "ok" };
+  });
+  writer.draftOutreachForLead.mockReset();
+  await JOBS.find!.run({ rpc, from: vi.fn() } as unknown as Admin, new Date(), Date.now() + 60_000);
+  const { draftFirstEmail } = hooks[0] as { draftFirstEmail: (db: unknown, leadId: number) => Promise<unknown> };
+  expect(await draftFirstEmail(pipeline.findDay.mock.calls[0]![0], 7)).toBe("in_crm");
+  expect(writer.draftOutreachForLead).not.toHaveBeenCalled();
+});
+
 test("the kick after Start works that one run, with the same hook and the deadline it was given", async () => {
   const rpc = vi.fn(async () => ({ data: 501, error: null }));
   pipeline.findDay.mockReset().mockResolvedValue({ pulled: 2, finished: 1, didntMakeIt: {}, gate: "ok" });

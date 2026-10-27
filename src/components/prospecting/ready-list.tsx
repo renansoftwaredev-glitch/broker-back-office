@@ -9,13 +9,13 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { approveFirstEmails } from "@/lib/actions/prospecting";
-import { approvableShown } from "@/lib/outreach/lead-words";
+import { approvableShown, firstEmailWords } from "@/lib/outreach/lead-words";
 import type { EmailCheck } from "@/lib/outreach/screens";
 
 // Ready to approve (Task R6a-7; Screen decisions 2 and 4; the mock leads.html): each finished lead with its first email, drawn closed.
 // "Read email" opens one; "Show every email in full (up to 20)" opens the first 20; Approve exists only on an opened email that passed both
 // checks, and "Approve all shown" approves only the opened ones, after a question that names them. Skip asks a reason (Screen decision 13).
-export type ReadyLead = { id: number; name: string; meta: string; why: string | null; strength: string; email1: EmailCheck | null; to: string | null };
+export type ReadyLead = { id: number; name: string; meta: string; why: string | null; strength: string; email1: EmailCheck | null; to: string | null; emailFailed: boolean };
 const SHOW_MAX = 20;
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
@@ -89,7 +89,7 @@ export function ReadyList({ clientId, leadsHref, leads, sends }: { clientId: num
                         {isOpen ? "Hide email" : "Read email"}
                       </Button>
                     ) : (
-                      <span className="meta">Its first email is being written.</span>
+                      <span className="meta">{firstEmailWords("ready", l.emailFailed)}</span>
                     )}
                     {approvable(l) && (
                       <Button type="button" size="sm" disabled={busy} onClick={() => approve([l.email1!.id], `${l.name} approved.`)}>Approve</Button>

@@ -10,7 +10,9 @@ import { approveFirstEmails, doNotCall, doNotContact } from "@/lib/actions/prosp
 // The lead drawer's actions (Task R6a-7; the mock lead-drawer.html; EN434 M1): Approve the first email shown in the drawer; and, when they ask,
 // Do not contact (their address, their website's domain and their number, for good), Do not call (their number, for good) and Erase (owners
 // and admins: the lead's data goes, its address is blocked for every account, and, when chosen, the contact and company the lead made go too;
-// the erasure is in the audit log). Each asks first in a modal <dialog> that names what it does.
+// the erasure is in the audit log). Each asks first in a modal <dialog> that names what it does. Fix round 1 (EN462): the box to remove the
+// contact and company starts ticked (Q4); the dialog says plainly what stays (R2), and after Erase the page says what went and what stayed,
+// and why (the erasure's reason codes in the query: never an address).
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 const dialogClass = "m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]";
 
@@ -39,9 +41,9 @@ export function ApproveEmail({ clientId, checkId, name }: { clientId: number; ch
   );
 }
 
-export function LeadActions({ clientId, leadId, name, address, domain, phone, admin, made, blocked, backHref }: {
+export function LeadActions({ clientId, leadId, name, address, domain, phone, admin, contact, made, blocked, backHref }: {
   clientId: number; leadId: number; name: string; address: string | null; domain: string | null; phone: string | null; admin: boolean;
-  made: { contact: boolean; company: boolean }; blocked: { contact: string | null; call: string | null }; backHref: string;
+  contact: boolean; made: { contact: boolean; company: boolean }; blocked: { contact: string | null; call: string | null }; backHref: string;
 }) {
   const router = useRouter();
   const contactDialog = useRef<HTMLDialogElement>(null);
@@ -50,10 +52,12 @@ export function LeadActions({ clientId, leadId, name, address, domain, phone, ad
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
-  const [removeCrm, setRemoveCrm] = useState(false);
+  const [removeCrm, setRemoveCrm] = useState(true);
+  const madeContact = contact && made.contact;
+  const crm = [madeContact && "the contact", made.company && "the company"].filter(Boolean).join(" and ");
   const [sure, setSure] = useState(false);
 
-  async function run(dialog: HTMLDialogElement | null, act: () => Promise<{ ok: boolean; error?: string }>, done: string, leave = false) {
+  async function run(dialog: HTMLDialogElement | null, act: () => Promise<{ ok: boolean; error?: string }>, done: string) {
     setBusy(true);
     setError(null);
     try {
@@ -61,13 +65,35 @@ export function LeadActions({ clientId, leadId, name, address, domain, phone, ad
       if (!result.ok) setError(result.error ?? "Something went wrong.");
       else {
         dialog?.close();
-        if (leave) return router.push(`${backHref}&erased=1`);
         setStatus(done);
       }
     } catch {
       setError(OFFLINE);
     }
     setBusy(false);
+  }
+
+  // Erase, then the queue, told what went and what stayed: "removed", or the reason it stays (absent: the lead had none)
+  async function erase() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await eraseLead({ clientId, leadId, removeCrm });
+      if (!result.ok) {
+        setError(result.error);
+        return setBusy(false);
+      }
+      eraseDialog.current?.close();
+      const query = new URLSearchParams({ erased: "1" });
+      const contactWas = result.data.contactRemoved ? "removed" : result.data.contactKept;
+      const companyWas = result.data.companyRemoved ? "removed" : result.data.companyKept;
+      if (contactWas) query.set("contact", contactWas);
+      if (companyWas) query.set("company", companyWas);
+      router.push(`${backHref}&${query}`);
+    } catch {
+      setError(OFFLINE);
+      setBusy(false);
+    }
   }
 
   return (
@@ -77,7 +103,7 @@ export function LeadActions({ clientId, leadId, name, address, domain, phone, ad
       <div className="flex flex-wrap gap-2">
         {!blocked.contact && <Button type="button" variant="outline" onClick={() => contactDialog.current?.showModal()}>Do not contact</Button>}
         {!blocked.call && phone && <Button type="button" variant="outline" onClick={() => callDialog.current?.showModal()}>Do not call</Button>}
-        {admin && <Button type="button" variant="outline" onClick={() => { setSure(false); setRemoveCrm(false); eraseDialog.current?.showModal(); }}>Erase</Button>}
+        {admin && <Button type="button" variant="outline" onClick={() => { setSure(false); setRemoveCrm(true); eraseDialog.current?.showModal(); }}>Erase</Button>}
       </div>
       <p role="status" className="text-sm">{status}</p>
       <FormError id="lead-action-error" message={error} />
@@ -108,12 +134,18 @@ export function LeadActions({ clientId, leadId, name, address, domain, phone, ad
 
       <dialog ref={eraseDialog} aria-labelledby="erase-title" className={dialogClass}>
         <h2 id="erase-title" className="section-title">Erase {name}?</h2>
-        <p className="mt-2 text-sm">For an erasure request. This can&apos;t be undone. It deletes the lead, its facts, its checks and its email draft, and keeps only a scrambled copy of the address, so this business is never emailed again.</p>
-        {(made.contact || made.company) && (
+        <p className="mt-2 text-sm">For an erasure request. This can&apos;t be undone. It deletes the lead, its facts, its checks and its email draft, and keeps a scrambled copy of the address, so this business is never emailed again.</p>
+        {contact && !made.contact && <p className="mt-2 text-sm">Its contact stays in Contacts: it was there before this lead.</p>}
+        {crm && (
           <label className="mt-3 flex items-start gap-2 text-sm">
             <input type="checkbox" checked={removeCrm} onChange={(e) => setRemoveCrm(e.target.checked)} className="mt-1" />
-            <span>Also remove the contact and the company this lead made <span className="meta block">Each stays if something else points at it, such as a deal or an email already sent.</span></span>
+            <span>Also remove {crm} this lead made <span className="meta block">Each stays if something else points at it, such as a deal or an email already sent.</span></span>
           </label>
+        )}
+        {crm && !removeCrm && (
+          <p className="mt-2 text-sm">
+            {madeContact ? `Unticked, the contact ${address ?? ""} stays in Contacts${made.company ? ", and so does the company" : ""}.` : "Unticked, the company stays in Companies."}
+          </p>
         )}
         <label className="mt-3 flex items-center gap-2 text-sm font-medium">
           <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} />
@@ -122,7 +154,7 @@ export function LeadActions({ clientId, leadId, name, address, domain, phone, ad
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => eraseDialog.current?.close()}>Cancel</Button>
           <Button type="button" variant="destructive" disabled={busy || !sure}
-            onClick={() => run(eraseDialog.current, () => eraseLead({ clientId, leadId, removeCrm }), `${name} erased.`, true)}>Erase</Button>
+            onClick={erase}>Erase</Button>
         </div>
       </dialog>
     </div>

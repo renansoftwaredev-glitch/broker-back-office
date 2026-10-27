@@ -4969,6 +4969,12 @@ isOneToOne: false
               "client_id": number,"run_id": number
             }[]
                            },
+"outbound_first_email_due":
+{ Args: { "p_client_id": number,"p_limit": number,"p_run_id": number }; Returns: (number)[]
+                           },
+"outbound_first_email_failed":
+{ Args: { "p_client_id": number,"p_lead_ids": (number)[] }; Returns: (number)[]
+                           },
 "outbound_lead_blocked":
 { Args: { "p_client_id": number,"p_lead_id": number }; Returns: Json
                            },

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(63);
+select plan(76);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -41,14 +41,18 @@ create function pg_temp.as_user(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
 $$;
 create function pg_temp.id(p_k text) returns bigint language sql as $$ select id from ids where k = p_k $$;
--- a lead of the run in A, as the pipeline leaves it: its finder's company "<k> Air", its address and its phone fact from the site
-create function pg_temp.lead(p_k text, p_state text, p_email text, p_phone text) returns void language sql as $$
+-- a lead of a run in A (pg_temp.lead: the run "run"), as the pipeline leaves it: its finder's company "<k> Air", its address and its phone
+-- fact from the site
+create function pg_temp.lead_in(p_run text, p_k text, p_state text, p_email text, p_phone text) returns void language sql as $$
   with c as (insert into public.companies (client_id, name, domain) select fx.a, p_k || ' Air', lower(p_k) || '-air.example' from fx returning id),
   l as (insert into public.outbound_leads (client_id, run_id, company_id, company_created_by_finder, state, email)
-        select fx.a, pg_temp.id('run'), c.id, true, p_state, p_email from fx, c returning id),
+        select fx.a, pg_temp.id(p_run), c.id, true, p_state, p_email from fx, c returning id),
   f as (insert into public.lead_facts (client_id, lead_id, kind, value, source_kind)
         select fx.a, l.id, 'phone', jsonb_build_object('label', 'Phone', 'phone', p_phone), 'site' from fx, l where p_phone is not null)
   insert into ids select p_k, id from l;
+$$;
+create function pg_temp.lead(p_k text, p_state text, p_email text, p_phone text) returns void language sql as $$
+  select pg_temp.lead_in('run', p_k, p_state, p_email, p_phone);
 $$;
 create function pg_temp.erase(p_k text, p_remove boolean) returns jsonb language sql as $$
   select public.outbound_lead_erase((select a from fx), pg_temp.id(p_k), p_remove);
@@ -66,6 +70,12 @@ select pg_temp.lead('E1', 'ready', 'owner@e1-air.example', '+18135550111');
 select pg_temp.lead('E2', 'ready', 'owner@e2-air.example', '+18135550112');
 select pg_temp.lead('E3', 'ready', 'owner@e3-air.example', null);
 select pg_temp.lead('E4', 'ready', 'owner@e4-air.example', null);
+select pg_temp.lead('E5', 'ready', 'owner@e5-air.example', null);
+select pg_temp.lead('E6', 'ready', 'owner@e6-air.example', null);
+select pg_temp.lead('E7', 'ready', 'owner@e7-air.example', null);
+-- L2's business as the open map data lists it (its seen keys)
+insert into private.place_records (source, source_id, release, area, name, domain) values ('overture', 'gers-l2', '2026-10-21.0', 'tampa-bay', 'L2 Air', 'l2-air.example');
+update public.outbound_leads set place_record_ids = array[(select id from private.place_records where source_id = 'gers-l2')] where id = pg_temp.id('L2');
 insert into public.contacts (client_id, first_name, email) select a, 'Known', 'hello@l2-air.example' from fx;
 insert into ids select 'known', id from public.contacts where first_name = 'Known';
 insert into public.contacts (client_id, first_name, email) select a, 'Known4', 'owner@e4-air.example' from fx;
@@ -98,11 +108,17 @@ insert into ids select 'c5', public.outbound_lead_contact((select a from fx), pg
 insert into ids select 'ce1', public.outbound_lead_contact((select a from fx), pg_temp.id('E1'));
 insert into ids select 'ce2', public.outbound_lead_contact((select a from fx), pg_temp.id('E2'));
 insert into ids select 'ce3', public.outbound_lead_contact((select a from fx), pg_temp.id('E3'));
-insert into ids select 'ce4', public.outbound_lead_contact((select a from fx), pg_temp.id('E4'));
 reset role;
-select is(pg_temp.id('c2'), pg_temp.id('known'), 'an address already a contact (any case): that contact');
-select is((select contact_created_by_finder from outbound_leads where id = pg_temp.id('L2')), false, 'not made by the finder');
+-- review R5: an address that became a contact of the account before Ready (say the business filled in a form) is dropped as in_crm, never
+-- linked: it would get the cold first email and the prospecting sequence
+select is(pg_temp.id('c2'), null, 'an address already a contact (any case): no contact for the lead');
+select is((select row(state, reason, email, contact_id, contact_created_by_finder)::text from outbound_leads where id = pg_temp.id('L2')),
+          row('skipped', 'in_crm', null::text, null::bigint, false)::text, 'the lead is dropped as already in the CRM, its address cleared');
+select ok(exists (select 1 from outbound_seen s where s.lead_id = pg_temp.id('L2') and s.reason = 'not_finished'), 'and its business is seen, so it is not pulled again');
 select is((select count(*)::int from contacts where email_key = 'hello@l2-air.example'), 1, 'no second contact for it');
+-- a lead that holds a contact the finder did not make (linked another way)
+update public.outbound_leads set contact_id = pg_temp.id('known') where id = pg_temp.id('L2');
+update public.outbound_leads set contact_id = pg_temp.id('known4') where id = pg_temp.id('E4');
 select isnt(pg_temp.id('c5'), null, 'an approved lead gets one too');
 set local role service_role;
 select throws_ok(format('select public.outbound_lead_contact(%s, %s)', (select a from fx), pg_temp.id('L3')), '22023', null, 'a lead still being checked: refused');
@@ -123,6 +139,30 @@ insert into public.messages (client_id, contact_id, channel, direction, status, 
 select private.outbound_lead_remove((select a from fx), pg_temp.id('L5'));
 select is((select count(*)::int from contacts where id = pg_temp.id('c5')), 1, 'a finder''s contact with an email on record stays');
 select is((select count(*)::int from companies where name = 'L5 Air'), 1, 'so its company stays too');
+-- review R3: the lead's own sequence (its run's workflow) never keeps the contact; another workflow does
+insert into public.workflows (client_id, name, draft) select a, 'Prospecting: Tampa HVAC', '{}' from fx;
+insert into public.workflows (client_id, name, draft) select a, 'Newsletter', '{}' from fx;
+insert into ids select 'wf', id from workflows where name = 'Prospecting: Tampa HVAC';
+insert into ids select 'wf2', id from workflows where name = 'Newsletter';
+update public.outbound_runs set workflow_id = pg_temp.id('wf') where id = pg_temp.id('run');
+set local role service_role;
+insert into ids select 'ce5', public.outbound_lead_contact((select a from fx), pg_temp.id('E5'));
+insert into ids select 'ce6', public.outbound_lead_contact((select a from fx), pg_temp.id('E6'));
+insert into ids select 'ce7', public.outbound_lead_contact((select a from fx), pg_temp.id('E7'));
+reset role;
+-- E5 was released, and its run's sequence ended before any email left (a send that failed never left)
+insert into public.enrollments (client_id, workflow_id, contact_id, subject_type, subject_id, status, test)
+  select a, pg_temp.id('wf'), pg_temp.id('ce5'), 'contact', pg_temp.id('ce5'), 'exited', true from fx;
+insert into public.messages (client_id, contact_id, channel, direction, status, body) select a, pg_temp.id('ce5'), 'email', 'out', 'failed', 'Hello' from fx;
+-- E6 was released too, and its contact is also in another workflow
+insert into public.enrollments (client_id, workflow_id, contact_id, subject_type, subject_id, status, test)
+  select a, w.id, pg_temp.id('ce6'), 'contact', pg_temp.id('ce6'), 'active', true from fx, (values (pg_temp.id('wf')), (pg_temp.id('wf2'))) w (id);
+-- E7 was released and is still in its run's sequence, with no email sent yet
+insert into public.enrollments (client_id, workflow_id, contact_id, subject_type, subject_id, status, test)
+  select a, pg_temp.id('wf'), pg_temp.id('ce7'), 'contact', pg_temp.id('ce7'), 'active', true from fx;
+select private.outbound_lead_remove((select a from fx), pg_temp.id('E5'));
+select is((select count(*)::int from contacts where id = pg_temp.id('ce5')), 0,
+          'the lead''s own sequence and a send that never left keep nothing: the finder''s contact goes with its lead');
 
 -- ---------------------------------------------------------------- Erase (EN434 M1)
 
@@ -138,8 +178,9 @@ select throws_ok('select pg_temp.erase(''E1'', true)', 'CR007', null, 'staff can
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok('select pg_temp.erase(''E1'', true)', '42501', null, 'a member who does not reach the account: 42501');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select is(pg_temp.erase('E1', false), '{"company_removed": false, "contact_removed": false}'::jsonb, 'an admin erases, keeping the CRM records');
-select is(pg_temp.erase('E2', true), '{"company_removed": true, "contact_removed": true}'::jsonb, 'and erases with them');
+select is(pg_temp.erase('E1', false), '{"company_kept": "not_asked", "company_removed": false, "contact_kept": "not_asked", "contact_removed": false}'::jsonb,
+          'an admin erases, keeping the CRM records: each kept because not asked');
+select is(pg_temp.erase('E2', true), '{"company_kept": null, "company_removed": true, "contact_kept": null, "contact_removed": true}'::jsonb, 'and erases with them');
 reset role;
 select is((select count(*)::int from outbound_leads where id in (pg_temp.id('E1'), pg_temp.id('E2'))), 0, 'both leads gone');
 select is((select count(*)::int from contacts where id = pg_temp.id('ce1')), 1, 'kept: the contact');
@@ -156,11 +197,58 @@ select is((select count(*)::int from audit_log l where l.action = 'outreach.lead
 insert into public.messages (client_id, contact_id, channel, direction, status, body) select a, pg_temp.id('ce3'), 'email', 'out', 'sent', 'Hello' from fx;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
-select is(pg_temp.erase('E3', true), '{"company_removed": false, "contact_removed": false}'::jsonb, 'an emailed contact is kept, and so its company');
+select is(pg_temp.erase('E3', true), '{"company_kept": "contact", "company_removed": false, "contact_kept": "message", "contact_removed": false}'::jsonb,
+          'an emailed contact is kept (a message), and so its company (a contact)');
 select throws_ok('select pg_temp.erase(''E3'', true)', '42501', null, 'an erased lead is gone');
-select is(pg_temp.erase('E4', true), '{"company_removed": true, "contact_removed": false}'::jsonb, 'a contact the finder did not make is never removed');
+select is(pg_temp.erase('E4', true), '{"company_kept": null, "company_removed": true, "contact_kept": "not_made", "contact_removed": false}'::jsonb,
+          'a contact the finder did not make is never removed');
+select is(pg_temp.erase('E6', true), '{"company_kept": "contact", "company_removed": false, "contact_kept": "workflow", "contact_removed": false}'::jsonb,
+          'a contact in another workflow is kept');
+select is(pg_temp.erase('E7', true), '{"company_kept": null, "company_removed": true, "contact_kept": null, "contact_removed": true}'::jsonb,
+          'a contact only in its lead''s own sequence is removed, and so its company');
+reset role;
+update public.outbound_leads set company_created_by_finder = false where id = pg_temp.id('L3');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is(pg_temp.erase('L3', true), '{"company_kept": "not_made", "company_removed": false, "contact_kept": null, "contact_removed": false}'::jsonb,
+          'a lead with no contact and a company the finder did not make: that company is never removed');
 reset role;
 select is((select count(*)::int from contacts where id = pg_temp.id('known4')), 1, 'it is still there');
+
+-- ---------------------------------------------------------------- the first emails still to write, and those that could not be (review R1)
+
+-- a second run: F1 Ready with no email; F2 has one; F3 used its 2 model calls with no usable answer; F4 has one call left; F5 is still being
+-- checked; F6 has no address; F7 used its 2 calls and has a refused email (for a person to edit)
+insert into public.outbound_runs (client_id, kind, name, trades, coverage_plan, created_by)
+  select a, 'prospecting', 'Tampa plumbing', '{plumbing}', '{"areas":[{"key":"tampa-bay","name":"Tampa Bay","state":"FL"}],"current":0}', '11111111-1111-1111-1111-111111111111' from fx;
+insert into ids select 'run2', id from public.outbound_runs where name = 'Tampa plumbing';
+select pg_temp.lead_in('run2', v.k, v.s, v.e, null) from (values ('F1', 'ready', 'office@f1-air.example'), ('F2', 'ready', 'office@f2-air.example'),
+  ('F3', 'ready', 'office@f3-air.example'), ('F4', 'ready', 'office@f4-air.example'), ('F5', 'finding', 'office@f5-air.example'), ('F6', 'ready', null), ('F7', 'ready', 'office@f7-air.example')) v (k, s, e);
+insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result)
+  select a, pg_temp.id(v.k), 'draft', 1, 1, repeat('a', 64), '{}', 'Trifecta', 'passed' from fx, (values ('F2'), ('F7')) v (k);
+insert into private.outreach_draft_calls (client_id, lead_id, step, attempt, outcome)
+  select a, pg_temp.id(v.k), 1, v.n, 'AI_OVERLOADED' from fx, (values ('F3', 1), ('F3', 2), ('F4', 1), ('F7', 1), ('F7', 2)) v (k, n);
+
+select ok(not has_function_privilege('authenticated', 'public.outbound_first_email_due(bigint, bigint, integer)', 'execute')
+          and not has_function_privilege('anon', 'public.outbound_first_email_due(bigint, bigint, integer)', 'execute')
+          and has_function_privilege('service_role', 'public.outbound_first_email_due(bigint, bigint, integer)', 'execute'), 'outbound_first_email_due: the service role only');
+select ok(has_function_privilege('authenticated', 'public.outbound_first_email_failed(bigint, bigint[])', 'execute')
+          and not has_function_privilege('anon', 'public.outbound_first_email_failed(bigint, bigint[])', 'execute'), 'outbound_first_email_failed: members, never anon');
+select ok((select bool_and(prosecdef and 'search_path=""' = any (proconfig)) and count(*) = 2 from pg_proc where proname in ('outbound_first_email_due', 'outbound_first_email_failed')),
+          'definers with an empty search path');
+set local role service_role;
+select is(public.outbound_first_email_due((select a from fx), pg_temp.id('run2'), 20), array[pg_temp.id('F1'), pg_temp.id('F4')],
+          'the run''s Ready leads with an address, no first email and a model call left: written again');
+select is(public.outbound_first_email_due((select a from fx), pg_temp.id('run2'), 1), array[pg_temp.id('F1')], 'oldest first, at most the limit');
+select throws_ok(format('select public.outbound_first_email_due(%s, %s, 20)', (select b from fx), pg_temp.id('run2')), 'OB001', null, 'another account: OB001');
+reset role;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select is(public.outbound_first_email_failed((select a from fx), array[pg_temp.id('F1'), pg_temp.id('F2'), pg_temp.id('F3'), pg_temp.id('F4'), pg_temp.id('F5'), pg_temp.id('F6'), pg_temp.id('F7')]),
+          array[pg_temp.id('F3')], 'staff read which could not be written: its model calls used, and no email');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select throws_ok(format('select public.outbound_first_email_failed(%s, array[%s])', (select a from fx), pg_temp.id('F3')), '42501', null, 'unassigned staff: 42501');
+reset role;
 
 -- ---------------------------------------------------------------- why a run cannot start (the Start refused state)
 

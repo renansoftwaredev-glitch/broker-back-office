@@ -7,10 +7,11 @@ import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { getClient, getClientPowers, parseId } from "@/lib/data/load";
-import { formatCount, plural } from "@/lib/format";
-import { didntRows, START_PROBLEM_WORDS, yieldWords } from "@/lib/outreach/lead-words";
+import { dayWords, formatCount, plural } from "@/lib/format";
+import { didntRows, pausedWords, START_PROBLEM_WORDS, tradesWords, yieldWords } from "@/lib/outreach/lead-words";
 import { loadRun, loadRuns, planOf, todayOf } from "@/lib/outreach/screens";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { cityOf } from "@/lib/time";
 
 export const metadata = { title: "Prospecting run" };
 export const maxDuration = 120; // Start and Resume kick the run's next find call after the answer
@@ -42,7 +43,7 @@ export default async function RunPage({ params }: PageProps<"/clients/[clientId]
     yieldWords(run.yield_gate),
     plan.warn ? "Fewer than 4 weeks of supply left: add areas or trades to this run." : null,
     run.find_counts?.skipped === "OB017" ? "Texas is off: this run's Texas area is skipped until Trifecta's Texas registration or counsel's written confirmation turns it on. Its other areas go on." : null,
-    run.status === "paused" && run.paused_reason && run.paused_reason !== "manual" ? `Paused by itself: ${run.paused_reason.replaceAll("_", " ")}.` : null,
+    run.status === "paused" ? pausedWords(run.paused_reason) : null,
   ].filter((n): n is string => n !== null);
 
   return (
@@ -88,7 +89,7 @@ export default async function RunPage({ params }: PageProps<"/clients/[clientId]
           <Link href={`${base}/runs/${runId}/leads?tab=check`} className="underline underline-offset-4">Check these: {formatCount(card?.check ?? 0)}</Link>
           <Link href={`${base}/runs/${runId}/leads?tab=didnt`} className="underline underline-offset-4">Didn&apos;t make it today</Link>
         </p>
-        <p className="meta">It finds new businesses every weekday from 5 a.m. ({client.timezone.replaceAll("_", " ")}), only as many as this week&apos;s target needs.</p>
+        <p className="meta">It finds new businesses every weekday from 5 a.m. {cityOf(client.timezone)} time, only as many as this week&apos;s target needs.</p>
       </section>
 
       <section aria-labelledby="areas-title" className="flex flex-col gap-3">
@@ -126,11 +127,11 @@ export default async function RunPage({ params }: PageProps<"/clients/[clientId]
       <section aria-labelledby="setup-title" className="card flex flex-col gap-2 p-5 text-sm max-md:p-4">
         <h2 id="setup-title" className="section-title">Setup</h2>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-          <dt className="meta">Trades</dt><dd>{run.trades.join(", ") || "None"}</dd>
+          <dt className="meta">Trades</dt><dd>{tradesWords(run.trades)}</dd>
           <dt className="meta">Evidence</dt><dd>Strength {run.min_strength} and up (no online booking, or only a phone, is strength 3)</dd>
           <dt className="meta">Finished leads a week</dt><dd>{run.weekly_target ?? "36 until the mailboxes set the pace"}</dd>
           <dt className="meta">Email</dt><dd>{MODE_WORDS[run.email_mode] ?? run.email_mode}{run.daily_cap ? `, at most ${run.daily_cap} a day` : ""}</dd>
-          <dt className="meta">Ends</dt><dd>{run.ends_on ?? "No end date"}</dd>
+          <dt className="meta">Ends</dt><dd>{run.ends_on ? dayWords(run.ends_on) : "No end date"}</dd>
         </dl>
       </section>
     </div>

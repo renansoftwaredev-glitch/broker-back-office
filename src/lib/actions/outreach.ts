@@ -127,14 +127,18 @@ const eraseSchema = z.object({ clientId: recordId(), leadId: recordId(), removeC
 /**
  * Erases a lead (owners and admins): its data goes, and its address is blocked for every client. Task R6a-7 (EN434 M1): `removeCrm`, the
  * person's choice, removes the contact and company the lead made too, when nothing else points at them; the erasure is in the audit log.
+ * Fix round 1 (EN462, R2): and why each that stayed stays (outbound_lead_erase's reason code; null when it went or there was none).
  */
-export async function eraseLead(input: z.input<typeof eraseSchema>): Promise<ActionResult<{ contactRemoved: boolean; companyRemoved: boolean }>> {
+export async function eraseLead(input: z.input<typeof eraseSchema>): Promise<ActionResult<{
+  contactRemoved: boolean; companyRemoved: boolean; contactKept: string | null; companyKept: string | null;
+}>> {
   return attempt(async () => {
     const { data, supabase } = await begin(eraseSchema, input);
     const { data: removed, error } = await supabase.rpc("outbound_lead_erase", { p_client_id: data.clientId, p_lead_id: data.leadId, p_remove_crm: data.removeCrm });
     if (error) throw dbFailure(error, "erase the lead");
-    const what = (removed ?? {}) as { contact_removed?: boolean; company_removed?: boolean };
-    return done({ contactRemoved: what.contact_removed === true, companyRemoved: what.company_removed === true });
+    const what = (removed ?? {}) as { contact_removed?: boolean; company_removed?: boolean; contact_kept?: unknown; company_kept?: unknown };
+    const code = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,40}$/.test(v) ? v : null);
+    return done({ contactRemoved: what.contact_removed === true, companyRemoved: what.company_removed === true, contactKept: code(what.contact_kept), companyKept: code(what.company_kept) });
   });
 }
 

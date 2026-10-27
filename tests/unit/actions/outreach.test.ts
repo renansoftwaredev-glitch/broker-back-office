@@ -110,8 +110,8 @@ test("a lead decided already says so", async () => {
 });
 
 test("eraseLead erases; staff are told only owners and admins can", async () => {
-  fake.ok("rpc.outbound_lead_erase", { contact_removed: false, company_removed: false });
-  expect(await eraseLead({ clientId: 7, leadId: 3 })).toEqual({ ok: true, data: { contactRemoved: false, companyRemoved: false } });
+  fake.ok("rpc.outbound_lead_erase", { contact_removed: false, company_removed: false, contact_kept: "not_asked", company_kept: null });
+  expect(await eraseLead({ clientId: 7, leadId: 3 })).toEqual({ ok: true, data: { contactRemoved: false, companyRemoved: false, contactKept: "not_asked", companyKept: null } });
   expect(fake.one("rpc.outbound_lead_erase").payload).toEqual({ p_client_id: 7, p_lead_id: 3, p_remove_crm: false }); // Task R6a-7: the CRM records stay unless asked
   fake.fail("rpc.outbound_lead_erase", failure("CR007"));
   expect(await eraseLead({ clientId: 7, leadId: 3 })).toEqual({ ok: false, error: ADMIN_ONLY });

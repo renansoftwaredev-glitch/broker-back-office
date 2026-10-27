@@ -9,7 +9,7 @@ import type { CallReady } from "@/lib/calls/ready";
 import { outcomeLocked, outcomeOffered } from "@/lib/calls/words";
 import { formatPhone } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
-import { callBackWatch, endedWords, factSource, STRENGTHS, strengthWords } from "@/lib/outreach/lead-words";
+import { callBackWatch, endedWords, factSource, firstEmailWords, STRENGTHS, strengthWords } from "@/lib/outreach/lead-words";
 import type { LeadDetail } from "@/lib/outreach/screens";
 
 // The lead drawer (Task R6a-7; lead engine spec rev 8 "Screens"; the mock lead-drawer.html; EN428 C14; EN434 M1): why the lead is ready, the
@@ -94,7 +94,7 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
             {lead.email1.approvedAt && <p className="text-sm">Approved {formatDateTime(lead.email1.approvedAt, zone)}.</p>}
           </>
         ) : (
-          <p className="meta">{lead.state === "ready" ? "Its first email is being written." : "Its first email is written once the lead is ready."}</p>
+          <p className="meta">{firstEmailWords(lead.state, lead.emailFailed)}</p>
         )}
       </section>
 
@@ -140,7 +140,7 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
         <h3 id="ask-title" className="section-title">If they ask</h3>
         <p className="meta">Each asks first. Blocks are kept for good.</p>
         <LeadActions clientId={clientId} leadId={lead.id} name={lead.name} address={lead.email} domain={lead.domain} phone={phone} admin={admin}
-          made={lead.createdByFinder} blocked={lead.blocked} backHref={backHref} />
+          contact={lead.contactId !== null} made={lead.createdByFinder} blocked={lead.blocked} backHref={backHref} />
       </section>
     </section>
   );

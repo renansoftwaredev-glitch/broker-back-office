@@ -399,7 +399,9 @@ select lives_ok($$ select public.outbound_lead_erase((select a from fx), pg_temp
 select throws_ok($$ select public.outbound_lead_erase((select a from fx), pg_temp.id('erase')) $$, '42501', null, 'an erased lead is gone');
 
 reset role;
-select is((select count(*) from private.outreach_blocks where scope = 'platform' and source = 'erasure'), 1::bigint, 'erasure writes a platform address block');
+-- this lead's own address only: blocks are never deleted, so other erasures (an e2e run before this file) must not count (R6a-7 review R10)
+select is((select count(*) from private.outreach_blocks where scope = 'platform' and source = 'erasure' and kind = 'email'
+             and value_sha256 = private.email_hash('pat.doe@lumen.example')), 1::bigint, 'erasure writes a platform address block');
 select is((select count(*) from outbound_leads where id = pg_temp.id('lead_c')), 1::bigint, 'the other agency''s lead is still there');
 select is(private.outreach_blocked((select c from fx), 'pat.doe@lumen.example', null, null), 'erasure', 'the platform block reaches every client');
 select is((select count(*) from outbound_leads where id = pg_temp.id('erase')) + (select count(*) from lead_facts where lead_id = pg_temp.id('erase')), 0::bigint,

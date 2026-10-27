@@ -2206,3 +2206,23 @@ export async function seedEndedLead(clientId: number, runId: number, name: strin
 export async function seenReasons(leadId: number): Promise<string[]> {
   return must(await adminClient().from("outbound_seen").select("reason").eq("lead_id", leadId), "read the seen ledger").map((r) => r.reason);
 }
+// R6a-7 fix round 1 (EN462, R1): a Ready lead whose first email could not be written: both of its draft's model calls used (the call ledger,
+// which no API role writes), no usable answer, so no draft
+export async function seedUnwrittenLead(clientId: number, runId: number, name: string): Promise<number> {
+  const admin = adminClient();
+  const domain = `${name.toLowerCase().replace(/[^a-z]+/g, "-")}.example`;
+  const companyId = must(await admin.from("companies").insert({ client_id: clientId, name, domain }).select("id").single(), "the finder's company").id;
+  const leadId = must(await admin.from("outbound_leads").insert({ client_id: clientId, run_id: runId, company_id: companyId, company_created_by_finder: true, state: "ready",
+    email: `office@${domain}`, strength: 3, tier: "no_booking" }).select("id").single(), "the lead").id;
+  superuser(`insert into private.outreach_draft_calls (client_id, lead_id, step, attempt, outcome)
+    values (${Number(clientId)}, ${Number(leadId)}, 1, 1, 'AI_BAD_OUTPUT'), (${Number(clientId)}, ${Number(leadId)}, 1, 2, 'AI_BAD_OUTPUT')`);
+  return leadId;
+}
+// R6a-7 fix round 1 (R2): an email that went to a contact (its send record keeps the contact through Erase)
+export async function seedSentEmail(clientId: number, contactId: number): Promise<void> {
+  must(await adminClient().from("messages").insert({ client_id: clientId, contact_id: contactId, channel: "email", direction: "out", status: "sent", body: "Hello" }).select("id"), "the email");
+}
+export async function contactEmailOf(contactId: number): Promise<string | null> {
+  const rows = must(await adminClient().from("contacts").select("email").eq("id", contactId), "read the contact");
+  return rows[0]?.email ?? null;
+}

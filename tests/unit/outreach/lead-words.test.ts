@@ -3,7 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { AREAS, areaChoices, areaKey } from "@/lib/outreach/areas";
 import {
-  approvableShown, callBackWatch, DIDNT_WORDS, endedWords, didntRows, factSource, HOOK_WORDS, RUN_STATUS_WORDS, SKIP_WORDS, START_PROBLEM_WORDS, strengthWords, yieldWords,
+  approvableShown, callBackWatch, DIDNT_WORDS, endedWords, didntRows, erasedWords, factSource, firstEmailWords, HOOK_WORDS, RUN_STATUS_WORDS, SKIP_WORDS, START_PROBLEM_WORDS,
+  pausedWords, statedWords, strengthWords, tradesWords, yieldWords,
 } from "@/lib/outreach/lead-words";
 import { DIDNT_MAKE_IT } from "@/lib/outreach/pipeline";
 import { RUN_STATUSES, SKIP_REASONS } from "@/lib/outreach/types";
@@ -108,11 +109,78 @@ describe("an ended lead (R6c-3's state ended)", () => {
     expect(endedWords("exited")).toBe("Ended: its sequence was stopped before its first email went");
     expect(endedWords("failed")).toBe("Ended: its sending step failed");
   });
-  it("says any other code in words, never a vendor's name", () => {
-    expect(endedWords("contact_dnd")).toBe("Ended: its sequence stopped (contact dnd)");
+  // fix round 1 (EN462, review R4): the engine's stop codes and R6c-4's held_too_long:<hold> in words; an unknown code never shows
+  it("says the engine's stops and a step held too long in words", () => {
+    expect(endedWords("dnd")).toBe("Ended: it is on Do not disturb");
+    expect(endedWords("opted_out")).toBe("Ended: it asked not to get more email");
+    expect(endedWords("email_bounced")).toBe("Ended: an email to the address bounced");
+    expect(endedWords("held_too_long:ob011")).toBe("Ended: it waited more than 5 business days to send, because its mailbox was paused");
+    expect(endedWords("held_too_long:ob099")).toBe("Ended: it waited more than 5 business days to send");
+    expect(endedWords("held_too_long")).toBe("Ended: it waited more than 5 business days to send");
+  });
+  it("says any other code in plain words with no code, never a vendor's name", () => {
+    expect(endedWords("contact_dnd")).toBe("Ended: its sequence stopped");
     expect(endedWords(null)).toBe("Ended: its sequence stopped");
-    for (const code of ["outreach_blocked", "gmail_bad_recipient", "completed", "exited", "failed", "outreach_not_approved", "outreach_no_lead", "outreach_step_gone"]) {
+    for (const code of ["outreach_blocked", "gmail_bad_recipient", "completed", "exited", "failed", "outreach_not_approved", "outreach_no_lead", "outreach_step_gone",
+      "dnd", "opted_out", "email_bounced", "held_too_long:ob011", "held_too_long:ob099", "something_new"]) {
       expect(endedWords(code), code).not.toMatch(VENDORS);
+      expect(endedWords(code), code).not.toMatch(/_|\bob\d/i);
     }
+  });
+});
+
+// Fix round 1 (EN462, review R1): a Ready lead's missing first email says whether it is still coming or could not be written
+describe("a lead's first email that is not there", () => {
+  it("says it is being written, it could not be written, or it comes at Ready", () => {
+    expect(firstEmailWords("ready", false)).toBe("Its first email is being written.");
+    expect(firstEmailWords("ready", true)).toBe("We could not write this email.");
+    expect(firstEmailWords("check", false)).toBe("Its first email is written once the lead is ready.");
+    expect(firstEmailWords("check", true)).toBe("Its first email is written once the lead is ready.");
+  });
+});
+
+// Fix round 1 (EN462, review R2): after Erase, what went and what stayed, and why
+describe("what Erase removed and kept", () => {
+  it("says what went", () => {
+    expect(erasedWords({ contact: "removed", company: "removed" })).toEqual(["The lead was erased.", "Its contact was removed from Contacts.", "Its company was removed from Companies."]);
+    expect(erasedWords({})).toEqual(["The lead was erased."]);
+  });
+  it("says what stayed and why, in words", () => {
+    expect(erasedWords({ contact: "message", company: "contact" })).toEqual([
+      "The lead was erased.",
+      "Its contact stays in Contacts: a message was sent to it or came from it, and send records are kept for the sending limits.",
+      "Its company stays in Companies: a contact still belongs to it.",
+    ]);
+    expect(erasedWords({ contact: "not_asked", company: "not_asked" }).slice(1)).toEqual(["Its contact stays in Contacts, as you chose.", "Its company stays in Companies, as you chose."]);
+    expect(erasedWords({ contact: "not_made" })[1]).toBe("Its contact stays in Contacts: it was there before this lead.");
+    expect(erasedWords({ contact: "deal" })[1]).toBe("Its contact stays in Contacts: it has a deal.");
+    expect(erasedWords({ contact: "appointment" })[1]).toBe("Its contact stays in Contacts: it has an appointment.");
+    expect(erasedWords({ contact: "workflow" })[1]).toBe("Its contact stays in Contacts: it is in another workflow.");
+    expect(erasedWords({ contact: "other_lead" })[1]).toBe("Its contact stays in Contacts: another lead uses it.");
+    expect(erasedWords({ company: "audit" })[1]).toBe("Its company stays in Companies: it has a full audit.");
+    expect(erasedWords({ contact: "nonsense", company: "nonsense" }).slice(1)).toEqual(["Its contact stays in Contacts.", "Its company stays in Companies."]);
+  });
+});
+
+// Fix round 1 (EN462, review R8): the run page's setup in words, never a key or a code
+describe("the run's setup", () => {
+  it("names the trades as New run offers them", () => {
+    expect(tradesWords(["hvac", "plumbing", "law"])).toBe("HVAC, Plumbing, Law firms");
+    expect(tradesWords([])).toBe("None");
+  });
+  it("says a run paused by itself in words, and nothing for a person's pause", () => {
+    expect(pausedWords("manual")).toBeNull();
+    expect(pausedWords(null)).toBeNull();
+    expect(pausedWords("some_new_reason")).toBe("This run paused by itself. An owner or admin can resume it.");
+  });
+});
+
+// Fix round 1 (EN462, review R8): which of the lead's facts the email states, with the right noun
+describe("the facts an email states", () => {
+  it("says fact for one and facts for more", () => {
+    expect(statedWords([2])).toBe("It states fact 2 of this lead.");
+    expect(statedWords([2, 3])).toBe("It states facts 2 and 3 of this lead.");
+    expect(statedWords([1, 2, 4])).toBe("It states facts 1, 2, and 4 of this lead.");
+    expect(statedWords([])).toBeNull();
   });
 });

@@ -4,9 +4,9 @@ import { type MockAccount, startTwilioMock, type TwilioMock } from "../integrati
 import { ANTHROPIC_MOCK_PORT, TWILIO_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import {
-  callsOfContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, erasureRows, firstEmailsOf, leadFactsOf,
+  callsOfContact, contactEmailOf, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, erasureRows, firstEmailsOf, leadFactsOf,
   makePlatformOwner, prospectingLeads, putOnPlan, removePlaceRecords, restorePlatformOwner, seedCallingClient, seedFindingLeads, seedFlaggedLead, seedPlaceRecords,
-  seedEndedLead, seedProspectingAccount, seenReasons, setCallMode, setContactZone,
+  seedEndedLead, seedProspectingAccount, seedSentEmail, seedUnwrittenLead, seenReasons, setCallMode, setContactZone,
 } from "./users";
 
 // The prospecting screens (Task R6a-7; lead engine spec rev 8 "Screens", Screen decisions 1, 4, 5, 11, 13, 14; EN428 C3, C14; EN434 M1;
@@ -15,10 +15,11 @@ import {
 // steps on the area's open map data and writes nothing; a Texas county is refused in words. The run's leads its pipeline left being checked
 // (seeded: the pull itself needs real websites and a weekday morning, which the integration tests cover) reach Ready with the kick after
 // Start, each with its contact and its first email, written and checked on the Claude stand-in (ANTHROPIC_MOCK_PORT). Approve exists only on
-// an opened email: 3 opened, "Approve all shown" approves exactly those 3. Skip asks a reason and the lead does not come back after the
-// run's next find call; Check these keeps a lead with the licence a person checked; the lead drawer's Test call starts a test call (the
-// Twilio mock) and, with its outcome, shows the 48-hour call-back watch; Erase removes the lead, and the contact and company it made when
-// asked, with an audit row. axe and no sideways scroll at 1440 and 390; Leads by keyboard only. Another account has no Prospecting at all.
+// an opened email: 3 opened, "Approve all shown" approves exactly those 3. Skip asks a reason and writes the business's seen keys; Check
+// these keeps a lead with the licence a person checked; the lead drawer's Test call starts a test call (the Twilio mock) and, with its
+// outcome, shows the 48-hour call-back watch; Erase removes the lead, and the contact and company it made (asked by default), with an audit
+// row, and says what stayed and why. A lead whose first email could not be written says so. axe and no sideways scroll at 1440 and 390;
+// Leads by keyboard only. Another account has no Prospecting at all.
 const ownerEmail = "e2e-prospecting-owner@example.com";
 const OWN = "E2E Prospecting Trifecta";
 const OTHER = "E2E Prospecting Client";
@@ -217,7 +218,7 @@ test.describe.serial("Prospecting", () => {
     expect((await prospectingLeads(runId)).map((l) => l.state)).toEqual(["approved", "approved", "approved", "ready"]);
   });
 
-  test("Leads by keyboard only: open an email, close the skip question with Escape, then Skip with a reason; the lead does not come back", async ({ page }) => {
+  test("Leads by keyboard only: open an email, close the skip question with Escape, then Skip with a reason; its business is seen", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
     await page.goto(leadsPage());
@@ -252,20 +253,9 @@ test.describe.serial("Prospecting", () => {
     await expect(card(page, READY[3]!)).toHaveCount(0);
     const skipped = (await prospectingLeads(runId)).find((l) => l.name === READY[3])!;
     expect(skipped.state).toBe("skipped");
-    expect(new Set(await seenReasons(skipped.id))).toEqual(new Set(["weak_finding"])); // its keys in the seen ledger, with the person's reason
-
-    // the run's next find call (Pause, then Resume kicks it): the skipped lead stays out of Ready
-    await page.goto(`/clients/${clientId}/prospecting/runs/${runId}`);
-    await hydrated(page);
-    await page.getByRole("button", { name: "Pause" }).click();
-    await expect(page.getByText("Paused", { exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
-    await page.getByRole("button", { name: "Resume" }).click();
-    await expect(page.getByText("Running", { exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
-    await page.goto(leadsPage());
-    await hydrated(page);
-    await expect(page.getByRole("list", { name: "Approved, waiting to go" })).toContainText(READY[0]!); // the page has loaded its leads
-    await expect(card(page, READY[3]!)).toHaveCount(0);
-    expect((await prospectingLeads(runId)).find((l) => l.name === READY[3])!.state).toBe("skipped");
+    // its keys in the seen ledger, with the person's reason: the pull never finds it again for 12 months (fix round 1, EN462, R12: that
+    // the pull skips a seen business is outbound_pipeline's pgTAP #62-65; a pull here needs a weekday morning)
+    expect(new Set(await seenReasons(skipped.id))).toEqual(new Set(["weak_finding"]));
   });
 
   test("Check these: I checked the licence, keep records the licence the person typed", async ({ page }) => {
@@ -294,6 +284,12 @@ test.describe.serial("Prospecting", () => {
     await hydrated(page);
     await expect(page.getByRole("list", { name: "Ended before its email went" }).getByRole("listitem").filter({ hasText: "Muse Valley Air" }))
       .toContainText("Ended: its address or its domain asked not to get prospecting email");
+    // fix round 1 (EN462, R1): a Ready lead whose 2 model calls gave nothing usable says it could not be written, never "being written"
+    await seedUnwrittenLead(clientId, runId, "Buckhead Ridge Air");
+    await page.reload();
+    await hydrated(page);
+    await expect(card(page, "Buckhead Ridge Air")).toContainText("We could not write this email.");
+    await expect(card(page, "Buckhead Ridge Air")).not.toContainText("being written");
   });
 
   test("the lead drawer: facts with their sources, Test call starts a test call, and its outcome starts the call-back watch", async ({ page }) => {
@@ -327,9 +323,10 @@ test.describe.serial("Prospecting", () => {
     await expect(drawer).toContainText(/4[78] h \d+ min left/);
   });
 
-  test("Erase asks first, can remove the contact and company the lead made, and is recorded with no address", async ({ page }) => {
+  test("Erase asks first, removes the contact and company the lead made unless told not to, says what stayed, and is recorded with no address", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const lead = (await prospectingLeads(runId)).find((l) => l.name === READY[2])!;
+    const address = (await contactEmailOf(lead.contact_id!))!;
     await loginWithMfa(page, owner);
     await page.goto(`${leadsPage()}&lead=${lead.id}`);
     await hydrated(page);
@@ -337,14 +334,38 @@ test.describe.serial("Prospecting", () => {
     await drawer.getByRole("button", { name: "Erase" }).click();
     const dialog = page.getByRole("dialog", { name: `Erase ${READY[2]}?` });
     await expect(dialog.getByRole("button", { name: "Erase" })).toBeDisabled();
-    await dialog.getByRole("checkbox", { name: "Also remove the contact and the company this lead made" }).check();
+    // fix round 1 (EN462): the box starts ticked (Q4); unticked, the dialog says the contact stays (R2)
+    const remove = dialog.getByRole("checkbox", { name: "Also remove the contact and the company this lead made" });
+    await expect(remove).toBeChecked();
+    await expect(dialog).not.toContainText("stays in Contacts");
+    await remove.uncheck();
+    await expect(dialog).toContainText(`Unticked, the contact ${address} stays in Contacts, and so does the company.`);
+    await remove.check();
     await dialog.getByRole("checkbox", { name: "I understand this can't be undone" }).check();
     await dialog.getByRole("button", { name: "Erase" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "The lead was erased." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    const done = page.getByRole("status").filter({ hasText: "The lead was erased." });
+    await expect(done).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(done).toContainText("Its contact was removed from Contacts.");
+    await expect(done).toContainText("Its company was removed from Companies.");
     expect((await prospectingLeads(runId)).map((l) => l.name)).not.toContain(READY[2]);
     const [row] = erasureRows(lead.id);
-    expect(row!.after).toEqual({ contact_removed: true, company_removed: true });
+    expect(row!.after).toEqual({ contact_removed: true, company_removed: true, contact_kept: null, company_kept: null });
     expect(JSON.stringify(row)).not.toContain("@");
+
+    // a lead whose contact was sent an email: asked to go, the contact stays, and the page says why (R2)
+    const emailed = (await prospectingLeads(runId)).find((l) => l.name === READY[1])!;
+    await seedSentEmail(clientId, emailed.contact_id!);
+    await page.goto(`${leadsPage()}&lead=${emailed.id}`);
+    await hydrated(page);
+    await drawer.getByRole("button", { name: "Erase" }).click();
+    const second = page.getByRole("dialog", { name: `Erase ${READY[1]}?` });
+    await second.getByRole("checkbox", { name: "I understand this can't be undone" }).check();
+    await second.getByRole("button", { name: "Erase" }).click();
+    const kept = page.getByRole("status").filter({ hasText: "The lead was erased." });
+    await expect(kept).toContainText("Its contact stays in Contacts: a message was sent to it or came from it, and send records are kept for the sending limits.",
+      { timeout: PAGE_LOAD_MS });
+    await expect(kept).toContainText("Its company stays in Companies: a contact still belongs to it.");
+    expect(await contactEmailOf(emailed.contact_id!)).not.toBeNull();
   });
 
   test("Settings → Data sources names the sources, the company facts and the credits; another account has no Prospecting", async ({ page }) => {

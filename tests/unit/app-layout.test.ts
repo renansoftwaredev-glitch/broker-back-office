@@ -108,8 +108,11 @@ test("Trifecta's own account is marked for Prospecting, from one ask made only w
   const marked = async () => (find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[]).map((c) => [c.id, c.trifecta]);
   expect(await marked()).toEqual([[3, false], [5, true], [6, false]]);
   expect(read.ownAsks).toBe(1);
-  read.own = new Error("could not check the accounts (500)");
+  // fix round 1 (EN462, R11): the failed ask is logged with its code, and still marks none (fail closed)
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  read.own = Object.assign(new Error("could not check the accounts (PGRST301)"), { code: "PGRST301" });
   expect(await marked()).toEqual([[3, false], [5, false], [6, false]]);
+  expect(logged).toHaveBeenCalledWith("could not mark Trifecta's own account", { code: "PGRST301" });
   read.shell = shell({ clients: [{ ...acme, id: 3, name: "Acme" }] });
   read.ownAsks = 0;
   await AppLayout({ children: "page" });

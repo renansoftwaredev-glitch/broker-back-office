@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, Clock } from "lucide-react";
 import { Chip } from "@/components/ui/chip";
+import { statedWords } from "@/lib/outreach/lead-words";
 import type { EmailCheck } from "@/lib/outreach/screens";
 
 // A lead's first email as a person reads it before approving it (Task R6a-7; Screen decision 4, the mock leads.html): who it is from and to,
@@ -16,7 +17,7 @@ export function EmailView({ email, to, sends, numbers }: { email: EmailCheck; to
         <dt className="meta">Subject</dt><dd className="font-medium [overflow-wrap:anywhere]">{email.subject ?? "No subject"}</dd>
       </dl>
       <div className="rounded-md border bg-card px-4 py-3 text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{email.body}</div>
-      {cited.length > 0 && <p className="meta">It states facts {cited.join(", ")} of this lead.</p>}
+      {cited.length > 0 && <p className="meta">{statedWords(cited)}</p>}
       <p className="meta">Footer, added when it sends: the sender&apos;s name, Trifecta&apos;s postal address, why they got this email, and a link to stop more.</p>
       <div className="flex flex-wrap items-center gap-2">
         {email.rules === "passed" ? <Chip tone="success"><CircleCheck aria-hidden="true" />Rules check passed</Chip> : <Chip tone="danger"><CircleAlert aria-hidden="true" />Rules check: not passed</Chip>}

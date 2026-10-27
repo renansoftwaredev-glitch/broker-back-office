@@ -53,7 +53,7 @@ export function RunControls({ clientId, runId, status, admin }: { clientId: numb
       <dialog ref={stop} aria-labelledby="stop-title"
         className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]">
         <h2 id="stop-title" className="section-title">Stop this run?</h2>
-        <p className="mt-2 text-sm">It finds no more businesses and its waiting emails do not go. Replies are still read. A stopped run cannot run again; duplicate its setup instead.</p>
+        <p className="mt-2 text-sm">It finds no more businesses and its waiting emails do not go. Replies are still read. A stopped run cannot run again; start a New run to find more.</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => stop.current?.close()}>Cancel</Button>
           <Button type="button" variant="destructive" disabled={busy} onClick={async () => { stop.current?.close(); await move("done"); }}>Stop run</Button>

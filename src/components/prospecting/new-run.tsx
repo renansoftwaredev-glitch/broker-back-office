@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { saveRun } from "@/lib/actions/outreach";
 import { previewRunAction, startRun } from "@/lib/actions/prospecting";
 import { type Area } from "@/lib/outreach/areas";
-import { didntRows, strengthWords } from "@/lib/outreach/lead-words";
+import { didntRows, strengthWords, TRADES } from "@/lib/outreach/lead-words";
 import type { Preview } from "@/lib/outreach/preview";
 import type { RUN_SOURCES } from "@/lib/outreach/types";
 
@@ -26,7 +26,6 @@ export type Draft = {
 type Choice = { key: string; label: string; disabled: boolean };
 const STEPS = ["Kind", "Trades, area and schedule", "Sources", "Evidence and target", "Sending and caps", "Preview"] as const;
 const NEXT = ["Next: Trades and area", "Next: Sources", "Next: Evidence and target", "Next: Sending and caps", "Next: Preview"] as const;
-const TRADES: [string, string][] = [["hvac", "HVAC"], ["plumbing", "Plumbing"], ["roofing", "Roofing"], ["electrical", "Electrical"], ["law", "Law firms"]];
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
 export function NewRun({ clientId, draft: start, choices, areas: known, workflows, calendars, canStart, texas }: {

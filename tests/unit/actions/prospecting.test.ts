@@ -88,9 +88,28 @@ test("the preview runs only on a run the member reaches", async () => {
   expect(preview.previewRun.mock.calls[0]![1]).toBe(4);
 });
 
-test("Erase passes the person's choice about the CRM records and answers what went", async () => {
-  fake.ok("rpc.outbound_lead_erase", { contact_removed: true, company_removed: false });
-  expect(await eraseLead({ clientId: 7, leadId: 3, removeCrm: true })).toEqual({ ok: true, data: { contactRemoved: true, companyRemoved: false } });
+// fix round 1 (EN462, R9): each preview reads up to 50 businesses' own sites, so one per account every 30 seconds
+test("a second preview of the same account within 30 seconds is refused in words; another account's is not", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-10-27T15:00:00Z"));
+    preview.previewRun.mockResolvedValue({ candidates: 0, finish: [], flagged: 0, didnt: {}, unchecked: 0, skipped: null });
+    fake.ok("outbound_runs.select", { id: 4 });
+    expect(await previewRunAction({ clientId: 8, runId: 4 })).toMatchObject({ ok: true });
+    expect(await previewRunAction({ clientId: 8, runId: 4 })).toEqual({ ok: false, error: "A preview of this account ran less than 30 seconds ago. Try again in a moment." });
+    expect(await previewRunAction({ clientId: 9, runId: 4 })).toMatchObject({ ok: true });
+    vi.setSystemTime(new Date("2026-10-27T15:00:31Z"));
+    expect(await previewRunAction({ clientId: 8, runId: 4 })).toMatchObject({ ok: true });
+    expect(preview.previewRun).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// fix round 1 (EN462, R2): and why what stayed stayed, for the page to say
+test("Erase passes the person's choice about the CRM records and answers what went, and why the rest stayed", async () => {
+  fake.ok("rpc.outbound_lead_erase", { contact_removed: true, company_removed: false, contact_kept: null, company_kept: "deal" });
+  expect(await eraseLead({ clientId: 7, leadId: 3, removeCrm: true })).toEqual({ ok: true, data: { contactRemoved: true, companyRemoved: false, contactKept: null, companyKept: "deal" } });
   expect(fake.one("rpc.outbound_lead_erase").payload).toEqual({ p_client_id: 7, p_lead_id: 3, p_remove_crm: true });
 });
 

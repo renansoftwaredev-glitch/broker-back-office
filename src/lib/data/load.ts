@@ -153,7 +153,7 @@ export const getOwnAccount = cache(async (clientId: number, packKey: string | nu
 export const getTrifectaClientIds = cache(async (): Promise<Set<number>> => {
   const supabase = await createServerSupabase();
   const { data, error } = await supabase.rpc("trifecta_client_ids");
-  if (error) throw new Error(`could not check the accounts (${error.code})`);
+  if (error) throw Object.assign(new Error(`could not check the accounts (${error.code})`), { code: error.code });
   return new Set(data ?? []);
 });
 

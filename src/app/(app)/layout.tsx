@@ -32,7 +32,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const agencyOf = new Map(clients.map((c) => [c.id, c.agency_id]));
   // Task R6a-7: Trifecta's own account (its menu has Prospecting), in one ask, made only when an ai-agency account is listed; a failed ask
   // leaves Prospecting out
-  const trifecta = listed.some((c) => c.packKey === "ai-agency") ? await getTrifectaClientIds().catch(() => new Set<number>()) : new Set<number>();
+  // Task R6a-7 fix round 1 (EN462, R11): a failed read is logged with its code, as getShell's is; Prospecting then stays out (fail closed)
+  const trifecta = listed.some((c) => c.packKey === "ai-agency")
+    ? await getTrifectaClientIds().catch((error: unknown) => {
+        console.error("could not mark Trifecta's own account", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
+        return new Set<number>();
+      })
+    : new Set<number>();
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
     const agency = agencyOf.get(client.id);
