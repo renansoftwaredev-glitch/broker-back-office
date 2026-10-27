@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { type Draft, NewRun } from "@/components/prospecting/new-run";
 import { getClient, getClientPowers, param, parseId, rows } from "@/lib/data/load";
@@ -24,7 +24,6 @@ export default async function NewRunPage({ params, searchParams }: PageProps<"/c
     supabase.rpc("outbound_state_settings", { p_client_id: clientId }),
     Number.isSafeInteger(runParam) && runParam > 0 ? loadRun(supabase, clientId, runParam) : Promise.resolve(null),
   ]);
-  if (run && (run.status === "done" || run.status === "running" || run.status === "paused")) notFound(); // a started run's setup is its own page's
   const texas = (states.data as { texas_prospecting?: boolean } | null)?.texas_prospecting === true;
   const flows = rows(workflows, "load the workflows") as { id: number; name: string; key: string | null }[];
   const draft: Draft = run
@@ -37,13 +36,27 @@ export default async function NewRunPage({ params, searchParams }: PageProps<"/c
         id: null, name: "", trades: [], areas: [], sources: ["overture", "state_record"], weeklyTarget: null, minStrength: 3, emailMode: "by_hand", dailyCap: null,
         workflowId: flows.find((w) => w.key === "prospecting_3")?.id ?? null, calendarId: null, endsOn: null,
       };
+  const header = (
+    <PageHeader
+      back={{ href: `/clients/${clientId}/prospecting`, label: "Prospecting" }}
+      title="New run"
+      intro="A run finds local businesses every weekday and writes each one's first email. You approve every email before it goes."
+    />
+  );
+  // a run that started has its own page (Start's refresh lands here a moment before it moves there)
+  if (run && run.status !== "draft" && run.status !== "review") {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <p className="card p-5 text-sm">
+          {run.name} has started. <Link href={`/clients/${clientId}/prospecting/runs/${run.id}`} className="underline underline-offset-4">Open its page</Link>.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        back={{ href: `/clients/${clientId}/prospecting`, label: "Prospecting" }}
-        title="New run"
-        intro="A run finds local businesses every weekday and writes each one's first email. You approve every email before it goes."
-      />
+      {header}
       <NewRun
         clientId={clientId}
         draft={draft}
