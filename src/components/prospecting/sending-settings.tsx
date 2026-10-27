@@ -297,20 +297,16 @@ export function MailboxList({ clientId, mailboxes, admin }: { clientId: number; 
         <span className="flex min-w-0 flex-col">
           <span className="font-semibold [overflow-wrap:anywhere]">{row.address ?? `Not connected yet, on ${row.domain}`}</span>
           <span className="meta">{row.name}</span>
+          {row.pausedReason && row.readable && <span className="meta whitespace-normal">{`Paused: ${row.pausedReason}`}</span>}
         </span>
       ),
     },
     {
       header: "Health",
-      phone: "aside",
+      phone: "meta", // on a phone the address keeps the whole line
       cell: (row) => {
         const h = health(row);
-        return (
-          <span className="flex flex-col items-start gap-1">
-            <StateChip tone={h.tone}>{h.words}</StateChip>
-            {row.pausedReason && row.readable && <span className="meta whitespace-normal">{row.pausedReason}</span>}
-          </span>
-        );
+        return <StateChip tone={h.tone}>{h.words}</StateChip>;
       },
     },
     { header: "Cap today", phone: "meta", cell: (row) => (row.capToday > 0 ? `${row.capToday} a day` : "None yet") },

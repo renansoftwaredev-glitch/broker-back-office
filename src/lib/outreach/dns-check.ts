@@ -137,7 +137,7 @@ export function recordsToAdd(domain: string): Record<keyof DomainRecords, Record
   return {
     mx: { host: "@", type: "MX", value: "smtp.google.com", note: "Priority 1" },
     spf: { host: "@", type: "TXT", value: "v=spf1 include:_spf.google.com ~all", note: null },
-    dkim: { host: "google._domainkey", type: "TXT", value: null, note: "Make a 2048-bit key in the outreach workspace's admin console (Gmail, Authenticate email), add it here, then start authentication there." },
+    dkim: { host: "google._domainkey", type: "TXT", value: null, note: "Make a 2048-bit key in the outreach workspace's admin console (Authenticate email), add it here, then start authentication there." },
     dmarc: {
       host: "_dmarc",
       type: "TXT",
