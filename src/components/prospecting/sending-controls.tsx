@@ -19,7 +19,7 @@ export type EmailMode = "off" | "by_hand" | "automatic";
 
 const MODES: { value: EmailMode; label: string; words: string }[] = [
   { value: "automatic", label: "Automatic", words: "Approved emails send by themselves inside the window, Monday to Friday, 9 a.m. to 5 p.m. where each business is." },
-  { value: "by_hand", label: "By hand", words: "A person presses Send on each approved email, in Waiting for Send below." },
+  { value: "by_hand", label: "By hand", words: "A person presses Send on each approved email, on Sending today." },
   { value: "off", label: "Off", words: "No prospecting email. Finding, drafting, test calls and LinkedIn tasks go on." },
 ];
 
