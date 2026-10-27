@@ -148,6 +148,15 @@ export const getOwnAccount = cache(async (clientId: number, packKey: string | nu
   return data === true;
 });
 
+// Task R6a-7: which of the member's accounts is Trifecta's own (public.trifecta_client_ids, one read for the menu's Prospecting). Throws
+// when the read fails; the app layout then marks none.
+export const getTrifectaClientIds = cache(async (): Promise<Set<number>> => {
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("trifecta_client_ids");
+  if (error) throw new Error(`could not check the accounts (${error.code})`);
+  return new Set(data ?? []);
+});
+
 // The clients the user can see, by name. One query per request (none with the shell), shared by the app shell's sidebar and the client
 // list. The raw result is returned so that each caller decides what a failure means: the list shows the error page.
 // `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy; named by its foreign key, as agencies.alert_client_id

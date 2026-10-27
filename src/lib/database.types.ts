@@ -5574,6 +5574,9 @@ isOneToOne: false
 "sync_update_contact":
 { Args: { "p_changes": Json,"p_client_id": number,"p_contact_id": number }; Returns: undefined
                            },
+"trifecta_client_ids":
+{ Args: Record<PropertyKey, never>; Returns: (number)[]
+                           },
 "twilio_number_bought":
 { Args: { "p_actor": string,"p_client_id": number,"p_e164": string,"p_provider_ref": string }; Returns: number
                            },

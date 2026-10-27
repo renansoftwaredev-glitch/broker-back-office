@@ -15,6 +15,7 @@
 --  * outbound_lead_place_set: the lead's Google place id, picked by a person on the lead's Show on Google (match only, spec "Data").
 --  * outbound_lead_blocked: whether Do not contact or Do not call stops this lead (the source of the block, or null), for the lead drawer.
 --  * outbound_state_settings: whether Texas prospecting and Florida sales calls are on, for the screens (no column grant for people).
+--  * trifecta_client_ids: which of the member's accounts is Trifecta's own, in one read for the menu.
 -- Newest bodies (grep of supabase/migrations at this task): private.outbound_lead_remove from 20261026180633_outbound_pipeline.sql;
 -- public.outbound_lead_erase from 20261025192817_outbound_core.sql; the engine_contact_created trigger from 20261024223817_booking_page.sql.
 -- Lane 1's R6c-3 re-creates none of them.
@@ -258,3 +259,15 @@ end;
 $$;
 revoke execute on function public.outbound_state_settings(bigint) from public, anon;
 grant execute on function public.outbound_state_settings(bigint) to authenticated;
+
+-- Which of the member's accounts is Trifecta's own (private.is_trifecta_account), in one read for the app shell's menu (Prospecting), so a
+-- page never asks once per account.
+create function public.trifecta_client_ids() returns bigint[]
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce(array_agg(c.id order by c.id), '{}')
+  from public.clients c
+  where c.id = any (array(select private.accessible_client_ids())) and c.pack_key = 'ai-agency' and private.is_trifecta_account(c.id);
+$$;
+revoke execute on function public.trifecta_client_ids() from public, anon;
+grant execute on function public.trifecta_client_ids() to authenticated;

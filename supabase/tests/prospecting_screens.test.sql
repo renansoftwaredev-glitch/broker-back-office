@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(60);
+select plan(63);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -216,6 +216,17 @@ select is(public.outbound_state_settings((select a from fx)), '{"texas_prospecti
           'staff on the account read whether Texas and Florida are on, and nothing else (no document)');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok(format('select public.outbound_state_settings(%s)', (select a from fx)), '42501', null, 'unassigned staff: 42501');
+reset role;
+
+-- ---------------------------------------------------------------- which of the member's accounts is Trifecta's own (the menu's one read)
+
+select ok(has_function_privilege('authenticated', 'public.trifecta_client_ids()', 'execute')
+          and not has_function_privilege('anon', 'public.trifecta_client_ids()', 'execute'), 'trifecta_client_ids: members, never anon');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is(public.trifecta_client_ids(), array[(select a from fx)], 'the owner reaches A and B: only A is Trifecta''s own');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select is(public.trifecta_client_ids(), '{}'::bigint[], 'unassigned staff reach no account: none');
 reset role;
 
 select * from finish();

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
-import { canManageBilling, getClaims, getOwnAccount, getShell } from "@/lib/data/load";
+import { canManageBilling, getClaims, getShell, getTrifectaClientIds } from "@/lib/data/load";
 import { toEntitlements } from "@/lib/plans/entitlements";
 import { toSidebarClients } from "@/lib/shell";
 
@@ -30,12 +30,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
   // owner or admin of each client's own agency (the palette's owner-and-admin settings, Task 96 review M5)
   const agencyOf = new Map(clients.map((c) => [c.id, c.agency_id]));
-  // Task R6a-7: Trifecta's own account (asked of the database for an ai-agency account only; a failed ask leaves Prospecting out).
-  // ponytail: one ask per ai-agency account in the list; one batched ask (or the shell rpc carrying it) if an agency ever lists many
-  const trifecta = new Set(
-    (await Promise.all(listed.filter((c) => c.packKey === "ai-agency").map(async (c) => ((await getOwnAccount(c.id, c.packKey).catch(() => false)) ? c.id : null))))
-      .filter((id): id is number => id !== null),
-  );
+  // Task R6a-7: Trifecta's own account (its menu has Prospecting), in one ask, made only when an ai-agency account is listed; a failed ask
+  // leaves Prospecting out
+  const trifecta = listed.some((c) => c.packKey === "ai-agency") ? await getTrifectaClientIds().catch(() => new Set<number>()) : new Set<number>();
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
     const agency = agencyOf.get(client.id);

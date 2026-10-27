@@ -8,8 +8,8 @@ const read = vi.hoisted(() => ({
   shellCalls: 0,
   claims: { claims: { aal: "aal2", email: "me@example.com" } } as { claims: { aal: string; email: string } } | null,
   claimsCalls: 0,
-  own: new Map<number, boolean | Error>(), // Task R6a-7: getOwnAccount's answer per client (an Error: the ask failed)
-  ownAsked: [] as number[],
+  own: [] as number[] | Error, // Task R6a-7: getTrifectaClientIds' answer (an Error: the ask failed)
+  ownAsks: 0,
 }));
 
 vi.mock("@/lib/data/load", () => ({
@@ -21,11 +21,10 @@ vi.mock("@/lib/data/load", () => ({
     read.shellCalls++;
     return read.shell;
   },
-  getOwnAccount: async (clientId: number) => {
-    read.ownAsked.push(clientId);
-    const own = read.own.get(clientId) ?? false;
-    if (own instanceof Error) throw own;
-    return own;
+  getTrifectaClientIds: async () => {
+    read.ownAsks++;
+    if (read.own instanceof Error) throw read.own;
+    return new Set(read.own);
   },
   canManageBilling: (roles: { agency_id: number; role: string }[], agencyId?: number) =>
     roles.some((m) => (agencyId === undefined || m.agency_id === agencyId) && (m.role === "owner" || m.role === "admin")),
@@ -60,8 +59,8 @@ beforeEach(() => {
   read.shellCalls = 0;
   read.claims = { claims: { aal: "aal2", email: "me@example.com" } };
   read.claimsCalls = 0;
-  read.own = new Map();
-  read.ownAsked = [];
+  read.own = [];
+  read.ownAsks = 0;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -99,17 +98,22 @@ test("the clients come in one read with their pack names; a pack with no name is
   expect(read.shellCalls).toBe(1);
 });
 
-// Task R6a-7 (EN458): Trifecta's own account carries `trifecta` (its menu has Prospecting); only an ai-agency account is asked, and a
-// failed ask leaves Prospecting out
-test("Trifecta's own account is marked for Prospecting; only ai-agency accounts are asked, and a failed ask marks none", async () => {
+// Task R6a-7 (EN458): Trifecta's own account carries `trifecta` (its menu has Prospecting), from one ask (trifecta_client_ids) made only when an
+// ai-agency account is listed; a failed ask leaves Prospecting out
+test("Trifecta's own account is marked for Prospecting, from one ask made only with an ai-agency account listed; a failed ask marks none", async () => {
   read.shell = shell({
     clients: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 5, name: "Trifecta", pack_key: "ai-agency" }, { ...acme, id: 6, name: "An AI agency", pack_key: "ai-agency" }],
   });
-  read.own.set(5, true);
-  read.own.set(6, new Error("could not check the account (500)"));
-  const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
-  expect(clients.map((c) => [c.id, c.trifecta])).toEqual([[3, false], [5, true], [6, false]]);
-  expect(read.ownAsked.sort()).toEqual([5, 6]);
+  read.own = [5];
+  const marked = async () => (find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[]).map((c) => [c.id, c.trifecta]);
+  expect(await marked()).toEqual([[3, false], [5, true], [6, false]]);
+  expect(read.ownAsks).toBe(1);
+  read.own = new Error("could not check the accounts (500)");
+  expect(await marked()).toEqual([[3, false], [5, false], [6, false]]);
+  read.shell = shell({ clients: [{ ...acme, id: 3, name: "Acme" }] });
+  read.ownAsks = 0;
+  await AppLayout({ children: "page" });
+  expect(read.ownAsks).toBe(0); // no ai-agency account: nothing asked
 });
 
 // Task 32: the sidebar's "Approvals" count, per client
