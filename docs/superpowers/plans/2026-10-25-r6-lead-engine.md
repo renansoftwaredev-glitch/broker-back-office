@@ -720,6 +720,8 @@ and the `adversarial.test.ts` runner: every code-layer case refused, every clean
 
 **Builds on.** R6a-1 actions, R6a-5 pipeline, R6a-9 paid actions, **R6b-2 H3 and H5**, **R6a-6 `call_start p_purpose`**; the mocks; the R5 look (shell, DataList, chips).
 
+**From R6a-5 (report and its "Fix round 1 (EN448)" section).** Show `yield_gate`, `coverage_plan.warn`, `find_counts` (incl. `total` and `by_person`), `find_day`/`find_left`, the `finding` lead state and the kick after Start. Plain words for the "Didn't make it" reasons `lead_gen` and `check_failed`. Phone-only leads (EN448 I3: reason `refused_reader` or a no-sharing notice, phone kept) wait for Phone first and expire at 90 days like any uncontacted lead (EN449).
+
 **Do.**
 1. **Wire step 10** (EN428 C3): the `find` job passes `hooks.draftFirstEmail = draftOutreachForLead(db, leadId, 1)` to `findDay`.
 2. Pages under `src/app/(app)/clients/[clientId]/prospecting/`: Prospecting home (runs, today's finished leads, yield, "What is switched on", supply weeks left; drawn first), New run (six steps; the preview runs free steps on up to 50 candidates and shows the paid cost only as an estimate; Texas areas show "Unavailable: Texas needs registration first"), Leads (Ready to approve with each lead's first email, "Show every email in full (up to 20)", Approve only on an opened email through `outreach_draft_approve`; Didn't make it; Check these with Keep, "I checked the licence, keep", Skip with the six reasons), Lead drawer (why ready, facts with sources and credits, Show on Google live, **Test call and the call-back watch** through `call_start` with `p_purpose = 'test'` (EN428 C14), Do not contact, Do not call, Erase), the paid notice and turn-on form (R6a-9 actions), Settings → Data sources (vendor names, company facts read-only, licence credits).
@@ -773,7 +775,7 @@ and the `adversarial.test.ts` runner: every code-layer case refused, every clean
 
 - [ ] **Step 1: Failing tests** (Anthropic mock): an `unsupported` answer leaves `passed = false`; a timeout returns `unavailable` and `passed = false`; a supported draft makes `passed = true`; the prompt contains no voice samples and no site text.
 - [ ] **Step 2:** Run. FAIL. Implement. Run. PASS.
-- [ ] **Step 3:** Run the live eval once (`npx tsx scripts/eval-outreach-check.ts --runs 3`); record results and bounds. Commit.
+- [ ] **Step 3:** Run the live eval once (`npx tsx --conditions=react-server --env-file=.env.local scripts/eval-outreach-check.ts --live --runs 3`; about 1,620 Haiku calls, $0.25–$0.60 [computed]; only with Renan's yes); record results and bounds. Commit.
 
 ---
 
