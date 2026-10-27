@@ -16,8 +16,17 @@ export function releaseDue(now: Date): boolean {
   return !["Sat", "Sun"].includes(parts.weekday ?? "") && hour >= 9 && hour < 17 && Number(parts.minute) % 15 === 0;
 }
 
-/** Releases the leads due now; answers how many went into their sequence. */
+/**
+ * Releases the leads due now; answers how many went into their sequence. First (fix round 1, EN457 M1) it records the app's own https
+ * origin (APP_URL's), the one host the gate lets an unsubscribe link use before its domain's link address answers; a non-https APP_URL (a
+ * developer's machine) records nothing, so such links are refused.
+ */
 export async function releaseLeads(admin: SupabaseClient<Database>, now: Date): Promise<number> {
+  const origin = URL.canParse(process.env.APP_URL?.trim() ?? "") ? new URL(process.env.APP_URL!.trim()).origin : null;
+  if (origin?.startsWith("https://")) {
+    const { error: originError } = await admin.rpc("platform_app_origin_set", { p_origin: origin });
+    if (originError) throw new DbError("record the app's address", originError.code);
+  }
   const { data, error } = await admin.rpc("outbound_release", { p_at: now.toISOString() });
   if (error) throw new DbError("release the approved leads", error.code);
   return data ?? 0;

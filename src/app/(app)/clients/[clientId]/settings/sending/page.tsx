@@ -2,7 +2,7 @@ import { CircleAlert, Info } from "lucide-react";
 import { type EmailMode, EmailModeForm, PostalAddressForm, StopAllControl, WaitingForSend, type WaitingRow } from "@/components/prospecting/sending-controls";
 import { VoiceSection } from "@/components/prospecting/voice-section";
 import { AddDomainForm, ConnectMailboxForm, DomainList, type DomainRow, MailboxList, type MailboxRow } from "@/components/prospecting/sending-settings";
-import { reasonText } from "@/lib/automation/describe";
+import { pausedWords, reasonText } from "@/lib/automation/describe";
 import { googleConfigured } from "@/lib/connectors/google/oauth";
 import { getClient, getClientPowers, getUserId, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -43,7 +43,7 @@ function returnedNotice(query: { connected?: unknown; error?: unknown }): { kind
 type DomainRead = { id: number; domain: string; status: DomainRow["status"]; records: DomainRow["records"]; checked_at: string | null; links_aligned_at: string | null };
 type SettingsRead = { outreach_stopped: boolean; outreach_email_mode: EmailMode; postal_address: string | null };
 type WaitingRead = { check_id: number; business: string; step: number | null; approved_by: string | null; approved_at: string; mailbox: string | null; sent_by: string | null;
-  held: string | null; held_until: string | null; can_send: boolean };
+  held: string | null; held_until: string | null; can_send: boolean; failed: string | null; paused: string | null };
 type MailboxRead = { id: number; domain_id: number; address: string | null; first_name: string; last_name: string; status: MailboxRow["status"]; readable: boolean; paused_reason: string | null; cap_today: number };
 
 export default async function SendingPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/sending">) {
@@ -71,8 +71,12 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     mailbox: w.mailbox,
     pressedBy: w.sent_by ? emailOf(w.sent_by) : null,
     // the run's hold, once Send was pressed (before that it waits for the person, which the state already says)
-    held: w.sent_by && w.held && w.held !== "WAITING_FOR_SEND" ? `${reasonText(w.held)}${w.held_until ? ` (until ${formatDateTime(w.held_until, client.timezone)})` : ""}` : null,
+    // fix round 1 (EN457 M3): a paused mailbox's hold says why it is paused
+    held: w.sent_by && w.held && w.held !== "WAITING_FOR_SEND"
+      ? `${w.held === "OB011" && w.paused ? pausedWords(w.paused) : reasonText(w.held)}${w.held_until ? ` (until ${formatDateTime(w.held_until, client.timezone)})` : ""}`
+      : null,
     canSend: w.can_send,
+    failed: w.failed ? reasonText(w.failed) : null, // fix round 1 (EN457 M4): its last send failed, so it waits again
   }));
   const boxes = rows(mailboxRead, "load the mailboxes") as MailboxRead[];
   const domainRows = rows(domainRead, "load the domains") as DomainRead[];
@@ -153,7 +157,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
             Approved emails of runs that send by hand. Each Send runs every check again at that moment: the window, the caps and the blocks.
           </p>
         </div>
-        <WaitingForSend clientId={clientId} rows={waiting} />
+        <WaitingForSend clientId={clientId} rows={waiting} stopped={settings.outreach_stopped} />
       </section>
 
       <section aria-labelledby="postal-title" className="card flex min-w-0 flex-col">

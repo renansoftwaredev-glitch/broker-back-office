@@ -72,8 +72,9 @@ test("a prospecting email's unsubscribe link: the same page for any token; its P
     b as (insert into public.sender_mailboxes (client_id, domain_id, first_name, last_name) select client_id, id, 'Dana', 'Reyes' from d returning id, client_id),
     m as (insert into public.messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256)
           select client_id, ${contactId}, 'email', 'out', 'outreach', 'sent', 'S', 'B', id, repeat('c', 64) from b returning id, client_id)
-    insert into private.outreach_links (token_sha256, client_id, message_id, email)
-    select sha256(convert_to('${token}', 'UTF8')), client_id, id, (select lower(email) from public.contacts where id = ${contactId}) from m returning message_id`);
+    insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+    select sha256(convert_to('${token}', 'UTF8')), client_id, id, private.email_hash(private.email_canonical((select email from public.contacts where id = ${contactId})))
+    from m returning message_id`);
   const blocks = () => localQuery<{ n: number }>(`select count(*)::int as n from private.outreach_blocks where client_id = ${clientId} and source = 'unsubscribe'`)[0]!.n;
 
   const context = await browser.newContext({ javaScriptEnabled: false });

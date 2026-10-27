@@ -12,11 +12,19 @@
 --    (sender_mailbox_take); the content (one recipient, no same-day duplicate from the mailbox, the exact footer with this message's token,
 --    no "Re:" on a first message, the sender the draft was written for: C225, OB029); company_name clean (OB020). The nine-argument
 --    signature stays for every other caller and asks the same body.
---  * message_begin (newest 20261026210359) hands the gate the outreach email, keeps the message's unsubscribe token (as a hash) and marks the
---    lead contacted (C217, EN454 M7). engine_begin (newest 20261016150426) begins an outreach email through message_begin under the run's
---    lease, so the engine's send step and a by-hand Send meet the one gate.
---  * The unsubscribe link: a random token per message (private.outreach_links); outreach_unsubscribe writes a client address block through
---    outreach_block_write (EN428 C29) at once, and answers nothing either way (no oracle).
+--  * message_begin (newest 20261026210359) hands the gate the outreach email and keeps the message's unsubscribe token (as a hash).
+--    engine_begin (newest 20261016150426) begins an outreach email through message_begin under the run's lease, so the engine's send step
+--    and a by-hand Send meet the one gate. The lead is contacted once its email went (C217, EN454 M7; fix round 1, EN457 M10: a trigger on
+--    the message's status, not at begin).
+--  * The unsubscribe link: a random token per message (private.outreach_links, kept with the block hash of the address it went to, never
+--    the address; it outlives its message and contact: fix round 1, EN457 I2); outreach_unsubscribe writes a client address block by that
+--    hash at once (outreach_block_write_hashed, the block writer's hash form; EN428 C29), and answers nothing either way (no oracle).
+--  Fix round 1 (Ruling EN457; review task-r6c-3-review.md), in place (this migration was never on origin feat): I2 above; M1 the footer's
+--  day is the day we read the lead's site and an unaligned link is exactly on the app's own origin (private.platform_settings.app_origin,
+--  written by the release job from APP_URL); M2 the business's own website domain's block; M3 OB011 carries the pause's reason; M4 a
+--  failed send stays waiting, with its error, and Send may be pressed again; M5 the release counts earlier days' unsent releases; M7 the
+--  caps lock's day is the account's zone's, never the session's; M10 above; M11 the postal address's change is audited; M12 the release
+--  picks only a mailbox of the draft's person and first name.
 --  * outbound_send_now (by hand: the person's Send on an approved email), outbound_waiting (Waiting for Send), outbound_release (the release
 --    job: approved leads into the run's sequence, each with its mailbox, up to the run's cap and the room under the caps).
 --  * private.outbound_start_problems (H12, owned by lane 1 from here; EN428 C12): a postal address, a valid sequence, a clean company_name.
@@ -39,22 +47,27 @@ comment on column public.messaging_settings.postal_address is
 
 -- the unsubscribe links on this domain: u.<domain> answered the app's own unsubscribe page when last checked (null: the app's address)
 alter table public.sender_domains add column links_aligned_at timestamptz;
+-- fix round 1 (EN457 M1): the app's own https origin (APP_URL's), the only host an unaligned unsubscribe link may use; the release job
+-- writes it (platform_app_origin_set), so it is there before any lead's first email
+alter table private.platform_settings add column app_origin text check (app_origin ~ '^https://[a-z0-9.-]+(:[0-9]{1,5})?$');
+
 -- the day the release job put the lead into its run's sequence, with its mailbox
 alter table public.outbound_leads add column released_at timestamptz;
 create index outbound_leads_released_idx on public.outbound_leads (client_id, released_at) where released_at is not null;
 
 -- ---------------------------------------------------------------- the unsubscribe links (never expire)
 
--- One row per outreach email: the SHA-256 of its random token, the address it went to (canonical), and when it was used. Deleted only
--- with the message (the contact's own erasure).
+-- One row per outreach email: the SHA-256 of its random token, the block hash of the address it went to (private.email_hash of its
+-- canonical form, as the block writer stores it; never the address), and when it was used. Never deleted (fix round 1, EN457 I2: a link
+-- never expires, so it outlives its message and its contact: the message goes null).
 create table private.outreach_links (
   token_sha256 bytea primary key check (octet_length(token_sha256) = 32),
   client_id bigint not null,
-  message_id bigint not null,
-  email text not null check (char_length(email) <= 254),
+  message_id bigint,
+  email_sha256 bytea not null check (octet_length(email_sha256) = 32),
   unsubscribed_at timestamptz,
   created_at timestamptz not null default now(),
-  foreign key (client_id, message_id) references public.messages (client_id, id) on delete cascade
+  foreign key (client_id, message_id) references public.messages (client_id, id) on delete set null (message_id)
 );
 create index outreach_links_message_idx on private.outreach_links (client_id, message_id);
 revoke all on private.outreach_links from public, anon, authenticated, service_role;
@@ -89,6 +102,15 @@ as $$
   select ((p_at at time zone c.timezone)::date)::timestamp at time zone c.timezone from public.clients c where c.id = p_client_id;
 $$;
 
+-- The caps' lock of the account's day of p_at (fix round 1, EN457 M7): the day in the account's own zone, the same day outreach_day starts,
+-- never the session's TimeZone. sender_mailbox_take and the release take it.
+create function private.outreach_caps_lock(p_client_id bigint, p_at timestamptz) returns void
+language sql volatile set search_path = ''
+as $$
+  select pg_advisory_xact_lock(hashtextextended('outreach_caps:' || c.id || ':' || to_char((p_at at time zone c.timezone)::date, 'YYYY-MM-DD'), 0))
+  from public.clients c where c.id = p_client_id;
+$$;
+
 -- EN424, OB020: the sending name is recorded and holds no word of private.ob_words(), read as words.ts reads plain text (NFKD with the marks
 -- off, lower case, whole word, "*" a stem, a phrase's words split by any non-letters). ponytail: look-alike letters and digits spelling
 -- letters are words.ts's alone (EN428 C8: one full matcher); the engine checks the name with it before the gate (src/lib/outreach/send.ts).
@@ -121,7 +143,7 @@ begin
     return false;
   end if;
   v_day := private.outreach_day(v.client_id, p_at);
-  perform pg_advisory_xact_lock(hashtextextended('outreach_caps:' || v.client_id || ':' || v_day::date, 0));
+  perform private.outreach_caps_lock(v.client_id, p_at);
   return (select count(*) filter (where m.mailbox_id = v.id) < least(v.cap_today, 25)
                  and count(*) filter (where b.domain_id = v.domain_id) < 50
                  and count(*) < 100
@@ -169,6 +191,7 @@ declare
   v_rest text;
   v_at int;
   v_link text;
+  v_read text;
 begin
   if p_client_id is null or p_contact_id is null or p_at is null or p_channel is null or p_channel not in ('sms', 'email', 'voice')
      or p_purpose is null or p_purpose not in ('marketing', 'transactional', 'outreach') then
@@ -187,6 +210,7 @@ begin
     select * into v_run from public.outbound_runs r where r.client_id = p_client_id and r.id = v_lead.run_id;
     select * into v_box from public.sender_mailboxes b where b.client_id = p_client_id and b.id = (p_outreach ->> 'mailbox_id')::bigint;
     select * into v_domain from public.sender_domains d where d.client_id = p_client_id and d.id = v_box.domain_id;
+    select k.domain into v_site from public.companies k where k.client_id = p_client_id and k.id = v_lead.company_id;
     -- 1 holds: Stop all (EN428 C7), then the counsel holds
     if coalesce(v_s.outreach_stopped, false) then
       return private.gate_result('hold', 'OUTREACH_STOPPED', p_at + interval '1 hour', null, false);
@@ -212,7 +236,8 @@ begin
     if exists (select 1 from private.email_suppressions x where x.client_id = p_client_id and x.email_sha256 = private.email_hash(v_email)) then
       return private.gate_result('block', 'EMAIL_BOUNCED', null, 'none', false);
     end if;
-    if private.outreach_blocked(p_client_id, v_email, null, null) is not null then
+    -- (fix round 1, EN457 M2: and the business's own website domain, "Do not contact this business")
+    if private.outreach_blocked(p_client_id, v_email, v_site, null) is not null then
       return private.gate_result('block', 'OUTREACH_BLOCKED', null, 'none', false);
     end if;
     -- 5 the mode: the account's is a ceiling over the run's (Screen decision 6); by hand, the person who pressed Send for this email
@@ -227,8 +252,8 @@ begin
     if v_box.id is null or v_box.status <> 'connected' or not v_box.readable then
       return private.gate_result('hold', 'OB015', p_at + interval '1 hour', null, false);
     end if;
-    if v_box.paused_reason is not null then
-      return private.gate_result('hold', 'OB011', p_at + interval '1 hour', null, false);
+    if v_box.paused_reason is not null then -- fix round 1 (EN457 M3): with the pause's reason
+      return private.gate_result('hold', 'OB011', p_at + interval '1 hour', null, false) || jsonb_build_object('detail', jsonb_build_object('reason', v_box.paused_reason));
     end if;
     -- 7 closed days, then the window in the lead's zone (the account's when the contact has none)
     v_until := private.closed_until(p_client_id, p_at);
@@ -260,9 +285,13 @@ begin
       return private.gate_result('block', 'OB029', null, 'task', false);
     end if;
     -- the footer, exactly (spec "Footer"; EN424): the mailbox's person, the check's company_name, the account's postal address, the lead's
-    -- site, the day it was read (as the renderer writes it), and this message's own link: on u.<domain> once that alias answered, else the
-    -- app's own https address
-    select k.domain into v_site from public.companies k where k.client_id = p_client_id and k.id = v_lead.company_id;
+    -- site, the day we read it (fix round 1, EN457 M1: the newest site-read finding of the lead's company, its day in New York as the fact
+    -- sheet dates it, written as the renderer writes it), and this message's own link: on u.<domain> once that alias answered, else on the
+    -- app's own origin (EN457 M1)
+    -- ponytail: the site checks are src/lib/business-audit/checks.ts LIGHT_CHECKS, copied (the integration send test fails if they part)
+    select to_char((max(f.measured_at) at time zone 'America/New_York')::date, 'Mon FMDD, YYYY') into v_read
+    from private.business_audit_findings_v2(p_client_id, v_lead.company_id) f
+    where not f.stale and f.check_key = any (array['speed', 'search', 'booking', 'tools', 'offers', 'basics', 'industry']);
     v_prefix := v_box.first_name || ' ' || v_box.last_name || ', ' || v_check.company_name || ', ' || v_s.postal_address
                 || '. This is a sales email from ' || v_check.company_name || '. Why you got it: we looked at ' || v_site || ' on ';
     v_suffix := '. Not interested? Reply "stop" or use this link and we will not email you again: ';
@@ -270,11 +299,10 @@ begin
     v_at := coalesce(strpos(v_rest, v_suffix), 0);
     v_link := case when v_at > 0 then substr(v_rest, v_at + char_length(v_suffix)) end;
     if v_prefix is null or left(p_outreach ->> 'footer', char_length(v_prefix)) is distinct from v_prefix or v_at = 0
-       or left(v_rest, v_at - 1) !~ '^[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$'
+       or left(v_rest, v_at - 1) is distinct from v_read
        or coalesce(p_outreach ->> 'token', '') !~ '^[A-Za-z0-9_-]{43}$'
-       or not coalesce(case when v_domain.links_aligned_at is not null
-                            then v_link = 'https://u.' || v_domain.domain || '/u/' || (p_outreach ->> 'token') || '.'
-                            else v_link ~ ('^https://[^/[:space:]]+/u/' || (p_outreach ->> 'token') || '\.$') end, false) then
+       or v_link is distinct from ((case when v_domain.links_aligned_at is not null then 'https://u.' || v_domain.domain
+                                         else (select ps.app_origin from private.platform_settings ps) end) || '/u/' || (p_outreach ->> 'token') || '.') then
       return private.gate_result('block', 'OUTREACH_FOOTER', null, 'task', false);
     end if;
     if (p_outreach ->> 'subject') ~* '^\s*(re|fwd?)\s*:'
@@ -416,8 +444,8 @@ revoke execute on function private.send_gate(bigint, bigint, text, text, bigint,
 
 -- ---------------------------------------------------------------- message_begin (newest body: 20261026210359_outreach_messages_fixes.sql)
 
--- As before, with the R6c-3 lines marked: the gate gets the outreach email; the message keeps its unsubscribe token's hash and the lead is
--- marked contacted (C217, EN454 M7).
+-- As before, with the R6c-3 lines marked: the gate gets the outreach email; the message keeps its unsubscribe token's hash and its address's
+-- block hash.
 create or replace function public.message_begin(p_client_id bigint, p_contact_id bigint, p_send jsonb) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -541,13 +569,11 @@ begin
           p_send ->> 'body', v_request, v_user, v_assist, case when v_assist is not null then p_send -> 'ai_sources' end,
           v_check.id, v_check.content_sha256, case when v_purpose = 'outreach' then (p_send ->> 'mailbox_id')::bigint end, v_lead.address_source)
   returning id into v_message;
-  -- Task R6c-3: the message's unsubscribe link (its token's hash and the address it goes to; never expires), and the lead is contacted
-  if v_purpose = 'outreach' then
-    if coalesce(p_send ->> 'unsubscribe_token', '') ~ '^[A-Za-z0-9_-]{43}$' then
-      insert into private.outreach_links (token_sha256, client_id, message_id, email)
-      values (sha256(convert_to(p_send ->> 'unsubscribe_token', 'UTF8')), p_client_id, v_message, private.email_canonical(v_email));
-    end if;
-    update public.outbound_leads l set state = 'contacted' where l.client_id = p_client_id and l.id = v_lead.id and l.state in ('ready', 'kept', 'approved');
+  -- Task R6c-3: the message's unsubscribe link (its token's hash and the block hash of the address it goes to; never expires). The lead is
+  -- contacted once the email went (fix round 1, EN457 M10: private.outreach_lead_contacted)
+  if v_purpose = 'outreach' and coalesce(p_send ->> 'unsubscribe_token', '') ~ '^[A-Za-z0-9_-]{43}$' then
+    insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+    values (sha256(convert_to(p_send ->> 'unsubscribe_token', 'UTF8')), p_client_id, v_message, private.email_hash(private.email_canonical(v_email)));
   end if;
   -- carry C216: a demo agency's outreach is recorded as a demo send, as every demo send is (message_finish's demo path: status demo, sent_at,
   -- the timeline line), and is never handed to a sender: no go and no address
@@ -561,6 +587,23 @@ end;
 $$;
 revoke execute on function public.message_begin(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.message_begin(bigint, bigint, jsonb) to service_role;
+
+-- Fix round 1 (EN457 M10; C217, EN454 M7): a lead is contacted once an outreach email of its check went or may have gone (sent, delivered,
+-- unknown, demo), whichever path recorded it (engine_finish, message_finish); a begun email that failed leaves it as it was.
+create function private.outreach_lead_contacted() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  update public.outbound_leads l set state = 'contacted'
+  from public.outreach_checks c
+  where c.client_id = new.client_id and c.id = new.check_id and l.client_id = c.client_id and l.id = c.lead_id and l.state in ('ready', 'kept', 'approved');
+  return null;
+end;
+$$;
+revoke execute on function private.outreach_lead_contacted() from public, anon, authenticated, service_role;
+create trigger outreach_lead_contacted after insert or update of status on public.messages
+  for each row when (new.purpose = 'outreach' and new.status in ('sent', 'delivered', 'unknown', 'demo') and new.check_id is not null)
+  execute function private.outreach_lead_contacted();
 
 -- ---------------------------------------------------------------- engine_begin (newest body: 20261016150426_engine_fix_round_1.sql)
 
@@ -734,8 +777,9 @@ begin
 end;
 $$;
 
--- The footer's postal address (spec "Footer"), one line; null clears it (prospecting email then holds at its footer, and runs cannot start).
--- The words prospecting email never uses are refused by the action first (words.ts, EN428 C8).
+-- The footer's postal address (spec "Footer"), one line; null clears it: runs cannot start (OB004), and each lead's email step then holds
+-- (OUTREACH_FOOTER, an hour at a time; fix round 1, EN457 I1) until it is set again. The words prospecting email never uses are refused by
+-- the action first (words.ts, EN428 C8). Audited, as Stop all and the mode are (EN457 M11).
 create function public.outreach_postal_set(p_client_id bigint, p_address text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -749,6 +793,8 @@ begin
   end if;
   insert into public.messaging_settings as m (client_id, postal_address) values (p_client_id, v)
   on conflict (client_id) do update set postal_address = excluded.postal_address;
+  perform private.audit(k.agency_id, k.id, 'outreach.postal_set', 'client', k.id::text, null, jsonb_build_object('postal_address', v), (select auth.uid()))
+  from public.clients k where k.id = p_client_id;
 end;
 $$;
 
@@ -756,8 +802,9 @@ $$;
 
 -- The person's Send on one approved email (p_message: its check, outreach_checks.id; the email has no messages row until it begins): owners,
 -- admins and the run's reviewers, as for approving it. It must be approved already (EN453: Send never stands in for the approval; OB030)
--- and not gone yet (55000). It records who pressed Send (the gate's by-hand rule reads it) and wakes the lead's run waiting at its send
--- step; the gate still applies when the email begins (the caps, the window, the blocks; a held email says why).
+-- and not gone yet (55000: a message of it that went or may have gone; one that failed may be sent again, fix round 1 EN457 M4). It records
+-- who pressed Send (the gate's by-hand rule reads it) and wakes the lead's run held at its step; the gate still applies when the email
+-- begins (the caps, the window, the blocks; a held email says why).
 create function public.outbound_send_now(p_client bigint, p_message bigint) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -784,14 +831,15 @@ begin
   if v.approved_at is null then
     raise exception 'Approve this email before you send it.' using errcode = 'OB030';
   end if;
-  if exists (select 1 from public.messages m where m.client_id = p_client and m.check_id = v.id) then
-    raise exception 'This email went already.' using errcode = '55000';
+  if exists (select 1 from public.messages m where m.client_id = p_client and m.check_id = v.id
+             and m.status in ('sending', 'sent', 'delivered', 'unknown', 'demo')) then
+    raise exception 'This email went already, or is going now.' using errcode = '55000';
   end if;
   update public.outreach_checks c set sent_by = v_me where c.id = v.id;
-  -- the lead's run held at its send step for a person's Send wakes now (a run some executor holds is left to it)
+  -- the lead's run held at its step (for a person's Send, or by a refusal it retries) wakes now (a run some executor holds is left to it)
   update public.enrollments e set next_run_at = now()
   where e.client_id = p_client and e.workflow_id = v_run.workflow_id and e.contact_id = v_lead.contact_id and e.status = 'active'
-    and e.error_code = 'WAITING_FOR_SEND' and (e.locked_until is null or e.locked_until < now());
+    and e.error_code is not null and (e.locked_until is null or e.locked_until < now());
   perform private.audit(k.agency_id, k.id, 'outreach.send_pressed', 'outreach_check', v.id::text, null, jsonb_build_object('lead_id', v.lead_id), v_me)
   from public.clients k where k.id = p_client;
 end;
@@ -799,11 +847,12 @@ $$;
 
 -- Waiting for Send (Screen decision 3): the approved emails of runs that send by hand (the account's mode and the run's), not gone yet: a
 -- first email once its lead is released into the run's sequence, a follow-up once approved. With the mailbox it goes from, who pressed Send
--- (null until then), why its run waits now (its hold's reason and time, or null), and whether the caller may press Send (owners, admins and
--- the run's reviewers). Members who reach the account read it.
+-- (null until then), why its run waits now (its hold's reason and time, or null), whether the caller may press Send (owners, admins and
+-- the run's reviewers), and its last send's error when that send failed (fix round 1, EN457 M4: a failed send stays waiting), with the
+-- mailbox's pause reason. Members who reach the account read it.
 create function public.outbound_waiting(p_client_id bigint)
 returns table (check_id bigint, lead_id bigint, business text, step int, approved_by uuid, approved_at timestamptz, mailbox_id bigint,
-               mailbox text, sent_by uuid, held text, held_until timestamptz, can_send boolean)
+               mailbox text, sent_by uuid, held text, held_until timestamptz, can_send boolean, failed text, paused text)
 language plpgsql stable security definer set search_path = ''
 as $$
 declare
@@ -816,7 +865,9 @@ begin
                  jsonb_path_query(v.definition, '$.** ? (@.id == $id)', jsonb_build_object('id', c.node_id)) n
           where e2.id = c.enrollment_id limit 1)),
          c.approved_by, c.approved_at, l.mailbox_id, b.address, c.sent_by, e.error_code, e.next_run_at,
-         private.is_client_admin(p_client_id) or coalesce((select auth.uid()) = any (o.reviewers), false)
+         private.is_client_admin(p_client_id) or coalesce((select auth.uid()) = any (o.reviewers), false),
+         (select coalesce(m.error_code, m.status) from public.messages m where m.client_id = c.client_id and m.check_id = c.id order by m.id desc limit 1),
+         b.paused_reason
   from public.outreach_checks c
   join public.outbound_leads l on l.client_id = c.client_id and l.id = c.lead_id
   join public.outbound_runs o on o.client_id = l.client_id and o.id = l.run_id
@@ -826,7 +877,8 @@ begin
                      where x.client_id = l.client_id and x.workflow_id = o.workflow_id and x.contact_id = l.contact_id and x.status = 'active'
                      order by x.id desc limit 1) e on true
   where c.client_id = p_client_id and c.kind = 'draft' and c.passed and c.approved_at is not null
-    and not exists (select 1 from public.messages m where m.client_id = c.client_id and m.check_id = c.id)
+    and not exists (select 1 from public.messages m where m.client_id = c.client_id and m.check_id = c.id
+                    and m.status in ('sending', 'sent', 'delivered', 'unknown', 'demo'))
     and o.status = 'running' and l.state not in ('skipped', 'done')
     and (c.step is null or l.released_at is not null)
     and least(array_position(c_modes, coalesce((select s.outreach_email_mode from public.messaging_settings s where s.client_id = p_client_id), 'by_hand')),
@@ -841,8 +893,9 @@ $$;
 -- prospecting run of Trifecta's own account (not in Deleted; email not stopped or off) whose workflow is on and starts by hand: its approved
 -- leads with an approved first email that passed, oldest approval first, each with its mailbox (its own, else a mailbox of the person the
 -- email was written for with the most room), until the run's daily cap (none: 100) or the room is used: a mailbox's cap_today, its domain's
--- 50 and the account's 100, less what went out today and what was released today and has not gone yet. Each released lead's contact starts
--- the run's workflow (a manual start, once per lead). Answers how many were released. The gate still decides every email.
+-- 50 and the account's 100, less what went out today and what was released and has not gone yet (fix round 1, EN457 M5: of any day). The
+-- mailbox's person and first name are the draft's (EN457 M12). Each released lead's contact starts the run's workflow (a manual start,
+-- once per lead). Answers how many were released. The gate still decides every email.
 create function public.outbound_release(p_at timestamptz) returns int
 language plpgsql security definer set search_path = ''
 as $$
@@ -869,13 +922,15 @@ begin
     for update of o
   loop
     v_day := r.day;
-    perform pg_advisory_xact_lock(hashtextextended('outreach_caps:' || r.client_id || ':' || v_day::date, 0)); -- the caps' lock
+    perform private.outreach_caps_lock(r.client_id, p_at); -- the caps' lock (EN457 M7)
     v_room := coalesce(r.daily_cap, 100)
-              - (select count(*) from public.outbound_leads x where x.client_id = r.client_id and x.run_id = r.id and x.released_at >= v_day);
+              - (select count(*) from public.outbound_leads x where x.client_id = r.client_id and x.run_id = r.id
+                 and (x.released_at >= v_day or (x.released_at is not null and x.state = 'approved')));
     for l in
-      select x.id, x.contact_id, x.mailbox_id, c.sender_id
+      select x.id, x.contact_id, x.mailbox_id, c.sender_id,
+             (select s ->> 'value' from jsonb_path_query(c.structure, '$.**.slots[*] ? (@.name == "sender_first_name")') s limit 1) as first_name
       from public.outbound_leads x
-      join lateral (select c.sender_id, c.approved_at from public.outreach_checks c
+      join lateral (select c.sender_id, c.approved_at, c.structure from public.outreach_checks c
                     where c.client_id = x.client_id and c.lead_id = x.id and c.kind = 'draft' and c.step = 1 and c.passed and c.approved_at is not null
                     order by c.revision desc limit 1) c on true
       where x.client_id = r.client_id and x.run_id = r.id and x.state = 'approved' and x.released_at is null and x.contact_id is not null
@@ -894,11 +949,11 @@ begin
               where m.client_id = r.client_id and m.purpose = 'outreach' and m.direction = 'out' and m.status = any (c_counted) and m.created_at >= v_day
               union all
               select x2.mailbox_id from public.outbound_leads x2
-              where x2.client_id = r.client_id and x2.released_at >= v_day and x2.state = 'approved') y
+              where x2.client_id = r.client_id and x2.released_at is not null and x2.state = 'approved') y
         join public.sender_mailboxes z on z.client_id = r.client_id and z.id = y.mailbox_id
       ) used
       where b.client_id = r.client_id and b.status = 'connected' and b.readable and b.paused_reason is null
-        and (case when l.mailbox_id is not null then b.id = l.mailbox_id else b.person_id = l.sender_id end)
+        and (l.mailbox_id is null or b.id = l.mailbox_id) and b.person_id = l.sender_id and (l.first_name is null or b.first_name = l.first_name)
         and used.mine < least(b.cap_today, 25) and used.domain < 50 and used.account < 100
       order by least(b.cap_today, 25) - used.mine desc, b.id
       limit 1;
@@ -918,9 +973,19 @@ $$;
 
 -- ---------------------------------------------------------------- the unsubscribe link (spec "Stops and blocks"; EN428 C29)
 
+-- The block writer's form for an address known only by its block hash (fix round 1, EN457 I2: an unsubscribe link outlives its contact):
+-- the same row, kind and conflict rule as outreach_block_write's for an email.
+create function private.outreach_block_write_hashed(p_scope text, p_client_id bigint, p_email_sha256 bytea, p_source text) returns void
+language sql security definer set search_path = ''
+as $$
+  insert into private.outreach_blocks (scope, client_id, kind, value_sha256, source) values (p_scope, p_client_id, 'email', p_email_sha256, p_source)
+  on conflict on constraint outreach_blocks_key do nothing;
+$$;
+revoke execute on function private.outreach_block_write_hashed(text, bigint, bytea, text) from public, anon, authenticated, service_role;
+
 -- The token of an outreach email's link (/u/<token>, its page's button or the mailbox provider's one-click POST): a client address block for
--- the address it went to, written at once through the one block writer, and the link's use noted (R6c-4 counts unsubscribes per mailbox).
--- An unknown, used or tampered token does nothing, and the answer is the same either way (no oracle).
+-- the address it went to, written at once by its block hash (the link outlives the message and the contact, EN457 I2), and the link's use
+-- noted (R6c-4 counts unsubscribes per mailbox). An unknown, used or tampered token does nothing, and the answer is the same either way.
 create function public.outreach_unsubscribe(p_token text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -934,9 +999,16 @@ begin
   if not found then
     return;
   end if;
-  perform private.outreach_block_write('client', v.client_id, 'email', v.email, 'unsubscribe');
+  perform private.outreach_block_write_hashed('client', v.client_id, v.email_sha256, 'unsubscribe');
   update private.outreach_links x set unsubscribed_at = coalesce(x.unsubscribed_at, now()) where x.token_sha256 = v.token_sha256;
 end;
+$$;
+
+-- Fix round 1 (EN457 M1): the app's own https origin (APP_URL's), written by the release job; an unaligned link may use only it.
+create function public.platform_app_origin_set(p_origin text) returns void
+language sql security definer set search_path = ''
+as $$
+  update private.platform_settings s set app_origin = p_origin where s.app_origin is distinct from p_origin;
 $$;
 
 -- The domain's link address checked (Settings → Sending, with its records): u.<domain> answered the app's unsubscribe page, or not.
@@ -1200,7 +1272,7 @@ revoke execute on function private.health_check() from public, anon, authenticat
 
 -- ---------------------------------------------------------------- grants
 
-revoke execute on function private.outreach_window_opens(timestamptz, text), private.outreach_day(bigint, timestamptz),
+revoke execute on function private.outreach_window_opens(timestamptz, text), private.outreach_day(bigint, timestamptz), private.outreach_caps_lock(bigint, timestamptz),
   private.outreach_name_restricted(text), private.outbound_start_problems(bigint, bigint)
   from public, anon, authenticated, service_role;
 -- the people's (Trifecta's own account; each checks access first)
@@ -1212,8 +1284,8 @@ grant execute on function public.outreach_stop_set(bigint, boolean), public.outr
   to authenticated;
 -- the service role's
 revoke execute on function public.sender_mailbox_take(bigint, timestamptz), public.outbound_release(timestamptz), public.outreach_unsubscribe(text),
-  public.sender_domain_links_checked(bigint, bigint, boolean), public.outbound_expire()
+  public.sender_domain_links_checked(bigint, bigint, boolean), public.outbound_expire(), public.platform_app_origin_set(text)
   from public, anon, authenticated;
 grant execute on function public.sender_mailbox_take(bigint, timestamptz), public.outbound_release(timestamptz), public.outreach_unsubscribe(text),
-  public.sender_domain_links_checked(bigint, bigint, boolean), public.outbound_expire()
+  public.sender_domain_links_checked(bigint, bigint, boolean), public.outbound_expire(), public.platform_app_origin_set(text)
   to service_role;

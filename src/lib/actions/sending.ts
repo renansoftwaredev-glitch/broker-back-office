@@ -241,13 +241,22 @@ export async function savePostalAddress(input: { client_id: number; postal_addre
 
 const sendSchema = z.object({ client_id: clientId, check_id: recordId("Choose an email") });
 
+// Why Send refused an email that has a send already: its newest send's state, in words.
+async function sentState(supabase: Supabase, checkId: number): Promise<string> {
+  const { data } = await supabase.from("messages").select("status").eq("check_id", checkId).order("id", { ascending: false }).limit(1).maybeSingle();
+  if (data?.status === "sending") return "This email is being sent now.";
+  if (data?.status === "unknown") return "This email may have gone already, so it is not sent again.";
+  return "This email went already.";
+}
+
 /** Send on an approved email that waits for a person (Screen decision 3): who pressed it is recorded and the lead's run wakes; the engine
  *  sends it through the gate at once, or the list says why it waits (the window, the caps, a hold). */
 export async function sendOutreachNow(input: { client_id: number; check_id: number }): Promise<ActionResult<{ check_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(sendSchema, input);
     const { error } = await supabase.rpc("outbound_send_now", { p_client: data.client_id, p_message: data.check_id });
-    if (error?.code === "55000") throw fail("This email went already.");
+    // fix round 1 (EN457 M4): the email's true state (a failed send may be sent again, so this is one that went, may have, or is going)
+    if (error?.code === "55000") throw fail(await sentState(supabase, data.check_id));
     if (error) throw dbFailure(error, "send the email");
     kickEngine();
     return { ok: true, data: { check_id: data.check_id } };

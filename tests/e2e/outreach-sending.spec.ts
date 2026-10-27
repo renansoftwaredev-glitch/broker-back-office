@@ -219,11 +219,20 @@ test.describe.serial("Settings → Sending", () => {
     await expect(row).toContainText("Send pressed by you", { timeout: PAGE_LOAD_MS });
     await expect(row.getByRole("button", { name: /^Send the email/ })).toHaveCount(0);
 
-    // Stop all, on and off again
+    // Stop all, on and off again; while it is on, Send is off and Waiting for Send says so (fix round 1, EN457 M4)
+    const [second] = localQuery<{ id: number }>(`with l as (insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email, mailbox_id, released_at)
+        select client_id, run_id, company_id, contact_id, 'approved', email, mailbox_id, now() from public.outbound_leads where id = (select lead_id from public.outreach_checks where id = ${made!.id}) returning id, client_id)
+      insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result, fact_result, approved_at, subject, body)
+      select client_id, id, 'draft', 1, 1, encode(sha256(convert_to('About Kestrel' || chr(10) || chr(10) || 'Hi again.', 'UTF8')), 'hex'), '{}', 'Trifecta', 'passed', 'supported', now(),
+             'About Kestrel', 'Hi again.' from l returning id`);
+    expect(second!.id).toBeGreaterThan(0);
     const stop = page.getByRole("region", { name: "Stop all prospecting email" });
     await stop.getByRole("button", { name: "Stop all prospecting email", exact: true }).click();
     await expect(stop.getByRole("status")).toContainText("All prospecting email is stopped.", { timeout: PAGE_LOAD_MS });
     expect(localQuery<{ outreach_stopped: boolean }>(`select outreach_stopped from public.messaging_settings where client_id = ${clientId}`)[0]!.outreach_stopped).toBe(true);
+    const waitingRegion = page.getByRole("region", { name: "Waiting for Send" });
+    await expect(waitingRegion.getByRole("status")).toHaveText("Stop all prospecting email is on, so Send is off. Turn sending back on to send these.");
+    await expect(waitingRegion.getByRole("button", { name: /^Send the email/ })).toBeDisabled();
     await axe(page);
     await stop.getByRole("button", { name: "Turn sending back on" }).click();
     await expect(stop.getByRole("button", { name: "Stop all prospecting email", exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });

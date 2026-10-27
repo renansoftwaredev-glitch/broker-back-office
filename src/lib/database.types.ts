@@ -5012,7 +5012,7 @@ isOneToOne: false
                            },
 "outbound_waiting":
 { Args: { "p_client_id": number }; Returns: {
-              "approved_at": string,"approved_by": string,"business": string,"can_send": boolean,"check_id": number,"held": string,"held_until": string,"lead_id": number,"mailbox": string,"mailbox_id": number,"sent_by": string,"step": number
+              "approved_at": string,"approved_by": string,"business": string,"can_send": boolean,"check_id": number,"failed": string,"held": string,"held_until": string,"lead_id": number,"mailbox": string,"mailbox_id": number,"paused": string,"sent_by": string,"step": number
             }[]
                            },
 "outreach_callback_rebuilds":
@@ -5196,6 +5196,9 @@ isOneToOne: false
                            },
 "place_records_import":
 { Args: { "p_chunk": number,"p_done": boolean,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number
+                           },
+"platform_app_origin_set":
+{ Args: { "p_origin": string }; Returns: undefined
                            },
 "platform_owner_set":
 { Args: { "p_agency_id": number }; Returns: undefined

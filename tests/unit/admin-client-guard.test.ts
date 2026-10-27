@@ -645,6 +645,8 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   // (outbound_release: never a deleted client, never while Stop all is on or email is off)
   "src/lib/outreach/jobs/release.ts: handed to releaseLeads",
   "src/lib/outreach/release.ts: rpc outbound_release",
+  "src/lib/outreach/release.ts: rpc platform_app_origin_set", // fix round 1 (EN457 M1): APP_URL's https origin, the one host a link may use
+
 ];
 
 test("the outreach worker calls the service role only for the import's definers, and the rest of the lead engine never holds it", () => {

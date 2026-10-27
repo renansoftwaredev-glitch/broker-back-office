@@ -123,7 +123,7 @@ export function gmailError(status: number, body: unknown): string | null {
 
 // Being told to slow down is a 429 to the engine, whatever status Google used (403 rateLimitExceeded): the ladder, never "auth".
 const SLOW_DOWN = new Set(["GMAIL_RATE_LIMIT", "GMAIL_DAILY_LIMIT"]);
-function asSlowDown(error: unknown): never {
+export function asSlowDown(error: unknown): never {
   if (error instanceof ProviderError && SLOW_DOWN.has(error.code)) throw new ProviderError(error.code, 429, error.reached, error.retryAfterMs);
   throw error;
 }

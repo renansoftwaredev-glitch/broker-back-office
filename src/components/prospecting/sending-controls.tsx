@@ -149,9 +149,10 @@ export type WaitingRow = {
   pressedBy: string | null; // who pressed Send, in words; null until then
   held: string | null; // why the email waits now, in words
   canSend: boolean;
+  failed: string | null; // its last send failed (fix round 1, EN457 M4): why, in words; it waits for Send again
 };
 
-function SendButton({ clientId, row }: { clientId: number; row: WaitingRow }) {
+function SendButton({ clientId, row, stopped }: { clientId: number; row: WaitingRow; stopped: boolean }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const errorId = useId();
@@ -160,7 +161,7 @@ function SendButton({ clientId, row }: { clientId: number; row: WaitingRow }) {
   }
   return (
     <div className="flex flex-col items-start gap-1">
-      <Button type="button" size="sm" disabled={busy} aria-label={`Send the email to ${row.business}`} aria-describedby={error ? errorId : undefined} onClick={send}>
+      <Button type="button" size="sm" disabled={busy || stopped} aria-label={`Send the email to ${row.business}`} aria-describedby={error ? errorId : stopped ? "send-stopped" : undefined} onClick={send}>
         <Send aria-hidden="true" />
         {busy ? "Sending…" : "Send"}
       </Button>
@@ -169,15 +170,18 @@ function SendButton({ clientId, row }: { clientId: number; row: WaitingRow }) {
   );
 }
 
-// Each email's state in words: waiting for a person's Send, or Send pressed and on its way (or held, with why).
+// Each email's state in words: waiting for a person's Send, or Send pressed and on its way (or held, with why), or its send failed (and it
+// waits for Send again, fix round 1 EN457 M4).
 function state(row: WaitingRow) {
+  if (row.failed) return <Chip tone="danger"><CircleX aria-hidden="true" />{`Not sent: ${row.failed}`}</Chip>;
   if (!row.pressedBy) return <Chip tone="neutral"><CircleDashed aria-hidden="true" />Waiting for Send</Chip>;
   if (row.held) return <Chip tone="warning"><CircleX aria-hidden="true" />{`Held: ${row.held}`}</Chip>;
   return <Chip tone="success"><CircleCheck aria-hidden="true" />{`Send pressed by ${row.pressedBy}`}</Chip>;
 }
 
-export function WaitingForSend({ clientId, rows }: { clientId: number; rows: WaitingRow[] }) {
+export function WaitingForSend({ clientId, rows, stopped }: { clientId: number; rows: WaitingRow[]; stopped: boolean }) {
   if (rows.length === 0) return <p className="border-t px-5 py-4 text-sm max-md:px-4">No email is waiting for Send.</p>;
+  // fix round 1 (EN457 M4): while Stop all is on, Send is off, and the list says so
   const columns: DataColumn<WaitingRow>[] = [
     {
       header: "Email",
@@ -194,8 +198,18 @@ export function WaitingForSend({ clientId, rows }: { clientId: number; rows: Wai
     {
       header: <span className="sr-only">Send</span>,
       phone: "below",
-      cell: (row) => (row.canSend && !row.pressedBy ? <SendButton clientId={clientId} row={row} /> : null),
+      cell: (row) => (row.canSend && (!row.pressedBy || row.failed) ? <SendButton clientId={clientId} row={row} stopped={stopped} /> : null),
     },
   ];
-  return <DataList caption="Approved emails waiting for a person to press Send" rows={rows} rowKey={(row) => row.checkId} columns={columns} bare className="border-t" />;
+  return (
+    <>
+      {stopped && (
+        <p id="send-stopped" role="status" className="flex items-start gap-2 border-t px-5 py-3 text-sm max-md:px-4">
+          <OctagonPause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+          Stop all prospecting email is on, so Send is off. Turn sending back on to send these.
+        </p>
+      )}
+      <DataList caption="Approved emails waiting for a person to press Send" rows={rows} rowKey={(row) => row.checkId} columns={columns} bare className="border-t" />
+    </>
+  );
 }

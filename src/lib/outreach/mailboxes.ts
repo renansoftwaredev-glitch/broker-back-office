@@ -10,7 +10,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { DbError, ProviderError } from "@/lib/automation/errors";
-import { buildMime, GMAIL_MAX_RAW, gmailError } from "@/lib/connectors/google/gmail";
+import { asSlowDown, buildMime, GMAIL_MAX_RAW, gmailError } from "@/lib/connectors/google/gmail";
 import { accessFromRefresh, exchangeGoogleCode, googleAuthUrl, googleRedirectUri, googleUrl } from "@/lib/connectors/google/oauth";
 import { providerFetch } from "@/lib/connectors/http";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -172,7 +172,11 @@ export async function sendFromMailbox(db: ScopedDb, mailboxId: number, email: Ou
     googleUrl(GMAIL, "/gmail/v1/users/me/messages/send"),
     { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ raw }) },
     { mapError: gmailError },
-  ).catch(unreadable);
+  )
+    .catch(unreadable)
+    // Task R6c-3 fix round 1 (EN457 M9): Gmail's rate and daily limits (403 rateLimitExceeded, dailyLimitExceeded) and 429 are being told to
+    // slow down, as the client's own Gmail sender reads them: the engine waits (the next day for the daily one); the mailbox is not broken
+    .catch(asSlowDown);
   const answer = (await response.json().catch(() => null)) as { id?: unknown } | null;
   // accepted; an answer without an id still went, so it is recorded under an id of ours (as the client's own Gmail sender does)
   return { providerId: typeof answer?.id === "string" && answer.id ? answer.id : `gmail-${randomUUID()}` };

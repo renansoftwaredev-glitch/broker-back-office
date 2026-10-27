@@ -292,16 +292,12 @@ test("step 1 of the prospecting template sends only the approved first email wit
   const workflowId = await stepOne();
   expect(mock.requests.length).toBe(before);
   // Task R6c-3: the send step of a prospecting run's workflow sends only through the one gate from the lead's outreach mailbox, never the
-  // account's own email; this lead has none, so nothing goes (OB015; outreach-send.test.ts sends one from its mailbox)
+  // account's own email; this lead has none, so nothing goes. Fix round 1 (EN457 I1): the step holds there (OB015) and tries again; it never
+  // goes on to the follow-ups (outreach-send.test.ts sends one from its mailbox, then waits the 3 business days)
   expect(mail.sent).toHaveLength(0);
-  expect(await failedLines(workflowId)).toContain("OB015");
   const [run] = await runsOf(workflowId);
-  expect([run!.status, run!.node_id]).toEqual(["active", "n_pwait001"]);
+  expect([run!.status, run!.node_id, run!.error_code]).toEqual(["active", "n_psend001", "OB015"]);
   expect((run!.vars as { approved: Record<string, string> }).approved).toEqual({ first: check.body, first_subject: check.subject });
-  // the business-days wait: 3 weekdays later at the same time in the contact's zone (none: the account's, New York)
-  const waitUntil = Date.parse((run!.wait as { until: string }).until);
-  expect(waitUntil - Date.now()).toBeGreaterThan(3 * DAY - 60_000);
-  expect(waitUntil - Date.now()).toBeLessThan(5 * DAY + 3_600_000);
 });
 
 test("steps 2 and 3: the engine drafts in at most 2 calls into the approval; a person's edit is the next revision; only its approval sends it", async () => {
@@ -333,9 +329,11 @@ test("steps 2 and 3: the engine drafts in at most 2 calls into the approval; a p
   await supported(edited.checkId);
   expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: edited.checkId })).error).toBeNull();
   await tick({ providers: { email: mail.sender } });
-  // Task R6c-3: the approved follow-up reaches the send step, which sends prospecting email only from the lead's outreach mailbox (none here)
+  // Task R6c-3: the approved follow-up reaches the send step, which sends prospecting email only from the lead's outreach mailbox (none here);
+  // fix round 1 (EN457 I1): it holds there
   expect(mail.sent).toHaveLength(0);
-  expect(await failedLines(workflowId)).toContain("OB015");
+  const [held] = await runsOf(workflowId);
+  expect([held!.node_id, held!.error_code]).toEqual(["n_psend002", "OB015"]);
   quiet();
 });
 

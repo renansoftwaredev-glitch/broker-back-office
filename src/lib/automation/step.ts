@@ -31,7 +31,7 @@ import { OutreachSendError, prepareOutreachSend } from "@/lib/outreach/send";
 import { actionSpec, type AiInputKey, aiLabels, aiTag } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
-import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow, walkNodes, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
@@ -87,7 +87,7 @@ type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: 
 type Detail = Record<string, string | number | boolean | null>;
 type Texts = { subject?: string; body: string };
 type StepRow = { id: number; status: string; error_code: string | null; provider: string | null };
-type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none" };
+type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none"; detail?: Detail };
 type Begun = { applied: false } | { existing: string } | GateDecision | { go: true; step_run_id: number; message_id: number | null; first_sms: boolean; to: Json };
 
 // The keys Task 4, Task 6 and this file keep in enrollments.wait.
@@ -252,12 +252,13 @@ async function finish(ctx: RunContext, stepRunId: number, status: "done" | "fail
 }
 
 // engine_begin, or the database's answer per EN43 (null: the step was handled, retried or failed).
-async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provider: string, send: Json, channel?: "sms" | "email"): Promise<Begun | null> {
+async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provider: string, send: Json, channel?: "sms" | "email",
+                     onRefused: (code: string) => Promise<void> = (code) => fail(ctx, node, spec, code, {}, { channel })): Promise<Begun | null> {
   let begun: Begun;
   try {
     begun = await call<Begun>(ctx, "engine_begin", { ...at(ctx), p_provider: provider, p_send: send });
   } catch (error) {
-    await refused(ctx, error, (code) => fail(ctx, node, spec, code, {}, { channel }));
+    await refused(ctx, error, onRefused);
     return null;
   }
   // outside the try: a history line that cannot be written after go is not engine_begin refusing the step
@@ -1359,7 +1360,7 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
 async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", texts: Texts, fallback: Texts | null, beforeSend?: () => Promise<void>): Promise<void> {
   // Task R6c-3 (spec "Safety rules" 1 and 7): a prospecting run's workflow sends prospecting email only, through the one gate from the lead's
   // outreach mailbox (never the account's own email provider), and never a text
-  if (await prospecting(ctx)) return channel === "email" ? sendOutreach(ctx, node, spec, texts) : fail(ctx, node, spec, "OUTREACH_EMAIL_ONLY", {}, { channel });
+  if (prospecting(ctx.def)) return channel === "email" ? sendOutreach(ctx, node, spec, texts) : outreachHold(ctx, "OUTREACH_EMAIL_ONLY");
   const purpose = node.purpose;
   if (!purpose) return fail(ctx, node, spec, "PURPOSE_MISSING", {}, { channel });
   // a schedule's run (the client) or a deal with no contact: nobody to send it to (engine_begin would refuse it, 23514)
@@ -1508,46 +1509,54 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 
 // ---------------------------------------------------------------- prospecting email (Task R6c-3)
 
-// Whether the run's workflow is a prospecting run's (lead engine spec "Safety rules" 1: its email is prospecting email).
-async function prospecting(ctx: StepContext): Promise<boolean> {
-  const { data, error } = await ctx.db.select("outbound_runs", "id").eq("workflow_id", ctx.run.workflow_id).eq("kind", "prospecting").limit(1);
-  if (error) throw new DbError("read the prospecting run", error.code);
-  return (data ?? []).length > 0;
-}
+// Whether the run's workflow writes prospecting email (lead engine spec "Safety rules" 1: its email is prospecting email, only through the
+// gate): its own definition, the version this run is on, has an ai_draft step in outreach mode. Fix round 1 (EN457 M8): read from the
+// definition, never a run row, so a run moved off its workflow, or a copy of the workflow with no run behind it, still never reaches the
+// account's own email provider; a send whose lead cannot be found is refused (held).
+export const prospecting = (def: Pick<WorkflowDefinition, "nodes">): boolean =>
+  walkNodes(def).some(({ node }) => node.type === "action" && node.kind === "ai_draft" && typeof node.params === "object" && node.params !== null
+    && (node.params as Record<string, unknown>).mode === "outreach");
 
 // The blocks that are the person's own stop (spec "Stops and blocks": blocks first and forever): the sequence ends, no later step is written.
 const OUTREACH_STOPS = new Set(["DND", "OPTED_OUT", "EMAIL_BOUNCED", "OUTREACH_BLOCKED"]);
+// Fix round 1 (EN457 I1): in a prospecting run no refusal follows the step's on_fail on to the follow-ups. Any refusal but the person's own
+// stop holds the step and tries again (an hour, or the gate's own time): Stop all, a counsel hold, the mode, a missing, broken or paused
+// mailbox, no postal address, the caps, closed days, the window, the sending name, the sender, the footer. R6c-4 ends a lead held too long.
+const outreachHold = async (ctx: StepContext, code: string, until = ctx.now + HOUR, detail: Detail = {}): Promise<void> => void (await hold(ctx, iso(until), code, { detail }));
 
 // A prospecting email (spec "The one gate"; Screen decision 3): the lead's approved text exactly, from its mailbox, with the footer and a
 // token of its own (src/lib/outreach/send.ts), begun through message_begin under the run's lease (engine_begin), so the gate decides it:
 // automatic at the window, or, by hand, once a person pressed Send (outbound_send_now wakes the run held WAITING_FOR_SEND). Sent with
 // sendFromMailbox (the mailbox's own token, the unsubscribe headers). A mailbox's failure is that mailbox's (carry C223).
 async function sendOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec, texts: Texts) {
-  if (ctx.run.contact_id === null) return fail(ctx, node, spec, "NO_CONTACT", {}, { channel: "email" });
+  if (ctx.run.contact_id === null) return outreachHold(ctx, "NO_CONTACT");
   const existing = await stepAt(ctx);
   if (existing) return resumeStep(ctx, node, spec, existing);
   const rendered = await render(ctx, texts, true);
-  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel: "email", task: rendered.code === "DRAFT_NOT_APPROVED" });
+  if (!rendered.ok) return outreachHold(ctx, rendered.code, ctx.now + HOUR, keyDetail(rendered.key));
   const out = rendered.values as Texts;
   const leadId = await leadOfRun(ctx.db, ctx.run.workflow_id, ctx.run.contact_id);
-  if (leadId === null) return fail(ctx, node, spec, "OUTREACH_NO_LEAD", {}, { channel: "email" });
+  if (leadId === null) return outreachHold(ctx, "OUTREACH_NO_LEAD");
   let prepared: Awaited<ReturnType<typeof prepareOutreachSend>>;
   try {
     prepared = await prepareOutreachSend(ctx.db, { leadId, subject: out.subject ?? "", body: out.body, now: new Date(ctx.now) });
   } catch (failure) {
-    if (failure instanceof OutreachSendError || failure instanceof CompanyFactError) return fail(ctx, node, spec, failure.code, {}, { task: true, channel: "email" });
+    if (failure instanceof OutreachSendError || failure instanceof CompanyFactError) return outreachHold(ctx, failure.code);
     throw failure;
   }
-  const begun = await begin(ctx, node, spec, OUTREACH_PROVIDER, prepared.send, "email");
+  const begun = await begin(ctx, node, spec, OUTREACH_PROVIDER, prepared.send, "email", (code) => outreachHold(ctx, code));
   if (!begun) return;
   if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!);
   if (!("go" in begun)) return; // stale lease or the visit limit
   if (!begun.go) {
-    if (begun.decision === "block" && OUTREACH_STOPS.has(begun.reason ?? "")) {
-      line(ctx, "blocked", begun.reason!, { channel: "email", then: "none" });
-      return void (await stop(ctx, "exited", begun.reason!));
+    const reason = begun.reason ?? "GATE_ERROR";
+    if (begun.decision === "block" && OUTREACH_STOPS.has(reason)) {
+      line(ctx, "blocked", reason, { channel: "email", then: "none" });
+      return void (await stop(ctx, "exited", reason));
     }
-    return gateDecision(ctx, node, spec, "email", begun, null);
+    // every other answer holds: a hold to its own time, a block (or a gate error) an hour (15 minutes) at a time (EN457 I1)
+    const until = begun.decision === "hold" && begun.until ? Date.parse(begun.until) : ctx.now + (reason === "GATE_ERROR" ? GATE_ERROR_HOLD_MS : HOUR);
+    return outreachHold(ctx, reason, until, begun.detail ?? {});
   }
   let providerId: string;
   try {
@@ -1558,10 +1567,17 @@ async function sendOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec
     const code = error instanceof ProviderError ? error.code : null;
     // the mailbox was paused, or its name holds a restricted word (sendFromMailbox paused it): nothing went; held while it is paused
     if (code === "MAILBOX_PAUSED" || code === MAILBOX_NAME_RESTRICTED) return void (await hold(ctx, iso(ctx.now + HOUR), "OB011", { detail: { code }, release: true }));
+    // Gmail refused the address for good: as a bounce, the person's sequence ends (EN457 I1: a stop, not a follow-up)
+    if (code === "GMAIL_BAD_RECIPIENT") {
+      if (await finish(ctx, begun.step_run_id, "failed", null, code, null)) await stop(ctx, "exited", code);
+      return;
+    }
     // Google stopped the mailbox's token, or the mailbox cannot be read (sendFromMailbox marked it): the auth branch, for this mailbox only
     const failure = code === "GOOGLE_AUTH_REVOKED" ? new ProviderError(code, 401, false, null)
       : error instanceof DbError ? new ProviderError(failureCode(error), null, false, null) // a read before anything was sent
       : error;
+    // a refusal nothing will change by itself (a message Gmail would not take, a workspace policy): nothing went; held and tried again (EN457 I1)
+    if (classify(failure, spec.delivery) === "permanent") return void (await hold(ctx, iso(ctx.now + HOUR), failureCode(failure), { detail: { code: failureCode(failure) }, release: true }));
     return providerFailed(ctx, node, spec, begun.step_run_id, OUTREACH_PROVIDER, failure, "email");
   }
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });

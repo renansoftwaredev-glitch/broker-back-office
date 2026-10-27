@@ -422,6 +422,9 @@ export const REASON_TEXT: Record<string, string> = {
 
 // A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,
 // <PROVIDER>_NETWORK and <PROVIDER>_HTTP_<status> (connectors/http.ts). Status 0 is "no answer" (carry 4).
+/** OB011's words with the pause's reason (spec: "This mailbox is paused: {reason}."). */
+export const pausedWords = (reason: string): string => `the lead's mailbox is paused: ${reason.trim().replace(/\.$/, "")}`;
+
 export function reasonText(code: string | null | undefined): string {
   if (!code) return "no reason was given";
   if (Object.hasOwn(REASON_TEXT, code)) return REASON_TEXT[code]!;
@@ -759,7 +762,9 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
     case "held": {
       const when = typeof detail.zone === "string" ? atTime(detail.until, detail.zone, e.created_at) : atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);
       const verb = e.reason_code && SENDS_AT.has(e.reason_code) ? "sends" : "tries again";
-      return `Held: ${reason}${when ? `, ${verb} ${when}` : ""}`;
+      // Task R6c-3 fix round 1 (EN457 M3): a paused mailbox's hold carries the pause's reason (a person's words, masked as every detail is)
+      const why = e.reason_code === "OB011" && typeof detail.reason === "string" && detail.reason.trim() ? pausedWords(detail.reason) : reason;
+      return `Held: ${why}${when ? `, ${verb} ${when}` : ""}`;
     }
     case "blocked": {
       if (e.reason_code && NOT_STARTED.has(e.reason_code)) return `Not started again: ${reason}`;

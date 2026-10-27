@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(149);
+select plan(172);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -52,6 +52,22 @@ insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_
     ('t2.example', '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana@t2.example'),
     ('t2.example', '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana2@t2.example'),
     ('t3.example', '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana@t3.example')) v (dn, p, f, l, a) on v.dn = d.domain;
+
+-- fix round 1 (EN457 M1): the day we read Harbor Air's site (a light audit's site finding, Oct 26 in New York) and the app's own origin
+insert into business_audits (client_id, company_id, url, mode, status) select client_id, id, 'https://harborair.example/', 'light', 'auto_done' from companies;
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
+  select client_id, id, 'booking', 'pages_read', array['https://harborair.example/'], '2026-10-26 15:00+00' from business_audits;
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select a.client_id, a.id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the pages we read.', array[e.id], '2026-10-26 15:00+00'
+  from business_audits a join business_audit_evidence e on e.audit_id = a.id;
+do $$ begin
+  execute 'update private.platform_settings set app_origin = ''https://app.example.test''';
+exception when undefined_column then null; -- before fix round 1's column (its failing-first run)
+end $$;
+-- client X, a client account of the agency, has an outreach domain with a connected mailbox too (the release and Health leave it alone)
+insert into sender_domains (client_id, domain, records) select id, 'x-outreach.example', '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}' from clients where name = 'X';
+insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, cap_today)
+  select client_id, id, '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana@x-outreach.example', 'connected', true, 25 from sender_domains where domain = 'x-outreach.example';
 
 create temp table fx as
 select (select id from clients where name = 'A') as a,
@@ -377,10 +393,16 @@ set local role service_role;
 create temp table begun as select message_begin((select a from fx), pg_temp.id('maria.contact'), pg_temp.send('maria', 'aaaaaaaa-0000-4000-8000-000000000001')) as r;
 select is((select (r ->> 'go')::boolean from begun), true, 'message_begin passes a valid outreach email through the gate''s branch');
 reset role;
-select is((select array[(l.message_id = (select (r ->> 'message_id')::bigint from begun))::text, l.email, (l.unsubscribed_at is null)::text]
+select is((select array[(l.message_id = (select (r ->> 'message_id')::bigint from begun))::text, to_jsonb(l) ->> 'email_sha256', (to_jsonb(l) ? 'email')::text,
+                        (l.unsubscribed_at is null)::text]
            from private.outreach_links l where l.token_sha256 = sha256(convert_to(pg_temp.token('aaaaaaaa-0000-4000-8000-000000000001'), 'UTF8'))),
-          array['true', 'maria@harborair.example', 'true'], 'the message keeps its unsubscribe token as a hash, with the address it goes to');
-select is((select state from outbound_leads where id = pg_temp.id('maria')), 'contacted', 'C217 (EN454 M7): the lead is contacted');
+          array['true', '\x' || encode(private.email_hash('maria@harborair.example'), 'hex'), 'false', 'true'],
+          'fix round 1 (EN457 I2): the message keeps its unsubscribe token as a hash, with the block hash of the address it goes to (never the address)');
+select is((select state from outbound_leads where id = pg_temp.id('maria')), 'approved', 'fix round 1 (EN457 M10): begun is not sent: the lead is not contacted yet');
+update messages set status = 'failed' where id = (select (r ->> 'message_id')::bigint from begun);
+select is((select state from outbound_leads where id = pg_temp.id('maria')), 'approved', 'nor when its email failed');
+update messages set status = 'sent' where id = (select (r ->> 'message_id')::bigint from begun);
+select is((select state from outbound_leads where id = pg_temp.id('maria')), 'contacted', 'C217: once it went, the lead is contacted');
 set local role service_role;
 select is(message_begin((select a from fx), pg_temp.id('maria.contact'), pg_temp.send('maria', 'aaaaaaaa-0000-4000-8000-000000000002')) - 'until',
           '{"go": false, "decision": "hold", "reason": "OUTREACH_DUPLICATE", "first_sms": false}'::jsonb, 'the same email again today waits (the gate''s answer, nothing written)');
@@ -500,6 +522,10 @@ select is((select count(*) from private.automation_events where source = 'outrea
           'each released lead''s contact starts the run''s workflow');
 set local role service_role;
 select is(outbound_release((select t from fx) + interval '1 hour'), 0, 'again the same day: the run''s cap is used');
+reset role;
+-- fix round 1 (EN457 M5): the two released went (the lead is contacted once its email went); the next day the rest goes
+update outbound_leads set state = 'contacted' where id in (pg_temp.id('r1'), pg_temp.id('r3'));
+set local role service_role;
 select is(outbound_release((select t from fx) + interval '1 day'), 1, 'the next day the rest goes');
 reset role;
 select pg_temp.lead('r4');
@@ -579,6 +605,146 @@ select is((select array_agg(words order by words) from health_problems where key
 update sender_domains set links_aligned_at = now();
 select private.health_check();
 select is((select count(*) from health_problems where key like 'links_not_aligned:%' and resolved_at is null), 0::bigint, 'and clears once they answer');
+
+-- ---------------------------------------------------------------- fix round 1 (Ruling EN457)
+
+update sender_domains set links_aligned_at = null;
+update outbound_runs set status = 'running' where id = (select run from fx);
+update messaging_settings set outreach_email_mode = 'automatic', holds = '{}' where client_id = (select a from fx);
+select pg_temp.lead('m1');
+create function pg_temp.via(p_box text, p_extra jsonb default '{}') returns jsonb language sql as $$
+  select jsonb_build_object('mailbox_id', pg_temp.box(p_box)) || p_extra $$;
+select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example')), 'send', 'fix round 1: a lead''s email from a mailbox that sent nothing today passes');
+-- M1: the footer's day is the day we read the site; the link's host is the app's own or the aligned u.<domain>
+select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example', jsonb_build_object('footer', replace(pg_temp.footer(pg_temp.token('m1')), 'Oct 26, 2026', 'Oct 25, 2026')))),
+          'block:OUTREACH_FOOTER', 'M1: a footer whose day is not the day we read the site is refused');
+select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example', jsonb_build_object('footer', pg_temp.footer(pg_temp.token('m1'), 'https://evil.example/u/' || pg_temp.token('m1'))))),
+          'block:OUTREACH_FOOTER', 'M1: a link on a host that is not the app''s is refused');
+-- M6 A: a counsel hold on the run's own workflow
+update messaging_settings set holds = jsonb_build_object('workflows', jsonb_build_array((select workflow_id from outbound_runs where id = (select run from fx))))
+where client_id = (select a from fx);
+select is(pg_temp.said('m1', pg_temp.via('dana3@t1.example')), 'block:COUNSEL_HOLD', 'M6: a counsel hold on the run''s own workflow blocks its outreach');
+update messaging_settings set holds = '{}' where client_id = (select a from fx);
+-- M3: OB011 carries the pause's reason
+update sender_mailboxes set paused_reason = 'A reply called our email spam.' where address = 'dana3@t1.example';
+select is(pg_temp.gate('m1', pg_temp.via('dana3@t1.example')) #>> '{detail,reason}', 'A reply called our email spam.', 'M3: OB011 says why the mailbox is paused');
+update sender_mailboxes set paused_reason = null where address = 'dana3@t1.example';
+-- M2: the business's own website domain blocked, the address on another domain
+insert into companies (client_id, name, domain) select a, 'Gulf Air', 'gulfair.example' from fx;
+select pg_temp.lead('m2');
+update outbound_leads set company_id = (select id from companies where domain = 'gulfair.example') where id = pg_temp.id('m2');
+update contacts set email = 'owner@freemail-m2.example' where id = pg_temp.id('m2.contact');
+select private.outreach_block_write('client', (select a from fx), 'domain', 'gulfair.example', 'manual');
+select is(pg_temp.said('m2', pg_temp.via('dana3@t1.example')), 'block:OUTREACH_BLOCKED', 'M2: "Do not contact this business" blocks an address on another domain too');
+-- M7: the caps' day is the account's, whatever the session's TimeZone
+set local timezone = 'America/Los_Angeles';
+create function pg_temp.caps_lock(p_day text) returns boolean language sql as $$
+  select exists (select 1 from pg_locks l, (select hashtextextended('outreach_caps:' || (select a from fx) || ':' || p_day, 0) as k) h
+                 where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted
+                   and l.objid = (h.k & 4294967295)::oid and l.classid = ((h.k >> 32) & 4294967295)::oid) $$;
+select public.sender_mailbox_take(pg_temp.box('dana@t3.example'), '2026-11-10 06:00+00');
+select is(array[pg_temp.caps_lock('2026-11-10'), pg_temp.caps_lock('2026-11-09')], array[true, false],
+          'M7: 1:00 on Nov 10 in New York takes Nov 10''s caps lock under a Los Angeles session too (never the session''s day)');
+reset timezone;
+-- M11: the postal address's change is audited, as Stop all and the mode are
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select outreach_postal_set((select a from fx), '100 Main St, Tampa, FL 33602');
+reset role;
+select is((select count(*) from audit_log where action = 'outreach.postal_set' and client_id = (select a from fx) and after ->> 'postal_address' = '100 Main St, Tampa, FL 33602'),
+          1::bigint, 'M11: the postal address''s change is audited');
+-- M4: a failed send stays waiting, with its error, and Send may be pressed again
+update messaging_settings set outreach_email_mode = 'by_hand' where client_id = (select a from fx);
+select pg_temp.lead('m4');
+update outbound_leads set released_at = (select t from fx), mailbox_id = pg_temp.box('dana@t1.example') where id = pg_temp.id('m4');
+insert into messages (client_id, contact_id, channel, direction, purpose, status, error_code, subject, body, check_id, mailbox_id, content_sha256)
+  select a, pg_temp.id('m4.contact'), 'email', 'out', 'outreach', 'failed', 'MAILBOX_PAUSED', 'S', 'B', pg_temp.id('m4.check'), pg_temp.box('dana@t1.example'), repeat('d', 64) from fx;
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+set local role authenticated;
+select is((select to_jsonb(w) ->> 'failed' from outbound_waiting((select a from fx)) w where w.lead_id = pg_temp.id('m4')), 'MAILBOX_PAUSED',
+          'M4: an email whose send failed stays in Waiting for Send, with its error');
+select lives_ok($$select outbound_send_now((select a from fx), pg_temp.id('m4.check'))$$, 'M4: and Send may be pressed again (it never went)');
+reset role;
+update messaging_settings set outreach_email_mode = 'automatic' where client_id = (select a from fx);
+-- the release: its own account only (M6 B), the domain's and the account's room (M6 C), today's and earlier days' unsent (M6 D, M5), the
+-- draft's person and first name (M12)
+update outbound_runs set status = 'paused', paused_reason = 'manual' where client_id = (select a from fx);
+update outbound_leads set state = 'done' where state = 'approved';
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select x, 'Prospecting, 3 emails', '{}', true, '{manual}' from fx;
+insert into outbound_runs (client_id, kind, name, status, email_mode, workflow_id)
+  select x, 'prospecting', 'x-run', 'running', 'automatic', (select id from workflows where client_id = (select x from fx)) from fx;
+insert into companies (client_id, name, domain) select x, 'X Air', 'x-air.example' from fx;
+with k as (insert into contacts (client_id, first_name, email) select x, 'Xena', 'xena@x-air.example' from fx returning id, client_id),
+     l as (insert into outbound_leads (client_id, run_id, contact_id, state, email)
+           select k.client_id, (select id from outbound_runs where name = 'x-run'), k.id, 'approved', 'xena@x-air.example' from k returning id, client_id)
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_at, subject, body)
+  select l.client_id, l.id, 'draft', 1, 1, encode(sha256(convert_to('S' || E'\n\n' || 'B', 'UTF8')), 'hex'), '{}', 'Trifecta', '11111111-1111-1111-1111-111111111111',
+         'passed', 'supported', now(), 'S', 'B' from l;
+insert into outbound_runs (client_id, kind, name, status, email_mode, workflow_id, daily_cap)
+  select a, 'prospecting', 'r457', 'running', 'automatic', (select workflow_id from outbound_runs where id = (select run from fx)), 1 from fx;
+select pg_temp.lead('d1', (select id from outbound_runs where name = 'r457'));
+select pg_temp.lead('d2', (select id from outbound_runs where name = 'r457'));
+set local role service_role;
+select is(outbound_release('2026-11-02 14:00+00'), 1, 'the release: one lead (the run''s daily cap of 1)');
+reset role;
+select is((select count(*) from outbound_leads where run_id = (select id from outbound_runs where name = 'x-run') and released_at is not null), 0::bigint,
+          'M6: a run outside Trifecta''s own account is never released, though its account has a mailbox');
+set local role service_role;
+select is(outbound_release('2026-11-03 14:00+00'), 0, 'M5: the next day the lead released and not sent yet still uses the run''s room');
+reset role;
+update outbound_runs set daily_cap = 10 where name = 'r457';
+update outbound_leads set state = 'done' where run_id = (select id from outbound_runs where name = 'r457');
+-- M6 C: the domain's 50 and the account's 100 (t2 and t3 paused; t1 sent 50 today from two of its mailboxes)
+select pg_temp.lead('c1', (select id from outbound_runs where name = 'r457'));
+update sender_mailboxes set paused_reason = 'Paused.' where address in ('dana@t2.example', 'dana2@t2.example', 'dana@t3.example');
+select pg_temp.sent(pg_temp.box('dana@t1.example'), 25, '2026-11-04 13:30+00');
+select pg_temp.sent(pg_temp.box('dana2@t1.example'), 25, '2026-11-04 13:30+00');
+set local role service_role;
+select is(outbound_release('2026-11-04 14:00+00'), 0, 'M6: a mailbox with room on a domain that sent its 50 today takes no lead');
+reset role;
+update sender_mailboxes set paused_reason = null where address in ('dana@t2.example', 'dana2@t2.example');
+select pg_temp.sent(pg_temp.box('dana@t2.example'), 25, '2026-11-04 13:30+00');
+select pg_temp.sent(pg_temp.box('dana2@t2.example'), 25, '2026-11-04 13:30+00');
+update sender_mailboxes set paused_reason = null where address = 'dana@t3.example';
+set local role service_role;
+select is(outbound_release('2026-11-04 14:00+00'), 0, 'M6: nor one on another domain once the account sent its 100 today');
+reset role;
+delete from messages where purpose = 'outreach' and created_at >= '2026-11-04';
+-- M6 D: a lead released today and not sent yet uses its mailbox's room (one mailbox left, a cap of 1)
+update sender_mailboxes set paused_reason = 'Paused.' where person_id = '11111111-1111-1111-1111-111111111111' and address <> 'dana@t3.example';
+update sender_mailboxes set cap_today = 1 where address = 'dana@t3.example';
+select pg_temp.lead('c2', (select id from outbound_runs where name = 'r457'));
+set local role service_role;
+select is(outbound_release('2026-11-05 14:00+00'), 1, 'M6: one mailbox with a cap of 1 takes one of two leads');
+reset role;
+-- M12: a mailbox of the same person under another first name is never chosen
+update outbound_leads set state = 'done' where run_id = (select id from outbound_runs where name = 'r457');
+update sender_mailboxes set cap_today = 25, paused_reason = null where address = 'dana@t3.example';
+insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, cap_today)
+  select client_id, id, '11111111-1111-1111-1111-111111111111', 'Danielle', 'Reyes', 'danielle@t3.example', 'connected', true, 25 from sender_domains where domain = 't3.example';
+update sender_mailboxes set cap_today = 1 where address = 'dana@t3.example';
+select pg_temp.lead('n1', (select id from outbound_runs where name = 'r457'));
+set local role service_role;
+select is(outbound_release('2026-11-06 14:00+00'), 1, 'the release takes the lead');
+reset role;
+select is((select b.first_name from outbound_leads l join sender_mailboxes b on b.id = l.mailbox_id where l.id = pg_temp.id('n1')), 'Dana',
+          'M12: with the mailbox of the draft''s first name, not the roomier one under another first name');
+-- I2: the link outlives its message and contact, and still blocks
+update sender_mailboxes set paused_reason = null, cap_today = 25;
+select pg_temp.lead('erased');
+set local role service_role;
+create temp table erased_begun as
+  select message_begin((select a from fx), pg_temp.id('erased.contact'),
+                       pg_temp.send('erased', 'aaaaaaaa-0000-4000-8000-000000000457', jsonb_build_object('mailbox_id', pg_temp.box('dana@t2.example')))) as r;
+reset role;
+select is((select (r ->> 'go')::boolean from erased_begun), true, 'I2: an email goes');
+delete from contacts where id = pg_temp.id('erased.contact');
+select is((select count(*) from private.outreach_links where token_sha256 = sha256(convert_to(pg_temp.token('aaaaaaaa-0000-4000-8000-000000000457'), 'UTF8'))), 1::bigint,
+          'I2: its unsubscribe link stays when the contact (and its message) is deleted');
+set local role service_role;
+select outreach_unsubscribe(pg_temp.token('aaaaaaaa-0000-4000-8000-000000000457'));
+reset role;
+select is(private.outreach_blocked((select a from fx), 'erased@harborair.example', null, null), 'unsubscribe', 'I2: and its use still blocks the address');
 
 select * from finish();
 rollback;

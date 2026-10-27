@@ -530,3 +530,11 @@ test("a webhook trigger names its webhook", async () => {
   expect(triggerSpec("lead.received")!.describe({ endpoint_id: 9 }, names)).toBe("A new lead arrives through one chosen webhook");
   expect(triggerSpec("lead.received")!.describe({ endpoint_id: 4 })).toBe("A new lead arrives through one chosen webhook");
 });
+
+// Task R6c-3 fix round 1 (EN457 M3): a paused mailbox's hold says why it is paused (the gate's detail, OB011's words "paused: {reason}")
+test("a prospecting email held by a paused mailbox says why the mailbox is paused", () => {
+  const ctx: LogContext = { stepLabel: () => "Send an email", zone: "America/New_York" };
+  const held = (detail: Record<string, unknown>): LogEvent => ({ kind: "held", reason_code: "OB011", detail: { until: "2026-10-27T15:00:00Z", ...detail }, node_id: "n_psend001", created_at: "2026-10-27T14:00:00Z", test: false });
+  expect(describeEvent(held({ reason: "A reply called our email spam." }), ctx)).toBe("Held: the lead's mailbox is paused: A reply called our email spam, tries again 11:00 AM Tue (contact's zone America/New_York)");
+  expect(describeEvent(held({}), ctx)).toBe("Held: the lead's mailbox is paused (Settings, Sending), tries again 11:00 AM Tue (contact's zone America/New_York)");
+});
