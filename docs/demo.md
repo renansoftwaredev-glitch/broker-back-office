@@ -141,6 +141,28 @@ Austin at `lumen-aesthetics.example`, with its contact Maya Lin and the deal "Lu
 - The audits list shows the owner this month's **costs** (audits against the 200 limit, the answer sample's cost, Google calls against the
   free amounts); the demo spends nothing on Google or the AI, so those read zero.
 
+## Prospecting
+
+Trifecta (Demo) is the platform owner's own account locally (the seed names its agency), so it has **Prospecting** under Find customers
+and Settings → Data sources (Task R6a-7); no other account has either. It holds one fictional run, **Tampa Bay HVAC and plumbing**
+(running, strength 3 and up, email by hand), as one weekday of finding would leave it. Every business, website (`.example`), phone
+(555-01xx) and licence number is made up; no open map data is imported, no site is read, no model is called and nothing is sent.
+
+- **Ready to approve:** four finished leads (Kestrel Air & Heat, Osprey Ridge Mechanical, Pelican Point Plumbing, Marlowe Cooling Co.,
+  each "(Demo)"), each with its light check's findings (no online booking; for "only a phone after hours" no form or chat either), its
+  contact (source Prospecting, as the finder makes it) and its first email, written by the demo's own draft and checked by the real Rules
+  check with the demo's Fact check. Open one with Read email to see Approve; "Approve all shown" approves only the opened ones.
+- **Approved, waiting to go:** Sawgrass Comfort Systems (Demo), approved by the owner. It waits for Send, which needs an outreach mailbox
+  (Settings → Sending); the demo has none.
+- **Check these:** Redfern Rooter & Drain (Demo), flagged as a possible lead-generation site: Keep, "I checked the licence, keep" or Skip.
+- **Didn't make it today:** six businesses with their reasons (no website of its own twice, a dead site, no email on their own site, a
+  notice against sharing addresses, below the evidence bar), with samples.
+- **The lead drawer** (Open the lead) lists each fact with where it came from and its credit ("Open map data · Data from Meta,
+  Microsoft"; Kestrel's licence from the state record). Test call works as any demo call (recorded, never made); Show on Google says Google
+  is not asked in the demo.
+- **New run** works on the demo's account, but its preview finds nothing: the demo imports no open map data, so it reads "Free steps ran on
+  0 of today's businesses".
+
 ## The team
 
 Two fictional people who sign in, both re-created with a new password and authenticator on every seed or reset, and Northside's three

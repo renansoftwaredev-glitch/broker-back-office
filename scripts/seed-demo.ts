@@ -43,6 +43,12 @@ import { DEFAULT_OFFER } from "@/lib/proposals/offer";
 import { newLinkToken } from "@/lib/proposals/token";
 import { localDate } from "@/lib/time";
 import { generateDataKey, wrapKey } from "@/lib/vault/crypto";
+import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
+import { loadCompanyFacts } from "@/lib/outreach/company-facts";
+import type { FactCheck } from "@/lib/outreach/fact-check";
+import type { FactSheet } from "@/lib/outreach/fact-sheet";
+import { TRADE_WORDS } from "@/lib/outreach/phrases";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import type { VaultClass } from "@/lib/vault/files";
 import {
   DEMO_CALENDAR_EMAILS,
@@ -54,6 +60,7 @@ import {
   type DemoWorkflowPlan,
   demoAudit,
   demoCalendars,
+  demoProspecting,
   demoConversations,
   demoSendingRules,
   demoKek,
@@ -782,6 +789,121 @@ async function seedCalendars(db: Db, owner: DemoUser, agencyId: number, plan: De
   return `${cal.calendars.length} calendars (and Book a visit, off) in a group, ${cal.people.length} people, ${cal.appointments.length} visits in the next two weeks`;
 }
 
+// ---------------------------------------------------------------- the demo prospecting run (Task R6a-7)
+
+const DEMO_CREDIT = "Data from Meta, Microsoft"; // the open map data's credit line, as a record's licence lines give it
+// the light check's findings of a finished lead's hook: no online booking, and for "only a phone" no form and no chat or text either
+const HOOK_FINDINGS: Record<"only_phone" | "no_booking", [string, string][]> = {
+  only_phone: [["no_online_booking", "We did not find a way to book online on the pages we read."], ["no_web_form", "We did not find a contact form on the pages we read."],
+    ["no_chat_or_text", "We did not find a way to send a message or a text on the pages we read."]],
+  no_booking: [["no_online_booking", "We did not find a way to book online on the pages we read."]],
+};
+// a demo agency's Fact check answers without the model (as the app's demoFactCheck does)
+const demoFact: FactCheck = async () => ({ result: "supported", reasons: [] });
+
+// Trifecta (Demo)'s fictional prospecting run (demoProspecting; docs/demo.md "Prospecting"): the run, running, and the rows a pipeline day
+// leaves, written with the service role as sample records are (a demo agency's runs are never worked by the find job, so no site is read
+// and no model is called): each lead's finder's company and facts; a finished lead's light check and its findings, its CRM contact
+// (outbound_lead_contact, as step 10 makes it) and its first email, checked by the real Rules check with the demo's Fact check and saved as
+// the lead's step-1 revision; the approved lead approved as the owner (outreach_draft_approve); the day's counts on the run.
+async function seedProspecting(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, now: Date): Promise<string> {
+  const p = demoProspecting(plan, now);
+  if (!p) return "none";
+  const clientId = ids.clientId;
+  const scoped = scopedDb(db, clientId);
+  const workflow = must(await db.from("workflows").select("id").eq("client_id", clientId).eq("key", "prospecting_3").is("deleted_at", null), "read the prospecting sequence")[0];
+  const finished = p.leads.filter((l) => l.state === "ready" || l.state === "approved");
+  const didnt: Record<string, number> = {};
+  for (const l of p.leads) if (l.reason) didnt[l.reason] = (didnt[l.reason] ?? 0) + 1;
+  const pulled = p.leads.length;
+  const area = { candidates: pulled, qualified: finished.length + (didnt.no_address ?? 0) + (didnt.notice ?? 0), addressed: finished.length, finished: finished.length, didnt };
+  const run = must(
+    await db.from("outbound_runs").insert({
+      client_id: clientId, kind: "prospecting", name: p.run.name, status: "running", trades: ["hvac", "plumbing"], sources: ["overture", "state_record"],
+      coverage_plan: { areas: p.run.areas, current: 0, current_key: p.run.areas[0]!.key }, weekly_target: p.run.weeklyTarget, min_strength: 3, email_mode: "by_hand",
+      workflow_id: workflow?.id ?? null, created_by: owner.userId, created_at: p.run.createdAt, yield_gate: "ok", find_day: p.today, find_left: 0,
+      find_counts: { today: { day: p.today, pulled, finished: finished.length, didnt }, total: area, areas: { [p.run.areas[0]!.key]: area }, supply_weeks: 6.4, by_person: 0, skipped: null },
+    } as never).select("id").single(),
+    "add the prospecting run",
+  );
+  let emails = 0;
+  for (const l of p.leads) {
+    const createdAt = new Date(now.getTime() - l.foundHoursAgo * 3_600_000).toISOString();
+    const company = must(await db.from("companies").insert({ client_id: clientId, name: l.name, domain: l.domain }).select("id").single(), `add ${l.name}`);
+    const done = l.state === "ready" || l.state === "approved";
+    const lead = must(
+      await db.from("outbound_leads").insert({
+        client_id: clientId, run_id: run.id, company_id: company.id, company_created_by_finder: true, state: l.state === "approved" ? "ready" : l.state,
+        email: done || l.state === "check" ? `office@${l.domain}` : null, strength: done ? 3 : l.reason === "below_tier" ? 1 : null, tier: l.hook ?? null,
+        verdict: done ? "fits" : null, reason: l.reason ?? null, decided_at: l.state === "skipped" ? createdAt : null, created_at: createdAt,
+        expires_at: new Date(now.getTime() + 90 * 86_400_000).toISOString(),
+      }).select("id").single(),
+      `add the lead ${l.name}`,
+    );
+    const site = `https://${l.domain}/`;
+    must(await db.from("lead_facts").insert([
+      { client_id: clientId, lead_id: lead.id, kind: "trade", value: { label: "Trade", trade: l.trade }, source_kind: "overture", attribution: DEMO_CREDIT, fetched_at: createdAt },
+      { client_id: clientId, lead_id: lead.id, kind: "area", value: { label: "Area", key: p.run.areas[0]!.key, name: p.run.areas[0]!.name }, source_kind: "overture", attribution: DEMO_CREDIT, fetched_at: createdAt },
+      { client_id: clientId, lead_id: lead.id, kind: "location", value: { label: "Location", city: l.city, county: null, state: "FL" }, source_kind: "overture", attribution: DEMO_CREDIT, fetched_at: createdAt },
+      ...(l.reason === "no_site" ? [] : [{ client_id: clientId, lead_id: lead.id, kind: "website", value: { label: "Website", url: site }, source_kind: "site", source_ref: site, fetched_at: createdAt }]),
+      // the main line its own site shows (a test call goes only to a published main line, R6a-6)
+      { client_id: clientId, lead_id: lead.id, kind: "phone", value: { label: "Phone", phone: l.phone }, source_kind: "site", source_ref: site, fetched_at: createdAt },
+      ...(done ? [{ client_id: clientId, lead_id: lead.id, kind: "email_found", value: { label: "Email found on", page: `${site}contact` }, source_kind: "site", source_ref: `${site}contact`, fetched_at: createdAt }] : []),
+      ...(l.licence ? [{ client_id: clientId, lead_id: lead.id, kind: "licence", source_kind: "state_record", attribution: "State licence record", fetched_at: createdAt,
+        value: { label: "Licensed", text: `${l.licence.number}, active until ${l.licence.expires}`, board: "dbpr_construction", number: l.licence.number, type: "CAC", expires_on: l.licence.expires } }] : []),
+      ...(l.state === "check" ? [{ client_id: clientId, lead_id: lead.id, kind: "site_flag", value: { label: "Check this site", why: "It looks like a lead-generation site" }, source_kind: "site", source_ref: site, fetched_at: createdAt }] : []),
+    ] as never).select("id"), `add the facts of ${l.name}`);
+    if (!done || !l.hook) continue;
+
+    // its light check, done, and the findings behind its hook
+    const audit = must(await db.from("business_audits").insert({ client_id: clientId, company_id: company.id, url: site, mode: "light", status: "auto_done", started_at: createdAt })
+      .select("id").single(), `add the light check of ${l.name}`);
+    must(await db.from("outbound_leads").update({ audit_id: audit.id }).eq("id", lead.id).select("id"), "link the light check");
+    const evidence = must(await db.from("business_audit_evidence").insert({ client_id: clientId, audit_id: audit.id, check_key: "booking", kind: "pages_read", pages: [site, `${site}contact`], captured_at: createdAt })
+      .select("id").single(), "add the light check's evidence");
+    const findings = must(await db.from("business_audit_findings").insert(HOOK_FINDINGS[l.hook].map(([key, sentence]) => ({
+      client_id: clientId, audit_id: audit.id, company_id: company.id, check_key: "booking", key, kind: "lack", severity: key === "no_online_booking" ? 3 : 2, sentence,
+      evidence_ids: [evidence.id], measured_at: createdAt,
+    }))).select("id, key"), "add the light check's findings");
+    must(await db.from("lead_signals").insert(findings.map((f) => ({ client_id: clientId, lead_id: lead.id, kind: f.key, strength: 3, finding_id: f.id }))).select("id"), "add the lead's signals");
+
+    // step 10: its contact, then its first email through the real checks (the demo's Fact check), as the lead's step-1 revision
+    const contact = await db.rpc("outbound_lead_contact", { p_client_id: clientId, p_lead_id: lead.id });
+    if (contact.error) throw new Error(`Could not make the contact of ${l.name}: ${contact.error.message}`);
+    const booking = findings.find((f) => f.key === "no_online_booking")!;
+    const trade = TRADE_WORDS[l.trade];
+    const sheet: FactSheet = {
+      leadId: lead.id, business: { name: l.name, domain: l.domain, city: l.city, county: null, state: "FL" }, contactFirstName: null, trade: { key: l.trade, ...trade },
+      area: { key: p.run.areas[0]!.key, name: p.run.areas[0]!.name }, company: loadCompanyFacts(now),
+      facts: findings.map((f) => ({ id: `finding:${f.id}`, kind: "finding" as const, key: f.key, check: "booking", text: HOOK_FINDINGS[l.hook!].find(([k]) => k === f.key)![1], need: null,
+        topic: "online booking and after-hours", date: createdAt.slice(0, 10), source: "light audit" })),
+    };
+    const result = await runChecks({
+      structure: {
+        subject: { phrase: "subject_site", slots: [{ name: "business_name", value: l.name }] },
+        sentences: [
+          { phrase: "greet_team", slots: [{ name: "business_name", value: l.name }] },
+          { phrase: "intro", slots: [{ name: "sender_first_name", value: p.sender.firstName }, { name: "company_name", value: "Trifecta" }] },
+          { text: l.hook === "only_phone" ? "Your site has no way to book online, and no form, chat or text option." : "Your site has no way to book online.", facts: [`finding:${booking.id}`] },
+          { phrase: "close_reply", slots: [] },
+        ],
+      },
+      sheet,
+      ctx: { kind: "draft", step: 1, earlierStepSent: false, conversationOnRecord: false, names: [], replyText: null },
+      render: { sender: { personId: owner.userId, firstName: p.sender.firstName, name: p.sender.name }, postalAddress: p.postalAddress, unsubscribeLink: `${parseAppUrl(process.env.APP_URL, "http://localhost:3000")}/u/`, previous: null },
+      fact: demoFact,
+    });
+    if (result.rules.length > 0) throw new Error(`The demo's first email for ${l.name} did not pass the Rules check: ${result.rules.map((r) => r.code).join(", ")}`);
+    const checkId = await saveCheck(scoped, { leadId: lead.id, key: { kind: "draft", step: 1 }, result });
+    emails++;
+    if (l.state === "approved") {
+      const { error } = await owner.session.rpc("outreach_draft_approve", { p_client_id: clientId, p_check_id: checkId });
+      if (error) throw new Error(`Could not approve the first email of ${l.name}: ${error.message}`);
+    }
+  }
+  return `${p.run.name}: ${finished.length} finished leads with ${emails} first emails, ${p.leads.filter((l) => l.state === "check").length} to check, ${p.leads.filter((l) => l.state === "skipped").length} didn't make it`;
+}
+
 // ---------------------------------------------------------------- the demo prospect's audit (Audit Task 16)
 
 // A 1 x 1 PNG: the demo's placeholder for a person's screenshot of their phone's call log (its evidence note says so).
@@ -1299,6 +1421,7 @@ async function main() {
     console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
     console.log(`  Calendars: ${await seedCalendars(db, owner, agency.id, plan, counts.ids, now)}`);
     console.log(`  Audit: ${await seedAudit(db, owner, plan, counts.ids, now)}`);
+    console.log(`  Prospecting: ${await seedProspecting(db, owner, plan, counts.ids, now)}`);
     console.log(`  Conversations: ${await seedConversations(db, owner, plan, counts.ids, now)}`);
     // Ruling EN284: texting approved (demoSendingRules), set last, so the pack's workflows were published as before; nothing is connected
     const rules = demoSendingRules(plan);

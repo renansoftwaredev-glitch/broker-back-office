@@ -1878,3 +1878,58 @@ export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
     observations,
   };
 }
+
+// ---------------------------------------------------------------- the demo prospecting run (Task R6a-7)
+
+export type DemoProspectLead = {
+  name: string; domain: string; trade: "hvac" | "plumbing"; city: string; phone: string; foundHoursAgo: number;
+  state: "ready" | "approved" | "check" | "skipped";
+  hook?: "only_phone" | "no_booking"; // a finished lead's strength-3 hook (its light check's findings)
+  reason?: "no_site" | "dead_site" | "no_address" | "notice" | "below_tier"; // why a skipped one didn't make it
+  licence?: { number: string; expires: string };
+};
+export type DemoProspectingPlan = {
+  run: { name: string; areas: { key: string; name: string; state: string }[]; weeklyTarget: number; createdAt: string };
+  leads: DemoProspectLead[];
+  today: string; // the account's day the counts are of
+  sender: { firstName: string; name: string }; // the fictional sender the demo's first emails are written for
+  postalAddress: string;
+};
+
+/**
+ * Trifecta (Demo)'s fictional prospecting run (docs/demo.md "Prospecting"): Tampa Bay HVAC and plumbing, running, with the day the finder
+ * would have left: five finished leads (four waiting in Ready to approve with their first email, one approved), one site in Check these and
+ * six that didn't make it, each with its reason. Every business, phone (555-01xx), domain (.example) and licence number is made up. The seed
+ * writes the rows a pipeline day writes (no open map data is imported, no site is read, no model is called) and each first email through the
+ * real checks (runChecks) with the demo's Fact check, as a demo agency's drafts are. Other clients have none (null).
+ */
+export function demoProspecting(client: DemoClient, now: Date): DemoProspectingPlan | null {
+  if (client.key !== "trifecta") return null;
+  const today = localDate(now, client.timezone);
+  return {
+    run: {
+      name: "Tampa Bay HVAC and plumbing",
+      areas: [{ key: "tampa-bay", name: "Tampa Bay", state: "FL" }, { key: "sarasota-county-fl", name: "Sarasota County", state: "FL" }],
+      weeklyTarget: 36,
+      createdAt: new Date(now.getTime() - 9 * 86_400_000).toISOString(),
+    },
+    today,
+    sender: { firstName: "Jordan", name: "Jordan Hale" },
+    postalAddress: "PO Box 2210, Tampa, FL 33601",
+    leads: [
+      { name: "Kestrel Air & Heat (Demo)", domain: "kestrelair.example", trade: "hvac", city: "Brandon", phone: "+18135550142", foundHoursAgo: 2, state: "ready", hook: "only_phone",
+        licence: { number: "CAC1820417", expires: "2028-08-31" } },
+      { name: "Osprey Ridge Mechanical (Demo)", domain: "ospreyridge.example", trade: "hvac", city: "Riverview", phone: "+18135550161", foundHoursAgo: 2, state: "ready", hook: "only_phone" },
+      { name: "Pelican Point Plumbing (Demo)", domain: "pelicanpoint.example", trade: "plumbing", city: "St. Petersburg", phone: "+17275550173", foundHoursAgo: 3, state: "ready", hook: "no_booking" },
+      { name: "Marlowe Cooling Co. (Demo)", domain: "marlowecooling.example", trade: "hvac", city: "Plant City", phone: "+18135550184", foundHoursAgo: 3, state: "ready", hook: "no_booking" },
+      { name: "Sawgrass Comfort Systems (Demo)", domain: "sawgrasscomfort.example", trade: "hvac", city: "Tampa", phone: "+18135550195", foundHoursAgo: 26, state: "approved", hook: "no_booking" },
+      { name: "Redfern Rooter & Drain (Demo)", domain: "redfern-rooter-drain.example", trade: "plumbing", city: "Lutz", phone: "+18135550106", foundHoursAgo: 2, state: "check" },
+      { name: "Gulfview AC Repair (Demo)", domain: "gulfviewac.example", trade: "hvac", city: "Clearwater", phone: "+17275550117", foundHoursAgo: 2, state: "skipped", reason: "no_site" },
+      { name: "Bay Area Drain Pros (Demo)", domain: "bayareadrain.example", trade: "plumbing", city: "Largo", phone: "+17275550128", foundHoursAgo: 2, state: "skipped", reason: "no_site" },
+      { name: "Summit Cooling (Demo)", domain: "summitcooling.example", trade: "hvac", city: "Tampa", phone: "+18135550139", foundHoursAgo: 2, state: "skipped", reason: "dead_site" },
+      { name: "Seminole Heights Plumbing (Demo)", domain: "seminoleheights.example", trade: "plumbing", city: "Tampa", phone: "+18135550140", foundHoursAgo: 2, state: "skipped", reason: "no_address" },
+      { name: "Bayshore Climate (Demo)", domain: "bayshoreclimate.example", trade: "hvac", city: "Tampa", phone: "+18135550151", foundHoursAgo: 2, state: "skipped", reason: "notice" },
+      { name: "Backflow Bros (Demo)", domain: "backflowbros.example", trade: "plumbing", city: "Brandon", phone: "+18135550162", foundHoursAgo: 2, state: "skipped", reason: "below_tier" },
+    ],
+  };
+}
