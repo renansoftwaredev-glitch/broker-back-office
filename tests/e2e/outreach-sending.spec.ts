@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { type DnsMock, startDnsMock, workspaceDomain } from "../integration/mocks/dns";
 import { startGmailMock } from "../integration/mocks/gmail";
 import { DNS_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
-import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, makePlatformOwner, putOnPlan, restorePlatformOwner } from "./users";
 
 // Settings → Sending (Task R6c-2; lead engine spec rev 8 "Sending setup"; EN428 C23; the approved mockup design/mocks/r6/settings-sending.html),
@@ -165,6 +165,12 @@ test.describe.serial("Settings → Sending", () => {
       await expect(row).toContainText("None yet"); // no cap until the health job sets one
       expect(google.profileReads).toHaveLength(1); // read once as it connected
       await axe(page);
+      // fix round 1 (EN456 M3): a send whose token Google refused marks the mailbox unreadable; the page then says so, with Reconnect
+      localQuery(`update public.sender_mailboxes set readable = false where address = 'jordan@${GREEN}' returning id`);
+      await page.reload();
+      await hydrated(page);
+      await expect(row).toContainText("Broken: reconnect");
+      await expect(row.getByRole("button", { name: `Reconnect jordan@${GREEN}`, exact: true })).toBeVisible();
       await page.setViewportSize({ width: 390, height: 844 });
       await noSidewaysScroll(page);
       await axe(page);
