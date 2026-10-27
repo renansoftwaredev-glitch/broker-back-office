@@ -179,7 +179,10 @@ function state(row: WaitingRow) {
   return <Chip tone="success"><CircleCheck aria-hidden="true" />{`Send pressed by ${row.pressedBy}`}</Chip>;
 }
 
-export function WaitingForSend({ clientId, rows, stopped }: { clientId: number; rows: WaitingRow[]; stopped: boolean }) {
+// Task R6c-4 (carry C226): Sending today lists them grouped by mailbox, one list (with its own caption) per mailbox.
+export function WaitingForSend({ clientId, rows, stopped, caption = "Approved emails waiting for a person to press Send", notice = true }: {
+  clientId: number; rows: WaitingRow[]; stopped: boolean; caption?: string; notice?: boolean; // notice: this list says Stop all is on (one list of the page does)
+}) {
   if (rows.length === 0) return <p className="border-t px-5 py-4 text-sm max-md:px-4">No email is waiting for Send.</p>;
   // fix round 1 (EN457 M4): while Stop all is on, Send is off, and the list says so
   const columns: DataColumn<WaitingRow>[] = [
@@ -203,13 +206,13 @@ export function WaitingForSend({ clientId, rows, stopped }: { clientId: number; 
   ];
   return (
     <>
-      {stopped && (
+      {stopped && notice && (
         <p id="send-stopped" role="status" className="flex items-start gap-2 border-t px-5 py-3 text-sm max-md:px-4">
           <OctagonPause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
           Stop all prospecting email is on, so Send is off. Turn sending back on to send these.
         </p>
       )}
-      <DataList caption="Approved emails waiting for a person to press Send" rows={rows} rowKey={(row) => row.checkId} columns={columns} bare className="border-t" />
+      <DataList caption={caption} rows={rows} rowKey={(row) => row.checkId} columns={columns} bare className="border-t" />
     </>
   );
 }

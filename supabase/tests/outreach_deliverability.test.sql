@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(104);
+select plan(111);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -53,6 +53,7 @@ select (select id from clients where name = 'A') as a,
 grant select on fx to authenticated, service_role;
 create temp table ids (k text primary key, id bigint);
 grant all on ids to authenticated, service_role;
+insert into ids select 'x1box', id from sender_mailboxes where address = 'dana@x1.example';
 create function pg_temp.id(p_k text) returns bigint language sql as $$ select id from ids where k = p_k $$;
 create function pg_temp.box(p_address text) returns bigint language sql as $$ select id from public.sender_mailboxes where address = p_address $$;
 create function pg_temp.as_user(p_user text) returns void language sql as $$
@@ -144,7 +145,7 @@ select throws_ok($$select seed_test_record((select a from fx), pg_temp.box('dana
 select throws_ok($$select seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now(), pg_temp.seeds() || '{"yahoo": "junk"}')$$, 'OB040', null, 'a place that is not one of the four is refused');
 select throws_ok($$select seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now() + interval '1 hour', pg_temp.seeds())$$, 'OB041', null, 'a seed test sent in the future is refused');
 select throws_ok($$select seed_test_record((select a from fx), pg_temp.box('dana@t1.example'), now() - interval '15 days', pg_temp.seeds())$$, 'OB041', null, 'and one sent more than 14 days ago');
-select throws_ok($$select seed_test_record((select a from fx), pg_temp.box('dana@x1.example'), now(), pg_temp.seeds())$$, 'OB041', null, 'and one for another account''s mailbox');
+select throws_ok($$select seed_test_record((select a from fx), pg_temp.id('x1box'), now(), pg_temp.seeds())$$, 'OB041', null, 'and one for another account''s mailbox');
 reset role;
 update sender_mailboxes set status = 'connecting', readable = false, address = null where address = 'jordan@t1.example';
 set local role authenticated;
@@ -339,7 +340,7 @@ begin
   select client_id, id, workflow_id, p_node, 'step_done', p_since - interval '1 hour' from public.enrollments where id = v_run;
   if p_code is not null then
     insert into public.enrollment_events (client_id, enrollment_id, workflow_id, node_id, kind, reason_code, created_at)
-    select client_id, id, workflow_id, p_node, 'held', p_code, s from public.enrollments, unnest(array[p_since, p_since + interval '1 day']) s where id = v_run;
+    select client_id, id, workflow_id, p_node, 'held', p_code, s from public.enrollments, unnest(array[p_since, (select t from fx) - interval '1 hour']) s where id = v_run;
   end if;
   insert into ids values (p_k || '.lead', v_lead), (p_k || '.run', v_run);
 end $$;
@@ -350,23 +351,47 @@ select pg_temp.held('h_recent', 'contacted', 'priya@t1.example', 'n_psend002', '
 select pg_temp.held('h_wait', 'contacted', 'priya@t1.example', 'n_pwait001', null, '2026-10-12 14:00+00');
 select pg_temp.held('h_other', 'contacted', 'priya@t1.example', 'n_psend002', 'OB011', '2026-10-12 14:00+00', 'Not prospecting');
 select pg_temp.held('h_locked', 'contacted', 'priya@t1.example', 'n_psend002', 'OB011', '2026-10-12 14:00+00');
+select pg_temp.held('h_winback', 'contacted', 'priya@t1.example', 'n_psend002', 'OB011', '2026-10-12 14:00+00');
+insert into outbound_runs (client_id, kind, name, status, email_mode, workflow_id) select a, 'winback', 'winback', 'running', 'by_hand', (select id from workflows where name = 'Prospecting, 3 emails') from fx;
+update outbound_runs set workflow_id = (select id from workflows where name = 'Not prospecting') where name = 'winback';
+update outbound_leads set run_id = (select id from outbound_runs where name = 'winback') where id = pg_temp.id('h_winback.lead');
+update enrollments set workflow_id = (select id from workflows where name = 'Not prospecting'), version_id = (select current_version_id from workflows where name = 'Not prospecting')
+  where id = pg_temp.id('h_winback.run');
 update enrollments set locked_until = now() + interval '5 minutes' where id = pg_temp.id('h_locked.run');
+-- an account that is not Trifecta's own, with a prospecting run held as long: never ended
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select x, 'X prospecting', '{}', true, '{manual}' from fx;
+insert into workflow_versions (client_id, workflow_id, version, definition)
+  select x, (select id from workflows where name = 'X prospecting'), 1, '{"nodes": [{"id": "n_psend002", "type": "action", "kind": "send_email", "params": {}}]}' from fx;
+update workflows set current_version_id = (select v.id from workflow_versions v where v.workflow_id = workflows.id) where name = 'X prospecting';
+insert into outbound_runs (client_id, kind, name, status, email_mode, workflow_id) select x, 'prospecting', 'x-run', 'running', 'by_hand', (select id from workflows where name = 'X prospecting') from fx;
+insert into contacts (client_id, first_name, email) select x, 'xlead', 'xlead@harborair.example' from fx;
+insert into outbound_leads (client_id, run_id, contact_id, state, email, released_at)
+  select x, (select id from outbound_runs where name = 'x-run'), (select id from contacts where first_name = 'xlead'), 'approved', 'xlead@harborair.example', '2026-10-01' from fx;
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code)
+  select w.client_id, w.id, w.current_version_id, k.id, 'contact', k.id, 'active', 'n_psend002', 'OB011' from workflows w, contacts k where w.name = 'X prospecting' and k.first_name = 'xlead';
+insert into enrollment_events (client_id, enrollment_id, workflow_id, node_id, kind, reason_code, created_at)
+  select client_id, id, workflow_id, node_id, 'held', 'OB011', '2026-10-05 14:00+00' from enrollments where contact_id = (select id from contacts where first_name = 'xlead');
 set local role service_role;
 select is(outbound_held_end('2026-10-26 13:59+00'), 0, 'held 5 business days but a minute (Monday to Monday: the weekend does not count): nothing ends');
 select is(outbound_held_end((select t from fx)), 2, 'held more than 5 business days: the step ends');
 reset role;
 select is((select array_agg(k || ':' || e.status || ':' || coalesce(e.error_code, '') order by k) from ids join enrollments e on e.id = ids.id where k like 'h\_%.run'),
           array['h_locked.run:active:OB011', 'h_other.run:active:OB011', 'h_paused.run:exited:HELD_TOO_LONG', 'h_recent.run:active:OB011', 'h_wait.run:active:',
-                'h_waiting.run:exited:HELD_TOO_LONG'],
-          'any hold (a paused mailbox, waiting for Send); never one held less, a wait, another workflow, or a run the engine holds now');
+                'h_waiting.run:exited:HELD_TOO_LONG', 'h_winback.run:active:OB011'],
+          'any hold (a paused mailbox, waiting for Send); never one held less, a wait, another workflow, a win-back run, or a run the engine holds now');
 select is((select array_agg(l.state || ':' || coalesce(l.reason, '') order by k) from ids join outbound_leads l on l.id = ids.id where k in ('h_paused.lead', 'h_waiting.lead', 'h_recent.lead')),
           array['ended:held_too_long:ob011', 'contacted:', 'ended:held_too_long:waiting_for_send'], 'its lead ends, with the hold in its reason');
 select is((select reason_code || ':' || (detail ->> 'held') from enrollment_events where enrollment_id = pg_temp.id('h_paused.run') and kind = 'exited'), 'HELD_TOO_LONG:OB011',
           'the run''s history says why');
+select is((select status from enrollments where contact_id = (select id from contacts where first_name = 'xlead')), 'active', 'never a run of an account that is not Trifecta''s own');
 
 -- ---------------------------------------------------------------- moving a paused mailbox's leads (Screen decision 12)
 
-update outbound_leads set mailbox_id = pg_temp.box('dana@t1.example') where id in (pg_temp.id('h_recent.lead'), pg_temp.id('h_wait.lead'), pg_temp.id('h_locked.lead'), pg_temp.id('h_other.lead'));
+update outbound_leads set mailbox_id = pg_temp.box('dana@t1.example') where id in (pg_temp.id('h_recent.lead'), pg_temp.id('h_wait.lead'), pg_temp.id('h_locked.lead'), pg_temp.id('h_other.lead'),
+                                                                               pg_temp.id('h_winback.lead'));
+-- dana@t2 (another domain) can take leads today: not slowed, with room
+update sender_mailboxes set slowed_until = null, slowed_reason = null, cap_today = 25 where address = 'dana@t2.example';
+delete from messages where mailbox_id = pg_temp.box('dana@t2.example');
 
 -- priya@t1 paused; m_send's run waits at the step-2 send with an approved email written as Priya (run visit 6, the draft's visit 4); m_wait's
 -- run waits between steps; m_replied replied; m_new was never emailed
@@ -433,6 +458,13 @@ select is((select (held -> 0 ->> 'code') || ':' || (held -> 0 ->> 'n') from outr
 select is((select sent_today from outreach_sending_today((select a from fx)) where mailbox_id = pg_temp.box('jordan@t1.example')), 1, 'what it sent today');
 select is((select jsonb_array_length(movable) from outreach_sending_today((select a from fx)) where mailbox_id = pg_temp.box('priya@t1.example')), 0, 'nothing left to move');
 select throws_ok($$select * from outreach_sending_today((select x from fx))$$, '42501', null, 'members of the account only');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$select * from outreach_sending_today((select x from fx))$$, 'OB001', null, 'Sending today: Trifecta''s own account only');
+select throws_ok($$select sender_mailbox_resume((select x from fx), pg_temp.box('dana@x1.example'))$$, 'OB001', null, 'Resume too');
+select throws_ok($$select outbound_leads_move((select x from fx), pg_temp.box('dana@x1.example'), pg_temp.box('dana@x1.example'), null)$$, 'OB001', null, 'and Move');
+select throws_ok($$select outreach_rate_set((select x from fx), 3000)$$, 'OB001', null, 'and the person-time rate');
+select throws_ok($$select postmaster_entry_save((select x from fx), (select id from sender_domains where domain = 'x1.example'), date_trunc('week', now())::date - 7, 0)$$, 'OB001', null,
+                 'and Google''s spam rate');
 reset role;
 
 -- ---------------------------------------------------------------- the gates: the read
@@ -450,6 +482,7 @@ select is((select gate1 - 'spam_rate' from outreach_gates_read((select t from fx
           '{"sends": 200, "bounces": {"paid": 11, "site": 3}, "spam_replies": 1, "major_seed_spam": 1}'::jsonb,
           'gate 1 reads the first 200 sends: bounces by address source, spam replies, the newest seeds');
 select is((select sends from outreach_gates_read((select t from fx)) where domain_id = (select t2 from fx)), 205, 'and every send so far');
+select is((select count(*) from outreach_gates_read((select t from fx)) where client_id = (select x from fx)), 0::bigint, 'never a domain of an account that is not Trifecta''s own');
 reset role;
 -- gate 2's cohort: a lead whose run is live, one whose run ended, one with a positive reply and a booked call (and a cancelled one)
 delete from messages where mailbox_id = pg_temp.box('dana@t2.example');
@@ -457,6 +490,7 @@ select pg_temp.sent(pg_temp.box('dana@t2.example'), 1, '2026-10-05 14:00+00', 's
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 1, '2026-10-05 14:00+00', 'sent', null, pg_temp.id('h_paused'));
 select pg_temp.sent(pg_temp.box('dana@t2.example'), 1, '2026-10-06 14:00+00', 'sent', null, pg_temp.id('m_replied'));
 select pg_temp.reply(pg_temp.box('dana@t2.example'), pg_temp.id('m_replied'), 'wants_time', '2026-10-07 14:00+00');
+select pg_temp.reply(pg_temp.box('dana@t2.example'), pg_temp.id('h_paused'), 'not_now', '2026-10-07 14:00+00'); -- not a positive reply
 update enrollments set status = 'completed', ended_at = '2026-10-09 14:00+00' where id = pg_temp.id('m_replied.run');
 insert into appointments (client_id, contact_id, title, starts_at, ends_at, status, created_at)
   select a, pg_temp.id('m_replied'), 'Discovery', '2026-10-12 14:00+00'::timestamptz, '2026-10-12 14:30+00'::timestamptz, 'booked', '2026-10-07 15:00+00'::timestamptz from fx

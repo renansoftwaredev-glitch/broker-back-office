@@ -1,6 +1,7 @@
 "use client";
 
 import { CircleCheck, CircleDashed, CircleX, Copy } from "lucide-react";
+import Link from "next/link";
 import { unstable_rethrow, useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState, useTransition } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { useSubmit } from "@/components/use-submit";
+import { resumeMailbox } from "@/lib/actions/deliverability";
 import { addMailbox, addSenderDomain, checkSenderDomain, connectMailbox, removeMailbox, removeSenderDomain } from "@/lib/actions/sending";
 import type { ActionResult } from "@/lib/actions/result";
 
@@ -35,6 +37,11 @@ export type MailboxRow = {
   readable: boolean;
   pausedReason: string | null;
   capToday: number;
+  // Task R6c-4: the health in words (Warming up, Ramping, Healthy, Slowed, Paused, Broken), today's cap in words and the newest seed test
+  health?: { label: string; tone: ChipTone };
+  capText?: string;
+  lastSeed?: string;
+  todayHref?: string; // Sending today, where a paused mailbox's leads move
 };
 export type Person = { userId: string; email: string };
 
@@ -264,6 +271,7 @@ export function DomainList({ clientId, domains, admin }: { clientId: number; dom
 // read it, so it sends nothing until it is reconnected).
 function health(row: MailboxRow): { tone: ChipTone; words: string } {
   if (row.status === "connecting") return { tone: "neutral", words: "Not connected yet" };
+  if (row.health) return { tone: row.health.tone, words: row.health.label };
   if (!row.readable) return { tone: "danger", words: "Broken: reconnect" };
   if (row.pausedReason) return { tone: "danger", words: "Paused: needs you" };
   return { tone: "success", words: "Connected" };
@@ -299,6 +307,15 @@ function MailboxActions({ clientId, row }: { clientId: number; row: MailboxRow }
             {row.status === "connecting" ? "Connect" : "Reconnect"}
           </Button>
         )}
+        {row.pausedReason && row.status === "connected" && (
+          <>
+            {row.todayHref && <Link href={row.todayHref} aria-label={`Review ${label} on Sending today`} className="inline-flex h-8 items-center rounded-md border px-3 text-sm font-medium">Review</Link>}
+            <Button type="button" size="sm" disabled={pending} aria-label={`Resume ${label}`} aria-describedby={error ? errorId : undefined}
+              onClick={() => go(() => resumeMailbox({ client_id: clientId, mailbox_id: row.id }), () => router.refresh())}>
+              Resume
+            </Button>
+          </>
+        )}
         {row.status === "connecting" && (
           <Button type="button" variant="ghost" size="sm" disabled={pending} aria-label={`Remove ${label}`}
             onClick={() => go(() => removeMailbox({ client_id: clientId, mailbox_id: row.id }), () => router.refresh())}>
@@ -333,7 +350,8 @@ export function MailboxList({ clientId, mailboxes, admin }: { clientId: number; 
         return <StateChip tone={h.tone}>{h.words}</StateChip>;
       },
     },
-    { header: "Cap today", phone: "meta", cell: (row) => (row.capToday > 0 ? `${row.capToday} a day` : "None yet") },
+    { header: "Cap today", phone: "meta", cell: (row) => row.capText ?? (row.capToday > 0 ? `${row.capToday} a day` : "None yet") },
+    { header: "Last seed test", phone: "meta", cell: (row) => <span className="whitespace-normal">{row.lastSeed ?? "None yet"}</span> },
   ];
   if (admin) columns.push({ header: <span className="sr-only">Actions</span>, phone: "below", cell: (row) => <MailboxActions clientId={clientId} row={row} /> });
   return <DataList caption="Outreach mailboxes, their health and today's cap" rows={mailboxes} rowKey={(row) => row.id} columns={columns} bare className="border-t" />;

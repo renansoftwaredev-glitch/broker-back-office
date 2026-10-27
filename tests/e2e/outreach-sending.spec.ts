@@ -14,6 +14,9 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // at 1440 and 390 px, and nothing scrolls sideways at 390 px.
 // Task R6c-3: the account's prospecting email mode, Stop all, the footer's postal address (a restricted word refused), each domain's link
 // address ("Links not aligned yet") and Waiting for Send (an approved first email of a run that sends by hand, and its Send).
+// Task R6c-4: Waiting for Send moved to Sending today, grouped by mailbox (C226); Sending today's ramp, a slowed mailbox with its counts, a
+// paused one with per-lead and bulk Move and Resume, gate 2 pending with its leads still waiting; Settings → Sending's seed test entry, Google's
+// spam rate and the person-time rate; a new mailbox's health in words (warming up). axe at 1440 and 390, nothing sideways at 390.
 const ownerEmail = "e2e-outreach-sending-owner@example.com";
 const OWN = "E2E Sending Trifecta";
 const CLIENT = "E2E Sending AI Agency Client"; // fix round 1 (EN456 I1): an ai-agency account that is not Trifecta's own
@@ -163,7 +166,7 @@ test.describe.serial("Settings → Sending", () => {
       await expect(page.getByRole("status").filter({ hasText: "Mailbox connected." })).toBeVisible();
       const row = page.getByRole("table", { name: "Outreach mailboxes, their health and today's cap" }).getByRole("row", { name: new RegExp(`jordan@${GREEN}`) });
       await expect(row).toContainText("Jordan Hale");
-      await expect(row).toContainText("Connected");
+      await expect(row).toContainText("Warming up, day 1 of 14"); // Task R6c-4: the ramp counts from the mailbox's own connect (C224)
       await expect(row).toContainText("None yet"); // no cap until the health job sets one
       expect(google.profileReads).toHaveLength(1); // read once as it connected
       await axe(page);
@@ -208,16 +211,23 @@ test.describe.serial("Settings → Sending", () => {
     await mode.getByRole("button", { name: "Save the mode" }).click();
     await expect(mode.getByRole("status")).toHaveText("Saved. Every run is at this mode or lower now.", { timeout: PAGE_LOAD_MS });
 
-    // Waiting for Send: the approved email, from its mailbox; Send records who pressed it
-    const waiting = page.getByRole("table", { name: "Approved emails waiting for a person to press Send" });
+    // Waiting for Send: on Sending today, grouped by mailbox (Task R6c-4, C226); Settings → Sending links to it. The approved email, from its
+    // mailbox; Send records who pressed it
+    await page.getByRole("region", { name: "Waiting for Send" }).getByRole("link", { name: "Open Sending today" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/prospecting/sending$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    const waiting = page.getByRole("table", { name: `Approved emails from jordan@${GREEN} waiting for a person to press Send` });
     const row = waiting.getByRole("row", { name: /Kestrel Air & Heat/ });
     await expect(row).toContainText("First email.");
     await expect(row).toContainText(`jordan@${GREEN}`);
     await expect(row).toContainText("Waiting for Send");
+    await expect(page.getByRole("heading", { name: "Waiting for you to press Send: 1" })).toBeVisible();
     await axe(page);
     await row.getByRole("button", { name: "Send the email to Kestrel Air & Heat", exact: true }).click();
     await expect(row).toContainText("Send pressed by you", { timeout: PAGE_LOAD_MS });
     await expect(row.getByRole("button", { name: /^Send the email/ })).toHaveCount(0);
+    await page.goto(`/clients/${clientId}/settings/sending`);
+    await hydrated(page);
 
     // Stop all, on and off again; while it is on, Send is off and Waiting for Send says so (fix round 1, EN457 M4)
     const [second] = localQuery<{ id: number }>(`with l as (insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email, mailbox_id, released_at)
@@ -230,10 +240,14 @@ test.describe.serial("Settings → Sending", () => {
     await stop.getByRole("button", { name: "Stop all prospecting email", exact: true }).click();
     await expect(stop.getByRole("status")).toContainText("All prospecting email is stopped.", { timeout: PAGE_LOAD_MS });
     expect(localQuery<{ outreach_stopped: boolean }>(`select outreach_stopped from public.messaging_settings where client_id = ${clientId}`)[0]!.outreach_stopped).toBe(true);
-    const waitingRegion = page.getByRole("region", { name: "Waiting for Send" });
+    await page.goto(`/clients/${clientId}/prospecting/sending`);
+    await hydrated(page);
+    const waitingRegion = page.getByRole("region", { name: /^Waiting for you to press Send/ });
     await expect(waitingRegion.getByRole("status")).toHaveText("Stop all prospecting email is on, so Send is off. Turn sending back on to send these.");
     await expect(waitingRegion.getByRole("button", { name: /^Send the email/ })).toBeDisabled();
     await axe(page);
+    await page.goto(`/clients/${clientId}/settings/sending`);
+    await hydrated(page);
     await stop.getByRole("button", { name: "Turn sending back on" }).click();
     await expect(stop.getByRole("button", { name: "Stop all prospecting email", exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
 
@@ -249,6 +263,140 @@ test.describe.serial("Settings → Sending", () => {
     // each domain's link address: not aligned yet, with what to add
     const domains = page.getByRole("list", { name: "Outreach domains" });
     await expect(domains.getByRole("listitem").filter({ has: page.getByRole("heading", { name: GREEN }) })).toContainText(`Links not aligned yet. Unsubscribe links in its emails use the app's own address`);
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await noSidewaysScroll(page);
+    await axe(page);
+  });
+
+  // Task R6c-4 (spec "Today's sends", Screen decision 12): Sending today, from fixtures (the health and gates jobs' writes): a ramping mailbox
+  // with its next step, a slowed one with its counts, a paused one with per-lead and bulk Move and Resume, gate 2 pending with 70 leads
+  // still waiting; axe at 1440 and 390, nothing sideways at 390; Sending today answers 404 in an account that is not Trifecta's own.
+  test("Task R6c-4: Sending today: the ramp, a slowed mailbox with counts, a paused one with per-lead and bulk Move, gate 2 pending; axe at 1440 and 390", async ({ page }) => {
+    const owner1 = (localQuery<{ id: string }>(`select id from auth.users where email = '${ownerEmail}'`))[0]!.id;
+    localQuery(`with d as (insert into public.sender_domains (client_id, domain, records) values
+        (${clientId}, 'e2e-ramp-outreach.example', '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}'),
+        (${clientId}, 'e2e-held-outreach.example', '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}') returning id, domain)
+      insert into public.sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, connected_at, ramp_cap, ramp_at, cap_today,
+                                           slowed_until, slowed_reason, signals, paused_reason, paused_kind)
+      select ${clientId}, d.id, '${owner1}', v.f, v.l, v.a, 'connected', true, now() - (v.age || ' days')::interval, v.ramp, now() - interval '3 days', v.cap,
+             case when v.slow then now() + interval '6 days' end, case when v.slow then 'bounces' end,
+             jsonb_build_object('sends', 300, 'bounces', case when v.slow then 4 else 0 end, 'stops', 0), v.paused, case when v.paused is not null then 'spam_reply' end
+      from d join (values
+        ('e2e-ramp-outreach.example', 'Jordan', 'Hale', 'ramp@e2e-ramp-outreach.example', 24, 10, 10, false, null),
+        ('e2e-ramp-outreach.example', 'Priya', 'Nand', 'slow@e2e-ramp-outreach.example', 90, 25, 12, true, null),
+        ('e2e-held-outreach.example', 'Priya', 'Nand', 'paused@e2e-held-outreach.example', 90, 25, 0, false, 'A reply called our email spam.'),
+        ('e2e-held-outreach.example', 'Jordan', 'Hale', 'healthy@e2e-held-outreach.example', 90, 25, 25, false, null)) v (dn, f, l, a, age, ramp, cap, slow, paused) on v.dn = d.domain
+      returning id`);
+    localQuery(`update public.sender_mailboxes set paused_at = now() - interval '1 day' where address = 'paused@e2e-held-outreach.example' returning id`);
+    localQuery(`insert into public.outreach_gates (client_id, domain_id, gate, result, counts, decided_at)
+      select ${clientId}, id, 1, 'pass', '{"sends": 200, "bounces": {"site": 2}, "spam_replies": 0, "spam_rate": null, "major_seed_spam": 0}', now() - interval '30 days'
+      from public.sender_domains where domain = 'e2e-ramp-outreach.example'
+      union all
+      select ${clientId}, id, 2, 'pending', '{"sends": 1000, "cohort": 357, "ready": 287, "waiting": 70, "positive": 9, "booked": 5, "judged_on": null}', null
+      from public.sender_domains where domain = 'e2e-ramp-outreach.example'
+      union all
+      select ${clientId}, id, 1, 'pending', '{"sends": 143, "bounces": {"site": 3}, "spam_replies": 0, "spam_rate": null, "major_seed_spam": 0}', null
+      from public.sender_domains where domain = 'e2e-held-outreach.example' returning id`);
+    // two leads emailed from the paused mailbox, each in its live run of a prospecting workflow, waiting between steps
+    localQuery(`with w as (insert into public.workflows (client_id, name, draft, enabled, trigger_kinds) values (${clientId}, 'Prospecting, 3 emails (moves)', '{}', true, '{manual}') returning id),
+      v as (insert into public.workflow_versions (client_id, workflow_id, version, definition)
+            select ${clientId}, w.id, 1, '{"nodes": [{"id": "n_pwait001", "type": "wait", "wait": {"kind": "business_days", "days": 3}}]}' from w returning id, workflow_id),
+      u as (update public.workflows x set current_version_id = v.id from v where x.id = v.workflow_id returning x.id),
+      r as (insert into public.outbound_runs (client_id, kind, name, status, email_mode, workflow_id) select ${clientId}, 'prospecting', 'Moves', 'running', 'by_hand', w.id from w returning id, workflow_id),
+      co as (insert into public.companies (client_id, name, domain) values (${clientId}, 'Gulfside Plumbing', 'gulfside.example'), (${clientId}, 'Coral Key Air', 'coralkey.example') returning id, name, domain),
+      k as (insert into public.contacts (client_id, first_name, email, company_id) select ${clientId}, 'Lee', 'lee@' || co.domain, co.id from co returning id, company_id),
+      l as (insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email, mailbox_id, released_at)
+            select ${clientId}, r.id, k.company_id, k.id, 'contacted', 'lee@x.example', (select id from public.sender_mailboxes where address = 'paused@e2e-held-outreach.example'), now() - interval '4 days'
+            from r, k returning contact_id)
+      insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, next_run_at)
+      select ${clientId}, w.id, v.id, l.contact_id, 'contact', l.contact_id, 'active', 'n_pwait001', now() + interval '2 days' from w, v, l returning id`);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/prospecting/sending`);
+    await hydrated(page);
+    await expect(page.getByRole("heading", { name: "Sending today", level: 1 })).toBeVisible();
+    await expect(page.getByText(/sent for the account today, .* with room for \d+ \(cap 100; one mailbox slowed, one paused\)\. Window: 9 am to 5 pm in each lead's time zone\./)).toBeVisible();
+    const ramp = page.getByRole("region", { name: "e2e-ramp-outreach.example" });
+    const ramping = ramp.getByRole("listitem", { name: "ramp@e2e-ramp-outreach.example" });
+    await expect(ramping).toContainText("Ramping: 10 a day");
+    await expect(ramping).toContainText("0 of 10 sent");
+    await expect(ramping).toContainText(/Goes to 15 a day on \w+, \w+ \d+ if this week stays clean and a seed test passes first\./);
+    const slowed = ramp.getByRole("listitem", { name: "slow@e2e-ramp-outreach.example" });
+    await expect(slowed).toContainText("Slowed: bounces");
+    await expect(slowed).toContainText(/4 hard bounces in the last 50 sends, so the cap is halved to 12 a day until \w+ \d+\. 6 in the last 50 would pause the mailbox\./);
+    await expect(ramp).toContainText("Gate 1 passed");
+    await expect(ramp).toContainText("Gate 2: 1,000 of 1,000 sends");
+    await expect(ramp).toContainText("Gate 2 pending: 287 of 357 leads ready to judge; 70 still in their sequence or reply window.");
+    await expect(ramp).toContainText("9 so far, needs at least 2");
+    const held = page.getByRole("region", { name: "e2e-held-outreach.example" });
+    await expect(held).toContainText("Gate 1: 143 of 200 sends");
+    const paused = held.getByRole("listitem", { name: "paused@e2e-held-outreach.example" });
+    await expect(paused).toContainText("Paused: needs you");
+    await expect(paused).toContainText(/Paused \w+ \d+ at .*: A reply called our email spam\. This mailbox's leads wait up to 5 business days \(until \w+ \d+\), then end\./);
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await noSidewaysScroll(page);
+    await axe(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // per lead: one moves to the healthy mailbox on the same domain
+    await paused.getByText("Or move one at a time (2)").click();
+    await paused.getByRole("button", { name: "Move Coral Key Air to healthy@e2e-held-outreach.example", exact: true }).click();
+    await expect(paused.getByRole("status")).toHaveText("Coral Key Air moved to healthy@e2e-held-outreach.example. Its next email is written from that mailbox.", { timeout: PAGE_LOAD_MS });
+    // in bulk: the rest
+    await paused.getByRole("button", { name: "Move its waiting lead to healthy@e2e-held-outreach.example" }).click();
+    await expect(paused.getByRole("status")).toHaveText("1 lead moved to healthy@e2e-held-outreach.example. Its next email is written from that mailbox.", { timeout: PAGE_LOAD_MS });
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.outbound_leads l join public.sender_mailboxes b on b.id = l.mailbox_id
+      where l.client_id = ${clientId} and b.address = 'healthy@e2e-held-outreach.example'`)[0]!.n).toBe(2);
+    await expect(paused).toContainText("No waiting lead to move", { timeout: PAGE_LOAD_MS });
+    // Resume: the pause ends
+    await paused.getByRole("button", { name: "Resume paused@e2e-held-outreach.example" }).click();
+    await expect(held.getByRole("listitem", { name: "paused@e2e-held-outreach.example" })).not.toContainText("Paused: needs you", { timeout: PAGE_LOAD_MS });
+    expect(localQuery<{ paused_reason: string | null }>(`select paused_reason from public.sender_mailboxes where address = 'paused@e2e-held-outreach.example'`)[0]!.paused_reason).toBeNull();
+    await axe(page);
+
+    // never in an account that is not Trifecta's own
+    const other = (localQuery<{ id: number }>(`select id from public.clients where name = '${CLIENT}'`))[0]?.id ?? (await createPackClient(owner, CLIENT, "ai-agency"));
+    const response = await page.goto(`/clients/${other}/prospecting/sending`);
+    expect(response?.status()).toBe(404);
+  });
+
+  test("Task R6c-4: Settings → Sending: a seed test, Google's spam rate and the person-time rate; axe at 1440 and 390", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/sending`);
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "Ramp and caps" })).toContainText("Week 7 on");
+    const seeds = page.getByRole("form", { name: "Record a seed test" });
+    await seeds.getByLabel("Mailbox that sent it").selectOption({ label: "ramp@e2e-ramp-outreach.example" });
+    for (const name of ["Gmail 1", "Google Workspace", "Outlook.com 1", "Outlook.com 2", "Microsoft 365 business", "GoDaddy mailbox", "Yahoo"]) {
+      await seeds.getByRole("group", { name }).getByRole("radio", { name: "Inbox" }).check();
+    }
+    await seeds.getByRole("group", { name: "Gmail 2" }).getByRole("radio", { name: "Spam" }).check();
+    await expect(seeds).toContainText("1 in Spam: ramp held");
+    await axe(page);
+    await seeds.getByRole("button", { name: "Save result" }).click();
+    await expect(seeds.getByRole("status")).toContainText("Seed test saved: 1 in Spam.", { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("list", { name: "Recent seed tests" })).toContainText("1 of 8 in Spam: ramp held");
+
+    const rate = page.getByRole("form", { name: "Google's spam rate, weekly" });
+    await rate.getByLabel("Domain").selectOption({ label: "e2e-ramp-outreach.example" });
+    await rate.getByLabel("Spam rate, in percent").fill("0.5%");
+    await rate.getByRole("button", { name: "Save" }).click();
+    await expect(rate.getByText("Enter the number Google shows, like 0.04, with no % sign")).toBeVisible();
+    await rate.getByLabel("Spam rate, in percent").fill("0.04");
+    await rate.getByRole("button", { name: "Save" }).click();
+    await expect(rate.getByRole("status")).toHaveText("Saved. The domain's mailboxes were checked against it now.", { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("list", { name: "Recent spam rates" })).toContainText("0.04%");
+
+    const time = page.getByRole("region", { name: "Person time" });
+    await expect(time.getByLabel("Dollars an hour")).toHaveValue("25");
+    await time.getByLabel("Dollars an hour").fill("32.50");
+    await time.getByRole("button", { name: "Save the rate" }).click();
+    await expect(time.getByRole("status")).toHaveText("Saved. Cost per booked call with person time uses it.", { timeout: PAGE_LOAD_MS });
+    expect(localQuery<{ rate_cents_per_hour: number }>(`select rate_cents_per_hour from public.messaging_settings where client_id = ${clientId}`)[0]!.rate_cents_per_hour).toBe(3250);
     await axe(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await noSidewaysScroll(page);

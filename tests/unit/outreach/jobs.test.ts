@@ -255,4 +255,35 @@ test("the kick after Start works that one run, with the same hook and the deadli
   expect([runId, at]).toEqual([44, now]);
   expect(hooks).toMatchObject({ deadline });
   expect((hooks as { draftFirstEmail?: unknown }).draftFirstEmail).toBeTypeOf("function");
+// Task R6c-4: the gates job judges gate 1 only from 200 sends and gate 2 only from 1,000 with every cohort lead matured; it never writes a
+// decided gate again, and it writes gate 2's counts (the cohort, ready, still waiting, positive, booked)
+test("the gates job: gate 1 from 200 sends, gate 2 from 1,000 with the cohort matured; decided gates left alone", async () => {
+  const applied: { domain: number; gate: number; result: string; counts: Record<string, unknown> }[] = [];
+  const old = "2026-09-01T14:00:00Z";
+  const reads = [
+    { client_id: 1, domain_id: 10, zone: "America/New_York", sends: 150, decided: [], checked_at: null, cohort: [],
+      gate1: { sends: 150, bounces: { paid: 11 }, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
+    { client_id: 1, domain_id: 11, zone: "America/New_York", sends: 1200, decided: [1], checked_at: null,
+      gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
+      cohort: [{ contact_id: 1, last_at: old, positive: true, booked: true }, { contact_id: 2, last_at: old, positive: true, booked: false }] },
+    { client_id: 1, domain_id: 12, zone: "America/New_York", sends: 1000, decided: [1], checked_at: null,
+      gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
+      cohort: [{ contact_id: 3, last_at: old, positive: true, booked: true }, { contact_id: 4, last_at: null, positive: true, booked: false }] },
+    { client_id: 1, domain_id: 13, zone: "America/New_York", sends: 999, decided: [1], checked_at: null,
+      gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
+      cohort: [{ contact_id: 5, last_at: old, positive: true, booked: true }, { contact_id: 6, last_at: old, positive: true, booked: false }] },
+    { client_id: 1, domain_id: 14, zone: "America/New_York", sends: 300, decided: [1, 2], checked_at: null, cohort: [], gate1: { sends: 200, bounces: {} } },
+    { client_id: 1, domain_id: 15, zone: "America/New_York", sends: 300, decided: [2], checked_at: null, cohort: [],
+      gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
+  ];
+  const admin = {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      if (name === "outreach_gates_read") return { data: reads, error: null };
+      if (name === "outreach_gate_apply") applied.push({ domain: args.p_domain_id as number, gate: args.p_gate as number, result: args.p_result as string, counts: args.p_counts as Record<string, unknown> });
+      return { data: null, error: null };
+    },
+  } as unknown as Admin;
+  await JOBS.gates!.run(admin, new Date("2026-10-27T11:05:00Z"), Date.now() + 60_000);
+  expect(applied.map((a) => `${a.domain}:${a.gate}:${a.result}`)).toEqual(["10:1:pending", "10:2:pending", "11:2:pass", "12:2:pending", "13:2:pending", "15:1:pass"]);
+  expect(applied.find((a) => a.domain === 12 && a.gate === 2)!.counts).toMatchObject({ sends: 1000, cohort: 2, ready: 1, waiting: 1, positive: 2, booked: 1, judged_on: null });
 });

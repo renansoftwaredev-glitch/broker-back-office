@@ -13,7 +13,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: () => {} }));
 vi.mock("next/cache", () => ({ refresh: () => undefined })); // moveRun (Start) refreshes its page; no page here
 
-import { moveLeads, recordSeedTest, resumeMailbox, saveSpamRate } from "@/lib/actions/deliverability";
+import { moveLeads, recordSeedTest, resumeMailbox, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
 import { moveRun } from "@/lib/actions/outreach";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { outreachContext } from "@/lib/automation/outreach-draft";
@@ -94,16 +94,32 @@ test("the health job writes cap_today and paused_reason: steady, ramping, slowed
   const bouncing = await box("bouncing");
   await sent(bouncing, 6, "failed", "GMAIL_BOUNCED");
   await sent(bouncing, 40, "sent", null, NOW.getTime() - 7_200_000);
+  dns.links.add(`u.${domain}`); // the link address answers the app's unsubscribe page (C226: checked by the health job)
+  // C226: a prospecting step held 8 days (6 business days at least) ends, with its lead
+  const prospecting: WorkflowDefinition = JSON.parse(readFileSync(join(process.cwd(), "packs/overlays/ai-agency.json"), "utf8")).workflows.prospecting_3.definition;
+  const { workflowId, versionId } = await publishWorkflow(fx, { id: own }, prospecting);
+  const heldRun = ok(await admin.from("outbound_runs").insert({ client_id: own, kind: "prospecting", name: "Held", status: "running", email_mode: "by_hand", workflow_id: workflowId })
+    .select("id").single(), "a running run").id;
+  const heldContact = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Held", email: "held@held.example" }).select("id").single(), "a contact").id;
+  const heldLead = ok(await admin.from("outbound_leads").insert({ client_id: own, run_id: heldRun, contact_id: heldContact, state: "approved", email: "held@held.example",
+    mailbox_id: bouncing, released_at: ago(9) }).select("id").single(), "a released lead").id;
+  const enrollment = ok(await admin.from("enrollments").insert({ client_id: own, workflow_id: workflowId, version_id: versionId, contact_id: heldContact, subject_type: "contact",
+    subject_id: heldContact, status: "active", node_id: "n_psend001", error_code: "OB011", next_run_at: new Date(NOW.getTime() + 3_600_000).toISOString() }).select("id").single(), "its run").id;
+  ok(await admin.from("enrollment_events").insert({ client_id: own, enrollment_id: enrollment, workflow_id: workflowId, node_id: "n_psend001", kind: "held", reason_code: "OB011", created_at: ago(8) })
+    .select("id"), "held 8 days ago");
 
   const report = await checkHealth(admin, NOW);
-  expect(report).toMatchObject({ checked: 4, paused: 1, slowed: 1, failed: 0, domains: 1 });
+  expect(report).toMatchObject({ checked: 4, paused: 1, slowed: 1, failed: 0, domains: 1, ended: 1 });
+  expect(ok(await admin.from("enrollments").select("status, error_code").eq("id", enrollment).single(), "the run")).toEqual({ status: "exited", error_code: "HELD_TOO_LONG" });
+  expect(ok(await admin.from("outbound_leads").select("state, reason").eq("id", heldLead).single(), "the lead")).toEqual({ state: "ended", reason: "held_too_long:ob011" });
   expect(await read(steady)).toMatchObject({ cap_today: 25, paused_reason: null, ramp_cap: 25 });
   expect(await read(ramping)).toMatchObject({ cap_today: 10, ramp_cap: 10 }); // week 4, a clean week and a passed seed test
   expect(await read(limited)).toMatchObject({ cap_today: 12, slowed_reason: "bounces", paused_reason: null, signals: { sends: 45, bounces: 5 } });
   expect(await read(bouncing)).toMatchObject({ cap_today: 0, paused_kind: "bounces", paused_reason: "6 hard bounces in the last 50 sends." });
   expect(dns.asked.some((q) => q.endsWith(` ${domain}`))).toBe(true); // the records checked again (Health every 6 hours)
   const checked = ok(await admin.from("sender_domains").select("status, links_aligned_at, checked_at").eq("id", domainId).single(), "the domain");
-  expect(checked).toMatchObject({ status: "passing", links_aligned_at: null }); // C226: the link address checked too (not answering here)
+  expect(checked.status).toBe("passing");
+  expect(checked.links_aligned_at).not.toBeNull(); // C226: the link address checked too
   expect(Date.parse(checked.checked_at!)).toBeGreaterThan(NOW.getTime() - 60_000);
   // a second run in the same window reads, and checks nothing again (each was checked within the hour)
   expect(await checkHealth(admin, new Date(NOW.getTime() + 60_000))).toMatchObject({ checked: 0, domains: 0 });
@@ -115,11 +131,13 @@ test("the health job writes cap_today and paused_reason: steady, ramping, slowed
 
 test("a seed test with two seeds in Spam pauses its mailbox at once; one Gmail seed holds the ramp; a seed in Promotions passes", async () => {
   const id = await box("seeded", { connected_at: ago(21), ramp_cap: 5, ramp_at: ago(7), cap_today: 5 });
+  const bystander = await box("bystander"); // another mailbox of the account: a person's action checks only its own mailbox
   as(jordan); // an admin, not the mailbox's person: anyone who reaches the account records seeds
   await expect(recordSeedTest({ client_id: own, mailbox_id: id, sent_at: ago(0.01), results: { ...seeds(), gmail_1: "promotions" } })).resolves.toMatchObject({
     ok: true, data: { passed: true, spam: 0 },
   });
   expect(await read(id)).toMatchObject({ ramp_cap: 10, cap_today: 10 }); // the step it waited for
+  expect(ok(await admin.from("sender_mailboxes").select("health_checked_at").eq("id", bystander).single(), "the other mailbox").health_checked_at).toBeNull();
   ok(await admin.from("sender_mailboxes").update({ ramp_at: ago(7) }).eq("id", id).select("id"), "a week on");
   await expect(recordSeedTest({ client_id: own, mailbox_id: id, sent_at: ago(0.005), results: seeds(["gmail_2"]) })).resolves.toMatchObject({ ok: true, data: { passed: false } });
   expect(await read(id)).toMatchObject({ ramp_cap: 10, paused_reason: null }); // held at 10: one Gmail seed in Spam
@@ -141,6 +159,9 @@ test("Google's spam rate of 0.30% or more stops the domain: every mailbox on it 
   await expect(saveSpamRate({ client_id: own, domain_id: domainId, week_start: week, rate: "0.31" })).resolves.toMatchObject({ ok: true });
   for (const id of [a, b]) expect(await read(id)).toMatchObject({ cap_today: 0, paused_kind: "spam_rate" });
   await expect(saveSpamRate({ client_id: own, domain_id: domainId, week_start: week, rate: "0.5%" })).resolves.toMatchObject({ ok: false });
+  // the person-time rate, entered in dollars, kept in cents (EN428 C21)
+  await expect(saveRate({ client_id: own, dollars: "32.50" })).resolves.toEqual({ ok: true, data: { cents: 3250 } });
+  expect(ok(await admin.from("messaging_settings").select("rate_cents_per_hour").eq("client_id", own).single(), "the rate").rate_cents_per_hour).toBe(3250);
   await admin.from("sender_mailboxes").delete().in("id", [a, b]).then(() => undefined);
   await admin.from("postmaster_entries").delete().eq("domain_id", domainId).then(() => undefined);
 }, 60_000);

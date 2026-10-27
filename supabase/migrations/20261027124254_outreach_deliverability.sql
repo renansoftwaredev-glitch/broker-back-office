@@ -330,7 +330,7 @@ $$;
 
 -- Per mailbox of the account: what it sent today (the caps' count, the account's day), its leads' held runs by reason (the hold and the
 -- earliest time it lifts), the earliest time one of them is tried again, and its leads that can move (while it is paused or unreadable).
--- Members who reach the account.
+-- Members who reach Trifecta's own account (OB001 for any other: the page is its own only).
 create function public.outreach_sending_today(p_client_id bigint)
 returns table (mailbox_id bigint, sent_today int, held jsonb, next_at timestamptz, movable jsonb)
 language plpgsql stable security definer set search_path = ''
@@ -339,6 +339,7 @@ declare
   v_day timestamptz;
 begin
   perform private.require_client_access(p_client_id);
+  perform private.require_own_account(p_client_id);
   v_day := private.outreach_day(p_client_id, now());
   return query
   select b.id,
