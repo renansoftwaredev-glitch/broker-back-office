@@ -1,6 +1,6 @@
 import { ArrowRight, CircleAlert, Info } from "lucide-react";
 import Link from "next/link";
-import { RateForm, SeedTestForm, SEEDS, SpamRateForm } from "@/components/prospecting/deliverability";
+import { RateForm, SeedTestForm, SpamRateForm } from "@/components/prospecting/deliverability";
 import { type EmailMode, EmailModeForm, PostalAddressForm, StopAllControl } from "@/components/prospecting/sending-controls";
 import { VoiceSection } from "@/components/prospecting/voice-section";
 import { AddDomainForm, ConnectMailboxForm, DomainList, type DomainRow, MailboxList, type MailboxRow } from "@/components/prospecting/sending-settings";
@@ -284,7 +284,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
               <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2.5 text-sm last:border-b-0 max-md:px-4">
                 <span className="[overflow-wrap:anywhere]">{`${mailboxes.find((m) => m.id === t.mailbox_id)?.address ?? "A mailbox"}, ${formatDateTime(t.sent_at, zone)}`}</span>
                 <span className={t.passed ? "font-medium" : "font-medium text-destructive"}>
-                  {`${t.spam === 0 ? "None" : t.spam} of ${SEEDS.length} in Spam: ${t.passed ? "passed" : t.spam >= 2 ? "the mailbox paused" : "ramp held"}`}
+                  {`${t.spam === 0 ? "None" : t.spam} of 8 in Spam: ${t.passed ? "passed" : t.spam >= 2 ? "the mailbox paused" : "ramp held"}`}
                 </span>
               </li>
             ))}

@@ -290,13 +290,13 @@ test.describe.serial("Settings → Sending", () => {
       returning id`);
     localQuery(`update public.sender_mailboxes set paused_at = now() - interval '1 day' where address = 'paused@e2e-held-outreach.example' returning id`);
     localQuery(`insert into public.outreach_gates (client_id, domain_id, gate, result, counts, decided_at)
-      select ${clientId}, id, 1, 'pass', '{"sends": 200, "bounces": {"site": 2}, "spam_replies": 0, "spam_rate": null, "major_seed_spam": 0}', now() - interval '30 days'
+      select ${clientId}, id, 1, 'pass', '{"sends": 200, "bounces": {"site": 2}, "spam_replies": 0, "spam_rate": null, "major_seed_spam": 0}'::jsonb, now() - interval '30 days'
       from public.sender_domains where domain = 'e2e-ramp-outreach.example'
       union all
-      select ${clientId}, id, 2, 'pending', '{"sends": 1000, "cohort": 357, "ready": 287, "waiting": 70, "positive": 9, "booked": 5, "judged_on": null}', null
+      select ${clientId}, id, 2, 'pending', '{"sends": 1000, "cohort": 357, "ready": 287, "waiting": 70, "positive": 9, "booked": 5, "judged_on": null}'::jsonb, null
       from public.sender_domains where domain = 'e2e-ramp-outreach.example'
       union all
-      select ${clientId}, id, 1, 'pending', '{"sends": 143, "bounces": {"site": 3}, "spam_replies": 0, "spam_rate": null, "major_seed_spam": 0}', null
+      select ${clientId}, id, 1, 'pending', '{"sends": 143, "bounces": {"site": 3}, "spam_replies": 0, "spam_rate": null, "major_seed_spam": 0}'::jsonb, null
       from public.sender_domains where domain = 'e2e-held-outreach.example' returning id`);
     // two leads emailed from the paused mailbox, each in its live run of a prospecting workflow, waiting between steps
     localQuery(`with w as (insert into public.workflows (client_id, name, draft, enabled, trigger_kinds) values (${clientId}, 'Prospecting, 3 emails (moves)', '{}', true, '{manual}') returning id),

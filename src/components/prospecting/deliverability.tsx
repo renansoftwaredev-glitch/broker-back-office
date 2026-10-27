@@ -97,7 +97,7 @@ export function MoveLeads({ clientId, from, fromAddress, targets, leads }: { cli
 
 // ---------------------------------------------------------------- Settings → Sending: the seed test entry
 
-export const SEEDS = [
+const SEEDS = [
   ["gmail_1", "Gmail 1"],
   ["gmail_2", "Gmail 2"],
   ["google_workspace", "Google Workspace"],

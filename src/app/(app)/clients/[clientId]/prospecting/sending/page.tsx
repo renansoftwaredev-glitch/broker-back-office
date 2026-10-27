@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, CircleDashed, CircleX, Flag, Hourglass, Info, OctagonPause, Pause, Plug, TrendingDown, TrendingUp } from "lucide-react";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { PageHeader } from "@/components/page-header";
@@ -8,7 +9,7 @@ import { WaitingForSend, type WaitingRow } from "@/components/prospecting/sendin
 import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { pausedWords, reasonText } from "@/lib/automation/describe";
-import { getClient, getClientPowers, getUserId, parseId, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import type { SlowReason } from "@/lib/outreach/deliverability/health";
@@ -76,6 +77,8 @@ function Panel({ tone, icon, children }: { tone: "danger" | "info" | "warning"; 
 
 export default async function SendingTodayPage({ params }: PageProps<"/clients/[clientId]/prospecting/sending">) {
   const clientId = parseId((await params).clientId);
+  // the layout answers 404 for any other account; the page and the layout render side by side, so the page asks too (cached) before reading
+  if (!(await getOwnAccount(clientId, (await getClient(clientId)).pack_key))) notFound();
   const supabase = await createServerSupabase();
   const [client, powers, team, me, domainRead, boxRead, todayRead, gateRead, seedRead, settingsRead, waitingRead] = await Promise.all([
     getClient(clientId),
