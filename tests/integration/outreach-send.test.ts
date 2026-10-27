@@ -51,7 +51,7 @@ const as = (member: Member) => void (session.client = member.client);
 const prospecting = (): WorkflowDefinition => JSON.parse(readFileSync(join(process.cwd(), "packs/overlays/ai-agency.json"), "utf8")).workflows.prospecting_3.definition;
 // the window helper as the migration made it, put back after this file
 const WINDOW = readFileSync(join(process.cwd(), "supabase/migrations/20261027064349_outreach_gate.sql"), "utf8")
-  .match(/create function private\.outreach_window_opens[\s\S]*?\n\$\$;\n/)![0]
+  .match(/create function private\.outreach_window_opens[\s\S]*?\r?\n\$\$;\r?\n/)![0] // a CRLF checkout too (Windows, core.autocrlf)
   .replace("create function", "create or replace function");
 
 // A mailbox of the owner's on the outreach domain, connected as the callback connects one (its token from the outreach app, in Vault)
