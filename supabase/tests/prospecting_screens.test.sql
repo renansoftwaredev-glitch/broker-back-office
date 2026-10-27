@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(76);
+select plan(81);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -73,6 +73,7 @@ select pg_temp.lead('E4', 'ready', 'owner@e4-air.example', null);
 select pg_temp.lead('E5', 'ready', 'owner@e5-air.example', null);
 select pg_temp.lead('E6', 'ready', 'owner@e6-air.example', null);
 select pg_temp.lead('E7', 'ready', 'owner@e7-air.example', null);
+select pg_temp.lead(v.k, 'ready', 'owner@' || lower(v.k) || '-air.example', null) from (values ('E8'), ('E9'), ('E10'), ('E11'), ('E12')) v (k);
 -- L2's business as the open map data lists it (its seen keys)
 insert into private.place_records (source, source_id, release, area, name, domain) values ('overture', 'gers-l2', '2026-10-21.0', 'tampa-bay', 'L2 Air', 'l2-air.example');
 update public.outbound_leads set place_record_ids = array[(select id from private.place_records where source_id = 'gers-l2')] where id = pg_temp.id('L2');
@@ -163,6 +164,26 @@ insert into public.enrollments (client_id, workflow_id, contact_id, subject_type
 select private.outbound_lead_remove((select a from fx), pg_temp.id('E5'));
 select is((select count(*)::int from contacts where id = pg_temp.id('ce5')), 0,
           'the lead''s own sequence and a send that never left keep nothing: the finder''s contact goes with its lead');
+-- fix round 2 (EN464, re-review N1): the 90-day clean-up keeps a finder's contact a person worked on: a task (E8), a note a person wrote
+-- (E9), a call in from the business (E10). A test call, and a note the system wrote, keep nothing (E11). Erase still removes them (E12).
+set local role service_role;
+insert into ids select v.k, public.outbound_lead_contact((select a from fx), pg_temp.id(v.l))
+  from (values ('ce8', 'E8'), ('ce9', 'E9'), ('ce10', 'E10'), ('ce11', 'E11'), ('ce12', 'E12')) v (k, l);
+reset role;
+insert into public.tasks (client_id, contact_id, title) select a, pg_temp.id(v.k), 'Call back in January' from fx, (values ('ce8'), ('ce12')) v (k);
+insert into public.activities (client_id, contact_id, type, actor_user_id, body)
+  select a, pg_temp.id(v.k), 'note', '11111111-1111-1111-1111-111111111111', '{"text": "Owner asked for January"}' from fx, (values ('ce9'), ('ce12')) v (k);
+insert into public.calls (client_id, contact_id, provider, provider_call_id, direction, to_e164)
+  select a, pg_temp.id(v.k), 'twilio', 'CA-in-' || v.k, 'in', '+18135550100' from fx, (values ('ce10'), ('ce12')) v (k);
+insert into public.calls (client_id, contact_id, provider, provider_call_id, direction, purpose, to_e164)
+  select a, pg_temp.id('ce11'), 'twilio', 'CA-test-ce11', 'out', 'test', '+18135550111' from fx;
+insert into public.activities (client_id, contact_id, type, actor_user_id, body)
+  select a, pg_temp.id('ce11'), v.t, v.u::uuid, '{}' from fx, (values ('call', '11111111-1111-1111-1111-111111111111'), ('note', null)) v (t, u);
+select private.outbound_lead_remove((select a from fx), pg_temp.id(v.k)) from (values ('E8'), ('E9'), ('E10'), ('E11')) v (k);
+select is((select count(*)::int from contacts where id = pg_temp.id('ce8')), 1, 'the clean-up keeps a finder''s contact with a task');
+select is((select count(*)::int from contacts where id = pg_temp.id('ce9')), 1, 'and one with a note a person wrote');
+select is((select count(*)::int from contacts where id = pg_temp.id('ce10')), 1, 'and one that called in');
+select is((select count(*)::int from contacts where id = pg_temp.id('ce11')), 0, 'a test call and a system note keep nothing: it goes with its lead');
 
 -- ---------------------------------------------------------------- Erase (EN434 M1)
 
@@ -212,6 +233,8 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
 select is(pg_temp.erase('L3', true), '{"company_kept": "not_made", "company_removed": false, "contact_kept": null, "contact_removed": false}'::jsonb,
           'a lead with no contact and a company the finder did not make: that company is never removed');
+select is(pg_temp.erase('E12', true), '{"company_kept": null, "company_removed": true, "contact_kept": null, "contact_removed": true}'::jsonb,
+          'Erase removes the finder''s contact with its task, its notes and its call in (N1 is the clean-up''s only)');
 reset role;
 select is((select count(*)::int from contacts where id = pg_temp.id('known4')), 1, 'it is still there');
 

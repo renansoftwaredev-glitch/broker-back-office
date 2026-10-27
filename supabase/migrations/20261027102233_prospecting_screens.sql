@@ -19,6 +19,7 @@
 -- Fix round 1 (Ruling EN462; review task-r6a-7-review.md): R1 outbound_first_email_due (the find job writes a missed first email again) and
 -- outbound_first_email_failed (the screens' "We could not write this email"); R2 Erase answers why what stays stays; R3 the lead's own
 -- sequence, and a send that never left, keep no finder's contact; R5 an address already a contact drops the lead as in_crm, never linked.
+-- Fix round 2 (Ruling EN464, re-review N1): the 90-day clean-up also keeps a finder's contact with a task, a person's note or a call in.
 -- Newest bodies (grep of supabase/migrations at this task): private.outbound_lead_remove from 20261026180633_outbound_pipeline.sql;
 -- public.outbound_lead_erase from 20261025192817_outbound_core.sql; the engine_contact_created trigger from 20261024223817_booking_page.sql.
 -- Lane 1's R6c-3 re-creates none of them.
@@ -165,7 +166,9 @@ begin
 end;
 $$;
 
--- As in 20261026180633_outbound_pipeline.sql, and the finder's contact goes first (then the company's guard no longer counts it).
+-- As in 20261026180633_outbound_pipeline.sql, and the finder's contact goes first (then the company's guard no longer counts it). Fix round 2
+-- (EN464, re-review N1): the clean-up also keeps a contact a person worked on: a task, a note a person wrote, a call in from the business.
+-- A test call (its call row and activity) keeps nothing. Erase removes all of these: they belong to the person who asked.
 create or replace function private.outbound_lead_remove(p_client_id bigint, p_lead_id bigint) returns void
 language plpgsql set search_path = ''
 as $$
@@ -178,7 +181,11 @@ declare
 begin
   delete from public.outbound_leads l where l.client_id = p_client_id and l.id = p_lead_id
   returning l.company_id, l.company_created_by_finder, l.contact_id, l.contact_created_by_finder, l.run_id into v_company, v_finder, v_contact, v_made, v_run;
-  if v_made and v_contact is not null then
+  if v_made and v_contact is not null
+     and not exists (select 1 from public.tasks t where t.client_id = p_client_id and t.contact_id = v_contact)
+     and not exists (select 1 from public.activities a where a.client_id = p_client_id and a.contact_id = v_contact and a.type = 'note'
+                       and a.actor_user_id is not null)
+     and not exists (select 1 from public.calls c where c.client_id = p_client_id and c.contact_id = v_contact and c.direction = 'in') then
     perform private.outbound_finder_contact_remove(p_client_id, v_contact,
       (select r.workflow_id from public.outbound_runs r where r.client_id = p_client_id and r.id = v_run));
   end if;
