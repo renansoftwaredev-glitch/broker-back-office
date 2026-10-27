@@ -8,6 +8,8 @@ const read = vi.hoisted(() => ({
   shellCalls: 0,
   claims: { claims: { aal: "aal2", email: "me@example.com" } } as { claims: { aal: string; email: string } } | null,
   claimsCalls: 0,
+  own: new Map<number, boolean | Error>(), // Task R6a-7: getOwnAccount's answer per client (an Error: the ask failed)
+  ownAsked: [] as number[],
 }));
 
 vi.mock("@/lib/data/load", () => ({
@@ -18,6 +20,12 @@ vi.mock("@/lib/data/load", () => ({
   getShell: async () => {
     read.shellCalls++;
     return read.shell;
+  },
+  getOwnAccount: async (clientId: number) => {
+    read.ownAsked.push(clientId);
+    const own = read.own.get(clientId) ?? false;
+    if (own instanceof Error) throw own;
+    return own;
   },
   canManageBilling: (roles: { agency_id: number; role: string }[], agencyId?: number) =>
     roles.some((m) => (agencyId === undefined || m.agency_id === agencyId) && (m.role === "owner" || m.role === "admin")),
@@ -52,6 +60,8 @@ beforeEach(() => {
   read.shellCalls = 0;
   read.claims = { claims: { aal: "aal2", email: "me@example.com" } };
   read.claimsCalls = 0;
+  read.own = new Map();
+  read.ownAsked = [];
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -83,10 +93,23 @@ test("the clients come in one read with their pack names; a pack with no name is
   });
   const tree = await AppLayout({ children: "page" });
   expect(find(tree, AppSidebar)?.props.clients).toEqual([
-    { id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false, approvals: 0, admin: true },
-    { id: 4, name: "Beta", city: "Chicago", pack: "roofing pack v1", packKey: "roofing", demo: false, approvals: 0, admin: true },
+    { id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false, approvals: 0, admin: true, trifecta: false },
+    { id: 4, name: "Beta", city: "Chicago", pack: "roofing pack v1", packKey: "roofing", demo: false, approvals: 0, admin: true, trifecta: false },
   ]);
   expect(read.shellCalls).toBe(1);
+});
+
+// Task R6a-7 (EN458): Trifecta's own account carries `trifecta` (its menu has Prospecting); only an ai-agency account is asked, and a
+// failed ask leaves Prospecting out
+test("Trifecta's own account is marked for Prospecting; only ai-agency accounts are asked, and a failed ask marks none", async () => {
+  read.shell = shell({
+    clients: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 5, name: "Trifecta", pack_key: "ai-agency" }, { ...acme, id: 6, name: "An AI agency", pack_key: "ai-agency" }],
+  });
+  read.own.set(5, true);
+  read.own.set(6, new Error("could not check the account (500)"));
+  const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
+  expect(clients.map((c) => [c.id, c.trifecta])).toEqual([[3, false], [5, true], [6, false]]);
+  expect(read.ownAsked.sort()).toEqual([5, 6]);
 });
 
 // Task 32: the sidebar's "Approvals" count, per client
