@@ -130,3 +130,18 @@ export function approvableShown<T extends { id: number; email1: { passed: boolea
     return lead?.email1 && lead.email1.passed && lead.email1.approvedAt === null ? [lead] : [];
   });
 }
+
+// R6c-3 fix round 2 (EN460 I3; Ruling EN461): a released lead whose run ended before its email went is "ended", its reason the run's code
+// in lower case, else the run's status. Plain words, no vendor's name; any other code in words.
+const ENDED: Record<string, string> = {
+  outreach_blocked: "its address or its domain asked not to get prospecting email",
+  gmail_bad_recipient: "the address does not exist",
+  outreach_not_approved: "its email was not approved",
+  outreach_no_lead: "its lead was not found",
+  outreach_step_gone: "its sequence changed under it",
+  completed: "its sequence finished before its first email went",
+  exited: "its sequence was stopped before its first email went",
+  failed: "its sending step failed",
+};
+export const endedWords = (reason: string | null): string =>
+  `Ended: ${reason ? (ENDED[reason] ?? `its sequence stopped (${reason.replaceAll("_", " ")})`) : "its sequence stopped"}`;

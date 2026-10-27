@@ -6,7 +6,7 @@ import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./h
 import {
   callsOfContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, erasureRows, firstEmailsOf, leadFactsOf,
   makePlatformOwner, prospectingLeads, putOnPlan, removePlaceRecords, restorePlatformOwner, seedCallingClient, seedFindingLeads, seedFlaggedLead, seedPlaceRecords,
-  seedProspectingAccount, setCallMode, setContactZone,
+  seedEndedLead, seedProspectingAccount, seenReasons, setCallMode, setContactZone,
 } from "./users";
 
 // The prospecting screens (Task R6a-7; lead engine spec rev 8 "Screens", Screen decisions 1, 4, 5, 11, 13, 14; EN428 C3, C14; EN434 M1;
@@ -142,9 +142,10 @@ test.describe.serial("Prospecting", () => {
     await page.getByRole("button", { name: "Next: Trades and area" }).click();
     // 2. trades, area and schedule: Next asks for what is missing
     await page.getByRole("button", { name: "Next: Sources" }).click();
-    await expect(page.getByRole("alert")).toContainText("Name the run");
-    await expect(page.getByRole("alert")).toContainText("Pick at least one trade");
-    await expect(page.getByRole("alert")).toContainText("Add at least one area");
+    const fix = page.getByRole("alert").filter({ hasText: "things to fix" });
+    await expect(fix).toContainText("Name the run");
+    await expect(fix).toContainText("Pick at least one trade");
+    await expect(fix).toContainText("Add at least one area");
     await page.getByLabel("Name").fill(RUN);
     await page.getByRole("checkbox", { name: "HVAC" }).check();
     const areas = page.getByLabel("Add an area");
@@ -249,7 +250,9 @@ test.describe.serial("Prospecting", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("status").filter({ hasText: `${READY[3]} skipped.` })).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(card(page, READY[3]!)).toHaveCount(0);
-    expect((await prospectingLeads(runId)).find((l) => l.name === READY[3])).toMatchObject({ state: "skipped", reason: "weak_finding" });
+    const skipped = (await prospectingLeads(runId)).find((l) => l.name === READY[3])!;
+    expect(skipped.state).toBe("skipped");
+    expect(new Set(await seenReasons(skipped.id))).toEqual(new Set(["weak_finding"])); // its keys in the seen ledger, with the person's reason
 
     // the run's next find call (Pause, then Resume kicks it): the skipped lead stays out of Ready
     await page.goto(`/clients/${clientId}/prospecting/runs/${runId}`);
@@ -260,7 +263,7 @@ test.describe.serial("Prospecting", () => {
     await expect(page.getByText("Running", { exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
     await page.goto(leadsPage());
     await hydrated(page);
-    await expect(card(page, READY[0]!)).toBeVisible();
+    await expect(page.getByRole("list", { name: "Approved, waiting to go" })).toContainText(READY[0]!); // the page has loaded its leads
     await expect(card(page, READY[3]!)).toHaveCount(0);
     expect((await prospectingLeads(runId)).find((l) => l.name === READY[3])!.state).toBe("skipped");
   });
@@ -284,6 +287,13 @@ test.describe.serial("Prospecting", () => {
     expect((await prospectingLeads(runId)).find((l) => l.id === flagged)!.state).toBe("kept");
     const licence = (await leadFactsOf(flagged)).find((f) => f.kind === "licence");
     expect(licence).toMatchObject({ source_kind: "person", value: { board: "Florida DBPR", number: "CAC1820417" } });
+
+    // R6c-3 (EN460 I3, Ruling EN461): a released lead whose run ended before its email went reads "Ended:" with its reason in words
+    await seedEndedLead(clientId, runId, "Muse Valley Air", "outreach_blocked");
+    await page.goto(leadsPage());
+    await hydrated(page);
+    await expect(page.getByRole("list", { name: "Ended before its email went" }).getByRole("listitem").filter({ hasText: "Muse Valley Air" }))
+      .toContainText("Ended: its address or its domain asked not to get prospecting email");
   });
 
   test("the lead drawer: facts with their sources, Test call starts a test call, and its outcome starts the call-back watch", async ({ page }) => {

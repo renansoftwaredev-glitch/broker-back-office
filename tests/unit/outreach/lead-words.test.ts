@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { AREAS, areaChoices, areaKey } from "@/lib/outreach/areas";
 import {
-  approvableShown, callBackWatch, DIDNT_WORDS, didntRows, factSource, HOOK_WORDS, RUN_STATUS_WORDS, SKIP_WORDS, START_PROBLEM_WORDS, strengthWords, yieldWords,
+  approvableShown, callBackWatch, DIDNT_WORDS, endedWords, didntRows, factSource, HOOK_WORDS, RUN_STATUS_WORDS, SKIP_WORDS, START_PROBLEM_WORDS, strengthWords, yieldWords,
 } from "@/lib/outreach/lead-words";
 import { DIDNT_MAKE_IT } from "@/lib/outreach/pipeline";
 import { RUN_STATUSES, SKIP_REASONS } from "@/lib/outreach/types";
@@ -96,5 +96,23 @@ describe("Approve all shown (Screen decision 4)", () => {
   });
   it("never a lead that left the list (skipped or approved elsewhere)", () => {
     expect(approvableShown(leads.filter((l) => l.id !== 2), [2, 6]).map((l) => l.id)).toEqual([6]);
+  });
+});
+
+// R6c-3 fix round 2 (EN460 I3; Ruling EN461): a released lead whose run ended before its email went is "ended", with the run's reason
+describe("an ended lead (R6c-3's state ended)", () => {
+  it("reads Ended: and its reason in plain words", () => {
+    expect(endedWords("outreach_blocked")).toBe("Ended: its address or its domain asked not to get prospecting email");
+    expect(endedWords("gmail_bad_recipient")).toBe("Ended: the address does not exist");
+    expect(endedWords("completed")).toBe("Ended: its sequence finished before its first email went");
+    expect(endedWords("exited")).toBe("Ended: its sequence was stopped before its first email went");
+    expect(endedWords("failed")).toBe("Ended: its sending step failed");
+  });
+  it("says any other code in words, never a vendor's name", () => {
+    expect(endedWords("contact_dnd")).toBe("Ended: its sequence stopped (contact dnd)");
+    expect(endedWords(null)).toBe("Ended: its sequence stopped");
+    for (const code of ["outreach_blocked", "gmail_bad_recipient", "completed", "exited", "failed", "outreach_not_approved", "outreach_no_lead", "outreach_step_gone"]) {
+      expect(endedWords(code), code).not.toMatch(VENDORS);
+    }
   });
 });

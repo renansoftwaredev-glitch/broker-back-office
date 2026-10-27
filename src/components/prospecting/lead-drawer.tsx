@@ -9,7 +9,7 @@ import type { CallReady } from "@/lib/calls/ready";
 import { outcomeLocked, outcomeOffered } from "@/lib/calls/words";
 import { formatPhone } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
-import { callBackWatch, factSource, STRENGTHS, strengthWords } from "@/lib/outreach/lead-words";
+import { callBackWatch, endedWords, factSource, STRENGTHS, strengthWords } from "@/lib/outreach/lead-words";
 import type { LeadDetail } from "@/lib/outreach/screens";
 
 // The lead drawer (Task R6a-7; lead engine spec rev 8 "Screens"; the mock lead-drawer.html; EN428 C14; EN434 M1): why the lead is ready, the
@@ -45,7 +45,7 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
         <h2 className="font-heading text-[1.5rem] leading-8 font-semibold [overflow-wrap:anywhere]">{lead.name}</h2>
         <p className="meta">{[lead.trade, lead.city, phone].filter(Boolean).join(" · ")}</p>
         <p className="flex flex-wrap gap-2">
-          <Chip tone="info" dot>{STATE_WORDS[lead.state] ?? lead.state}</Chip>
+          <Chip tone={lead.state === "ended" ? "warning" : "info"} dot>{lead.state === "ended" ? endedWords(lead.reason) : (STATE_WORDS[lead.state] ?? lead.state)}</Chip>
           {lead.strength !== null && <Chip tone="brand">{strengthWords(lead.strength, lead.tier)}</Chip>}
         </p>
       </header>

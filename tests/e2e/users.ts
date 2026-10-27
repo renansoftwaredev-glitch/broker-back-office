@@ -2194,3 +2194,15 @@ export async function callsOfContact(contactId: number): Promise<{ id: number; p
 export function erasureRows(leadId: number): { actor_user_id: string | null; after: Json }[] {
   return superuserRows(`select actor_user_id, after from public.audit_log where action = 'outreach.lead_erased' and object_id = '${leadId}'`) as { actor_user_id: string | null; after: Json }[];
 }
+
+// R6c-3 (EN460 I3, EN461): a released lead whose run ended before its email went, with the run's reason
+export async function seedEndedLead(clientId: number, runId: number, name: string, reason: string): Promise<number> {
+  const admin = adminClient();
+  const companyId = must(await admin.from("companies").insert({ client_id: clientId, name, domain: `${name.toLowerCase().replace(/[^a-z]+/g, "-")}.example` }).select("id").single(), "the finder's company").id;
+  return must(await admin.from("outbound_leads").insert({ client_id: clientId, run_id: runId, company_id: companyId, company_created_by_finder: true, state: "ended", reason, strength: 3,
+    tier: "no_booking" }).select("id").single(), "the ended lead").id;
+}
+// the seen ledger's reasons for a lead's business (a person's skip writes its reason there, so it is not found again for 12 months)
+export async function seenReasons(leadId: number): Promise<string[]> {
+  return must(await adminClient().from("outbound_seen").select("reason").eq("lead_id", leadId), "read the seen ledger").map((r) => r.reason);
+}

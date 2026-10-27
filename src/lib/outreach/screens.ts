@@ -4,6 +4,7 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import type { Supabase } from "@/lib/actions/common";
+import { formatPhone } from "@/lib/contacts/phone";
 import type { Json } from "@/lib/database.types";
 import { localDate, localPeriod } from "@/lib/time";
 import type { CoveragePlan, Gate } from "./coverage";
@@ -138,14 +139,14 @@ async function cardsOf(supabase: Supabase, clientId: number, rows: LeadRow[]): P
 }
 
 export type LeadsData = {
-  ready: LeadCard[]; approved: LeadCard[]; check: LeadCard[]; checking: number;
+  ready: LeadCard[]; approved: LeadCard[]; check: LeadCard[]; ended: LeadCard[]; checking: number;
   didnt: Record<string, number>; byPerson: number; samples: Record<string, string[]>; total: number;
 };
 /** A run's leads by queue: Ready to approve, approved and waiting to go, Check these, and Didn't make it today with samples. */
 export async function loadLeads(supabase: Supabase, clientId: number, run: Run, zone: string, now = new Date()): Promise<LeadsData> {
   const day = localPeriod("day", now, zone).start;
   const [waiting, skipped] = await Promise.all([
-    supabase.from("outbound_leads").select(LEAD_COLUMNS).eq("client_id", clientId).eq("run_id", run.id).in("state", ["ready", "approved", "check", "kept", "finding"]).order("created_at", { ascending: false }).limit(500),
+    supabase.from("outbound_leads").select(LEAD_COLUMNS).eq("client_id", clientId).eq("run_id", run.id).in("state", ["ready", "approved", "check", "kept", "finding", "ended"]).order("created_at", { ascending: false }).limit(500),
     supabase.from("outbound_leads").select(LEAD_COLUMNS).eq("client_id", clientId).eq("run_id", run.id).eq("state", "skipped").gte("decided_at", day).order("decided_at", { ascending: false }).limit(500),
   ]);
   const rows = rowsOf<LeadRow>(waiting, "read the leads").map((l) => ({ ...l, companies: one(l.companies) }));
@@ -153,11 +154,12 @@ export async function loadLeads(supabase: Supabase, clientId: number, run: Run, 
   const skippedRows = rowsOf<LeadRow>(skipped, "read the leads that didn't make it").map((l) => ({ ...l, companies: one(l.companies) }));
   const samples: Record<string, string[]> = {};
   for (const l of skippedRows) if (l.reason && !l.decided_by && (samples[l.reason] ??= []).length < 3) samples[l.reason]!.push(l.companies?.name ?? "A business");
-  const cards = await cardsOf(supabase, clientId, rows.filter((l) => ["ready", "approved", "check"].includes(l.state)));
+  const cards = await cardsOf(supabase, clientId, rows.filter((l) => ["ready", "approved", "check", "ended"].includes(l.state)));
   const didnt = today.didnt ?? {};
   const byPerson = skippedRows.filter((l) => l.decided_by !== null).length;
   return {
     ready: cards.filter((c) => c.state === "ready"), approved: cards.filter((c) => c.state === "approved"), check: cards.filter((c) => c.state === "check"),
+    ended: cards.filter((c) => c.state === "ended"), // R6c-3 (EN460 I3, EN461): released, and its run ended before its email went
     checking: rows.filter((l) => l.state === "kept" || l.state === "finding").length,
     didnt, byPerson, samples, total: Object.values(didnt).reduce((s, n) => s + n, 0) + byPerson,
   };
@@ -213,7 +215,8 @@ export async function loadLead(supabase: Supabase, clientId: number, runId: numb
       stale: now.getTime() - Date.parse(f.measured_at) > STALE_MS,
     })),
     ...factRows.filter((f) => !OWN_FIELDS.has(f.kind)).map((f) => ({
-      id: `fact:${f.id}`, key: f.kind, text: leadFactText(f.value), source: f.source_kind, date: f.fetched_at, credit: f.attribution, stale: false,
+      id: `fact:${f.id}`, key: f.kind, source: f.source_kind, date: f.fetched_at, credit: f.attribution, stale: false,
+      text: f.kind === "phone" && isObject(f.value) && typeof f.value.phone === "string" ? `Phone: ${formatPhone(f.value.phone)}` : leadFactText(f.value),
     })),
   ];
   const test = factRows.filter((f) => f.kind === "test_call").at(-1)?.value;

@@ -7,7 +7,7 @@ import { type ReadyLead, ReadyList } from "@/components/prospecting/ready-list";
 import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { formatCount } from "@/lib/format";
-import { DIDNT_WORDS, didntRows, strengthWords } from "@/lib/outreach/lead-words";
+import { DIDNT_WORDS, didntRows, endedWords, strengthWords } from "@/lib/outreach/lead-words";
 import { type LeadCard, loadLead, loadLeads, loadRun } from "@/lib/outreach/screens";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -103,7 +103,20 @@ export default async function LeadsPage({ params, searchParams }: PageProps<"/cl
                 {data.approved.map((l) => (
                   <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
                     <span className="min-w-0"><span className="font-medium">{l.name}</span><span className="meta block">{meta(l)}</span></span>
-                    <Link href={`${backHref}&lead=${l.id}`} className="underline underline-offset-4">Open the lead<span className="sr-only">: {l.name}</span></Link>
+                    <Link href={`${backHref}&lead=${l.id}`} aria-label={`Open the lead: ${l.name}`} className="underline underline-offset-4">Open the lead</Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {data.ended.length > 0 && (
+            <section aria-labelledby="ended-title" className="flex flex-col gap-2">
+              <h2 id="ended-title" className="section-title">Ended before its email went</h2>
+              <ul aria-labelledby="ended-title" className="card flex flex-col divide-y">
+                {data.ended.map((l) => (
+                  <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
+                    <span className="min-w-0"><span className="font-medium">{l.name}</span><span className="meta block">{endedWords(l.reason)}</span></span>
+                    <Link href={`${backHref}&lead=${l.id}`} aria-label={`Open the lead: ${l.name}`} className="underline underline-offset-4">Open the lead</Link>
                   </li>
                 ))}
               </ul>
