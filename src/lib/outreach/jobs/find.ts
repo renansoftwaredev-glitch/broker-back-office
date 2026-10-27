@@ -3,27 +3,13 @@
 // (checking businesses, qualifying leads whose light audit is done). It works each running prospecting run of Trifecta's own account
 // (outbound_find_runs: never a client in Deleted or a demo agency) through scopedDb for its client; one run's failure is its own.
 // ponytail: the runs share the job's time one after the other; split it per run if Trifecta ever runs many at once.
-// Task R6a-7 (EN428 C3): step 10. Each lead that reaches Ready gets its CRM contact (outbound_lead_contact: the address, the main line, the
-// finder's company; it starts no workflow), then its first email (R6b-2's draftOutreachForLead, step 1), which waits with the lead in Ready
-// to approve. findDay calls the hook once per lead and logs a failure's code; the lead stays in Ready without an email. findRun is also the
-// kick after Start (src/lib/actions/prospecting.ts), so a new run's first leads show without waiting for the minute.
-import { draftOutreachForLead } from "@/lib/automation/outreach-draft";
+// Task R6a-7 (EN428 C3): each run's call is findRun (../find-run.ts), which hands findDay step 10's first-email hook.
 import { DbError } from "@/lib/automation/errors";
-import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
-import { findDay, type FindDayResult } from "../pipeline";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { findRun } from "../find-run";
 import { codeOf, type Job } from "./index";
 
 export const FIND_BUDGET_MS = 150_000; // [A] of the worker's 240 s, so the jobs after it (the import last) keep their share
-
-/** Step 10: the lead's contact, then its first email. A failure is thrown to findDay, which logs its code. */
-export async function draftFirstEmail(db: ScopedDb, leadId: number): Promise<void> {
-  const { error } = await db.rpc("outbound_lead_contact", { p_lead_id: leadId });
-  if (error) throw new DbError("make the lead's contact", error.code);
-  await draftOutreachForLead(db, leadId, 1);
-}
-
-/** One run's call of the pipeline (`db`: scopedDb for the run's client), with the first-email hook: the job's, and the kick after Start. */
-export const findRun = (db: ScopedDb, runId: number, now: Date, deadline: number): Promise<FindDayResult> => findDay(db, runId, now, { deadline, draftFirstEmail });
 
 export const findJob: Job = {
   due: async () => true,

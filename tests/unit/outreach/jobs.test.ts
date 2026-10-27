@@ -9,7 +9,7 @@ const writer = vi.hoisted(() => ({ draftOutreachForLead: vi.fn() }));
 vi.mock("@/lib/automation/outreach-draft", () => writer);
 import { ProviderError } from "@/lib/automation/errors";
 import { JOB_NAMES, JOBS, runJobs, type Admin, type Job, type JobName } from "@/lib/outreach/jobs";
-import { findRun } from "@/lib/outreach/jobs/find";
+import { findRun } from "@/lib/outreach/find-run";
 import { importJob, runChunks } from "@/lib/outreach/jobs/import";
 
 const admin = {} as Admin;

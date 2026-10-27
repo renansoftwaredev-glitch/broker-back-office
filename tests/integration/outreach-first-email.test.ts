@@ -4,7 +4,7 @@
 // first email (R6b-2's draftOutreachForLead, step 1), checked by the Rules check and the Fact check: Ready to approve shows the lead with
 // it. A lead whose email cannot be written stays in Ready with its contact and no email, and the code is logged.
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { findRun } from "@/lib/outreach/jobs/find";
+import { findRun } from "@/lib/outreach/find-run";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";

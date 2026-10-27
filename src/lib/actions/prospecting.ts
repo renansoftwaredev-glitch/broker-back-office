@@ -10,7 +10,7 @@ import { z } from "zod";
 import { findPlaces, liveLookups, type PlaceCandidate, placeLive } from "@/lib/business-audit/google";
 import type { PlaceLive } from "@/lib/business-audit/live";
 import { START_PROBLEM_WORDS } from "@/lib/outreach/lead-words";
-import { findRun } from "@/lib/outreach/jobs/find";
+import { findRun } from "@/lib/outreach/find-run";
 import { type Preview, previewRun } from "@/lib/outreach/preview";
 import { RUN_STATUSES } from "@/lib/outreach/types";
 import { createAdminSupabase } from "@/lib/supabase/admin";

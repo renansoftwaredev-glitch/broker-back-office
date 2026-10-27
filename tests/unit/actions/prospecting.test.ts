@@ -15,7 +15,7 @@ vi.mock("next/cache", () => ({ refresh }));
 const later = vi.hoisted(() => ({ jobs: [] as (() => Promise<void>)[] }));
 vi.mock("next/server", () => ({ after: (job: () => Promise<void>) => void later.jobs.push(job) }));
 const find = vi.hoisted(() => ({ findRun: vi.fn() }));
-vi.mock("@/lib/outreach/jobs/find", () => find);
+vi.mock("@/lib/outreach/find-run", () => find);
 const preview = vi.hoisted(() => ({ previewRun: vi.fn() }));
 vi.mock("@/lib/outreach/preview", () => preview);
 
