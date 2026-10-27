@@ -125,6 +125,10 @@ const ALLOWED = [
   // sender_* functions check it again with Trifecta's own account; only then is the client reached through scopedDb, to save a domain's
   // live record check (sender_domain_checked, service role only); pinned below
   "src/lib/actions/sending.ts",
+  // Task R6a-7: the prospecting screens' actions. The member's own session reads the run first (row-level security, aal2); only then is that
+  // client reached through scopedDb, for the New run preview (previewRun: outbound_candidates, service role only, which refuses any account
+  // but Trifecta's own, OB018) and the kick after Start or Resume (findRun, the find job's own call for that one run)
+  "src/lib/actions/prospecting.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

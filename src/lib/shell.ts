@@ -7,6 +7,7 @@ import { cityOf } from "@/lib/time";
 // modules the client's plan turns on (never its usage counts: these props reach the browser), filled by the (app) layout; absent when it
 // could not be read, which leaves the core items only. `approvals`: the approvals waiting for this user in the client (engine Task 32).
 // `admin`: the user is an owner or admin of this client's agency (the owner-and-admin settings, Task 96 review M5); filled by the layout.
+// `trifecta`: the client is Trifecta's own account (the database's private.is_trifecta_account): its menu has Prospecting (Task R6a-7).
 export type SidebarClient = {
   id: number;
   name: string;
@@ -17,6 +18,7 @@ export type SidebarClient = {
   entitlements?: ModuleAccess;
   approvals?: number;
   admin?: boolean;
+  trifecta?: boolean;
 };
 
 // `agencies` is the `agencies(is_demo)` embed of the client list read (src/lib/data/load.ts): an object, or a list in the generated types.

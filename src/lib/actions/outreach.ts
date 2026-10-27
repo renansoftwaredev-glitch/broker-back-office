@@ -122,15 +122,19 @@ export async function decideLead(input: z.input<typeof decideSchema>): Promise<A
   });
 }
 
-const leadSchema = z.object({ clientId: recordId(), leadId: recordId() });
+const eraseSchema = z.object({ clientId: recordId(), leadId: recordId(), removeCrm: z.boolean().default(false) });
 
-/** Erases a lead (owners and admins): its data goes, and its address is blocked for every client. */
-export async function eraseLead(input: z.input<typeof leadSchema>): Promise<ActionResult<null>> {
+/**
+ * Erases a lead (owners and admins): its data goes, and its address is blocked for every client. Task R6a-7 (EN434 M1): `removeCrm`, the
+ * person's choice, removes the contact and company the lead made too, when nothing else points at them; the erasure is in the audit log.
+ */
+export async function eraseLead(input: z.input<typeof eraseSchema>): Promise<ActionResult<{ contactRemoved: boolean; companyRemoved: boolean }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(leadSchema, input);
-    const { error } = await supabase.rpc("outbound_lead_erase", { p_client_id: data.clientId, p_lead_id: data.leadId });
+    const { data, supabase } = await begin(eraseSchema, input);
+    const { data: removed, error } = await supabase.rpc("outbound_lead_erase", { p_client_id: data.clientId, p_lead_id: data.leadId, p_remove_crm: data.removeCrm });
     if (error) throw dbFailure(error, "erase the lead");
-    return done(null);
+    const what = (removed ?? {}) as { contact_removed?: boolean; company_removed?: boolean };
+    return done({ contactRemoved: what.contact_removed === true, companyRemoved: what.company_removed === true });
   });
 }
 

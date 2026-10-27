@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
-import { canManageBilling, getClaims, getShell } from "@/lib/data/load";
+import { canManageBilling, getClaims, getOwnAccount, getShell } from "@/lib/data/load";
 import { toEntitlements } from "@/lib/plans/entitlements";
 import { toSidebarClients } from "@/lib/shell";
 
@@ -30,10 +30,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
   // owner or admin of each client's own agency (the palette's owner-and-admin settings, Task 96 review M5)
   const agencyOf = new Map(clients.map((c) => [c.id, c.agency_id]));
+  // Task R6a-7: Trifecta's own account (asked of the database for an ai-agency account only; a failed ask leaves Prospecting out)
+  const trifecta = new Set(
+    (await Promise.all(listed.filter((c) => c.packKey === "ai-agency").map(async (c) => ((await getOwnAccount(c.id, c.packKey).catch(() => false)) ? c.id : null))))
+      .filter((id): id is number => id !== null),
+  );
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
     const agency = agencyOf.get(client.id);
-    const counted = { ...client, approvals: approvals.get(client.id) ?? 0, admin: agency !== undefined && canManageBilling(roles, agency) };
+    const counted = { ...client, approvals: approvals.get(client.id) ?? 0, admin: agency !== undefined && canManageBilling(roles, agency), trifecta: trifecta.has(client.id) };
     return own ? { ...counted, entitlements: { all: own.all, modules: own.modules } } : counted;
   });
 

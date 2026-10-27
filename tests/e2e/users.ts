@@ -2098,3 +2098,99 @@ export async function restorePlatformOwner(before: number | null, uploaderEmail:
   superuser(`delete from private.dnc_lists where import_id in (select id from private.dnc_imports where started_by = '${user.id}')`);
   superuser(`delete from private.dnc_imports where started_by = '${user.id}'`);
 }
+
+// ---- Task R6a-7: the prospecting screens' fixtures, in a spec's own account (made Trifecta's own with makePlatformOwner)
+
+// The account writes first emails (AI for the account; the Claude stand-in answers), from its owner, who has a name; the footer's postal
+// address where Settings → Sending keeps it, once that column exists (lane 1's R6c-3).
+export async function seedProspectingAccount(clientId: number, ownerEmail: string): Promise<void> {
+  const admin = adminClient();
+  must(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "give the account AI");
+  const user = await findUserByEmail(admin, ownerEmail);
+  if (!user) throw new Error(`No user ${ownerEmail}`);
+  const named = await admin.auth.admin.updateUserById(user.id, { user_metadata: { full_name: "Dana Reyes" } });
+  if (named.error) throw named.error;
+  superuser(`do $$ begin insert into public.messaging_settings (client_id) values (${clientId}) on conflict (client_id) do nothing;
+    if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'messaging_settings' and column_name = 'postal_address') then
+      execute 'update public.messaging_settings set postal_address = ''PO Box 2210, Tampa, FL 33601'' where client_id = ${clientId}'; end if; end $$`);
+}
+
+// Open map data rows of an area (the import's table, which no API role reaches), tagged so the spec removes its own.
+export function seedPlaceRecords(area: string, tag: string, rows: { name: string; phone: string; website?: string; brand?: string; closed?: boolean }[]): void {
+  const lit = (v: string | null | undefined) => (v ? `'${v.replaceAll("'", "''")}'` : "null");
+  superuser(`insert into private.place_records (source, source_id, release, area, name, category, city, state, postal, phone_e164, website, domain, brand, operating_status)
+    values ${rows.map((r, i) => `('overture', '${tag}-${i}', 'e2e', ${lit(area)}, ${lit(r.name)}, 'hvac', 'Moore Haven', 'FL', '33471', ${lit(r.phone)}, ${lit(r.website)},
+      ${lit(r.website ? new URL(r.website).hostname : null)}, ${lit(r.brand)}, ${r.closed ? "'permanently_closed'" : "null"})`).join(", ")}`);
+}
+export function removePlaceRecords(tag: string): void {
+  superuser(`delete from private.place_records where source_id like '${tag}-%'`);
+}
+
+// Leads a run's pipeline left being checked: each with its finder's company, a light audit done that found no way to book online, its
+// address and its main line from its own site. The run's next find call (the kick after Start, or after Resume) puts them in Ready.
+export async function seedFindingLeads(clientId: number, runId: number, names: string[]): Promise<number[]> {
+  const admin = adminClient();
+  const ids: number[] = [];
+  for (const [i, name] of names.entries()) {
+    const domain = `${name.toLowerCase().replace(/[^a-z]+/g, "-")}.example`;
+    const companyId = must(await admin.from("companies").insert({ client_id: clientId, name, domain }).select("id").single(), "the finder's company").id;
+    const audit = must(await admin.from("business_audits").insert({ client_id: clientId, company_id: companyId, url: `https://${domain}/`, mode: "light", status: "auto_done" })
+      .select("id").single(), "its light audit").id;
+    const leadId = must(await admin.from("outbound_leads").insert({ client_id: clientId, run_id: runId, company_id: companyId, company_created_by_finder: true, audit_id: audit,
+      state: "finding", email: `office@${domain}` }).select("id").single(), "the lead").id;
+    must(await admin.from("lead_facts").insert([
+      { client_id: clientId, lead_id: leadId, kind: "trade", value: { label: "Trade", trade: "hvac" }, source_kind: "overture", attribution: "Data from Meta, Microsoft" },
+      { client_id: clientId, lead_id: leadId, kind: "location", value: { label: "Location", city: "Moore Haven", county: null, state: "FL" }, source_kind: "overture", attribution: "Data from Meta, Microsoft" },
+      { client_id: clientId, lead_id: leadId, kind: "website", value: { label: "Website", url: `https://${domain}/` }, source_kind: "site", source_ref: `https://${domain}/` },
+      { client_id: clientId, lead_id: leadId, kind: "phone", value: { label: "Phone", phone: `+1863555${String(2000 + i)}` }, source_kind: "site", source_ref: `https://${domain}/` },
+      { client_id: clientId, lead_id: leadId, kind: "email_found", value: { label: "Email found on", page: `https://${domain}/contact` }, source_kind: "site", source_ref: `https://${domain}/contact` },
+    ]).select("id"), "its facts");
+    const evidence = must(await admin.from("business_audit_evidence").insert({
+      client_id: clientId, audit_id: audit, check_key: "booking", kind: "pages_read", pages: [`https://${domain}/`], captured_at: new Date().toISOString(),
+    }).select("id").single(), "its evidence").id;
+    must(await admin.from("business_audit_findings").insert({
+      client_id: clientId, audit_id: audit, company_id: companyId, check_key: "booking", key: "no_online_booking", kind: "lack", severity: 3,
+      sentence: "We did not find a way to book online on the pages we read.", evidence_ids: [evidence], measured_at: new Date(Date.now() - 3_600_000).toISOString(),
+    }).select("id"), "its finding");
+    ids.push(leadId);
+  }
+  return ids;
+}
+
+// A lead the pre-screen flagged as a possible lead-generation site: it waits in Check these.
+export async function seedFlaggedLead(clientId: number, runId: number, name: string): Promise<number> {
+  const admin = adminClient();
+  const domain = `${name.toLowerCase().replace(/[^a-z]+/g, "-")}.example`;
+  const companyId = must(await admin.from("companies").insert({ client_id: clientId, name, domain }).select("id").single(), "the finder's company").id;
+  const leadId = must(await admin.from("outbound_leads").insert({ client_id: clientId, run_id: runId, company_id: companyId, company_created_by_finder: true, state: "check",
+    email: `jobs@${domain}` }).select("id").single(), "the flagged lead").id;
+  must(await admin.from("lead_facts").insert([
+    { client_id: clientId, lead_id: leadId, kind: "trade", value: { label: "Trade", trade: "hvac" }, source_kind: "overture" },
+    { client_id: clientId, lead_id: leadId, kind: "location", value: { label: "Location", city: "Clewiston", county: null, state: "FL" }, source_kind: "overture" },
+    { client_id: clientId, lead_id: leadId, kind: "site_flag", value: { label: "Check this site", why: "It looks like a lead-generation site" }, source_kind: "site", source_ref: `https://${domain}/` },
+  ]).select("id"), "its facts");
+  return leadId;
+}
+
+// What the screens did, read back as the service role
+export async function prospectingLeads(runId: number): Promise<{ id: number; state: string; reason: string | null; contact_id: number | null; name: string }[]> {
+  const rows = must(await adminClient().from("outbound_leads").select("id, state, reason, contact_id, companies!outbound_leads_client_id_company_id_fkey(name)").eq("run_id", runId).order("id"), "read the leads");
+  return (rows as unknown as { id: number; state: string; reason: string | null; contact_id: number | null; companies: { name: string } }[])
+    .map(({ companies, ...l }) => ({ ...l, name: companies.name }));
+}
+export async function firstEmailsOf(runId: number): Promise<{ lead_id: number; approved_at: string | null; passed: boolean | null }[]> {
+  const leads = (await prospectingLeads(runId)).map((l) => l.id);
+  return must(await adminClient().from("outreach_checks").select("lead_id, approved_at, passed").in("lead_id", leads).eq("step", 1).is("superseded_by", null).order("lead_id"), "read the first emails");
+}
+export async function leadFactsOf(leadId: number): Promise<{ kind: string; source_kind: string; value: Json }[]> {
+  return must(await adminClient().from("lead_facts").select("kind, source_kind, value").eq("lead_id", leadId).order("id"), "read the facts");
+}
+export async function setContactZone(contactId: number, timezone: string): Promise<void> {
+  must(await adminClient().from("contacts").update({ timezone }).eq("id", contactId).select("id"), "set the zone");
+}
+export async function callsOfContact(contactId: number): Promise<{ id: number; purpose: string | null; status: string | null }[]> {
+  return must(await adminClient().from("calls").select("id, purpose, status").eq("contact_id", contactId).order("id"), "read the calls");
+}
+export function erasureRows(leadId: number): { actor_user_id: string | null; after: Json }[] {
+  return superuserRows(`select actor_user_id, after from public.audit_log where action = 'outreach.lead_erased' and object_id = '${leadId}'`) as { actor_user_id: string | null; after: Json }[];
+}

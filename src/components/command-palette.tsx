@@ -134,7 +134,7 @@ export function CommandPalette({ clients, offer, owner }: { clients: SidebarClie
   const local = useMemo(
     () => [
       // owner-and-admin settings only for an owner or admin of this client's agency (review M5); the agency's pages by role anywhere
-      ...pageEntries({ clientId, funding: client?.packKey === "funding", admin: client?.admin === true, packKey: client?.packKey ?? null, offer, owner, access: client?.entitlements }),
+      ...pageEntries({ clientId, funding: client?.packKey === "funding", admin: client?.admin === true, packKey: client?.packKey ?? null, offer, owner, access: client?.entitlements, own: client?.trifecta === true }),
       ...(clientId !== null && workflows?.clientId === clientId ? workflowEntries(clientId, workflows.list) : []),
       ...(scope === null ? clientEntries(clients) : []),
     ],

@@ -40,6 +40,13 @@ describe("clientMenu", () => {
     expect(hasAudits("hvac", { all: true, modules: [] })).toBe(false);
     expect(hasAudits("ai-agency", undefined)).toBe(false);
   });
+  it("shows Find customers with Prospecting after Customers only in Trifecta's own account (Task R6a-7, EN458)", () => {
+    const groups = clientMenu(7, { funding: false, prospecting: true });
+    expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Find customers", "Automate", "Get paid"]);
+    expect(groups[2]!.items).toEqual([expect.objectContaining({ href: "/clients/7/prospecting", label: "Prospecting", below: true })]);
+    expect(labels(clientMenu(7, { funding: false, audits: true }))).not.toContain("Prospecting");
+    expect(clientMenu(7, { funding: false }).map((g) => g.label)).not.toContain("Find customers");
+  });
   it("shows Calendar under Customers, before Conversations, on the calendar module (Task R5a-3)", () => {
     const customers = clientMenu(7, { funding: false })[1]!.items;
     expect(customers.find((i) => i.label === "Calendar")).toMatchObject({ href: "/clients/7/calendar", module: "calendar" });
@@ -102,7 +109,7 @@ describe("menuHome", () => {
     }
   };
   walk(root);
-  const clientItems = [...clientMenu(1, { funding: true, audits: true }).flatMap((g) => g.items), ...clientFooter(1)];
+  const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true }).flatMap((g) => g.items), ...clientFooter(1)];
   const agencyItems = agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
@@ -153,5 +160,9 @@ describe("settings", () => {
     expect(slugs(false, false)).not.toContain("sending");
     expect(slugs(true)).toContain("sending");
     expect(slugs(true, false)).toContain("sending");
+    // Task R6a-7 (EN458): Data sources likewise (the vendor names, the company facts, the credits)
+    expect(slugs(false)).not.toContain("data-sources");
+    expect(slugs(true, false)).toEqual(expect.arrayContaining(["sending", "data-sources"]));
+    expect(settingsFor({ admin: true, packKey: "ai-agency", own: true }).find((g) => g.label === "Prospecting")!.pages.map((p) => p.slug)).toEqual(["sending", "data-sources"]);
   });
 });

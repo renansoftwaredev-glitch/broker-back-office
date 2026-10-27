@@ -32,7 +32,8 @@ const OTHER_WORDS: Record<string, string> = {
   "My tasks": "to do todo",
 };
 
-type PageContext = { clientId: number | null; funding: boolean; admin: boolean; packKey: string | null; offer: boolean; owner: boolean; access?: ModuleAccess };
+// `own`: Trifecta's own account (Prospecting, and the own account's settings pages; Task R6a-7)
+type PageContext = { clientId: number | null; funding: boolean; admin: boolean; packKey: string | null; offer: boolean; owner: boolean; access?: ModuleAccess; own?: boolean };
 
 const fromItem = (item: NavItem, detail: string): PaletteEntry => ({
   id: `page:${item.href}`,
@@ -51,8 +52,8 @@ export function pageEntries(ctx: PageContext): PaletteEntry[] {
     return [...agency, ...(ctx.offer ? [{ id: "do:new-client", group: "Do something" as const, label: "New client", href: "/clients/new", icon: "plus" as const }] : [])];
   }
   const base = `/clients/${ctx.clientId}`;
-  const menu = clientMenu(ctx.clientId, { funding: ctx.funding, audits: hasAudits(ctx.packKey, ctx.access) }).flatMap((g) => visibleNav(g.items, ctx.access).map((item) => fromItem(item, g.label ?? "Page")));
-  const settings = settingsFor({ admin: ctx.admin, packKey: ctx.packKey }).flatMap((group) =>
+  const menu = clientMenu(ctx.clientId, { funding: ctx.funding, audits: hasAudits(ctx.packKey, ctx.access), prospecting: ctx.own === true }).flatMap((g) => visibleNav(g.items, ctx.access).map((item) => fromItem(item, g.label ?? "Page")));
+  const settings = settingsFor({ admin: ctx.admin, packKey: ctx.packKey, own: ctx.own === true }).flatMap((group) =>
     group.pages.map(
       (page): PaletteEntry => ({
         id: `page:${base}/settings/${page.slug}`,

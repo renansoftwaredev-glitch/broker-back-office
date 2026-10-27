@@ -1,5 +1,5 @@
 import {
-  Ban, BadgeCheck, Building2, CalendarDays, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
+  Ban, BadgeCheck, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -26,8 +26,9 @@ export type NavGroup = { label: string | null; items: NavItem[] };
 /** Audits run only in the agency's own account on the ai-agency pack (Audit Task 8; refresh G7: own account = every module on). */
 export const hasAudits = (packKey: string | null | undefined, access: ModuleAccess | undefined): boolean => packKey === "ai-agency" && access?.all === true;
 
-/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). `audits`: hasAudits. */
-export function clientMenu(clientId: number, { funding, audits = false }: { funding: boolean; audits?: boolean }): NavGroup[] {
+/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). `audits`: hasAudits.
+ *  `prospecting`: Trifecta's own account (the database's private.is_trifecta_account, Task R6a-7, EN458): Find customers, with Prospecting. */
+export function clientMenu(clientId: number, { funding, audits = false, prospecting = false }: { funding: boolean; audits?: boolean; prospecting?: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
   return [
     {
@@ -69,6 +70,8 @@ export function clientMenu(clientId: number, { funding, audits = false }: { fund
         { href: `${base}/reviews`, label: "Reviews", icon: Star, below: true },
       ],
     },
+    // local businesses found each weekday, each with its first email (Task R6a-7, lead engine spec "Screens"): Trifecta's own account only
+    ...(prospecting ? [{ label: "Find customers", items: [{ href: `${base}/prospecting`, label: "Prospecting", icon: Crosshair, below: true }] }] : []),
     {
       label: "Automate",
       items: [
@@ -199,6 +202,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       // Task R6c-2: Trifecta's own account's outreach domains and mailboxes; never another account's menu (fix round 1, EN456 I1; the database
       // refuses any other account, OB001)
       { slug: "sending", label: "Sending", does: "Where prospecting email comes from: the outreach domains, their mailboxes and what each may send.", own: true },
+      // Task R6a-7 (Screen decision 14, EN458): the only page that names the data's providers, with the company facts and the credits
+      { slug: "data-sources", label: "Data sources", does: "Where prospecting data comes from, what each source may be used for, and the facts emails may state about Trifecta.", own: true },
     ],
   },
   {

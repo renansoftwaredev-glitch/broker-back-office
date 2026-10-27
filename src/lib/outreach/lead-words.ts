@@ -1,0 +1,132 @@
+// Task R6a-7 (lead engine spec rev 8 "Screens", Screen decisions 9, 13 and 14; R6a-5's report: words for lead_gen and check_failed): what
+// the prospecting screens say. No vendor or tool name anywhere here (Screen decision 14): the map data is "Open map data", with its
+// licence's credit where it shows. Pure: the pages and their tests read it.
+import type { Gate } from "./coverage";
+import type { DidntMakeItReason } from "./pipeline";
+import type { RunStatus, SkipReason } from "./types";
+
+export const DIDNT_WORDS: Record<DidntMakeItReason, string> = {
+  closed: "Closed",
+  chain: "Chain or national brand",
+  national_brand: "Chain or national brand",
+  opted_out: "Asked not to be contacted before",
+  blocked: "On the do-not-contact list",
+  client: "Already a contact or a client",
+  in_crm: "Already a contact or a client",
+  restricted_word: "Its name or site has a word prospecting email never uses",
+  no_site: "No website of its own",
+  dead_site: "Its site is dead or parked",
+  lead_gen: "Looks like a lead-generation or directory site",
+  refused_reader: "Site refused our reader (kept for a phone call)",
+  wrong_site: "Site didn't show the record's phone or licence number",
+  no_phone: "No published phone number",
+  no_address: "No email on their own site",
+  notice: "Notice on the site against sharing addresses",
+  no_mx: "Email domain has no mail server",
+  below_tier: "Below the run's evidence bar",
+  check_failed: "We could not check it, twice",
+};
+export const PERSON_SKIPS = "Skipped by a person";
+
+/** Didn't make it as rows: reasons with the same words counted once, a person's skips beside them, largest first, none at 0. */
+export function didntRows(counts: Partial<Record<string, number>>, byPerson = 0): { words: string; count: number }[] {
+  const rows = new Map<string, number>();
+  for (const [reason, words] of Object.entries(DIDNT_WORDS)) {
+    const n = counts[reason] ?? 0;
+    if (n > 0) rows.set(words, (rows.get(words) ?? 0) + n);
+  }
+  if (byPerson > 0) rows.set(PERSON_SKIPS, byPerson);
+  return [...rows].map(([words, count]) => ({ words, count })).sort((a, b) => b.count - a.count);
+}
+
+export const SKIP_WORDS: Record<SkipReason, string> = {
+  not_our_kind: "Not our kind of business",
+  wrong_or_leadgen_site: "Wrong or lead-gen site",
+  address_looks_wrong: "Address looks wrong",
+  weak_finding: "Weak finding",
+  already_talking: "Already talking to them",
+  other: "Other",
+};
+
+// the lead's tier: the hook its first email leads with ("fits": none)
+export const HOOK_WORDS: Record<string, string> = {
+  only_phone: "Only a phone after hours",
+  no_booking: "No online booking",
+  site_weakness: "Site weakness",
+  called: "Called: no answer",
+  reviews: "Reviews seen",
+  asked: "Asked us",
+  fits: "Fits the run",
+};
+export const strengthWords = (strength: number, hook: string | null): string =>
+  `Strength ${strength}${hook && hook !== "fits" && HOOK_WORDS[hook] ? ` · ${HOOK_WORDS[hook]}` : ""}`;
+
+// Spec "Evidence tiers": the scale the drawer shows
+export const STRENGTHS: readonly [number, string][] = [
+  [1, "Fits"], [2, "Site weakness"], [3, "No online booking, or only a phone"], [4, "Called, or reviews seen"], [5, "Asked"],
+];
+
+export const RUN_STATUS_WORDS: Record<RunStatus, string> = { draft: "Draft", review: "Review", running: "Running", paused: "Paused", done: "Done" };
+
+// private.outbound_start_problems' answers (lane 1's from R6c-3; the mailbox and its seed test from R6c-4)
+export const START_PROBLEM_WORDS: Record<string, string> = {
+  postal_address: "A postal address for the email footer. Add it in Settings, Sending.",
+  sequence: "An email sequence that starts by hand, published, with the first email as its first step.",
+  company_name: "An approved email's sending name has a word prospecting email never uses. Check Settings, Data sources.",
+  mailbox: "An outreach mailbox that can be read. Connect one in Settings, Sending.",
+  seed_test: "A mailbox that passed its latest seed test.",
+};
+
+/** Where a fact came from, in words, and the credit its licence asks for where the data shows (Screen decision 14). */
+export function factSource(kind: string, attribution: string | null): { source: string; credit: string | null } {
+  switch (kind) {
+    case "overture": return { source: "Open map data", credit: attribution };
+    case "osm": return { source: "Open map data", credit: "© OpenStreetMap contributors" };
+    case "state_record": return { source: "State licence record", credit: null };
+    case "site": return { source: "Their website", credit: null };
+    case "audit": return { source: "Light site check", credit: null };
+    case "person": return { source: "Checked by a person", credit: null };
+    case "crm": return { source: "Your CRM", credit: null };
+    case "upload": return { source: "A list you uploaded", credit: null };
+    case "paid": return { source: "Paid contact data", credit: null };
+    default: return { source: "Found by the finder", credit: null };
+  }
+}
+
+/** The yield gate's notice (R6a-5's yield_gate), or null while free sources keep up. */
+export function yieldWords(gate: Gate | string): string | null {
+  if (gate === "low_yield") return "Free sources are running low for this run: fewer than 8 of every 100 businesses checked make it. Add areas or trades, or lower the evidence bar.";
+  if (gate === "low_address") return "Free sources are running low for this run: fewer than 40 of every 100 qualified businesses publish an email address on their own site.";
+  return null;
+}
+
+// Screen decision 9: the call-back watch is 48 clock hours from the test call, nights and weekends included
+const WATCH_MS = 48 * 3_600_000;
+export type Watch =
+  | { state: "watching"; left: string; until: string }
+  | { state: "waiting" } // 48 hours are over; the callback job writes the answer within minutes
+  | { state: "none"; at: string } // no call came back
+  | { state: "called_back"; at: string }
+  | { state: "answered" }; // the test call was answered: nothing to watch
+
+/** The watch of a test call (its lead's test_call fact) and its answer (the call_back fact the callback job writes), at `now`. */
+export function callBackWatch(test: { placedAt: string; outcome: string }, back: { calledBack: boolean; at: string } | null, now: Date): Watch {
+  if (test.outcome !== "no_answer" && test.outcome !== "left_voicemail") return { state: "answered" };
+  if (back) return back.calledBack ? { state: "called_back", at: back.at } : { state: "none", at: back.at };
+  const until = Date.parse(test.placedAt) + WATCH_MS;
+  const left = until - now.getTime();
+  if (left <= 0) return { state: "waiting" };
+  const minutes = Math.floor(left / 60_000);
+  return { state: "watching", left: `${Math.floor(minutes / 60)} h ${minutes % 60} min left`, until: new Date(until).toISOString() };
+}
+
+/**
+ * Screen decision 4: what "Approve all shown" (and a card's Approve) may approve: the emails opened on the page, in the order they were
+ * opened, of leads still listed, that passed both checks and are not approved yet. Never a closed email.
+ */
+export function approvableShown<T extends { id: number; email1: { passed: boolean; approvedAt: string | null } | null }>(leads: T[], opened: number[]): T[] {
+  return opened.flatMap((id) => {
+    const lead = leads.find((l) => l.id === id);
+    return lead?.email1 && lead.email1.passed && lead.email1.approvedAt === null ? [lead] : [];
+  });
+}
