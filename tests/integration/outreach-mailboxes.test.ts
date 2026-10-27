@@ -159,7 +159,7 @@ test("Add a domain checks its records live: a Google Workspace domain passes, on
   expect(await addSenderDomain({ client_id: own, domain: "staff.example" })).toEqual({ ok: false, error: "Only owners and admins can do this." });
   expect(await checkSenderDomain({ client_id: own, id: await domainId(GREEN) })).toEqual({ ok: false, error: "Only owners and admins can do this." });
   as(owner);
-  expect(await removeSenderDomain({ client_id: own, id: await domainId(RED) })).toEqual({ ok: true, data: null });
+  expect(await removeSenderDomain({ client_id: own, id: await domainId(RED) })).toEqual({ ok: true, data: { id: expect.any(Number) } });
 });
 
 test("a sender's first name with a word prospecting email never uses (\"Fund\") is refused at connect, before anything is made", async () => {

@@ -88,13 +88,13 @@ export async function checkSenderDomain(input: { client_id: number; id: number }
 }
 
 /** Removes a domain that has no mailboxes (one with mailboxes stays: OB028). */
-export async function removeSenderDomain(input: { client_id: number; id: number }): Promise<ActionResult<null>> {
+export async function removeSenderDomain(input: { client_id: number; id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(domainSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
     const { error } = await supabase.rpc("sender_domain_remove", { p_client_id: data.client_id, p_domain_id: data.id });
     if (error) throw dbFailure(error, "remove the domain");
-    return { ok: true, data: null };
+    return { ok: true, data: { id: data.id } }; // data, so the list refreshes (useSubmit reads null as a refusal)
   });
 }
 
