@@ -30,7 +30,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
   // owner or admin of each client's own agency (the palette's owner-and-admin settings, Task 96 review M5)
   const agencyOf = new Map(clients.map((c) => [c.id, c.agency_id]));
-  // Task R6a-7: Trifecta's own account (asked of the database for an ai-agency account only; a failed ask leaves Prospecting out)
+  // Task R6a-7: Trifecta's own account (asked of the database for an ai-agency account only; a failed ask leaves Prospecting out).
+  // ponytail: one ask per ai-agency account in the list; one batched ask (or the shell rpc carrying it) if an agency ever lists many
   const trifecta = new Set(
     (await Promise.all(listed.filter((c) => c.packKey === "ai-agency").map(async (c) => ((await getOwnAccount(c.id, c.packKey).catch(() => false)) ? c.id : null))))
       .filter((id): id is number => id !== null),
