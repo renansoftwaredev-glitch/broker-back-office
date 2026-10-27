@@ -97,7 +97,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     pausedReason: m.paused_reason,
     capToday: m.cap_today,
   }));
-  const sendable = mailboxes.some((m) => m.status === "connected" && m.readable && !m.pausedReason) && settings.outreach_email_mode !== "off";
+  const sendable = mailboxes.some((m) => m.status === "connected" && m.readable && !m.pausedReason);
 
   return (
     <section aria-labelledby="sending-title" className="flex min-w-0 flex-col gap-5">
